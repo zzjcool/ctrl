@@ -281,9 +281,9 @@ function timeAgo(value) {
   const diff = Date.now() - date.getTime()
   if (diff < 0) return timeLabel(date)
   if (diff < 45_000) return "刚刚"
-  if (diff < 3_600_000) return `${Math.max(1, Math.round(diff / 60_000))} 分钟前`
-  if (diff < 86_400_000) return `${Math.max(1, Math.round(diff / 3_600_000))} 小时前`
-  return timeLabel(date)
+  if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  return `${Math.floor(diff / 86_400_000)} 天前`
 }
 
 function absoluteTime(value) {
@@ -297,8 +297,11 @@ function formatDuration(ms) {
   if (ms < 1000) return `${Math.round(ms)}ms`
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
+  const total = Math.round(ms / 1000)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (hours > 0) return `${hours}h${pad2(minutes)}m`
   return `${minutes}m${pad2(seconds)}s`
 }
 
@@ -833,6 +836,7 @@ function fillCall(card, data, ts) {
   const line = argsLine(data ? data.args : null)
   if (line) {
     card.argsEl.textContent = line
+    card.argsEl.title = line
     card.argsEl.hidden = false
   }
   const callDate = toDate(ts)
