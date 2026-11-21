@@ -16,6 +16,7 @@ export {
   repairSession,
   resolvePaths,
   Session,
+  storeFile,
 } from "./log.ts"
 export type {
   CreateSessionOptions,
