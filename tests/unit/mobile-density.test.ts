@@ -108,6 +108,23 @@ function firstPx(declarations: string[], property: string): number | undefined {
   return undefined
 }
 
+function firstNumber(declarations: string[], property: string): number | undefined {
+  for (const declaration of declarations) {
+    const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*(-?\\d+)`).exec(declaration)
+    if (match?.[1] !== undefined) return Number(match[1])
+  }
+  return undefined
+}
+
+function mediaBlock(query: string): Block {
+  const wanted = query.replace(/\s+/g, "")
+  const block = mediaBlocks(stripComments(styles)).find(
+    (entry) => entry.query.replace(/\s+/g, "") === wanted,
+  )
+  assert.ok(block !== undefined, `the @media ${query} block is missing`)
+  return block
+}
+
 function gapPair(declarations: string[]): [number, number] | undefined {
   for (const declaration of declarations) {
     const match = /(?:^|;)\s*gap\s*:\s*([^;]+)/.exec(declaration)
@@ -299,6 +316,65 @@ test("the narrow placeholder drops the keyboard hint and follows the media query
     "the wide placeholder must keep the full keyboard hint",
   )
   assert.match(appJs, /["']change["']/, "app.js must listen for media query changes")
+})
+
+test("the open focus panel keeps its toggle tappable on mobile", () => {
+  const block = mediaBlock("(max-width: 900px)")
+  const toggle = declarationsFor("body.panel-open .panel-toggle", block.body)
+
+  assert.ok(
+    toggle.length > 0,
+    "body.panel-open .panel-toggle is missing from the (max-width: 900px) block",
+  )
+  assert.ok(
+    hasDeclaration(toggle, "position", "relative"),
+    `the open panel toggle must be positioned to escape the overlay, got: ${toggle.join(" | ")}`,
+  )
+  assert.ok(
+    firstNumber(toggle, "z-index") !== undefined,
+    `the open panel toggle must set a z-index, got: ${toggle.join(" | ")}`,
+  )
+})
+
+test("the open focus panel toggle stacks above the overlay but below the drawer", () => {
+  const block = mediaBlock("(max-width: 900px)")
+  const toggleZ = firstNumber(declarationsFor("body.panel-open .panel-toggle", block.body), "z-index")
+  const asideZ = firstNumber(declarationsFor(".aside", block.body), "z-index")
+  const backdropZ = firstNumber(declarationsFor("body.panel-open .panel-backdrop", block.body), "z-index")
+  const drawerZ = firstNumber(baseDeclarationsFor(".drawer"), "z-index")
+
+  assert.ok(toggleZ !== undefined, "the open panel toggle has no z-index")
+  assert.ok(asideZ !== undefined, "the mobile .aside has no z-index")
+  assert.ok(backdropZ !== undefined, "the mobile .panel-backdrop has no z-index")
+  assert.ok(
+    toggleZ > asideZ,
+    `panel toggle z-index ${toggleZ} must beat the aside ${asideZ} it is buried under`,
+  )
+  assert.ok(
+    toggleZ > backdropZ,
+    `panel toggle z-index ${toggleZ} must beat the backdrop ${backdropZ}`,
+  )
+  if (drawerZ !== undefined) {
+    assert.ok(
+      toggleZ < drawerZ,
+      `panel toggle z-index ${toggleZ} must stay below the drawer ${drawerZ}`,
+    )
+  }
+})
+
+test("the mobile overlay keeps its own stacking levels", () => {
+  const block = mediaBlock("(max-width: 900px)")
+
+  assert.equal(
+    firstNumber(declarationsFor(".aside", block.body), "z-index"),
+    40,
+    "the mobile .aside must stay at z-index 40",
+  )
+  assert.equal(
+    firstNumber(declarationsFor("body.panel-open .panel-backdrop", block.body), "z-index"),
+    35,
+    "the mobile .panel-backdrop must stay at z-index 35",
+  )
 })
 
 test("narrow screens keep their 16px inputs", () => {
