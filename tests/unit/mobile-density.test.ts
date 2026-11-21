@@ -377,6 +377,70 @@ test("the mobile overlay keeps its own stacking levels", () => {
   )
 })
 
+test("the drawer close buttons get a 32px tap target on mobile", () => {
+  const block = mediaBlock("(max-width: 900px)")
+  const close = declarationsFor(".drawer-close", block.body)
+
+  assert.ok(
+    close.length > 0,
+    ".drawer-close is missing from the (max-width: 900px) block",
+  )
+
+  const minWidth = firstPx(close, "min-width")
+  const minHeight = firstPx(close, "min-height")
+  assert.ok(minWidth !== undefined, `the mobile .drawer-close sets no min-width, got: ${close.join(" | ")}`)
+  assert.ok(minHeight !== undefined, `the mobile .drawer-close sets no min-height, got: ${close.join(" | ")}`)
+  assert.ok(minWidth >= 32, `the mobile .drawer-close is ${minWidth}px wide; fingers need at least 32px`)
+  assert.ok(minHeight >= 32, `the mobile .drawer-close is ${minHeight}px tall; fingers need at least 32px`)
+  assert.ok(
+    hasDeclaration(close, "padding", "0"),
+    `the mobile .drawer-close must drop its horizontal padding so the box is exactly the target, got: ${close.join(" | ")}`,
+  )
+})
+
+test("both drawer close buttons share the enlarged target class", () => {
+  for (const id of ["drawer-close", "proposal-close"]) {
+    assert.match(
+      html,
+      new RegExp(`<button class="drawer-close" id="${id}"`),
+      `#${id} no longer carries the .drawer-close class, so the mobile target would miss it`,
+    )
+  }
+})
+
+test("desktop drawers keep their compact close button", () => {
+  const close = baseDeclarationsFor(".drawer-close")
+  assert.ok(close.length > 0, ".drawer-close has no base rule")
+  assert.equal(
+    firstPx(close, "min-width"),
+    undefined,
+    `the base .drawer-close must not grow a min-width, got: ${close.join(" | ")}`,
+  )
+  assert.equal(
+    firstPx(close, "min-height"),
+    undefined,
+    `the base .drawer-close must not grow a min-height, got: ${close.join(" | ")}`,
+  )
+  assert.ok(
+    hasDeclaration(close, "padding", "0 6px"),
+    `the base .drawer-close must keep its 0 6px padding, got: ${close.join(" | ")}`,
+  )
+  assert.equal(
+    firstPx(close, "font-size"),
+    14,
+    `the base .drawer-close must keep its 14px glyph, got: ${close.join(" | ")}`,
+  )
+})
+
+test("the drawer header padding survives the bigger close button", () => {
+  const head = baseDeclarationsFor(".drawer-head")
+  assert.ok(head.length > 0, ".drawer-head has no base rule")
+  assert.ok(
+    hasDeclaration(head, "padding", "13px 16px 10px"),
+    `the base .drawer-head padding must stay 13px 16px 10px, got: ${head.join(" | ")}`,
+  )
+})
+
 test("narrow screens keep their 16px inputs", () => {
   const fontSize = firstPx(narrowDeclarationsFor(".composer-input"), "font-size")
   assert.ok(fontSize !== undefined, ".composer-input has no narrow-screen font-size")

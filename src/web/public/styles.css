@@ -1874,6 +1874,15 @@ body {
     position: relative;
     z-index: 45;
   }
+
+  .drawer-close {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 }
 
 @media (max-width: 620px) {
