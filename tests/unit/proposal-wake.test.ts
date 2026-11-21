@@ -32,6 +32,9 @@ const SENTENCE: Record<ProposalReason, string> = {
   worker_failed: "worker 自己失败了，结果不可信，不会自动合；查一下再 self_edit，或写一句理由 discard。",
   post_boot_failed: "合进去之后启动自检没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
   experience_failed: "合进去之后 experience 脚本没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
+  timeout_green:
+    "worker 被超时杀掉了，但四项验证全绿；可以直接 apply_proposal 合入（UI-only 会自动合），合完再跑一遍验证。",
+  auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
 }
 
 const OLD_OPEN = `${LEAD} 验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。`
@@ -59,13 +62,15 @@ test("each reason code gets its own wake sentence", () => {
     "worker_failed",
     "post_boot_failed",
     "experience_failed",
+    "timeout_green",
+    "auto_applied",
   ]
   const seen = new Set<string>()
   for (const reason of reasons) {
     assert.equal(proposalWakeText(JOB, proposal({ reason })), `${LEAD} ${SENTENCE[reason]}`)
     seen.add(SENTENCE[reason])
   }
-  assert.equal(seen.size, reasons.length, "the seven reasons must not share one sentence")
+  assert.equal(seen.size, reasons.length, "the nine reasons must not share one sentence")
 })
 
 test("the wake sentence follows the reason code, never the error text", () => {

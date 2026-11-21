@@ -1,4 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { readJobLog } from "../jobs/store.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
@@ -15,6 +18,8 @@ import {
   updateProposal,
 } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
+import { readAutoApplyConfig } from "../server/auto-apply.ts"
+import { uiOnlyScope } from "../server/ui-only-scope.ts"
 import { PACKAGE_JSON, parseNameStatus, protectedReason, touchesPackageJson } from "./apply.ts"
 import {
   git,
@@ -58,6 +63,16 @@ export const MAX_SUMMARY_CHARS = 500
 
 export const RESTART_DELAY_MS = 500
 
+export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
+
+export const EXPERIENCE_SCRIPT = "scripts/experience.mjs"
+
+export const EXPERIENCE_TIMEOUT_MS = 180_000
+
+export const TIMEOUT_EXIT_CODES = [143, 137]
+
+export const TIMEOUT_SIGNALS = ["SIGTERM", "SIGKILL"]
+
 export interface SelfEditRunner {
   delegate(input: { task: string; cwd?: string }, fallbackCwd: string): { ok: boolean; output: string; id?: string }
 }
@@ -73,6 +88,7 @@ export interface SelfEditGateOptions {
   restart?: () => void
   warn?: (message: string) => void
   now?: () => Date
+  experience?: ExperienceRunner
 }
 
 export interface SelfEditStart {
@@ -87,6 +103,13 @@ export interface SelfEditExit {
   code?: number | null
   signal?: string | null
 }
+
+export interface ExperienceRun {
+  ok: boolean
+  reason?: string
+}
+
+export type ExperienceRunner = () => Promise<ExperienceRun>
 
 interface PendingEdit {
   proposalId: string
@@ -144,6 +167,7 @@ export class SelfEditGate {
   private readonly agentHome: string | undefined
   private readonly warn: (message: string) => void
   private readonly now: () => Date
+  private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
 
   constructor(opts: SelfEditGateOptions) {
@@ -160,6 +184,7 @@ export class SelfEditGate {
     this.restart = opts.restart ?? (() => process.exit(0))
     this.warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     this.now = opts.now ?? (() => new Date())
+    this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
   }
 
   get busy(): boolean {
@@ -415,38 +440,96 @@ export class SelfEditGate {
     const tests = await this.verify()
     const green = testsGreen(tests)
     const jobError = jobFailure(exit)
+    const exitCode = typeof exit.code === "number" ? exit.code : undefined
+    const exitSignal = typeof exit.signal === "string" && exit.signal !== "" ? exit.signal : undefined
 
     await gitAddAll(this.repoRoot)
+    const staged = await gitHasStagedChanges(this.repoRoot)
+    const committedChanges = await this.changed(pending)
+    const killedGreen = timedOutGreen({ tests, changed: staged || committedChanges, exitCode, exitSignal })
+
     let commitError: string | undefined
-    if (await gitHasStagedChanges(this.repoRoot)) {
+    if (staged) {
       const message = `self-edit: ${oneLine(pending.task, MAX_COMMIT_TASK_CHARS)}`
-      const suffix = !green ? " (tests red)" : jobError !== undefined ? " (worker failed)" : ""
+      const suffix = killedGreen
+        ? " (worker timed out, green)"
+        : !green
+          ? " (tests red)"
+          : jobError !== undefined
+            ? " (worker failed)"
+            : ""
       const commit = await gitCommit(this.repoRoot, `${message}${suffix}`)
       if (!commit.ok) commitError = `commit failed: ${clip(commit.stderr)}`
     }
 
     const changed = await this.changed(pending)
     const diffstat = changed ? await this.diffstat(pending) : undefined
-    const error = [branchError, jobError, commitError, changed ? undefined : NO_CHANGES_ERROR]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join("; ")
-    const status: ProposalStatus = testsGreen(tests) && changed && error === "" ? "open" : "failed"
-    const failure: "ok" | "timeout" | "worker_failed" = stoppedByTimeout(this.agentHome, pending.jobId, exit)
-      ? "timeout"
-      : jobError !== undefined || branchError !== undefined || commitError !== undefined
-        ? "worker_failed"
-        : "ok"
-    const reason = reasonFor({ green, changed, failure })
+    const outcome = settleOutcome({
+      tests,
+      changed,
+      jobError,
+      branchError,
+      commitError,
+      timedOut: stoppedByTimeout(this.agentHome, pending.jobId, exit),
+      exitCode,
+      exitSignal,
+    })
+    if (outcome.timedOutGreen && jobError !== undefined) {
+      this.warn(
+        `self-edit ${pending.proposalId}: ${jobError} but all four verify slots are green — keeping it open as timeout_green`,
+      )
+    }
 
-    return this.record({
+    const recorded = this.record({
       pending,
       tests,
-      status,
-      reason,
+      status: outcome.status,
+      reason: outcome.reason,
       summary: this.jobSummary(pending.jobId),
       ...(diffstat !== undefined ? { diffstat } : {}),
-      ...(error !== "" ? { error } : {}),
+      ...(outcome.error !== "" ? { error: outcome.error } : {}),
     })
+    if (recorded === undefined || outcome.status !== "open") return recorded
+    return await this.maybeAutoApply(recorded, pending, tests)
+  }
+
+  private async maybeAutoApply(proposal: Proposal, pending: PendingEdit, tests: ProposalTests): Promise<Proposal> {
+    const agentHome = this.agentHome
+    if (agentHome === undefined) return proposal
+    try {
+      if (!readAutoApplyConfig(agentHome).enabled) return proposal
+      return await this.autoApply(proposal, pending, tests)
+    } catch (error) {
+      this.warn(`auto-apply ${proposal.id} was refused: ${errorMessage(error)}`)
+      return proposal
+    }
+  }
+
+  private async autoApply(proposal: Proposal, pending: PendingEdit, tests: ProposalTests): Promise<Proposal> {
+    const db = this.requireDb()
+    const skip = (why: string): Proposal => {
+      this.warn(`auto-apply ${proposal.id} skipped: ${why}`)
+      return proposal
+    }
+    if (!fourGreen(tests)) return skip("not every verify slot is green")
+    const listing = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
+    if (!listing.ok) return skip(`cannot read the diff of ${pending.branch}: ${clip(listing.stderr)}`)
+    const scope = uiOnlyScope(parseNameStatus(listing.stdout))
+    if (!scope.ok) return skip(scope.reason ?? "the diff is not ui-only")
+    const violation = await this.protection(proposal)
+    if (violation !== undefined) return skip(violation)
+    const status = await gitStatusPorcelain(this.repoRoot)
+    if (!status.ok) return skip(`cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
+    if (status.stdout.trim() !== "") return skip("the workspace is not clean")
+    const experience = await this.experience()
+    if (!experience.ok) {
+      this.warn(`auto-apply ${proposal.id} skipped: ${experience.reason ?? "the experience script did not pass"}`)
+      return updateProposal(db, proposal.id, { reason: "experience_failed" }) ?? proposal
+    }
+    this.pending.delete(pending.jobId)
+    const applied = await this.apply(proposal.id)
+    this.warn(`auto-apply ${proposal.id} (ui-only, four-green)`)
+    return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
   }
 
   private async verify(): Promise<ProposalTests> {
@@ -592,6 +675,103 @@ function jobFailure(exit: SelfEditExit): string | undefined {
   if (typeof exit.signal === "string" && exit.signal !== "") return `worker exited on signal ${exit.signal}`
   if (typeof exit.code === "number" && exit.code !== 0) return `worker exited with code ${exit.code}`
   return undefined
+}
+
+export function fourGreen(tests: ProposalTests | undefined): boolean {
+  return VERIFY_SLOTS.every((slot) => tests?.[slot]?.ok === true)
+}
+
+export function killedBySignal(exitCode: number | undefined, exitSignal: string | undefined): boolean {
+  if (exitCode !== undefined && TIMEOUT_EXIT_CODES.includes(exitCode)) return true
+  const signal = (exitSignal ?? "").trim().toUpperCase()
+  return TIMEOUT_SIGNALS.includes(signal)
+}
+
+export function timedOutGreen(input: {
+  tests: ProposalTests | undefined
+  changed: boolean
+  exitCode: number | undefined
+  exitSignal: string | undefined
+}): boolean {
+  return killedBySignal(input.exitCode, input.exitSignal) && input.changed && fourGreen(input.tests)
+}
+
+export interface SettleOutcomeInput {
+  tests: ProposalTests | undefined
+  changed: boolean
+  jobError: string | undefined
+  branchError: string | undefined
+  commitError: string | undefined
+  timedOut: boolean
+  exitCode: number | undefined
+  exitSignal: string | undefined
+}
+
+export interface SettleOutcome {
+  status: ProposalStatus
+  reason: ProposalReason
+  error: string
+  timedOutGreen: boolean
+}
+
+export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
+  const green = testsGreen(input.tests)
+  const greenAfterTimeout = timedOutGreen(input)
+  const jobError = greenAfterTimeout ? undefined : input.jobError
+  const error = [input.branchError, jobError, input.commitError, input.changed ? undefined : NO_CHANGES_ERROR]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join("; ")
+  if (greenAfterTimeout) return { status: "open", reason: "timeout_green", error, timedOutGreen: true }
+  const failure: "ok" | "timeout" | "worker_failed" = input.timedOut
+    ? "timeout"
+    : input.jobError !== undefined || input.branchError !== undefined || input.commitError !== undefined
+      ? "worker_failed"
+      : "ok"
+  const reason = reasonFor({ green, changed: input.changed, failure })
+  const status: ProposalStatus = green && input.changed && error === "" ? "open" : "failed"
+  return { status, reason, error, timedOutGreen: false }
+}
+
+async function runExperience(repoRoot: string): Promise<ExperienceRun> {
+  const url = (process.env[EXPERIENCE_URL_ENV] ?? "").trim()
+  if (url === "") return { ok: false, reason: `set ${EXPERIENCE_URL_ENV} to run the experience script before an auto-merge` }
+  let out: string
+  try {
+    out = mkdtempSync(join(tmpdir(), "ctrl-auto-apply-"))
+  } catch (error) {
+    return { ok: false, reason: `could not create the experience output dir: ${errorMessage(error)}` }
+  }
+  try {
+    const result = await runCommand(process.execPath, [join(repoRoot, EXPERIENCE_SCRIPT), "--url", url, "--out", out], {
+      cwd: repoRoot,
+      timeoutMs: EXPERIENCE_TIMEOUT_MS,
+    })
+    const output = [result.stdout, result.stderr]
+      .map((part) => part.trim())
+      .filter((part) => part !== "")
+      .join("\n")
+    if (!result.ok) {
+      const detail = output === "" ? `exit ${result.code ?? result.signal ?? "unknown"}` : output
+      return { ok: false, reason: clip(detail, 300) }
+    }
+    const failing = experienceFailing(output)
+    if (failing === undefined) return { ok: false, reason: `no failing count in: ${clip(output, 300)}` }
+    if (failing > 0) return { ok: false, reason: `${failing} failing — ${clip(output, 300)}` }
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, reason: errorMessage(error) }
+  } finally {
+    try {
+      rmSync(out, { recursive: true, force: true })
+    } catch {}
+  }
+}
+
+function experienceFailing(output: string): number | undefined {
+  const match = /(\d+)\s+failing/.exec(output)
+  if (match === null) return undefined
+  const value = Number.parseInt(match[1] as string, 10)
+  return Number.isFinite(value) ? value : undefined
 }
 
 function oneLine(text: string, max: number): string {
