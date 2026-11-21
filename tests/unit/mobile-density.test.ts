@@ -124,21 +124,29 @@ function placeholderFor(className: string): string | undefined {
   return pattern.exec(html)?.[1]
 }
 
-test("tool argument lines stay on one line with an ellipsis on narrow screens", () => {
+test("tool argument lines wrap to a two line clamp on narrow screens", () => {
   const declarations = narrowDeclarationsFor(".tool-args")
   assert.ok(declarations.length > 0, ".tool-args has no narrow-screen override")
 
   assert.ok(
-    hasDeclaration(declarations, "white-space", "nowrap"),
-    `narrow .tool-args must not wrap, got: ${declarations.join(" | ")}`,
+    hasDeclaration(declarations, "white-space", "pre-wrap"),
+    `narrow .tool-args must wrap, got: ${declarations.join(" | ")}`,
   )
   assert.ok(
     hasDeclaration(declarations, "overflow", "hidden"),
     `narrow .tool-args must clip overflow, got: ${declarations.join(" | ")}`,
   )
   assert.ok(
-    hasDeclaration(declarations, "text-overflow", "ellipsis"),
-    `narrow .tool-args must ellipsize, got: ${declarations.join(" | ")}`,
+    hasDeclaration(declarations, "-webkit-line-clamp", "2"),
+    `narrow .tool-args must cap at two lines, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    !hasDeclaration(declarations, "white-space", "nowrap"),
+    `narrow .tool-args must not collapse to one line, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    !hasDeclaration(declarations, "text-overflow", "ellipsis"),
+    `narrow .tool-args must not ellipsize, got: ${declarations.join(" | ")}`,
   )
 })
 
@@ -151,7 +159,12 @@ test("desktop tool arguments still wrap because the base rule is untouched", () 
   )
 
   const narrow = narrowDeclarationsFor(".tool-args").join(" ").replace(/\s+/g, " ")
-  assert.doesNotMatch(narrow, /white-space:\s*pre-wrap/, "narrow override must not re-enable wrapping")
+  assert.match(narrow, /-webkit-line-clamp/, "the clamp must live in the narrow override, not in the base rule")
+  assert.doesNotMatch(
+    declarations.join(" ").replace(/\s+/g, " "),
+    /-webkit-line-clamp/,
+    "desktop .tool-args must never be clamped",
+  )
 })
 
 test("narrow screens hide the low value counters so the status bar fits two lines", () => {
@@ -237,12 +250,12 @@ test("tool cards still cannot be clipped at narrow widths", () => {
   const args = narrowDeclarationsFor(".tool-args")
   assert.ok(args.length > 0, ".tool-args has no narrow-screen override")
   assert.ok(
-    hasDeclaration(args, "white-space", "nowrap"),
-    `narrow .tool-args must not wrap, got: ${args.join(" | ")}`,
+    hasDeclaration(args, "white-space", "pre-wrap"),
+    `narrow .tool-args must wrap, got: ${args.join(" | ")}`,
   )
   assert.ok(
-    hasDeclaration(args, "text-overflow", "ellipsis"),
-    `narrow .tool-args must ellipsize, got: ${args.join(" | ")}`,
+    hasDeclaration(args, "-webkit-line-clamp", "2"),
+    `narrow .tool-args must cap at two lines, got: ${args.join(" | ")}`,
   )
 
   const rows = narrowDeclarationsFor(".rows")
