@@ -1553,6 +1553,18 @@ body {
   color: var(--warn);
 }
 
+.proposal-reason[data-reason="timeout_green"] {
+  border-color: var(--warn);
+  border-style: dashed;
+  color: var(--warn);
+}
+
+.proposal-reason[data-reason="auto_applied"] {
+  border-color: var(--ok-line);
+  border-style: dashed;
+  color: var(--ok);
+}
+
 .proposal-task {
   min-width: 0;
   font-size: 12.5px;
