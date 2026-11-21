@@ -28,6 +28,7 @@ import { SelfEditGate } from "../selfedit/gate.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import { createTools } from "../tools/index.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
+import { createExperienceRunner } from "./experience-runner.ts"
 import {
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
@@ -216,8 +217,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         )),
   }
 
+  const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
+
   ctx.selfEdit = new SelfEditGate({
-    repoRoot: config.selfEdit?.repoRoot ?? defaultRepoRoot(),
+    repoRoot,
     runner,
     db: memory.handle(),
     agentHome: ensured.home,
@@ -225,6 +228,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
     ...(config.selfEdit?.baseBranch !== undefined ? { baseBranch: config.selfEdit.baseBranch } : {}),
     ...(config.selfEdit?.restart !== undefined ? { restart: config.selfEdit.restart } : {}),
+    experience: createExperienceRunner(repoRoot, ensured.home, env),
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
 
