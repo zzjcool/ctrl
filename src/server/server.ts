@@ -12,6 +12,7 @@ import {
   DEFAULT_STALL_MINUTES,
   JobRunner,
 } from "../jobs/runner.ts"
+import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
@@ -234,6 +235,19 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
   bootTrace("context:post-boot-failed")
+
+  try {
+    reconcileOrphanedJobs({
+      agentHome: ensured.home,
+      livePids: () => runner.livePids(),
+      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+    })
+  } catch (error) {
+    process.stderr.write(
+      `ctrl: could not reconcile orphaned jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+    )
+  }
+  bootTrace("context:orphaned-jobs")
 
   ctx.tools = createTools({
     agentHome: ensured.home,

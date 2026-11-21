@@ -89,6 +89,8 @@ export class JobRunner {
   private readonly model: string
   private readonly thinking: string
 
+  private readonly children = new Map<string, number>()
+
   constructor(config: RunnerConfig) {
     this.agentHome = config.agentHome
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
@@ -117,6 +119,10 @@ export class JobRunner {
 
   get stallMs(): number {
     return this.stallMinutes * 60_000
+  }
+
+  livePids(): Set<number> {
+    return new Set(this.children.values())
   }
 
   workerArgv(input: { id: string; task: string; model?: string; thinking?: string }): string[] {
@@ -187,6 +193,7 @@ export class JobRunner {
     closeSync(logFd)
 
     const pid = child.pid ?? 0
+    if (pid > 0) this.children.set(paths.id, pid)
 
     child.on("exit", (code, signal) => {
       this.finalize(paths.id, { code: code ?? null, signal: signal ?? null })
@@ -244,6 +251,7 @@ export class JobRunner {
   }
 
   private finalize(id: string, exit: { code: number | null; signal: string | null }): void {
+    this.children.delete(id)
     const meta = readJobMeta(this.agentHome, id)
     if (meta === undefined) return
     if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return
