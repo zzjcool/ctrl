@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { autoApplyConfigPath, readAutoApplyConfig } from "../../src/server/auto-apply.ts"
+import { autoApplyConfigPath, readAutoApplyConfig, readExperienceUrl } from "../../src/server/auto-apply.ts"
 
 const dirs: string[] = []
 
@@ -80,4 +80,95 @@ test("the false and true spellings work in any case and with padding", async () 
     assert.deepEqual(readAutoApplyConfig(home, { CTRL_AUTO_APPLY: value }), { enabled: true, source: "env" })
   }
   assert.deepEqual(readAutoApplyConfig(home, { CTRL_AUTO_APPLY: "yes" }), { enabled: false, source: "default" })
+})
+
+const URL_ENV = "CTRL_EXPERIENCE_URL"
+
+test("an experience url in the environment is reported as coming from the environment", async () => {
+  const home = await agentHome()
+  assert.deepEqual(readExperienceUrl(home, { [URL_ENV]: "http://127.0.0.1:7333/" }), {
+    url: "http://127.0.0.1:7333/",
+    source: "env",
+  })
+  assert.deepEqual(readExperienceUrl(home, { [URL_ENV]: "  http://127.0.0.1:7444/live  " }), {
+    url: "http://127.0.0.1:7444/live",
+    source: "env",
+  })
+})
+
+test("an experience url in the config is used when the environment has none", async () => {
+  const home = await agentHome()
+  await writeConfig(home, JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/config" }))
+  assert.deepEqual(readExperienceUrl(home, {}), {
+    url: "http://127.0.0.1:7333/config",
+    source: "config",
+  })
+  await writeConfig(home, JSON.stringify({ experienceUrl: "  http://127.0.0.1:7555/config  " }))
+  assert.deepEqual(readExperienceUrl(home, {}), {
+    url: "http://127.0.0.1:7555/config",
+    source: "config",
+  })
+})
+
+test("the environment beats a config that carries an experience url", async () => {
+  const home = await agentHome()
+  await writeConfig(home, JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/config" }))
+  assert.deepEqual(readExperienceUrl(home, { [URL_ENV]: "http://127.0.0.1:8666/env" }), {
+    url: "http://127.0.0.1:8666/env",
+    source: "env",
+  })
+})
+
+test("a blank environment value does not hide the config url", async () => {
+  const home = await agentHome()
+  await writeConfig(home, JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/config" }))
+  for (const value of ["", "   ", "\t\n"]) {
+    assert.deepEqual(readExperienceUrl(home, { [URL_ENV]: value }), {
+      url: "http://127.0.0.1:7333/config",
+      source: "config",
+    })
+  }
+})
+
+test("no url anywhere means the experience step stays skipped", async () => {
+  const home = await agentHome()
+  assert.equal(readExperienceUrl(home, {}), undefined)
+  await writeConfig(home, JSON.stringify({ autoApply: true }))
+  assert.equal(readExperienceUrl(home, {}), undefined)
+})
+
+test("a missing config file returns undefined instead of throwing", async () => {
+  const home = await agentHome()
+  assert.equal(autoApplyConfigPath(home).includes("scout"), false)
+  assert.equal(readExperienceUrl(home, {}), undefined)
+  await writeConfig(home, JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/config" }))
+  assert.equal(readExperienceUrl(path.join(home, "nested", "deeper"), {}), undefined)
+})
+
+test("a broken config file returns undefined instead of throwing", async () => {
+  const home = await agentHome()
+  await writeConfig(home, "{ experienceUrl: ")
+  assert.equal(readExperienceUrl(home, {}), undefined)
+  await writeConfig(home, "null")
+  assert.equal(readExperienceUrl(home, {}), undefined)
+  await writeConfig(home, JSON.stringify(["experienceUrl"]))
+  assert.equal(readExperienceUrl(home, {}), undefined)
+  await writeConfig(home, JSON.stringify("experienceUrl"))
+  assert.equal(readExperienceUrl(home, {}), undefined)
+})
+
+test("a non string experienceUrl is ignored", async () => {
+  const home = await agentHome()
+  for (const value of [42, 0, true, null, { url: "http://127.0.0.1:7333/" }, ["http://127.0.0.1:7333/"]]) {
+    await writeConfig(home, JSON.stringify({ experienceUrl: value }))
+    assert.equal(readExperienceUrl(home, {}), undefined)
+  }
+})
+
+test("a blank experienceUrl in the config is ignored", async () => {
+  const home = await agentHome()
+  for (const value of ["", "   ", "\t\n", " \n "]) {
+    await writeConfig(home, JSON.stringify({ experienceUrl: value }))
+    assert.equal(readExperienceUrl(home, {}), undefined)
+  }
 })
