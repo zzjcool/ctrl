@@ -95,6 +95,10 @@ export function defaultHome(): string {
   return resolvePaths().home
 }
 
+export function storeFile(paths: DurablePaths): string {
+  return join(paths.home, "store.sqlite")
+}
+
 export interface ReadResult<T> {
   records: T[]
 
@@ -368,7 +372,7 @@ const handles = new Map<string, StoreHandle>()
 export function openStore(paths: DurablePaths, module: SqliteModule | null = sqliteModule ?? null): StoreHandle | undefined {
   const DatabaseSync = module?.DatabaseSync
   if (!DatabaseSync) return undefined
-  const file = join(paths.home, "store.sqlite")
+  const file = storeFile(paths)
   const current = handles.get(file)
   if (current && existsSync(file)) {
     try {
@@ -397,7 +401,7 @@ export function openStore(paths: DurablePaths, module: SqliteModule | null = sql
 }
 
 export function closeStore(paths?: DurablePaths): void {
-  const selected = paths ? [[join(paths.home, "store.sqlite"), handles.get(join(paths.home, "store.sqlite"))] as const] : [...handles.entries()]
+  const selected = paths ? [[storeFile(paths), handles.get(storeFile(paths))] as const] : [...handles.entries()]
   for (const [file, handle] of selected) {
     if (!handle) continue
     try { handle.db.close() } catch {  }
@@ -499,7 +503,7 @@ function initialize(db: SqlDatabase): void {
 function openWithoutRefresh(paths: DurablePaths): StoreHandle | undefined {
   const DatabaseSync = sqliteModule?.DatabaseSync
   if (!DatabaseSync) return undefined
-  const file = join(paths.home, "store.sqlite")
+  const file = storeFile(paths)
   const existing = handles.get(file)
   if (existing && existsSync(file)) return existing
   if (existing) {

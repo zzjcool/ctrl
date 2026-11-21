@@ -1,10 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import {
-  detectResumePoint,
-  makeUserMessage,
   openSession,
-  repairSession,
+  makeUserMessage,
   runAgent,
 } from "../engine/durable.ts"
 import type { LlmClient, LlmDelta, Session, SessionSink } from "../engine/durable.ts"
@@ -14,8 +12,9 @@ import type { UsageKind } from "../memory/usage.ts"
 import { lastDreamAt, readProfile } from "../memory/dream.ts"
 import { formatFocusLine, listFocusForPrompt, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
-import { recordCompactionSummary, windowInfo } from "../memory/window.ts"
+import { recordCompactionSummary } from "../memory/window.ts"
 import { LOG_ID } from "./agents.ts"
+import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
 import { HttpError, readBody, readJson, sendJson } from "./http.ts"
 import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
@@ -137,28 +136,25 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
 }
 
 function describeAgent(ctx: AppContext): Record<string, unknown> {
-  repairSession(LOG_ID, { home: ctx.agentHome })
-  const log = openSession(LOG_ID, { home: ctx.agentHome })
-  const events = log.events()
-  const meta = log.meta()
+  const state = readAgentSnapshotAt(ctx.agentHome, LOG_ID) ?? readAgentSnapshotFromLog(ctx.agentHome, LOG_ID)
+  if (state === undefined) throw new Error(`Session not found: ${LOG_ID}`)
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
   const db = ctx.memory.handle()
-  const window = windowInfo(events)
   return {
     agent: ctx.agent,
     session: {
-      ...meta,
-      cwd: sidecar?.cwd ?? meta.cwd,
+      ...state.session,
+      cwd: sidecar?.cwd ?? state.session.cwd,
       uptimeSeconds: uptimeSeconds(),
     },
-    resumePoint: detectResumePoint(events),
+    resumePoint: state.resumePoint,
     turn: ctx.turns.state(LOG_ID),
     memory: {
       memories: db === undefined ? 0 : safeCount(() => liveMemoryCount(db)),
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
       lastDreamAt: db === undefined ? null : (safeMeta(() => lastDreamAt(db)) ?? null),
     },
-    context: { windowStart: window.windowStart, chars: window.chars },
+    context: state.context,
   }
 }
 
