@@ -28,7 +28,7 @@ import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.t
 import { listPendingEdits } from "../../src/memory/pending-edits.ts"
 import { flushPendingWake } from "../../src/server/pending-wake.ts"
 import { wakeTextFor } from "../../src/server/wake.ts"
-import { GateError, SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
+import { GateError, RESTART_DELAY_MS, SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranch } from "../../src/selfedit/git.ts"
 
 const dirs: string[] = []
@@ -187,6 +187,76 @@ test("a green suite runs once and a deterministic typecheck never retries", asyn
   await writeFile(path.join(repo, "quick.txt"), "one\n", "utf8")
   await gate.handleExit({ id: started.jobId ?? "", code: 0 })
   assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 1)
+})
+
+test("an auto-applied ui-only proposal merges and schedules the restart", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const root = await scratch("ctrl-lifecycle-auto-")
+  const home = path.join(root, "agents", "scout")
+  await mkdir(path.join(home, "jobs", "job-1"), { recursive: true })
+  await writeFile(path.join(home, "jobs", "job-1", "out.log"), "done\n", "utf8")
+  await writeFile(path.join(root, "config.json"), JSON.stringify({ autoApply: true }), "utf8")
+  let restarts = 0
+  const gate = new SelfEditGate({
+    repoRoot: repo,
+    runner: fakeRunner(),
+    db,
+    agentHome: home,
+    verifyCommands: ["true", "true", "true", "true"],
+    now: () => NOW,
+    restart: () => {
+      restarts += 1
+    },
+    warn: (message: string) => {
+      process.stderr.write(`WARN ${message}\n`)
+    },
+    experience: async () => ({ ok: true }),
+  })
+
+  const started = await gate.start("ui polish")
+  assert.equal(started.ok, true, started.output)
+  await mkdir(path.join(repo, "src", "web", "public"), { recursive: true })
+  await writeFile(path.join(repo, "src", "web", "public", "app.js"), "const one = 1\n", "utf8")
+  const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 0 })
+  assert.ok(proposal)
+  assert.equal(proposal.status, "applied")
+  assert.equal(proposal.reason, "auto_applied")
+  await new Promise((resolve) => setTimeout(resolve, RESTART_DELAY_MS + 120))
+  assert.equal(restarts, 1, "the auto-merge must schedule the restart that promotes it")
+})
+
+test("an auto-merge touching the server is left for a human", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const root = await scratch("ctrl-lifecycle-auto-server-")
+  const home = path.join(root, "agents", "scout")
+  await mkdir(path.join(home, "jobs", "job-1"), { recursive: true })
+  await writeFile(path.join(home, "jobs", "job-1", "out.log"), "done\n", "utf8")
+  await writeFile(path.join(root, "config.json"), JSON.stringify({ autoApply: true }), "utf8")
+  let restarts = 0
+  const gate = new SelfEditGate({
+    repoRoot: repo,
+    runner: fakeRunner(),
+    db,
+    agentHome: home,
+    verifyCommands: ["true", "true", "true", "true"],
+    now: () => NOW,
+    restart: () => {
+      restarts += 1
+    },
+    warn: () => {},
+    experience: async () => ({ ok: true }),
+  })
+
+  const started = await gate.start("server change")
+  await mkdir(path.join(repo, "src", "server"), { recursive: true })
+  await writeFile(path.join(repo, "src", "server", "routes.ts"), "export const one = 1\n", "utf8")
+  const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 0 })
+  assert.equal(proposal?.status, "open")
+  assert.equal(proposal?.reason, "green")
+  await new Promise((resolve) => setTimeout(resolve, RESTART_DELAY_MS + 120))
+  assert.equal(restarts, 0)
 })
 
 test("a red proposal is failed at birth and apply refuses it with the verification message", async () => {

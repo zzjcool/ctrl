@@ -529,6 +529,7 @@ export class SelfEditGate {
     this.pending.delete(pending.jobId)
     const applied = await this.apply(proposal.id)
     this.warn(`auto-apply ${proposal.id} (ui-only, four-green)`)
+    this.scheduleRestart()
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
   }
 
