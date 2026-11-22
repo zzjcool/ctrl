@@ -187,13 +187,15 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     jumpToLatest: () => void
     scheduleStickToBottom: () => void
     watchTimelineGrowth: () => void
+    pastFirstScreen: (scrollTop: number, clientHeight: number) => boolean
+    scrolledPastFirstScreen: () => boolean
   }
 
   const body = [
     constantsSource,
     scrollerSource,
     appendSource,
-    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth }",
+    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth, pastFirstScreen, scrolledPastFirstScreen }",
   ].join("\n")
 
   const factory = new Function(
@@ -369,17 +371,44 @@ test("the pill waits until the first screen has been scrolled away", () => {
   assert.equal(harness.pill.textContent, "回到最新 ↓")
 })
 
-test("the first-screen threshold is inclusive: exactly one viewport of scroll shows the pill", () => {
+test("the first-screen threshold is exclusive: the pill needs one pixel past the viewport", () => {
   const atScreen = timelineHarness({ timeline: { scrollTop: 641 }, state: { lastTimelineScrollTop: 700 } })
   atScreen.api.noteTimelineScroll()
-  assert.equal(atScreen.pill.hidden, false, "scrollTop === clientHeight leaves the first screen fully behind")
-
-  const underScreen = timelineHarness({ timeline: { scrollTop: 640 }, state: { lastTimelineScrollTop: 700 } })
-  underScreen.api.noteTimelineScroll()
   assert.equal(
-    underScreen.pill.hidden,
+    atScreen.pill.hidden,
     true,
-    "scrollTop === clientHeight - 1 still shows a row of the first screen, so the pill stays down",
+    "scrollTop === clientHeight still fills the viewport with the first screen, so the pill stays down",
+  )
+
+  const pastScreen = timelineHarness({ timeline: { scrollTop: 642 }, state: { lastTimelineScrollTop: 700 } })
+  pastScreen.api.noteTimelineScroll()
+  assert.equal(pastScreen.state.stickToBottom, false, "scrolling up still breaks the stick one pixel past the screen")
+  assert.equal(pastScreen.pill.hidden, false, "scrollTop === clientHeight + 1 clears the first screen exactly")
+})
+
+test("the first-screen predicate is a pure strict-greater comparison", () => {
+  const { api } = timelineHarness()
+  assert.equal(api.pastFirstScreen(0, 641), false, "a view at the very top is inside the first screen")
+  assert.equal(api.pastFirstScreen(641, 641), false, "one full viewport of scroll is still not past the first screen")
+  assert.equal(api.pastFirstScreen(642, 641), true, "one pixel beyond the viewport is past the first screen")
+  assert.equal(api.pastFirstScreen(5000, 0), false, "a collapsed panel has no first screen to leave behind")
+  assert.equal(api.pastFirstScreen(0, 0), false, "a zero-height viewport must not throw or claim progress")
+})
+
+test("the pill vanishes on the same scroll event that returns to the very top", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 1200 }, state: { lastTimelineScrollTop: 1200 } })
+  harness.api.stopStickToBottom()
+  harness.api.appendEvents([{}, {}])
+  assert.equal(harness.pill.hidden, false, "well past the first screen the pill is up")
+  assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新 ↓")
+
+  harness.els.timeline.scrollTop = 0
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.state.stickToBottom, false, "the top of a long log is nowhere near the bottom")
+  assert.equal(
+    harness.pill.hidden,
+    true,
+    "scrollTop 0 must hide the pill inside the scroll handler, with no trailing frame or delay",
   )
 })
 
