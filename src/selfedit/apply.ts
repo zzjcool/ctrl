@@ -6,12 +6,99 @@ export const PACKAGE_JSON = "package.json"
 
 export const PROTECTED_DIRS = ["src/selfedit/", ".pi/"]
 
+export const PROTECTED_FILES = [
+  "scripts/experience.mjs",
+  "src/jobs/runner.ts",
+  "src/memory/proposals.ts",
+  "src/server/auto-apply.ts",
+  "src/server/ui-only-scope.ts",
+]
+
+export const MANUAL_MERGE_NOTE = "manual merge required, not apply_proposal"
+
 export const TESTS_PREFIX = "tests/"
 
 export interface DiffEntry {
   status: string
   from: string
   to: string
+}
+
+export interface ProtectedHit {
+  file: string
+  kind: "dir" | "file"
+  entry: string
+  reason: string
+}
+
+export interface ManualMergeDecision {
+  manual: boolean
+  files: string[]
+  notice: string
+}
+
+export function normalizePath(file: string): string {
+  let out = file.trim().replace(/\\/gu, "/")
+  let changed = true
+  while (changed) {
+    changed = false
+    if (out.startsWith("./")) {
+      out = out.slice(2)
+      changed = true
+    }
+  }
+  out = out.replace(/\/{2,}/gu, "/")
+  if (out.startsWith("a/") || out.startsWith("b/")) out = out.slice(2)
+  return out
+}
+
+export function protectedHit(file: string): ProtectedHit | undefined {
+  const normalized = normalizePath(file)
+  if (normalized === "") return undefined
+  for (const dir of PROTECTED_DIRS) {
+    if (normalized.startsWith(dir)) {
+      return { file: normalized, kind: "dir", entry: dir, reason: `touches ${dir}** (${normalized})` }
+    }
+  }
+  for (const exact of PROTECTED_FILES) {
+    if (normalized === exact) {
+      return {
+        file: normalized,
+        kind: "file",
+        entry: exact,
+        reason: `touches ${exact}, which the gate depends on (${MANUAL_MERGE_NOTE})`,
+      }
+    }
+  }
+  return undefined
+}
+
+export function protectedHits(entries: DiffEntry[]): ProtectedHit[] {
+  const hits: ProtectedHit[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    for (const side of [entry.from, entry.to]) {
+      const hit = protectedHit(side)
+      if (hit === undefined) continue
+      if (seen.has(hit.file)) continue
+      seen.add(hit.file)
+      hits.push(hit)
+    }
+  }
+  return hits
+}
+
+export function manualMergeDecision(
+  entries: DiffEntry[],
+  before?: string,
+  after?: string,
+): ManualMergeDecision {
+  const reasons = protectedViolations(entries)
+  const scripts = touchesPackageJson(entries) && scriptsChanged(before, after)
+  if (scripts) reasons.push("changes the package.json scripts field")
+  const files = protectedHits(entries).map((hit) => hit.file)
+  if (scripts && !files.includes(PACKAGE_JSON)) files.push(PACKAGE_JSON)
+  return { manual: reasons.length > 0, files, notice: reasons.join("; ") }
 }
 
 export function parseNameStatus(text: string): DiffEntry[] {
@@ -50,15 +137,16 @@ export function protectedViolations(entries: DiffEntry[]): string[] {
   }
   for (const entry of entries) {
     for (const file of [entry.from, entry.to]) {
-      for (const dir of PROTECTED_DIRS) {
-        if (file.startsWith(dir)) add(`touches ${dir}** (${file})`)
-      }
+      const hit = protectedHit(file)
+      if (hit !== undefined) add(hit.reason)
     }
-    if (entry.status.startsWith("D") && entry.from.startsWith(TESTS_PREFIX)) {
-      add(`deletes ${entry.from} under tests/**`)
+    const from = normalizePath(entry.from)
+    const to = normalizePath(entry.to)
+    if (entry.status.startsWith("D") && from.startsWith(TESTS_PREFIX)) {
+      add(`deletes ${from} under tests/**`)
     }
-    if (entry.status.startsWith("R") && entry.from.startsWith(TESTS_PREFIX) && !entry.to.startsWith(TESTS_PREFIX)) {
-      add(`moves ${entry.from} out of tests/**`)
+    if (entry.status.startsWith("R") && from.startsWith(TESTS_PREFIX) && !to.startsWith(TESTS_PREFIX)) {
+      add(`moves ${from} out of tests/**`)
     }
   }
   return reasons
@@ -81,12 +169,6 @@ export function scriptsChanged(before: string | undefined, after: string | undef
   return scriptsField(before) !== scriptsField(after)
 }
 
-export function protectedReason(entries: DiffEntry[], before: string | undefined, after: string | undefined): string | undefined {
-  const reasons = protectedViolations(entries)
-  if (touchesPackageJson(entries) && scriptsChanged(before, after)) reasons.push("changes the package.json scripts field")
-  return reasons.length === 0 ? undefined : reasons.join("; ")
-}
-
 export const APPLY_PROPOSAL_TOOL = "apply_proposal"
 
 export interface ApplyProposalToolOptions {
@@ -105,7 +187,10 @@ export function createApplyProposalTool(opts: ApplyProposalToolOptions): ToolSpe
       "Apply one of your own self-edit proposals: merge its branch into the base branch with a merge commit and " +
       "restart ctrl, so the change becomes the running code. It only merges a proposal that is still open, whose " +
       "typecheck/unit/e2e/contract results are all green and whose diff stays out of the protected paths " +
-      "(src/selfedit/**, .pi/**, the package.json scripts field and deletions under tests/**) on a clean workspace. " +
+      "(src/selfedit/**, .pi/** and the gate dependencies scripts/experience.mjs, src/jobs/runner.ts, " +
+      "src/memory/proposals.ts, src/server/auto-apply.ts, src/server/ui-only-scope.ts, the package.json scripts " +
+      "field and deletions under tests/**) on a clean workspace. A diff that touches a gate dependency is a manual " +
+      "merge for the outer layer, not an apply_proposal merge. " +
       "Anything else is refused with the reason. Proposals come from self_edit.",
     parameters: schema(
       {

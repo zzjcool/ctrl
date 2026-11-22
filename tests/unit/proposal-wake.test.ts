@@ -35,6 +35,8 @@ const SENTENCE: Record<ProposalReason, string> = {
   timeout_green:
     "worker 被超时杀掉了，但四项验证全绿；可以直接 apply_proposal 合入（UI-only 会自动合），合完再跑一遍验证。",
   auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
+  manual:
+    "这个 diff 动了闸门依赖的受保护文件，apply_proposal 不会合入，必须由外层人工合并。",
 }
 
 const OLD_OPEN = `${LEAD} 验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。`
@@ -64,13 +66,25 @@ test("each reason code gets its own wake sentence", () => {
     "experience_failed",
     "timeout_green",
     "auto_applied",
+    "manual",
   ]
   const seen = new Set<string>()
   for (const reason of reasons) {
     assert.equal(proposalWakeText(JOB, proposal({ reason })), `${LEAD} ${SENTENCE[reason]}`)
     seen.add(SENTENCE[reason])
   }
-  assert.equal(seen.size, reasons.length, "the nine reasons must not share one sentence")
+  assert.equal(seen.size, reasons.length, "the ten reasons must not share one sentence")
+})
+
+test("a manual proposal names the touched files from the recorded diffstat", () => {
+  const diffstat = " src/jobs/runner.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)"
+  const text = proposalWakeText(JOB, proposal({ status: "open", reason: "manual", diffstat }))
+  assert.equal(
+    text,
+    `${LEAD} ${SENTENCE.manual} 改动范围：src/jobs/runner.ts | 2 +- 1 file changed, 1 insertion(+), 1 deletion(-)`,
+  )
+  assert.ok(text.includes("src/jobs/runner.ts"))
+  assert.equal(proposalWakeText(JOB, proposal({ status: "open", reason: "manual" })), `${LEAD} ${SENTENCE.manual}`)
 })
 
 test("the wake sentence follows the reason code, never the error text", () => {

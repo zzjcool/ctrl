@@ -18,6 +18,7 @@ export type ProposalReason =
   | "experience_failed"
   | "timeout_green"
   | "auto_applied"
+  | "manual"
 
 export const PROPOSAL_REASONS: ProposalReason[] = [
   "green",
@@ -29,6 +30,7 @@ export const PROPOSAL_REASONS: ProposalReason[] = [
   "experience_failed",
   "timeout_green",
   "auto_applied",
+  "manual",
 ]
 
 export const NO_CHANGES_ERROR = "the worker produced no changes"
