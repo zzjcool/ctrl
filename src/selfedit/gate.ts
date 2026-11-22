@@ -42,7 +42,8 @@ import {
   errorMessage,
   runCommand,
 } from "./git.ts"
-import { checkGitGuard } from "./git-guard.ts"
+import { inspectGitProperties } from "./git-guard.ts"
+import type { GitPropertyViolation } from "./git-guard.ts"
 
 export const SELF_BRANCH_PREFIX = "self/"
 
@@ -186,33 +187,23 @@ export class SelfEditGate {
     this.warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     this.now = opts.now ?? (() => new Date())
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
-    this.recordGitGuard()
   }
 
-  private recordGitGuard(): void {
-    const db = this.db
-    if (db === undefined) return
+  private async requireGitGuard(id: string): Promise<void> {
+    let violations: GitPropertyViolation[]
     try {
-      const check = checkGitGuard(db, this.repoRoot, this.now())
-      for (const finding of check.findings) this.warn(`.git guard: ${finding}`)
+      violations = await inspectGitProperties(this.repoRoot)
     } catch (error) {
-      this.warn(`could not record the .git guard baseline: ${errorMessage(error)}`)
+      throw new GateError(
+        409,
+        `proposal ${id} cannot be applied: the .git properties of ${this.repoRoot} could not be inspected: ${errorMessage(error)}`,
+      )
     }
-  }
-
-  private requireGitGuard(id: string): void {
-    const db = this.requireDb()
-    let findings: string[]
-    try {
-      findings = checkGitGuard(db, this.repoRoot, this.now()).findings
-    } catch (error) {
-      throw new GateError(409, `proposal ${id} cannot be applied: the .git guard failed: ${errorMessage(error)}`)
-    }
-    if (findings.length === 0) return
-    for (const finding of findings) this.warn(`.git guard: ${finding}`)
+    if (violations.length === 0) return
+    for (const violation of violations) this.warn(`.git guard: ${violation.message}`)
     throw new GateError(
       409,
-      `proposal ${id} cannot be applied: the .git directory of ${this.repoRoot} no longer matches its baseline — ${findings.join("; ")}`,
+      `proposal ${id} cannot be applied: the .git directory of ${this.repoRoot} violates ${violations.length} guard ${violations.length === 1 ? "property" : "properties"} — ${violations.map((violation) => violation.message).join("; ")}`,
     )
   }
 
@@ -379,7 +370,7 @@ export class SelfEditGate {
     }
     if (this.busy) throw new GateError(409, `a self-edit job is still running (${this.activeJobId() ?? "unknown"})`)
 
-    this.requireGitGuard(id)
+    await this.requireGitGuard(id)
 
     const status = await gitStatusPorcelain(this.repoRoot)
     if (!status.ok) throw new GateError(409, `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
