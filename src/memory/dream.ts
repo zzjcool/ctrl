@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
-import { listFocus, upsertFocus, type FocusItem } from "./focus.ts"
+import { createOpenFocus, getFocus, listFocus, type FocusItem } from "./focus.ts"
 import {
   addMemory,
   cleanKindHint,
@@ -84,6 +84,7 @@ export interface DreamFocusDraft {
   text?: string
   state?: string
   id?: string
+  accept?: string
 }
 
 export interface DreamPayload {
@@ -178,16 +179,16 @@ export const DREAM_INSTRUCTIONS =
   "Reply with ONE JSON object and nothing else — no prose, no code fence:\n" +
   '{"memories":[{"kind":"fact|preference|decision|event|skill","text":"...","tags":["..."],' +
   '"importance":0.0,"sourceSeqs":[1,2],"supersedes":["mem-id"]}],' +
-  '"focus":[{"text":"...","state":"open|doing|blocked|done","id":"foc-id"}],' +
+  '"focus":[{"text":"...","accept":"..."}],' +
   '"profileRewrite":"..."}\n' +
   "Rules:\n" +
   "- One memory is one durable statement, in the language the user writes in. No narration of what happened, " +
   "no speculation, no secrets that were not asked to be kept.\n" +
   "- Before writing a memory, check the existing memories listed: if one says the same thing, do not repeat it; " +
   "if one is now wrong, put its id in `supersedes`.\n" +
-  "- `focus` is what the agent is working on right now, at most 10 items: add what is new, pass the id of an item " +
-  "whose text or state changes, and `state: \"done\"` for what finished. Each item's `after:` lines are the events " +
-  "that followed it — if they show it was completed, close it.\n" +
+  "- `focus` is what the agent is working on right now, at most 10 items: add what is new. A new item is always " +
+  "`open` and needs `accept` (how you will know it is finished). A dream only creates focus — it never changes an " +
+  "item that already exists, so never pass an `id` or a `state`.\n" +
   "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise.\n" +
   '- Reply `{}` when nothing is worth keeping.'
 
@@ -243,8 +244,7 @@ export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], focus
           .join("\n")
   const emptyNote =
     batch.events.length === 0
-      ? "No new events. Review the focus list only: close what its `after:` lines show as finished, " +
-        "and do not invent memories.\n\n"
+      ? "No new events. Do not invent memories or focus.\n\n"
       : ""
   return (
     emptyNote +
@@ -324,6 +324,7 @@ export function parseDreamPayload(text: string): DreamPayload | undefined {
     const id = typeof draft.id === "string" && draft.id.trim() !== "" ? draft.id.trim() : undefined
     const body = typeof draft.text === "string" && draft.text.trim() !== "" ? draft.text.trim() : undefined
     if (id === undefined && body === undefined) continue
+    const accept = typeof draft.accept === "string" && draft.accept.trim() !== "" ? draft.accept.trim() : undefined
     const state =
       typeof draft.state === "string"
         ? draft.state.trim()
@@ -334,6 +335,7 @@ export function parseDreamPayload(text: string): DreamPayload | undefined {
       ...(body !== undefined ? { text: clipChars(body, 500) } : {}),
       ...(state !== undefined ? { state } : {}),
       ...(id !== undefined ? { id } : {}),
+      ...(accept !== undefined ? { accept: clipChars(accept, 500) } : {}),
     })
   }
 
@@ -521,15 +523,30 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         }
       }
       for (const draft of payload.focus) {
-        upsertFocus(ctx.db, {
-          ...(draft.id !== undefined ? { id: draft.id } : {}),
-          ...(draft.text !== undefined ? { text: draft.text } : {}),
-          ...(draft.state !== undefined ? { state: draft.state } : {}),
-          source: "dream",
-          seq: batch.toSeq,
-          now: now(),
-        })
-        result.focus += 1
+        const label = focusDraftLabel(draft)
+        if (draft.id !== undefined && getFocus(ctx.db, draft.id) !== undefined) {
+          warn(ctx, `dream focus ${label} ignored: it already exists and a dream may not change it`)
+          continue
+        }
+        if (draft.text === undefined) {
+          warn(ctx, `dream focus ${label} ignored: it has no text, so there is nothing to create`)
+          continue
+        }
+        try {
+          createOpenFocus(ctx.db, {
+            text: draft.text,
+            ...(draft.accept !== undefined ? { accept: draft.accept } : {}),
+            source: "dream",
+            seq: batch.toSeq,
+            now: now(),
+          })
+          result.focus += 1
+          if (draft.state !== undefined && draft.state !== "open") {
+            warn(ctx, `dream focus ${label} created as open: a dream may not set ${draft.state}`)
+          }
+        } catch (error) {
+          warn(ctx, `dream focus ${label} ignored: ${errorMessage(error)}`)
+        }
       }
       if (payload.profileRewrite !== undefined) {
         writeProfile(ctx.agentHome, payload.profileRewrite, now())
@@ -592,6 +609,12 @@ function promptScale(system: string, user: string, events: number): string {
   const systemChars = Array.from(system).length
   const userChars = Array.from(user).length
   return `[system=${systemChars} chars, user=${userChars} chars, events=${events}, total=${systemChars + userChars}]`
+}
+
+function focusDraftLabel(draft: DreamFocusDraft): string {
+  if (draft.id !== undefined) return draft.id
+  const text = (draft.text ?? "").replace(/\s+/g, " ").trim()
+  return text === "" ? "(empty)" : `"${clipChars(text, 40)}"`
 }
 
 function warn(ctx: DreamContext, message: string): void {
