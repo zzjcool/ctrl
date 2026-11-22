@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs"
-import type { DatabaseSync } from "node:sqlite"
+import { closeSync, openSync, readSync, statSync } from "node:fs"
+import type { Stats } from "node:fs"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import {
   META_LAST_INDEXED_SEQ,
   lastIndexedSeq,
@@ -67,6 +68,33 @@ interface RawEvent {
   ts: string
   type: string
   data: Record<string, unknown>
+}
+
+interface FileCursor {
+  size: number
+  mtimeMs: number
+  ino: number
+  offset: number
+  slot: number
+  known: number
+  lastSeq: number
+}
+
+interface ImportStatements {
+  select: StatementSync
+  upsert: StatementSync
+  indexRow: StatementSync
+  unindex: StatementSync
+  stale: StatementSync
+  remove: StatementSync
+}
+
+export const importEventsStats = { skipped: 0, incremental: 0, rebuilt: 0 }
+
+export function resetImportEventsStats(): void {
+  importEventsStats.skipped = 0
+  importEventsStats.incremental = 0
+  importEventsStats.rebuilt = 0
 }
 
 export function eventBody(type: string, data: unknown): string | undefined {
@@ -145,6 +173,10 @@ export class MemoryIndex {
 
   private readonly warned = new Set<string>()
 
+  private readonly cursors = new Map<string, FileCursor>()
+
+  private statements: ImportStatements | undefined
+
   constructor(opts: MemoryIndexOptions) {
     this.dbPath = opts.dbPath ?? memoryDbPath(opts.agentHome)
     this.eventsFile = opts.eventsFile
@@ -170,23 +202,60 @@ export class MemoryIndex {
 
     const result: ImportResult = { scanned: 0, added: 0, updated: 0, unchanged: 0, skipped: 0, lastSeq: -1 }
     try {
-      const records = readEventsFile(this.eventsFile)
-      result.scanned = records.scanned
-      result.skipped = records.skipped
+      const info = statFile(this.eventsFile)
+      if (info === undefined) {
+        this.cursors.delete(this.eventsFile)
+        return result
+      }
 
-      const select = db.prepare("SELECT ts, type, data FROM events WHERE seq = ?")
-      const upsert = db.prepare("INSERT OR REPLACE INTO events(seq, ts, type, data) VALUES (?, ?, ?, ?)")
-      const indexRow = db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)")
+      const cached = this.cursors.get(this.eventsFile)
+      if (cached !== undefined && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+        importEventsStats.skipped += 1
+        result.unchanged = cached.known
+        result.lastSeq = cached.lastSeq
+        return result
+      }
 
-      const unindex = db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)")
+      const rebuild =
+        cached === undefined || cached.ino !== info.ino || info.size <= cached.size || cached.offset > info.size
+      const from = rebuild ? 0 : cached.offset
+      const startSlot = rebuild ? 0 : cached.slot
 
-      db.exec("BEGIN")
-      const previous = lastIndexedSeq(db)
-      let maxSeq = previous
+      let chunk: string
       try {
-        for (const event of records.events) {
+        chunk = readRange(this.eventsFile, from, info.size)
+      } catch {
+        this.cursors.delete(this.eventsFile)
+        return result
+      }
+
+      const complete = chunk.lastIndexOf("\n") + 1
+      const parsed = parseEventsText(chunk.slice(0, complete), startSlot)
+      const torn = chunk.slice(complete)
+      const offset = from + Buffer.byteLength(chunk.slice(0, complete), "utf8")
+
+      result.unchanged = rebuild ? 0 : cached.known
+      result.scanned = parsed.scanned
+      result.skipped = parsed.skipped
+      if (torn.trim() !== "") {
+        result.scanned += 1
+        result.skipped += 1
+      }
+
+      const previous = lastIndexedSeq(db)
+      let maxSeq = rebuild ? -1 : previous
+      const statements = this.prepared(db)
+      let begun = false
+      const begin = (): void => {
+        if (begun) return
+        db.exec("BEGIN")
+        begun = true
+      }
+
+      try {
+        for (const event of parsed.events) {
           const data = JSON.stringify(event.data)
-          const existing = select.get(event.seq)
+          const existing = statements.select.get(event.seq)
           if (
             existing !== undefined &&
             asString(existing.ts) === event.ts &&
@@ -198,30 +267,61 @@ export class MemoryIndex {
             continue
           }
 
+          begin()
           if (existing !== undefined) {
             const oldBody = eventBody(asString(existing.type) ?? "", parseJson(asString(existing.data)))
-            if (oldBody !== undefined) unindex.run(event.seq, oldBody)
+            if (oldBody !== undefined) statements.unindex.run(event.seq, oldBody)
             result.updated += 1
           } else {
             result.added += 1
           }
 
-          upsert.run(event.seq, event.ts, event.type, data)
+          statements.upsert.run(event.seq, event.ts, event.type, data)
           const body = eventBody(event.type, event.data)
-          if (body !== undefined) indexRow.run(event.seq, body)
+          if (body !== undefined) statements.indexRow.run(event.seq, body)
           if (event.seq > maxSeq) maxSeq = event.seq
         }
 
-        if (maxSeq !== previous) writeMeta(db, META_LAST_INDEXED_SEQ, String(maxSeq))
-        db.exec("COMMIT")
-      } catch (error) {
-        try {
-          db.exec("ROLLBACK")
-        } catch {
+        if (rebuild) {
+          for (const row of statements.stale.all(maxSeq) as Array<Record<string, SQLValue>>) {
+            const seq = asInteger(row.seq)
+            if (seq === undefined) continue
+            begin()
+            const body = eventBody(asString(row.type) ?? "", parseJson(asString(row.data)))
+            if (body !== undefined) statements.unindex.run(seq, body)
+            statements.remove.run(seq)
+          }
+        }
 
+        if (maxSeq !== previous) {
+          begin()
+          writeMeta(db, META_LAST_INDEXED_SEQ, String(maxSeq))
+        }
+
+        if (begun) db.exec("COMMIT")
+      } catch (error) {
+        if (begun) {
+          try {
+            db.exec("ROLLBACK")
+          } catch {
+
+          }
         }
         throw error
       }
+
+      if (rebuild) importEventsStats.rebuilt += 1
+      else importEventsStats.incremental += 1
+
+      this.cursors.set(this.eventsFile, {
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        ino: info.ino,
+        offset,
+        slot: parsed.slot,
+        known: result.unchanged + result.added + result.updated,
+        lastSeq: maxSeq,
+      })
 
       result.lastSeq = maxSeq
       return result
@@ -229,6 +329,21 @@ export class MemoryIndex {
       this.degrade(`memory import failed (${this.eventsFile}): ${errorMessage(error)}`)
       return undefined
     }
+  }
+
+  private prepared(db: DatabaseSync): ImportStatements {
+    const cached = this.statements
+    if (cached !== undefined) return cached
+    const statements: ImportStatements = {
+      select: db.prepare("SELECT ts, type, data FROM events WHERE seq = ?"),
+      upsert: db.prepare("INSERT OR REPLACE INTO events(seq, ts, type, data) VALUES (?, ?, ?, ?)"),
+      indexRow: db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)"),
+      unindex: db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)"),
+      stale: db.prepare("SELECT seq, type, data FROM events WHERE seq > ?"),
+      remove: db.prepare("DELETE FROM events WHERE seq = ?"),
+    }
+    this.statements = statements
+    return statements
   }
 
   search(query: string, opts: SearchOptions = {}): MemoryHit[] {
@@ -276,6 +391,8 @@ export class MemoryIndex {
   close(): void {
     const db = this.db
     this.db = undefined
+    this.statements = undefined
+    this.cursors.clear()
     if (db === undefined) return
     try {
       db.close()
@@ -382,25 +499,46 @@ const SUBSTRING_CHUNK = 500
 
 const SUBSTRING_MAX_SCAN = 50_000
 
-interface ReadEvents {
+interface ParsedEvents {
   events: RawEvent[]
   scanned: number
   skipped: number
+  slot: number
 }
 
-function readEventsFile(file: string): ReadEvents {
-  let raw: string
+function statFile(file: string): Stats | undefined {
   try {
-    raw = readFileSync(file, "utf8")
+    const info = statSync(file)
+    return info.isFile() ? info : undefined
   } catch {
-
-    return { events: [], scanned: 0, skipped: 0 }
+    return undefined
   }
+}
+
+function readRange(file: string, from: number, to: number): string {
+  const length = to - from
+  if (length <= 0) return ""
+  const fd = openSync(file, "r")
+  try {
+    const buffer = Buffer.allocUnsafe(length)
+    let read = 0
+    while (read < length) {
+      const size = readSync(fd, buffer, read, length - read, from + read)
+      if (size <= 0) break
+      read += size
+    }
+    return buffer.subarray(0, read).toString("utf8")
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function parseEventsText(text: string, startSlot: number): ParsedEvents {
   const events: RawEvent[] = []
   let scanned = 0
   let skipped = 0
-  let slot = 0
-  for (const line of raw.split("\n")) {
+  let slot = startSlot
+  for (const line of text.split("\n")) {
     if (line.trim() === "") continue
     scanned += 1
     let parsed: unknown
@@ -423,7 +561,7 @@ function readEventsFile(file: string): ReadEvents {
     }
     events.push({ seq, ts: typeof record?.ts === "string" ? record.ts : "", type, data })
   }
-  return { events, scanned, skipped }
+  return { events, scanned, skipped, slot }
 }
 
 type SQLValue = null | number | bigint | string | Uint8Array | undefined
