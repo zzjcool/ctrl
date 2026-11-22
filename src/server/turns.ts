@@ -1,3 +1,4 @@
+import { registerTask } from "./task-registry.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 
 export interface TurnState {
@@ -41,6 +42,7 @@ export class TurnRegistry {
     }
     this.entries.set(sessionId, entry)
     entry.done = (async () => {
+      const task = registerTask("turn")
       try {
         await run(controller.signal, (text, info) => {
           if (info?.reset === true) {
@@ -58,6 +60,7 @@ export class TurnRegistry {
         entry.running = false
         entry.partial = ""
         entry.thinking = ""
+        task.unregister()
       }
     })()
     return true

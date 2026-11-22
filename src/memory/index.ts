@@ -8,6 +8,7 @@ import {
   openMemoryDb,
   writeMeta,
 } from "./db.ts"
+import { timed } from "../server/slow-op.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8
 
@@ -404,7 +405,7 @@ export class MemoryIndex {
   private searchFts(db: DatabaseSync, query: string, limit: number, before: number | undefined): MemoryHit[] {
 
     const match = `"${query.replace(/"/g, '""')}"`
-    const rows =
+    const rows = timed("recall.select", () =>
       before === undefined
         ? db
             .prepare(
@@ -417,7 +418,8 @@ export class MemoryIndex {
               "SELECT rowid AS seq, bm25(events_fts) AS score FROM events_fts " +
                 "WHERE events_fts MATCH ? AND rowid < ? ORDER BY score ASC, seq DESC LIMIT ?",
             )
-            .all(match, before, limit)
+            .all(match, before, limit),
+    )
     const ranked = rows
       .map((row) => ({ seq: asInteger(row.seq), score: asNumber(row.score) ?? 0 }))
       .filter((row): row is { seq: number; score: number } => row.seq !== undefined)
@@ -430,14 +432,15 @@ export class MemoryIndex {
     let cursor = before
     let scanned = 0
     for (;;) {
-      const rows =
+      const rows = timed("recall.scan", () =>
         cursor === undefined
           ? db
               .prepare("SELECT seq, ts, type, data FROM events ORDER BY seq DESC LIMIT ?")
               .all(SUBSTRING_CHUNK)
           : db
               .prepare("SELECT seq, ts, type, data FROM events WHERE seq < ? ORDER BY seq DESC LIMIT ?")
-              .all(cursor, SUBSTRING_CHUNK)
+              .all(cursor, SUBSTRING_CHUNK),
+      )
       if (rows.length === 0) return hits
       for (const row of rows) {
         scanned += 1
@@ -458,9 +461,11 @@ export class MemoryIndex {
   private hydrate(db: DatabaseSync, ranked: Array<{ seq: number; score: number }>, query: string): MemoryHit[] {
     if (ranked.length === 0) return []
     const placeholders = ranked.map(() => "?").join(", ")
-    const rows = db
-      .prepare(`SELECT seq, ts, type, data FROM events WHERE seq IN (${placeholders})`)
-      .all(...ranked.map((row) => row.seq))
+    const rows = timed("recall.hydrate", () =>
+      db
+        .prepare(`SELECT seq, ts, type, data FROM events WHERE seq IN (${placeholders})`)
+        .all(...ranked.map((row) => row.seq)),
+    )
     const bySeq = new Map<number, Record<string, SQLValue>>()
     for (const row of rows as Array<Record<string, SQLValue>>) {
       const seq = asInteger(row.seq)

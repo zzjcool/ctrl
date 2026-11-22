@@ -6,6 +6,7 @@ import type { ResumePoint, SessionEvent } from "../engine/durable.ts"
 import { sessionChars } from "../memory/events.ts"
 import type { LogEvent } from "../memory/events.ts"
 import { windowInfo } from "../memory/window.ts"
+import { timed } from "./slow-op.ts"
 
 export const RESUME_TAIL = 50
 
@@ -98,7 +99,7 @@ export function readAgentSnapshotAt(home: string | undefined, sessionId: string)
 }
 
 export function readAgentSnapshot(db: DatabaseSync, sessionId: string): AgentSnapshot | undefined {
-  const row = db.prepare(SESSION_ROW_SQL).get(sessionId) as SessionRow | undefined
+  const row = timed("snapshot.session", () => db.prepare(SESSION_ROW_SQL).get(sessionId) as SessionRow | undefined)
   if (row === undefined) return undefined
   const windowStart = readWindowStart(db, sessionId)
   return {
@@ -125,12 +126,12 @@ function readWindowStart(db: DatabaseSync, sessionId: string): number {
 }
 
 function readWindowEvents(db: DatabaseSync, sessionId: string, windowStart: number): LogEvent[] {
-  const rows = db.prepare(WINDOW_SQL).all(sessionId, windowStart) as unknown as EventRow[]
+  const rows = timed("snapshot.window", () => db.prepare(WINDOW_SQL).all(sessionId, windowStart) as unknown as EventRow[])
   return rows.map((row) => ({ seq: Number(row.seq), type: String(row.type), data: parseData(row.data_json) }))
 }
 
 function readResumePoint(db: DatabaseSync, sessionId: string): ResumePoint {
-  const rows = db.prepare(RESUME_TAIL_SQL).all(sessionId, RESUME_TAIL) as unknown as EventRow[]
+  const rows = timed("snapshot.resume", () => db.prepare(RESUME_TAIL_SQL).all(sessionId, RESUME_TAIL) as unknown as EventRow[])
   if (rows.length === 0) return { kind: "empty" }
   const answered = new Set<string>()
   let dangling: Extract<SessionEvent, { type: "tool_call" }> | undefined

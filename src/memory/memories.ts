@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { timed } from "../server/slow-op.ts"
 import { charLength, clipChars, isRecord } from "./events.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
@@ -250,7 +251,8 @@ function selectRows(db: DatabaseSync, includeSuperseded: boolean): MemoryRow[] {
   const sql = includeSuperseded
     ? "SELECT * FROM memories ORDER BY importance DESC, updated_at DESC, id"
     : "SELECT * FROM memories WHERE superseded_by IS NULL ORDER BY importance DESC, updated_at DESC, id"
-  return (db.prepare(sql).all() as unknown[]).map((row) => mapRow(row))
+  const rows = timed("memories.select", () => db.prepare(sql).all() as unknown[])
+  return rows.map((row) => mapRow(row))
 }
 
 function findDuplicate(db: DatabaseSync, text: string): MemoryRow | undefined {
@@ -397,7 +399,7 @@ function candidateRows(
         "WHERE memories_fts MATCH ?" +
         (includeSuperseded ? "" : " AND m.superseded_by IS NULL") +
         " ORDER BY bm25(memories_fts) LIMIT ?"
-      for (const raw of db.prepare(sql).all(match, TERM_CANDIDATES) as unknown[]) {
+      for (const raw of timed("memories.search", () => db.prepare(sql).all(match, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)
         found.set(row.id, row)
       }
@@ -416,7 +418,7 @@ function candidateRows(
         "SELECT * FROM memories WHERE " +
         (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
         `(${clauses}) ORDER BY importance DESC, updated_at DESC LIMIT ?`
-      for (const raw of db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[]) {
+      for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)
         found.set(row.id, row)
       }

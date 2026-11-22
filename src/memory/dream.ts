@@ -13,6 +13,7 @@ import {
   type MemoryRow,
 } from "./memories.ts"
 import { RETRO_MAX_TOKENS, applyLessons, buildRetroPrompt, parseRetroPayload } from "./retro.ts"
+import { registerTask } from "../server/task-registry.ts"
 
 export const META_LAST_DREAM_SEQ = "last_dream_seq"
 export const META_LAST_DREAM_AT = "last_dream_at"
@@ -712,6 +713,7 @@ export class DreamController {
   start(): Promise<DreamResult> {
     if (this.current !== undefined) return this.current
     const promise = (async (): Promise<DreamResult> => {
+      const task = registerTask("dream")
       try {
         return await this.opts.run()
       } catch (error) {
@@ -733,6 +735,7 @@ export class DreamController {
         }
       } finally {
         this.current = undefined
+        task.unregister()
       }
     })()
     this.current = promise

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { providerExtensionPath } from "./pi-extensions.ts"
+import { registerTask } from "../server/task-registry.ts"
 import type { ChildProcess } from "node:child_process"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
@@ -279,38 +280,48 @@ export class JobRunner {
   }
 
   async sweepTimeouts(now: number = Date.now()): Promise<string[]> {
-    const limitMs = this.jobTimeoutMs
-    if (limitMs <= 0) return []
-    const stopped: string[] = []
-    for (const job of listJobs(this.agentHome, { limit: 0, now })) {
+    const task = registerTask("sweep")
+    try {
+      const limitMs = this.jobTimeoutMs
+      if (limitMs <= 0) return []
+      const stopped: string[] = []
+      for (const job of listJobs(this.agentHome, { limit: 0, now })) {
 
-      if (job.state !== "running") continue
-      if (job.elapsedMs <= limitMs) continue
-      const logPath = jobPaths(this.agentHome, job.id).logPath
-      appendNote(logPath, `ctrl: job exceeded ${this.jobTimeoutMinutes}m — stopped`)
-      const reply = await this.stop(job.id)
-      if (reply.ok) stopped.push(job.id)
+        if (job.state !== "running") continue
+        if (job.elapsedMs <= limitMs) continue
+        const logPath = jobPaths(this.agentHome, job.id).logPath
+        appendNote(logPath, `ctrl: job exceeded ${this.jobTimeoutMinutes}m — stopped`)
+        const reply = await this.stop(job.id)
+        if (reply.ok) stopped.push(job.id)
+      }
+      return stopped
+    } finally {
+      task.unregister()
     }
-    return stopped
   }
 
   async sweepStalls(now: number = Date.now()): Promise<string[]> {
-    const stallMs = this.stallMs
-    if (stallMs <= 0) return []
-    const stopped: string[] = []
-    for (const job of listJobs(this.agentHome, { limit: 0, now })) {
-      if (job.state !== "running") continue
-      if (job.elapsedMs <= STALL_GRACE_MS) continue
-      const logPath = jobPaths(this.agentHome, job.id).logPath
-      const lastWrite = lastModifiedMs(logPath)
-      if (lastWrite === undefined) continue
-      const quietMs = now - lastWrite
-      if (quietMs <= stallMs) continue
-      appendNote(logPath, `ctrl: no output for ${Math.floor(quietMs / 60_000)}m — stopped`)
-      const reply = await this.stop(job.id)
-      if (reply.ok) stopped.push(job.id)
+    const task = registerTask("sweep")
+    try {
+      const stallMs = this.stallMs
+      if (stallMs <= 0) return []
+      const stopped: string[] = []
+      for (const job of listJobs(this.agentHome, { limit: 0, now })) {
+        if (job.state !== "running") continue
+        if (job.elapsedMs <= STALL_GRACE_MS) continue
+        const logPath = jobPaths(this.agentHome, job.id).logPath
+        const lastWrite = lastModifiedMs(logPath)
+        if (lastWrite === undefined) continue
+        const quietMs = now - lastWrite
+        if (quietMs <= stallMs) continue
+        appendNote(logPath, `ctrl: no output for ${Math.floor(quietMs / 60_000)}m — stopped`)
+        const reply = await this.stop(job.id)
+        if (reply.ok) stopped.push(job.id)
+      }
+      return stopped
+    } finally {
+      task.unregister()
     }
-    return stopped
   }
 }
 

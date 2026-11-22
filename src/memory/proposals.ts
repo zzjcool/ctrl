@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { timed } from "../server/slow-op.ts"
 
 export const DEFAULT_PROPOSAL_LIMIT = 20
 
@@ -185,10 +186,11 @@ export function listProposals(
   opts: { limit?: number; status?: ProposalStatus } = {},
 ): Proposal[] {
   const limit = clampLimit(opts.limit)
-  const rows =
+  const rows = timed("proposals.list", () =>
     opts.status === undefined
       ? db.prepare("SELECT * FROM proposals ORDER BY created_at DESC, id DESC LIMIT ?").all(limit)
-      : db.prepare("SELECT * FROM proposals WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?").all(opts.status, limit)
+      : db.prepare("SELECT * FROM proposals WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?").all(opts.status, limit),
+  )
   return rows.map(toProposal).filter((proposal): proposal is Proposal => proposal !== undefined)
 }
 
