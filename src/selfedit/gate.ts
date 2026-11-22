@@ -20,7 +20,8 @@ import {
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { readAutoApplyConfig } from "../server/auto-apply.ts"
 import { uiOnlyScope } from "../server/ui-only-scope.ts"
-import { PACKAGE_JSON, parseNameStatus, protectedReason, touchesPackageJson } from "./apply.ts"
+import { PACKAGE_JSON, manualMergeDecision, parseNameStatus, touchesPackageJson } from "./apply.ts"
+import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
 import {
   git,
   gitAddAll,
@@ -412,11 +413,25 @@ export class SelfEditGate {
   private async protection(proposal: Proposal): Promise<string | undefined> {
     const listing = await gitDiffNameStatus(this.repoRoot, proposal.base, proposal.branch)
     if (!listing.ok) return `cannot read the diff of ${proposal.branch}: ${clip(listing.stderr)}`
-    const entries = parseNameStatus(listing.stdout)
+    const decision = await this.manualMergeOf(parseNameStatus(listing.stdout), proposal.base, proposal.branch)
+    return decision.manual ? decision.notice : undefined
+  }
+
+  private async manualMerge(pending: PendingEdit): Promise<boolean> {
+    const listing = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
+    if (!listing.ok) return false
+    return (await this.manualMergeOf(parseNameStatus(listing.stdout), pending.base, pending.branch)).manual
+  }
+
+  private async manualMergeOf(
+    entries: DiffEntry[],
+    base: string,
+    branch: string,
+  ): Promise<ManualMergeDecision> {
     const touchesPackage = touchesPackageJson(entries)
-    const before = touchesPackage ? await gitShowFile(this.repoRoot, proposal.base, PACKAGE_JSON) : undefined
-    const after = touchesPackage ? await gitShowFile(this.repoRoot, proposal.branch, PACKAGE_JSON) : undefined
-    return protectedReason(
+    const before = touchesPackage ? await gitShowFile(this.repoRoot, base, PACKAGE_JSON) : undefined
+    const after = touchesPackage ? await gitShowFile(this.repoRoot, branch, PACKAGE_JSON) : undefined
+    return manualMergeDecision(
       entries,
       before !== undefined && before.ok ? before.stdout : undefined,
       after !== undefined && after.ok ? after.stdout : undefined,
@@ -486,6 +501,7 @@ export class SelfEditGate {
 
     const changed = await this.changed(pending)
     const diffstat = changed ? await this.diffstat(pending) : undefined
+    const manual = await this.manualMerge(pending)
     const outcome = settleOutcome({
       tests,
       changed,
@@ -495,6 +511,7 @@ export class SelfEditGate {
       timedOut: stoppedByTimeout(this.agentHome, pending.jobId, exit),
       exitCode,
       exitSignal,
+      manual,
     })
     if (outcome.timedOutGreen && jobError !== undefined) {
       this.warn(
@@ -534,12 +551,12 @@ export class SelfEditGate {
       return proposal
     }
     if (!fourGreen(tests)) return skip("not every verify slot is green")
+    const violation = await this.protection(proposal)
+    if (violation !== undefined) return skip(violation)
     const listing = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
     if (!listing.ok) return skip(`cannot read the diff of ${pending.branch}: ${clip(listing.stderr)}`)
     const scope = uiOnlyScope(parseNameStatus(listing.stdout))
     if (!scope.ok) return skip(scope.reason ?? "the diff is not ui-only")
-    const violation = await this.protection(proposal)
-    if (violation !== undefined) return skip(violation)
     const status = await gitStatusPorcelain(this.repoRoot)
     if (!status.ok) return skip(`cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
     if (status.stdout.trim() !== "") return skip("the workspace is not clean")
@@ -728,6 +745,7 @@ export interface SettleOutcomeInput {
   timedOut: boolean
   exitCode: number | undefined
   exitSignal: string | undefined
+  manual?: boolean
 }
 
 export interface SettleOutcome {
@@ -744,6 +762,9 @@ export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
   const error = [input.branchError, jobError, input.commitError, input.changed ? undefined : NO_CHANGES_ERROR]
     .filter((part): part is string => part !== undefined && part !== "")
     .join("; ")
+  if (input.manual === true && green && input.changed) {
+    return { status: "open", reason: "manual", error, timedOutGreen: false }
+  }
   if (greenAfterTimeout) return { status: "open", reason: "timeout_green", error, timedOutGreen: true }
   const failure: "ok" | "timeout" | "worker_failed" = input.timedOut
     ? "timeout"

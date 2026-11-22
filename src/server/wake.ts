@@ -24,6 +24,8 @@ const REASON_WAKE_TEXT: Record<ProposalReason, string> = {
   timeout_green:
     "worker 被超时杀掉了，但四项验证全绿；可以直接 apply_proposal 合入（UI-only 会自动合），合完再跑一遍验证。",
   auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
+  manual:
+    "这个 diff 动了闸门依赖的受保护文件，apply_proposal 不会合入，必须由外层人工合并。",
 }
 
 const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。"
@@ -37,9 +39,17 @@ export function wakeText(job: JobView): string {
 export function proposalWakeText(job: JobView, proposal: Proposal): string {
   const lead = `${PROPOSAL_WAKE_PREFIX} ${job.id} finished → proposal ${proposal.id}`
   const reason = proposal.reason ?? null
+  if (reason === "manual") {
+    const scope = oneLine(proposal.diffstat ?? "")
+    return scope === "" ? `${lead} ${REASON_WAKE_TEXT.manual}` : `${lead} ${REASON_WAKE_TEXT.manual} 改动范围：${scope}`
+  }
   if (reason !== null) return `${lead} ${REASON_WAKE_TEXT[reason]}`
   if (proposal.status === "open") return `${lead} ${UNKNOWN_REASON_OPEN_TEXT}`
   return `${lead} ${UNKNOWN_REASON_TEXT}`
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
 }
 
 export function wakeTextFor(job: JobView, proposal: Proposal | undefined): string {
