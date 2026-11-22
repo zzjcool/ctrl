@@ -22,6 +22,7 @@ import type {
 } from "@earendil-works/pi-ai"
 import type { Session } from "./log.ts"
 import type { MemoryStore } from "./memory.ts"
+import { beginSlow, timed } from "../server/slow-op.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
 import type {
   LlmClient,
@@ -135,8 +136,14 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   let inCompaction = false
 
   failDanglingCalls(session)
-  const history = buildHistory(session.events())
-  const windowStart = windowOf(session.events())
+  const contextSource = session.events()
+  const prepared = timed(
+    "turn.context",
+    () => ({ history: buildHistory(contextSource), windowStart: windowOf(contextSource) }),
+    () => ({ events: contextSource.length, chars: JSON.stringify(contextSource).length }),
+  )
+  const history = prepared.history
+  const windowStart = prepared.windowStart
   session.appendUserMessage(opts.input)
 
   const recallBlock = recallInto(opts, session, memoriesRecalled)
@@ -543,10 +550,13 @@ function buildSdkTools(
         session.appendToolCall(call)
         const after = session.events().length
         let result: ToolResult
+        const span = beginSlow("turn.tool")
         try {
           result = await executeTool(tool, args, toolContext)
         } catch (error) {
           result = { ok: false, output: error instanceof Error ? error.message : String(error) }
+        } finally {
+          span.end({ tool: tool.name })
         }
         session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: result.output })
         for (const event of session.events().slice(after)) {

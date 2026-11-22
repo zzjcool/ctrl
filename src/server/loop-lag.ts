@@ -18,6 +18,11 @@ export interface LoopLagHandle {
   stop: () => void
 }
 
+export interface CpuSample {
+  user: number
+  system: number
+}
+
 export interface LoopLagOptions {
   intervalMs?: number
   warnMs?: number
@@ -25,6 +30,7 @@ export interface LoopLagOptions {
   tasks?: () => string
   write?: (line: string) => void
   now?: () => number
+  cpuUsage?: () => CpuSample
 }
 
 export interface TaskSources {
@@ -81,18 +87,23 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
     ((line: string): void => {
       process.stdout.write(`${line}\n`)
     })
+  const cpuUsage = options.cpuUsage ?? process.cpuUsage
   let window: number[] = []
   let last = now()
+  let lastCpu = cpuUsage()
   let windowStart = last
   const timer = setInterval(() => {
     const tick = now()
     const gapMs = tick - last
     last = tick
+    const sampled = cpuUsage()
+    const cpuMs = (sampled.user + sampled.system - lastCpu.user - lastCpu.system) / 1000
+    lastCpu = sampled
     const lagMs = Math.max(0, gapMs - intervalMs)
     window.push(lagMs)
     if (lagMs > warnMs) {
       write(
-        `loop-lag: BLOCKED ${round(gapMs)}ms (lag ${round(lagMs)}ms) at ${new Date().toISOString()} tasks=${labelTasks(options)}`,
+        `loop-lag: BLOCKED ${round(gapMs)}ms (lag ${round(lagMs)}ms) at ${new Date().toISOString()} tasks=${labelTasks(options)} cpu=${round(Math.max(0, cpuMs))}ms`,
       )
     }
     const elapsedMs = tick - windowStart

@@ -20,6 +20,7 @@ import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, n
 import type { AppContext } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
 import { readSidecar } from "./sidecar.ts"
+import { beginSlow } from "./slow-op.ts"
 
 const processStartedAt = Date.now()
 
@@ -232,6 +233,24 @@ async function runTurnOnce(
   origin: UsageKind,
   onDelta?: LlmDelta,
 ): Promise<void> {
+  const span = beginSlow("turn.total")
+  const before = log.events().length
+  try {
+    await runTurnBody(ctx, log, text, signal, origin, onDelta, before)
+  } finally {
+    span.end({ events: Math.max(0, log.events().length - before) })
+  }
+}
+
+async function runTurnBody(
+  ctx: AppContext,
+  log: Session,
+  text: string,
+  signal: AbortSignal,
+  origin: UsageKind,
+  onDelta: LlmDelta | undefined,
+  before: number,
+): Promise<void> {
   const meta = log.meta()
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
   const cwd = sidecar?.cwd ?? meta.cwd
@@ -244,7 +263,6 @@ async function runTurnOnce(
     throw error
   }
 
-  const before = log.events().length
   const sink = origin === "wake" ? jobLifecycleSession(log) : log
   const session = attachmentSink(sink, ctx.attachments, (text) => {
     log.appendUserMessage(text)

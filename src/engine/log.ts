@@ -633,16 +633,28 @@ export function closeStore(paths?: DurablePaths): void {
   }
 }
 
-export function readSessionEvents(paths: DurablePaths, sessionId: string): SessionEvent[] | undefined {
+export type EventsCacheLabel = "hit" | "miss" | "n/a"
+
+export function readSessionEvents(
+  paths: DurablePaths,
+  sessionId: string,
+  cache: EventsCacheLabel = "n/a",
+): SessionEvent[] | undefined {
   const handle = openStore(paths)
   if (!handle) return undefined
   try {
-    const rows = timed("events.read", () =>
-      handle.db.prepare(
-        "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq",
-      ).all(sessionId),
+    let rows: Record<string, unknown>[] = []
+    const selected = timed(
+      "events.read",
+      () => {
+        rows = handle.db.prepare(
+          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq",
+        ).all(sessionId)
+        return rows
+      },
+      () => ({ bytes: dataBytes(rows), rows: rows.length, cache }),
     )
-    return rows.map((row, seq) => ({
+    return selected.map((row, seq) => ({
       id: String(row.id),
       seq,
       ts: String(row.ts),
@@ -652,6 +664,12 @@ export function readSessionEvents(paths: DurablePaths, sessionId: string): Sessi
   } catch {
     return undefined
   }
+}
+
+function dataBytes(rows: Record<string, unknown>[]): number {
+  let total = 0
+  for (const row of rows) total += Buffer.byteLength(String(row.data_json))
+  return total
 }
 
 function fallbackModel(): string {
@@ -976,7 +994,10 @@ export class Session {
   }
 
   append(event: EventDraft): SessionEvent {
+    return timed("turn.append", () => this.appendOnce(event), () => ({ type: event.type }))
+  }
 
+  private appendOnce(event: EventDraft): SessionEvent {
     const seq = physicalLineCount(this.eventsFile)
     const record = { ...event, seq } as SessionEvent
     appendRecord(this.eventsFile, record)
@@ -1027,7 +1048,7 @@ export class Session {
     if (cached !== undefined) return cached.slice()
     const source = sourceSignature(this.eventsFile)
     const dataVersion = storeDataVersion(this.paths)
-    const events = Object.freeze(this.replay())
+    const events = Object.freeze(this.replay("miss"))
     this.eventsCache = { events, epoch: writeEpoch, store: storeEpoch, source, dataVersion }
     return events.slice()
   }
@@ -1041,8 +1062,8 @@ export class Session {
     return cache.events
   }
 
-  replay(): SessionEvent[] {
-    const indexed = readSessionEvents(this.paths, this.sessionId)
+  replay(cache: EventsCacheLabel = "n/a"): SessionEvent[] {
+    const indexed = readSessionEvents(this.paths, this.sessionId, cache)
     if (indexed !== undefined) return indexed.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
     const records = readRecordsWithStats<unknown>(this.eventsFile).records
     return records.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
