@@ -19,6 +19,7 @@ import {
 } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { readAutoApplyConfig } from "../server/auto-apply.ts"
+import { registerTask } from "../server/task-registry.ts"
 import { uiOnlyScope } from "../server/ui-only-scope.ts"
 import { PACKAGE_JSON, manualMergeDecision, parseNameStatus, touchesPackageJson } from "./apply.ts"
 import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
@@ -288,6 +289,7 @@ export class SelfEditGate {
   async handleExit(exit: SelfEditExit): Promise<Proposal | undefined> {
     const pending = this.pending.get(exit.id) ?? this.recoverPending(exit.id)
     if (pending === undefined) return undefined
+    const task = registerTask("selfedit")
     try {
       return await this.settle(pending, exit)
     } catch (error) {
@@ -296,6 +298,7 @@ export class SelfEditGate {
       this.pending.delete(exit.id)
       this.releasePending(exit.id)
       await this.returnToBase()
+      task.unregister()
     }
   }
 
@@ -352,6 +355,15 @@ export class SelfEditGate {
   }
 
   async apply(id: string): Promise<Proposal> {
+    const task = registerTask("promote")
+    try {
+      return await this.merge(id)
+    } finally {
+      task.unregister()
+    }
+  }
+
+  private async merge(id: string): Promise<Proposal> {
     const db = this.requireDb()
     const proposal = this.requireProposal(id)
     if (proposal.status !== "open") {

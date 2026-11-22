@@ -1,3 +1,5 @@
+import { activeTaskNames, registerTask } from "./task-registry.ts"
+
 export const LAG_WARN_MS = 200
 
 const DEFAULT_INTERVAL_MS = 50
@@ -30,42 +32,25 @@ export interface TaskSources {
   dreams: { running: boolean }
 }
 
-const declaredTasks = new Set<string>()
-
-const activeTasks = new Map<string, number>()
-
-export function registerTaskNames(names: string[]): void {
-  for (const name of names) {
-    const trimmed = name.trim()
-    if (trimmed !== "") declaredTasks.add(trimmed)
-  }
-}
-
 export function withTaskLabel<T>(name: string, fn: () => T): T {
-  const count = (activeTasks.get(name) ?? 0) + 1
-  activeTasks.set(name, count)
-  const release = (): void => {
-    const left = (activeTasks.get(name) ?? 1) - 1
-    if (left > 0) activeTasks.set(name, left)
-    else activeTasks.delete(name)
-  }
+  const handle = registerTask(name)
   let result: T
   try {
     result = fn()
   } catch (error) {
-    release()
+    handle.unregister()
     throw error
   }
-  if (result instanceof Promise) return result.finally(release) as T
-  release()
+  if (result instanceof Promise) return result.finally(() => handle.unregister()) as T
+  handle.unregister()
   return result
 }
 
 export function describeRunningTasks(ctx: TaskSources, sessionId: string): string {
-  const names: string[] = []
-  if (ctx.turns.isRunning(sessionId)) names.push("turn")
-  if (ctx.dreams.running) names.push("dream")
-  return names.length === 0 ? "none" : names.join(",")
+  const names = new Set(activeTaskNames())
+  if (ctx.turns.isRunning(sessionId)) names.add("turn")
+  if (ctx.dreams.running) names.add("dream")
+  return names.size === 0 ? "none" : [...names].sort().join(",")
 }
 
 export function summarizeLag(samples: number[]): LagSummary {
@@ -152,8 +137,7 @@ function labelTasks(options: LoopLagOptions): string {
       if (trimmed !== "" && trimmed !== "none" && !labels.includes(trimmed)) labels.push(trimmed)
     }
   }
-  for (const name of activeTasks.keys()) if (!labels.includes(name)) labels.push(name)
+  for (const name of activeTaskNames()) if (!labels.includes(name)) labels.push(name)
   if (labels.length > 0) return labels.join(",")
-  if (authoritative) return "none"
-  return declaredTasks.size > 0 ? "none" : "unknown"
+  return authoritative ? "none" : "unknown"
 }

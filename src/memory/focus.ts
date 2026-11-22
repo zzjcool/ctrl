@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
+import { timed } from "../server/slow-op.ts"
 
 export const FOCUS_STATES = ["open", "doing", "blocked", "review", "done", "dropped"] as const
 export type FocusState = (typeof FOCUS_STATES)[number]
@@ -139,10 +140,10 @@ export function isStale(item: FocusItem, now: Date = new Date()): boolean {
 export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusItem[] {
   const includeDone = opts.includeDone === true
   const limit = clampLimit(opts.limit)
-  const rows = (
+  const rows = timed("focus.list", () =>
     includeDone
       ? db.prepare("SELECT * FROM focus").all()
-      : db.prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')").all()
+      : db.prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')").all(),
   ) as unknown[]
   return rows
     .map(mapRow)

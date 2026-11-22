@@ -26,6 +26,7 @@ import type {
   SessionMeta,
   ToolCall,
 } from "./types.ts"
+import { timed } from "../server/slow-op.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -636,9 +637,11 @@ export function readSessionEvents(paths: DurablePaths, sessionId: string): Sessi
   const handle = openStore(paths)
   if (!handle) return undefined
   try {
-    const rows = handle.db.prepare(
-      "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq",
-    ).all(sessionId)
+    const rows = timed("events.read", () =>
+      handle.db.prepare(
+        "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq",
+      ).all(sessionId),
+    )
     return rows.map((row, seq) => ({
       id: String(row.id),
       seq,
@@ -668,6 +671,10 @@ function parseJsonRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 function readSessionSummary(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
+  return timed("session.meta", () => readSessionSummaryOnce(paths, sessionId))
+}
+
+function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
   const handle = openStore(paths)
   if (handle === undefined) return undefined
   try {
@@ -721,7 +728,7 @@ export function syncEvent(paths: DurablePaths, sessionId: string, event: Session
   const handle = openForSync(paths)
   if (!handle) return
   try {
-    writeEvent(handle.db, sessionId, event)
+    timed("session.append", () => writeEvent(handle.db, sessionId, event))
     saveManifest(handle.db, paths)
   } catch {
 
