@@ -24,7 +24,7 @@ type Body = { rendered: string }
 
 type PartialEl = { body: Body }
 
-type Snapshot = { text: string; shown: number; drawn: number; raf: number; row: PartialEl | null }
+type Snapshot = { text: string; shown: number; drawn: number; max: number; raf: number; row: PartialEl | null }
 
 type RevealApi = {
   revealPush: (text: string) => void
@@ -38,6 +38,7 @@ type RevealApi = {
   safeRevealPrefix: (text: string, shown: number) => string
   snapshot: () => Snapshot
   forceShown: (value: number) => void
+  forceMax: (value: number) => void
 }
 
 type Visibility = "visible" | "hidden" | "missing"
@@ -48,14 +49,15 @@ type Replay = {
   frames: Map<number, () => void>
   pump: () => void
   paints: string[]
+  warnings: string[]
   setVisibility: (value: Visibility) => void
 }
 
 const revealBody = [
   revealSource,
   `return { revealPush, revealFrame, revealStep, revealPaint, revealShowAll, revealReset, revealResume, revealStop, safeRevealPrefix,`,
-  `  snapshot: () => ({ text: revealText, shown: revealShown, drawn: revealDrawn, raf: revealRaf, row: revealRow }),`,
-  `  forceShown: (value) => { revealShown = value } }`,
+  `  snapshot: () => ({ text: revealText, shown: revealShown, drawn: revealDrawn, max: revealVisibleMax, raf: revealRaf, row: revealRow }),`,
+  `  forceShown: (value) => { revealShown = value }, forceMax: (value) => { revealVisibleMax = value } }`,
 ].join("\n")
 
 function replay(options: { reduced?: boolean; visibility?: Visibility } = {}): Replay {
@@ -80,24 +82,31 @@ function replay(options: { reduced?: boolean; visibility?: Visibility } = {}): R
   setVisibility(options.visibility ?? "visible")
   const state: { partialEl: PartialEl | null } = { partialEl: null }
   const paints: string[] = []
+  const warnings: string[] = []
   const renderProse = (container: Body, text: string) => {
     const rendered = String(text)
     container.rendered = rendered
     paints.push(rendered)
   }
-  const factory = new Function("state", "window", "document", "renderProse", revealBody) as (
+  const fakeConsole = {
+    warn: (message: unknown) => {
+      warnings.push(String(message))
+    },
+  }
+  const factory = new Function("state", "window", "document", "renderProse", "console", revealBody) as (
     state: { partialEl: PartialEl | null },
     window: unknown,
     document: { visibilityState?: string },
     renderProse: (container: Body, text: string) => void,
+    console: { warn: (message: unknown) => void },
   ) => RevealApi
-  const api = factory(state, fakeWindow, fakeDocument, renderProse)
+  const api = factory(state, fakeWindow, fakeDocument, renderProse, fakeConsole)
   const pump = () => {
     const pending = [...frames.entries()]
     frames.clear()
     for (const [, callback] of pending) callback()
   }
-  return { state, api, frames, pump, paints, setVisibility }
+  return { state, api, frames, pump, paints, warnings, setVisibility }
 }
 
 function node(): PartialEl {
@@ -177,24 +186,123 @@ test("a fresh partial row restarts the reveal from zero", () => {
   assert.ok(ui.api.snapshot().shown > 0 && ui.api.snapshot().shown < 10)
 })
 
-test("safeRevealPrefix holds back an unclosed code fence and keeps plain text intact", () => {
+test("safeRevealPrefix keeps an unclosed code fence and grows the code body with the reveal", () => {
   const open = "abc\n```js\ncode"
+  for (let shown = 0; shown <= open.length; shown += 1) {
+    assert.equal(ui_safe(open, shown), open.slice(0, shown), `shown ${shown} must be the plain prefix`)
+  }
+
   assert.equal(ui_safe(open, 0), "")
   assert.equal(ui_safe(open, 4), "abc\n")
   assert.equal(ui_safe(open, 6), "abc\n``", "two backticks are not a fence yet")
-  assert.equal(ui_safe(open, 7), "abc\n", "the third backtick opens a fence, so the prefix retreats to before it")
-  assert.equal(ui_safe(open, 8), "abc\n")
-  assert.equal(ui_safe(open, open.length), "abc\n", "one fence never balances out")
+  assert.equal(ui_safe(open, 7), "abc\n```", "the third backtick opens a fence and stays visible")
+  assert.equal(ui_safe(open, 8), "abc\n```j")
+  assert.equal(ui_safe(open, open.length), open, "an unclosed fence shows the code that already arrived")
 
   const closed = "abc\n```\ncode\n```\ntail"
   assert.equal(ui_safe(closed, closed.length), closed)
-  assert.equal(ui_safe(closed, 12), "abc\n", "the fence is still open at 12 characters")
-
-  const inside = "abc\n```\ncode\n```\nta"
-  assert.equal(ui_safe(inside, inside.length), inside)
+  assert.equal(ui_safe(closed, 12), closed.slice(0, 12), "a prefix stops inside the fence body, not before it")
 
   assert.equal(ui_safe("hello world", 5), "hello")
   assert.equal(ui_safe("hello world", 400), "hello world")
+})
+
+test("an unclosed fence grows monotonically from the first frame to the last", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  const text = `intro\n\`\`\`js\n${"const n = 1\n".repeat(40)}`
+  ui.api.revealPush(text)
+
+  const lengths: number[] = []
+  while (ui.frames.size) {
+    ui.pump()
+    const rendered: string = ui.state.partialEl.body.rendered
+    lengths.push(rendered.length)
+    assert.equal(text.slice(0, rendered.length), rendered, "every painted frame is a clean prefix of the answer")
+  }
+
+  assert.ok(lengths.length > 3, `the reveal only painted ${lengths.length} frames`)
+  for (let index = 0; index < lengths.length; index += 1) {
+    const previous = index === 0 ? 0 : lengths[index - 1]
+    assert.ok(lengths[index] >= previous, `frame ${index} went from ${previous} to ${lengths[index]} visible characters`)
+  }
+  assert.equal(lengths[lengths.length - 1], text.length, "the last frame shows everything")
+})
+
+test("a poll that grows the answer past an unclosed fence never shrinks the painted prefix", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  const head = "intro\n```js\n"
+  const first = `${head}${"a".repeat(395 - head.length)}`
+  assert.equal(first.length, 395)
+  ui.api.revealPush(first)
+  settle(ui)
+  assert.equal(ui.state.partialEl.body.rendered, first, "the settled first poll shows the whole code block")
+  assert.equal(ui.paints[ui.paints.length - 1], first)
+  assert.equal(ui.api.snapshot().shown, 395)
+
+  const second = `${first}${"b".repeat(200)}`
+  assert.equal(second.length, 595)
+  ui.api.revealPush(second)
+  assert.equal(ui.frames.size, 1, "the next poll resumes the reveal instead of finishing on the spot")
+
+  const lengths = ui.paints.map((paint) => paint.length)
+  while (ui.frames.size) {
+    ui.pump()
+    const rendered: string = ui.state.partialEl.body.rendered
+    lengths.push(rendered.length)
+    assert.equal(second.slice(0, rendered.length), rendered)
+  }
+
+  for (let index = 1; index < lengths.length; index += 1) {
+    assert.ok(
+      lengths[index] >= lengths[index - 1],
+      `paint ${index} collapsed from ${lengths[index - 1]} to ${lengths[index]} visible characters`,
+    )
+  }
+  assert.ok(lengths.includes(395), "the poll boundary starts from the length that was already on screen")
+  assert.equal(lengths[lengths.length - 1], 595)
+  assert.equal(ui.state.partialEl.body.rendered, second)
+  assert.deepEqual(ui.warnings, [], "the monotonicity watchdog must stay quiet on a normal poll")
+})
+
+test("a finished answer with an unbalanced fence is still rendered in full", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  const text = "intro\n```js\nconst a = 1\n\n```\nnaked fence above\n\ntail\n```\nafter"
+  ui.api.revealPush(text)
+  settle(ui)
+  assert.equal(ui.state.partialEl.body.rendered, text, "a complete answer is never trimmed back to a fence")
+  assert.equal(ui.api.snapshot().shown, text.length)
+
+  const stuck = replay()
+  stuck.state.partialEl = node()
+  const lone = "only\n```\nnever closed"
+  stuck.api.revealPush(lone)
+  settle(stuck)
+  assert.equal(stuck.state.partialEl.body.rendered, lone)
+})
+
+test("the monotonicity watchdog warns without changing what is painted", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  ui.api.revealPush("abcdefgh")
+  ui.api.revealStop()
+  ui.api.forceShown(6)
+  ui.api.revealPaint()
+  assert.equal(ui.api.snapshot().max, 6)
+  assert.equal(ui.state.partialEl.body.rendered, "abcdef")
+  assert.deepEqual(ui.warnings, [])
+
+  ui.api.forceShown(3)
+  ui.api.revealPaint()
+  assert.equal(ui.warnings.length, 1, "a shorter prefix is reported once")
+  assert.match(ui.warnings[0], /went backwards/)
+  assert.equal(ui.state.partialEl.body.rendered, "abc", "the watchdog reports but never rewrites the frame")
+  assert.equal(ui.api.snapshot().max, 6, "the high water mark is not lowered by the bad frame")
+
+  ui.api.revealReset()
+  assert.equal(ui.api.snapshot().max, 0, "a reset clears the high water mark")
 })
 
 test("safeRevealPrefix never slices an emoji or a surrogate pair in half", () => {
@@ -210,7 +318,7 @@ test("safeRevealPrefix never slices an emoji or a surrogate pair in half", () =>
     assert.equal(text.slice(0, prefix.length), prefix, `shown ${shown} is not a prefix of the answer`)
   }
   assert.equal(ui_safe(text, text.length), text, "a full reveal keeps every character")
-  assert.equal(ui_safe("😀\n```\nx", 6), "😀\n", "an open fence after an emoji still retreats to a clean boundary")
+  assert.equal(ui_safe("😀\n```\nx", 6), "😀\n```", "an open fence after an emoji keeps the fence and its body")
 })
 
 test("revealStep reports that it is done once the shown text reaches the target", () => {
@@ -295,9 +403,16 @@ test("a settled reveal paints the whole answer even when its fence never closes"
   ui.state.partialEl = node()
   const text = "intro\n```js\nconst a = 1"
   ui.api.revealPush(text)
-  ui.pump()
-  assert.equal(ui.state.partialEl.body.rendered, "intro\n", "the mid-reveal prefix stays out of the open fence")
-  settle(ui)
+  const seen: string[] = []
+  while (ui.frames.size) {
+    ui.pump()
+    seen.push(ui.state.partialEl.body.rendered)
+  }
+  assert.ok(
+    seen.some((frame) => frame.includes("```js")),
+    `no frame ever showed the open fence: ${JSON.stringify(seen)}`,
+  )
+  for (const frame of seen) assert.equal(text.slice(0, frame.length), frame, "every frame is the head of the answer")
   assert.equal(ui.state.partialEl.body.rendered, text, "the last frame must show everything that arrived")
 })
 
