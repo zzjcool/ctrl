@@ -51,6 +51,7 @@ test("blank window with no labels prints unknown", async () => {
       clock += 260
       return clock
     },
+    cpuUsage: () => ({ user: 0, system: 0 }),
     write: (line) => {
       lines.push(line)
     },
@@ -58,7 +59,7 @@ test("blank window with no labels prints unknown", async () => {
   await waitFor(() => lines.length > 0)
   handle.stop()
   assert.ok(lines.length > 0)
-  assert.match(lines[0], /^loop-lag: BLOCKED 260ms \(lag 255ms\) at \S+ tasks=unknown$/)
+  assert.match(lines[0], /^loop-lag: BLOCKED 260ms \(lag 255ms\) at \S+ tasks=unknown cpu=0ms$/)
 })
 
 test("a running task provider is named in the blocked line", async () => {
@@ -71,6 +72,7 @@ test("a running task provider is named in the blocked line", async () => {
       clock += 260
       return clock
     },
+    cpuUsage: () => ({ user: 0, system: 0 }),
     write: (line) => {
       lines.push(line)
     },
@@ -78,7 +80,7 @@ test("a running task provider is named in the blocked line", async () => {
   await waitFor(() => lines.length > 0)
   handle.stop()
   assert.ok(lines.length > 0)
-  assert.match(lines[0], / tasks=turn$/)
+  assert.match(lines[0], / tasks=turn cpu=0ms$/)
 })
 
 test("withTaskLabel is merged into the blocked line while it runs", async () => {
@@ -99,6 +101,7 @@ test("withTaskLabel is merged into the blocked line while it runs", async () => 
       clock += 260
       return clock
     },
+    cpuUsage: () => ({ user: 0, system: 0 }),
     write: (line) => {
       lines.push(line)
     },
@@ -108,7 +111,7 @@ test("withTaskLabel is merged into the blocked line while it runs", async () => 
   release()
   assert.equal(await running, "done")
   assert.ok(lines.length > 0)
-  assert.match(lines[0], / tasks=sweep$/)
+  assert.match(lines[0], / tasks=sweep cpu=0ms$/)
 })
 
 test("each summary window resets after it is printed", async () => {
@@ -135,4 +138,57 @@ test("each summary window resets after it is printed", async () => {
     assert.equal(match[1], "1")
     assert.equal(match[2], "1")
   }
+})
+
+test("a blocked line ends with the cpu consumed since the previous tick", async () => {
+  const lines: string[] = []
+  let clock = 0
+  let spent = 0
+  const handle = startLoopLagMonitor({
+    intervalMs: 5,
+    tasks: () => "turn",
+    now: () => {
+      clock += 3603.5
+      return clock
+    },
+    cpuUsage: () => {
+      const sample = { user: spent, system: 0 }
+      spent += 52_300
+      return sample
+    },
+    write: (line) => {
+      lines.push(line)
+    },
+  })
+  await waitFor(() => lines.length > 0)
+  handle.stop()
+  const line = lines[0] ?? ""
+  assert.match(line, /^loop-lag: BLOCKED 3603\.5ms \(lag 3598\.5ms\) at \S+ tasks=turn cpu=52\.3ms$/)
+})
+
+test("a frozen process reports far less cpu than wall time", async () => {
+  const lines: string[] = []
+  let clock = 0
+  let spent = 0
+  const handle = startLoopLagMonitor({
+    intervalMs: 5,
+    now: () => {
+      clock += 3603.5
+      return clock
+    },
+    cpuUsage: () => {
+      const sample = { user: spent, system: 1_000 }
+      spent += 4_000
+      return sample
+    },
+    write: (line) => {
+      lines.push(line)
+    },
+  })
+  await waitFor(() => lines.length > 0)
+  handle.stop()
+  const wall = Number(/BLOCKED ([\d.]+)ms/.exec(lines[0] ?? "")?.[1])
+  const cpu = Number(/cpu=([\d.]+)ms/.exec(lines[0] ?? "")?.[1])
+  assert.ok(wall > 3600)
+  assert.ok(cpu < 10, `cpu=${cpu} must stay far below wall=${wall}`)
 })

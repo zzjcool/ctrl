@@ -12,6 +12,7 @@ import type {
   LlmToolSpec,
   LlmUsage,
 } from "./types.ts"
+import { beginSlow, timed, type SlowSpan } from "../server/slow-op.ts"
 
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
 export const DEFAULT_LLM_BASE_URL = "http://localhost:3425/v1"
@@ -102,6 +103,7 @@ export function createChatCompletionsClient(
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const policy = requestPolicy(req, reasoningEffort, attempts)
       const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
+      const payload = serializeRequest(body)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
@@ -114,7 +116,7 @@ export function createChatCompletionsClient(
               authorization: `Bearer ${apiKey}`,
               "content-type": "application/json",
             },
-            body: JSON.stringify(body),
+            body: payload,
             signal: req.signal,
           })
         } catch (error) {
@@ -157,12 +159,14 @@ export function createChatCompletionsClient(
         ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens),
         stream: true,
       }
+      const payload = serializeRequest(body)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true })
         let response: Response | undefined
+        const ttfb = beginSlow("turn.ttfb")
         try {
           response = await fetchImpl(endpoint, {
             method: "POST",
@@ -171,7 +175,7 @@ export function createChatCompletionsClient(
               "content-type": "application/json",
               accept: "text/event-stream",
             },
-            body: JSON.stringify(body),
+            body: payload,
             signal: req.signal,
           })
         } catch (error) {
@@ -182,12 +186,13 @@ export function createChatCompletionsClient(
 
         if (response !== undefined) {
           if (!response.ok) {
+            ttfb.end()
             const failure = await httpFailure(response, endpoint)
             if (!isRetryableStatus(response.status)) throw failure
             lastError = failure
           } else {
             try {
-              return await readStreamResponse(response, onDelta)
+              return await readStreamResponse(response, onDelta, ttfb)
             } catch (error) {
               if (req.signal?.aborted) throw new Error("LLM request aborted")
               lastError = error instanceof Error ? error : new Error(String(error))
@@ -402,6 +407,18 @@ function clipBody(text: string): string {
   return clipSnippet(compact)
 }
 
+function serializeRequest(body: ChatCompletionRequestBody): string {
+  let payload = ""
+  return timed("turn.request", () => {
+    payload = JSON.stringify(body)
+    return payload
+  }, () => ({ bytes: Buffer.byteLength(payload) }))
+}
+
+function hrNow(): number {
+  return Number(process.hrtime.bigint()) / 1e6
+}
+
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -444,14 +461,21 @@ interface StreamState {
   done: boolean
 }
 
-async function readStreamResponse(response: Response, onDelta: LlmDelta): Promise<LlmResponse> {
+async function readStreamResponse(response: Response, onDelta: LlmDelta, ttfb?: SlowSpan): Promise<LlmResponse> {
   const contentType = response.headers.get("content-type") ?? ""
-  if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta)
+  if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta, ttfb)
   const reader = response.body?.getReader()
   if (reader === undefined) {
+    ttfb?.end()
     throw new Error(`Invalid LLM response: missing stream (content-type=${contentType === "" ? "<none>" : contentType})`)
   }
   const decoder = new TextDecoder()
+  const sse = beginSlow("turn.sse")
+  let chunks = 0
+  let sumMs = 0
+  let maxMs = 0
+  let maxGapMs = 0
+  let waitStart = 0
   const state: StreamState = {
     text: "",
     thinking: "",
@@ -465,6 +489,11 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
     while (!state.done) {
       const chunk = await reader.read()
       if (chunk.done) break
+      const arrived = hrNow()
+      if (chunks > 0) maxGapMs = Math.max(maxGapMs, arrived - waitStart)
+      chunks += 1
+      ttfb?.end()
+      const parseStart = arrived
       buffer += decoder.decode(chunk.value, { stream: true })
       let cut = buffer.indexOf("\n")
       while (cut >= 0) {
@@ -473,11 +502,17 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
         if (readStreamLine(line, state, onDelta)) break
         cut = buffer.indexOf("\n")
       }
+      const parseMs = hrNow() - parseStart
+      sumMs += parseMs
+      maxMs = Math.max(maxMs, parseMs)
+      waitStart = hrNow()
     }
     if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta)
   } catch (error) {
+    sse.end({ chunks, sumMs, maxMs, maxGapMs })
     throw new Error(`${describeError(error)} [${partialSummary(state)}]`)
   }
+  sse.end({ chunks, sumMs, maxMs, maxGapMs })
   if (state.done) {
     try {
       await reader.cancel()
@@ -500,8 +535,9 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
   }
 }
 
-async function readWholeResponse(response: Response, onDelta: LlmDelta): Promise<LlmResponse> {
+async function readWholeResponse(response: Response, onDelta: LlmDelta, ttfb?: SlowSpan): Promise<LlmResponse> {
   const read = await readResponseText(response)
+  ttfb?.end()
   if (!read.ok) throw read.error
   let payload: unknown
   try {

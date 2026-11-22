@@ -6,6 +6,7 @@ import {
   RATE_LIMIT_MS,
   SLOW_MS,
   __resetSlowOpForTests,
+  beginSlow,
   flushSlowOps,
   recordSlow,
   setSlowOpEnabled,
@@ -109,4 +110,95 @@ test("a disabled slow op leaves no timer behind", async () => {
   flushSlowOps()
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.deepEqual(lines, ["slow: op.timer 60.0ms"])
+})
+
+test("timed records the meta the callback returns once the work is done", () => {
+  let calls = 0
+  const value = timed(
+    "op.meta",
+    () => {
+      spin(60)
+      return "measured"
+    },
+    () => {
+      calls += 1
+      return { rows: 7, cache: "miss", osanm: true }
+    },
+  )
+  assert.equal(value, "measured")
+  assert.equal(calls, 1)
+  assert.deepEqual(
+    flushSlowOps().map((line) => line.replace(/ [\d.]+ms /, " <ms> ")),
+    ["slow: op.meta <ms> rows=7 cache=miss osanm=true"],
+  )
+})
+
+test("the meta callback is never called below the threshold", () => {
+  let calls = 0
+  const meta = (): { n: number } => {
+    calls += 1
+    return { n: calls }
+  }
+  timed("op.quiet", () => 1, meta)
+  recordSlow("op.quiet2", SLOW_MS - 1, { n: 1 })
+  timed("op.quiet3", () => 1, meta)
+  assert.equal(calls, 0)
+  assert.deepEqual(flushSlowOps(), [])
+  setSlowOpEnabled(false)
+  timed("op.off", () => 1, meta)
+  assert.equal(calls, 0)
+})
+
+test("meta values are clipped at two hundred characters", () => {
+  const long = "x".repeat(500)
+  recordSlow("op.long", 60, { body: long })
+  const line = flushSlowOps()[0] ?? ""
+  const value = line.slice("slow: op.long 60.0ms body=".length)
+  assert.equal(value, `${"x".repeat(200)}…`)
+})
+
+test("only the first five meta keys survive", () => {
+  recordSlow("op.many", 60, { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 })
+  assert.deepEqual(flushSlowOps(), ["slow: op.many 60.0ms a=1 b=2 c=3 d=4 e=5"])
+})
+
+test("numbers keep one decimal and integers stay whole", () => {
+  recordSlow("op.numbers", 60, { chunks: 312, sumMs: 54.24, maxMs: 9.06, maxGapMs: 3601.2 })
+  assert.deepEqual(flushSlowOps(), ["slow: op.numbers 60.0ms chunks=312 sumMs=54.2 maxMs=9.1 maxGapMs=3601.2"])
+})
+
+test("beginSlow measures across awaits and reports on end", async () => {
+  const span = beginSlow("op.span")
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const ms = span.end({ phase: "after" })
+  assert.ok(ms >= 55, `end() must return the elapsed milliseconds, got ${ms}`)
+  const lines = flushSlowOps()
+  assert.equal(lines.length, 1)
+  assert.match(lines[0] ?? "", /^slow: op\.span \d+\.\dms phase=after$/)
+})
+
+test("a second end on the same span keeps the first measurement only", async () => {
+  const span = beginSlow("op.once")
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const first = span.end({ mark: "first" })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const second = span.end({ mark: "second" })
+  assert.ok(second > first, "end() still returns the elapsed time")
+  assert.deepEqual(
+    flushSlowOps().map((line) => line.replace(/ [\d.]+ms/, " <ms>")),
+    ["slow: op.once <ms> mark=first"],
+  )
+})
+
+test("a span below the threshold records nothing", () => {
+  const span = beginSlow("op.short")
+  assert.ok(span.end() < SLOW_MS)
+  assert.deepEqual(flushSlowOps(), [])
+})
+
+test("the formatted line carries the documented sse shape", () => {
+  recordSlow("turn.sse", 812.3, { chunks: 312, sumMs: 54.2, maxMs: 9.1, maxGapMs: 3601.2 })
+  assert.deepEqual(flushSlowOps(), [
+    "slow: turn.sse 812.3ms chunks=312 sumMs=54.2 maxMs=9.1 maxGapMs=3601.2",
+  ])
 })
