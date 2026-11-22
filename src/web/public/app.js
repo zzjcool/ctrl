@@ -1311,6 +1311,7 @@ let revealText = ""
 let revealShown = 0
 let revealDrawn = -1
 let revealPainted = ""
+let revealVisibleMax = 0
 let revealRaf = 0
 let revealRow = null
 
@@ -1326,30 +1327,15 @@ function revealVisible() {
   return visibility === undefined || visibility === "visible"
 }
 
-function revealFenceStart(text) {
-  let count = 0
-  let last = -1
-  let at = text.indexOf("```")
-  while (at >= 0) {
-    count += 1
-    last = at
-    at = text.indexOf("```", at + 3)
-  }
-  return count % 2 === 1 ? last : -1
-}
-
 function safeRevealPrefix(text, shown) {
   const source = typeof text === "string" ? text : String(text ?? "")
   const wanted = Number(shown)
-  const limit = Number.isFinite(wanted) ? Math.min(Math.max(Math.trunc(wanted), 0), source.length) : 0
-  let end = limit
+  let end = Number.isFinite(wanted) ? Math.min(Math.max(Math.trunc(wanted), 0), source.length) : 0
   if (end > 0 && end < source.length) {
     const unit = source.charCodeAt(end - 1)
     if (unit >= 0xd800 && unit <= 0xdbff) end -= 1
   }
-  const prefix = source.slice(0, end)
-  const fence = revealFenceStart(prefix)
-  return fence < 0 ? prefix : prefix.slice(0, fence)
+  return source.slice(0, end)
 }
 
 function revealPrefix() {
@@ -1362,6 +1348,12 @@ function revealPaint() {
   if (!node) return
   const at = Math.min(Math.floor(revealShown), revealText.length)
   const source = revealPrefix()
+  if (source.length < revealVisibleMax) {
+    console.warn(
+      `partial reveal went backwards: ${source.length} characters after ${revealVisibleMax}`,
+    )
+  }
+  if (source.length > revealVisibleMax) revealVisibleMax = source.length
   if (at === revealDrawn && source === revealPainted) return
   revealDrawn = at
   revealPainted = source
@@ -1385,6 +1377,7 @@ function revealReset() {
   revealShown = 0
   revealDrawn = -1
   revealPainted = ""
+  revealVisibleMax = 0
   revealRow = null
 }
 
@@ -1433,11 +1426,13 @@ function revealPush(text) {
     revealShown = 0
     revealDrawn = -1
     revealPainted = ""
+    revealVisibleMax = 0
   }
   const shrank = next.length < revealText.length
   revealText = next
   if (!Number.isFinite(revealShown) || revealShown < 0) revealShown = 0
   if (revealShown > next.length) revealShown = next.length
+  if (shrank) revealVisibleMax = 0
   if (revealReducedMotion() || shrank || revealShown >= next.length) {
     revealShowAll()
     return
