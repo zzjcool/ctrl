@@ -13,6 +13,7 @@
   --fg: #e6ebf2;
   --fg-body: #d3dbe5;
   --fg-dim: #97a3b2;
+  --fg-mute: #7f8a9a;
   --fg-faint: #6a7686;
   --line: #1d232c;
   --line-strong: #2a323d;
@@ -45,6 +46,7 @@
     --fg: #12181f;
     --fg-body: #26303b;
     --fg-dim: #55606d;
+    --fg-mute: #66707c;
     --fg-faint: #8b95a1;
     --line: #e6eaf0;
     --line-strong: #d3dae4;
@@ -1823,7 +1825,10 @@ body {
 
 .btn-apply:disabled,
 .btn-discard:disabled {
-  opacity: 0.45;
+  background: transparent;
+  border-color: var(--line);
+  color: var(--fg-mute);
+  font-weight: 400;
   cursor: default;
 }
 
