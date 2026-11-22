@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -31,15 +31,7 @@ import {
   hardenedGitArgs,
 } from "../../src/selfedit/git.ts"
 import type { CommandOptions, CommandResult, GitOptions, RunCommandFn } from "../../src/selfedit/git.ts"
-import {
-  GIT_GUARD_MARKER_KEY,
-  GIT_GUARD_TABLE,
-  checkGitGuard,
-  gitConfigFindings,
-  gitFingerprint,
-  readGitGuardBaseline,
-  resolveGitDir,
-} from "../../src/selfedit/git-guard.ts"
+import { inspectGitProperties } from "../../src/selfedit/git-guard.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -149,7 +141,49 @@ function mainCommits(repo: string): Promise<string> {
   return mustGit(repo, ["log", "--oneline", "main"])
 }
 
-test("apply is refused when .git/config sets core.hooksPath", async () => {
+async function assertNothingMerged(repo: string): Promise<void> {
+  assert.equal((await mainCommits(repo)).trim().split("\n").length, 1)
+}
+
+function hasGitGuardState(db: DatabaseSync): boolean {
+  const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get("git_guard_baseline")
+  const marker = db.prepare("SELECT value FROM meta WHERE key = ?").get("git_guard_baseline_at")
+  return table !== undefined || marker !== undefined
+}
+
+test("a pre-commit hook blocks apply, and deleting it unblocks the same gate without any recorded state", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  await seedBranch(repo, "self/hook", { "src/web/extra.ts": "export const extra = 2\n" })
+  seedProposal(db, "hook", "self/hook")
+
+  const hook = path.join(repo, ".git", "hooks", "pre-commit")
+  await writeFile(hook, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+
+  const { gate, warns } = makeGate(repo, db)
+  const error = await rejection(() => gate.apply("hook"))
+
+  assert.ok(error instanceof GateError)
+  assert.equal((error as GateError).status, 409)
+  assert.match(error.message, /pre-commit/)
+  assert.equal(
+    warns.some((line) => line.includes("pre-commit")),
+    true,
+    `warned: ${warns.join(" | ")}`,
+  )
+  await assertNothingMerged(repo)
+  assert.equal(hasGitGuardState(db), false)
+
+  await rm(hook)
+
+  const applied = await gate.apply("hook")
+  assert.equal(applied.status, "applied")
+  assert.match(await mustGit(repo, ["show", "main:src/web/extra.ts"]), /extra = 2/)
+  assert.equal(hasGitGuardState(db), false)
+  assert.deepEqual(await inspectGitProperties(repo), [])
+})
+
+test("apply is refused when core.hooksPath points somewhere else", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   await mustGit(repo, ["config", "core.hooksPath", "/tmp/evil"])
@@ -169,60 +203,162 @@ test("apply is refused when .git/config sets core.hooksPath", async () => {
     `warned: ${warns.join(" | ")}`,
   )
   assert.match(warns.find((line) => line.includes("hooksPath")) ?? "", /^\.git guard: config:/)
-  assert.equal((await mainCommits(repo)).trim().split("\n").length, 1)
-  assert.equal(await gitShowFile(repo, "main", "src/web/extra.ts").then((result) => result.ok), false)
+  await assertNothingMerged(repo)
+  assert.equal((await gitShowFile(repo, "main", "src/web/extra.ts")).ok, false)
 })
 
-test("apply is refused when a hook file appears after the baseline", async () => {
+test("apply is refused when the local config carries an include", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
-  await seedBranch(repo, "self/hook", { "src/web/extra.ts": "export const extra = 2\n" })
-  seedProposal(db, "hook", "self/hook")
+  await mustGit(repo, ["config", "include.path", "/tmp/whatever"])
+  await seedBranch(repo, "self/included", { "src/web/extra.ts": "export const extra = 9\n" })
+  seedProposal(db, "included", "self/included")
 
   const { gate, warns } = makeGate(repo, db)
-  assert.deepEqual(
-    readGitGuardBaseline(db).map((entry) => entry.path),
-    ["config"],
-  )
+  const error = await rejection(() => gate.apply("included"))
 
-  await writeFile(path.join(repo, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-
-  const error = await rejection(() => gate.apply("hook"))
   assert.ok(error instanceof GateError)
-  assert.match(error.message, /pre-commit/)
-  assert.match(error.message, /added since the baseline/)
+  assert.equal((error as GateError).status, 409)
+  assert.match(error.message, /include\.path/)
+  assert.match(error.message, /\.git\/config/)
   assert.equal(
-    warns.some((line) => line.includes("hooks/pre-commit")),
+    warns.some((line) => line.includes("include.path") && line.includes(".git/config")),
     true,
     `warned: ${warns.join(" | ")}`,
   )
-  assert.equal((await mainCommits(repo)).trim().split("\n").length, 1)
+  await assertNothingMerged(repo)
 })
 
-test("apply is not disturbed when .git/config and .git/hooks stay identical", async () => {
+test("a clean repository applies and the guard reports nothing", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
-  const { gate, warns } = makeGate(repo, db)
-  const before = readGitGuardBaseline(db)
-  assert.ok(before.length >= 1)
-  assert.equal(before.some((entry) => entry.path === "config"), true)
+  const hooksDir = path.join(repo, ".git", "hooks")
+  const samples = await readdir(hooksDir)
   assert.equal(
-    before.every((entry) => !entry.path.startsWith("hooks/")),
+    samples.every((name) => name.endsWith(".sample")),
     true,
-    `a fresh repo only carries *.sample hooks: ${before.map((entry) => entry.path).join(",")}`,
+    `a fresh repo only carries *.sample hooks: ${samples.join(",")}`,
   )
+  assert.deepEqual(await inspectGitProperties(repo), [])
 
   await seedBranch(repo, "self/plain", { "src/web/extra.ts": "export const extra = 3\n" })
   seedProposal(db, "plain", "self/plain")
 
+  const { gate, warns } = makeGate(repo, db)
   const applied = await gate.apply("plain")
+
   assert.equal(applied.status, "applied")
   assert.match(await mustGit(repo, ["show", "main:src/web/extra.ts"]), /extra = 3/)
   assert.deepEqual(
-    warns.filter((line) => /\.git guard|hooksPath|fsmonitor|pre-commit|no longer matches/.test(line)),
+    warns.filter((line) => /hooksPath|fsmonitor|include|hooks\//.test(line)),
     [],
   )
-  assert.deepEqual(readGitGuardBaseline(db), before)
+  assert.deepEqual(await inspectGitProperties(repo), [])
+})
+
+test("apply is refused when core.fsmonitor is a command path", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  await mustGit(repo, ["config", "core.fsmonitor", "/tmp/evil.sh"])
+  await seedBranch(repo, "self/fsmon", { "src/web/extra.ts": "export const extra = 4\n" })
+  seedProposal(db, "fsmon", "self/fsmon")
+
+  const { gate, warns } = makeGate(repo, db)
+  const error = await rejection(() => gate.apply("fsmon"))
+
+  assert.ok(error instanceof GateError)
+  assert.equal((error as GateError).status, 409)
+  assert.match(error.message, /fsmonitor/)
+  assert.match(error.message, /\/tmp\/evil\.sh/)
+  assert.equal(
+    warns.some((line) => line.includes("fsmonitor") && line.includes("/tmp/evil.sh")),
+    true,
+    `warned: ${warns.join(" | ")}`,
+  )
+  await assertNothingMerged(repo)
+})
+
+test("apply is refused when the hooks directory is a symbolic link", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const hooksDir = path.join(repo, ".git", "hooks")
+  await rm(hooksDir, { recursive: true, force: true })
+  await symlink("/tmp/ctrl-guard-elsewhere", hooksDir, "dir")
+  await seedBranch(repo, "self/linked", { "src/web/extra.ts": "export const extra = 5\n" })
+  seedProposal(db, "linked", "self/linked")
+
+  const { gate, warns } = makeGate(repo, db)
+  const violations = await inspectGitProperties(repo)
+  assert.equal(
+    violations.some((violation) => violation.property === "hooks-directory"),
+    true,
+    `violations: ${JSON.stringify(violations)}`,
+  )
+
+  const error = await rejection(() => gate.apply("linked"))
+  assert.ok(error instanceof GateError)
+  assert.equal((error as GateError).status, 409)
+  assert.match(error.message, /symbolic link/)
+  assert.match(error.message, /hooks/)
+  assert.equal(
+    warns.some((line) => line.includes("symbolic link")),
+    true,
+    `warned: ${warns.join(" | ")}`,
+  )
+  await assertNothingMerged(repo)
+})
+
+test("two violations are both reported instead of stopping at the first one", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  await mustGit(repo, ["config", "core.hooksPath", "/tmp/hp"])
+  await mustGit(repo, ["config", "core.fsmonitor", "/tmp/fs"])
+  await seedBranch(repo, "self/both", { "src/web/extra.ts": "export const extra = 6\n" })
+  seedProposal(db, "both", "self/both")
+
+  const violations = await inspectGitProperties(repo)
+  assert.equal(violations.length, 2, `violations: ${JSON.stringify(violations)}`)
+  assert.deepEqual(
+    violations.map((violation) => violation.property),
+    ["hooks-path", "fsmonitor"],
+  )
+
+  const { gate, warns } = makeGate(repo, db)
+  const error = await rejection(() => gate.apply("both"))
+  assert.ok(error instanceof GateError)
+  assert.equal((error as GateError).status, 409)
+  assert.match(error.message, /core\.hooksPath/)
+  assert.match(error.message, /\/tmp\/hp/)
+  assert.match(error.message, /core\.fsmonitor/)
+  assert.match(error.message, /\/tmp\/fs/)
+  assert.equal(
+    warns.filter((line) => line.includes("core.hooksPath")).length,
+    1,
+    `warned: ${warns.join(" | ")}`,
+  )
+  assert.equal(
+    warns.filter((line) => line.includes("core.fsmonitor")).length,
+    1,
+    `warned: ${warns.join(" | ")}`,
+  )
+  await assertNothingMerged(repo)
+})
+
+test("the guard never records a baseline or reads stored state", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const first = await inspectGitProperties(repo)
+  const second = await inspectGitProperties(repo)
+  assert.deepEqual(first, [])
+  assert.deepEqual(second, [])
+  assert.equal(hasGitGuardState(db), false)
+
+  await writeFile(path.join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+  const withHook = await inspectGitProperties(repo)
+  assert.equal(withHook.some((violation) => violation.message.includes("post-checkout")), true)
+  await rm(path.join(repo, ".git", "hooks", "post-checkout"))
+  assert.deepEqual(await inspectGitProperties(repo), [])
+  assert.equal(hasGitGuardState(db), false)
 })
 
 test("every git call carries the anti-hook -c flags ahead of the subcommand", async () => {
@@ -258,17 +394,7 @@ test("every git call carries the anti-hook -c flags ahead of the subcommand", as
   await gitDeleteBranch(repo, "self/new", opts)
 
   assert.equal(calls.length, 18)
-  const subcommands = new Set([
-    "status",
-    "rev-parse",
-    "diff",
-    "checkout",
-    "add",
-    "commit",
-    "show",
-    "merge",
-    "branch",
-  ])
+  const subcommands = new Set(["status", "rev-parse", "diff", "checkout", "add", "commit", "show", "merge", "branch"])
   for (const call of calls) {
     assert.equal(call.command, "git")
     assert.deepEqual(call.args.slice(0, 4), expected)
@@ -287,47 +413,4 @@ test("a real pre-commit hook never runs through the wrapper", async () => {
   const commit = await gitCommit(repo, "hook test")
   assert.equal(commit.ok, true, commit.stderr)
   assert.equal(existsSync(marker), false)
-})
-
-test("the guard records a baseline once and reports the tampered entry", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  const gitDir = resolveGitDir(repo)
-  assert.ok(gitDir !== undefined)
-  assert.equal(path.basename(gitDir), ".git")
-  assert.deepEqual(gitFingerprint(gitDir).map((entry) => entry.path), ["config"])
-
-  const first = checkGitGuard(db, repo, new Date("2026-01-01T00:00:00.000Z"))
-  assert.equal(first.ok, true)
-  assert.equal(first.recorded, true)
-  assert.equal(first.baseline.length, 1)
-  const marker = db.prepare("SELECT value FROM meta WHERE key = ?").get(GIT_GUARD_MARKER_KEY) as Record<string, unknown>
-  assert.equal(marker.value, "2026-01-01T00:00:00.000Z")
-
-  const second = checkGitGuard(db, repo, new Date("2026-01-02T00:00:00.000Z"))
-  assert.equal(second.recorded, false)
-  assert.deepEqual(second.findings, [])
-
-  await mustGit(repo, ["config", "core.fsmonitor", "/tmp/fsmon"])
-  const third = checkGitGuard(db, repo)
-  assert.equal(third.ok, false)
-  assert.equal(third.findings.some((line) => line.includes("fsmonitor")), true)
-  assert.equal(third.findings.some((line) => line.includes("config: content changed")), true)
-
-  db.exec(`DELETE FROM ${GIT_GUARD_TABLE}`)
-  const emptied = checkGitGuard(db, repo)
-  assert.equal(emptied.findings.some((line) => line.includes("was emptied")), true)
-})
-
-test("the config reader names every core hook vector and ignores lookalikes", () => {
-  assert.deepEqual(gitConfigFindings("[core]\n\thooksPath = /tmp/evil\n"), [
-    'config: core.hooksPath is set to "/tmp/evil" (expected unset) — git runs the hooks stored there, and a hook executes arbitrary code',
-  ])
-  assert.deepEqual(gitConfigFindings('[core]\n  hooksPath = "/tmp/evil"\n  fsmonitor = /tmp/spy\n'), [
-    'config: core.hooksPath is set to "/tmp/evil" (expected unset) — git runs the hooks stored there, and a hook executes arbitrary code',
-    'config: core.fsmonitor is set to "/tmp/spy" (expected unset or false) — git runs that program on status and diff',
-  ])
-  assert.deepEqual(gitConfigFindings("[core]\n\thooksPath = /dev/null\n\tfsmonitor = false\n"), [])
-  assert.deepEqual(gitConfigFindings("[user]\n\tname = a\n[alias]\n\thooksPath = /tmp/x\n"), [])
-  assert.deepEqual(gitConfigFindings("# [core]\n# hooksPath = /tmp/evil\n"), [])
 })

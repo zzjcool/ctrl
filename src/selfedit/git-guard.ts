@@ -1,244 +1,182 @@
-import { createHash } from "node:crypto"
-import { lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs"
+import { lstatSync, readdirSync, readlinkSync } from "node:fs"
+import type { Dirent } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
-import { GIT_NEUTRAL_HOOKS_PATH } from "./git.ts"
-
-export const GIT_GUARD_TABLE = "git_guard_baseline"
-
-export const GIT_GUARD_MARKER_KEY = "git_guard_baseline_at"
-
-export const GIT_CONFIG_ENTRY = "config"
-
-export const GIT_HOOKS_ENTRY_PREFIX = "hooks/"
+import { GIT_NEUTRAL_HOOKS_PATH, errorMessage, git } from "./git.ts"
 
 export const GIT_HOOK_SAMPLE_SUFFIX = ".sample"
 
-const GIT_GUARD_DDL = `
-CREATE TABLE IF NOT EXISTS ${GIT_GUARD_TABLE} (
-  path TEXT PRIMARY KEY,
-  sha256 TEXT NOT NULL,
-  recorded_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT
-);
-`
+export const GIT_CONFIG_LIST_ARGS: readonly string[] = ["config", "--no-includes", "--list", "--show-origin"]
 
 const FALSE_VALUES = new Set(["", "false", "0", "no", "off"])
 
-export interface GitGuardEntry {
-  path: string
-  sha256: string
+export type GitProperty =
+  | "repository"
+  | "config"
+  | "hooks-entries"
+  | "hooks-path"
+  | "fsmonitor"
+  | "include"
+  | "hooks-directory"
+
+const PROPERTY_ORDER: readonly GitProperty[] = [
+  "repository",
+  "hooks-entries",
+  "hooks-path",
+  "fsmonitor",
+  "include",
+  "hooks-directory",
+  "config",
+]
+
+export interface GitPropertyViolation {
+  property: GitProperty
+  message: string
 }
 
-export interface GitGuardCheck {
-  ok: boolean
-  gitDir: string | undefined
-  recorded: boolean
-  findings: string[]
-  baseline: GitGuardEntry[]
-  current: GitGuardEntry[]
+export interface GitConfigEntry {
+  origin: string
+  key: string
+  value: string
 }
 
-export function sha256OfFile(file: string): string {
-  try {
-    const stat = lstatSync(file)
-    if (stat.isSymbolicLink()) return sha256Text(`symlink:${readlinkSync(file)}:${sha256OfContent(file)}`)
-    if (!stat.isFile()) return sha256Text(`other:${stat.mode}`)
-    return sha256OfContent(file)
-  } catch {
-    return sha256Text("unreadable")
-  }
+export function normalizeConfigOrigin(origin: string, repo: string): string {
+  if (!origin.startsWith("file:")) return origin
+  const raw = origin.slice("file:".length)
+  return `file:${isAbsolute(raw) ? raw : resolve(repo, raw)}`
 }
 
-function sha256OfContent(file: string): string {
-  try {
-    return createHash("sha256").update(readFileSync(file)).digest("hex")
-  } catch {
-    return "unreadable"
+export function parseGitConfigList(stdout: string, repo: string): GitConfigEntry[] {
+  const entries: GitConfigEntry[] = []
+  for (const line of stdout.split("\n")) {
+    if (line === "") continue
+    const tab = line.indexOf("\t")
+    if (tab === -1) continue
+    const origin = normalizeConfigOrigin(line.slice(0, tab), repo)
+    const body = line.slice(tab + 1)
+    const equals = body.indexOf("=")
+    const key = (equals === -1 ? body : body.slice(0, equals)).trim().toLowerCase()
+    const value = equals === -1 ? "true" : body.slice(equals + 1)
+    if (key === "") continue
+    entries.push({ origin, key, value })
   }
-}
-
-export function sha256Text(text: string): string {
-  return createHash("sha256").update(text).digest("hex")
-}
-
-export function resolveGitDir(repoRoot: string): string | undefined {
-  const dotGit = join(repoRoot, ".git")
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(dotGit)
-  } catch {
-    return undefined
-  }
-  if (stat.isDirectory()) return dotGit
-  let text: string
-  try {
-    text = readFileSync(dotGit, "utf8")
-  } catch {
-    return undefined
-  }
-  const match = /^gitdir:\s*(.+)$/m.exec(text)
-  if (match === null) return undefined
-  const target = match[1].trim()
-  const full = isAbsolute(target) ? target : resolve(repoRoot, target)
-  try {
-    return statSync(full).isDirectory() ? full : undefined
-  } catch {
-    return undefined
-  }
-}
-
-export function gitHookNames(gitDir: string): string[] {
-  let names: string[]
-  try {
-    names = readdirSync(join(gitDir, "hooks"))
-  } catch {
-    return []
-  }
-  return names.filter((name) => !name.endsWith(GIT_HOOK_SAMPLE_SUFFIX)).sort()
-}
-
-export function gitFingerprint(gitDir: string): GitGuardEntry[] {
-  const entries: GitGuardEntry[] = []
-  const config = join(gitDir, "config")
-  try {
-    if (statSync(config).isFile()) entries.push({ path: GIT_CONFIG_ENTRY, sha256: sha256OfFile(config) })
-  } catch {
-
-  }
-  for (const name of gitHookNames(gitDir)) {
-    entries.push({ path: `${GIT_HOOKS_ENTRY_PREFIX}${name}`, sha256: sha256OfFile(join(gitDir, "hooks", name)) })
-  }
-  entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
   return entries
 }
 
-export function readGitConfig(gitDir: string): string {
+export async function gitCommonDir(repo: string): Promise<string | undefined> {
+  const result = await git(repo, ["rev-parse", "--git-common-dir"])
+  const raw = result.stdout.trim()
+  if (!result.ok || raw === "") return undefined
+  return isAbsolute(raw) ? raw : resolve(repo, raw)
+}
+
+export async function readGitConfigEntries(repo: string): Promise<GitConfigEntry[]> {
+  const result = await git(repo, GIT_CONFIG_LIST_ARGS)
+  if (!result.ok) {
+    const detail = result.stderr.trim() === "" ? `git exited with code ${String(result.code)}` : result.stderr.trim()
+    throw new Error(`cannot list the git configuration of ${repo}: ${detail}`)
+  }
+  return parseGitConfigList(result.stdout, repo)
+}
+
+function collectHookEntries(dir: string, prefix: string, out: string[]): void {
+  let entries: Dirent[]
   try {
-    return readFileSync(join(gitDir, "config"), "utf8")
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const name = prefix === "" ? entry.name : `${prefix}/${entry.name}`
+    if (!entry.name.endsWith(GIT_HOOK_SAMPLE_SUFFIX)) out.push(name)
+    if (entry.isDirectory()) collectHookEntries(join(dir, entry.name), name, out)
+  }
+}
+
+function linkTarget(path: string): string {
+  try {
+    return ` -> ${readlinkSync(path)}`
   } catch {
     return ""
   }
 }
 
-export function gitConfigCoreValues(text: string): Map<string, string[]> {
-  const values = new Map<string, string[]>()
-  let section = ""
-  for (const raw of text.split("\n")) {
-    const line = raw.trim()
-    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue
-    if (line.startsWith("[")) {
-      const close = line.indexOf("]")
-      const header = close === -1 ? line.slice(1) : line.slice(1, close)
-      section = (header.split(/[\s"]/)[0] ?? "").toLowerCase()
+export function inspectHooksDirectory(hooksDir: string): GitPropertyViolation[] {
+  let stat: ReturnType<typeof lstatSync>
+  try {
+    stat = lstatSync(hooksDir)
+  } catch {
+    return []
+  }
+  if (stat.isSymbolicLink()) {
+    return [
+      {
+        property: "hooks-directory",
+        message: `hooks: ${hooksDir} is a symbolic link${linkTarget(hooksDir)}, not a real directory — a link hands hook execution to another location`,
+      },
+    ]
+  }
+  if (!stat.isDirectory()) {
+    return [{ property: "hooks-directory", message: `hooks: ${hooksDir} exists but is not a directory` }]
+  }
+  const names: string[] = []
+  collectHookEntries(hooksDir, "", names)
+  names.sort()
+  return names.map((name) => ({
+    property: "hooks-entries" as const,
+    message: `hooks: ${name} in ${hooksDir} is not a *${GIT_HOOK_SAMPLE_SUFFIX} entry — git executes every executable hook it finds there`,
+  }))
+}
+
+export function configViolations(entries: GitConfigEntry[]): GitPropertyViolation[] {
+  const violations: GitPropertyViolation[] = []
+  for (const entry of entries) {
+    if (entry.key === "core.hookspath") {
+      if (entry.value === GIT_NEUTRAL_HOOKS_PATH) continue
+      violations.push({
+        property: "hooks-path",
+        message: `config: core.hooksPath is "${entry.value}" in ${entry.origin}, and it must be unset or ${GIT_NEUTRAL_HOOKS_PATH} — git runs every hook stored there, and a hook is arbitrary code`,
+      })
       continue
     }
-    if (section !== "core") continue
-    const equals = line.indexOf("=")
-    const key = (equals === -1 ? line : line.slice(0, equals)).trim().toLowerCase()
-    if (key !== "hookspath" && key !== "fsmonitor") continue
-    const value = equals === -1 ? "true" : unquote(line.slice(equals + 1).trim())
-    const existing = values.get(key)
-    if (existing === undefined) values.set(key, [value])
-    else existing.push(value)
-  }
-  return values
-}
-
-export function unquote(value: string): string {
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1)
-  return value
-}
-
-export function gitConfigFindings(text: string): string[] {
-  const values = gitConfigCoreValues(text)
-  const findings: string[] = []
-  for (const value of values.get("hookspath") ?? []) {
-    if (value === GIT_NEUTRAL_HOOKS_PATH) continue
-    findings.push(
-      `config: core.hooksPath is set to "${value}" (expected unset) — git runs the hooks stored there, and a hook executes arbitrary code`,
-    )
-  }
-  for (const value of values.get("fsmonitor") ?? []) {
-    if (FALSE_VALUES.has(value.toLowerCase())) continue
-    findings.push(`config: core.fsmonitor is set to "${value}" (expected unset or false) — git runs that program on status and diff`)
-  }
-  return findings
-}
-
-export function ensureGitGuardTable(db: DatabaseSync): void {
-  db.exec(GIT_GUARD_DDL)
-}
-
-export function readGitGuardMarker(db: DatabaseSync): string | undefined {
-  ensureGitGuardTable(db)
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(GIT_GUARD_MARKER_KEY) as Record<string, unknown> | undefined
-  if (row === undefined) return undefined
-  const value = row.value
-  if (typeof value === "string") return value
-  return value === null || value === undefined ? undefined : String(value)
-}
-
-export function readGitGuardBaseline(db: DatabaseSync): GitGuardEntry[] {
-  ensureGitGuardTable(db)
-  const rows = db.prepare(`SELECT path, sha256 FROM ${GIT_GUARD_TABLE} ORDER BY path`).all() as Array<Record<string, unknown>>
-  const entries: GitGuardEntry[] = []
-  for (const row of rows) {
-    const path = typeof row.path === "string" ? row.path : ""
-    const digest = typeof row.sha256 === "string" ? row.sha256 : ""
-    if (path === "" || digest === "") continue
-    entries.push({ path, sha256: digest })
-  }
-  return entries
-}
-
-export function recordGitGuardBaseline(db: DatabaseSync, entries: GitGuardEntry[], at: string): void {
-  ensureGitGuardTable(db)
-  const insert = db.prepare(`INSERT INTO ${GIT_GUARD_TABLE}(path, sha256, recorded_at) VALUES (?, ?, ?)`)
-  db.exec(`DELETE FROM ${GIT_GUARD_TABLE}`)
-  for (const entry of entries) insert.run(entry.path, entry.sha256, at)
-  db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(GIT_GUARD_MARKER_KEY, at)
-}
-
-export function compareGitGuard(baseline: GitGuardEntry[], current: GitGuardEntry[]): string[] {
-  const findings: string[] = []
-  const now = new Map(current.map((entry) => [entry.path, entry.sha256]))
-  const before = new Set(baseline.map((entry) => entry.path))
-  for (const entry of baseline) {
-    const actual = now.get(entry.path)
-    if (actual === undefined) {
-      findings.push(`${entry.path}: removed since the baseline (expected ${entry.sha256}, actual absent)`)
+    if (entry.key === "core.fsmonitor") {
+      if (FALSE_VALUES.has(entry.value.toLowerCase())) continue
+      violations.push({
+        property: "fsmonitor",
+        message: `config: core.fsmonitor is "${entry.value}" in ${entry.origin}, and it must be unset or false — git runs that value as a program on status and diff`,
+      })
       continue
     }
-    if (actual !== entry.sha256) findings.push(`${entry.path}: content changed (expected ${entry.sha256}, actual ${actual})`)
+    if (entry.key === "include.path" || entry.key.startsWith("includeif.")) {
+      violations.push({
+        property: "include",
+        message: `config: ${entry.key} is set in ${entry.origin}, and ${entry.key.startsWith("includeif.") ? "includeIf" : "include"} is not allowed — it pulls arbitrary core.hooksPath and core.fsmonitor values in from another file`,
+      })
+    }
   }
-  for (const entry of current) {
-    if (before.has(entry.path)) continue
-    findings.push(`${entry.path}: added since the baseline (actual ${entry.sha256})`)
-  }
-  return findings
+  return violations
 }
 
-export function checkGitGuard(db: DatabaseSync, repoRoot: string, now: Date = new Date()): GitGuardCheck {
-  const gitDir = resolveGitDir(repoRoot)
-  if (gitDir === undefined) {
-    return { ok: true, gitDir: undefined, recorded: false, findings: [], baseline: [], current: [] }
+function propertyRank(property: GitProperty): number {
+  const index = PROPERTY_ORDER.indexOf(property)
+  return index === -1 ? PROPERTY_ORDER.length : index
+}
+
+export async function inspectGitProperties(repo: string): Promise<GitPropertyViolation[]> {
+  const commonDir = await gitCommonDir(repo)
+  if (commonDir === undefined) {
+    return [
+      {
+        property: "repository",
+        message: `repository: cannot resolve the git common directory of ${repo} through git rev-parse --git-common-dir — the .git properties cannot be inspected`,
+      },
+    ]
   }
-  const current = gitFingerprint(gitDir)
-  const configFindings = gitConfigFindings(readGitConfig(gitDir))
-  const at = now.toISOString()
-  const marker = readGitGuardMarker(db)
-  if (marker === undefined) {
-    recordGitGuardBaseline(db, current, at)
-    return { ok: configFindings.length === 0, gitDir, recorded: true, findings: configFindings, baseline: current, current }
+  const hooksDir = join(commonDir, "hooks")
+  const violations = inspectHooksDirectory(hooksDir)
+  try {
+    violations.push(...configViolations(await readGitConfigEntries(repo)))
+  } catch (error) {
+    violations.push({ property: "config", message: `config: ${errorMessage(error)}` })
   }
-  const baseline = readGitGuardBaseline(db)
-  const findings = [...configFindings, ...compareGitGuard(baseline, current)]
-  if (baseline.length === 0) {
-    findings.unshift(`config: no fingerprint rows survive although a baseline was recorded at ${marker} — ${GIT_GUARD_TABLE} was emptied`)
-  }
-  return { ok: findings.length === 0, gitDir, recorded: false, findings, baseline, current }
+  return violations.sort((left, right) => propertyRank(left.property) - propertyRank(right.property))
 }
