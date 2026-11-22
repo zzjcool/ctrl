@@ -397,7 +397,7 @@ function candidateRows(
       const sql =
         "SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid " +
         "WHERE memories_fts MATCH ?" +
-        (includeSuperseded ? "" : " AND m.superseded_by IS NULL") +
+        (includeSuperseded ? "" : " AND +m.superseded_by IS NULL") +
         " ORDER BY bm25(memories_fts) LIMIT ?"
       for (const raw of timed("memories.search", () => db.prepare(sql).all(match, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)

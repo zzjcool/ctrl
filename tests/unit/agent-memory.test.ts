@@ -15,6 +15,7 @@ import { runDream, type DreamLlm } from "../../src/memory/dream.ts"
 import type { LogEvent } from "../../src/memory/events.ts"
 import {
   addMemory,
+  ensureMemoryIndex,
   getMemory,
   searchMemories,
   searchMemoriesScored,
@@ -330,6 +331,104 @@ test("the remember tool offers lesson and files it as a lesson", async () => {
     assert.equal(written.ok, true, written.output)
     const entry = JSON.parse(written.output) as MemoryEntry
     assert.equal(getMemory(db, entry.id)?.kind, "lesson", "the row on disk is a lesson")
+  } finally {
+    db.close()
+  }
+})
+
+const FTS_PLAN_QUERY = "工作树 sidecar memory recall 保护路径 自动合并"
+
+const FTS_PLAN_CORPUS = [
+  "工作树切换后重新读取 sidecar 的 cwd，否则工具会在错误的目录里跑",
+  "memory recall 把整段输入拆成 search terms，proposal 与 dream 共用一张表",
+  "自动合并前要跑齐 typecheck 与四套测试，保护路径之外的分支只允许 reconcile",
+  "delegate the long suite to a worker pi and wait with herdr agent wait",
+]
+
+interface FtsQuery {
+  sql: string
+  args: Array<string | number>
+}
+
+function seedFtsPlanCorpus(db: DatabaseSync, total: number): void {
+  const insert = db.prepare(
+    "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, superseded_by) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+  const at = "2026-11-20T08:00:00.000Z"
+  for (let index = 0; index < total; index += 1) {
+    const text = `${FTS_PLAN_CORPUS[index % FTS_PLAN_CORPUS.length] ?? ""} #${index}`
+    const superseded = index % 20 === 0 ? "mem-gone" : null
+    insert.run(`mem-${index}`, "fact", text, JSON.stringify(["plan"]), 0.5, 0.8, at, at, superseded)
+  }
+  ensureMemoryIndex(db)
+}
+
+function capturedFtsQuery(db: DatabaseSync, query: string): FtsQuery {
+  const seen: FtsQuery[] = []
+  const probe = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+      return (sql: string) => {
+        const statement = target.prepare(sql)
+        if (!sql.includes("memories_fts MATCH")) return statement
+        return new Proxy(statement, {
+          get(inner, property) {
+            const member = Reflect.get(inner, property, inner)
+            if (property !== "all") return typeof member === "function" ? member.bind(inner) : member
+            return (...args: Array<string | number>) => {
+              seen.push({ sql, args })
+              return member.apply(inner, args)
+            }
+          },
+        })
+      }
+    },
+  })
+  searchMemories(probe, query, { limit: 20 })
+  const first = seen[0]
+  assert.ok(first !== undefined, "searchMemories must prepare an FTS MATCH statement for a query with three-character terms")
+  return first
+}
+
+function explainQueryPlan(db: DatabaseSync, query: FtsQuery): string[] {
+  const rows = db.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...query.args) as Array<Record<string, unknown>>
+  return rows.map((row) => String(row.detail ?? ""))
+}
+
+test("the FTS branch puts a unary + on superseded_by so SQLite drives the join from memories_fts instead of scanning memories_superseded once per match", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seedFtsPlanCorpus(db, 240)
+    const query = capturedFtsQuery(db, FTS_PLAN_QUERY)
+    assert.ok(query.sql.includes("+m.superseded_by IS NULL"), `the live filter must disable the index try: ${query.sql}`)
+
+    const plan = explainQueryPlan(db, query)
+    const report = plan.join(" | ")
+    assert.ok(!report.includes("memories_superseded"), `the superseded_by index must not drive this join: ${report}`)
+    const ftsAt = plan.findIndex((detail) => detail.includes("memories_fts"))
+    const byRowidAt = plan.findIndex((detail) => detail.includes("SEARCH m USING INTEGER PRIMARY KEY"))
+    assert.ok(ftsAt >= 0, `memories_fts must be scanned: ${report}`)
+    assert.ok(byRowidAt > ftsAt, `memories must be looked up by rowid after the FTS scan: ${report}`)
+  } finally {
+    db.close()
+  }
+})
+
+test("the fixture is dense enough to attract the wrong plan, so dropping the unary + would move the superseded_by index back in front of memories_fts", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seedFtsPlanCorpus(db, 240)
+    const query = capturedFtsQuery(db, FTS_PLAN_QUERY)
+    const withoutHint = { sql: query.sql.replace("+m.superseded_by", "m.superseded_by"), args: query.args }
+    const plan = explainQueryPlan(db, withoutHint)
+    const report = plan.join(" | ")
+    assert.ok(plan.some((detail) => detail.includes("memories_superseded")), `without the + hint the planner prefers the index: ${report}`)
+    assert.ok(
+      plan.findIndex((detail) => detail.includes("memories_superseded")) < plan.findIndex((detail) => detail.includes("memories_fts")),
+      `the index scan comes first without the hint: ${report}`,
+    )
   } finally {
     db.close()
   }
