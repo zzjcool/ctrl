@@ -12,6 +12,7 @@ import {
   ensureAgent,
   isAgentName,
   listAgents,
+  LOG_ID,
   logPath,
   newAgent,
   openAgentLog,
@@ -24,6 +25,7 @@ import {
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../server/heartbeat.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
+import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import {
   DEFAULT_HOST,
   DEFAULT_MAX_STEPS,
@@ -540,6 +542,8 @@ async function serveCommand(flags: Flags): Promise<number> {
     process.stderr.write(`ctrl: failed to start: ${errorMessage(error)}\n`)
     return 1
   }
+
+  if (process.env.CTRL_LOOP_LAG === "1") startLoopLagMonitor({ tasks: () => describeRunningTasks(running.ctx, LOG_ID) })
 
   const summary = listAgents(root).find((agent) => agent.name === running.ctx.agent)
   const model = running.ctx.defaultModel
