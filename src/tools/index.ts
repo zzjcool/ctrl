@@ -50,13 +50,19 @@ export function withFocusSync(tool: ToolSpec, db: DatabaseSync | undefined): Too
   }
 }
 
+function withLongTimeout(tools: ToolSpec[]): ToolSpec[] {
+  return tools.map((tool) => ({ ...tool, timeoutMs: LONG_TOOL_TIMEOUT_MS }))
+}
+
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
   return [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner }),
     ...(opts.selfEdit !== undefined
       ? [
-          ...createSelfEditTool({ gate: opts.selfEdit }),
-          withFocusSync(createApplyProposalTool({ gate: opts.selfEdit }), opts.memory.handle()),
+          ...withLongTimeout(createSelfEditTool({ gate: opts.selfEdit })),
+          ...withLongTimeout([
+            withFocusSync(createApplyProposalTool({ gate: opts.selfEdit }), opts.memory.handle()),
+          ]),
         ]
       : []),
 
