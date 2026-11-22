@@ -79,6 +79,8 @@ type State = {
   stickToBottom: boolean
   lastTimelineScrollTop: number
   pendingNewCount: number
+  jumpPillFrame: number
+  jobCards: unknown[]
   rows: Row[]
   pendingEl: object | null
   eventCount: number
@@ -131,8 +133,36 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
       return `${count.textContent}${label.textContent}`
     },
   }
+  const size = {
+    scrollTop: options.timeline?.scrollTop ?? 0,
+    scrollHeight: options.timeline?.scrollHeight ?? 9000,
+    clientHeight: options.timeline?.clientHeight ?? 641,
+  }
+  const reads = { scrollTop: 0, clientHeight: 0 }
+  const timeline: Timeline = {
+    get scrollTop() {
+      reads.scrollTop += 1
+      return size.scrollTop
+    },
+    set scrollTop(value: number) {
+      size.scrollTop = value
+    },
+    get scrollHeight() {
+      return size.scrollHeight
+    },
+    set scrollHeight(value: number) {
+      size.scrollHeight = value
+    },
+    get clientHeight() {
+      reads.clientHeight += 1
+      return size.clientHeight
+    },
+    set clientHeight(value: number) {
+      size.clientHeight = value
+    },
+  }
   const els: TimelineEls = {
-    timeline: { scrollTop: 0, scrollHeight: 9000, clientHeight: 641, ...(options.timeline || {}) },
+    timeline,
     rows: { appendChild: (_node: unknown) => {} },
     jumpPill: pill,
     jumpPillCount: count,
@@ -141,6 +171,8 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     stickToBottom: true,
     lastTimelineScrollTop: 0,
     pendingNewCount: 0,
+    jumpPillFrame: 0,
+    jobCards: [],
     rows: [],
     pendingEl: null,
     eventCount: 0,
@@ -150,12 +182,38 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
 
   const frames = new Map<number, () => void>()
   let nextId = 1
+  const windowListeners = new Map<string, Array<() => void>>()
+  const visualListeners = new Map<string, Array<() => void>>()
+
+  function listen(into: Map<string, Array<() => void>>, type: string, listener: () => void) {
+    const bucket = into.get(type) ?? []
+    bucket.push(listener)
+    into.set(type, bucket)
+  }
+
+  function fire(into: Map<string, Array<() => void>>, type: string) {
+    for (const listener of into.get(type) ?? []) listener()
+  }
+
+  function flush() {
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const callback of pending) callback()
+  }
+
+  const measure = { calls: 0 }
+
   const fakeWindow = {
     requestAnimationFrame: (callback: () => void) => {
       const id = nextId++
       frames.set(id, callback)
       return id
     },
+    addEventListener: (type: string, listener: () => void) => listen(windowListeners, type, listener),
+    removeEventListener: () => {},
+    visualViewport: {
+      addEventListener: (type: string, listener: () => void) => listen(visualListeners, type, listener),
+    } as { addEventListener: (type: string, listener: () => void) => void } | undefined,
     cancelAnimationFrame: (id: number) => {
       frames.delete(id)
     },
@@ -189,13 +247,16 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     watchTimelineGrowth: () => void
     pastFirstScreen: (scrollTop: number, clientHeight: number) => boolean
     scrolledPastFirstScreen: () => boolean
+    scheduleJumpPill: () => void
+    onViewportResize: () => void
+    watchViewportSize: () => void
   }
 
   const body = [
     constantsSource,
     scrollerSource,
     appendSource,
-    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth, pastFirstScreen, scrolledPastFirstScreen }",
+    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth, pastFirstScreen, scrolledPastFirstScreen, scheduleJumpPill, onViewportResize, watchViewportSize }",
   ].join("\n")
 
   const factory = new Function(
@@ -230,10 +291,27 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     () => ({ day: "2026-11-21", date: "2026-11-21", el: {} }),
     () => ({}),
     () => {},
-    () => {},
+    () => {
+      measure.calls += 1
+    },
   )
 
-  return { els, state, pill, count, frames, api }
+  return {
+    els,
+    state,
+    pill,
+    count,
+    frames,
+    flush,
+    reads,
+    measure,
+    window: fakeWindow,
+    windowListeners,
+    visualListeners,
+    fireWindow: (type: string) => fire(windowListeners, type),
+    fireVisual: (type: string) => fire(visualListeners, type),
+    api,
+  }
 }
 
 function headHarness() {
@@ -493,6 +571,96 @@ test("jumping to the latest hides the pill even just past the first screen", () 
   assert.equal(harness.state.pendingNewCount, 0)
   assert.equal(harness.pill.hidden, true)
   assert.equal(harness.els.timeline.scrollTop, 9000)
+})
+
+test("a taller viewport hides the pill without a single scroll event", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 700, clientHeight: 620 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "700px past a 620px viewport offers the jump")
+  const readsAtShow = harness.reads.scrollTop
+
+  harness.els.timeline.clientHeight = 900
+  harness.api.onViewportResize()
+  harness.flush()
+
+  assert.equal(harness.els.timeline.clientHeight, 900)
+  assert.equal(harness.pill.hidden, true, "the keyboard going away left a stale pill on a 900px viewport")
+  assert.equal(harness.reads.scrollTop, readsAtShow + 1, "only the pill predicate read scrollTop, so no scroll handler ran")
+  assert.equal(harness.state.lastTimelineScrollTop, 700, "noteTimelineScroll would have rewritten the scroll anchor")
+  assert.equal(harness.windowListeners.has("scroll"), false, "the fix must not need a scroll event to land")
+})
+
+test("a shorter viewport reveals the pill without waiting for a scroll", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 700, clientHeight: 900 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "700px inside a 900px viewport is still the first screen")
+  const readsAtHide = harness.reads.scrollTop
+
+  harness.els.timeline.clientHeight = 620
+  harness.api.onViewportResize()
+  harness.flush()
+
+  assert.equal(harness.pill.hidden, false, "a 620px viewport leaves 700px of history above, so the pill must come up")
+  assert.equal(harness.reads.scrollTop, readsAtHide + 1, "the flip came from the size change alone")
+  assert.equal(harness.state.lastTimelineScrollTop, 700, "no scroll handler touched the anchor")
+})
+
+test("a burst of viewport events in one frame re-evaluates the pill exactly once", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 700, clientHeight: 620 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+  })
+  const readsBefore = harness.reads.scrollTop
+
+  for (let index = 0; index < 5; index += 1) harness.api.onViewportResize()
+  assert.equal(harness.frames.size, 1, "five resize events in one frame must share a single animation frame")
+  assert.equal(harness.reads.scrollTop, readsBefore, "nothing is measured until the frame runs")
+
+  harness.flush()
+  assert.equal(harness.reads.scrollTop, readsBefore + 1, "five events, one updateJumpPill")
+  assert.equal(harness.frames.size, 0)
+  assert.equal(harness.pill.hidden, false)
+
+  harness.els.timeline.clientHeight = 900
+  harness.api.watchViewportSize()
+  for (let index = 0; index < 3; index += 1) harness.fireVisual("resize")
+  for (let index = 0; index < 3; index += 1) harness.fireWindow("orientationchange")
+  assert.equal(harness.frames.size, 1, "keyboard and rotation events still collapse into one frame")
+  harness.flush()
+  assert.equal(harness.reads.scrollTop, readsBefore + 2, "one re-evaluation for the whole burst")
+  assert.equal(harness.pill.hidden, true, "the taller viewport hides the pill after the burst")
+})
+
+test("a browser without visualViewport is wired up without throwing", () => {
+  const harness = timelineHarness()
+  harness.window.visualViewport = undefined
+  assert.doesNotThrow(() => harness.api.watchViewportSize(), "a missing visualViewport must be skipped silently")
+  assert.deepEqual([...harness.windowListeners.keys()], ["orientationchange"], "rotation is watched without visualViewport")
+  assert.equal(harness.visualListeners.size, 0, "no visualViewport listener can exist when there is no visualViewport")
+  assert.doesNotThrow(() => harness.fireWindow("resize"), "a resize with nothing registered must not throw")
+
+  const full = timelineHarness()
+  assert.doesNotThrow(() => full.api.watchViewportSize())
+  assert.deepEqual([...full.windowListeners.keys()], ["orientationchange"])
+  assert.deepEqual([...full.visualListeners.keys()], ["resize"], "a real visualViewport must be watched")
+})
+
+test("a window resize still measures job cards while it re-checks the pill", () => {
+  const harness = timelineHarness({ state: { jobCards: [{}] } })
+  harness.api.onViewportResize()
+  assert.equal(harness.measure.calls, 1, "resize must keep measuring job cards")
+  assert.equal(harness.frames.size, 1, "and still schedule exactly one pill re-check")
+
+  const bare = timelineHarness()
+  bare.api.onViewportResize()
+  assert.equal(bare.measure.calls, 0, "an empty card list has nothing to measure")
+  assert.equal(bare.frames.size, 1)
 })
 
 test("the status bar shows — until the agent snapshot lands, and a real zero still reads 0", () => {
