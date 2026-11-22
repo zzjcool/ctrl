@@ -205,7 +205,7 @@ function harness(): Harness {
     "noteCursors",
     "scheduleTaskMeasure",
     "scheduleStickToBottom",
-    `${partialSource}\n${appendSource}\nreturn { syncPending, syncPartial, syncThinking, appendEvents }`,
+    `${partialSource}\n${appendSource}\nreturn { syncPending, syncPartial, syncThinking, appendEvents, revealShowAll }`,
   ) as (
     els: unknown,
     state: unknown,
@@ -220,7 +220,13 @@ function harness(): Harness {
     noteCursors: unknown,
     scheduleTaskMeasure: unknown,
     scheduleStickToBottom: unknown,
-  ) => { syncPending: () => void; syncPartial: () => void; syncThinking: () => void; appendEvents: (events: unknown[]) => void }
+  ) => {
+    syncPending: () => void
+    syncPartial: () => void
+    syncThinking: () => void
+    appendEvents: (events: unknown[]) => void
+    revealShowAll: () => void
+  }
 
   const api = factory(
     els,
@@ -251,6 +257,10 @@ function harness(): Harness {
     rows,
     state,
     ...api,
+    syncPending: () => {
+      api.syncPending()
+      api.revealShowAll()
+    },
     partialRows: () => rows.children.filter((node) => node.className.includes("row-partial")),
     rowClasses: () => rows.children.filter((node) => node.className !== "sep").map((node) => node.className),
     partialText: () => {
