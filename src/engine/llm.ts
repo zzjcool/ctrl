@@ -101,12 +101,13 @@ export function createChatCompletionsClient(
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const body = toRequestBody(model, req, reasoningEffort, defaultMaxTokens)
+      const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
       for (let attempt = 1; attempt <= attempts; attempt++) {
         let response: Response | undefined
         try {
-          response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          response = await fetchImpl(endpoint, {
             method: "POST",
             headers: {
               authorization: `Bearer ${apiKey}`,
@@ -115,47 +116,53 @@ export function createChatCompletionsClient(
             body: JSON.stringify(body),
             signal: req.signal,
           })
-        } catch {
+        } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
 
-          lastError = new Error("LLM network request failed")
+          lastError = new Error(`LLM network request failed (${describeError(error)})`)
         }
 
         if (response !== undefined) {
           if (!response.ok) {
-            if (!isRetryableStatus(response.status)) {
-              throw new Error(`LLM request failed with HTTP ${response.status}`)
-            }
-            lastError = new Error(`LLM request failed with HTTP ${response.status}`)
+            const failure = await httpFailure(response, endpoint)
+            if (!isRetryableStatus(response.status)) throw failure
+            lastError = failure
           } else {
-            let payload: unknown
-            try {
-              payload = await response.json()
-            } catch {
-
-              lastError = new Error("Invalid LLM response: malformed JSON")
+            const read = await readResponseText(response)
+            if (!read.ok) {
+              lastError = read.error
+            } else {
+              let payload: unknown
+              try {
+                payload = JSON.parse(read.text)
+              } catch {
+                lastError = new Error(`Invalid LLM response: malformed JSON: ${clipBody(read.text)}`)
+              }
+              if (payload !== undefined) return parseResponse(payload, read.text)
             }
-            if (payload !== undefined) return parseResponse(payload)
           }
         }
 
         if (attempt < attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
       }
 
-      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`)
+      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
+        cause: lastError,
+      })
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
       const body: ChatCompletionRequestBody = {
         ...toRequestBody(model, req, reasoningEffort, defaultMaxTokens),
         stream: true,
       }
+      const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
       for (let attempt = 1; attempt <= attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true })
         let response: Response | undefined
         try {
-          response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          response = await fetchImpl(endpoint, {
             method: "POST",
             headers: {
               authorization: `Bearer ${apiKey}`,
@@ -165,18 +172,17 @@ export function createChatCompletionsClient(
             body: JSON.stringify(body),
             signal: req.signal,
           })
-        } catch {
+        } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
 
-          lastError = new Error("LLM network request failed")
+          lastError = new Error(`LLM network request failed (${describeError(error)})`)
         }
 
         if (response !== undefined) {
           if (!response.ok) {
-            if (!isRetryableStatus(response.status)) {
-              throw new Error(`LLM request failed with HTTP ${response.status}`)
-            }
-            lastError = new Error(`LLM request failed with HTTP ${response.status}`)
+            const failure = await httpFailure(response, endpoint)
+            if (!isRetryableStatus(response.status)) throw failure
+            lastError = failure
           } else {
             try {
               return await readStreamResponse(response, onDelta)
@@ -190,7 +196,9 @@ export function createChatCompletionsClient(
         if (attempt < attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
       }
 
-      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`)
+      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
+        cause: lastError,
+      })
     },
   }
 }
@@ -256,19 +264,20 @@ function toProviderTool(tool: LlmToolSpec): Record<string, unknown> {
   }
 }
 
-function parseResponse(payload: unknown): LlmResponse {
+function parseResponse(payload: unknown, raw?: string): LlmResponse {
+  const context = raw === undefined ? "" : `: ${clipBody(raw)}`
   if (typeof payload !== "object" || payload === null) {
-    throw new Error("Invalid LLM response")
+    throw new Error(`Invalid LLM response: expected an object${context}`)
   }
   const response = payload as Record<string, unknown>
   const firstChoice = Array.isArray(response.choices) ? response.choices[0] : undefined
   if (typeof firstChoice !== "object" || firstChoice === null) {
-    throw new Error("Invalid LLM response: missing choice")
+    throw new Error(`Invalid LLM response: missing choice${context}`)
   }
   const choice = firstChoice as Record<string, unknown>
   const rawMessage = choice.message
   if (typeof rawMessage !== "object" || rawMessage === null) {
-    throw new Error("Invalid LLM response: missing message")
+    throw new Error(`Invalid LLM response: missing message${context}`)
   }
   const message = rawMessage as Record<string, unknown>
   const usage = parseUsage(response.usage)
@@ -346,6 +355,68 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status < 600)
 }
 
+export const LLM_ERROR_BODY_CHARS = 300
+
+export class LlmHttpError extends Error {
+  readonly status: number
+  readonly endpoint: string
+  readonly body: string
+
+  constructor(status: number, endpoint: string, body: string) {
+    super(`HTTP ${status} from ${endpoint}: ${body}`)
+    this.name = "LlmHttpError"
+    this.status = status
+    this.endpoint = endpoint
+    this.body = body
+  }
+}
+
+export function clipSnippet(text: string, limit: number = LLM_ERROR_BODY_CHARS): string {
+  const characters = Array.from(text)
+  if (characters.length <= limit) return text
+  const rest = characters.length - limit
+  return `${characters.slice(0, limit).join("")}...<truncated ${rest} of ${characters.length} chars>`
+}
+
+function clipBody(text: string): string {
+  const compact = text.replace(/\s+/g, " ").trim()
+  if (compact === "") return "<empty body>"
+  return clipSnippet(compact)
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function readErrorBody(response: Response): Promise<string> {
+  try {
+    return clipBody(await response.text())
+  } catch (error) {
+    return `<body unavailable: ${describeError(error)}>`
+  }
+}
+
+async function httpFailure(response: Response, endpoint: string): Promise<LlmHttpError> {
+  return new LlmHttpError(response.status, endpoint, await readErrorBody(response))
+}
+
+type ResponseText = { ok: true; text: string } | { ok: false; error: Error }
+
+async function readResponseText(response: Response): Promise<ResponseText> {
+  try {
+    return { ok: true, text: await response.text() }
+  } catch (error) {
+    return { ok: false, error: new Error(`Invalid LLM response: body read failed (${describeError(error)})`) }
+  }
+}
+
+function partialSummary(state: StreamState): string {
+  const characters = Array.from(state.text)
+  const thinkingChars = Array.from(state.thinking).length
+  const tail = characters.length === 0 ? "" : `: ${clipSnippet(characters.slice(-160).join(""))}`
+  return `partial stream: text=${characters.length} chars, thinking=${thinkingChars} chars${tail}`
+}
+
 interface StreamState {
   text: string
   thinking: string
@@ -359,7 +430,9 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
   const contentType = response.headers.get("content-type") ?? ""
   if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta)
   const reader = response.body?.getReader()
-  if (reader === undefined) throw new Error("Invalid LLM response: missing stream")
+  if (reader === undefined) {
+    throw new Error(`Invalid LLM response: missing stream (content-type=${contentType === "" ? "<none>" : contentType})`)
+  }
   const decoder = new TextDecoder()
   const state: StreamState = {
     text: "",
@@ -370,19 +443,23 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
     done: false,
   }
   let buffer = ""
-  while (!state.done) {
-    const chunk = await reader.read()
-    if (chunk.done) break
-    buffer += decoder.decode(chunk.value, { stream: true })
-    let cut = buffer.indexOf("\n")
-    while (cut >= 0) {
-      const line = buffer.slice(0, cut)
-      buffer = buffer.slice(cut + 1)
-      if (readStreamLine(line, state, onDelta)) break
-      cut = buffer.indexOf("\n")
+  try {
+    while (!state.done) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      buffer += decoder.decode(chunk.value, { stream: true })
+      let cut = buffer.indexOf("\n")
+      while (cut >= 0) {
+        const line = buffer.slice(0, cut)
+        buffer = buffer.slice(cut + 1)
+        if (readStreamLine(line, state, onDelta)) break
+        cut = buffer.indexOf("\n")
+      }
     }
+    if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta)
+  } catch (error) {
+    throw new Error(`${describeError(error)} [${partialSummary(state)}]`)
   }
-  if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta)
   if (state.done) {
     try {
       await reader.cancel()
@@ -391,7 +468,7 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
     }
   }
   if (!state.done && state.finishReason === undefined) {
-    throw new Error("LLM stream ended before the completion finished")
+    throw new Error(`LLM stream ended before the completion finished [${partialSummary(state)}]`)
   }
   const toolCalls = [...state.toolCalls.entries()]
     .sort((left, right) => left[0] - right[0])
@@ -406,13 +483,15 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta): Promis
 }
 
 async function readWholeResponse(response: Response, onDelta: LlmDelta): Promise<LlmResponse> {
+  const read = await readResponseText(response)
+  if (!read.ok) throw read.error
   let payload: unknown
   try {
-    payload = await response.json()
+    payload = JSON.parse(read.text)
   } catch {
-    throw new Error("Invalid LLM response: malformed JSON")
+    throw new Error(`Invalid LLM response: malformed JSON: ${clipBody(read.text)}`)
   }
-  const parsed = parseResponse(payload)
+  const parsed = parseResponse(payload, read.text)
   if (parsed.thinking !== undefined && parsed.thinking !== "") onDelta(parsed.thinking, { kind: "thinking" })
   if (parsed.text !== "") onDelta(parsed.text)
   return parsed
@@ -432,14 +511,14 @@ function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta): boo
   try {
     payload = JSON.parse(data)
   } catch {
-    throw new Error("Invalid LLM response: malformed JSON")
+    throw new Error(`Invalid LLM response: malformed JSON in stream chunk: ${clipBody(data)}`)
   }
-  applyStreamChunk(payload, state, onDelta)
+  applyStreamChunk(payload, state, onDelta, data)
   return false
 }
 
-function applyStreamChunk(payload: unknown, state: StreamState, onDelta: LlmDelta): void {
-  if (!isRecord(payload)) throw new Error("Invalid LLM response: malformed chunk")
+function applyStreamChunk(payload: unknown, state: StreamState, onDelta: LlmDelta, raw: string): void {
+  if (!isRecord(payload)) throw new Error(`Invalid LLM response: malformed chunk: ${clipBody(raw)}`)
   if (isRecord(payload.usage)) state.usage = parseUsage(payload.usage)
   const choice = Array.isArray(payload.choices) ? payload.choices[0] : undefined
   if (!isRecord(choice)) return

@@ -402,19 +402,22 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
 
   await yieldToEventLoop()
   const existing = batch.events.length === 0 ? [] : relevantMemories(ctx.db, batch)
+  const systemPrompt = DREAM_INSTRUCTIONS
+  const userPrompt = buildDreamPrompt(batch, existing, focusWithAfter(ctx.events, listFocus(ctx.db, { limit: 10 })))
   let payload: DreamPayload | undefined
   try {
     const response = await ctx.llm.complete({
       messages: [
-        { role: "system", content: DREAM_INSTRUCTIONS },
-        { role: "user", content: buildDreamPrompt(batch, existing, focusWithAfter(ctx.events, listFocus(ctx.db, { limit: 10 }))) },
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
       ],
       maxTokens: ctx.maxTokens ?? DREAM_MAX_TOKENS,
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     })
     payload = parseDreamPayload(typeof response?.text === "string" ? response.text : "")
   } catch (error) {
-    return finishWithError(ctx, result, `dream model call failed: ${errorMessage(error)}`, now)
+    const scale = promptScale(systemPrompt, userPrompt, batch.events.length)
+    return finishWithError(ctx, result, `dream model call failed: ${errorMessage(error)} ${scale}`, now)
   }
   if (payload === undefined) {
     return finishWithError(ctx, result, "the model did not return a usable JSON object", now)
@@ -474,12 +477,20 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
 
 async function runRetro(ctx: DreamContext, batch: DreamBatch, result: DreamResult, now: () => Date): Promise<void> {
   if (batch.events.length === 0) return
+  const userPrompt = buildRetroPrompt(batch)
+  let response: { text: string }
   try {
-    const response = await ctx.llm.complete({
-      messages: [{ role: "user", content: buildRetroPrompt(batch) }],
+    response = await ctx.llm.complete({
+      messages: [{ role: "user", content: userPrompt }],
       maxTokens: RETRO_MAX_TOKENS,
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     })
+  } catch (error) {
+    const scale = promptScale("", userPrompt, batch.events.length)
+    warn(ctx, `dream retro failed: ${errorMessage(error)} ${scale}`)
+    return
+  }
+  try {
     const lessons = parseRetroPayload(typeof response?.text === "string" ? response.text : "")
     if (lessons.length === 0) return
     const written = applyLessons(ctx.db, lessons, { sourceSeqs: [batch.fromSeq, batch.toSeq], now: now() })
@@ -488,6 +499,12 @@ async function runRetro(ctx: DreamContext, batch: DreamBatch, result: DreamResul
   } catch (error) {
     warn(ctx, `dream retro failed: ${errorMessage(error)}`)
   }
+}
+
+function promptScale(system: string, user: string, events: number): string {
+  const systemChars = Array.from(system).length
+  const userChars = Array.from(user).length
+  return `[system=${systemChars} chars, user=${userChars} chars, events=${events}, total=${systemChars + userChars}]`
 }
 
 function warn(ctx: DreamContext, message: string): void {
