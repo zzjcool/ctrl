@@ -1,11 +1,15 @@
+import { existsSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  closeStore,
   openSession,
   makeUserMessage,
+  resolvePaths,
   runAgent,
+  storeIdentity,
 } from "../engine/durable.ts"
-import type { LlmClient, LlmDelta, Session, SessionSink } from "../engine/durable.ts"
+import type { LlmClient, LlmDelta, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import type { UsageKind } from "../memory/usage.ts"
@@ -16,13 +20,66 @@ import { recordCompactionSummary } from "../memory/window.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
 import { HttpError, readBody, readJson, sendJson } from "./http.ts"
-import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents } from "./routes.ts"
-import type { AppContext } from "./routes.ts"
+import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./routes.ts"
+import type { AppContext, EventPage, EventQuery } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "./slow-op.ts"
 
 const processStartedAt = Date.now()
+
+export const CACHED_SESSIONS_MAX = 8
+
+export const SESSION_CACHE_ENV = "CTRL_AGENT_SESSION_CACHE"
+
+let sessionCacheEnabled = process.env[SESSION_CACHE_ENV] !== "0"
+
+export function agentSessionCacheEnabled(): boolean {
+  return sessionCacheEnabled
+}
+
+export function __setAgentSessionCacheForTests(value: boolean): void {
+  sessionCacheEnabled = value
+}
+
+interface CachedSession {
+  session: Session
+  stamp: string
+}
+
+const sessionCache = new Map<string, CachedSession>()
+
+function sessionKey(home: string, sessionId: string): string {
+  return `${home}\u0000${sessionId}`
+}
+
+export function openSessionCached(home: string, sessionId: string): Session {
+  if (!sessionCacheEnabled) return openSession(sessionId, { home })
+  const paths = resolvePaths(home)
+  if (!existsSync(paths.eventsFile(sessionId))) throw new Error(`Session not found: ${sessionId}`)
+  const key = sessionKey(home, sessionId)
+  const identity = storeIdentity(paths)
+  const cached = sessionCache.get(key)
+  if (cached !== undefined && cached.stamp === identity) return cached.session
+  sessionCache.delete(key)
+  if (cached !== undefined) closeStore(paths)
+  const session = openSession(sessionId, { home })
+  while (sessionCache.size >= CACHED_SESSIONS_MAX) {
+    const oldest = sessionCache.keys().next()
+    if (oldest.done === true) break
+    sessionCache.delete(oldest.value)
+  }
+  sessionCache.set(key, { session, stamp: storeIdentity(paths) })
+  return session
+}
+
+export function __resetAgentSessionCacheForTests(): void {
+  sessionCache.clear()
+}
+
+export function __cachedAgentSessionCountForTests(): number {
+  return sessionCache.size
+}
 
 export async function handleAgentRoutes(
   request: IncomingMessage,
@@ -79,14 +136,33 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     methodNotAllowed(response, method)
     return
   }
-  const log = openSession(LOG_ID, { home: ctx.agentHome })
-  const page = pageEvents(log.events(), {
+  const { page, events } = agentEvents(ctx.agentHome, url)
+  sendJson(response, 200, { ...page, events, turn: ctx.turns.state(LOG_ID) })
+}
+
+export interface AgentEventsResult {
+  page: EventPage
+  events: SessionEvent[]
+}
+
+export function agentEvents(home: string, url: URL): AgentEventsResult {
+  const log = openSessionCached(home, LOG_ID)
+  const query: EventQuery = {
     since: url.searchParams.get("since"),
     tail: url.searchParams.get("tail"),
     before: url.searchParams.get("before"),
-  })
+  }
+  const page = agentEventPage(log, query)
   const events = url.searchParams.get("view") === "conversation" ? conversationEvents(page.events) : page.events
-  sendJson(response, 200, { ...page, events, turn: ctx.turns.state(LOG_ID) })
+  return { page, events }
+}
+
+function agentEventPage(log: Session, query: EventQuery): EventPage {
+  const window = sinceWindow(query)
+  if (window === undefined) return pageEvents(log.events(), query)
+  const read = log.eventsPage(window.from, window.limit)
+  if (read === undefined) return pageEvents(log.events(), query)
+  return pageEventsAt(read.events, read.total, window.from)
 }
 
 async function acceptMessage(

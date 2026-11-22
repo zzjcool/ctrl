@@ -763,6 +763,40 @@ test("event paging caps at 200, since returns the first seq and before outranks 
   assert.equal(empty.since, 0)
 })
 
+test("GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible", async () => {
+  const reply = await api("GET", "/api/events/stats")
+  assert.equal(reply.status, 200, reply.text)
+  const body = reply.json as {
+    eventsReads: Record<string, any>
+    sessionCache: boolean
+  }
+  assert.deepEqual(Object.keys(body).sort(), ["eventsReads", "sessionCache"])
+  assert.deepEqual(Object.keys(body.eventsReads).sort(), ["full", "hit", "incr", "incremental", "uptimeMs", "window"])
+  assert.equal(body.eventsReads.incremental, true)
+  assert.equal(body.sessionCache, true)
+  assert.equal(typeof body.eventsReads.uptimeMs, "number")
+  for (const bucket of ["full", "hit", "incr", "window"]) {
+    assert.deepEqual(Object.keys(body.eventsReads[bucket]).sort(), ["ms", "reads", "rows", "sqlMs"], bucket)
+    assert.equal(typeof body.eventsReads[bucket].reads, "number", bucket)
+  }
+  assert.equal(body.eventsReads.hit.ms, 0, "a hit does no sql, so it costs no sql time")
+
+  await eventsStream("?since=0")
+  const hitsBefore = ((await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }).eventsReads.hit.reads
+  await eventsStream("?since=1")
+  await eventsStream("?since=1")
+  const after = (await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }
+  assert.equal(
+    after.eventsReads.hit.reads,
+    hitsBefore + 2,
+    "two repeat polls of an unchanged log are two hits, not two whole-table reads",
+  )
+
+  const wrote = await api("POST", "/api/events/stats", {})
+  assert.equal(wrote.status, 405)
+  assert.deepEqual(wrote.json, { error: "method POST not allowed" })
+})
+
 test("GET /api/proposals answers an empty shape and unknown ids 404", async () => {
   const empty = await api("GET", "/api/proposals")
   assert.equal(empty.status, 200, empty.text)

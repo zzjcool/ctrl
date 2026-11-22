@@ -3,10 +3,12 @@ export type { AgentMemory, AgentRunResult, CompactionRecord, DurableAgentRunOpti
 
 export {
   appendRecord,
+  closeStore,
   continueRecentSession,
   createSession,
   defaultHome,
   detectResumePoint,
+  eventsReadStats,
   isSessionEvent,
   listSessions,
   makeUserMessage,
@@ -17,12 +19,17 @@ export {
   resolvePaths,
   Session,
   storeFile,
+  storeIdentity,
 } from "./log.ts"
 export type {
   CreateSessionOptions,
   DurablePaths,
+  EventsReadBucket,
+  EventsReadKind,
+  EventsReadStats,
   ReadResult,
   ResumePoint,
+  SessionEventWindow,
   SessionOptions,
 } from "./log.ts"
 

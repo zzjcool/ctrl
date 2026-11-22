@@ -53,7 +53,9 @@ function capture<T>(fn: () => T): { result: T; meta: Record<string, string>; rea
   try {
     const result = fn()
     flushSlowOps()
-    const lines = captured.filter((line) => line.startsWith("slow: events.read "))
+    const lines = captured.filter(
+      (line) => line.startsWith("slow: events.read ") || line.startsWith("slow: events.read.incr "),
+    )
     return { result, meta: parseMeta(lines.at(-1)), reads: lines.length }
   } finally {
     __resetSlowOpForTests()

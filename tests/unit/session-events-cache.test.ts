@@ -1,19 +1,35 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import {
+  __resetEventsReadStatsForTests,
   __setEventsIncrementalForTests,
   closeStore,
   createSession,
+  eventsReadStats,
+  makeUserMessage,
   openSession,
+  readSessionEvents,
+  readSessionEventsWindow,
   resolvePaths,
   storeFile,
+  storeIdentity,
   syncEvent,
   type Session,
 } from "../../src/engine/log.ts"
+import {
+  __cachedAgentSessionCountForTests,
+  __resetAgentSessionCacheForTests,
+  __setAgentSessionCacheForTests,
+  agentEvents,
+  CACHED_SESSIONS_MAX,
+  openSessionCached,
+} from "../../src/server/agent-routes.ts"
+import { MAX_EVENTS_PER_CALL, pageEvents, pageEventsAt, sinceWindow } from "../../src/server/routes.ts"
+import type { EventPage, EventQuery } from "../../src/server/routes.ts"
 import {
   __resetSlowOpForTests,
   __setSlowThresholdForTests,
@@ -70,7 +86,15 @@ function parseMeta(line: string | undefined): Record<string, string> {
   return meta
 }
 
-function capture<T>(fn: () => T): { result: T; meta: Record<string, string>; reads: number; ms: number } {
+function readLines(): string[] {
+  return captured.filter((line) => line.startsWith("slow: events.read ") || line.startsWith("slow: events.read.incr "))
+}
+
+function opsOf(lines: string[]): string[] {
+  return lines.map((line) => line.slice("slow: ".length, line.indexOf(" ", "slow: ".length)))
+}
+
+function capture<T>(fn: () => T): { result: T; meta: Record<string, string>; reads: number; ms: number; ops: string[] } {
   __resetSlowOpForTests()
   captured.length = 0
   setSlowOpSink((line) => captured.push(line))
@@ -81,8 +105,8 @@ function capture<T>(fn: () => T): { result: T; meta: Record<string, string>; rea
     const result = fn()
     const ms = Number(process.hrtime.bigint() - started) / 1e6
     flushSlowOps()
-    const lines = captured.filter((line) => line.startsWith("slow: events.read "))
-    return { result, meta: parseMeta(lines.at(-1)), reads: lines.length, ms }
+    const lines = readLines()
+    return { result, meta: parseMeta(lines.at(-1)), reads: lines.length, ms, ops: opsOf(lines) }
   } finally {
     __resetSlowOpForTests()
   }
@@ -383,4 +407,280 @@ test("two sessions appending in turn never pick up each other's rows", async () 
   assert.deepStrictEqual(texts(otherEvents).slice(0, 1), ["session_created"])
   assert.deepStrictEqual(texts(otherEvents).slice(1), [bulky("other-one"), bulky("other-two")])
   assert.equal(has(otherEvents, "mine-two"), false)
+})
+
+function eventsUrl(query: string): URL {
+  return new URL(`http://127.0.0.1/api/agent/events${query}`)
+}
+
+function poll(home: string, query: string): ReturnType<typeof agentEvents> {
+  return agentEvents(home, eventsUrl(query))
+}
+
+function pushedDownPage(session: Session, query: EventQuery): EventPage | undefined {
+  const window = sinceWindow(query)
+  if (window === undefined) return undefined
+  const read = session.eventsPage(window.from, window.limit)
+  if (read === undefined) return undefined
+  return pageEventsAt(read.events, read.total, window.from)
+}
+
+function taggedJobMessage(text: string): ReturnType<typeof makeUserMessage> {
+  const draft = makeUserMessage(text)
+  const tagged = draft as typeof draft & { data: { kind?: string } }
+  tagged.data.kind = "job"
+  return draft
+}
+
+test("the read endpoint reuses one Session instance so back-to-back polls of an unchanged log run no SQL at all", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 40)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+
+  const first = openSessionCached(home, LOG_ID)
+  assert.equal(openSessionCached(home, LOG_ID), first, "the same home and session id hand back the same instance")
+
+  const cold = capture(() => poll(home, "?since=0"))
+  assert.deepEqual(cold.ops, ["events.read"], "a cold instance is filled by one whole-table statement")
+  assert.equal(cold.meta.cache, "miss")
+  assert.equal(cold.meta.rows, "41")
+  assert.equal(cold.result.page.total, 41)
+  assert.equal(cold.result.page.events.length, 41)
+
+  const warm = capture(() => poll(home, "?since=41"))
+  assert.equal(warm.reads, 0, "an unchanged log is answered from the shared snapshot without touching sqlite")
+  assert.deepEqual(warm.result.page.events, [])
+  assert.equal(warm.result.page.since, 41)
+  assert.equal(warm.result.page.total, 41)
+
+  const stats = eventsReadStats()
+  assert.equal(stats.full.reads, 1)
+  assert.equal(stats.full.rows, 41)
+  assert.equal(stats.hit.reads, 1)
+  assert.equal(stats.hit.rows, 0)
+  assert.equal(stats.hit.ms, 0)
+  assert.equal(stats.incr.reads, 0)
+  assert.equal(stats.window.reads, 0)
+})
+
+test("a poll after a turn append is answered by the incremental statement on the shared instance so rows stays at one", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 30)
+  __resetAgentSessionCacheForTests()
+  const warm = capture(() => poll(home, "?since=0"))
+  assert.equal(warm.meta.cache, "miss")
+  const total = warm.result.page.total
+
+  const turn = openSession(LOG_ID, { home })
+  turn.appendUserMessage(bulky("written by a turn"))
+
+  const grown = capture(() => poll(home, `?since=${total}`))
+  assert.deepEqual(grown.ops, ["events.read.incr"], "the shared instance grows its snapshot instead of replaying the log")
+  assert.equal(grown.meta.cache, "grow")
+  assert.equal(grown.meta.rows, "1", "only the appended row is selected")
+  assert.equal(grown.result.page.total, total + 1, "the new event shows up in the total the counter reads")
+  assert.equal(grown.result.page.events.length, 1)
+  assert.equal(has(grown.result.page.events, "written by a turn"), true)
+
+  const idle = capture(() => poll(home, `?since=${total + 1}`))
+  assert.equal(idle.reads, 0, "the refreshed snapshot answers the next poll from memory alone")
+  assert.equal(eventsReadStats().incr.reads, 1)
+})
+
+test("a replaced store.sqlite drops the cached Session so a rebuilt database is never answered from a stale array", async () => {
+  const { home, session } = await seededHome()
+  session.appendUserMessage(bulky("kept"))
+  __resetAgentSessionCacheForTests()
+  assert.equal(poll(home, "?since=0").page.total, 2)
+  const original = openSessionCached(home, LOG_ID)
+  const identity = storeIdentity(resolvePaths(home))
+
+  const file = storeFile(resolvePaths(home))
+  await copyFile(file, `${file}.next`)
+  await rename(`${file}.next`, file)
+
+  assert.notEqual(storeIdentity(resolvePaths(home)), identity, "the store file is a different file object now")
+  const replaced = openSessionCached(home, LOG_ID)
+  assert.notEqual(replaced, original, "a new store identity forces a fresh instance")
+  assert.equal(openSessionCached(home, LOG_ID), replaced, "which is then cached in its turn")
+  assert.equal(poll(home, "?since=0").page.total, 2, "the replaced store answers the same log")
+
+  await rm(file, { force: true })
+  await writeFile(
+    resolvePaths(home).eventsFile(LOG_ID),
+    `${JSON.stringify({ id: "file-only", seq: 2, ts: new Date().toISOString(), type: "user_message", data: { text: "from the log alone" } })}\n`,
+    { flag: "a" },
+  )
+  const rebuilt = poll(home, "?since=0")
+  assert.equal(rebuilt.page.total, 3, "the store is rebuilt from the log instead of the dropped snapshot")
+  assert.equal(has(rebuilt.page.events, "from the log alone"), true)
+})
+
+test("two overlapping polls share one Session and both get a complete page, because a session read runs to completion without yielding", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 60)
+  __resetAgentSessionCacheForTests()
+  const total = poll(home, "?since=0").page.total
+  assert.equal(total, 61)
+  assert.equal(__cachedAgentSessionCountForTests(), 1)
+
+  const [tail, head] = await Promise.all([
+    (async () => poll(home, `?since=${total - 5}`))(),
+    (async () => poll(home, "?since=1"))(),
+  ])
+
+  assert.deepEqual(tail.page.events.map((event) => event.seq), [total - 5, total - 4, total - 3, total - 2, total - 1])
+  assert.equal(tail.page.since, total - 5)
+  assert.equal(tail.page.total, total)
+  assert.equal(head.page.events.length, total - 1)
+  assert.equal(head.page.since, 1)
+  assert.equal(head.page.total, total)
+  assert.equal(__cachedAgentSessionCountForTests(), 1, "both requests landed on the same instance")
+  assert.deepEqual(poll(home, "?since=1").page.events, head.page.events, "and neither left the shared snapshot in a bad state")
+})
+
+test("the SQL window reproduces the in-memory since filter event for event at every cursor, so the push-down cannot drop or duplicate one", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 320)
+  const total = 321
+  for (const since of ["1", "2", "199", "200", "201", "319", "320", "321", "322", "999"]) {
+    const pushed = pushedDownPage(openSession(LOG_ID, { home }), { since })
+    assert.notEqual(pushed, undefined, `since=${since} must take the pushed-down path`)
+    const reference = pageEvents(openSession(LOG_ID, { home }).events(), { since })
+    assert.deepStrictEqual(pushed, reference, `since=${since}`)
+    assert.equal(pushed!.total, total, `since=${since} keeps the whole-log total the frontend counts`)
+  }
+})
+
+test("the pushed-down read selects the page instead of the log and returns exactly what the whole-table read plus filter returns", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 50)
+  const query: EventQuery = { since: "48" }
+  const pushed = capture(() => pushedDownPage(openSession(LOG_ID, { home }), query)!)
+  const reference = capture(() => pageEvents(openSession(LOG_ID, { home }).events(), query))
+  assert.deepStrictEqual(pushed.result, reference.result, "same page, same rows, same total, same cursor")
+  assert.equal(pushed.meta.cache, "window")
+  assert.equal(pushed.meta.rows, "3", "sqlite returns only the three rows past the cursor")
+  assert.equal(reference.meta.cache, "miss")
+  assert.equal(reference.meta.rows, "51", "the old shape parses every row of the log")
+})
+
+test("a log longer than one page is cut at exactly 200 rows by the SQL limit, matching the slice the old path took after filtering", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 450)
+  const total = 451
+  assert.equal(MAX_EVENTS_PER_CALL, 200)
+  const truncated = capture(() => pushedDownPage(openSession(LOG_ID, { home }), { since: "1" })!)
+  assert.equal(truncated.meta.rows, "200", "the limit is applied by sqlite, not by taking the whole log first")
+  for (const since of ["1", "250", "400"]) {
+    const pushed = pushedDownPage(openSession(LOG_ID, { home }), { since })
+    const reference = pageEvents(openSession(LOG_ID, { home }).events(), { since })
+    assert.deepStrictEqual(pushed, reference, `since=${since}`)
+    assert.equal(pushed!.events.length, Math.min(MAX_EVENTS_PER_CALL, total - Number(since)), `since=${since}`)
+    assert.equal(pushed!.since, Number(since), `since=${since}`)
+    assert.equal(pushed!.total, total, `since=${since}`)
+  }
+})
+
+test("the conversation view still drops job lifecycle messages after paging, so the view narrows the page without moving its boundaries", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 30)
+  session.append(taggedJobMessage("[ctrl] worker job-9 finished"))
+  __resetAgentSessionCacheForTests()
+  const plain = poll(home, "?since=0")
+  const view = poll(home, "?since=0&view=conversation")
+  assert.equal(view.page.events.length, plain.page.events.length, "the view does not change the page sqlite hands out")
+  assert.equal(view.page.total, plain.page.total, "nor the total")
+  assert.equal(view.events.length, plain.events.length - 1, "only the tagged job wake disappears")
+  assert.equal(view.events.some((event) => (event.data as { kind?: string }).kind === "job"), false)
+})
+
+test("the incremental statements log as events.read.incr and the whole-table read as events.read so a fixed hot path is visible", async () => {
+  const { home } = await seededHome()
+  const paths = resolvePaths(home)
+
+  const full = capture(() => readSessionEvents(paths, LOG_ID))
+  assert.deepEqual(full.ops, ["events.read"])
+  assert.equal(full.meta.cache, "n/a")
+
+  const grown = capture(() => readSessionEvents(paths, LOG_ID, "grow", 0))
+  assert.deepEqual(grown.ops, ["events.read.incr"], "the grow statement gets its own op name")
+  assert.equal(grown.meta.cache, "grow")
+
+  const windowed = capture(() => readSessionEventsWindow(paths, LOG_ID, 0, 10))
+  assert.deepEqual(windowed.ops, ["events.read.incr"], "the position window shares that op name")
+  assert.equal(windowed.meta.cache, "window")
+  assert.equal(windowed.meta.rows, "1")
+})
+
+test("the read counters separate zero-SQL hits from whole-table reads so the improvement is measurable without the slow log", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 10)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+
+  poll(home, "?since=0")
+  poll(home, "?since=11")
+  openSession(LOG_ID, { home }).eventsPage(5, 200)
+  readSessionEvents(resolvePaths(home), LOG_ID, "grow", 0)
+
+  const stats = eventsReadStats()
+  assert.equal(stats.full.reads, 1, "one cold whole-table read")
+  assert.equal(stats.full.rows, 11)
+  assert.equal(stats.hit.reads, 1, "one poll answered without sql")
+  assert.equal(stats.hit.rows, 0)
+  assert.equal(stats.window.reads, 1)
+  assert.equal(stats.window.rows, 6, "seq 5 through seq 10")
+  assert.equal(stats.incr.reads, 1, "the grow statement past seq 0")
+  assert.equal(stats.incr.rows, 10)
+  assert.equal(stats.hit.ms, 0)
+  assert.equal(stats.hit.sqlMs, 0)
+  assert.ok(stats.full.ms >= stats.full.sqlMs, "the wall time covers the sql time")
+  assert.ok(stats.window.ms >= stats.window.sqlMs)
+  assert.equal(stats.incremental, true)
+})
+
+test("the shared Session map is bounded so a process that reads many session ids cannot grow its snapshot cache without limit", async () => {
+  const home = await tempHome()
+  __resetAgentSessionCacheForTests()
+  for (let index = 0; index < CACHED_SESSIONS_MAX + 3; index++) {
+    const id = `s${index}`
+    createSession({ sessionId: id, home, cwd: "/w", model: "m/one" })
+    openSessionCached(home, id)
+    assert.ok(__cachedAgentSessionCountForTests() <= CACHED_SESSIONS_MAX, `after ${id}`)
+  }
+  assert.equal(__cachedAgentSessionCountForTests(), CACHED_SESSIONS_MAX, "the oldest entry is evicted, not grown")
+  const revived = openSessionCached(home, "s0")
+  assert.equal(revived.sessionId, "s0", "an evicted instance is rebuilt on demand")
+  assert.equal(__cachedAgentSessionCountForTests(), CACHED_SESSIONS_MAX)
+})
+
+test("a missing log still answers Session not found through the shared opener so the 404 contract survives the singleton", async () => {
+  const home = await tempHome()
+  __resetAgentSessionCacheForTests()
+  assert.throws(() => openSessionCached(home, "nope"), /Session not found: nope/)
+})
+
+test("turning the shared instance and the incremental switch back off reproduces the old per-request whole-table read with the same page", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 40)
+  __resetAgentSessionCacheForTests()
+  const warm = capture(() => poll(home, "?since=0"))
+  assert.equal(warm.meta.rows, "41")
+  const shared = capture(() => poll(home, "?since=2"))
+  assert.equal(shared.reads, 0, "on the shared snapshot the poll needs no read at all")
+
+  __setAgentSessionCacheForTests(false)
+  __setEventsIncrementalForTests(false)
+  try {
+    const perRequest = capture(() => poll(home, "?since=2"))
+    assert.deepStrictEqual(perRequest.result.page, shared.result.page, "same rows, same total, same cursor")
+    assert.deepStrictEqual(perRequest.result.events, shared.result.events)
+    assert.equal(perRequest.meta.cache, "miss", "one fresh Session per request means one whole-table read per request")
+    assert.equal(perRequest.meta.rows, "41", "every row is parsed again, which is exactly what the fix removes")
+  } finally {
+    __setAgentSessionCacheForTests(true)
+    __setEventsIncrementalForTests(true)
+  }
 })
