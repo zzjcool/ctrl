@@ -58,6 +58,8 @@ export interface LlmCompleteRequest {
   maxTokens?: number
   temperature?: number
   signal?: AbortSignal
+  reasoningEffort?: string
+  attempts?: number
 }
 
 export interface LlmDeltaInfo {

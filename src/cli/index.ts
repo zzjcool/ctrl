@@ -476,7 +476,13 @@ async function dreamCommand(flags: Flags): Promise<number> {
       },
     }
 
-    const result = await runDream({ db, agentHome: ensured.home, events: log.events(), llm })
+    const result = await runDream({
+      db,
+      agentHome: ensured.home,
+      events: log.events(),
+      llm,
+      ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
+    })
     if (flags.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
     } else if (result.error !== undefined) {
