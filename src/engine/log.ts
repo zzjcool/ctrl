@@ -564,9 +564,14 @@ const handles = new Map<string, StoreHandle>()
 
 let writeEpoch = 0
 let storeEpoch = 0
+let rebuildEpoch = 0
 
 function bumpWriteEpoch(): void {
   writeEpoch += 1
+}
+
+function bumpRebuildEpoch(): void {
+  rebuildEpoch += 1
 }
 
 function sourceSignature(file: string): string {
@@ -633,37 +638,76 @@ export function closeStore(paths?: DurablePaths): void {
   }
 }
 
-export type EventsCacheLabel = "hit" | "miss" | "n/a"
+export type EventsCacheLabel = "hit" | "miss" | "grow" | "n/a"
+
+export const EVENTS_INCREMENTAL_ENV = "CTRL_EVENTS_INCREMENTAL"
+
+let eventsIncremental = process.env[EVENTS_INCREMENTAL_ENV] !== "0"
+
+export function eventsIncrementalEnabled(): boolean {
+  return eventsIncremental
+}
+
+export function __setEventsIncrementalForTests(value: boolean): void {
+  eventsIncremental = value
+}
+
+export interface SessionEventsRead {
+  events: SessionEvent[]
+  maxTableSeq: number | undefined
+}
 
 export function readSessionEvents(
   paths: DurablePaths,
   sessionId: string,
   cache: EventsCacheLabel = "n/a",
-): SessionEvent[] | undefined {
+  afterSeq?: number,
+): SessionEventsRead | undefined {
   const handle = openStore(paths)
   if (!handle) return undefined
   try {
     let rows: Record<string, unknown>[] = []
-    const selected = timed(
+    let sqlMs = 0
+    const parsed = timed(
       "events.read",
       () => {
-        rows = handle.db.prepare(
-          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq",
-        ).all(sessionId)
+        const sql = afterSeq === undefined
+          ? "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq"
+          : "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq > ? ORDER BY seq"
+        const started = performance.now()
+        rows = afterSeq === undefined
+          ? handle.db.prepare(sql).all(sessionId)
+          : handle.db.prepare(sql).all(sessionId, afterSeq)
+        sqlMs = performance.now() - started
         return rows
       },
-      () => ({ bytes: dataBytes(rows), rows: rows.length, cache }),
+      () => ({
+        afterSeq: afterSeq === undefined ? "none" : afterSeq,
+        rows: rows.length,
+        bytes: dataBytes(rows),
+        sqlMs: Math.round(sqlMs * 10) / 10,
+        cache,
+      }),
     )
-    return selected.map((row, seq) => ({
-      id: String(row.id),
-      seq,
-      ts: String(row.ts),
-      type: String(row.type),
-      data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
-    } as SessionEvent))
+    return {
+      events: parsed.map((row, seq) => ({
+        id: String(row.id),
+        seq,
+        ts: String(row.ts),
+        type: String(row.type),
+        data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
+      } as SessionEvent)),
+      maxTableSeq: maxTableSeqOf(rows, afterSeq),
+    }
   } catch {
     return undefined
   }
+}
+
+function maxTableSeqOf(rows: Record<string, unknown>[], afterSeq: number | undefined): number | undefined {
+  if (rows.length === 0) return afterSeq
+  const seq = Number(rows[rows.length - 1]!.seq)
+  return Number.isFinite(seq) ? seq : undefined
 }
 
 function dataBytes(rows: Record<string, unknown>[]): number {
@@ -833,6 +877,7 @@ function openForSync(paths: DurablePaths): StoreHandle | undefined {
 
 function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number; memories: number } {
   bumpWriteEpoch()
+  bumpRebuildEpoch()
   const source = readSource(paths)
   const db = handle.db
   db.exec("BEGIN IMMEDIATE")
@@ -972,8 +1017,10 @@ interface EventsCache {
   events: readonly SessionEvent[]
   epoch: number
   store: number
+  rebuild: number
   source: string
   dataVersion: number | undefined
+  maxTableSeq: number | undefined
 }
 
 export class Session {
@@ -1003,7 +1050,9 @@ export class Session {
     appendRecord(this.eventsFile, record)
     syncEvent(this.paths, this.sessionId, record)
 
-    this.eventsCache = undefined
+    const keep = this.eventsCache
+    const watermark = keep?.maxTableSeq
+    this.eventsCache = keep !== undefined && watermark !== undefined && record.seq > watermark ? keep : undefined
     bumpWriteEpoch()
     this.meta()
     return record
@@ -1046,10 +1095,9 @@ export class Session {
   events(): SessionEvent[] {
     const cached = this.liveEventsCache()
     if (cached !== undefined) return cached.slice()
-    const source = sourceSignature(this.eventsFile)
-    const dataVersion = storeDataVersion(this.paths)
-    const events = Object.freeze(this.replay("miss"))
-    this.eventsCache = { events, epoch: writeEpoch, store: storeEpoch, source, dataVersion }
+    const grown = this.growEventsCache()
+    if (grown !== undefined) return grown.slice()
+    const events = this.refillEventsCache()
     return events.slice()
   }
 
@@ -1057,16 +1105,93 @@ export class Session {
     const cache = this.eventsCache
     if (cache === undefined) return undefined
     if (cache.epoch !== writeEpoch || cache.store !== storeEpoch) return undefined
+    if (cache.rebuild !== rebuildEpoch) return undefined
     if (cache.source !== sourceSignature(this.eventsFile)) return undefined
     if (cache.dataVersion !== storeDataVersion(this.paths)) return undefined
     return cache.events
   }
 
+  private refillEventsCache(): readonly SessionEvent[] {
+    const epoch = writeEpoch
+    const store = storeEpoch
+    const rebuild = rebuildEpoch
+    const source = sourceSignature(this.eventsFile)
+    const dataVersion = storeDataVersion(this.paths)
+    const read = this.replayWithMaxSeq("miss")
+    const events = Object.freeze(read.events)
+    this.eventsCache = { events, epoch, store, rebuild, source, dataVersion, maxTableSeq: read.maxTableSeq }
+    return events
+  }
+
+  private growEventsCache(): readonly SessionEvent[] | undefined {
+    if (!eventsIncremental) return undefined
+    const cache = this.eventsCache
+    if (cache === undefined) return undefined
+    if (cache.maxTableSeq === undefined) return undefined
+    if (cache.events.length === 0) return undefined
+    if (cache.store !== storeEpoch) return undefined
+    if (cache.rebuild !== rebuildEpoch) return undefined
+    const epoch = writeEpoch
+    const store = storeEpoch
+    const rebuild = rebuildEpoch
+    const dataVersion = storeDataVersion(this.paths)
+    if (cache.dataVersion !== dataVersion) return undefined
+    if (!this.prefixIntact(cache)) return undefined
+    const source = sourceSignature(this.eventsFile)
+    const read = readSessionEvents(this.paths, this.sessionId, "grow", cache.maxTableSeq)
+    if (read === undefined) return undefined
+    const maxTableSeq = read.maxTableSeq
+    if (maxTableSeq === undefined) return undefined
+    const fresh = read.events.filter(isSessionEvent)
+      .map((event, index) => ({ ...event, seq: cache.events.length + index }))
+    if (fresh.length === 0) {
+      this.eventsCache = { ...cache, epoch, store, rebuild, source, dataVersion }
+      return cache.events
+    }
+    const events = Object.freeze([...cache.events, ...fresh])
+    this.eventsCache = { events, epoch, store, rebuild, source, dataVersion, maxTableSeq }
+    return events
+  }
+
+  private prefixIntact(cache: EventsCache): boolean {
+    const watermark = cache.maxTableSeq
+    if (watermark === undefined) return false
+    const last = cache.events[cache.events.length - 1]
+    if (last === undefined) return false
+    const handle = openStore(this.paths)
+    if (handle === undefined) return false
+    try {
+      const counted = handle.db.prepare(
+        "SELECT count(*) AS n FROM events WHERE session_id = ? AND seq <= ?",
+      ).get(this.sessionId, watermark)
+      if (Number(counted?.n ?? -1) !== cache.events.length) return false
+      const row = handle.db.prepare(
+        "SELECT id, ts, type FROM events WHERE session_id = ? AND seq = ?",
+      ).get(this.sessionId, watermark)
+      if (row === undefined) return false
+      return String(row.id) === last.id && String(row.ts) === last.ts && String(row.type) === last.type
+    } catch {
+      return false
+    }
+  }
+
   replay(cache: EventsCacheLabel = "n/a"): SessionEvent[] {
+    return this.replayWithMaxSeq(cache).events
+  }
+
+  private replayWithMaxSeq(cache: EventsCacheLabel): SessionEventsRead {
     const indexed = readSessionEvents(this.paths, this.sessionId, cache)
-    if (indexed !== undefined) return indexed.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
+    if (indexed !== undefined) {
+      return {
+        events: indexed.events.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+        maxTableSeq: indexed.maxTableSeq,
+      }
+    }
     const records = readRecordsWithStats<unknown>(this.eventsFile).records
-    return records.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
+    return {
+      events: records.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+      maxTableSeq: undefined,
+    }
   }
 
   writeMeta(events: SessionEvent[]): SessionMeta {
