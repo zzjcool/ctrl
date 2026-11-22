@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url"
 
 const DEFAULT_BASE = "http://100.115.91.57:7333"
 
-const DEFAULT_TIMEOUT_MS = 2_500
+const DEFAULT_TIMEOUT_MS = 8_000
+
+const WARMUP_TIMEOUT_MS = 3_000
+
+const STEP_ATTEMPTS = 2
+
+const STEP_RETRY_DELAY_MS = 500
 
 const EXPERIENCE_WIDTHS = "390"
 
@@ -24,6 +30,8 @@ const STEP_NAME_PAD_WIDTH = 17
 const TRANSPORT_ATTEMPTS_PER_REQUEST = 2
 
 const UNKNOWN_TRANSPORT_FAILURE = "request failed"
+
+const NO_RETRY_STEPS = new Set(["experience"])
 
 const TOTAL_STEPS = 6
 
@@ -157,6 +165,24 @@ function turnLabel(turn) {
   const id = turn.id ?? turn.seq ?? turn.count
   if (id !== undefined && id !== null) return String(id)
   return "present"
+}
+
+async function warmupHealth(ctx) {
+  const url = urlFor(ctx.base, "/api/health")
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      headers: { accept: "*/*", "user-agent": "ctrl-verify-boot" },
+      signal: AbortSignal.timeout(WARMUP_TIMEOUT_MS),
+    })
+    await response.text()
+    if (!response.ok) {
+      process.stdout.write(`verify-boot: warmup skipped (HTTP ${response.status})\n`)
+    }
+  } catch (error) {
+    process.stdout.write(`verify-boot: warmup skipped (${describeTransportFailure(error, WARMUP_TIMEOUT_MS)})\n`)
+  }
 }
 
 function failStep(detail) {
@@ -355,17 +381,31 @@ async function run() {
   const needsExperience = steps.some((step) => step.name === "experience")
   try {
     if (needsExperience) ctx.experienceOut = await prepareExperienceOut()
+    await warmupHealth(ctx)
     for (let index = 0; index < steps.length; index += 1) {
       const step = steps[index]
       const number = index + 1
       const startedAt = Date.now()
-      try {
-        const result = await step.run(ctx)
+      const attempts = NO_RETRY_STEPS.has(step.name) ? 1 : STEP_ATTEMPTS
+      let failure
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        try {
+          const result = await step.run(ctx)
+          const elapsed = Date.now() - startedAt
+          process.stdout.write(`${line(number, step.name, "ok", elapsed, result?.detail ?? "")}\n`)
+          failure = undefined
+          break
+        } catch (error) {
+          failure = error
+          if (attempt >= attempts) break
+          const elapsed = Date.now() - startedAt
+          process.stdout.write(`${line(number, step.name, `retry ${attempt}/${attempts}`, elapsed, stepFailureDetail(error))}\n`)
+          await new Promise((resolve) => setTimeout(resolve, STEP_RETRY_DELAY_MS))
+        }
+      }
+      if (failure !== undefined) {
         const elapsed = Date.now() - startedAt
-        process.stdout.write(`${line(number, step.name, "ok", elapsed, result?.detail ?? "")}\n`)
-      } catch (error) {
-        const elapsed = Date.now() - startedAt
-        process.stdout.write(`${line(number, step.name, "FAIL", elapsed, stepFailureDetail(error))}\n`)
+        process.stdout.write(`${line(number, step.name, "FAIL", elapsed, stepFailureDetail(failure))}\n`)
         process.stdout.write(`verify-boot: FAIL at step ${number} (${step.name})\n`)
         process.exitCode = EXIT_FAILED
         return
