@@ -1566,8 +1566,10 @@ body {
 }
 
 .proposal-reason[data-reason="manual"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--warn);
+  background: var(--warn);
+  color: var(--bg);
+  font-weight: 600;
 }
 
 .proposal-task {

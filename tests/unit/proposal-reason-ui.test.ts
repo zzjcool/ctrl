@@ -21,12 +21,13 @@ const normalize = sliceFrom("function normalizeProposalReason(value) {", "functi
 const label = sliceFrom("function proposalReasonText(reason) {", "function proposalStateText")
 
 const api = new Function(
-  `${constants}\n${normalize}\n${label}\nreturn { normalizeProposalReason, proposalReasonText, PROPOSAL_REASONS, PROPOSAL_REASON_TEXT }`,
+  `${constants}\n${normalize}\n${label}\nreturn { normalizeProposalReason, proposalReasonText, PROPOSAL_REASONS, PROPOSAL_REASON_TEXT, PROPOSAL_MANUAL_NEXT }`,
 )() as {
   normalizeProposalReason: (value: unknown) => string
   proposalReasonText: (reason: string) => string
   PROPOSAL_REASONS: string[]
   PROPOSAL_REASON_TEXT: Record<string, string>
+  PROPOSAL_MANUAL_NEXT: string
 }
 
 test("every reason code has a console label", () => {
@@ -51,7 +52,7 @@ test("every reason code has a console label", () => {
   assert.equal(api.proposalReasonText("experience_failed"), "体验自检失败")
   assert.equal(api.proposalReasonText("timeout_green"), "超时但全绿")
   assert.equal(api.proposalReasonText("auto_applied"), "自动合入")
-  assert.equal(api.proposalReasonText("manual"), "需人工合入")
+  assert.equal(api.proposalReasonText("manual"), "需在仓库外合并")
   assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 10)
 })
 
@@ -81,4 +82,95 @@ test("the console stylesheet colors every reason code", () => {
   for (const reason of api.PROPOSAL_REASONS) {
     assert.match(css, new RegExp(`\\.proposal-reason\\[data-reason="${reason}"\\]`), `styles.css has no ${reason} badge`)
   }
+})
+
+function cssRule(selector: string): string {
+  const start = css.indexOf(selector)
+  assert.ok(start >= 0, `styles.css is missing ${selector}`)
+  const open = css.indexOf("{", start)
+  const close = css.indexOf("}", open)
+  assert.ok(open > start && close > open, `styles.css has no block for ${selector}`)
+  return css.slice(open + 1, close)
+}
+
+test("the manual reason tells the user to merge, not to apply", () => {
+  const text = api.PROPOSAL_REASON_TEXT.manual
+  assert.match(text, /合并/, "the manual label must spell out that a merge happens")
+  assert.match(text, /仓库外/, "the manual label must say the merge happens outside the repo")
+  assert.ok(!text.includes("合入"), "the label must not promise 合入 — applying is what cannot work")
+  assert.notEqual(text, api.PROPOSAL_REASON_TEXT.green)
+})
+
+test("the manual reason never reads like a proposal status", () => {
+  for (const status of ["open", "applied", "discarded"]) {
+    assert.notEqual(api.proposalReasonText("manual"), status, `the manual badge must not reuse the ${status} word`)
+  }
+})
+
+test("the manual badge is filled, and no other reason badge is", () => {
+  const manual = cssRule('.proposal-reason[data-reason="manual"]')
+  assert.match(manual, /background:\s*var\(--warn\)/, "manual must be a filled pill, like no other reason badge")
+  assert.match(manual, /color:\s*var\(--bg\)/, "the filled pill needs an explicit foreground")
+  assert.doesNotMatch(manual, /var\(--accent\)/, "accent belongs to the open badge — manual must not reuse it")
+  assert.doesNotMatch(manual, /border-style:\s*(dashed|dotted)/, "dashed borders already mean worker/experience failures")
+  const filled = api.PROPOSAL_REASONS.filter((reason) =>
+    /background:\s*var\(--warn\)/.test(cssRule(`.proposal-reason[data-reason="${reason}"]`)),
+  )
+  assert.deepEqual(filled, ["manual"], "the solid fill has to stay unique to manual")
+})
+
+test("the drawer grows a next-step row only when the reason is manual", () => {
+  const metaBlock = sliceFrom('const meta = el("div", "proposal-meta")', "els.proposalBody.appendChild(meta)")
+  const rowsFor = new Function(
+    "proposal",
+    `${constants}\n${label}\nconst rows = []\nconst el = () => ({ appendChild: (row) => rows.push(row) })\nconst proposalMetaRow = (key, value) => ({ key, value })\nconst absoluteTime = () => "2026-01-01T00:00:00Z"\n${metaBlock}\nreturn rows`,
+  ) as (proposal: Record<string, unknown>) => { key: string; value: string }[]
+
+  const manual = rowsFor({ branch: "self/x", base: "main", createdAt: 1, reason: "manual" })
+  assert.deepEqual(
+    manual.map((row) => row.key),
+    ["branch", "base", "created", "reason", "next"],
+    "a manual proposal must carry a next-step row",
+  )
+  const next = manual[4]
+  assert.match(next.value, /合并/)
+  assert.match(next.value, /仓库外/)
+  assert.match(next.value, /不会合入/, "the row must warn that applying does not merge")
+
+  const green = rowsFor({ branch: "self/x", base: "main", createdAt: 1, reason: "green", endedAt: 2, summary: "ok" })
+  assert.deepEqual(
+    green.map((row) => row.key),
+    ["branch", "base", "created", "reason", "ended", "summary"],
+    "every other reason keeps the old meta rows",
+  )
+})
+
+test("a manual change cannot be applied while the rest still can", () => {
+  const canApply = new Function(
+    "proposal",
+    "proposalTestsAllOk",
+    `${sliceFrom("function proposalCanApply(proposal) {", "function proposalApplyTitle")}\nreturn proposalCanApply(proposal)`,
+  ) as (proposal: Record<string, unknown> | null, green: () => boolean) => boolean
+  const titleOf = new Function(
+    "proposal",
+    "proposalTestsAllOk",
+    `${sliceFrom("function proposalApplyTitle(proposal) {", "function clipLines")}\nreturn proposalApplyTitle(proposal)`,
+  ) as (proposal: Record<string, unknown> | null, green: () => boolean) => string
+
+  assert.equal(canApply({ status: "open", reason: "manual" }, () => true), false)
+  assert.equal(canApply({ status: "open", reason: "green" }, () => true), true)
+  assert.equal(canApply({ status: "open", reason: "auto_applied" }, () => true), true)
+  assert.equal(canApply({ status: "applied", reason: "green" }, () => true), false)
+
+  const manualTitle = titleOf({ status: "open", reason: "manual" }, () => true)
+  assert.match(manualTitle, /仓库外/)
+  assert.match(manualTitle, /合并/)
+  assert.match(titleOf({ status: "open", reason: "green" }, () => true), /^合并这条分支并重启服务$/)
+
+  const foot = sliceFrom("function syncProposalFoot() {", "function renderProposalDrawer()")
+  assert.match(
+    foot,
+    /const canDiscard = Boolean\(proposal\) && proposal\.status === "open" && !busy && !restarting/,
+    "discard must stay available on a manual proposal",
+  )
 })
