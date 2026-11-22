@@ -1275,6 +1275,7 @@ function buildPartial() {
 }
 
 function clearPartial() {
+  revealReset()
   if (!state.partialEl) return
   state.partialEl.row.remove()
   state.partialEl = null
@@ -1293,12 +1294,156 @@ function syncPartial() {
     return
   }
   if (!state.partialEl) state.partialEl = buildPartial()
-  renderProse(state.partialEl.body, text)
   const anchor = state.pendingEl && state.pendingEl.parentNode === els.rows ? state.pendingEl : null
   if (anchor ? state.partialEl.row.nextElementSibling !== anchor : els.rows.lastElementChild !== state.partialEl.row) {
     els.rows.insertBefore(state.partialEl.row, anchor)
   }
+  revealPush(text)
   scheduleStickToBottom()
+}
+
+const REVEAL_RATE = 0.22
+const REVEAL_MIN_STEP = 1
+const REVEAL_BIG_CHARS = 40000
+const REVEAL_BIG_STEP = 8
+
+let revealText = ""
+let revealShown = 0
+let revealDrawn = -1
+let revealPainted = ""
+let revealRaf = 0
+let revealRow = null
+
+function revealReducedMotion() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)")
+  return Boolean(query && query.matches === true)
+}
+
+function revealVisible() {
+  if (typeof document === "undefined") return false
+  const visibility = document.visibilityState
+  return visibility === undefined || visibility === "visible"
+}
+
+function revealFenceStart(text) {
+  let count = 0
+  let last = -1
+  let at = text.indexOf("```")
+  while (at >= 0) {
+    count += 1
+    last = at
+    at = text.indexOf("```", at + 3)
+  }
+  return count % 2 === 1 ? last : -1
+}
+
+function safeRevealPrefix(text, shown) {
+  const source = typeof text === "string" ? text : String(text ?? "")
+  const wanted = Number(shown)
+  const limit = Number.isFinite(wanted) ? Math.min(Math.max(Math.trunc(wanted), 0), source.length) : 0
+  let end = limit
+  if (end > 0 && end < source.length) {
+    const unit = source.charCodeAt(end - 1)
+    if (unit >= 0xd800 && unit <= 0xdbff) end -= 1
+  }
+  const prefix = source.slice(0, end)
+  const fence = revealFenceStart(prefix)
+  return fence < 0 ? prefix : prefix.slice(0, fence)
+}
+
+function revealPrefix() {
+  if (revealShown >= revealText.length) return revealText
+  return safeRevealPrefix(revealText, revealShown)
+}
+
+function revealPaint() {
+  const node = state.partialEl
+  if (!node) return
+  const at = Math.min(Math.floor(revealShown), revealText.length)
+  const source = revealPrefix()
+  if (at === revealDrawn && source === revealPainted) return
+  revealDrawn = at
+  revealPainted = source
+  renderProse(node.body, source)
+}
+
+function revealStop() {
+  if (!revealRaf) return
+  window.cancelAnimationFrame(revealRaf)
+  revealRaf = 0
+}
+
+function revealSchedule() {
+  revealStop()
+  revealRaf = window.requestAnimationFrame(revealFrame)
+}
+
+function revealReset() {
+  revealStop()
+  revealText = ""
+  revealShown = 0
+  revealDrawn = -1
+  revealPainted = ""
+  revealRow = null
+}
+
+function revealShowAll() {
+  revealStop()
+  if (!revealText) return
+  revealShown = revealText.length
+  revealPaint()
+}
+
+function revealStep() {
+  const target = revealText.length
+  if (!(revealShown < target)) {
+    revealShown = target
+    return false
+  }
+  const delta = target - revealShown
+  const floor = target > REVEAL_BIG_CHARS ? REVEAL_BIG_STEP : REVEAL_MIN_STEP
+  revealShown = Math.min(target, revealShown + Math.max(floor, Math.ceil(delta * REVEAL_RATE)))
+  return revealShown < target
+}
+
+function revealFrame() {
+  revealRaf = 0
+  if (revealRow !== state.partialEl || !revealVisible()) return
+  const more = revealStep()
+  revealPaint()
+  if (more) revealSchedule()
+}
+
+function revealResume() {
+  if (!revealText || revealRow !== state.partialEl) return
+  if (!revealVisible() || revealReducedMotion()) {
+    revealShowAll()
+    return
+  }
+  if (revealShown >= revealText.length) return
+  revealSchedule()
+}
+
+function revealPush(text) {
+  const next = typeof text === "string" ? text : String(text ?? "")
+  if (state.partialEl !== revealRow) {
+    revealStop()
+    revealRow = state.partialEl
+    revealShown = 0
+    revealDrawn = -1
+    revealPainted = ""
+  }
+  const shrank = next.length < revealText.length
+  revealText = next
+  if (!Number.isFinite(revealShown) || revealShown < 0) revealShown = 0
+  if (revealShown > next.length) revealShown = next.length
+  if (revealReducedMotion() || shrank || revealShown >= next.length) {
+    revealShowAll()
+    return
+  }
+  if (!revealVisible()) return
+  revealSchedule()
 }
 
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3 }
@@ -2644,6 +2789,8 @@ function bind() {
   }
 
   document.addEventListener("visibilitychange", () => {
+    if (document.hidden) revealStop()
+    else revealResume()
     if (!document.hidden && state.loaded) schedulePoll(0)
   })
 
