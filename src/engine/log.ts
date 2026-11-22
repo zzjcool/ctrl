@@ -8,13 +8,15 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  renameSync,
+  readSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs"
+import type { Stats } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import type {
   EventEnvelope,
   EventOf,
@@ -112,8 +114,29 @@ export interface ReadResult<T> {
 export function appendRecord(file: string, record: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
   const line = `${JSON.stringify(record)}\n`
-  appendFileSync(file, line, { flag: "a" })
+  appendFileSync(file, endsWithNewline(file) ? line : `\n${line}`, { flag: "a" })
   fsyncFile(file)
+}
+
+function endsWithNewline(file: string): boolean {
+  let size: number
+  try {
+    size = statSync(file).size
+  } catch {
+    return true
+  }
+  if (size === 0) return true
+  try {
+    const fd = openSync(file, "r")
+    try {
+      const byte = Buffer.allocUnsafe(1)
+      return readSync(fd, byte, 0, 1, size - 1) === 1 && byte[0] === NEWLINE
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return true
+  }
 }
 
 export function fsyncFile(file: string): void {
@@ -130,83 +153,252 @@ export function fsyncFile(file: string): void {
   }
 }
 
+interface LogCacheEntry {
+  offset: number
+  lineCount: number
+  records: unknown[]
+  skipped: number
+  mtimeMs: number
+  size: number
+  ino: number
+}
+
+interface LogRead<T> extends ReadResult<T> {
+  lineCount: number
+}
+
+interface RegionParse {
+  records: unknown[]
+  skipped: number
+  bodyBytes: number
+  keepBytes: number
+  tailRecord: unknown
+  hasTail: boolean
+}
+
+const NEWLINE = 0x0a
+
+const LOG_CACHE_FILES = 4
+
+const LOG_CACHE_BYTES = 32 * 1024 * 1024
+
+const logCache = new Map<string, LogCacheEntry>()
+
+let logCacheBytes = 0
+
 export function readRecordsWithStats<T = unknown>(file: string): ReadResult<T> {
-  if (!existsSync(file)) {
-    return { records: [], repaired: false, skipped: 0, bytes: 0 }
+  const read = readLog<T>(file)
+  return {
+    records: read.records.slice(),
+    repaired: read.repaired,
+    skipped: read.skipped,
+    bytes: read.bytes,
   }
-
-  const raw = readFileSync(file, "utf8")
-  const lines = raw.split("\n")
-
-  let lastContent = -1
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i]!.trim() !== "") {
-      lastContent = i
-      break
-    }
-  }
-
-  let lastGood = -1
-  for (let i = lastContent; i >= 0; i--) {
-    const line = lines[i]!
-    if (line.trim() === "") continue
-    try {
-      JSON.parse(line)
-      lastGood = i
-      break
-    } catch {
-      continue
-    }
-  }
-
-  const records: T[] = []
-  let skipped = 0
-  let repaired = false
-
-  for (let i = 0; i <= lastContent; i++) {
-    const line = lines[i]!
-    if (line.trim() === "") continue
-
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(line)
-    } catch {
-      if (i > lastGood) {
-
-        repaired = true
-        rewritePrefix(file, lines, lastGood + 1)
-        break
-      }
-      skipped++
-      continue
-    }
-    records.push(parsed as T)
-  }
-
-  return { records, repaired, skipped, bytes: Buffer.byteLength(raw, "utf8") }
 }
 
 export function readRecords<T = unknown>(file: string): T[] {
   return readRecordsWithStats<T>(file).records
 }
 
-function rewritePrefix(file: string, lines: string[], untilExclusive: number): void {
-  const kept = lines.slice(0, untilExclusive).filter((l) => l.trim() !== "")
-  const body = kept.length === 0 ? "" : `${kept.join("\n")}\n`
-  const tmp = `${file}.repair-${process.pid}-${Date.now()}`
+function emptyLog<T>(): LogRead<T> {
+  return { records: [], repaired: false, skipped: 0, bytes: 0, lineCount: 0 }
+}
+
+function forgetLog(key: string): void {
+  const entry = logCache.get(key)
+  if (entry === undefined) return
+  logCache.delete(key)
+  logCacheBytes -= entry.size
+}
+
+function rememberLog(key: string, entry: LogCacheEntry): void {
+  forgetLog(key)
+  logCache.set(key, entry)
+  logCacheBytes += entry.size
+  while (logCache.size > LOG_CACHE_FILES || (logCacheBytes > LOG_CACHE_BYTES && logCache.size > 1)) {
+    const oldest = logCache.keys().next()
+    if (oldest.done === true) break
+    forgetLog(oldest.value)
+  }
+}
+
+function readRange(file: string, start: number, length: number): Buffer {
+  const buffer = Buffer.allocUnsafe(length)
+  const fd = openSync(file, "r")
   try {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(tmp, body)
-    fsyncFile(tmp)
-    renameSync(tmp, file)
-  } catch {
+    let filled = 0
+    while (filled < length) {
+      const read = readSync(fd, buffer, filled, length - filled, start + filled)
+      if (read <= 0) break
+      filled += read
+    }
+    return filled === length ? buffer : buffer.subarray(0, filled)
+  } finally {
+    closeSync(fd)
+  }
+}
 
+function lineEndOffset(buffer: Buffer, lineIndex: number): number {
+  if (lineIndex < 0) return 0
+  let found = -1
+  for (let index = 0; index <= lineIndex; index++) {
+    found = buffer.indexOf(NEWLINE, found + 1)
+    if (found < 0) return buffer.length
+  }
+  return found + 1
+}
+
+function parseRegion(buffer: Buffer): RegionParse {
+  const bodyBytes = buffer.lastIndexOf(NEWLINE) + 1
+  const bodyText = buffer.subarray(0, bodyBytes).toString("utf8")
+  const lines = bodyBytes === 0 ? [] : bodyText.slice(0, -1).split("\n")
+  const tailText = buffer.subarray(bodyBytes).toString("utf8")
+
+  const values: unknown[] = new Array(lines.length)
+  const kinds: number[] = new Array(lines.length).fill(0)
+  let lastContent = -1
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!
+    if (line.trim() === "") continue
+    lastContent = index
     try {
-      if (existsSync(tmp)) renameSync(tmp, `${tmp}.dead`)
+      values[index] = JSON.parse(line)
+      kinds[index] = 1
     } catch {
-
+      kinds[index] = 2
     }
   }
+
+  let tailRecord: unknown
+  let hasTail = false
+  const tailBlank = tailText.trim() === ""
+  if (tailBlank === false) {
+    try {
+      tailRecord = JSON.parse(tailText)
+      hasTail = true
+    } catch {
+      hasTail = false
+    }
+  }
+
+  let lastGood = hasTail ? lines.length : -1
+  if (hasTail === false) {
+    for (let index = lastContent; index >= 0; index--) {
+      if (kinds[index] === 1) {
+        lastGood = index
+        break
+      }
+    }
+  }
+
+  const records: unknown[] = []
+  let skipped = 0
+  let keepBytes = -1
+  let lastGoodLine = -1
+  for (let index = 0; index <= lastContent; index++) {
+    const kind = kinds[index]
+    if (kind === 0) continue
+    if (kind === 1) {
+      records.push(values[index])
+      lastGoodLine = index
+      continue
+    }
+    if (index > lastGood && tailBlank) {
+      keepBytes = lineEndOffset(buffer, lastGoodLine)
+      break
+    }
+    skipped++
+  }
+
+  return { records, skipped, bodyBytes, keepBytes, tailRecord, hasTail }
+}
+
+function truncateTo(file: string, bytes: number): void {
+  try {
+    truncateSync(file, bytes)
+    fsyncFile(file)
+  } catch {
+
+  }
+}
+
+function statOr(file: string, fallbackSize: number): { size: number; mtimeMs: number; ino: number } {
+  try {
+    const stats = statSync(file)
+    return { size: stats.size, mtimeMs: stats.mtimeMs, ino: stats.ino }
+  } catch {
+    return { size: fallbackSize, mtimeMs: 0, ino: -1 }
+  }
+}
+
+function assembleLog<T>(
+  file: string,
+  key: string,
+  parsed: RegionParse,
+  records: unknown[],
+  skipped: number,
+  offset: number,
+  bytes: number,
+  repaired: boolean,
+): LogRead<T> {
+  const lineCount = records.length + skipped
+  const all = parsed.hasTail ? records.concat(parsed.tailRecord) : records
+  const stats = statOr(file, bytes)
+  rememberLog(key, {
+    offset,
+    lineCount,
+    records,
+    skipped,
+    mtimeMs: stats.mtimeMs,
+    size: stats.size,
+    ino: stats.ino,
+  })
+  return { records: all as T[], repaired, skipped, bytes, lineCount: all.length + skipped }
+}
+
+function loadLog<T = unknown>(file: string, key: string): LogRead<T> {
+  const buffer = readFileSync(file)
+  const parsed = parseRegion(buffer)
+  const repaired = parsed.keepBytes >= 0
+  if (repaired) truncateTo(file, parsed.keepBytes)
+  const offset = repaired ? parsed.keepBytes : parsed.bodyBytes
+  return assembleLog<T>(file, key, parsed, parsed.records, parsed.skipped, offset, buffer.length, repaired)
+}
+
+function extendLog<T = unknown>(file: string, key: string, cached: LogCacheEntry, size: number): LogRead<T> {
+  const chunk = readRange(file, cached.offset, size - cached.offset)
+  const parsed = parseRegion(chunk)
+  const repaired = parsed.keepBytes >= 0
+  if (repaired) truncateTo(file, cached.offset + parsed.keepBytes)
+  const offset = cached.offset + (repaired ? parsed.keepBytes : parsed.bodyBytes)
+  const records = cached.records.concat(parsed.records)
+  return assembleLog<T>(file, key, parsed, records, cached.skipped + parsed.skipped, offset, size, repaired)
+}
+
+function readLog<T = unknown>(file: string): LogRead<T> {
+  const key = resolve(file)
+  const cached = logCache.get(key)
+  let stats: Stats
+  try {
+    stats = statSync(file)
+  } catch (error) {
+    forgetLog(key)
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyLog<T>()
+    throw error
+  }
+  if (cached !== undefined && cached.ino === stats.ino) {
+    if (stats.size === cached.offset && stats.mtimeMs === cached.mtimeMs) {
+      return {
+        records: cached.records as T[],
+        repaired: false,
+        skipped: cached.skipped,
+        bytes: stats.size,
+        lineCount: cached.lineCount,
+      }
+    }
+    if (stats.size > cached.offset) return extendLog<T>(file, key, cached, stats.size)
+  }
+  return loadLog<T>(file, key)
 }
 
 export type EventDraft<T extends SessionEventType = SessionEventType> = {
@@ -919,8 +1111,7 @@ export function continueRecentSession(opts: SessionOptions = {}): Session {
 }
 
 export function physicalLineCount(file: string): number {
-  const stats = readRecordsWithStats<unknown>(file)
-  return stats.records.length + stats.skipped
+  return readLog<unknown>(file).lineCount
 }
 
 export type ResumePoint =
