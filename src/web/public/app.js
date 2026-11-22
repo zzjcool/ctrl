@@ -107,6 +107,7 @@ const state = {
   stickToBottom: true,
   lastTimelineScrollTop: 0,
   pendingNewCount: 0,
+  jumpPillFrame: 0,
 
   focus: [],
 
@@ -1098,6 +1099,25 @@ function updateJumpPill() {
   const label = pending > 0 ? `${pending} 条新消息 · ` : ""
   if (els.jumpPill.hidden !== hidden) els.jumpPill.hidden = hidden
   if (els.jumpPillCount.textContent !== label) els.jumpPillCount.textContent = label
+}
+
+function scheduleJumpPill() {
+  if (state.jumpPillFrame) return
+  state.jumpPillFrame = window.requestAnimationFrame(() => {
+    state.jumpPillFrame = 0
+    updateJumpPill()
+  })
+}
+
+function onViewportResize() {
+  if (state.jobCards.length) scheduleTaskMeasure()
+  scheduleJumpPill()
+}
+
+function watchViewportSize() {
+  window.addEventListener("orientationchange", scheduleJumpPill, { passive: true })
+  if (!window.visualViewport) return
+  window.visualViewport.addEventListener("resize", scheduleJumpPill, { passive: true })
 }
 
 function scrollToBottom() {
@@ -2772,13 +2792,8 @@ function bind() {
     toggleJobTask(card, true)
   })
 
-  window.addEventListener(
-    "resize",
-    () => {
-      if (state.jobCards.length) scheduleTaskMeasure()
-    },
-    { passive: true },
-  )
+  window.addEventListener("resize", onViewportResize, { passive: true })
+  watchViewportSize()
 
   for (const button of document.querySelectorAll(".prompt")) {
     button.addEventListener("click", () => {
