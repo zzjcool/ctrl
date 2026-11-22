@@ -1081,11 +1081,14 @@ function timelineGap() {
   return els.timeline.scrollHeight - els.timeline.clientHeight - els.timeline.scrollTop
 }
 
+function pastFirstScreen(scrollTop, clientHeight) {
+  if (!clientHeight) return false
+  return scrollTop > clientHeight
+}
+
 function scrolledPastFirstScreen() {
   if (!els.timeline) return false
-  const screen = els.timeline.clientHeight
-  if (!screen) return false
-  return els.timeline.scrollTop >= screen
+  return pastFirstScreen(els.timeline.scrollTop, els.timeline.clientHeight)
 }
 
 function updateJumpPill() {
