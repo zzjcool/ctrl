@@ -494,7 +494,6 @@ async function dreamCommand(flags: Flags): Promise<number> {
         `dream ${result.id}\n` +
           `  events: ${result.batchEvents} (seq ${result.fromSeq}..${result.toSeq})\n` +
           `  memories: +${result.added} added, ${result.merged} merged, ${result.superseded} superseded\n` +
-          `  focus: ${result.focus} item(s) updated\n` +
           `  profile: ${result.profileRewritten ? "rewritten (old version in profile.history/)" : "unchanged"}\n`,
       )
     }

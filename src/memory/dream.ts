@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
-import { createOpenFocus, getFocus, listFocus, type FocusItem } from "./focus.ts"
+import { listFocus, type FocusItem } from "./focus.ts"
 import {
   addMemory,
   cleanKindHint,
@@ -126,7 +126,6 @@ export interface DreamResult {
   merged: number
   superseded: number
 
-  focus: number
   profileRewritten: boolean
   batchEvents: number
   lessons: number
@@ -179,16 +178,12 @@ export const DREAM_INSTRUCTIONS =
   "Reply with ONE JSON object and nothing else — no prose, no code fence:\n" +
   '{"memories":[{"kind":"fact|preference|decision|event|skill","text":"...","tags":["..."],' +
   '"importance":0.0,"sourceSeqs":[1,2],"supersedes":["mem-id"]}],' +
-  '"focus":[{"text":"...","accept":"..."}],' +
   '"profileRewrite":"..."}\n' +
   "Rules:\n" +
   "- One memory is one durable statement, in the language the user writes in. No narration of what happened, " +
   "no speculation, no secrets that were not asked to be kept.\n" +
   "- Before writing a memory, check the existing memories listed: if one says the same thing, do not repeat it; " +
   "if one is now wrong, put its id in `supersedes`.\n" +
-  "- `focus` is what the agent is working on right now, at most 10 items: add what is new. A new item is always " +
-  "`open` and needs `accept` (how you will know it is finished). A dream only creates focus — it never changes an " +
-  "item that already exists, so never pass an `id` or a `state`.\n" +
   "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise.\n" +
   '- Reply `{}` when nothing is worth keeping.'
 
@@ -244,7 +239,7 @@ export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], focus
           .join("\n")
   const emptyNote =
     batch.events.length === 0
-      ? "No new events. Do not invent memories or focus.\n\n"
+      ? "No new events. Do not invent memories.\n\n"
       : ""
   return (
     emptyNote +
@@ -456,7 +451,6 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     added: 0,
     merged: 0,
     superseded: 0,
-    focus: 0,
     profileRewritten: false,
     batchEvents: batch.events.length,
     lessons: 0,
@@ -503,6 +497,10 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     return finishWithError(ctx, result, "the model did not return a usable JSON object", now)
   }
 
+  if (payload.focus.length > 0) {
+    warn(ctx, `dream: ignored ${payload.focus.length} focus entr(ies) — dream no longer writes focus`)
+  }
+
   const sourceSeqs = [batch.fromSeq, batch.toSeq]
   try {
     ctx.db.exec("BEGIN")
@@ -520,32 +518,6 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         else result.merged += 1
         for (const oldId of draft.supersedes ?? []) {
           if (supersedeMemory(ctx.db, oldId, written.memory.id, now())) result.superseded += 1
-        }
-      }
-      for (const draft of payload.focus) {
-        const label = focusDraftLabel(draft)
-        if (draft.id !== undefined && getFocus(ctx.db, draft.id) !== undefined) {
-          warn(ctx, `dream focus ${label} ignored: it already exists and a dream may not change it`)
-          continue
-        }
-        if (draft.text === undefined) {
-          warn(ctx, `dream focus ${label} ignored: it has no text, so there is nothing to create`)
-          continue
-        }
-        try {
-          createOpenFocus(ctx.db, {
-            text: draft.text,
-            ...(draft.accept !== undefined ? { accept: draft.accept } : {}),
-            source: "dream",
-            seq: batch.toSeq,
-            now: now(),
-          })
-          result.focus += 1
-          if (draft.state !== undefined && draft.state !== "open") {
-            warn(ctx, `dream focus ${label} created as open: a dream may not set ${draft.state}`)
-          }
-        } catch (error) {
-          warn(ctx, `dream focus ${label} ignored: ${errorMessage(error)}`)
         }
       }
       if (payload.profileRewrite !== undefined) {
@@ -609,12 +581,6 @@ function promptScale(system: string, user: string, events: number): string {
   const systemChars = Array.from(system).length
   const userChars = Array.from(user).length
   return `[system=${systemChars} chars, user=${userChars} chars, events=${events}, total=${systemChars + userChars}]`
-}
-
-function focusDraftLabel(draft: DreamFocusDraft): string {
-  if (draft.id !== undefined) return draft.id
-  const text = (draft.text ?? "").replace(/\s+/g, " ").trim()
-  return text === "" ? "(empty)" : `"${clipChars(text, 40)}"`
 }
 
 function warn(ctx: DreamContext, message: string): void {
@@ -760,7 +726,6 @@ export class DreamController {
           added: 0,
           merged: 0,
           superseded: 0,
-          focus: 0,
           profileRewritten: false,
           batchEvents: 0,
           lessons: 0,
