@@ -5,9 +5,9 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { DatabaseSync } from "node:sqlite"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { runDream, type DreamLlm } from "../../src/memory/dream.ts"
+import { lastDreamSeq, runDream, type DreamLlm } from "../../src/memory/dream.ts"
 import type { LogEvent } from "../../src/memory/events.ts"
-import { getFocus, listFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { getFocus, listFocus, upsertFocus, type FocusItem } from "../../src/memory/focus.ts"
 import { listMemories } from "../../src/memory/memories.ts"
 
 const dirs: string[] = []
@@ -20,6 +20,8 @@ const EVENTS: LogEvent[] = [
   { seq: 0, ts: "2026-11-20T07:50:00.000Z", type: "user_message", data: { text: "继续做记忆系统，先收 focus 的尾巴" } },
   { seq: 1, ts: "2026-11-20T07:51:00.000Z", type: "assistant_message", data: { text: "好，先补验收标准再说" } },
 ]
+
+const IGNORED = "dream: ignored"
 
 function replyLlm(reply: string): DreamLlm {
   return {
@@ -58,78 +60,71 @@ async function dreamWith(r: Rig, payload: unknown) {
   })
 }
 
-test("dream cannot change the state of a focus item that already exists", async () => {
+function snapshot(db: DatabaseSync): unknown[] {
+  return db
+    .prepare("SELECT id, text, state, updated_at, source, seq, evidence, accept, why, reason FROM focus ORDER BY id")
+    .all()
+}
+
+function seed(r: Rig): FocusItem[] {
+  return [
+    upsertFocus(r.db, { text: "还没开工的任务", state: "open", accept: "跑通测试", source: "agent", seq: 1 }),
+    upsertFocus(r.db, { text: "已开工的任务", state: "doing", evidence: ["跑过一遍"], source: "agent", seq: 1 }),
+    upsertFocus(r.db, { text: "早做完的任务", state: "done", evidence: ["跑过两遍"], source: "agent" }),
+  ]
+}
+
+function assertUnchanged(r: Rig, before: unknown[], items: FocusItem[]): void {
+  assert.deepEqual(snapshot(r.db), before, "the focus table is bit for bit what it was before the dream")
+  for (const item of items) {
+    const now = getFocus(r.db, item.id)
+    assert.equal(now?.state, item.state, `${item.id} keeps its state`)
+    assert.equal(now?.text, item.text, `${item.id} keeps its text`)
+    assert.equal(now?.updatedAt, item.updatedAt, `${item.id} keeps its timestamp`)
+  }
+}
+
+test("a dream that returns focus entries writes none of them and touches no row", async () => {
   const r = await rig()
   try {
-    const existing = upsertFocus(r.db, { text: "已验收的任务", state: "review", source: "agent" })
-    const before = getFocus(r.db, existing.id)
-    const result = await dreamWith(r, { focus: [{ id: existing.id, state: "open" }] })
+    const items = seed(r)
+    const before = snapshot(r.db)
+    const result = await dreamWith(r, {
+      memories: [{ text: "dream 不再写 focus", kind: "decision" }],
+      focus: [
+        { id: items[0]?.id, state: "doing", evidence: ["模型想让我开工"] },
+        { id: items[1]?.id, text: "模型想改写这条文本", state: "review" },
+        { id: "foc-never-existed", text: "冒充旧 id 的新条目", accept: "有验收标准" },
+        { text: "全新条目", accept: "有验收标准" },
+        { text: "带状态的新条目", accept: "有验收标准", state: "doing" },
+      ],
+    })
 
     assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
-    assert.equal(result.focus, 0, "an existing id is not written")
-    const after = getFocus(r.db, existing.id)
-    assert.equal(after?.state, "review", "the state the agent reached must survive the dream")
-    assert.equal(after?.updatedAt, before?.updatedAt, "not even the timestamp moves")
-    assert.ok(
-      r.warns.some((message) => message.includes(existing.id) && /already exists/.test(message)),
-      `expected a warning naming ${existing.id}, got ${JSON.stringify(r.warns)}`,
-    )
+    assert.equal(result.added, 1, "the memories of the same run still land")
+    assert.equal(listFocus(r.db, { includeDone: true }).length, items.length, "no row was created, none removed")
+    assertUnchanged(r, before, items)
+    assert.equal(getFocus(r.db, "foc-never-existed"), undefined, "an unknown id is not an invitation to insert")
+    assert.deepEqual(r.warns, [`${IGNORED} 5 focus entr(ies) — dream no longer writes focus`])
   } finally {
     r.db.close()
   }
 })
 
-test("a new focus item without accept is refused and warned about", async () => {
-  const r = await rig()
-  try {
-    const result = await dreamWith(r, { focus: [{ text: "没有验收标准的新条目" }] })
-
-    assert.equal(result.error, undefined, "one bad focus item must not fail the run")
-    assert.equal(result.focus, 0)
-    assert.equal(listFocus(r.db, { includeDone: true }).length, 0, "nothing was inserted")
-    assert.equal(r.warns.length, 1, `unexpected warnings: ${JSON.stringify(r.warns)}`)
-    assert.match(r.warns[0] ?? "", /没有验收标准的新条目/)
-    assert.match(r.warns[0] ?? "", /requires accept/)
-  } finally {
-    r.db.close()
-  }
-})
-
-test("a new focus item with accept is created as open", async () => {
-  const r = await rig()
-  try {
-    const result = await dreamWith(r, { focus: [{ text: "新条目", accept: "跑通 dream 测试" }] })
-
-    assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
-    assert.equal(result.focus, 1)
-    assert.equal(r.warns.length, 0, `unexpected warnings: ${JSON.stringify(r.warns)}`)
-    const items = listFocus(r.db)
-    assert.equal(items.length, 1)
-    assert.equal(items[0]?.text, "新条目")
-    assert.equal(items[0]?.state, "open")
-    assert.equal(items[0]?.accept, "跑通 dream 测试")
-    assert.equal(items[0]?.source, "dream")
-  } finally {
-    r.db.close()
-  }
-})
-
-test("a new focus item cannot be created in doing, review, done or dropped", async () => {
-  for (const state of ["doing", "review", "done", "dropped"]) {
+test("a dream with an empty or missing focus field is a normal run with no focus log", async () => {
+  for (const payload of [{ memories: [{ text: "只有记忆" }], focus: [] }, { memories: [{ text: "只有记忆" }] }, {}]) {
     const r = await rig()
     try {
-      const result = await dreamWith(r, {
-        focus: [{ text: `自称 ${state} 的条目`, accept: "有验收标准", state }],
-      })
+      const items = seed(r)
+      const before = snapshot(r.db)
+      const result = await dreamWith(r, payload)
 
-      assert.equal(result.error, undefined, `unexpected error for ${state}: ${result.error}`)
-      assert.equal(result.focus, 1, `${state} is still created, just not in that state`)
-      const stored = listFocus(r.db, { includeDone: true })
-      assert.equal(stored.length, 1)
-      assert.equal(stored[0]?.state, "open", `a dream cannot create ${state}`)
-      assert.ok(
-        r.warns.some((message) => /created as open/.test(message) && message.includes(state)),
-        `expected a warning about ${state}, got ${JSON.stringify(r.warns)}`,
+      assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
+      assertUnchanged(r, before, items)
+      assert.equal(
+        r.warns.some((message) => message.includes(IGNORED)),
+        false,
+        `nothing to ignore, nothing to log: ${JSON.stringify(r.warns)}`,
       )
     } finally {
       r.db.close()
@@ -137,30 +132,43 @@ test("a new focus item cannot be created in doing, review, done or dropped", asy
   }
 })
 
-test("one refused focus item does not cost the memories written in the same run", async () => {
+test("a malformed focus field never fails the dream and never reaches the table", async () => {
+  const malformed: unknown[] = [
+    "not an array",
+    42,
+    { text: "an object, not a list" },
+    [1, "two", null, true, [], {}, { text: 7 }, { id: 9 }, { accept: "no text, no id" }],
+  ]
+  for (const focus of malformed) {
+    const r = await rig()
+    try {
+      const items = seed(r)
+      const before = snapshot(r.db)
+      const result = await dreamWith(r, { memories: [{ text: `畸形 focus: ${JSON.stringify(focus)}` }], focus })
+
+      assert.equal(result.error, undefined, `unexpected error for ${JSON.stringify(focus)}: ${result.error}`)
+      assert.equal(result.added, 1, "the rest of the dream still lands")
+      assert.equal(listMemories(r.db).length, 1)
+      assertUnchanged(r, before, items)
+      assert.deepEqual(r.warns, [], `a dropped draft is not worth a warning: ${JSON.stringify(r.warns)}`)
+    } finally {
+      r.db.close()
+    }
+  }
+})
+
+test("a dream that only returns focus finishes normally and still moves the watermark", async () => {
   const r = await rig()
   try {
-    const existing = upsertFocus(r.db, { text: "正在做的旧条目", state: "doing", evidence: ["有日志"], source: "agent" })
-    const result = await dreamWith(r, {
-      memories: [{ text: "dream 只新建 focus，不改已有条目的状态", kind: "decision" }],
-      focus: [
-        { id: existing.id, state: "open" },
-        { text: "缺验收的新条目" },
-        { text: "合规的新条目", accept: "测试通过" },
-      ],
-    })
+    const items = seed(r)
+    const before = snapshot(r.db)
+    const result = await dreamWith(r, { focus: [{ text: "只有 focus 的回复", accept: "有验收标准" }] })
 
     assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
-    assert.equal(result.added, 1, "the memory of the same run still lands")
-    assert.equal(result.focus, 1, "only the compliant item is written")
-    const memories = listMemories(r.db)
-    assert.equal(memories.length, 1)
-    assert.equal(memories[0]?.text, "dream 只新建 focus，不改已有条目的状态")
-    assert.equal(getFocus(r.db, existing.id)?.state, "doing")
-    const focus = listFocus(r.db)
-    assert.equal(focus.some((item) => item.text === "缺验收的新条目"), false)
-    assert.equal(focus.some((item) => item.text === "合规的新条目"), true)
-    assert.equal(r.warns.length, 2, `unexpected warnings: ${JSON.stringify(r.warns)}`)
+    assert.equal(result.added, 0)
+    assertUnchanged(r, before, items)
+    assert.equal(lastDreamSeq(r.db), 1, "the batch was read, so it is done")
+    assert.deepEqual(r.warns, [`${IGNORED} 1 focus entr(ies) — dream no longer writes focus`])
   } finally {
     r.db.close()
   }

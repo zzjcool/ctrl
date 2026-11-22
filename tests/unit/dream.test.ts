@@ -6,6 +6,7 @@ import { after, test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
+  DREAM_INSTRUCTIONS,
   DREAM_MAX_CHARS,
   DREAM_MAX_EVENTS,
   DreamController,
@@ -99,7 +100,7 @@ async function bag(): Promise<Bag> {
   return { db: openMemoryDb(":memory:"), agentHome, now: clock() }
 }
 
-test("a dream writes memories, focus and the profile, and moves the watermark", async () => {
+test("a dream writes memories and the profile, ignores the focus it returned, and moves the watermark", async () => {
   const opened = await bag()
   const reply = JSON.stringify({
     memories: [
@@ -116,14 +117,21 @@ test("a dream writes memories, focus and the profile, and moves the watermark", 
     profileRewrite: "# Profile\n\n- 喜欢简洁的回答",
   })
   const { llm, prompts } = scriptedDreamLlm(reply)
+  const warns: string[] = []
 
-  const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: CONVERSATION, llm, now: opened.now })
+  const result = await runDream({
+    db: opened.db,
+    agentHome: opened.agentHome,
+    events: CONVERSATION,
+    llm,
+    now: opened.now,
+    warn: (message) => warns.push(message),
+  })
   try {
     assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
     assert.equal(result.added, 1)
     assert.equal(result.merged, 0)
     assert.equal(result.superseded, 0)
-    assert.equal(result.focus, 1)
     assert.equal(result.profileRewritten, true)
     assert.equal(result.batchEvents, 2)
     assert.equal(result.fromSeq, 0)
@@ -139,12 +147,8 @@ test("a dream writes memories, focus and the profile, and moves the watermark", 
     assert.equal(memory?.sourceFrom, 0)
     assert.equal(memory?.sourceTo, 1)
 
-    const focus = listFocus(opened.db)
-    assert.equal(focus.length, 1)
-    assert.equal(focus[0]?.text, "实现 M2 窗口")
-    assert.equal(focus[0]?.state, "open", "a dream only ever creates open items")
-    assert.equal(focus[0]?.accept, "窗口能压缩到 3 条以内")
-    assert.equal(getFocus(opened.db, focus[0]?.id ?? "")?.source, "dream")
+    assert.equal(listFocus(opened.db, { includeDone: true }).length, 0, "a dream writes no focus at all")
+    assert.deepEqual(warns, ["dream: ignored 1 focus entr(ies) — dream no longer writes focus"])
 
     assert.match(readProfile(opened.agentHome) ?? "", /喜欢简洁的回答/)
     assert.match(prompts[0] ?? "", /窗口压缩放在每轮开始前/)
@@ -221,7 +225,7 @@ test("a supersede of an unknown id is ignored, not an error", async () => {
   }
 })
 
-test("a dream adds focus but never rewrites one that already exists", async () => {
+test("a dream leaves a focus item that already exists alone and creates nothing beside it", async () => {
   const opened = await bag()
   const existing = upsertFocus(opened.db, { text: "旧任务", state: "doing", evidence: ["跑过一遍"], source: "agent" })
   const { llm } = scriptedDreamLlm(
@@ -229,15 +233,24 @@ test("a dream adds focus but never rewrites one that already exists", async () =
       focus: [{ id: existing.id, state: "open" }, { text: "新任务", state: "doing", accept: "新任务能跑通" }],
     }),
   )
-  const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: CONVERSATION, llm, now: opened.now })
+  const warns: string[] = []
+  const result = await runDream({
+    db: opened.db,
+    agentHome: opened.agentHome,
+    events: CONVERSATION,
+    llm,
+    now: opened.now,
+    warn: (message) => warns.push(message),
+  })
   try {
-    assert.equal(result.focus, 1, "only the new item is written")
-    assert.equal(getFocus(opened.db, existing.id)?.state, "doing", "the existing item keeps its state")
-    const items = listFocus(opened.db)
-    assert.equal(items.length, 2)
-    assert.equal(items[0]?.text, "旧任务")
-    assert.equal(items[1]?.text, "新任务")
-    assert.equal(items[1]?.state, "open", "a dream cannot create a doing item")
+    assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
+    const item = getFocus(opened.db, existing.id)
+    assert.equal(item?.state, "doing", "the existing item keeps its state")
+    assert.equal(item?.text, "旧任务")
+    assert.equal(item?.updatedAt, existing.updatedAt, "not even the timestamp moves")
+    const items = listFocus(opened.db, { includeDone: true })
+    assert.equal(items.length, 1, "the new item is not created either")
+    assert.deepEqual(warns, ["dream: ignored 2 focus entr(ies) — dream no longer writes focus"])
   } finally {
     opened.db.close()
   }
@@ -316,7 +329,6 @@ test("a write that fails rolls the whole dream back", async () => {
   const opened = await bag()
   const reply = JSON.stringify({
     memories: [{ text: "first memory" }],
-    focus: [{ text: "x", state: "doing" }],
     profileRewrite: "# profile",
   })
 
@@ -474,6 +486,13 @@ test("buildDreamPrompt lists the current focus so the model does not duplicate o
   assert.match(buildDreamPrompt(batch, [], []), /\(no open items\)/)
 })
 
+test("the dream instructions no longer ask the model for focus", () => {
+  assert.equal(/focus/i.test(DREAM_INSTRUCTIONS), false, "no half-promise of a focus slot is left behind")
+  assert.match(DREAM_INSTRUCTIONS, /"memories":\[/)
+  assert.match(DREAM_INSTRUCTIONS, /"profileRewrite":"\.\.\."/)
+  assert.match(DREAM_INSTRUCTIONS, /Reply `\{\}` when nothing is worth keeping/)
+})
+
 test("buildDreamPrompt says so when there are no existing memories", () => {
   const batch = dreamBatch(CONVERSATION, -1)
   const prompt = buildDreamPrompt(batch, [])
@@ -589,7 +608,6 @@ function emptyDream(): DreamResult {
     added: 0,
     merged: 0,
     superseded: 0,
-    focus: 0,
     profileRewritten: false,
     batchEvents: 0,
     lessons: 0,
