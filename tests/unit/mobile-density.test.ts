@@ -377,25 +377,37 @@ test("the mobile overlay keeps its own stacking levels", () => {
   )
 })
 
-test("the drawer close buttons get a 32px tap target on mobile", () => {
+test("the drawer close button reaches a 32px tap target with padding, not min-width", () => {
   const block = mediaBlock("(max-width: 900px)")
   const close = declarationsFor(".drawer-close", block.body)
 
-  assert.ok(
-    close.length > 0,
-    ".drawer-close is missing from the (max-width: 900px) block",
+  assert.ok(close.length > 0, ".drawer-close is missing from the (max-width: 900px) block")
+  assert.equal(
+    firstPx(close, "min-width"),
+    undefined,
+    "min-width makes the button claim flex width and squeezes the drawer title",
   )
+  assert.equal(firstPx(close, "min-height"), undefined)
 
-  const minWidth = firstPx(close, "min-width")
-  const minHeight = firstPx(close, "min-height")
-  assert.ok(minWidth !== undefined, `the mobile .drawer-close sets no min-width, got: ${close.join(" | ")}`)
-  assert.ok(minHeight !== undefined, `the mobile .drawer-close sets no min-height, got: ${close.join(" | ")}`)
-  assert.ok(minWidth >= 32, `the mobile .drawer-close is ${minWidth}px wide; fingers need at least 32px`)
-  assert.ok(minHeight >= 32, `the mobile .drawer-close is ${minHeight}px tall; fingers need at least 32px`)
-  assert.ok(
-    hasDeclaration(close, "padding", "0"),
-    `the mobile .drawer-close must drop its horizontal padding so the box is exactly the target, got: ${close.join(" | ")}`,
-  )
+  const padding = close
+    .map((declaration) => /(?:^|;)\s*padding\s*:\s*([^;]+)/.exec(declaration)?.[1])
+    .find((value) => value !== undefined)
+  assert.ok(padding !== undefined, `the mobile .drawer-close sets no padding, got: ${close.join(" | ")}`)
+  const parts = padding.trim().split(/\s+/).map((part) => Number.parseFloat(part)).filter((value) => Number.isFinite(value))
+  const [padY, padX] = parts.length === 1 ? [parts[0], parts[0]] : parts
+
+  const base = baseDeclarationsFor(".drawer-close").join(";")
+  const fontSize = Number(/(?:^|;)\s*font-size\s*:\s*([\d.]+)px/.exec(base)?.[1])
+  const lineHeight = Number(/(?:^|;)\s*line-height\s*:\s*([\d.]+)/.exec(base)?.[1])
+  assert.ok(fontSize > 0, `the base .drawer-close sets no font-size, got: ${base}`)
+  assert.ok(lineHeight > 0, `the base .drawer-close sets no line-height, got: ${base}`)
+
+  const glyphWidth = fontSize * 0.6
+  const lineBox = fontSize * lineHeight
+  const width = glyphWidth + padX * 2
+  const height = lineBox + padY * 2
+  assert.ok(width >= 32, `the padded target is ${width}px wide; fingers need at least 32px`)
+  assert.ok(height >= 32, `the padded target is ${height}px tall; fingers need at least 32px`)
 })
 
 test("both drawer close buttons share the enlarged target class", () => {

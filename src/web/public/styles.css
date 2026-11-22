@@ -1875,10 +1875,18 @@ body {
     z-index: 45;
   }
 
+  .drawer-title {
+    flex: none;
+  }
+
+  .drawer-sum {
+    min-width: 0;
+  }
+
   .drawer-close {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0;
+    flex-shrink: 0;
+    padding: 8px 12px;
+    margin: -8px -12px -8px auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
