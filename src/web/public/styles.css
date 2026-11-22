@@ -1565,6 +1565,11 @@ body {
   color: var(--ok);
 }
 
+.proposal-reason[data-reason="manual"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .proposal-task {
   min-width: 0;
   font-size: 12.5px;

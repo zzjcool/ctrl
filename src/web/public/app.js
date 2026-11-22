@@ -54,6 +54,7 @@ const PROPOSAL_REASONS = [
   "experience_failed",
   "timeout_green",
   "auto_applied",
+  "manual",
 ]
 
 const PROPOSAL_REASON_TEXT = {
@@ -66,6 +67,7 @@ const PROPOSAL_REASON_TEXT = {
   experience_failed: "体验自检失败",
   timeout_green: "超时但全绿",
   auto_applied: "自动合入",
+  manual: "需人工合入",
 }
 
 const state = {

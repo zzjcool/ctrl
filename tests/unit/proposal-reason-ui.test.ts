@@ -40,6 +40,7 @@ test("every reason code has a console label", () => {
     "experience_failed",
     "timeout_green",
     "auto_applied",
+    "manual",
   ])
   assert.equal(api.proposalReasonText("green"), "全绿")
   assert.equal(api.proposalReasonText("verification_failed"), "验证失败")
@@ -50,7 +51,8 @@ test("every reason code has a console label", () => {
   assert.equal(api.proposalReasonText("experience_failed"), "体验自检失败")
   assert.equal(api.proposalReasonText("timeout_green"), "超时但全绿")
   assert.equal(api.proposalReasonText("auto_applied"), "自动合入")
-  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 9)
+  assert.equal(api.proposalReasonText("manual"), "需人工合入")
+  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 10)
 })
 
 test("an unknown or missing reason normalizes to null instead of a label", () => {
@@ -60,6 +62,7 @@ test("an unknown or missing reason normalizes to null instead of a label", () =>
   assert.equal(api.normalizeProposalReason(" GREEN "), "green")
   assert.equal(api.normalizeProposalReason("Timeout"), "timeout")
   assert.equal(api.normalizeProposalReason("worker_failed"), "worker_failed")
+  assert.equal(api.normalizeProposalReason("manual"), "manual")
   assert.equal(api.proposalReasonText(api.normalizeProposalReason("nonsense")), "")
 })
 
