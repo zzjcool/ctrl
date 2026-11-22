@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
@@ -28,6 +28,20 @@ export const DREAM_IDLE_MS = 10 * 60_000
 
 export const DREAM_TICK_MS = 60_000
 
+export const DREAM_REASONING_EFFORTS = ["off", "low", "medium", "high", "max"] as const
+
+export type DreamReasoningEffort = (typeof DREAM_REASONING_EFFORTS)[number]
+
+export const DEFAULT_DREAM_REASONING_EFFORT: DreamReasoningEffort = "off"
+
+export const DREAM_REASONING_EFFORT_KEY = "dreamReasoningEffort"
+
+export const DREAM_ATTEMPTS = 2
+
+export const CONFIG_FILENAME = "config.json"
+
+export const AGENTS_DIRNAME = "agents"
+
 export const PROFILE_FILENAME = "profile.md"
 export const PROFILE_HISTORY_DIR = "profile.history"
 
@@ -36,6 +50,9 @@ export interface DreamLlm {
     messages: Array<{ role: "system" | "user" | "assistant" | "tool"; content: string }>
     maxTokens?: number
     signal?: AbortSignal
+
+    reasoningEffort?: string
+    attempts?: number
   }): Promise<{ text: string }>
 }
 
@@ -87,6 +104,10 @@ export interface DreamContext {
   maxTokens?: number
   maxEvents?: number
   maxChars?: number
+
+  reasoningEffort?: string
+
+  attempts?: number
 
   warn?: (message: string) => void
 
@@ -353,9 +374,61 @@ export function writeProfile(agentHome: string, text: string, now: Date = new Da
 }
 
 export function yieldToEventLoop(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setImmediate(resolve)
+  return new Promise<void>((done) => {
+    setImmediate(done)
   })
+}
+
+export function dreamConfigPath(agentHome: string): string {
+  const home = resolve(agentHome)
+  const parent = dirname(home)
+  const inAgentsDir = basename(parent) === AGENTS_DIRNAME
+  return join(inAgentsDir ? dirname(parent) : parent, CONFIG_FILENAME)
+}
+
+function cleanDreamReasoningEffort(value: unknown): DreamReasoningEffort | undefined {
+  if (typeof value !== "string") return undefined
+  const effort = value.trim().toLowerCase()
+  if (effort === "") return undefined
+  return (DREAM_REASONING_EFFORTS as readonly string[]).includes(effort) ? (effort as DreamReasoningEffort) : undefined
+}
+
+export function readDreamReasoningEffort(
+  agentHome: string,
+  note?: (message: string) => void,
+): DreamReasoningEffort {
+  const file = dreamConfigPath(agentHome)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"))
+  } catch {
+    return DEFAULT_DREAM_REASONING_EFFORT
+  }
+  if (!isRecord(parsed)) return DEFAULT_DREAM_REASONING_EFFORT
+  const raw = parsed[DREAM_REASONING_EFFORT_KEY]
+  const effort = cleanDreamReasoningEffort(raw)
+  if (effort !== undefined) return effort
+  if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) return DEFAULT_DREAM_REASONING_EFFORT
+  note?.(
+    `dream: ${DREAM_REASONING_EFFORT_KEY} ${JSON.stringify(raw)} in ${file} is not one of ` +
+      `${DREAM_REASONING_EFFORTS.join(", ")} — using ${DEFAULT_DREAM_REASONING_EFFORT}`,
+  )
+  return DEFAULT_DREAM_REASONING_EFFORT
+}
+
+export function resolveDreamReasoningEffort(
+  requested: string | undefined,
+  agentHome: string,
+  note?: (message: string) => void,
+): DreamReasoningEffort {
+  if (requested === undefined) return readDreamReasoningEffort(agentHome, note)
+  const effort = cleanDreamReasoningEffort(requested)
+  if (effort !== undefined) return effort
+  note?.(
+    `dream: ignoring reasoning effort ${JSON.stringify(requested)} — expected one of ` +
+      `${DREAM_REASONING_EFFORTS.join(", ")}; using ${DEFAULT_DREAM_REASONING_EFFORT}`,
+  )
+  return DEFAULT_DREAM_REASONING_EFFORT
 }
 
 export async function runDream(ctx: DreamContext): Promise<DreamResult> {
@@ -404,6 +477,9 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   const existing = batch.events.length === 0 ? [] : relevantMemories(ctx.db, batch)
   const systemPrompt = DREAM_INSTRUCTIONS
   const userPrompt = buildDreamPrompt(batch, existing, focusWithAfter(ctx.events, listFocus(ctx.db, { limit: 10 })))
+  const reasoningEffort = resolveDreamReasoningEffort(ctx.reasoningEffort, ctx.agentHome, (message) => warn(ctx, message))
+  const attempts =
+    Number.isFinite(ctx.attempts) && (ctx.attempts ?? 0) > 0 ? Math.floor(ctx.attempts as number) : DREAM_ATTEMPTS
   let payload: DreamPayload | undefined
   try {
     const response = await ctx.llm.complete({
@@ -412,6 +488,8 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         { role: "user", content: userPrompt },
       ],
       maxTokens: ctx.maxTokens ?? DREAM_MAX_TOKENS,
+      reasoningEffort,
+      attempts,
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     })
     payload = parseDreamPayload(typeof response?.text === "string" ? response.text : "")
@@ -471,11 +549,18 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     return finishWithError(ctx, result, `dream write failed: ${errorMessage(error)}`, now)
   }
 
-  await runRetro(ctx, batch, result, now)
+  await runRetro(ctx, batch, result, now, reasoningEffort, attempts)
   return result
 }
 
-async function runRetro(ctx: DreamContext, batch: DreamBatch, result: DreamResult, now: () => Date): Promise<void> {
+async function runRetro(
+  ctx: DreamContext,
+  batch: DreamBatch,
+  result: DreamResult,
+  now: () => Date,
+  reasoningEffort: DreamReasoningEffort,
+  attempts: number,
+): Promise<void> {
   if (batch.events.length === 0) return
   const userPrompt = buildRetroPrompt(batch)
   let response: { text: string }
@@ -483,6 +568,8 @@ async function runRetro(ctx: DreamContext, batch: DreamBatch, result: DreamResul
     response = await ctx.llm.complete({
       messages: [{ role: "user", content: userPrompt }],
       maxTokens: RETRO_MAX_TOKENS,
+      reasoningEffort,
+      attempts,
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     })
   } catch (error) {

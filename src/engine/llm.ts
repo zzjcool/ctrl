@@ -100,11 +100,12 @@ export function createChatCompletionsClient(
   return {
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
-      const body = toRequestBody(model, req, reasoningEffort, defaultMaxTokens)
+      const policy = requestPolicy(req, reasoningEffort, attempts)
+      const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
-      for (let attempt = 1; attempt <= attempts; attempt++) {
+      for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         let response: Response | undefined
         try {
           response = await fetchImpl(endpoint, {
@@ -143,22 +144,23 @@ export function createChatCompletionsClient(
           }
         }
 
-        if (attempt < attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
       }
 
-      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
+      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
         cause: lastError,
       })
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
+      const policy = requestPolicy(req, reasoningEffort, attempts)
       const body: ChatCompletionRequestBody = {
-        ...toRequestBody(model, req, reasoningEffort, defaultMaxTokens),
+        ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens),
         stream: true,
       }
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
-      for (let attempt = 1; attempt <= attempts; attempt++) {
+      for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true })
         let response: Response | undefined
         try {
@@ -193,13 +195,29 @@ export function createChatCompletionsClient(
           }
         }
 
-        if (attempt < attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
       }
 
-      throw new Error(`LLM request failed after ${attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
+      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
         cause: lastError,
       })
     },
+  }
+}
+
+interface RequestPolicy {
+  reasoningEffort: string | undefined
+  attempts: number
+}
+
+function requestPolicy(
+  req: LlmCompleteRequest,
+  reasoningEffort: string | undefined,
+  attempts: number,
+): RequestPolicy {
+  return {
+    reasoningEffort: normalizeEffort(req.reasoningEffort) ?? reasoningEffort,
+    attempts: req.attempts === undefined ? attempts : normalizeAttempts(req.attempts),
   }
 }
 
