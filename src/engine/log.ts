@@ -369,6 +369,34 @@ interface StoreHandle {
 
 const handles = new Map<string, StoreHandle>()
 
+let writeEpoch = 0
+let storeEpoch = 0
+
+function bumpWriteEpoch(): void {
+  writeEpoch += 1
+}
+
+function sourceSignature(file: string): string {
+  try {
+    const info = statSync(file)
+    return `${info.size}:${info.mtimeMs}:${info.ino}`
+  } catch {
+    return "absent"
+  }
+}
+
+function storeDataVersion(paths: DurablePaths): number | undefined {
+  const handle = openWithoutRefresh(paths)
+  if (handle === undefined) return undefined
+  try {
+    const row = handle.db.prepare("PRAGMA data_version").get()
+    const value = row?.data_version
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function openStore(paths: DurablePaths, module: SqliteModule | null = sqliteModule ?? null): StoreHandle | undefined {
   const DatabaseSync = module?.DatabaseSync
   if (!DatabaseSync) return undefined
@@ -386,12 +414,14 @@ export function openStore(paths: DurablePaths, module: SqliteModule | null = sql
   if (current) {
     try { current.db.close() } catch {  }
     handles.delete(file)
+    storeEpoch += 1
   }
   try {
     mkdirSync(paths.home, { recursive: true })
     const handle: StoreHandle = { db: new DatabaseSync(file), file }
     initialize(handle.db)
     handles.set(file, handle)
+    storeEpoch += 1
     ensureFresh(paths, handle)
     return handle
   } catch {
@@ -406,6 +436,7 @@ export function closeStore(paths?: DurablePaths): void {
     if (!handle) continue
     try { handle.db.close() } catch {  }
     handles.delete(file)
+    storeEpoch += 1
   }
 }
 
@@ -423,6 +454,51 @@ export function readSessionEvents(paths: DurablePaths, sessionId: string): Sessi
       type: String(row.type),
       data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
     } as SessionEvent))
+  } catch {
+    return undefined
+  }
+}
+
+function fallbackModel(): string {
+  return process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa"
+}
+
+function parseJsonRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "string") return undefined
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readSessionSummary(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
+  const handle = openStore(paths)
+  if (handle === undefined) return undefined
+  try {
+    const counted = handle.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = ?").get(sessionId)
+    const eventCount = Number(counted?.n ?? 0)
+    if (!Number.isFinite(eventCount) || eventCount <= 0) return undefined
+    const first = handle.db.prepare("SELECT ts FROM events WHERE session_id = ? ORDER BY seq LIMIT 1").get(sessionId)
+    const created = handle.db.prepare(
+      "SELECT ts, data_json FROM events WHERE session_id = ? AND type = 'session_created' ORDER BY seq LIMIT 1",
+    ).get(sessionId)
+    const last = handle.db.prepare("SELECT ts FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId)
+    const data = parseJsonRecord(created?.data_json)
+    const firstTs = typeof first?.ts === "string" ? first.ts : new Date(0).toISOString()
+    const lastTs = typeof last?.ts === "string" ? last.ts : firstTs
+    return {
+      sessionId,
+      createdAt: typeof created?.ts === "string" ? created.ts : firstTs,
+      updatedAt: lastTs,
+      cwd: typeof data?.cwd === "string" ? data.cwd : process.cwd(),
+      model: typeof data?.model === "string" ? data.model : fallbackModel(),
+      eventCount,
+      lastSeq: eventCount - 1,
+    }
   } catch {
     return undefined
   }
@@ -509,12 +585,14 @@ function openWithoutRefresh(paths: DurablePaths): StoreHandle | undefined {
   if (existing) {
     try { existing.db.close() } catch {  }
     handles.delete(file)
+    storeEpoch += 1
   }
   try {
     mkdirSync(paths.home, { recursive: true })
     const handle: StoreHandle = { db: new DatabaseSync(file), file }
     initialize(handle.db)
     handles.set(file, handle)
+    storeEpoch += 1
     return handle
   } catch { return undefined }
 }
@@ -537,6 +615,7 @@ function openForSync(paths: DurablePaths): StoreHandle | undefined {
 }
 
 function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number; memories: number } {
+  bumpWriteEpoch()
   const source = readSource(paths)
   const db = handle.db
   db.exec("BEGIN IMMEDIATE")
@@ -672,12 +751,21 @@ export interface CreateSessionOptions extends SessionOptions {
   sessionId?: string
 }
 
+interface EventsCache {
+  events: readonly SessionEvent[]
+  epoch: number
+  store: number
+  source: string
+  dataVersion: number | undefined
+}
+
 export class Session {
   readonly sessionId: string
   readonly eventsFile: string
   readonly dir: string
   private readonly metaFile: string
   private readonly paths: ReturnType<typeof resolvePaths>
+  private eventsCache: EventsCache | undefined
 
   constructor(sessionId: string, home?: string) {
     this.sessionId = sessionId
@@ -695,7 +783,9 @@ export class Session {
     appendRecord(this.eventsFile, record)
     syncEvent(this.paths, this.sessionId, record)
 
-    this.writeMeta(this.replay())
+    this.eventsCache = undefined
+    bumpWriteEpoch()
+    this.meta()
     return record
   }
 
@@ -733,7 +823,24 @@ export class Session {
     return this.append(makeError(input))
   }
 
-  events(): SessionEvent[] { return this.replay() }
+  events(): SessionEvent[] {
+    const cached = this.liveEventsCache()
+    if (cached !== undefined) return cached.slice()
+    const source = sourceSignature(this.eventsFile)
+    const dataVersion = storeDataVersion(this.paths)
+    const events = Object.freeze(this.replay())
+    this.eventsCache = { events, epoch: writeEpoch, store: storeEpoch, source, dataVersion }
+    return events.slice()
+  }
+
+  private liveEventsCache(): readonly SessionEvent[] | undefined {
+    const cache = this.eventsCache
+    if (cache === undefined) return undefined
+    if (cache.epoch !== writeEpoch || cache.store !== storeEpoch) return undefined
+    if (cache.source !== sourceSignature(this.eventsFile)) return undefined
+    if (cache.dataVersion !== storeDataVersion(this.paths)) return undefined
+    return cache.events
+  }
 
   replay(): SessionEvent[] {
     const indexed = readSessionEvents(this.paths, this.sessionId)
@@ -744,15 +851,24 @@ export class Session {
 
   writeMeta(events: SessionEvent[]): SessionMeta {
     const created = events.find((event) => event.type === "session_created")
-    const meta: SessionMeta = {
+    return this.storeMeta({
       sessionId: this.sessionId,
       createdAt: created?.ts ?? events[0]?.ts ?? new Date(0).toISOString(),
       updatedAt: events.at(-1)?.ts ?? created?.ts ?? new Date(0).toISOString(),
       cwd: created?.data.cwd ?? process.cwd(),
-      model: created?.data.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa",
+      model: created?.data.model ?? fallbackModel(),
       eventCount: events.length,
       lastSeq: events.length - 1,
-    }
+    })
+  }
+
+  meta(): SessionMeta {
+    const summary = readSessionSummary(this.paths, this.sessionId)
+    if (summary !== undefined) return this.storeMeta(summary)
+    return this.writeMeta(this.replay())
+  }
+
+  private storeMeta(meta: SessionMeta): SessionMeta {
     try {
       mkdirSync(dirname(this.metaFile), { recursive: true })
       writeFileSync(this.metaFile, `${JSON.stringify(meta, null, 2)}\n`)
@@ -760,10 +876,6 @@ export class Session {
 
     }
     return meta
-  }
-
-  meta(): SessionMeta {
-    return this.writeMeta(this.replay())
   }
 
 }

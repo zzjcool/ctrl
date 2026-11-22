@@ -380,10 +380,9 @@ function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) =>
 
 function lastActivityMs(agentHome: string): number | undefined {
   try {
-    const log = openSession(LOG_ID, { home: agentHome })
-    const last = log.events().at(-1)
-    if (last === undefined) return undefined
-    const at = Date.parse(last.ts)
+    const meta = openSession(LOG_ID, { home: agentHome }).meta()
+    if (meta.eventCount === 0) return undefined
+    const at = Date.parse(meta.updatedAt)
     return Number.isFinite(at) ? at : undefined
   } catch {
     return undefined

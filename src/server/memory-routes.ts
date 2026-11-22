@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
-import { listDreamRuns, runDream } from "../memory/dream.ts"
+import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamLlm, DreamResult } from "../memory/dream.ts"
 import { FOCUS_STATES, FocusError, completeFocus, isFocusState, listFocus, upsertFocusStrict } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
@@ -310,7 +310,10 @@ function requireMemoryDb(ctx: AppContext): DatabaseSync {
 export async function dreamOnce(ctx: AppContext): Promise<DreamResult> {
   const db = requireMemoryDb(ctx)
   const log = openSession(LOG_ID, { home: ctx.agentHome })
-  const model = log.meta().model !== "" ? log.meta().model : ctx.defaultModel
+  const meta = log.meta()
+  const events = log.events()
+  await yieldToEventLoop()
+  const model = meta.model !== "" ? meta.model : ctx.defaultModel
   const llm: DreamLlm = {
     complete: async (request) => {
       const client = ctx.createLlm(model, "dream")
@@ -318,5 +321,5 @@ export async function dreamOnce(ctx: AppContext): Promise<DreamResult> {
     },
   }
 
-  return await runDream({ db, agentHome: ctx.agentHome, events: log.events(), llm, force: true })
+  return await runDream({ db, agentHome: ctx.agentHome, events, llm, force: true })
 }
