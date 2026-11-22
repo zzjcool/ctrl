@@ -112,7 +112,7 @@ test("a dream writes memories, focus and the profile, and moves the watermark", 
         supersedes: [],
       },
     ],
-    focus: [{ text: "实现 M2 窗口", state: "doing" }],
+    focus: [{ text: "实现 M2 窗口", accept: "窗口能压缩到 3 条以内" }],
     profileRewrite: "# Profile\n\n- 喜欢简洁的回答",
   })
   const { llm, prompts } = scriptedDreamLlm(reply)
@@ -142,7 +142,8 @@ test("a dream writes memories, focus and the profile, and moves the watermark", 
     const focus = listFocus(opened.db)
     assert.equal(focus.length, 1)
     assert.equal(focus[0]?.text, "实现 M2 窗口")
-    assert.equal(focus[0]?.state, "doing")
+    assert.equal(focus[0]?.state, "open", "a dream only ever creates open items")
+    assert.equal(focus[0]?.accept, "窗口能压缩到 3 条以内")
     assert.equal(getFocus(opened.db, focus[0]?.id ?? "")?.source, "dream")
 
     assert.match(readProfile(opened.agentHome) ?? "", /喜欢简洁的回答/)
@@ -220,23 +221,23 @@ test("a supersede of an unknown id is ignored, not an error", async () => {
   }
 })
 
-test("focus is upserted: by id when one is given, by text otherwise", async () => {
+test("a dream adds focus but never rewrites one that already exists", async () => {
   const opened = await bag()
-  const existing = upsertFocus(opened.db, { text: "旧任务", state: "open", source: "agent" })
+  const existing = upsertFocus(opened.db, { text: "旧任务", state: "doing", evidence: ["跑过一遍"], source: "agent" })
   const { llm } = scriptedDreamLlm(
     JSON.stringify({
-      focus: [{ id: existing.id, state: "done" }, { text: "新任务", state: "doing" }],
+      focus: [{ id: existing.id, state: "open" }, { text: "新任务", state: "doing", accept: "新任务能跑通" }],
     }),
   )
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: CONVERSATION, llm, now: opened.now })
   try {
-    assert.equal(result.focus, 2)
-    assert.equal(getFocus(opened.db, existing.id)?.state, "done", "the id addressed the existing item")
+    assert.equal(result.focus, 1, "only the new item is written")
+    assert.equal(getFocus(opened.db, existing.id)?.state, "doing", "the existing item keeps its state")
     const items = listFocus(opened.db)
-    assert.equal(items.length, 1, "the finished one is not in the panel")
-    assert.equal(items[0]?.text, "新任务")
-    assert.equal(items[0]?.state, "doing")
-    assert.equal(listFocus(opened.db, { includeDone: true }).length, 2)
+    assert.equal(items.length, 2)
+    assert.equal(items[0]?.text, "旧任务")
+    assert.equal(items[1]?.text, "新任务")
+    assert.equal(items[1]?.state, "open", "a dream cannot create a doing item")
   } finally {
     opened.db.close()
   }
@@ -463,7 +464,7 @@ test("the dream prompt carries the existing memories with their ids", async () =
   }
 })
 
-test("buildDreamPrompt hands the model the current focus ids, so it can close them", () => {
+test("buildDreamPrompt lists the current focus so the model does not duplicate one", () => {
   const batch = dreamBatch(CONVERSATION, -1)
   const prompt = buildDreamPrompt(batch, [], [
     { id: "foc-abc", text: "实现 M2 窗口", state: "doing", updatedAt: "2026-01-01T00:00:00.000Z", seq: 1, source: "dream" },

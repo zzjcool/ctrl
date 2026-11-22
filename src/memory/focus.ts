@@ -278,6 +278,37 @@ export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): Fo
   return upsertFocus(db, { ...input, ...(id !== undefined ? { id } : {}), state })
 }
 
+export function createOpenFocus(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
+  const text = typeof input.text === "string" ? input.text.trim().slice(0, MAX_FOCUS_TEXT) : ""
+  if (text === "") throw new FocusError("missing-field", "a new focus needs text", "text")
+  for (const field of FOCUS_REQUIREMENTS[DEFAULT_FOCUS_STATE]) {
+    if (!hasFocusField(input, undefined, field)) {
+      throw new FocusError(
+        "missing-field",
+        `a new focus is always ${DEFAULT_FOCUS_STATE}, which requires ${field}`,
+        field,
+      )
+    }
+  }
+  const now = input.now ?? new Date()
+  const id = newFocusId(now)
+  db.prepare(
+    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    id,
+    text,
+    DEFAULT_FOCUS_STATE,
+    now.toISOString(),
+    input.source ?? "agent",
+    input.seq ?? null,
+    evidenceJson(normalizeEvidence(input.evidence ?? [])),
+    cleanFocusField(input.accept) ?? null,
+    cleanFocusField(input.why) ?? null,
+    cleanFocusField(input.reason) ?? null,
+  )
+  return getFocus(db, id) as FocusItem
+}
+
 export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {
   const existing = getFocus(db, id)
   if (existing === undefined) return undefined
