@@ -352,6 +352,12 @@ export function writeProfile(agentHome: string, text: string, now: Date = new Da
   return history === undefined ? { path: file } : { path: file, history }
 }
 
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve)
+  })
+}
+
 export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   const now = ctx.now ?? (() => new Date())
   const startedAt = now().toISOString()
@@ -394,6 +400,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     return result
   }
 
+  await yieldToEventLoop()
   const existing = batch.events.length === 0 ? [] : relevantMemories(ctx.db, batch)
   let payload: DreamPayload | undefined
   try {
