@@ -583,6 +583,15 @@ function sourceSignature(file: string): string {
   }
 }
 
+export function storeIdentity(paths: DurablePaths): string {
+  try {
+    const info = statSync(storeFile(paths))
+    return `${info.ino}:${info.birthtimeMs}`
+  } catch {
+    return "absent"
+  }
+}
+
 function storeDataVersion(paths: DurablePaths): number | undefined {
   const handle = openWithoutRefresh(paths)
   if (handle === undefined) return undefined
@@ -657,6 +666,87 @@ export interface SessionEventsRead {
   maxTableSeq: number | undefined
 }
 
+export interface SessionEventWindow {
+  events: SessionEvent[]
+  total: number
+}
+
+export type EventsReadKind = "hit" | "full" | "incr" | "window"
+
+export interface EventsReadBucket {
+  reads: number
+  rows: number
+  ms: number
+  sqlMs: number
+}
+
+export interface EventsReadStats {
+  uptimeMs: number
+  incremental: boolean
+  hit: EventsReadBucket
+  full: EventsReadBucket
+  incr: EventsReadBucket
+  window: EventsReadBucket
+}
+
+const READ_KINDS: EventsReadKind[] = ["hit", "full", "incr", "window"]
+
+function emptyBucket(): EventsReadBucket {
+  return { reads: 0, rows: 0, ms: 0, sqlMs: 0 }
+}
+
+const readStats: Record<EventsReadKind, EventsReadBucket> = {
+  hit: emptyBucket(),
+  full: emptyBucket(),
+  incr: emptyBucket(),
+  window: emptyBucket(),
+}
+
+const readStatsStartedAt = Date.now()
+
+function countRead(kind: EventsReadKind, rows: number, ms: number, sqlMs: number): void {
+  const bucket = readStats[kind]
+  bucket.reads += 1
+  bucket.rows += rows
+  bucket.ms += ms
+  bucket.sqlMs += sqlMs
+}
+
+export function eventsReadStats(): EventsReadStats {
+  const snapshot = {} as EventsReadStats
+  snapshot.uptimeMs = Date.now() - readStatsStartedAt
+  snapshot.incremental = eventsIncremental
+  for (const kind of READ_KINDS) {
+    const bucket = readStats[kind]
+    snapshot[kind] = { reads: bucket.reads, rows: bucket.rows, ms: round2(bucket.ms), sqlMs: round2(bucket.sqlMs) }
+  }
+  return snapshot
+}
+
+export function __resetEventsReadStatsForTests(): void {
+  for (const kind of READ_KINDS) {
+    const bucket = readStats[kind]
+    bucket.reads = 0
+    bucket.rows = 0
+    bucket.ms = 0
+    bucket.sqlMs = 0
+  }
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
+  return {
+    id: String(row.id),
+    seq,
+    ts: String(row.ts),
+    type: String(row.type),
+    data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
+  } as SessionEvent
+}
+
 export function readSessionEvents(
   paths: DurablePaths,
   sessionId: string,
@@ -665,11 +755,13 @@ export function readSessionEvents(
 ): SessionEventsRead | undefined {
   const handle = openStore(paths)
   if (!handle) return undefined
+  const readStarted = performance.now()
   try {
     let rows: Record<string, unknown>[] = []
     let sqlMs = 0
+    const op = afterSeq === undefined ? "events.read" : "events.read.incr"
     const parsed = timed(
-      "events.read",
+      op,
       () => {
         const sql = afterSeq === undefined
           ? "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq"
@@ -689,15 +781,55 @@ export function readSessionEvents(
         cache,
       }),
     )
+    countRead(afterSeq === undefined ? "full" : "incr", parsed.length, performance.now() - readStarted, sqlMs)
     return {
-      events: parsed.map((row, seq) => ({
-        id: String(row.id),
-        seq,
-        ts: String(row.ts),
-        type: String(row.type),
-        data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
-      } as SessionEvent)),
+      events: parsed.map((row, seq) => toSessionEvent(row, seq)),
       maxTableSeq: maxTableSeqOf(rows, afterSeq),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function readSessionEventsWindow(
+  paths: DurablePaths,
+  sessionId: string,
+  from: number,
+  limit: number,
+): SessionEventWindow | undefined {
+  const handle = openStore(paths)
+  if (!handle) return undefined
+  const readStarted = performance.now()
+  try {
+    let rows: Record<string, unknown>[] = []
+    let total = 0
+    let sqlMs = 0
+    const parsed = timed(
+      "events.read.incr",
+      () => {
+        const started = performance.now()
+        const counted = handle.db.prepare(
+          "SELECT count(*) AS n FROM events WHERE session_id = ?",
+        ).get(sessionId)
+        total = Number(counted?.n ?? 0)
+        rows = handle.db.prepare(
+          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq LIMIT ? OFFSET ?",
+        ).all(sessionId, limit, from)
+        sqlMs = performance.now() - started
+        return rows
+      },
+      () => ({
+        cache: "window",
+        afterSeq: from,
+        rows: rows.length,
+        bytes: dataBytes(rows),
+        sqlMs: Math.round(sqlMs * 10) / 10,
+      }),
+    )
+    countRead("window", parsed.length, performance.now() - readStarted, sqlMs)
+    return {
+      events: parsed.map((row, index) => toSessionEvent(row, from + index)),
+      total: Number.isFinite(total) ? total : parsed.length,
     }
   } catch {
     return undefined
@@ -1099,6 +1231,21 @@ export class Session {
     if (grown !== undefined) return grown.slice()
     const events = this.refillEventsCache()
     return events.slice()
+  }
+
+  eventsPage(from: number, limit: number): SessionEventWindow | undefined {
+    if (!eventsIncremental) return undefined
+    if (!Number.isInteger(from) || from < 0) return undefined
+    if (!Number.isInteger(limit) || limit <= 0) return undefined
+    const cached = this.liveEventsCache()
+    if (cached !== undefined) {
+      const events = cached.slice(from, from + limit)
+      countRead("hit", events.length, 0, 0)
+      return { events, total: cached.length }
+    }
+    const grown = this.growEventsCache()
+    if (grown !== undefined) return { events: grown.slice(from, from + limit), total: grown.length }
+    return readSessionEventsWindow(this.paths, this.sessionId, from, limit)
   }
 
   private liveEventsCache(): readonly SessionEvent[] | undefined {

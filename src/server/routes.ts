@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { appendRecord, createMemoryStore, resolvePaths } from "../engine/durable.ts"
+import { appendRecord, createMemoryStore, eventsReadStats, resolvePaths } from "../engine/durable.ts"
 import type { AgentMemory, LlmClient, MemoryKind, SessionEvent, ToolSpec } from "../engine/durable.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
@@ -7,7 +7,7 @@ import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
-import { handleAgentRoutes } from "./agent-routes.ts"
+import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
 import type { Heartbeat } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
@@ -66,6 +66,25 @@ export interface EventQuery {
   since?: unknown
   tail?: unknown
   before?: unknown
+}
+
+export interface EventWindow {
+  from: number
+  limit: number
+}
+
+export function sinceWindow(query: EventQuery): EventWindow | undefined {
+  if (intParam(query.before) !== undefined) return undefined
+  if (intParam(query.tail) !== undefined) return undefined
+  const since = intParam(query.since)
+  if (since === undefined || since <= 0) return undefined
+  return { from: since, limit: MAX_EVENTS_PER_CALL }
+}
+
+export function pageEventsAt(events: SessionEvent[], total: number, from: number): EventPage {
+  const first = events[0]
+  if (first !== undefined) return { events, total, since: first.seq }
+  return { events: [], total, since: Math.min(from, total) }
 }
 
 export function pageEvents(events: SessionEvent[], query: EventQuery): EventPage {
@@ -133,6 +152,15 @@ export async function handleApiRequest(
   try {
     if (method === "GET" && url.pathname === "/api/health") {
       sendJson(response, 200, { status: "ok", agent: ctx.agent })
+      return true
+    }
+
+    if (url.pathname === "/api/events/stats") {
+      if (method !== "GET") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      sendJson(response, 200, { eventsReads: eventsReadStats(), sessionCache: agentSessionCacheEnabled() })
       return true
     }
 

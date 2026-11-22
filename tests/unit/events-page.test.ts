@@ -7,6 +7,8 @@ import {
   JOB_MESSAGE_KIND,
   MAX_EVENTS_PER_CALL,
   pageEvents,
+  pageEventsAt,
+  sinceWindow,
 } from "../../src/server/routes.ts"
 
 function events(count: number): SessionEvent[] {
@@ -169,4 +171,79 @@ test("the conversation view hides tagged job lifecycle messages, not the history
   assert.deepEqual(conversationEvents(log).map((event) => event.seq), [0, 2, 3])
   assert.equal(log.length, 4, "filtering is a view, it does not drop the stored log")
   assert.equal(conversationEvents(events(3)).length, 3, "an ordinary log is passed through")
+})
+
+function windowedPage(log: SessionEvent[], query: { since?: unknown; tail?: unknown; before?: unknown }) {
+  const window = sinceWindow(query)
+  if (window === undefined) return pageEvents(log, query)
+  return pageEventsAt(log.slice(window.from, window.from + window.limit), log.length, window.from)
+}
+
+test("sinceWindow fires only for a bare positive since, because before and tail outrank it and 0 is the cold full load", () => {
+  assert.deepEqual(sinceWindow({ since: "2" }), { from: 2, limit: MAX_EVENTS_PER_CALL })
+  assert.deepEqual(sinceWindow({ since: 150 }), { from: 150, limit: MAX_EVENTS_PER_CALL }, "a number works too")
+  assert.equal(sinceWindow({}), undefined, "no since means the cold start reads the whole log once")
+  assert.equal(sinceWindow({ since: "0" }), undefined, "since=0 is the same cold start")
+  assert.equal(sinceWindow({ since: "-4" }), undefined, "a negative since falls back to the beginning")
+  assert.equal(sinceWindow({ since: "abc" }), undefined)
+  assert.equal(sinceWindow({ since: "1.5" }), undefined)
+  assert.equal(sinceWindow({ since: "2", tail: "5" }), undefined, "tail outranks since, so the tail read decides")
+  assert.equal(sinceWindow({ since: "2", before: "5" }), undefined, "before outranks since too")
+  assert.deepEqual(sinceWindow({ since: "2", tail: "abc" }), { from: 2, limit: MAX_EVENTS_PER_CALL }, "a garbage tail is not a tail")
+})
+
+test("the pushed-down window reproduces the in-memory filter page for page at every cursor, so a wrong operator cannot drop or repeat an event", () => {
+  const log = events(320)
+  for (const since of ["0", "1", "2", "199", "200", "201", "318", "319", "320", "321", "999"]) {
+    assert.deepStrictEqual(windowedPage(log, { since }), pageEvents(log, { since }), `since=${since}`)
+  }
+})
+
+test("since keeps >= semantics because the cursor is the last seq the client already has, so a > push-down would silently skip one event", () => {
+  const log = events(5)
+  const page = pageEvents(log, { since: "2" })
+  assert.deepEqual(seqs(page), [2, 3, 4], "seq 2 itself is still delivered")
+  assert.deepEqual(seqs(windowedPage(log, { since: "2" })), [2, 3, 4], "the pushed-down copy agrees")
+  assert.deepEqual(seqs(pageEvents(log, { since: "3" })), [3, 4], "moving the cursor one forward drops exactly one event")
+})
+
+test("the four since boundaries keep the same cursor and total as the full-read filter, so a poller can neither rewind nor spin", () => {
+  const log = events(26)
+  const total = 26
+  const cases = [
+    { query: {}, label: "missing", cursor: 0, delivered: 26 },
+    { query: { since: "0" }, label: "zero", cursor: 0, delivered: 26 },
+    { query: { since: String(total - 1) }, label: "last seq", cursor: total - 1, delivered: 1 },
+    { query: { since: String(total) }, label: "one past the end", cursor: total, delivered: 0 },
+    { query: { since: String(total + 500) }, label: "far past the end", cursor: total, delivered: 0 },
+  ]
+  for (const { query, label, cursor, delivered } of cases) {
+    const reference = pageEvents(log, query)
+    const pushedDown = windowedPage(log, query)
+    assert.deepStrictEqual(pushedDown, reference, label)
+    assert.equal(reference.total, total, `${label} keeps the real total`)
+    assert.equal(reference.since, cursor, `${label} keeps the cursor where the client put it`)
+    assert.equal(reference.events.length, delivered, label)
+  }
+})
+
+test("a log longer than one page is cut at exactly 200 rows by the same limit in both paths, so page boundaries never shift", () => {
+  const log = events(451)
+  for (const since of ["1", "250", "400"]) {
+    const reference = pageEvents(log, { since })
+    const pushedDown = windowedPage(log, { since })
+    assert.deepStrictEqual(pushedDown, reference, `since=${since}`)
+    assert.equal(pushedDown.events.length, Math.min(MAX_EVENTS_PER_CALL, 451 - Number(since)), `since=${since}`)
+    assert.equal(pushedDown.since, Number(since), `since=${since} starts the page at the cursor`)
+    assert.equal(pushedDown.total, 451, `since=${since} still reports the full log`)
+  }
+})
+
+test("a truncated window still reports the full total, because the frontend feeds total into the event counter that must never shrink", () => {
+  const log = events(1000)
+  const page = windowedPage(log, { since: "10" })
+  assert.equal(page.events.length, MAX_EVENTS_PER_CALL)
+  assert.equal(page.total, 1000)
+  assert.equal(page.since, 10)
+  assert.equal(page.events.at(-1)?.seq, 209)
 })
