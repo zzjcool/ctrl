@@ -67,8 +67,10 @@ const PROPOSAL_REASON_TEXT = {
   experience_failed: "体验自检失败",
   timeout_green: "超时但全绿",
   auto_applied: "自动合入",
-  manual: "需人工合入",
+  manual: "需在仓库外合并",
 }
+
+const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓库外自己合并"
 
 const state = {
   name: "",
@@ -1982,7 +1984,9 @@ function proposalTestsAllOk(proposal) {
 }
 
 function proposalCanApply(proposal) {
-  return Boolean(proposal) && proposal.status === "open" && proposalTestsAllOk(proposal)
+  if (!proposal || proposal.status !== "open") return false
+  if (proposal.reason === "manual") return false
+  return proposalTestsAllOk(proposal)
 }
 
 function proposalApplyTitle(proposal) {
@@ -1990,6 +1994,7 @@ function proposalApplyTitle(proposal) {
   if (proposal.status === "applied") return "已经应用过了"
   if (proposal.status === "discarded") return "已经丢弃了"
   if (proposal.status !== "open") return "状态不明，不能应用"
+  if (proposal.reason === "manual") return "这条动了受保护文件，要在仓库外合并，应用不会成功"
   if (!proposalTestsAllOk(proposal)) return "四个测试还没全绿，先让它改到全绿"
   return "合并这条分支并重启服务"
 }
@@ -2043,6 +2048,7 @@ function renderProposalBody(proposal) {
   meta.appendChild(proposalMetaRow("base", proposal.base || "—"))
   meta.appendChild(proposalMetaRow("created", proposal.createdAt ? absoluteTime(proposal.createdAt) : "—"))
   if (proposal.reason) meta.appendChild(proposalMetaRow("reason", proposalReasonText(proposal.reason) || proposal.reason))
+  if (proposal.reason === "manual") meta.appendChild(proposalMetaRow("next", PROPOSAL_MANUAL_NEXT))
   if (proposal.endedAt) meta.appendChild(proposalMetaRow("ended", absoluteTime(proposal.endedAt)))
   if (proposal.summary) meta.appendChild(proposalMetaRow("summary", proposal.summary))
   els.proposalBody.appendChild(meta)
