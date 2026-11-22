@@ -22,15 +22,24 @@ function constantOf(name: string): string {
 }
 
 const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
+const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const tailSource = sliceFrom("async function loadTail", "async function loadEarlier")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")
-const constantsSource = ["NEAR_BOTTOM_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
+const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
 const bootConstantsSource = ["POLL_RUNNING_MS", "POLL_IDLE_MS"].map(constantOf).join("\n")
 
 type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }
 
-type State = { stickToBottom: boolean; lastTimelineScrollTop: number; eventCount?: number; loaded?: boolean }
+type State = {
+  stickToBottom: boolean
+  lastTimelineScrollTop: number
+  eventCount?: number
+  loaded?: boolean
+  pendingNewCount?: number
+  pendingEl?: unknown
+  rows?: { day: string | null; date: string; el: object }[]
+}
 
 type FakeResizeObserver = {
   callback: () => void
@@ -42,7 +51,7 @@ type FakeResizeObserver = {
 }
 
 type Observed = {
-  els: { timeline: Timeline; rows: object }
+  els: { timeline: Timeline; rows: { appendChild: (node: unknown) => void } }
   state: State
   frames: Map<number, () => void>
   timeouts: Map<number, () => void>
@@ -121,9 +130,15 @@ function fakes(options: { timeline?: Partial<Timeline>; state?: Partial<State> }
 
   const els = {
     timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641, ...(options.timeline || {}) },
-    rows: {},
+    rows: { appendChild: (_node: unknown) => {} },
   }
-  const state: State = { stickToBottom: true, lastTimelineScrollTop: 0, ...(options.state || {}) }
+  const state: State = {
+    stickToBottom: true,
+    lastTimelineScrollTop: 0,
+    pendingNewCount: 0,
+    rows: [],
+    ...(options.state || {}),
+  }
 
   const observed: Observed = {
     els,
@@ -223,6 +238,53 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     100,
   )
   return { ...observed, ...api, calls }
+}
+
+function appendHarness(options: { timeline?: Partial<Timeline>; state?: Partial<State> }) {
+  const { observed, fakeWindow, Observer } = fakes(options)
+  const body = [constantsSource, scrollerSource, appendSource, "return { appendEvents, noteTimelineScroll }"].join("\n")
+
+  const factory = new Function(
+    "els",
+    "state",
+    "window",
+    "ResizeObserver",
+    "document",
+    "recordOf",
+    "separator",
+    "noteCursors",
+    "scheduleTaskMeasure",
+    "clearPartial",
+    "clearThinking",
+    body,
+  ) as (
+    els: Observed["els"],
+    state: State,
+    window: object,
+    ResizeObserver: unknown,
+    document: object,
+    recordOf: (event: unknown) => unknown,
+    separator: (date: string, day: string | null) => unknown,
+    noteCursors: (events: unknown[]) => void,
+    scheduleTaskMeasure: () => void,
+    clearPartial: () => void,
+    clearThinking: () => void,
+  ) => { appendEvents: (events: unknown[]) => void; noteTimelineScroll: () => void }
+
+  const api = factory(
+    observed.els,
+    observed.state,
+    fakeWindow,
+    Observer,
+    { createDocumentFragment: () => ({ appendChild: (_node: unknown) => {} }) },
+    () => ({ day: null, date: "2026-11-23", el: {} }),
+    () => ({}),
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+  )
+  return { ...observed, ...api }
 }
 
 function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<State> }) {
@@ -429,9 +491,9 @@ test("scrolling back to the bottom re-arms the stick", () => {
   })
   scroller.watchTimelineGrowth()
 
-  scroller.els.timeline.scrollTop = 4340
+  scroller.els.timeline.scrollTop = 4359
   scroller.noteTimelineScroll()
-  assert.equal(scroller.state.stickToBottom, true, "a gap under NEAR_BOTTOM_PX re-arms the stick")
+  assert.equal(scroller.state.stickToBottom, true, "landing on the last pixel re-arms the stick")
 
   scroller.els.timeline.scrollHeight = 9000
   scroller.observers[0].fire()
@@ -439,17 +501,156 @@ test("scrolling back to the bottom re-arms the stick", () => {
   assert.equal(scroller.els.timeline.scrollTop, 9000, "the re-armed stick follows the next growth")
 })
 
-test("the first loadTail always snaps to the bottom, even if the flag was somehow off", async () => {
-  for (const stickToBottom of [true, false]) {
-    const tail = tailHarness({
-      timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 },
-      state: { stickToBottom, lastTimelineScrollTop: 0 },
-    })
-    await tail.loadTail()
-    assert.deepEqual(tail.calls, ["appendEvents"], "loadTail must render the tail before pinning")
-    assert.equal(tail.els.timeline.scrollTop, 14468, `loadTail must pin unconditionally (stick=${stickToBottom})`)
-    assert.equal(tail.state.lastTimelineScrollTop, 14468, "the pin must record the new position")
+test("a single 20px upward scroll drops the stick", () => {
+  const scroller = harness({
+    resizeObserver: true,
+    timeline: { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 5000 },
+  })
+
+  scroller.els.timeline.scrollTop = 4980
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "20px of upward travel is far past STICK_UP_PX")
+  assert.equal(scroller.state.lastTimelineScrollTop, 4980, "the new position becomes the next anchor")
+})
+
+test("slow 1px upward creeps add up, so a trackpad can never stay stuck to the bottom", () => {
+  const scroller = harness({
+    resizeObserver: true,
+    timeline: { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 5000 },
+  })
+
+  scroller.els.timeline.scrollTop = 4999
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, true, "one 1px nudge is still under STICK_UP_PX")
+
+  scroller.els.timeline.scrollTop = 4998
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "two separate 1px deltas add up to STICK_UP_PX")
+
+  for (let step = 0; step < 18; step += 1) {
+    scroller.els.timeline.scrollTop -= 1
+    scroller.noteTimelineScroll()
   }
+  assert.equal(scroller.els.timeline.scrollTop, 4980, "twenty 1px steps are 20px of history")
+  assert.equal(scroller.state.stickToBottom, false, "20 x 1px up must never re-arm the stick")
+})
+
+test("a 75px gap left by four upward swipes is not re-armed by the next zero-delta scroll", () => {
+  const scroller = harness({
+    resizeObserver: true,
+    timeline: { scrollTop: 4959, scrollHeight: 5600, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 4959 },
+  })
+
+  for (const step of [5, 10, 20, 40]) {
+    scroller.els.timeline.scrollTop -= step
+    scroller.noteTimelineScroll()
+  }
+  const timeline = scroller.els.timeline
+  assert.equal(timeline.scrollTop, 4884, "the four swipes add up to 75px")
+  assert.equal(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop, 75, "the gap is 75px")
+  assert.equal(scroller.state.stickToBottom, false, "75px of history is not the bottom")
+
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "a delta=0 scroll event must not re-arm the stick")
+  scroller.flushFrames()
+  assert.equal(timeline.scrollTop, 4884, "nothing may drag the reader back to the bottom")
+})
+
+test("scrolling down inside history only re-arms the stick on the very last pixel", () => {
+  const scroller = harness({
+    resizeObserver: true,
+    timeline: { scrollTop: 4959, scrollHeight: 5600, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 4959 },
+  })
+
+  scroller.els.timeline.scrollTop = 4859
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "100px up leaves the stick off")
+
+  scroller.els.timeline.scrollTop = 4864
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "a 5px downward nudge still leaves a 95px gap")
+
+  scroller.els.timeline.scrollTop = 4954
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "a 5px gap is still larger than RESTICK_GAP_PX")
+
+  scroller.els.timeline.scrollTop = 4959
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, true, "a downward delta landing on gap 0 re-arms the stick")
+})
+
+test("re-arming at the bottom clears the pending counter and starts following again", () => {
+  const scroller = harness({
+    resizeObserver: true,
+    timeline: { scrollTop: 3995, scrollHeight: 4641, clientHeight: 641 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 3995, pendingNewCount: 3 },
+  })
+
+  scroller.els.timeline.scrollTop = 4000
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, true, "gap 0 plus a downward delta re-arms the stick")
+  assert.equal(scroller.state.pendingNewCount, 0, "re-arming hands the pending rows over")
+  assert.equal(scroller.observers.length, 1, "re-arming re-subscribes to row growth")
+  assert.equal(scroller.observers[0].target, scroller.els.rows, "the observer watches the rows container")
+})
+
+test("rows that land while the reader is detached only bump the counter, never the scrollbar", () => {
+  const scroller = appendHarness({
+    timeline: { scrollTop: 4000, scrollHeight: 9000, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 4000 },
+  })
+  const timeline = scroller.els.timeline
+  const writes: number[] = []
+  let stored = timeline.scrollTop
+  Object.defineProperty(timeline, "scrollTop", {
+    configurable: true,
+    get: () => stored,
+    set: (value: number) => {
+      writes.push(value)
+      stored = value
+    },
+  })
+
+  timeline.scrollTop = 3000
+  scroller.noteTimelineScroll()
+  assert.equal(scroller.state.stickToBottom, false, "scrolling up detaches the reader")
+  writes.length = 0
+
+  scroller.appendEvents([{}, {}, {}])
+  scroller.appendEvents([{}, {}])
+  assert.equal(scroller.state.pendingNewCount, 5, "every new row stacks up in the counter")
+  assert.deepEqual(writes, [], "appending must never write scrollTop for a detached reader")
+  assert.equal(timeline.scrollTop, 3000, "the reader keeps the position they scrolled to")
+  assert.equal(scroller.frames.size, 0, "a detached reader must not queue a stick frame")
+
+  scroller.flushFrames()
+  scroller.runIntervals()
+  assert.deepEqual(writes, [], "no frame or poll may move a detached reader")
+  assert.equal(timeline.scrollTop, 3000)
+})
+
+test("loadTail only pins while the stick is on, so a reader up the log is never dragged down", async () => {
+  const stuck = tailHarness({
+    timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 0 },
+  })
+  await stuck.loadTail()
+  assert.deepEqual(stuck.calls, ["appendEvents"], "loadTail must render the tail before pinning")
+  assert.equal(stuck.els.timeline.scrollTop, 14468, "a stuck reader still lands on the newest row")
+  assert.equal(stuck.state.lastTimelineScrollTop, 14468, "the pin must record the new position")
+
+  const free = tailHarness({
+    timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 0 },
+  })
+  await free.loadTail()
+  assert.deepEqual(free.calls, ["appendEvents"], "the tail is still rendered for a detached reader")
+  assert.equal(free.els.timeline.scrollTop, 0, "loadTail must never move a reader who scrolled up")
+  assert.equal(free.state.lastTimelineScrollTop, 0, "a skipped pin must not rewrite the scroll anchor")
 })
 
 test("a slow boot must not resurrect the stick after the reader scrolled up", async () => {
