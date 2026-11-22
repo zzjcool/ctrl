@@ -353,6 +353,119 @@ test("scrolling back to the bottom by hand clears the pill without a jump", () =
   assert.equal(harness.pill.hidden, true)
 })
 
+test("a slight scroll that breaks the stick does not surface the pill", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 40 }, state: { lastTimelineScrollTop: 100 } })
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.state.stickToBottom, false, "the swipe still breaks the stick")
+  assert.equal(harness.pill.hidden, true, "40px into a 641px viewport is nowhere near the first screen")
+  assert.equal(harness.pill.textContent, "回到最新 ↓", "a hidden pill must not print a count")
+})
+
+test("the pill waits until the first screen has been scrolled away", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 700 }, state: { lastTimelineScrollTop: 800 } })
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.state.stickToBottom, false)
+  assert.equal(harness.pill.hidden, false, "one full screen of history is enough to offer the jump")
+  assert.equal(harness.pill.textContent, "回到最新 ↓")
+})
+
+test("the first-screen threshold is inclusive: exactly one viewport of scroll shows the pill", () => {
+  const atScreen = timelineHarness({ timeline: { scrollTop: 641 }, state: { lastTimelineScrollTop: 700 } })
+  atScreen.api.noteTimelineScroll()
+  assert.equal(atScreen.pill.hidden, false, "scrollTop === clientHeight leaves the first screen fully behind")
+
+  const underScreen = timelineHarness({ timeline: { scrollTop: 640 }, state: { lastTimelineScrollTop: 700 } })
+  underScreen.api.noteTimelineScroll()
+  assert.equal(
+    underScreen.pill.hidden,
+    true,
+    "scrollTop === clientHeight - 1 still shows a row of the first screen, so the pill stays down",
+  )
+})
+
+test("the pill leaves the screen again when the view climbs back above the first screen", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 2000 }, state: { lastTimelineScrollTop: 2000 } })
+  harness.api.stopStickToBottom()
+  harness.api.appendEvents([{}, {}])
+  assert.equal(harness.pill.hidden, false, "2000px into a 641px viewport must show the pill")
+
+  for (let top = 1998; top >= 640; top -= 2) {
+    harness.els.timeline.scrollTop = top
+    harness.api.noteTimelineScroll()
+  }
+  assert.equal(harness.els.timeline.scrollTop, 640)
+  assert.equal(harness.state.stickToBottom, false, "a 2px creep never trips STICK_UP_PX, so neither branch fires")
+  assert.equal(
+    harness.pill.hidden,
+    true,
+    "the pill stayed stuck on screen after the view climbed back above the first screen",
+  )
+
+  harness.els.timeline.scrollTop = 500
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.pill.hidden, true, "walking back to 500px must keep the pill off screen")
+})
+
+test("rows that land below the threshold are counted, then handed over once the first screen goes by", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 300 }, state: { lastTimelineScrollTop: 300 } })
+  harness.api.stopStickToBottom()
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "300px of a 641px viewport is still the first screen")
+
+  harness.api.appendEvents([{}, {}, {}])
+  harness.api.appendEvents([{}, {}])
+  assert.equal(harness.state.pendingNewCount, 5, "the counter keeps growing while the pill is hidden")
+  assert.equal(harness.pill.hidden, true)
+
+  harness.els.timeline.scrollTop = 700
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.pill.hidden, false, "crossing the first screen surfaces the pill")
+  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓", "the pill must inherit the rows counted while hidden")
+})
+
+test("a timeline shorter than the viewport never offers the jump", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 },
+    state: { stickToBottom: false },
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "with nothing to scroll past, scrollTop can never reach clientHeight")
+
+  harness.api.appendEvents([{}, {}])
+  assert.equal(harness.state.pendingNewCount, 2)
+  assert.equal(harness.pill.hidden, true, "a short log has no first screen to leave behind")
+})
+
+test("a viewport that measures zero, or a missing scroller, keeps the pill hidden", () => {
+  const harness = timelineHarness({ timeline: { scrollTop: 5000, clientHeight: 0 }, state: { stickToBottom: false } })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "clientHeight 0 means no screen has gone by")
+
+  const els = harness.els as { timeline?: Timeline }
+  els.timeline = { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 }
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "a real viewport at 5000px must still show the pill")
+
+  els.timeline = undefined
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "a missing scroller hides the pill instead of throwing")
+})
+
+test("jumping to the latest hides the pill even just past the first screen", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 700 },
+    state: { stickToBottom: false, pendingNewCount: 4 },
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false)
+
+  harness.api.jumpToLatest()
+  assert.equal(harness.state.stickToBottom, true)
+  assert.equal(harness.state.pendingNewCount, 0)
+  assert.equal(harness.pill.hidden, true)
+  assert.equal(harness.els.timeline.scrollTop, 9000)
+})
+
 test("the status bar shows — until the agent snapshot lands, and a real zero still reads 0", () => {
   const initial = /id="status-events"[^>]*>([^<]*)</.exec(html)
   assert.ok(initial, "index.html must keep the #status-events element")

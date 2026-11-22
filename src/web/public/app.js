@@ -1079,11 +1079,20 @@ function timelineGap() {
   return els.timeline.scrollHeight - els.timeline.clientHeight - els.timeline.scrollTop
 }
 
+function scrolledPastFirstScreen() {
+  if (!els.timeline) return false
+  const screen = els.timeline.clientHeight
+  if (!screen) return false
+  return els.timeline.scrollTop >= screen
+}
+
 function updateJumpPill() {
   if (!els.jumpPill) return
   const pending = state.pendingNewCount > 0 ? state.pendingNewCount : 0
-  els.jumpPill.hidden = state.stickToBottom
-  els.jumpPillCount.textContent = pending > 0 ? `${pending} 条新消息 · ` : ""
+  const hidden = state.stickToBottom || !scrolledPastFirstScreen()
+  const label = pending > 0 ? `${pending} 条新消息 · ` : ""
+  if (els.jumpPill.hidden !== hidden) els.jumpPill.hidden = hidden
+  if (els.jumpPillCount.textContent !== label) els.jumpPillCount.textContent = label
 }
 
 function scrollToBottom() {
@@ -1137,9 +1146,9 @@ function noteTimelineScroll() {
     state.stickToBottom = true
     state.pendingNewCount = 0
     watchTimelineGrowth()
-    updateJumpPill()
   }
   state.lastTimelineScrollTop = top
+  updateJumpPill()
 }
 
 function watchTimelineGrowth() {
