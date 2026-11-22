@@ -66,7 +66,7 @@ function pillHeightFrom(block: string): number {
   return Math.ceil(vertical + lineBox + border * 2)
 }
 
-const constantsSource = ["NEAR_BOTTOM_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
+const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
 const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
@@ -501,7 +501,11 @@ test("the pill leaves the screen again when the view climbs back above the first
     harness.api.noteTimelineScroll()
   }
   assert.equal(harness.els.timeline.scrollTop, 640)
-  assert.equal(harness.state.stickToBottom, false, "a 2px creep never trips STICK_UP_PX, so neither branch fires")
+  assert.equal(
+    harness.state.stickToBottom,
+    false,
+    "a creep of upward drift only ever detaches, and a 3700px gap is nowhere near RESTICK_GAP_PX",
+  )
   assert.equal(
     harness.pill.hidden,
     true,

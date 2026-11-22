@@ -17,7 +17,7 @@ const POLL_RUNNING_MS = 700
 const POLL_IDLE_MS = 2500
 
 const POLL_CATCHUP_MS = 60
-const NEAR_BOTTOM_PX = 120
+const RESTICK_GAP_PX = 4
 const STICK_POLL_MS = 100
 const STICK_UP_PX = 2
 const MAX_INPUT_HEIGHT = 200
@@ -1076,6 +1076,7 @@ function prependEvents(events) {
 }
 
 let stickObserver = null
+let upwardDrift = 0
 let stickPoll = 0
 let stickFrame = 0
 let booting = true
@@ -1147,6 +1148,7 @@ function stopStickToBottom() {
 function jumpToLatest() {
   state.pendingNewCount = 0
   state.stickToBottom = true
+  upwardDrift = 0
   scrollToBottom()
   watchTimelineGrowth()
   updateJumpPill()
@@ -1167,9 +1169,16 @@ function scheduleStickToBottom() {
 
 function noteTimelineScroll() {
   const top = els.timeline.scrollTop
-  if (top < state.lastTimelineScrollTop - STICK_UP_PX) {
+  const delta = top - state.lastTimelineScrollTop
+  if (delta < 0) {
+    upwardDrift += -delta
+  } else if (delta > 0) {
+    upwardDrift = 0
+  }
+  if (upwardDrift >= STICK_UP_PX) {
     stopStickToBottom()
-  } else if (!state.stickToBottom && timelineGap() < NEAR_BOTTOM_PX) {
+  } else if (!state.stickToBottom && delta > 0 && timelineGap() <= RESTICK_GAP_PX) {
+    upwardDrift = 0
     state.stickToBottom = true
     state.pendingNewCount = 0
     watchTimelineGrowth()
@@ -2398,6 +2407,7 @@ async function sendMessage() {
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
     state.stickToBottom = true
+    upwardDrift = 0
     scheduleStickToBottom()
     syncPending()
     updateComposer()
@@ -2444,7 +2454,7 @@ async function loadTail({ scroll = true } = {}) {
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
     appendEvents(events)
-    if (scroll) scrollToBottom()
+    if (scroll && state.stickToBottom) scrollToBottom()
   } catch (error) {
     toast(`历史加载失败：${messageOf(error)}`)
   }
@@ -2774,6 +2784,15 @@ function bind() {
       return
     }
     if (document.body.classList.contains("panel-open")) setPanelOpen(false)
+  })
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "End") return
+    const target = event.target instanceof Element ? event.target : null
+    const editing = Boolean(target && target.closest("input, textarea, [contenteditable]"))
+    if (editing && !event.metaKey && !event.ctrlKey) return
+    event.preventDefault()
+    jumpToLatest()
   })
 
   els.timeline.addEventListener("scroll", noteTimelineScroll, { passive: true })
