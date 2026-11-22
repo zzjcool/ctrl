@@ -2,6 +2,10 @@ import { spawn } from "node:child_process"
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 600_000
 
+export const GIT_NEUTRAL_HOOKS_PATH = "/dev/null"
+
+export const GIT_HARDENING_ARGS: readonly string[] = ["-c", `core.hooksPath=${GIT_NEUTRAL_HOOKS_PATH}`, "-c", "core.fsmonitor=false"]
+
 export interface CommandResult {
   ok: boolean
   code: number | null
@@ -16,6 +20,13 @@ export interface CommandOptions {
   timeoutMs?: number
   shell?: boolean
   env?: NodeJS.ProcessEnv
+}
+
+export type RunCommandFn = (command: string, args: string[], opts: CommandOptions) => Promise<CommandResult>
+
+export interface GitOptions {
+  timeoutMs?: number
+  run?: RunCommandFn
 }
 
 export function runCommand(command: string, args: string[], opts: CommandOptions): Promise<CommandResult> {
@@ -77,78 +88,100 @@ export function runCommand(command: string, args: string[], opts: CommandOptions
   })
 }
 
-export function git(repo: string, args: string[], opts: { timeoutMs?: number } = {}): Promise<CommandResult> {
-  return runCommand("git", args, { cwd: repo, ...opts })
+export function hardenedGitArgs(args: readonly string[]): string[] {
+  return [...GIT_HARDENING_ARGS, ...args]
 }
 
-export async function gitBranch(repo: string): Promise<string | undefined> {
-  const result = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
+export function git(repo: string, args: readonly string[], opts: GitOptions = {}): Promise<CommandResult> {
+  const run = opts.run ?? runCommand
+  const command: CommandOptions = { cwd: repo, shell: false }
+  if (opts.timeoutMs !== undefined) command.timeoutMs = opts.timeoutMs
+  return run("git", hardenedGitArgs(args), command)
+}
+
+export async function gitBranch(repo: string, opts: GitOptions = {}): Promise<string | undefined> {
+  const result = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"], opts)
   const name = result.stdout.trim()
   return result.ok && name !== "" ? name : undefined
 }
 
-export async function gitStatusPorcelain(repo: string): Promise<CommandResult> {
-  return await git(repo, ["status", "--porcelain"])
+export async function gitStatusPorcelain(repo: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["status", "--porcelain"], opts)
 }
 
-export async function gitBranchExists(repo: string, branch: string): Promise<boolean> {
-  const result = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])
+export async function gitBranchExists(repo: string, branch: string, opts: GitOptions = {}): Promise<boolean> {
+  const result = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], opts)
   return result.ok
 }
 
-export async function gitHasStagedChanges(repo: string): Promise<boolean> {
-  const result = await git(repo, ["diff", "--cached", "--quiet"])
+export async function gitHasStagedChanges(repo: string, opts: GitOptions = {}): Promise<boolean> {
+  const result = await git(repo, ["diff", "--cached", "--quiet"], opts)
   return result.code === 1
 }
 
-export async function gitCreateBranch(repo: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["checkout", "-b", branch])
+export async function gitCreateBranch(repo: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["checkout", "-b", branch], opts)
 }
 
-export async function gitCheckout(repo: string, branch: string, opts: { force?: boolean } = {}): Promise<CommandResult> {
-  return await git(repo, opts.force === true ? ["checkout", "-f", branch] : ["checkout", branch])
+export async function gitCheckout(
+  repo: string,
+  branch: string,
+  checkout: { force?: boolean } = {},
+  opts: GitOptions = {},
+): Promise<CommandResult> {
+  return await git(repo, checkout.force === true ? ["checkout", "-f", branch] : ["checkout", branch], opts)
 }
 
-export async function gitAddAll(repo: string): Promise<CommandResult> {
-  return await git(repo, ["add", "-A"])
+export async function gitAddAll(repo: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["add", "-A"], opts)
 }
 
-export async function gitCommit(repo: string, message: string): Promise<CommandResult> {
-  return await git(repo, ["commit", "-m", message, "--no-gpg-sign"])
+export async function gitCommit(repo: string, message: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["commit", "-m", message, "--no-gpg-sign"], opts)
 }
 
-export async function gitDiffStat(repo: string, base: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["diff", `${base}...${branch}`, "--stat"])
+export async function gitDiffStat(repo: string, base: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["diff", `${base}...${branch}`, "--stat"], opts)
 }
 
-export async function gitDiffQuiet(repo: string, base: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["diff", "--quiet", `${base}...${branch}`])
+export async function gitDiffQuiet(repo: string, base: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["diff", "--quiet", `${base}...${branch}`], opts)
 }
 
-export async function gitDiff(repo: string, base: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["diff", `${base}...${branch}`])
+export async function gitDiff(repo: string, base: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["diff", `${base}...${branch}`], opts)
 }
 
-export async function gitDiffNameStatus(repo: string, base: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["diff", "--name-status", `${base}...${branch}`])
+export async function gitDiffNameStatus(
+  repo: string,
+  base: string,
+  branch: string,
+  opts: GitOptions = {},
+): Promise<CommandResult> {
+  return await git(repo, ["diff", "--name-status", `${base}...${branch}`], opts)
 }
 
-export async function gitShowFile(repo: string, ref: string, file: string): Promise<CommandResult> {
-  return await git(repo, ["show", `${ref}:${file}`])
+export async function gitShowFile(repo: string, ref: string, file: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["show", `${ref}:${file}`], opts)
 }
 
-export async function gitRevParse(repo: string, ref: string): Promise<string | undefined> {
-  const result = await git(repo, ["rev-parse", ref])
+export async function gitRevParse(repo: string, ref: string, opts: GitOptions = {}): Promise<string | undefined> {
+  const result = await git(repo, ["rev-parse", ref], opts)
   const sha = result.stdout.trim()
   return result.ok && sha !== "" ? sha : undefined
 }
 
-export async function gitMergeNoFf(repo: string, branch: string, message: string): Promise<CommandResult> {
-  return await git(repo, ["merge", "--no-ff", branch, "-m", message])
+export async function gitMergeNoFf(
+  repo: string,
+  branch: string,
+  message: string,
+  opts: GitOptions = {},
+): Promise<CommandResult> {
+  return await git(repo, ["merge", "--no-ff", branch, "-m", message], opts)
 }
 
-export async function gitDeleteBranch(repo: string, branch: string): Promise<CommandResult> {
-  return await git(repo, ["branch", "-D", branch])
+export async function gitDeleteBranch(repo: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["branch", "-D", branch], opts)
 }
 
 export function errorMessage(error: unknown): string {
