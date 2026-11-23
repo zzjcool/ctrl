@@ -517,7 +517,7 @@ export function isSessionEvent(value: unknown): value is SessionEvent {
       return typeof data.memoryId === "string" && typeof data.kind === "string" && typeof data.text === "string"
     case "memory_recall":
       return Array.isArray(data.memoryIds) && data.memoryIds.every((id) => typeof id === "string") &&
-        typeof data.query === "string"
+        typeof data.query === "string" && (data.text === undefined || typeof data.text === "string")
     case "compaction":
       return typeof data.summary === "string" && typeof data.firstKeptSeq === "number" &&
         Number.isFinite(data.firstKeptSeq)
@@ -1212,7 +1212,7 @@ export class Session {
     return this.append(makeMemoryWrite(input))
   }
 
-  appendMemoryRecall(input: { memoryIds: string[]; query: string }): SessionEvent {
+  appendMemoryRecall(input: { memoryIds: string[]; query: string; text?: string }): SessionEvent {
     return this.append(makeMemoryRecall(input))
   }
 

@@ -155,7 +155,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const windowStart = prepared.windowStart
   session.appendUserMessage(opts.input)
 
-  const recallBlock = recallInto(opts, session, memoriesRecalled)
+  recallInto(opts, session, memoriesRecalled)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
   const settingsManager = SettingsManager.inMemory({
@@ -173,7 +173,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     noPromptTemplates: true,
     noThemes: true,
     ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
-    ...(recallBlock !== "" ? { appendSystemPrompt: [recallBlock] } : {}),
+
   })
   await loader.reload()
 
@@ -609,13 +609,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function buildHistory(events: SessionEvent[]): { message: Message; seq: number }[] {
+export function buildHistory(events: SessionEvent[]): { message: Message; seq: number }[] {
   const start = windowOf(events)
   const history: { message: Message; seq: number }[] = []
-  for (const event of events) {
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index] as SessionEvent
     if (event.seq < start) continue
     if (event.type === "user_message") {
-      history.push({ message: userMessage(event.data.text), seq: event.seq })
+      const recall = events[index + 1]
+      const attached =
+        recall !== undefined && recall.type === "memory_recall" && typeof recall.data.text === "string" && recall.data.text !== ""
+          ? `${event.data.text}\n\n${recall.data.text}`
+          : event.data.text
+      history.push({ message: userMessage(attached), seq: event.seq })
       continue
     }
     if (event.type === "assistant_message") {
@@ -745,8 +751,9 @@ function recallInto(opts: DurableAgentRunOptions, session: SessionSink, recalled
     const selected = capMemories(hits, opts.maxRecall ?? DEFAULT_MAX_RECALL, opts.maxMemoryChars ?? DEFAULT_MAX_MEMORY_CHARS)
     const ids = selected.map((hit) => hit.entry.id)
     recalled.push(...ids)
-    session.appendMemoryRecall({ memoryIds: ids, query: opts.input })
-    return renderMemories(selected)
+    const block = renderMemories(selected)
+    session.appendMemoryRecall({ memoryIds: ids, query: opts.input, ...(block !== "" ? { text: block } : {}) })
+    return block
   } catch (error) {
     session.appendError({ message: `memory recall failed: ${errorMessage(error)}`, fatal: false })
     session.appendMemoryRecall({ memoryIds: [], query: opts.input })

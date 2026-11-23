@@ -113,7 +113,7 @@ export type SessionEvent = EventEnvelope &
     | { type: "tool_call"; data: { callId: string; name: string; args: unknown } }
     | { type: "tool_result"; data: { callId: string; name: string; ok: boolean; output: string } }
     | { type: "memory_write"; data: { memoryId: string; kind: string; text: string } }
-    | { type: "memory_recall"; data: { memoryIds: string[]; query: string } }
+    | { type: "memory_recall"; data: { memoryIds: string[]; query: string; text?: string } }
     | { type: "compaction"; data: { summary: string; firstKeptSeq: number } }
     | { type: "error"; data: { message: string; fatal: boolean } }
   )
