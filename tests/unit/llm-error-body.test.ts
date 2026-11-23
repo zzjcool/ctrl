@@ -7,7 +7,11 @@ import type { LlmClient, LlmDelta } from "../../src/engine/durable.ts"
 import {
   LLM_ERROR_BODY_CHARS,
   LlmHttpError,
+  TURN_RETRY_POLICY,
   createChatCompletionsClient,
+  isRetryableStatus,
+  parseRetryAfterMs,
+  waitBeforeRetry,
 } from "../../src/engine/llm.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { runDream, type DreamLlm, type DreamResult } from "../../src/memory/dream.ts"
@@ -215,6 +219,68 @@ test("a broken stream keeps the text it already delivered", async () => {
     },
   )
   assert.deepEqual(deltas, ["half an answer"], "the consumer already saw the partial text")
+})
+
+test("parseRetryAfterMs reads delta-seconds, fractional seconds and http-dates", () => {
+  assert.equal(parseRetryAfterMs("120"), 120_000)
+  assert.equal(parseRetryAfterMs("1.5"), 1500)
+  assert.equal(parseRetryAfterMs("-5"), undefined)
+  assert.equal(parseRetryAfterMs(""), undefined)
+  assert.equal(parseRetryAfterMs(null), undefined)
+  assert.equal(parseRetryAfterMs(undefined), undefined)
+  assert.equal(parseRetryAfterMs("abc"), undefined)
+  const future = parseRetryAfterMs(new Date(Date.now() + 90_000).toUTCString())
+  assert.ok(future !== undefined && future > 0, `expected a positive wait, got ${future}`)
+  assert.equal(parseRetryAfterMs(new Date(Date.now() - 60_000).toUTCString()), undefined)
+})
+
+test("408 is retryable while 400 and 413 stay fatal", () => {
+  assert.equal(isRetryableStatus(408), true)
+  assert.equal(isRetryableStatus(429), true)
+  assert.equal(isRetryableStatus(503), true)
+  assert.equal(isRetryableStatus(400), false)
+  assert.equal(isRetryableStatus(413), false)
+})
+
+test("waitBeforeRetry prefers retry-after over exponential backoff", async () => {
+  const waits: number[] = []
+  await waitBeforeRetry(1, 500, 60_000, () => 0.5, async (ms) => {
+    waits.push(ms)
+  }, new LlmHttpError(429, "http://fake.local/v1/chat/completions", "slow down", 30_000))
+  assert.deepEqual(waits, [30_000])
+
+  const backoff: number[] = []
+  await waitBeforeRetry(2, 500, 20_000, () => 0.5, async (ms) => {
+    backoff.push(ms)
+  })
+  assert.deepEqual(backoff, [1000], "without retry-after the jittered backoff still applies")
+})
+
+test("waitBeforeRetry clamps a huge retry-after to the policy ceiling", async () => {
+  const waits: number[] = []
+  await waitBeforeRetry(1, 500, 20_000, () => 0.5, async (ms) => {
+    waits.push(ms)
+  }, new LlmHttpError(503, "http://fake.local/v1/chat/completions", "busy", 999_999))
+  assert.deepEqual(waits, [20_000])
+})
+
+test("the turn retry policy allows five attempts with a twenty second ceiling", () => {
+  assert.equal(TURN_RETRY_POLICY.attempts, 5)
+  assert.equal(TURN_RETRY_POLICY.maxDelayMs, 20_000)
+})
+
+test("a retryable response hands its retry-after header to the failure", async () => {
+  const fake = clientFor(() => new Response("slow down", { status: 429, headers: { "retry-after": "2" } }), 1)
+  await assert.rejects(
+    () => fake.client.complete(REQUEST),
+    (error: unknown) => {
+      const cause = (error as Error & { cause?: unknown }).cause
+      assert.ok(cause instanceof LlmHttpError)
+      assert.equal(cause.status, 429)
+      assert.equal(cause.retryAfterMs, 2000)
+      return true
+    },
+  )
 })
 
 function dreamLog(): LogEvent[] {
