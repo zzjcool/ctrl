@@ -361,3 +361,11 @@ test("a wake is only marked delivered once it really started a turn", async () =
   )
   assert.match(source, /export function pendingWakeJobs/, "a restart must be able to find wakes that never landed")
 })
+
+test("the restart sweep runs after the waker exists", () => {
+  const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
+  const wakerAt = source.indexOf("ctx.wake = createWaker(ctx)")
+  const sweepAt = source.indexOf("pendingWakeJobs(ensured.home)")
+  assert.ok(wakerAt > 0 && sweepAt > 0)
+  assert.ok(sweepAt > wakerAt, "notifying before the waker is built crashes the boot")
+})

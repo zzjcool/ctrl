@@ -301,10 +301,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
   process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
-  for (const job of pendingWakeJobs(ensured.home)) {
-    process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the wake never reached the log)\n`)
-    ctx.wake.notify(job)
-  }
 
   try {
     reconcileOrphanedJobs({
@@ -355,6 +351,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   })
 
   ctx.wake = createWaker(ctx)
+  for (const job of pendingWakeJobs(ensured.home)) {
+    process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the wake never reached the log)\n`)
+    ctx.wake.notify(job)
+  }
 
   ctx.heartbeat = createHeartbeat(
     {
