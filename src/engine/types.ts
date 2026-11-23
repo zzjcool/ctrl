@@ -155,6 +155,8 @@ export interface MemoryQuery {
 export interface MemoryHit {
   entry: MemoryEntry
   score: number
+
+  source?: "memory" | "event"
 }
 
 export interface ToolResult {

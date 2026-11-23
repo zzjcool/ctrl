@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { AgentMemory, MemoryEntry, MemoryHit, MemoryKind, MemoryQuery } from "../engine/durable.ts"
+import { clipChars } from "./events.ts"
 import {
   DEFAULT_MEMORY_LIMIT,
   LESSON_KIND,
@@ -17,12 +18,33 @@ const KIND_FAMILIES: Readonly<Record<string, readonly string[]>> = {
 
 export const LESSON_RECALL_BOOST = 1.2
 
+export const EVENT_FALLBACK_BELOW = 3
+
+export const EVENT_RECALL_LIMIT = 3
+
+export const EVENT_RECALL_CHARS = 400
+
+export const EVENT_REFRESH_INTERVAL_MS = 15_000
+
 export interface AgentMemoryInput {
   kind: MemoryKind
   text: string
   tags?: string[]
 
   salience?: number
+}
+
+export interface AgentEventHit {
+  seq: number
+  ts: string
+  type: string
+  body: string
+  score: number
+}
+
+export interface AgentEventIndex {
+  search(query: string, opts?: { limit?: number; beforeSeq?: number }): AgentEventHit[]
+  importEvents(): unknown
 }
 
 export interface SqliteAgentMemoryOptions {
@@ -32,16 +54,58 @@ export interface SqliteAgentMemoryOptions {
   defaultLimit?: number
   now?: () => Date
   warn?: (message: string) => void
+
+  events?: AgentEventIndex
 }
 
 export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMemory {
   const now = opts.now ?? (() => new Date())
   const defaultLimit = Math.max(1, opts.defaultLimit ?? DEFAULT_MEMORY_LIMIT)
   let warned = false
+  let lastEventRefresh = Number.NEGATIVE_INFINITY
   const warnOnce = (message: string): void => {
     if (warned) return
     warned = true
     opts.warn?.(message)
+  }
+
+  const refreshEvents = (): void => {
+    const events = opts.events
+    if (events === undefined) return
+    const at = now().getTime()
+    if (at - lastEventRefresh < EVENT_REFRESH_INTERVAL_MS) return
+    lastEventRefresh = at
+    try {
+      events.importEvents()
+    } catch {
+
+    }
+  }
+
+  const recallEvents = (query: string, room: number): MemoryHit[] => {
+    const events = opts.events
+    if (events === undefined || room <= 0) return []
+    refreshEvents()
+    let found: AgentEventHit[]
+    try {
+      found = events.search(query, { limit: Math.min(room, EVENT_RECALL_LIMIT) })
+    } catch (error) {
+      warnOnce(`event recall degraded: ${String(error)}`)
+      return []
+    }
+    return found.map((hit) => ({
+      entry: {
+        id: `event:${hit.seq}`,
+        seq: hit.seq,
+        ts: hit.ts,
+        kind: "event" as MemoryKind,
+        text: clipChars(hit.body, EVENT_RECALL_CHARS),
+        tags: hit.type === "" ? [] : [hit.type],
+        salience: 0,
+      },
+      score: 0,
+      source: "event" as const,
+    }))
   }
 
   return {
@@ -74,7 +138,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
       })
       const kinds =
         query.kinds === undefined ? undefined : new Set<string>(query.kinds.filter(isEngineKind).flatMap(kindFamily))
-      return scored
+      const hits = scored
         .filter((entry) => kinds === undefined || kinds.has(entry.row.kind) || kinds.has(engineKind(entry.row.kind)))
         .map((entry) => ({
           row: entry.row,
@@ -82,7 +146,9 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
         }))
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
-        .map((hit) => ({ entry: toEntry(hit.row), score: hit.score }))
+        .map((hit) => ({ entry: toEntry(hit.row), score: hit.score, source: "memory" as const }))
+      if (kinds !== undefined || hits.length >= EVENT_FALLBACK_BELOW) return hits
+      return [...hits, ...recallEvents(query.text, limit - hits.length)]
     },
   }
 }

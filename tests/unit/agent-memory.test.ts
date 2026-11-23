@@ -6,6 +6,7 @@ import { after, test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { buildTools, type MemoryEntry } from "../../src/engine/durable.ts"
 import {
+  EVENT_RECALL_CHARS,
   createSqliteAgentMemory,
   engineKind,
   LESSON_RECALL_BOOST,
@@ -469,6 +470,261 @@ test("the literal word keeps its hits and an unfiltered recall keeps its ids and
         `score for ${hit.entry.id} must stay untouched`,
       )
     }
+  } finally {
+    db.close()
+  }
+})
+
+interface LightQuery {
+  sql: string
+  args: Array<string | number>
+}
+
+function capturedLightQuery(db: DatabaseSync, query: string): LightQuery {
+  const seen: LightQuery[] = []
+  const probe = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+      return (sql: string) => {
+        const statement = target.prepare(sql)
+        if (!sql.includes("AS relevance")) return statement
+        return new Proxy(statement, {
+          get(inner, property) {
+            const member = Reflect.get(inner, property, inner)
+            if (property !== "all") return typeof member === "function" ? member.bind(inner) : member
+            return (...args: Array<string | number>) => {
+              seen.push({ sql, args })
+              return member.apply(inner, args)
+            }
+          },
+        })
+      }
+    },
+  })
+  searchMemories(probe, query, { limit: 8 })
+  const first = seen[0]
+  assert.ok(first !== undefined, "the two-character LIKE branch must prepare a query that carries a relevance column")
+  return first
+}
+
+test("the LIKE branch orders candidates by how much of the query they match before importance, so a crowded pool cannot drop the row that actually answers", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const capture = capturedLightQuery(db, "缓存为什么不生效")
+    assert.match(capture.sql, /ORDER BY relevance DESC, importance DESC, updated_at DESC/, capture.sql)
+    assert.doesNotMatch(capture.sql, /ORDER BY importance DESC/, "importance must not be the primary candidate key")
+    assert.match(capture.sql, /CASE WHEN text LIKE \? ESCAPE/, "the relevance sum must weigh a body hit")
+    assert.match(capture.sql, /CASE WHEN tags LIKE \? ESCAPE/, "the relevance sum must weigh a tag hit")
+  } finally {
+    db.close()
+  }
+})
+
+test("a low-importance row that matches every term beats forty high-importance rows that match only one, because the cap must keep the row the ranking needs", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const at = "2026-11-20T08:00:00.000Z"
+    const insert = db.prepare(
+      "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, superseded_by) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    for (let index = 0; index < 40; index += 1) {
+      insert.run(`mem-noise-${index}`, "fact", `缓存 ${index} 只是顺带一提`, JSON.stringify([]), 0.9, 0.8, at, at, null)
+    }
+    insert.run("mem-answer", "lesson", "缓存 生效 问题 根因是每请求都新建 Session", JSON.stringify([]), 0.1, 0.8, at, at, null)
+    const memory = createSqliteAgentMemory({ db, now: () => new Date("2026-11-20T09:00:00.000Z") })
+    const hits = memory.recall({ text: "缓存 生效 问题", limit: 3 })
+    assert.equal(
+      hits[0]?.entry.id,
+      "mem-answer",
+      `the relevant row must survive the candidate cap: ${JSON.stringify(hits.map((hit) => hit.entry.id))}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("the relevance floor keeps a hit that scores close to the best one", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const strong = addMemory(db, { text: "alpha beta gamma", importance: 0.9, now }).memory
+    const close = addMemory(db, { text: "alpha beta", importance: 0.8, now }).memory
+    const memory = createSqliteAgentMemory({ db, now: () => now })
+    const ids = memory.recall({ text: "alpha beta gamma", limit: 5 }).map((hit) => hit.entry.id)
+    assert.deepEqual(ids, [strong.id, close.id])
+  } finally {
+    db.close()
+  }
+})
+
+test("the relevance floor drops the far tail instead of padding the answer to the limit", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const strong = addMemory(db, { text: "alpha beta gamma", importance: 0.9, now }).memory
+    addMemory(db, { text: "alpha only", importance: 0.5, now: new Date("2025-11-20T09:00:00.000Z") }).memory
+    const memory = createSqliteAgentMemory({ db, now: () => now })
+    const hits = memory.recall({ text: "alpha beta gamma", limit: 8 })
+    assert.equal(hits.length, 1, `the stale one-term row must not ride along: ${JSON.stringify(hits.map((hit) => hit.entry.id))}`)
+    assert.equal(hits[0]?.entry.id, strong.id)
+  } finally {
+    db.close()
+  }
+})
+
+test("the relevance floor returns nothing when every candidate matches only a sliver of a long question", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    addMemory(db, { text: "环节拆开再核对一遍", importance: 1, now })
+    addMemory(db, { text: "环节要留证据", importance: 1, now })
+    const memory = createSqliteAgentMemory({ db, now: () => now })
+    const query = "哪个环节让整个季度报表的生成速度变得如此之慢呢到底是哪里出了问题"
+    const hits = memory.recall({ text: query, limit: 8 })
+    assert.deepEqual(hits, [], "a two-character sliver of a thirty-character question is not an answer")
+  } finally {
+    db.close()
+  }
+})
+
+interface EventCallLog {
+  search: number
+  importEvents: number
+}
+
+function stubEvents(bodies: string[], callLog: EventCallLog) {
+  return {
+    search(query: string, opts?: { limit?: number }) {
+      callLog.search += 1
+      void query
+      const room = opts?.limit ?? bodies.length
+      return bodies.slice(0, room).map((body, index) => ({
+        seq: 900 + index,
+        ts: "2026-11-20T08:00:00.000Z",
+        type: "assistant_message",
+        body,
+        score: -1,
+      }))
+    },
+    importEvents() {
+      callLog.importEvents += 1
+      return undefined
+    },
+  }
+}
+
+test("recall appends event hits labelled as events when memories cannot fill three slots", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const only = addMemory(db, { text: "alpha beta", importance: 0.9, now }).memory
+    const calls: EventCallLog = { search: 0, importEvents: 0 }
+    const memory = createSqliteAgentMemory({ db, now: () => now, events: stubEvents(["alpha beta 的来龙去脉"], calls) })
+    const hits = memory.recall({ text: "alpha beta", limit: 8 })
+    assert.equal(hits[0]?.entry.id, only.id)
+    const appended = hits.filter((hit) => hit.source === "event")
+    assert.equal(appended.length, 1, `the fallback must add the event: ${JSON.stringify(hits.map((hit) => hit.source))}`)
+    assert.equal(appended[0]?.entry.kind, "event")
+    assert.equal(appended[0]?.entry.id, "event:900")
+    assert.deepEqual(appended[0]?.entry.tags, ["assistant_message"])
+    assert.equal(calls.search, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test("recall never asks the event index when memories already fill three slots", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    addMemory(db, { text: "alpha beta gamma", importance: 0.9, now })
+    addMemory(db, { text: "alpha beta delta", importance: 0.9, now })
+    addMemory(db, { text: "alpha beta epsilon", importance: 0.9, now })
+    const calls: EventCallLog = { search: 0, importEvents: 0 }
+    const memory = createSqliteAgentMemory({ db, now: () => now, events: stubEvents(["alpha beta 的来龙去脉"], calls) })
+    const hits = memory.recall({ text: "alpha beta", limit: 8 })
+    assert.ok(hits.length >= 3, `memories alone must fill the slots: ${hits.length}`)
+    assert.deepEqual(hits.filter((hit) => hit.source === "event"), [])
+    assert.equal(calls.search, 0, "the event index must not be queried")
+    assert.equal(calls.importEvents, 0, "the event index must not be refreshed")
+  } finally {
+    db.close()
+  }
+})
+
+test("recall keeps a kind-filtered answer pure and never mixes events into it", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    addMemory(db, { text: "alpha beta", kind: "lesson", importance: 0.9, now })
+    addMemory(db, { text: "alpha beta gamma", kind: "fact", importance: 0.9, now })
+    const calls: EventCallLog = { search: 0, importEvents: 0 }
+    const memory = createSqliteAgentMemory({ db, now: () => now, events: stubEvents(["alpha beta 的来龙去脉"], calls) })
+    const hits = memory.recall({ text: "alpha beta", kinds: ["lesson"], limit: 8 })
+    assert.deepEqual(hits.map((hit) => hit.entry.kind), ["lesson"], "an explicit kind filter must stay exclusive")
+    assert.equal(calls.search, 0, "a kind-filtered recall must not widen itself with events")
+  } finally {
+    db.close()
+  }
+})
+
+test("recall refreshes the event index at most once inside the refresh interval", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const at = new Date("2026-11-20T09:00:00.000Z")
+    addMemory(db, { text: "alpha beta", importance: 0.9, now: at })
+    const calls: EventCallLog = { search: 0, importEvents: 0 }
+    const memory = createSqliteAgentMemory({ db, now: () => at, events: stubEvents(["alpha beta 的来龙去脉"], calls) })
+    memory.recall({ text: "alpha beta", limit: 8 })
+    memory.recall({ text: "alpha beta", limit: 8 })
+    assert.equal(calls.importEvents, 1, "a second recall inside the interval must reuse the freshly imported index")
+    assert.equal(calls.search, 2)
+  } finally {
+    db.close()
+  }
+})
+
+test("recall truncates a long event body so the injected appendix stays inside the prompt budget", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    addMemory(db, { text: "alpha beta", importance: 0.9, now })
+    const calls: EventCallLog = { search: 0, importEvents: 0 }
+    const long = "alpha beta ".repeat(600)
+    const memory = createSqliteAgentMemory({ db, now: () => now, events: stubEvents([long], calls) })
+    const hits = memory.recall({ text: "alpha beta", limit: 8 })
+    const event = hits.find((hit) => hit.source === "event")
+    assert.ok(event !== undefined, "the event must be there")
+    assert.equal(event.entry.text.length, EVENT_RECALL_CHARS, "the body must be clipped, not passed through")
+
+    const { capMemories } = await import("../../src/engine/sdk-agent.ts")
+    const padded = [
+      ...hits.filter((hit) => hit.source !== "event"),
+      { ...event, entry: { ...event.entry, text: "x".repeat(1_500) } },
+      { ...event, entry: { ...event.entry, text: "y".repeat(900) }, },
+    ]
+    const kept = capMemories(padded, 8, 2_000)
+    const used = kept.reduce((total, hit) => total + hit.entry.text.length, 0)
+    assert.ok(used <= 2_000, `the 2000 character budget must hold: ${used}`)
+    assert.ok(kept.length < padded.length, "the hits that do not fit must be dropped, not overflow the budget")
+  } finally {
+    db.close()
+  }
+})
+
+test("the floor only trims the tail: the surviving ids keep the order the unfiltered ranking gives them", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const a = addMemory(db, { text: "alpha beta gamma", importance: 0.9, now }).memory
+    const b = addMemory(db, { text: "alpha beta", importance: 0.8, now }).memory
+    const ranked = searchMemories(db, "alpha beta gamma", { limit: 8, now })
+    const gated = searchMemoriesScored(db, "alpha beta gamma", { limit: 8, now })
+    const prefix = ranked.slice(0, gated.length).map((row) => row.id)
+    assert.deepEqual(gated.map((entry) => entry.row.id), prefix, "the floor must not reorder what it keeps")
+    assert.deepEqual(prefix, [a.id, b.id])
   } finally {
     db.close()
   }

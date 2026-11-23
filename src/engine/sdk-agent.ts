@@ -824,7 +824,7 @@ function sdkUsage(usage: LlmUsage): Usage {
   }
 }
 
-function capMemories(hits: MemoryHit[], maxRecall: number, maxChars: number): MemoryHit[] {
+export function capMemories(hits: MemoryHit[], maxRecall: number, maxChars: number): MemoryHit[] {
   const selected: MemoryHit[] = []
   let chars = 0
   const limit = positiveInteger(maxRecall, DEFAULT_MAX_RECALL)
