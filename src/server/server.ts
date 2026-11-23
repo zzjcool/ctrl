@@ -71,6 +71,7 @@ import { dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, type Waker } from "./wake.ts"
+import { MAX_PENDING_ATTEMPTS, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -494,6 +495,32 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     )
     ctx.scheduler.tick()
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
+    retryTimer = setInterval(() => retryPendingTurn(), PENDING_RETRY_MS)
+    retryTimer.unref?.()
+  }
+
+  const retryPendingTurn = (): void => {
+    if (ctx.turns.isRunning(LOG_ID)) return
+    let turn
+    try {
+      turn = takeRetryableTurn(ensured.home)
+    } catch (error) {
+      process.stderr.write(`ctrl: could not read pending turns: ${errorMessage(error)}\n`)
+      return
+    }
+    if (turn === undefined) return
+    let log
+    try {
+      log = openSession(LOG_ID, { home: ensured.home })
+    } catch (error) {
+      process.stderr.write(`ctrl: could not open the log to retry a turn: ${errorMessage(error)}\n`)
+      return
+    }
+    const started = ctx.turns.start(LOG_ID, (signal) =>
+      runTurn(ctx, log, turn.text, signal, usageKindOf(turn.origin)),
+    )
+    if (!started) return
+    process.stderr.write(`ctrl: retrying a failed turn (attempt ${turn.attempts + 1}/${MAX_PENDING_ATTEMPTS})\n`)
   }
 
   runner.onExit = async (job) => {
@@ -587,6 +614,16 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
   return { server, ctx }
 }
 
+const PENDING_RETRY_MS = 30_000
+
+let retryTimer: ReturnType<typeof setInterval> | undefined
+
+const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler"]
+
+function usageKindOf(value: string): UsageKind {
+  return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"
+}
+
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
   bootTrace("listen:start")
   const { server, ctx } = createAppServer(config)
@@ -642,6 +679,10 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       setProposalFocusListener(undefined)
       if (sweepTimer !== undefined) {
         clearInterval(sweepTimer)
+        if (retryTimer !== undefined) {
+          clearInterval(retryTimer)
+          retryTimer = undefined
+        }
         sweepTimer = undefined
       }
 
