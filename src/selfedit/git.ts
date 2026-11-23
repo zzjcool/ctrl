@@ -123,6 +123,18 @@ export async function gitCreateBranch(repo: string, branch: string, opts: GitOpt
   return await git(repo, ["checkout", "-b", branch], opts)
 }
 
+export async function gitWorktreeAdd(repo: string, worktree: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["worktree", "add", "-b", branch, worktree, "HEAD"], opts)
+}
+
+export async function gitWorktreeRemove(repo: string, worktree: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["worktree", "remove", "--force", worktree], opts)
+}
+
+export async function gitWorktreePrune(repo: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["worktree", "prune"], opts)
+}
+
 export async function gitCheckout(
   repo: string,
   branch: string,

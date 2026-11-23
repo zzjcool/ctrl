@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { readJobLog } from "../jobs/store.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
@@ -31,6 +31,8 @@ import {
   gitCheckout,
   gitCommit,
   gitCreateBranch,
+  gitWorktreeAdd,
+  gitWorktreeRemove,
   gitDeleteBranch,
   gitDiff,
   gitDiffNameStatus,
@@ -67,6 +69,8 @@ export const MAX_SUMMARY_CHARS = 500
 
 export const RESTART_DELAY_MS = 500
 
+export const SUPPORT_DIRS = ["node_modules"]
+
 export const RESTART_RETRY_MS = 5_000
 
 export const MAX_RESTART_DEFERRALS = 60
@@ -98,6 +102,7 @@ export interface SelfEditGateOptions {
   warn?: (message: string) => void
   now?: () => Date
   experience?: ExperienceRunner
+  worktree?: boolean
 }
 
 export interface SelfEditStart {
@@ -105,6 +110,7 @@ export interface SelfEditStart {
   output: string
   jobId?: string
   branch?: string
+  worktree?: string
 }
 
 export interface SelfEditExit {
@@ -127,6 +133,7 @@ interface PendingEdit {
   base: string
   task: string
   createdAt: string
+  worktree?: string
 }
 
 export class GateError extends Error {
@@ -175,6 +182,7 @@ export class SelfEditGate {
   private readonly runner: SelfEditRunner
   private readonly db: DatabaseSync | undefined
   private readonly agentHome: string | undefined
+  private readonly useWorktree: boolean
   private readonly warn: (message: string) => void
   private readonly now: () => Date
   private readonly experience: ExperienceRunner
@@ -185,6 +193,7 @@ export class SelfEditGate {
     this.runner = opts.runner
     this.db = opts.db
     this.agentHome = opts.agentHome
+    this.useWorktree = opts.worktree !== false
     this.verifyCommands = opts.verifyCommands !== undefined && opts.verifyCommands.length > 0 ? [...opts.verifyCommands] : [...DEFAULT_VERIFY_COMMANDS]
     this.verifyTimeoutMs =
       opts.verifyTimeoutMs !== undefined && Number.isFinite(opts.verifyTimeoutMs) && opts.verifyTimeoutMs > 0
@@ -265,12 +274,25 @@ export class SelfEditGate {
       return { ok: false, output: `branch ${branch} already exists — discard that proposal first` }
     }
 
-    const created = await gitCreateBranch(this.repoRoot, branch)
-    if (!created.ok) return { ok: false, output: `could not create ${branch}: ${clip(created.stderr)}` }
+    const worktree = join(this.worktreeRoot(), branch)
+    const created = this.useWorktree
+      ? await gitWorktreeAdd(this.repoRoot, worktree, branch)
+      : { ok: false, code: 1, stdout: "", stderr: "worktree disabled" }
+    let workerCwd: string = worktree ?? this.repoRoot
+    if (!created.ok) {
+      const fallback = await gitCreateBranch(this.repoRoot, branch)
+      if (!fallback.ok) return { ok: false, output: `could not create ${branch}: ${clip(fallback.stderr)}` }
+      workerCwd = this.repoRoot
+      this.warn(`worktree unavailable for ${branch}: ${clip(created.stderr ?? "")} — working in the live repo instead`)
+    } else if (worktree !== undefined) {
+      this.linkSupport(worktree)
+    }
 
-    const reply = this.runner.delegate({ task: workerTask(trimmed, this.repoRoot, branch), cwd: this.repoRoot }, this.repoRoot)
+    const reply = this.runner.delegate({ task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd }, workerCwd)
     if (!reply.ok || reply.id === undefined) {
-      await gitCheckout(this.repoRoot, current)
+      if (workerCwd !== this.repoRoot && worktree !== undefined) await gitWorktreeRemove(this.repoRoot, worktree)
+      else await gitCheckout(this.repoRoot, current)
+      await gitDeleteBranch(this.repoRoot, branch)
       return { ok: false, output: reply.output }
     }
 
@@ -281,6 +303,7 @@ export class SelfEditGate {
       base: current,
       task: trimmed,
       createdAt: timestamp.toISOString(),
+      ...(workerCwd === this.repoRoot ? {} : { worktree: workerCwd }),
     }
     this.pending.set(reply.id, pending)
     this.claimPending(pending)
@@ -290,6 +313,7 @@ export class SelfEditGate {
       output: `started self-edit job ${reply.id} on branch ${branch} — the proposal appears when it exits`,
       jobId: reply.id,
       branch,
+      ...(workerCwd === this.repoRoot ? {} : { worktree: workerCwd }),
     }
   }
 
@@ -470,6 +494,7 @@ export class SelfEditGate {
       if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
     }
 
+    await this.dropWorktree(proposal.branch)
     if (await gitBranchExists(this.repoRoot, proposal.branch)) {
       const deleted = await gitDeleteBranch(this.repoRoot, proposal.branch)
       if (!deleted.ok) throw new GateError(409, `could not delete ${proposal.branch}: ${clip(deleted.stderr)}`)
@@ -495,18 +520,46 @@ export class SelfEditGate {
     timer.unref()
   }
 
+  private async dropWorktree(branch: string): Promise<void> {
+    const worktree = join(this.worktreeRoot(), branch)
+    if (!existsSync(worktree)) return
+    const removed = await gitWorktreeRemove(this.repoRoot, worktree)
+    if (!removed.ok) this.warn(`could not remove worktree ${worktree}: ${clip(removed.stderr ?? "")}`)
+  }
+
+  private worktreeRoot(): string {
+    if (this.agentHome !== undefined) return join(this.agentHome, "worktrees")
+    return join(tmpdir(), "ctrl-worktrees", basename(this.repoRoot))
+  }
+
+  private linkSupport(worktree: string): void {
+    for (const name of SUPPORT_DIRS) {
+      const source = join(this.repoRoot, name)
+      const target = join(worktree, name)
+      if (!existsSync(source) || existsSync(target)) continue
+      try {
+        symlinkSync(source, target, "dir")
+      } catch (error) {
+        this.warn(`could not link ${name} into ${worktree}: ${errorMessage(error)}`)
+      }
+    }
+  }
+
   private async settle(pending: PendingEdit, exit: SelfEditExit): Promise<Proposal | undefined> {
-    const switched = await gitCheckout(this.repoRoot, pending.branch)
+    const root = pending.worktree ?? this.repoRoot
+    const switched = pending.worktree === undefined
+      ? await gitCheckout(this.repoRoot, pending.branch)
+      : { ok: true, stdout: "", stderr: "", code: 0 }
     const branchError = switched.ok ? undefined : `could not check out ${pending.branch}: ${clip(switched.stderr)}`
 
-    const tests = await this.verify()
+    const tests = await this.verify(root)
     const green = testsGreen(tests)
     const jobError = jobFailure(exit)
     const exitCode = typeof exit.code === "number" ? exit.code : undefined
     const exitSignal = typeof exit.signal === "string" && exit.signal !== "" ? exit.signal : undefined
 
-    await gitAddAll(this.repoRoot)
-    const staged = await gitHasStagedChanges(this.repoRoot)
+    await gitAddAll(root)
+    const staged = await gitHasStagedChanges(root)
     const committedChanges = await this.changed(pending)
     const killedGreen = timedOutGreen({ tests, changed: staged || committedChanges, exitCode, exitSignal })
 
@@ -520,7 +573,7 @@ export class SelfEditGate {
           : jobError !== undefined
             ? " (worker failed)"
             : ""
-      const commit = await gitCommit(this.repoRoot, `${message}${suffix}`)
+      const commit = await gitCommit(root, `${message}${suffix}`)
       if (!commit.ok) commitError = `commit failed: ${clip(commit.stderr)}`
     }
 
@@ -597,26 +650,26 @@ export class SelfEditGate {
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
   }
 
-  private async verify(): Promise<ProposalTests> {
+  private async verify(cwd: string = this.repoRoot): Promise<ProposalTests> {
     const tests: ProposalTests = {}
     for (let index = 0; index < this.verifyCommands.length; index += 1) {
       const command = this.verifyCommands[index] as string
       const name = VERIFY_SLOTS[index] ?? `step${index}`
-      tests[name] = await this.verifyOne(command, name !== "typecheck")
+      tests[name] = await this.verifyOne(command, name !== "typecheck", cwd)
     }
     return tests
   }
 
-  private async verifyOne(command: string, retry: boolean): Promise<{ ok: boolean; output?: string }> {
-    const first = await this.runVerify(command)
+  private async verifyOne(command: string, retry: boolean, cwd: string): Promise<{ ok: boolean; output?: string }> {
+    const first = await this.runVerify(command, cwd)
     if (first.ok || !retry) return first
-    return await this.runVerify(command)
+    return await this.runVerify(command, cwd)
   }
 
-  private async runVerify(command: string): Promise<{ ok: boolean; output?: string }> {
+  private async runVerify(command: string, cwd: string = this.repoRoot): Promise<{ ok: boolean; output?: string }> {
     try {
       const result = await runCommand(command, [], {
-        cwd: this.repoRoot,
+        cwd,
         shell: true,
         timeoutMs: this.verifyTimeoutMs,
       })

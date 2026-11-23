@@ -108,6 +108,7 @@ function makeGate(opts: { repo: string; db: DatabaseSync; verifyCommands?: strin
     runner: fakeRunner(),
     db: opts.db,
     verifyCommands: opts.verifyCommands ?? ["true"],
+    worktree: false,
     now: () => NOW,
     restart: () => {},
     warn: () => {},
@@ -204,6 +205,7 @@ test("an auto-applied ui-only proposal merges and schedules the restart", async 
     db,
     agentHome: home,
     verifyCommands: ["true", "true", "true", "true"],
+    worktree: false,
     now: () => NOW,
     restart: () => {
       restarts += 1
@@ -241,6 +243,7 @@ test("an auto-merge touching the server is left for a human", async () => {
     db,
     agentHome: home,
     verifyCommands: ["true", "true", "true", "true"],
+    worktree: false,
     now: () => NOW,
     restart: () => {
       restarts += 1
@@ -585,6 +588,7 @@ async function stoppedGate(log: string): Promise<{ gate: SelfEditGate; repo: str
     db,
     agentHome: home,
     verifyCommands: ["true"],
+    worktree: false,
     now: () => NOW,
     restart: () => {},
     warn: () => {},

@@ -185,6 +185,7 @@ test("a real proposal that settles keeps selfedit registered until the gate is d
       runner,
       db,
       verifyCommands: ["true"],
+    worktree: false,
       now: () => new Date(2026, 10, 23, 1, 18, 50),
       restart: () => {},
       warn: () => {},

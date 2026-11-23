@@ -179,6 +179,7 @@ async function autoApplyRig(opts: { experience?: ExperienceRun } = {}): Promise<
     db,
     agentHome: home,
     verifyCommands: GREEN_COMMANDS,
+    worktree: false,
     now: () => NOW,
     restart: () => {},
     warn: (message) => warnings.push(message),
