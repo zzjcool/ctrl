@@ -28,6 +28,8 @@ export interface CreateToolsOptions {
 
   attachments: ImageAttachments
 
+  devMode?: boolean
+
   onFocusChange?: () => void
 }
 
@@ -57,9 +59,10 @@ function withLongTimeout(tools: ToolSpec[]): ToolSpec[] {
 }
 
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
+  const devMode = opts.devMode ?? true
   return [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner }),
-    ...(opts.selfEdit !== undefined
+    ...(opts.selfEdit !== undefined && devMode
       ? [
           ...withLongTimeout(createSelfEditTool({ gate: opts.selfEdit })),
           ...withLongTimeout([

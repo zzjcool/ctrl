@@ -4,16 +4,20 @@ import type { AgentMemory, LlmClient, MemoryKind, SessionEvent, ToolSpec } from 
 import type { JobRunner } from "../jobs/runner.ts"
 import type { LiveJobsHandle } from "../jobs/attach.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
+import { readDevMode, writeDevMode } from "../memory/db.ts"
 import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
+import { createTools } from "../tools/index.ts"
+import { LOG_ID } from "./agents.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
 import type { Heartbeat } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
+import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnRegistry } from "./turns.ts"
 import type { Waker } from "./wake.ts"
@@ -42,9 +46,25 @@ export interface AppContext {
   selfEdit: SelfEditGate
   attachments: ImageAttachments
   tools: ToolSpec[]
+  toolsForTurn?: () => ToolSpec[]
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
 }
+
+export function assembleTools(ctx: AppContext): ToolSpec[] {
+  return createTools({
+    agentHome: ctx.agentHome,
+    runner: ctx.jobs,
+    memory: ctx.memory,
+    selfEdit: ctx.selfEdit,
+    sessionId: LOG_ID,
+    attachments: ctx.attachments,
+    onFocusChange: () => notifyScheduler(ctx, "focus"),
+    devMode: readDevMode(ctx.memory.handle()),
+  })
+}
+
+export const DEV_MODE_PATH = "/api/dev-mode"
 
 const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "event", "skill"])
 
@@ -193,6 +213,11 @@ export async function handleApiRequest(
       return true
     }
 
+    if (url.pathname === DEV_MODE_PATH) {
+      await handleDevModeRoute(request, response, ctx, method)
+      return true
+    }
+
     notFound(response)
     return true
   } catch (error) {
@@ -205,6 +230,28 @@ export async function handleApiRequest(
     sendJson(response, status, { error: errorMessage(error) })
     return true
   }
+}
+
+async function handleDevModeRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+): Promise<void> {
+  const db = ctx.memory.handle()
+  if (method === "GET") {
+    sendJson(response, 200, { devMode: readDevMode(db) })
+    return
+  }
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const body = await readJson(request)
+  if (typeof body.devMode !== "boolean") throw new HttpError(400, "devMode must be a boolean")
+  if (db === undefined) throw new HttpError(503, "memory database unavailable")
+  writeDevMode(db, body.devMode)
+  sendJson(response, 200, { devMode: readDevMode(db) })
 }
 
 async function handleMemoryStoreRoutes(

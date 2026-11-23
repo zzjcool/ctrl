@@ -151,6 +151,21 @@ export const META_LAST_INDEXED_SEQ = "last_indexed_seq"
 
 export const META_PENDING_WAKE = "pending_wake"
 
+export const META_DEV_MODE = "dev_mode"
+
+export function readDevMode(db: DatabaseSync | undefined): boolean {
+  if (db === undefined) return false
+  try {
+    return readMeta(db, META_DEV_MODE) === "1"
+  } catch {
+    return false
+  }
+}
+
+export function writeDevMode(db: DatabaseSync, on: boolean): void {
+  writeMeta(db, META_DEV_MODE, on ? "1" : "0")
+}
+
 export function openMemoryDb(file: string): DatabaseSync {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)

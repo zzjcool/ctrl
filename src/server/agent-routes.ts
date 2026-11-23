@@ -437,6 +437,7 @@ async function runTurnBody(
   const session = attachmentSink(sink, ctx.attachments, (text) => {
     log.appendUserMessage(text)
   })
+  const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
     await runAgent({
       sessionId: LOG_ID,
@@ -444,7 +445,7 @@ async function runTurnBody(
       session,
       llm: createAbortableLlm(base, signal),
       memory: ctx.agentMemory,
-      tools: ctx.tools,
+      tools,
       cwd,
       agentDir: ctx.agentHome,
       maxSteps: ctx.maxSteps,

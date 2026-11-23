@@ -104,6 +104,9 @@ type HeadEls = {
   workers: TextNode & { title: string }
   last: TextNode & { title: string }
   resume: { hidden: boolean; title: string }
+  devModeToggle: { className: string; title: string }
+  devModeValue: TextNode
+  proposalBlock: { hidden: boolean }
   memoryItem: { hidden: boolean }
   memoryValue: TextNode
   memoryBtnCount: TextNode
@@ -128,6 +131,7 @@ type HeadState = {
   selfEdit: unknown
   proposalOpen: number | null
   workersMax: number | null
+  devMode: boolean
   loaded: boolean
 }
 
@@ -328,6 +332,9 @@ function headHarness() {
     workers: { textContent: "", title: "" },
     last: { textContent: "", title: "" },
     resume: { hidden: true, title: "" },
+    devModeToggle: { className: "status-item status-switch", title: "" },
+    devModeValue: { textContent: "" },
+    proposalBlock: { hidden: true },
     memoryItem: { hidden: true },
     memoryValue: { textContent: "" },
     memoryBtnCount: { textContent: "" },
@@ -351,6 +358,7 @@ function headHarness() {
     selfEdit: null,
     proposalOpen: null,
     workersMax: null,
+    devMode: true,
     loaded: false,
   }
   const fakeDocument = { title: "" }

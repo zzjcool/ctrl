@@ -27,6 +27,15 @@
             <span class="status-key">workers</span>
             <span class="status-value is-mono" id="status-workers">0</span>
           </span>
+          <button
+            class="status-item status-switch"
+            id="dev-mode-toggle"
+            type="button"
+            title="开发模式：关（打开后 self_edit / apply_proposal 从下一轮起装配）"
+          >
+            <span class="status-key">dev</span>
+            <span class="status-value is-mono" id="dev-mode-value">关</span>
+          </button>
           <span
             class="status-item status-self-edit"
             id="status-selfedit-item"
@@ -143,7 +152,7 @@
             <p class="panel-note" id="worker-empty" hidden>没有正在跑的 worker。</p>
           </section>
 
-          <section class="panel-block">
+          <section class="panel-block" id="proposal-block" hidden>
             <h2 class="panel-title">
               <span>变更</span>
               <span class="panel-count is-mono" id="proposal-count">0</span>

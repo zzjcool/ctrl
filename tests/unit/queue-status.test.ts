@@ -32,12 +32,17 @@ type Node = TextNode & { title: string }
 
 type Toggle = { hidden: boolean; title: string }
 
+type Switch = { className: string; title: string }
+
 type HeadEls = {
   name: TextNode
   events: TextNode
   workers: Node
   last: Node
   resume: Toggle
+  devModeToggle: Switch
+  devModeValue: TextNode
+  proposalBlock: { hidden: boolean }
   memoryItem: { hidden: boolean }
   memoryValue: TextNode
   memoryBtnCount: TextNode
@@ -62,16 +67,20 @@ type HeadState = {
   selfEdit: { busy?: boolean; jobId?: string | null; branch?: string | null; proposalId?: string | null } | null
   proposalOpen: number | null
   workersMax: number | null
+  devMode: boolean
   loaded: boolean
 }
 
-function headHarness() {
+function headHarness(options: { devMode?: boolean } = {}) {
   const els: HeadEls = {
     name: { textContent: "" },
     events: { textContent: "" },
     workers: { textContent: "", title: "" },
     last: { textContent: "", title: "" },
     resume: { hidden: true, title: "" },
+    devModeToggle: { className: "status-item status-switch", title: "" },
+    devModeValue: { textContent: "" },
+    proposalBlock: { hidden: true },
     memoryItem: { hidden: true },
     memoryValue: { textContent: "" },
     memoryBtnCount: { textContent: "" },
@@ -95,6 +104,7 @@ function headHarness() {
     selfEdit: null,
     proposalOpen: null,
     workersMax: null,
+    devMode: options.devMode === true,
     loaded: true,
   }
   const fakeDocument = { title: "" }
@@ -148,6 +158,9 @@ function busyPayload(branch: string) {
 test("the header ships both queue items hidden, and workers stays a bare count without a ceiling", () => {
   assert.match(statusItem("status-selfedit-item"), /hidden/, "the self_edit item must start hidden")
   assert.match(statusItem("status-proposals-item"), /hidden/, "the proposal item must start hidden")
+  assert.match(html, /id="dev-mode-toggle"/, "the header must ship the dev switch")
+  assert.match(html, /id="dev-mode-value">关</, "the dev switch starts off")
+  assert.match(html, /id="proposal-block"[^>]*hidden/, "the proposal block starts hidden")
 
   const head = headHarness()
   head.updateHead()
@@ -157,7 +170,7 @@ test("the header ships both queue items hidden, and workers stays a bare count w
 })
 
 test("an idle queue hides both items even after an earlier busy payload", () => {
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false)
@@ -170,7 +183,7 @@ test("an idle queue hides both items even after an earlier busy payload", () => 
 })
 
 test("a busy self_edit shows the locked branch", () => {
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false)
@@ -182,7 +195,7 @@ test("a busy self_edit shows the locked branch", () => {
 test("a branch longer than twenty characters is cut down to its tail", () => {
   const branch = "self/20261124-023756-rebased-onto-main"
   assert.ok(branch.length > 20)
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(branch))
   head.updateHead()
   assert.equal(head.els.selfEditValue.textContent, `🔒 …${branch.slice(-16)}`)
@@ -191,7 +204,7 @@ test("a branch longer than twenty characters is cut down to its tail", () => {
 })
 
 test("a busy self_edit with no branch still shows the lock", () => {
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta({ selfEdit: { busy: true, jobId: "20261124T023756Z-abc123", branch: null, proposalId: null } })
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false)
@@ -212,7 +225,7 @@ test("workers render as a running over ceiling ratio", () => {
 })
 
 test("open proposals render as a count with its unit", () => {
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta({ proposals: { open: 2 } })
   head.updateHead()
   assert.equal(head.els.proposalsItem.hidden, false)
@@ -221,7 +234,7 @@ test("open proposals render as a count with its unit", () => {
 })
 
 test("a malformed payload never throws and never clears a healthy lock", () => {
-  const head = headHarness()
+  const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   for (const payload of [undefined, null, 0, "", {}, { selfEdit: "yes" }, { proposals: [] }, { jobs: { max: "3" } }]) {
     assert.doesNotThrow(() => head.applyQueueMeta(payload), `payload ${JSON.stringify(payload)} must not throw`)
@@ -229,6 +242,30 @@ test("a malformed payload never throws and never clears a healthy lock", () => {
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false, "junk must not erase the last known lock")
   assert.equal(head.state.workersMax, 3)
+})
+
+test("the dev switch starts off and hides the self_edit item, the proposal count and the proposal block", () => {
+  const head = headHarness()
+  head.applyQueueMeta(busyPayload(BUSY_BRANCH))
+  head.applyQueueMeta({ proposals: { open: 2 } })
+  head.updateHead()
+  assert.equal(head.els.devModeValue.textContent, "关")
+  assert.equal(head.els.devModeToggle.className.includes("is-on"), false)
+  assert.equal(head.els.selfEditItem.hidden, true, "dev mode off must hide the lock chip")
+  assert.equal(head.els.proposalsItem.hidden, true, "dev mode off must hide the proposal count")
+  assert.equal(head.els.proposalBlock.hidden, true, "dev mode off must hide the drawer entry")
+})
+
+test("the dev switch renders on and reveals the proposal surface", () => {
+  const head = headHarness({ devMode: true })
+  head.applyQueueMeta(busyPayload(BUSY_BRANCH))
+  head.applyQueueMeta({ proposals: { open: 2 } })
+  head.updateHead()
+  assert.equal(head.els.devModeValue.textContent, "开")
+  assert.equal(head.els.devModeToggle.className.includes("is-on"), true)
+  assert.equal(head.els.selfEditItem.hidden, false)
+  assert.equal(head.els.proposalsItem.hidden, false)
+  assert.equal(head.els.proposalBlock.hidden, false)
 })
 
 test("the console keeps a failed proposal status and its badge color", () => {
