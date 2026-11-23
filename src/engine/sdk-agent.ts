@@ -120,6 +120,14 @@ const SDK_CONTEXT_WINDOW = 128_000
 const SDK_MAX_TOKENS = 8_192
 const STEP_LIMIT_NOTE = "[Maximum steps reached; stopping the tool loop.]"
 
+export const MAX_EMPTY_ATTEMPTS = 3
+
+export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retries"
+
+export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unknown[] }): boolean {
+  return response.text.trim() === "" && (response.toolCalls ?? []).length === 0
+}
+
 export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunResult> {
   const { session } = opts
   const cwd = opts.cwd ?? process.cwd()
@@ -132,6 +140,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   let toolCalls = 0
   let compacted = false
   let lastText = ""
+  let emptyResponses = 0
   let failure: Error | undefined
   let inCompaction = false
 
@@ -187,19 +196,31 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     }
     const streamed = !compacting ? opts.llm.completeStream : undefined
     const live = streamed === undefined ? undefined : openStream(stream)
-    let response: LlmResponse
-    if (streamed !== undefined && live !== undefined) {
-      response = await streamed.call(opts.llm, request, (text, info) => {
-        if (info?.reset === true) resetStream(live)
-        else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
-        else pushStreamText(stream, live, text)
-        opts.onDelta?.(text, info)
-      })
-      pushStreamTextEnd(stream, live)
-    } else {
-      response = await opts.llm.complete(request)
-    }
+    const runOnce = async (): Promise<LlmResponse> =>
+      streamed !== undefined && live !== undefined
+        ? streamed.call(opts.llm, request, (text, info) => {
+            if (info?.reset === true) resetStream(live)
+            else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
+            else pushStreamText(stream, live, text)
+            opts.onDelta?.(text, info)
+          })
+        : opts.llm.complete(request)
+    let response = await runOnce()
     usage = addUsage(usage, response.usage)
+    if (!compacting) {
+      let attempts = 0
+      while (attempts < MAX_EMPTY_ATTEMPTS - 1 && isEmptyAnswer(response)) {
+        attempts += 1
+        emptyResponses += 1
+        if (live !== undefined) resetStream(live)
+        response = await runOnce()
+        usage = addUsage(usage, response.usage)
+      }
+      if (live !== undefined) pushStreamTextEnd(stream, live)
+      if (isEmptyAnswer(response)) session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
+    } else if (live !== undefined) {
+      pushStreamTextEnd(stream, live)
+    }
     const answered = toAssistantMessage(response, steps >= maxSteps)
     if (!compacting) {
       lastText = answered.text
