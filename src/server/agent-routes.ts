@@ -10,12 +10,15 @@ import {
   storeIdentity,
 } from "../engine/durable.ts"
 import type { LlmClient, LlmDelta, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
+import { readJobMeta } from "../jobs/store.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { lastDreamAt, readProfile } from "../memory/dream.ts"
 import { formatFocusLine, listFocusForPrompt, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
+import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
+import type { PendingEditRow } from "../memory/pending-edits.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
@@ -233,8 +236,79 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
       lastDreamAt: db === undefined ? null : (safeMeta(() => lastDreamAt(db)) ?? null),
     },
+    selfEdit: readSelfEdit(ctx, db),
+    proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
+    jobs: { running: runningWorkers(ctx), max: ctx.jobs.maxWorkers },
     context: state.context,
   }
+}
+
+const OPEN_PROPOSAL_SQL = "SELECT count(*) AS n FROM proposals WHERE status = 'open'"
+
+interface SelfEditStatus {
+  busy: boolean
+  jobId: string | null
+  branch: string | null
+  proposalId: string | null
+}
+
+const IDLE_SELF_EDIT: SelfEditStatus = { busy: false, jobId: null, branch: null, proposalId: null }
+
+function countOpenProposals(db: DatabaseSync): number {
+  const row = db.prepare(OPEN_PROPOSAL_SQL).get() as Record<string, unknown> | undefined
+  const value = row?.n
+  return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
+}
+
+function readSelfEdit(ctx: AppContext, db: DatabaseSync | undefined): SelfEditStatus {
+  return safeSelfEdit(() => liveSelfEdit(ctx, db)) ?? safeSelfEdit(() => storedSelfEdit(ctx, db)) ?? IDLE_SELF_EDIT
+}
+
+function liveSelfEdit(ctx: AppContext, db: DatabaseSync | undefined): SelfEditStatus | undefined {
+  const jobId = ctx.selfEdit.activeJobId()
+  if (jobId === undefined) return undefined
+  const row = db === undefined ? undefined : safePending(() => getPendingEdit(db, jobId))
+  if (row !== undefined) return { busy: true, jobId: row.jobId, branch: row.branch, proposalId: row.proposalId }
+  return { busy: true, jobId, branch: null, proposalId: null }
+}
+
+function storedSelfEdit(ctx: AppContext, db: DatabaseSync | undefined): SelfEditStatus | undefined {
+  if (db === undefined) return undefined
+  const row = listPendingEdits(db).find((edit) => pendingEditRunning(ctx.agentHome, edit.jobId))
+  if (row === undefined) return undefined
+  return { busy: true, jobId: row.jobId, branch: row.branch, proposalId: row.proposalId }
+}
+
+function pendingEditRunning(agentHome: string, jobId: string): boolean {
+  try {
+    const meta = readJobMeta(agentHome, jobId)
+    if (meta === undefined) return false
+    return !(typeof meta.exitedAt === "string" && meta.exitedAt !== "")
+  } catch {
+    return false
+  }
+}
+
+function safePending(read: () => PendingEditRow | undefined): PendingEditRow | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
+function safeSelfEdit(read: () => SelfEditStatus | undefined): SelfEditStatus | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
+function runningWorkers(ctx: AppContext): number {
+  const spawned = safeCount(() => ctx.jobs.livePids().size)
+  const attached = ctx.liveJobs === undefined ? 0 : safeCount(() => ctx.liveJobs?.jobs().length ?? 0)
+  return spawned + attached
 }
 
 function uptimeSeconds(): number {

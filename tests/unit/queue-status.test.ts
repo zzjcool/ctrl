@@ -1,0 +1,238 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+const css = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+
+function sliceFrom(marker: string, until: string): string {
+  const start = appJs.indexOf(marker)
+  assert.ok(start >= 0, `app.js is missing ${marker}`)
+  const end = appJs.indexOf(until, start)
+  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
+  return appJs.slice(start, end)
+}
+
+const numberOfSource = sliceFrom("function numberOf(value) {", "const pad2")
+const queueSource = sliceFrom("function applyQueueMeta(data) {", "function applyContextMeta")
+const headSource = sliceFrom("function updateHead", "function updateEmpty")
+
+const statusesSource = /const PROPOSAL_STATUSES = \[[^\]]*\]/.exec(appJs)
+assert.ok(statusesSource, "app.js is missing the PROPOSAL_STATUSES constant")
+
+const statuses = new Function(`${statusesSource[0]}\nreturn PROPOSAL_STATUSES`)() as string[]
+
+type TextNode = { textContent: string }
+
+type Node = TextNode & { title: string }
+
+type Toggle = { hidden: boolean; title: string }
+
+type HeadEls = {
+  name: TextNode
+  events: TextNode
+  workers: Node
+  last: Node
+  resume: Toggle
+  memoryItem: { hidden: boolean }
+  memoryValue: TextNode
+  memoryBtnCount: TextNode
+  memoryBtn: { title: string }
+  windowItem: Toggle
+  windowValue: TextNode
+  selfEditItem: Toggle
+  selfEditValue: TextNode
+  proposalsItem: Toggle
+  proposalsValue: TextNode
+}
+
+type HeadState = {
+  name: string
+  eventCount: number
+  lastActivity: string
+  workerCount: number
+  resumePoint: unknown
+  memoryCount: number | null
+  windowChars: number | null
+  windowStart: number | null
+  selfEdit: { busy?: boolean; jobId?: string | null; branch?: string | null; proposalId?: string | null } | null
+  proposalOpen: number | null
+  workersMax: number | null
+  loaded: boolean
+}
+
+function headHarness() {
+  const els: HeadEls = {
+    name: { textContent: "" },
+    events: { textContent: "" },
+    workers: { textContent: "", title: "" },
+    last: { textContent: "", title: "" },
+    resume: { hidden: true, title: "" },
+    memoryItem: { hidden: true },
+    memoryValue: { textContent: "" },
+    memoryBtnCount: { textContent: "" },
+    memoryBtn: { title: "" },
+    windowItem: { hidden: true, title: "" },
+    windowValue: { textContent: "" },
+    selfEditItem: { hidden: true, title: "" },
+    selfEditValue: { textContent: "" },
+    proposalsItem: { hidden: true, title: "" },
+    proposalsValue: { textContent: "" },
+  }
+  const state: HeadState = {
+    name: "",
+    eventCount: 7,
+    lastActivity: "",
+    workerCount: 0,
+    resumePoint: null,
+    memoryCount: null,
+    windowChars: null,
+    windowStart: null,
+    selfEdit: null,
+    proposalOpen: null,
+    workersMax: null,
+    loaded: true,
+  }
+  const fakeDocument = { title: "" }
+
+  const factory = new Function(
+    "els",
+    "state",
+    "document",
+    "resumeKind",
+    "timeAgo",
+    "absoluteTime",
+    `${numberOfSource}\n${queueSource}\n${headSource}\nreturn { applyQueueMeta, updateHead }`,
+  ) as (
+    els: HeadEls,
+    state: HeadState,
+    document: { title: string },
+    resumeKind: () => string,
+    timeAgo: (when: string) => string,
+    absoluteTime: (when: string) => string,
+  ) => { applyQueueMeta: (data: unknown) => void; updateHead: () => void }
+
+  const api = factory(els, state, fakeDocument, () => "", (when) => when, (when) => when)
+  return { els, state, applyQueueMeta: api.applyQueueMeta, updateHead: api.updateHead }
+}
+
+function statusItem(id: string): string {
+  const anchor = html.indexOf(`id="${id}"`)
+  assert.ok(anchor > 0, `index.html is missing #${id}`)
+  const open = html.lastIndexOf("<span", anchor)
+  const close = html.indexOf("\n          </span>", anchor)
+  assert.ok(open >= 0 && close > anchor, `index.html has no closing tag for #${id}`)
+  return html.slice(open, close)
+}
+
+function unitOf(id: string): string {
+  const found = /class="status-unit">([^<]*)</.exec(statusItem(id))
+  assert.ok(found, `index.html has no .status-unit inside #${id}`)
+  return found[1]
+}
+
+const BUSY_BRANCH = "self/20261124-023756"
+
+function busyPayload(branch: string) {
+  return {
+    selfEdit: { busy: true, jobId: "20261124T023756Z-abc123", branch, proposalId: "queue-status" },
+    proposals: { open: 0 },
+    jobs: { running: 0, max: 3 },
+  }
+}
+
+test("the header ships both queue items hidden, and workers stays a bare count without a ceiling", () => {
+  assert.match(statusItem("status-selfedit-item"), /hidden/, "the self_edit item must start hidden")
+  assert.match(statusItem("status-proposals-item"), /hidden/, "the proposal item must start hidden")
+
+  const head = headHarness()
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, true, "no /api/agent payload yet means no lock to show")
+  assert.equal(head.els.proposalsItem.hidden, true, "no /api/agent payload yet means no proposal count to show")
+  assert.equal(head.els.workers.textContent, "0", "without jobs.max the counter keeps its old shape")
+})
+
+test("an idle queue hides both items even after an earlier busy payload", () => {
+  const head = headHarness()
+  head.applyQueueMeta(busyPayload(BUSY_BRANCH))
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, false)
+
+  head.applyQueueMeta({ selfEdit: { busy: false, jobId: null, branch: null, proposalId: null }, proposals: { open: 0 }, jobs: { running: 0, max: 3 } })
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, true, "a released lock must hide the item again")
+  assert.equal(head.els.proposalsItem.hidden, true, "zero open proposals stay off the bar")
+  assert.equal(head.els.workers.textContent, "0/3", "the ceiling still renders on an idle queue")
+})
+
+test("a busy self_edit shows the locked branch", () => {
+  const head = headHarness()
+  head.applyQueueMeta(busyPayload(BUSY_BRANCH))
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, false)
+  assert.equal(head.els.selfEditValue.textContent, `🔒 ${BUSY_BRANCH}`)
+  assert.equal(head.els.selfEditItem.title.includes("20261124T023756Z-abc123"), true, "the tooltip names the job")
+  assert.equal(head.els.selfEditItem.title.includes("queue-status"), true, "the tooltip names the proposal")
+})
+
+test("a branch longer than twenty characters is cut down to its tail", () => {
+  const branch = "self/20261124-023756-rebased-onto-main"
+  assert.ok(branch.length > 20)
+  const head = headHarness()
+  head.applyQueueMeta(busyPayload(branch))
+  head.updateHead()
+  assert.equal(head.els.selfEditValue.textContent, `🔒 …${branch.slice(-16)}`)
+  assert.equal(head.els.selfEditValue.textContent.endsWith(branch.slice(-16)), true)
+  assert.ok(head.els.selfEditValue.textContent.length < 22, "the status bar must not grow with the branch name")
+})
+
+test("a busy self_edit with no branch still shows the lock", () => {
+  const head = headHarness()
+  head.applyQueueMeta({ selfEdit: { busy: true, jobId: "20261124T023756Z-abc123", branch: null, proposalId: null } })
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, false)
+  assert.equal(head.els.selfEditValue.textContent, "🔒 self_edit")
+})
+
+test("workers render as a running over ceiling ratio", () => {
+  const head = headHarness()
+  head.applyQueueMeta({ jobs: { running: 3, max: 3 } })
+  head.state.workerCount = 3
+  head.updateHead()
+  assert.equal(head.els.workers.textContent, "3/3")
+  assert.match(head.els.workers.title, /3 \/ 3/)
+
+  head.state.workerCount = 1
+  head.updateHead()
+  assert.equal(head.els.workers.textContent, "1/3", "the live count still comes from /api/jobs")
+})
+
+test("open proposals render as a count with its unit", () => {
+  const head = headHarness()
+  head.applyQueueMeta({ proposals: { open: 2 } })
+  head.updateHead()
+  assert.equal(head.els.proposalsItem.hidden, false)
+  assert.equal(head.els.proposalsValue.textContent, "2")
+  assert.equal(`${head.els.proposalsValue.textContent} ${unitOf("status-proposals-item")}`, "2 待处理")
+})
+
+test("a malformed payload never throws and never clears a healthy lock", () => {
+  const head = headHarness()
+  head.applyQueueMeta(busyPayload(BUSY_BRANCH))
+  for (const payload of [undefined, null, 0, "", {}, { selfEdit: "yes" }, { proposals: [] }, { jobs: { max: "3" } }]) {
+    assert.doesNotThrow(() => head.applyQueueMeta(payload), `payload ${JSON.stringify(payload)} must not throw`)
+  }
+  head.updateHead()
+  assert.equal(head.els.selfEditItem.hidden, false, "junk must not erase the last known lock")
+  assert.equal(head.state.workersMax, 3)
+})
+
+test("the console keeps a failed proposal status and its badge color", () => {
+  assert.deepEqual(statuses, ["open", "failed", "applied", "discarded"])
+  assert.match(css, /\.proposal-badge\[data-status="failed"\]/, "styles.css has no failed proposal badge")
+  assert.match(css, /\.status-value\.is-cut\s*\{[^}]*text-overflow:\s*ellipsis/, "the cut value needs an ellipsis")
+})
