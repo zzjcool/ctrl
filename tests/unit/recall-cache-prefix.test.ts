@@ -4,8 +4,10 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import {
+  RECALL_BLOCK_MAX_CHARS,
   REPLAY_TOOL_CHARS,
   buildHistory,
+  renderMemories,
   replayToolOutput,
 } from "../../src/engine/sdk-agent.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
@@ -92,4 +94,20 @@ test("history replays truncated tool output so the cached prefix stays small", (
   const replayed = textOf(history[2]?.message)
   assert.ok(replayed.length < big.length / 3, "the replayed history must not carry the whole job log")
   assert.match(replayed, /truncated/)
+})
+
+test("the recalled memory block never exceeds the cap, and names what it withheld", () => {
+  const hits = Array.from({ length: 8 }, (_, index) => ({
+    entry: { id: `mem-${index}`, kind: "lesson", text: "很长的记忆内容".repeat(60) },
+    score: 10 - index,
+  })) as never[]
+  const block = renderMemories(hits)
+  assert.ok(block.length <= RECALL_BLOCK_MAX_CHARS + 120, `block too long: ${block.length}`)
+  assert.match(block, /^Recalled memory:/, "the heading stays")
+  assert.match(block, /more withheld; use search_context/, "the model must be told to search when it needs more")
+})
+
+test("a single short memory passes through untouched", () => {
+  const block = renderMemories([{ entry: { id: "m1", kind: "fact", text: "端口是 7333" }, score: 9 }] as never[])
+  assert.equal(block, "Recalled memory:\n- [fact; m1] 端口是 7333")
 })

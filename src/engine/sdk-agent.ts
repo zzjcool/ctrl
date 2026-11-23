@@ -111,7 +111,9 @@ export type DurableAgentRunOptions = AgentRunOptions & {
 
 const DEFAULT_MAX_STEPS = 12
 const DEFAULT_MAX_RECALL = 8
-const DEFAULT_MAX_MEMORY_CHARS = 2_000
+const DEFAULT_MAX_MEMORY_CHARS = 900
+
+export const RECALL_BLOCK_MAX_CHARS = 1_000
 const TOOL_TIMEOUT_MS = 10_000
 const TOOL_OUTPUT_CHARS = 8_000
 const SDK_PROVIDER = "ctrl"
@@ -878,9 +880,23 @@ export function capMemories(hits: MemoryHit[], maxRecall: number, maxChars: numb
   return selected
 }
 
-function renderMemories(hits: MemoryHit[]): string {
+export function renderMemories(hits: MemoryHit[]): string {
   if (!hits.length) return ""
-  return `Recalled memory:\n${hits.map(({ entry }) => `- [${entry.kind}; ${entry.id}] ${entry.text}`).join("\n")}`
+  const lines: string[] = []
+  let used = "Recalled memory:".length
+  for (const { entry } of hits) {
+    const line = `- [${entry.kind}; ${entry.id}] ${entry.text}`.replace(/\s+/g, " ").trim()
+    if (used + line.length + 1 > RECALL_BLOCK_MAX_CHARS) {
+      if (lines.length > 0) break
+      lines.push(line.slice(0, RECALL_BLOCK_MAX_CHARS - used - 1))
+      break
+    }
+    lines.push(line)
+    used += line.length + 1
+  }
+  const dropped = hits.length - lines.length
+  const tail = dropped > 0 ? `\n…(${dropped} more withheld; use search_context for the rest)` : ""
+  return `Recalled memory:\n${lines.join("\n")}${tail}`
 }
 
 function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
