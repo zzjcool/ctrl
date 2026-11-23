@@ -7,6 +7,8 @@ export interface ReconcileOptions {
 
   livePids?: () => Set<number>
 
+  hasPendingEdit?: (jobId: string) => boolean
+
   warn?: (message: string) => void
 
   dryRun?: boolean
@@ -35,13 +37,19 @@ function livePidSet(livePids: (() => Set<number>) | undefined, warn: (message: s
   }
 }
 
-function orphanCandidates(agentHome: string, live: Set<number>): OrphanCandidate[] {
+function orphanCandidates(
+  agentHome: string,
+  live: Set<number>,
+  hasPendingEdit: ((jobId: string) => boolean) | undefined,
+  warn: (message: string) => void,
+): OrphanCandidate[] {
   const candidates: OrphanCandidate[] = []
   for (const id of listJobIds(agentHome)) {
     const meta = readJobMeta(agentHome, id)
     if (meta === undefined) continue
     if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") continue
     if (meta.orphaned === true) continue
+    if (pendingEdit(hasPendingEdit, id, warn)) continue
     if (isProcessAlive(meta.pid)) continue
     if (live.has(meta.pid)) continue
     candidates.push({ id, pid: meta.pid })
@@ -49,11 +57,25 @@ function orphanCandidates(agentHome: string, live: Set<number>): OrphanCandidate
   return candidates
 }
 
+function pendingEdit(
+  hasPendingEdit: ((jobId: string) => boolean) | undefined,
+  id: string,
+  warn: (message: string) => void,
+): boolean {
+  if (hasPendingEdit === undefined) return false
+  try {
+    return hasPendingEdit(id) === true
+  } catch (error) {
+    warn(`could not check the pending self-edit for job ${id}: ${errorMessage(error)}`)
+    return false
+  }
+}
+
 export function reconcileOrphanedJobs(opts: ReconcileOptions): string[] {
   const warn = opts.warn ?? defaultWarn
   const live = livePidSet(opts.livePids, warn)
   const marked: string[] = []
-  for (const candidate of orphanCandidates(opts.agentHome, live)) {
+  for (const candidate of orphanCandidates(opts.agentHome, live, opts.hasPendingEdit, warn)) {
     warn(`job ${candidate.id} pid=${candidate.pid} was left running by a restart; ${
       opts.dryRun === true ? "would be marked orphaned (dry run)" : "marked orphaned"
     }`)

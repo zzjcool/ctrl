@@ -1,0 +1,250 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, test } from "node:test"
+import type { TestContext } from "node:test"
+import { attachLiveJobs } from "../../src/jobs/attach.ts"
+import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import type { JobMeta, JobView } from "../../src/jobs/store.ts"
+
+const START = Date.parse("2026-11-24T00:00:00.000Z")
+
+const POLL_MS = 2_000
+
+const scratch: string[] = []
+
+after(async () => {
+  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+})
+
+async function makeAgentHome(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), `ctrl-${prefix}-`))
+  scratch.push(dir)
+  return dir
+}
+
+async function seedJob(home: string, id: string, meta: Partial<JobMeta> = {}): Promise<string> {
+  await mkdir(jobPaths(home, id).dir, { recursive: true })
+  writeJobMeta(home, {
+    id,
+    task: `seeded ${id}`,
+    cwd: home,
+    model: "test-model",
+    thinking: "max",
+    startedAt: "2026-11-24T00:00:00.000Z",
+    pid: 9_001,
+    ...meta,
+  })
+  return id
+}
+
+interface FakeClock {
+  now: () => number
+  advance: (ms: number) => void
+}
+
+function fakeClock(start: number = START): FakeClock {
+  let value = start
+  return {
+    now: () => value,
+    advance: (ms: number) => {
+      value += ms
+    },
+  }
+}
+
+function fakeTimers(t: TestContext): void {
+  t.mock.timers.enable({ apis: ["setInterval"] })
+}
+
+function collect(ids: string[]): { seen: string[]; onExit: (job: JobView) => void } {
+  const seen: string[] = []
+  return {
+    seen,
+    onExit: (job) => {
+      seen.push(job.id)
+    },
+  }
+}
+
+test("only live, unfinished, non-orphaned jobs are attached", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-pick")
+  const live = await seedJob(home, "20261124T000001Z-live01", { pid: 4_101 })
+  const dead = await seedJob(home, "20261124T000002Z-dead01", { pid: 4_102 })
+  const finished = await seedJob(home, "20261124T000003Z-done01", {
+    pid: 4_103,
+    exitedAt: "2026-11-24T00:30:00.000Z",
+    code: 0,
+    signal: null,
+  })
+  const orphaned = await seedJob(home, "20261124T000004Z-orph01", { pid: 4_104, orphaned: true })
+  const handler = collect([live])
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: handler.onExit,
+    isAlive: (pid) => pid === 4_101,
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  assert.deepEqual(handle.jobs(), [live], "only the live pid is taken over")
+  t.mock.timers.tick(POLL_MS * 3)
+  assert.deepEqual(handler.seen, [], "a worker that keeps running is never settled")
+
+  assert.equal(readJobMeta(home, dead)?.exitedAt, undefined, "reconcile keeps owning the dead pid")
+  assert.equal(readJobMeta(home, dead)?.recovered, undefined)
+  assert.equal(readJobMeta(home, finished)?.recovered, undefined)
+  assert.equal(readJobMeta(home, orphaned)?.orphanReason, undefined)
+  handle.stop()
+})
+
+test("a worker that dies after the restart is settled exactly once", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-settle")
+  const id = await seedJob(home, "20261124T000005Z-live02", { pid: 4_201, task: "keep me" })
+  const clock = fakeClock()
+  const handler = collect([id])
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: handler.onExit,
+    isAlive: () => alive,
+    now: clock.now,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  t.mock.timers.tick(POLL_MS)
+  assert.deepEqual(handler.seen, [], "still running")
+  assert.deepEqual(handle.jobs(), [id])
+
+  alive = false
+  clock.advance(5_000)
+  t.mock.timers.tick(POLL_MS)
+  t.mock.timers.tick(POLL_MS)
+  t.mock.timers.tick(POLL_MS)
+
+  assert.equal(handler.seen.length, 1, "three dead ticks still settle once")
+  const meta = readJobMeta(home, id)
+  assert.equal(meta?.recovered, true)
+  assert.equal(meta?.code, null)
+  assert.equal(meta?.signal, null)
+  assert.equal(meta?.orphaned, undefined, "attach never marks a job orphaned")
+  assert.equal(meta?.exitedAt, new Date(START + 5_000).toISOString())
+  assert.equal(meta?.task, "keep me", "the rest of meta.json survives the patch")
+  assert.equal(meta?.pid, 4_201)
+  assert.deepEqual(handle.jobs(), [], "the job leaves the attach list once settled")
+  handle.stop()
+})
+
+test("a worker that dies after stop() is never settled", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-stopped")
+  const id = await seedJob(home, "20261124T000006Z-live03", { pid: 4_301 })
+  const clock = fakeClock()
+  const handler = collect([id])
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: handler.onExit,
+    isAlive: () => alive,
+    now: clock.now,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  handle.stop()
+  alive = false
+  t.mock.timers.tick(POLL_MS * 3)
+
+  assert.deepEqual(handler.seen, [], "a stopped handle writes nothing")
+  assert.equal(readJobMeta(home, id)?.exitedAt, undefined)
+  assert.equal(readJobMeta(home, id)?.recovered, undefined)
+})
+
+test("jobs() is empty after stop()", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-list")
+  const id = await seedJob(home, "20261124T000007Z-live04", { pid: 4_401 })
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: () => {},
+    isAlive: () => true,
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  assert.deepEqual(handle.jobs(), [id])
+  handle.stop()
+  assert.deepEqual(handle.jobs(), [])
+  handle.stop()
+})
+
+test("a failing exit handler does not stop the other jobs from settling", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-fail")
+  const boomSync = await seedJob(home, "20261124T000008Z-fail01", { pid: 4_501 })
+  const boomAsync = await seedJob(home, "20261124T000009Z-fail02", { pid: 4_502 })
+  const fine = await seedJob(home, "20261124T000010Z-fail03", { pid: 4_503 })
+  const settled: string[] = []
+  const warnings: string[] = []
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: (job) => {
+      settled.push(job.id)
+      if (job.id === boomSync) throw new Error("sync boom")
+      if (job.id === boomAsync) return Promise.reject(new Error("async boom"))
+    },
+    isAlive: () => false,
+    now: () => START,
+    pollMs: POLL_MS,
+    hasPendingEdit: () => true,
+    warn: (message) => {
+      warnings.push(message)
+    },
+  })
+
+  t.mock.timers.tick(POLL_MS)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+
+  assert.deepEqual([...settled].sort(), [boomSync, boomAsync, fine].sort())
+  for (const id of [boomSync, boomAsync, fine]) {
+    assert.equal(readJobMeta(home, id)?.recovered, true, `${id} is settled on disk`)
+  }
+  assert.equal(warnings.filter((line) => line.includes("exit handler failed")).length, 2)
+  handle.stop()
+})
+
+test("a dead worker that still owns a pending self-edit is settled at boot", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-pending")
+  const pending = await seedJob(home, "20261124T000011Z-pend01", { pid: 4_601 })
+  const plain = await seedJob(home, "20261124T000012Z-plain1", { pid: 4_602 })
+  const handler = collect([pending])
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: handler.onExit,
+    isAlive: () => false,
+    now: () => START,
+    pollMs: POLL_MS,
+    hasPendingEdit: (id) => id === pending,
+    warn: () => {},
+  })
+
+  assert.deepEqual(handle.jobs(), [], "a dead pid is never in the attach list")
+  t.mock.timers.tick(POLL_MS)
+
+  assert.deepEqual(handler.seen, [pending], "the pending proposal is replayed through onExit")
+  assert.equal(readJobMeta(home, pending)?.recovered, true)
+  assert.equal(readJobMeta(home, plain)?.exitedAt, undefined, "reconcile still owns plain dead jobs")
+  handle.stop()
+})
