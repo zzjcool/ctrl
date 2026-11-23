@@ -80,7 +80,7 @@ test("every one of the six states can be written", () => {
     assert.equal(doing.state, "doing")
     assert.deepEqual(doing.evidence, ["npm test"])
 
-    const blocked = create(db, { text: "阻塞项", state: "blocked", why: "等上游" })
+    const blocked = create(db, { text: "阻塞项", state: "blocked", why: "等上游", blockedBy: [{ kind: "focus", id: "foc-upstream" }] })
     assert.equal(blocked.state, "blocked")
     assert.equal(blocked.why, "等上游")
 
@@ -139,7 +139,15 @@ test("legal transitions all go through", () => {
 
     const second = create(db, { text: "阻塞路径", accept: "收尾" })
     upsertFocusStrict(db, { id: second.id, state: "doing", evidence: ["tsc"] })
-    assert.equal(upsertFocusStrict(db, { id: second.id, state: "blocked", why: "等上游" }).state, "blocked")
+    assert.equal(
+      upsertFocusStrict(db, {
+        id: second.id,
+        state: "blocked",
+        why: "等上游",
+        blockedBy: [{ kind: "focus", id: "foc-upstream" }],
+      }).state,
+      "blocked",
+    )
     assert.equal(upsertFocusStrict(db, { id: second.id, state: "doing" }).state, "doing")
 
     const third = create(db, { text: "回评审", state: "review" })

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
@@ -66,7 +66,9 @@ CREATE TABLE IF NOT EXISTS focus (
   evidence TEXT,
   accept TEXT,
   why TEXT,
-  reason TEXT
+  reason TEXT,
+  blocked_by TEXT,
+  attempts INTEGER DEFAULT 0
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(body, tokenize='trigram', content='');
@@ -242,6 +244,8 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("accept")) db.exec("ALTER TABLE focus ADD COLUMN accept TEXT")
   if (!existing.has("why")) db.exec("ALTER TABLE focus ADD COLUMN why TEXT")
   if (!existing.has("reason")) db.exec("ALTER TABLE focus ADD COLUMN reason TEXT")
+  if (!existing.has("blocked_by")) db.exec("ALTER TABLE focus ADD COLUMN blocked_by TEXT")
+  if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
 }
 
 export function ensureUsageTable(db: DatabaseSync): void {

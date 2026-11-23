@@ -635,7 +635,18 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   const created = await api("POST", "/api/focus", { text: "实现 M4 面板", accept: "三块数据都从 /api 能读到" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
-  assert.deepEqual(Object.keys(created.json.item).sort(), ["accept", "id", "seq", "state", "text", "updatedAt"])
+  assert.deepEqual(Object.keys(created.json.item).sort(), [
+    "accept",
+    "blockedBy",
+    "id",
+    "ready",
+    "seq",
+    "state",
+    "text",
+    "updatedAt",
+  ])
+  assert.equal(created.json.item.ready, true)
+  assert.deepEqual(created.json.item.blockedBy, [])
   assert.equal(created.json.item.state, "open")
   assert.equal(created.json.item.seq, null)
   assert.equal(created.json.item.accept, "三块数据都从 /api 能读到")
@@ -651,8 +662,10 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(moved.json.item.accept, "三块数据都从 /api 能读到")
   assert.deepEqual(Object.keys(moved.json.item).sort(), [
     "accept",
+    "blockedBy",
     "evidence",
     "id",
+    "ready",
     "seq",
     "state",
     "text",
@@ -661,9 +674,18 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(moved.json.item.why, undefined, "moving to doing does not invent a why")
   assert.equal(moved.json.item.reason, undefined, "moving to doing does not invent a reason")
 
-  const blockedFocus = await api("POST", "/api/focus", { text: "面板阻塞项", state: "blocked", why: "等接口联调" })
+  const blockedFocus = await api("POST", "/api/focus", {
+    text: "面板阻塞项",
+    state: "blocked",
+    why: "等接口联调",
+    blocked_by: [{ kind: "user", note: "等接口联调" }],
+  })
   assert.equal(blockedFocus.status, 200, blockedFocus.text)
   assert.equal(blockedFocus.json.item.why, "等接口联调")
+  assert.equal(blockedFocus.json.item.ready, false)
+  assert.deepEqual(blockedFocus.json.item.blockedBy, [
+    { kind: "user", id: "等接口联调", met: false, detail: "等接口联调" },
+  ])
   assert.equal(blockedFocus.json.item.accept, undefined)
   assert.equal(blockedFocus.json.item.evidence, undefined)
 
