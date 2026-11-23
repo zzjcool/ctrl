@@ -749,7 +749,7 @@ test("a worker that ignores SIGTERM is still stopped, with SIGKILL", async () =>
   assert.equal(readJob(agentHome, id)?.state, "killed")
 })
 
-test("job_status tells the model to stop polling after three checks", async () => {
+test("job_status answers a running job with a short tail instead of the whole log", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
   const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
@@ -758,9 +758,10 @@ test("job_status tells the model to stop polling after three checks", async () =
   const status = tools.find((tool) => tool.name === "job_status")
   const started = await delegate?.execute({ task: "long", wait: 0 }, toolContext(work))
   const id = /job (\S+)/.exec(started?.output ?? "")?.[1] as string
-  for (let i = 0; i < 3; i += 1) await status?.execute({ id, wait: 0 }, toolContext(work))
-  const fourth = await status?.execute({ id, wait: 0 }, toolContext(work))
-  assert.match(fourth?.output ?? "", /Stop polling/)
+  const running = await status?.execute({ id, wait: 0, full: true, lines: 500 }, toolContext(work))
+  assert.match(running?.output ?? "", /state: running/)
+  const lines = (running?.output ?? "").split("\n").length
+  assert.ok(lines < 40, `a running job must not dump the log, got ${lines} lines`)
   await runner.stop(id)
 })
 

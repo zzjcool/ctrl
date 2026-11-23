@@ -12,7 +12,13 @@ import {
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
 
-export const DEFAULT_WAIT_MS = 8_000
+export const DEFAULT_WAIT_MS = 30_000
+
+export const MAX_WAIT_MS = 120_000
+
+export const JOB_STATUS_TIMEOUT_MS = 130_000
+
+export const RUNNING_TAIL_LINES = 12
 import type { JobState, JobView } from "./store.ts"
 
 export interface JobToolsOptions {
@@ -55,7 +61,7 @@ export function formatExit(job: JobView): string | undefined {
 
 function waitMs(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_WAIT_MS
-  return Math.max(0, Math.min(8_500, Math.floor(value)))
+  return Math.max(0, Math.min(MAX_WAIT_MS, Math.floor(value)))
 }
 
 function oneLine(text: string, max: number): string {
@@ -98,8 +104,6 @@ export function renderJobStatus(
     : ""
   return `${header.join("\n")}\n\n${body}${truncation}`
 }
-
-export const POLL_LIMIT = 3
 
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   const { runner, agentHome } = opts
@@ -149,10 +153,12 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     },
     {
       name: "job_status",
+      timeoutMs: JOB_STATUS_TIMEOUT_MS,
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
-        "Poll until the state is no longer running, then summarise it for the user — do not paste the whole log.",
+        "It blocks: pass wait to wait for the exit in one call (up to 120s) instead of polling in a loop. " +
+        "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from delegate. Omit to list the recent jobs." },
         lines: {
@@ -164,8 +170,8 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         wait: {
           type: "integer",
           minimum: 0,
-          maximum: 8500,
-          description: `Wait this many milliseconds for a running job to finish before returning. Default ${DEFAULT_WAIT_MS}.`,
+          maximum: MAX_WAIT_MS,
+          description: `Wait this many milliseconds for a running job to finish before returning (max ${MAX_WAIT_MS}). Default ${DEFAULT_WAIT_MS}.`,
         },
       }),
       async execute(args) {
@@ -186,22 +192,11 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           }
           const job = await waitForJob(agentHome, id, waitMs(args.wait))
           if (job === undefined) return { ok: false, output: `no such job: ${id}` }
-          const text = renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full })
-          if (job.state !== "running") {
-            polls.delete(id)
-            return { ok: true, output: text }
+          if (job.state === "running") {
+            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES }) }
           }
-          const now = Date.now()
-          const seen = polls.get(id)
-          const count = seen !== undefined && now - seen.at < 120_000 ? seen.count + 1 : 1
-          polls.set(id, { count, at: now })
-          if (count < POLL_LIMIT) return { ok: true, output: text }
-          return {
-            ok: true,
-            output:
-              `${text}\n\nYou have checked this job ${count} times and it is still running. ` +
-              "Stop polling: end your turn and tell the user it is still running, or call job_stop.",
-          }
+          polls.delete(id)
+          return { ok: true, output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full }) }
         })
       },
     },
