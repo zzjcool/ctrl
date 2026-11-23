@@ -144,6 +144,11 @@ export async function gitCheckout(
   return await git(repo, checkout.force === true ? ["checkout", "-f", branch] : ["checkout", branch], opts)
 }
 
+export async function gitAddAllExcept(repo: string, exclude: readonly string[], opts: GitOptions = {}): Promise<CommandResult> {
+  const pathspecs = [".", ...exclude.map((name) => `:(exclude)${name}`)]
+  return await git(repo, ["add", "-A", "--", ...pathspecs], opts)
+}
+
 export async function gitAddAll(repo: string, opts: GitOptions = {}): Promise<CommandResult> {
   return await git(repo, ["add", "-A"], opts)
 }

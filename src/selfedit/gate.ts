@@ -25,7 +25,7 @@ import { PACKAGE_JSON, manualMergeDecision, parseNameStatus, touchesPackageJson 
 import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
 import {
   git,
-  gitAddAll,
+  gitAddAllExcept,
   gitBranch,
   gitBranchExists,
   gitCheckout,
@@ -558,7 +558,7 @@ export class SelfEditGate {
     const exitCode = typeof exit.code === "number" ? exit.code : undefined
     const exitSignal = typeof exit.signal === "string" && exit.signal !== "" ? exit.signal : undefined
 
-    await gitAddAll(root)
+    await gitAddAllExcept(root, SUPPORT_DIRS)
     const staged = await gitHasStagedChanges(root)
     const committedChanges = await this.changed(pending)
     const killedGreen = timedOutGreen({ tests, changed: staged || committedChanges, exitCode, exitSignal })
@@ -577,6 +577,7 @@ export class SelfEditGate {
       if (!commit.ok) commitError = `commit failed: ${clip(commit.stderr)}`
     }
 
+    await this.dropWorktree(pending.branch)
     const changed = await this.changed(pending)
     const diffstat = changed ? await this.diffstat(pending) : undefined
     const manual = await this.manualMerge(pending)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -122,4 +122,28 @@ test("the live repo keeps serving the base branch while the worker edits", async
   const readme = await readFile(path.join(repo, "README.md"), "utf8")
   assert.equal(readme, "# temp\n", "the live checkout is untouched by the worker")
   assert.equal(await gitBranch(repo), "main")
+})
+
+test("the support link is never committed into the branch", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-worktree-agent-")
+  await mkdir(path.join(repo, "node_modules"), { recursive: true })
+  await writeFile(path.join(repo, "node_modules", "marker.txt"), "deps\n", "utf8")
+  await writeFile(path.join(repo, ".gitignore"), "node_modules/\n", "utf8")
+  await mustGit(repo, ["add", ".gitignore"])
+  await mustGit(repo, ["commit", "-q", "-m", "ignore deps"])
+  const gate = makeGate({ repo, db, agentHome: home })
+
+  const started = await gate.start("add the answer file")
+  assert.equal(started.ok, true, started.output)
+  const work = started.worktree
+  assert.ok(work !== undefined)
+  assert.equal(existsSync(path.join(work, "node_modules", "marker.txt")), true, "the worktree can resolve dependencies")
+  await writeFile(path.join(work, "answer.txt"), "42\n", "utf8")
+
+  const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 0 })
+  assert.ok(proposal !== undefined)
+  const diff = await git(repo, ["diff", "--name-only", `${proposal.base}..${proposal.branch}`])
+  assert.deepEqual(diff.stdout.trim().split("\n").filter((line) => line !== ""), ["answer.txt"], "only the real change is on the branch")
 })
