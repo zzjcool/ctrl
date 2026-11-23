@@ -42,7 +42,7 @@ const PROPOSAL_HEALTH_MAX_TRIES = 150
 
 const PROPOSAL_TEST_KEYS = ["typecheck", "unit", "e2e", "contract"]
 
-const PROPOSAL_STATUSES = ["open", "applied", "discarded"]
+const PROPOSAL_STATUSES = ["open", "failed", "applied", "discarded"]
 
 const PROPOSAL_REASONS = [
   "green",
@@ -121,6 +121,10 @@ const state = {
   focusOpen: null,
   lastDreamAt: "",
 
+  selfEdit: null,
+  proposalOpen: null,
+  workersMax: null,
+
   windowChars: null,
   windowStart: null,
 
@@ -171,6 +175,10 @@ const els = {
   windowItem: document.getElementById("status-window-item"),
   windowValue: document.getElementById("status-window"),
   resume: document.getElementById("status-resume"),
+  selfEditItem: document.getElementById("status-selfedit-item"),
+  selfEditValue: document.getElementById("status-selfedit"),
+  proposalsItem: document.getElementById("status-proposals-item"),
+  proposalsValue: document.getElementById("status-proposals"),
   panelToggle: document.getElementById("panel-toggle"),
   panelBackdrop: document.getElementById("panel-backdrop"),
   connDot: document.getElementById("conn-dot"),
@@ -417,6 +425,7 @@ function applyAgent(data) {
   if (data && data.resumePoint !== undefined) state.resumePoint = data.resumePoint ?? null
   if (data && data.turn !== undefined) applyTurn(data.turn)
   applyMemoryMeta(data)
+  applyQueueMeta(data)
   applyContextMeta(data)
 }
 
@@ -438,6 +447,21 @@ function applyMemoryMeta(data) {
   else if (memory.lastDreamAt === null) state.lastDreamAt = ""
 }
 
+function applyQueueMeta(data) {
+  const selfEdit = data && typeof data.selfEdit === "object" && data.selfEdit ? data.selfEdit : null
+  if (selfEdit) state.selfEdit = selfEdit.busy === true ? selfEdit : null
+  const queue = data && typeof data.proposals === "object" && data.proposals ? data.proposals : null
+  if (queue) {
+    const open = numberOf(queue.open)
+    if (open !== null) state.proposalOpen = Math.max(0, open)
+  }
+  const jobs = data && typeof data.jobs === "object" && data.jobs ? data.jobs : null
+  if (jobs) {
+    const max = numberOf(jobs.max)
+    if (max !== null) state.workersMax = Math.max(0, max)
+  }
+}
+
 function applyContextMeta(data) {
   const context = data && typeof data.context === "object" && data.context ? data.context : null
   if (!context) return
@@ -454,8 +478,29 @@ function updateHead() {
   els.events.textContent = state.loaded ? String(Math.max(0, state.eventCount)) : "—"
 
   const workers = Math.max(0, state.workerCount)
-  els.workers.textContent = String(workers)
-  els.workers.title = workers ? `${workers} 个 pi worker 正在跑` : "眼下没有 worker 在跑"
+  const workersMax = state.workersMax
+  els.workers.textContent = workersMax === null ? String(workers) : `${workers}/${workersMax}`
+  els.workers.title =
+    workersMax === null
+      ? workers
+        ? `${workers} 个 pi worker 正在跑`
+        : "眼下没有 worker 在跑"
+      : `${workers} / ${workersMax} 个 pi worker 在跑`
+
+  const selfEdit = state.selfEdit
+  els.selfEditItem.hidden = !selfEdit
+  if (selfEdit) {
+    const branch = typeof selfEdit.branch === "string" ? selfEdit.branch : ""
+    const shown = branch === "" ? "self_edit" : branch.length > 20 ? `…${branch.slice(-16)}` : branch
+    els.selfEditValue.textContent = `🔒 ${shown}`
+    els.selfEditItem.title = `self_edit 正在跑：job ${selfEdit.jobId || "?"}，分支 ${branch || "?"}，提案 ${selfEdit.proposalId || "?"}`
+  }
+
+  const proposalOpen = state.proposalOpen
+  els.proposalsItem.hidden = proposalOpen === null || proposalOpen <= 0
+  els.proposalsValue.textContent = proposalOpen === null ? "" : String(proposalOpen)
+  els.proposalsItem.title =
+    proposalOpen === null ? "待处理提案" : `${proposalOpen} 个提案等着拍板（/api/agent 的 proposals.open）`
 
   const when = state.lastActivity
   els.last.textContent = when ? timeAgo(when) : "—"

@@ -23,9 +23,23 @@
             <span class="status-key">最后活动</span>
             <span class="status-value" id="status-last">—</span>
           </span>
-          <span class="status-item" title="正在跑的 pi worker 数量（来自 /api/jobs）">
+          <span class="status-item" title="正在跑的 pi worker 数量 / 上限（/api/jobs + /api/agent 的 jobs）">
             <span class="status-key">workers</span>
             <span class="status-value is-mono" id="status-workers">0</span>
+          </span>
+          <span
+            class="status-item status-self-edit"
+            id="status-selfedit-item"
+            hidden
+            title="self_edit 互斥锁（/api/agent 的 selfEdit）"
+          >
+            <span class="status-key">self_edit</span>
+            <span class="status-value is-mono is-cut" id="status-selfedit">—</span>
+          </span>
+          <span class="status-item" id="status-proposals-item" hidden title="待处理提案（/api/agent 的 proposals.open）">
+            <span class="status-key">提案</span>
+            <span class="status-value is-mono" id="status-proposals">0</span>
+            <span class="status-unit">待处理</span>
           </span>
           <span class="status-item" id="status-memory-item" hidden title="它记住的条数（/api/agent 的 memory.memories）">
             <span class="status-key">记忆</span>

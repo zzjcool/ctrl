@@ -110,6 +110,10 @@ type HeadEls = {
   memoryBtn: { title: string }
   windowItem: { hidden: boolean; title: string }
   windowValue: TextNode
+  selfEditItem: { hidden: boolean; title: string }
+  selfEditValue: TextNode
+  proposalsItem: { hidden: boolean; title: string }
+  proposalsValue: TextNode
 }
 
 type HeadState = {
@@ -121,6 +125,9 @@ type HeadState = {
   memoryCount: number | null
   windowChars: number | null
   windowStart: number | null
+  selfEdit: unknown
+  proposalOpen: number | null
+  workersMax: number | null
   loaded: boolean
 }
 
@@ -327,6 +334,10 @@ function headHarness() {
     memoryBtn: { title: "" },
     windowItem: { hidden: true, title: "" },
     windowValue: { textContent: "" },
+    selfEditItem: { hidden: true, title: "" },
+    selfEditValue: { textContent: "" },
+    proposalsItem: { hidden: true, title: "" },
+    proposalsValue: { textContent: "" },
   }
   const state: HeadState = {
     name: "",
@@ -337,6 +348,9 @@ function headHarness() {
     memoryCount: null,
     windowChars: null,
     windowStart: null,
+    selfEdit: null,
+    proposalOpen: null,
+    workersMax: null,
     loaded: false,
   }
   const fakeDocument = { title: "" }
