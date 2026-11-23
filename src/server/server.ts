@@ -420,12 +420,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           withDb(
             memory,
             false,
-            (db) => todayTokensByKind(db, ["heartbeat", "wake"]) >= ctx.heartbeat.dailyTokenBudget,
+            (db) => todayTokensByKind(db, ["scheduler"]) >= ctx.heartbeat.dailyTokenBudget,
           ),
         start: (text) => {
           try {
             const log = openSession(LOG_ID, { home: ensured.home })
-            return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
+            return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "scheduler"))
           } catch (error) {
             process.stderr.write(`ctrl: scheduler could not start a turn: ${errorMessage(error)}\n`)
             return false

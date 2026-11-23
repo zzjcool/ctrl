@@ -6,7 +6,7 @@ export const USAGE_DEFAULT_DAYS = 7
 
 export const USAGE_MAX_DAYS = 90
 
-export type UsageKind = "turn" | "dream" | "wake" | "heartbeat"
+export type UsageKind = "turn" | "dream" | "wake" | "heartbeat" | "scheduler"
 
 export interface UsageEntry {
   kind: string

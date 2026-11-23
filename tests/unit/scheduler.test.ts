@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import {
   createScheduler,
   pickNext,
@@ -102,6 +105,8 @@ function attemptsFor(h: Harness, id: string): number {
 function notifyAll(scheduler: { notify(source: SchedulerSource): void }): void {
   for (const source of ["turn", "job", "proposal", "focus"] as SchedulerSource[]) scheduler.notify(source)
 }
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 test("no ready item means no turn, and the idle log counts what is waiting", () => {
   const waiting = [
@@ -348,4 +353,12 @@ test("an idle line names the kind that blocks the most waiting items", () => {
   } finally {
     scheduler.stop()
   }
+})
+
+test("the scheduler spends its own usage kind so unrelated wakes cannot starve it", () => {
+  const server = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
+  assert.match(server, /todayTokensByKind\(db, \["scheduler"\]\)/, "the budget must count only scheduler dispatches")
+  assert.match(server, /runTurn\(ctx, log, text, signal, "scheduler"\)/, "a scheduler turn must be recorded under the scheduler kind")
+  const usage = readFileSync(path.join(repoRoot, "src/memory/usage.ts"), "utf8")
+  assert.match(usage, /"scheduler"/, "UsageKind must expose the scheduler kind")
 })
