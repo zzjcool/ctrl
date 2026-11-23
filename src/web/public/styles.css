@@ -17,6 +17,7 @@
   --fg-faint: #6a7686;
   --line: #1d232c;
   --line-strong: #2a323d;
+  --stroke-control-disabled: #5c6877;
 
   --accent: #6aa9ff;
   --accent-soft: rgba(106, 169, 255, 0.14);
@@ -50,6 +51,7 @@
     --fg-faint: #8b95a1;
     --line: #e6eaf0;
     --line-strong: #d3dae4;
+    --stroke-control-disabled: #828d99;
 
     --accent: #1f6feb;
     --accent-soft: rgba(31, 111, 235, 0.1);
@@ -1826,7 +1828,7 @@ body {
 .btn-apply:disabled,
 .btn-discard:disabled {
   background: transparent;
-  border-color: var(--line);
+  border-color: var(--stroke-control-disabled);
   color: var(--fg-mute);
   font-weight: 400;
   cursor: default;
