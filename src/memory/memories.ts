@@ -23,10 +23,6 @@ export const MAX_SEARCH_TERMS = 64
 
 const TERM_CANDIDATES = 40
 
-export const RELEVANCE_FLOOR = 0.5
-
-export const COVERAGE_QUERY_CAP = 24
-
 const QUERY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   lesson: ["经验", "教训"],
   经验: ["lesson"],
@@ -167,14 +163,14 @@ export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): 
   if (query === "") {
     return sortByWeight(rows, opts.now ?? new Date()).slice(0, limit)
   }
-  return matchRows(rows, query).slice(0, limit)
+  return matchRows(rows, query, opts.now ?? new Date()).slice(0, limit)
 }
 
 export function searchMemoriesScored(
   db: DatabaseSync,
   query: string,
   opts: ListMemoriesOptions = {},
-): ScoredMemory[] {
+): Array<{ row: MemoryRow; score: number }> {
   const limit = clampLimit(opts.limit)
   const trimmed = query.trim()
   const now = opts.now ?? new Date()
@@ -182,7 +178,7 @@ export function searchMemoriesScored(
   if (trimmed === "") {
     return sortByWeight(selectRows(db, includeSuperseded), now)
       .slice(0, limit)
-      .map((row) => ({ row, score: weight(row, now), covered: 0 }))
+      .map((row) => ({ row, score: weight(row, now) }))
   }
 
   const terms = searchTerms(trimmed)
@@ -191,23 +187,7 @@ export function searchMemoriesScored(
   const indexed = ensureMemoryIndex(db)
 
   const candidates = candidateRows(db, terms, includeSuperseded, indexed)
-  return admitRelevant(rankScored(candidates, terms, trimmed), limit)
-}
-
-export interface ScoredMemory {
-  row: MemoryRow
-  score: number
-  covered: number
-}
-
-export function admitRelevant(ranked: ScoredMemory[], limit: number): ScoredMemory[] {
-  const kept: ScoredMemory[] = []
-  for (const entry of ranked) {
-    if (entry.score < RELEVANCE_FLOOR) break
-    kept.push(entry)
-    if (kept.length >= limit) break
-  }
-  return kept
+  return rankScored(candidates, terms, now).slice(0, limit)
 }
 
 export function searchMemories(db: DatabaseSync, query: string, opts: ListMemoriesOptions = {}): MemoryRow[] {
@@ -284,70 +264,24 @@ function findDuplicate(db: DatabaseSync, text: string): MemoryRow | undefined {
   return undefined
 }
 
-function rankScored(rows: MemoryRow[], terms: string[], query: string): ScoredMemory[] {
-  const normalizedQuery = normalizeMemoryText(query)
-  const scale = coverageScale(normalizedQuery)
-  const scored: ScoredMemory[] = []
+function rankScored(rows: MemoryRow[], terms: string[], now: Date): Array<{ row: MemoryRow; score: number }> {
+  const scored: Array<{ row: MemoryRow; score: number }> = []
   for (const row of rows) {
     const haystack = haystackOf(row)
-    const matched: string[] = []
+    let hits = 0
     for (const term of terms) {
-      if (term === "" || !haystack.includes(normalizeMemoryText(term))) continue
-      matched.push(term)
+      if (term !== "" && haystack.includes(normalizeMemoryText(term))) hits += charLength(term)
     }
-    if (matched.length === 0) continue
-    const covered = queryCoverage(haystack, matched, normalizedQuery)
-    scored.push({ row, score: coverageScore(covered, scale), covered })
+    if (hits === 0) continue
+    scored.push({ row, score: hits * weight(row, now) })
   }
-  scored.sort(
-    (a, b) =>
-      b.score - a.score ||
-      b.covered - a.covered ||
-      b.row.importance - a.row.importance ||
-      b.row.updatedAt.localeCompare(a.row.updatedAt),
-  )
+  scored.sort((a, b) => b.score - a.score || b.row.importance - a.row.importance || b.row.updatedAt.localeCompare(a.row.updatedAt))
   return scored
 }
 
-function coverageScale(normalizedQuery: string): number {
-  return Math.min(Math.max(1, charLength(normalizedQuery)), COVERAGE_QUERY_CAP)
-}
-
-function coverageScore(covered: number, scale: number): number {
-  if (covered <= 0) return 0
-  return covered / scale
-}
-
-function queryCoverage(haystack: string, matched: string[], normalizedQuery: string): number {
-  const spans: Array<[number, number]> = []
-  let unanchored = 0
-  for (const term of matched) {
-    const needle = normalizeMemoryText(term)
-    if (needle === "" || !haystack.includes(needle)) continue
-    let at = normalizedQuery.indexOf(needle)
-    if (at < 0) {
-      unanchored += charLength(needle)
-      continue
-    }
-    while (at >= 0) {
-      spans.push([at, at + needle.length])
-      at = normalizedQuery.indexOf(needle, at + 1)
-    }
-  }
-  spans.sort((a, b) => a[0] - b[0])
-  let covered = 0
-  let end = -1
-  for (const [start, stop] of spans) {
-    const from = Math.max(start, end)
-    if (stop > from) covered += stop - from
-    end = Math.max(end, stop)
-  }
-  return covered + unanchored
-}
-
-function matchRows(rows: MemoryRow[], query: string): MemoryRow[] {
+function matchRows(rows: MemoryRow[], query: string, now: Date): MemoryRow[] {
   const terms = searchTerms(query)
-  return terms.length === 0 ? [] : rankScored(rows, terms, query).map((entry) => entry.row)
+  return terms.length === 0 ? [] : rankScored(rows, terms, now).map((entry) => entry.row)
 }
 
 function haystackOf(row: MemoryRow): string {
@@ -480,24 +414,11 @@ function candidateRows(
         const one = likePattern(term)
         return [one, one]
       })
-      const relevance = light
-        .map(
-          (term) =>
-            `(CASE WHEN text LIKE ? ESCAPE '\\' THEN ${charLength(term)} ELSE 0 END)` +
-            `+(CASE WHEN tags LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)` +
-            `+(CASE WHEN text LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)`,
-        )
-        .join("+")
-      const relevanceParams = light.flatMap((term) => {
-        const one = likePattern(term)
-        return [one, one, likePrefixPattern(term)]
-      })
       const sql =
-        `SELECT *, (${relevance}) AS relevance FROM memories WHERE ` +
+        "SELECT * FROM memories WHERE " +
         (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
-        `(${clauses}) ORDER BY relevance DESC, importance DESC, updated_at DESC LIMIT ?`
-      const params = [...relevanceParams, ...pattern, TERM_CANDIDATES]
-      for (const raw of timed("memories.search", () => db.prepare(sql).all(...params) as unknown[])) {
+        `(${clauses}) ORDER BY importance DESC, updated_at DESC LIMIT ?`
+      for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)
         found.set(row.id, row)
       }
@@ -510,10 +431,6 @@ function candidateRows(
 
 function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
-}
-
-function likePrefixPattern(term: string): string {
-  return `${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
 }
 
 function sortByWeight(rows: MemoryRow[], now: Date): MemoryRow[] {
