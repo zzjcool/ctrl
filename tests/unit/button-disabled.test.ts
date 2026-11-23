@@ -151,9 +151,9 @@ test("the disabled pill is spelled out, not faked with opacity", () => {
   }
 })
 
-test("the disabled outline uses its own stroke token while the secondary pill keeps --line-strong", () => {
+test("the disabled outline uses its own stroke token while the secondary pill keeps the enabled control stroke", () => {
   assert.equal(decls(".btn-apply:disabled").get("border-color"), "var(--stroke-control-disabled)")
-  assert.equal(decls(".btn-discard").get("border"), "1px solid var(--line-strong)", "the secondary pill keeps its outline")
+  assert.equal(decls(".btn-discard").get("border"), "1px solid var(--stroke-control)", "the secondary pill keeps its outline")
   assert.notEqual(
     decls(".btn-apply:disabled").get("border-color"),
     soleDecls(".btn-apply").get("border-color"),
