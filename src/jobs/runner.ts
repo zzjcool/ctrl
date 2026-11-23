@@ -149,7 +149,7 @@ export class JobRunner {
 
     const running = countRunning(this.agentHome)
     if (running >= this.maxWorkers) {
-      return { ok: false, output: `${running} workers already running — poll them with job_status` }
+      return { ok: false, output: `${running} workers already running — wait for one to finish, then delegate again` }
     }
 
     const cwd = resolveCwd(input.cwd, fallbackCwd)

@@ -309,7 +309,7 @@ test("delegate is refused past the concurrency cap, in words the model can act o
 
     const third = runner.delegate({ task: "three" }, work)
     assert.equal(third.ok, false)
-    assert.equal(third.output, "2 workers already running — poll them with job_status")
+    assert.equal(third.output, "2 workers already running — wait for one to finish, then delegate again")
     assert.equal(third.id, undefined, "a refused delegate starts nothing")
 
     for (const id of [first.id, second.id]) await runner.stop(id as string)
