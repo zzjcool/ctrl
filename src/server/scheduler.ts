@@ -1,0 +1,274 @@
+import { evaluateBlocked } from "../memory/focus.ts"
+import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
+
+export type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
+
+export const SCHEDULER_PREFIX = "[ctrl] 下一步："
+
+export const SCHEDULER_ATTEMPT_PREFIX = "sched"
+
+export const DEFAULT_SCHEDULER_DEBOUNCE_MS = 2_000
+export const DEFAULT_SCHEDULER_COOLDOWN_MS = 60_000
+export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
+
+export const SCHEDULER_UNLOCK_LINES = 3
+
+export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
+
+export interface SchedulerDeps {
+  now?: () => number
+  listFocus: () => FocusItem[]
+  resolveRef: (ref: BlockedRef) => ResolvedRef
+  turnRunning: () => boolean
+  jobRunning: () => boolean
+  budgetExhausted: () => boolean
+  start: (text: string) => boolean
+  log: (line: string) => void
+  readAttempts: (focusId: string, day: string) => number
+  writeAttempts: (focusId: string, day: string, n: number) => void
+  markBlocked: (focusId: string, why: string) => void
+}
+
+export interface SchedulerOptions {
+  debounceMs?: number
+  cooldownMs?: number
+  maxAttemptsPerDay?: number
+}
+
+export interface SchedulerStats {
+  notified: number
+  dispatched: number
+  lastDispatchAt: number | null
+}
+
+export interface Scheduler {
+  notify(source: SchedulerSource): void
+  tick(): boolean
+  stop(): void
+  stats(): SchedulerStats
+}
+
+export function schedulerDay(at: number): string {
+  const when = new Date(at)
+  const month = String(when.getMonth() + 1).padStart(2, "0")
+  const day = String(when.getDate()).padStart(2, "0")
+  return `${when.getFullYear()}-${month}-${day}`
+}
+
+export function schedulerAttemptKey(focusId: string, day: string): string {
+  return `${SCHEDULER_ATTEMPT_PREFIX}:${focusId}:${day}`
+}
+
+export function schedulerBlockedWhy(maxAttempts: number): string {
+  return `自动调度 ${maxAttempts} 次未完成，转人工`
+}
+
+export function schedulableState(state: FocusItem["state"]): boolean {
+  return state === "open" || state === "doing"
+}
+
+export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
+  return items.filter(
+    (item) =>
+      item.id !== id &&
+      !isTerminal(item.state) &&
+      (item.blockedBy ?? []).some((ref) => ref.kind === "focus" && ref.id === id),
+  )
+}
+
+export function pickNext(
+  items: FocusItem[],
+  resolve: (ref: BlockedRef) => ResolvedRef,
+  attemptsOf: (id: string) => number,
+  maxAttempts: number,
+): FocusItem | undefined {
+  const candidates = items
+    .filter((item) => schedulableState(item.state))
+    .map((item) => ({
+      item,
+      unlocks: unlockedBy(items, item.id).length,
+      ready: isReady(item, resolve),
+      attempts: attemptsOf(item.id),
+    }))
+    .filter((candidate) => candidate.ready && candidate.attempts < maxAttempts)
+  candidates.sort((a, b) => {
+    if (a.unlocks !== b.unlocks) return b.unlocks - a.unlocks
+    const doing = Number(b.item.state === "doing") - Number(a.item.state === "doing")
+    if (doing !== 0) return doing
+    const updated = a.item.updatedAt.localeCompare(b.item.updatedAt)
+    if (updated !== 0) return updated
+    return a.item.id.localeCompare(b.item.id)
+  })
+  return candidates[0]?.item
+}
+
+export function schedulerReasons(refs: ResolvedRef[]): string[] {
+  if (refs.length === 0) return ["没有依赖"]
+  if (refs.some((ref) => !ref.met)) return []
+  return [`依赖刚满足：${refs.map(refPhrase).join("，")}`]
+}
+
+export function schedulerMessage(item: FocusItem, unlocked: FocusItem[], reasons: string[]): string {
+  const lines = [`${SCHEDULER_PREFIX}${oneLine(item.text)}`]
+  const reason = reasons.length === 0 ? "依赖已满足" : reasons.join("，")
+  lines.push("", `为什么现在能做：${reason}`)
+  if (unlocked.length > 0) {
+    const texts = unlocked.slice(0, SCHEDULER_UNLOCK_LINES).map((entry) => oneLine(entry.text))
+    lines.push("", `做完能解锁：${texts.join("、")}`)
+  }
+  return lines.join("\n")
+}
+
+export function schedulerIdleLine(waiting: number, top: { kind: string; count: number } | undefined): string {
+  if (waiting <= 0) return "scheduler idle — 0 ready, 0 waiting"
+  const suffix = top === undefined ? "" : ` (top: ${top.kind} × ${top.count})`
+  return `scheduler idle — 0 ready, ${waiting} waiting${suffix}`
+}
+
+export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
+  const debounceMs = Math.max(0, Math.trunc(number(opts.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS)))
+  const cooldownMs = Math.max(0, number(opts.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS))
+  const maxAttemptsPerDay = Math.max(
+    1,
+    Math.trunc(number(opts.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)),
+  )
+  const currentMs = deps.now ?? Date.now
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending = false
+  let stopped = false
+  let notified = 0
+  let dispatched = 0
+  let lastDispatchAt: number | null = null
+  let lastSource: SchedulerSource = "focus"
+
+  function fire(): void {
+    timer = undefined
+    if (stopped || !pending) return
+    tick()
+  }
+
+  function tick(): boolean {
+    if (stopped) return false
+    pending = false
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    try {
+      if (deps.turnRunning() || deps.jobRunning()) return false
+      const now = currentMs()
+      if (lastDispatchAt !== null && now - lastDispatchAt < cooldownMs) return false
+      const day = schedulerDay(now)
+      const attemptsOf = (id: string) => deps.readAttempts(id, day)
+      const items = deps.listFocus()
+      const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay)
+      if (next === undefined) {
+        idle(items, now)
+        return false
+      }
+      if (deps.budgetExhausted()) {
+        deps.log("scheduler paused — the daily token budget is spent")
+        return false
+      }
+      const used = deps.readAttempts(next.id, day)
+      if (used >= maxAttemptsPerDay) return false
+      const refs = (next.blockedBy ?? []).map((ref) => deps.resolveRef(ref))
+      const text = schedulerMessage(next, unlockedBy(items, next.id), schedulerReasons(refs))
+      if (!deps.start(text)) return false
+      dispatched += 1
+      lastDispatchAt = now
+      deps.log(`scheduler dispatched ${next.id} from ${lastSource} (attempt ${used + 1}/${maxAttemptsPerDay})`)
+      try {
+        deps.writeAttempts(next.id, day, used + 1)
+        if (used + 1 >= maxAttemptsPerDay) deps.markBlocked(next.id, schedulerBlockedWhy(maxAttemptsPerDay))
+      } catch (error) {
+        deps.log(`scheduler could not record the attempt for ${next.id}: ${errorMessage(error)}`)
+      }
+      return true
+    } catch (error) {
+      deps.log(`scheduler tick failed: ${errorMessage(error)}`)
+      return false
+    }
+  }
+
+  function idle(items: FocusItem[], now: number): void {
+    const day = schedulerDay(now)
+    const counts = new Map<string, number>()
+    let waiting = 0
+    for (const item of items) {
+      if (isTerminal(item.state)) continue
+      const attempts = deps.readAttempts(item.id, day)
+      const dispatchable =
+        schedulableState(item.state) && attempts < maxAttemptsPerDay && isReady(item, deps.resolveRef)
+      if (dispatchable) continue
+      waiting += 1
+      for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
+        if (ref.met) continue
+        counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
+      }
+    }
+    deps.log(schedulerIdleLine(waiting, topKind(counts)))
+  }
+
+  return {
+    notify(source) {
+      if (stopped) return
+      lastSource = source
+      notified += 1
+      pending = true
+      if (timer !== undefined) return
+      timer = setTimeout(fire, debounceMs)
+      timer.unref?.()
+    },
+    tick,
+    stop() {
+      stopped = true
+      pending = false
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+    },
+    stats() {
+      return { notified, dispatched, lastDispatchAt }
+    },
+  }
+}
+
+function isReady(item: FocusItem, resolve: (ref: BlockedRef) => ResolvedRef): boolean {
+  const refs = (item.blockedBy ?? []).map((ref) => resolve(ref))
+  return evaluateBlocked(item, refs).ready
+}
+
+function topKind(counts: Map<string, number>): { kind: string; count: number } | undefined {
+  let best: { kind: string; count: number } | undefined
+  for (const kind of [...counts.keys()].sort()) {
+    const count = counts.get(kind) ?? 0
+    if (best === undefined || count > best.count) best = { kind, count }
+  }
+  return best
+}
+
+function refPhrase(ref: ResolvedRef): string {
+  if (ref.kind === "job") return `job ${ref.id} exited`
+  if (ref.kind === "proposal") return `proposal ${ref.id} applied`
+  if (ref.kind === "focus") return `focus ${ref.id} done`
+  if (ref.kind === "signal") return `signal ${ref.id} due`
+  return `user ${ref.id}`
+}
+
+function isTerminal(state: FocusItem["state"]): boolean {
+  return state === "done" || state === "dropped"
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
+}
+
+function number(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

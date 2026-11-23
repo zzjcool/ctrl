@@ -5,6 +5,7 @@ import { HttpError, sendJson } from "./http.ts"
 import { syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.ts"
 import { methodNotAllowed, notFound } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
+import { notifyScheduler } from "./scheduler-hook.ts"
 
 export function isProposalPath(_pathname: string, segments: string[]): boolean {
   return segments[1] === "proposals"
@@ -54,6 +55,7 @@ export async function handleProposalRoutes(
     } catch (error) {
       console.error(`could not sync focus for applied proposal ${proposal.id}: ${errorMessage(error)}`)
     }
+    notifyScheduler(ctx, "proposal")
     sendJson(response, 200, { applied: true, restarting: true })
     ctx.selfEdit.scheduleRestart()
     return
@@ -66,6 +68,7 @@ export async function handleProposalRoutes(
     } catch (error) {
       console.error(`could not sync focus for discarded proposal ${proposal.id}: ${errorMessage(error)}`)
     }
+    notifyScheduler(ctx, "proposal")
     sendJson(response, 200, { discarded: true, proposal })
     return
   }

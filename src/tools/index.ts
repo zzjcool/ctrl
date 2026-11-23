@@ -27,6 +27,8 @@ export interface CreateToolsOptions {
   sessionId: string
 
   attachments: ImageAttachments
+
+  onFocusChange?: () => void
 }
 
 export function memoryTools(): ToolSpec[] {
@@ -67,7 +69,10 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
       : []),
 
     createSearchContextTool({ index: opts.memory, db: opts.memory.handle() }),
-    createFocusSetTool({ db: opts.memory.handle() }),
+    createFocusSetTool({
+      db: opts.memory.handle(),
+      ...(opts.onFocusChange === undefined ? {} : { onFocusChange: () => opts.onFocusChange?.() }),
+    }),
     ...memoryTools(),
     createViewImageTool({
       agentHome: opts.agentHome,

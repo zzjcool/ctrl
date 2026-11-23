@@ -133,6 +133,7 @@ export function renderFocus(item: FocusItem): string {
 export interface FocusToolOptions {
 
   db: DatabaseSync | undefined
+  onFocusChange?: (id: string) => void
 }
 
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
@@ -239,6 +240,11 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           source: "agent",
         })
+        try {
+          opts.onFocusChange?.(item.id)
+        } catch (error) {
+          process.stderr.write(`ctrl: focus_set change hook failed: ${errorMessage(error)}\n`)
+        }
         return { ok: true, output: renderFocus(item) }
       } catch (error) {
         return { ok: true, output: `focus_set failed: ${errorMessage(error)}` }

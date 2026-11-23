@@ -22,6 +22,7 @@ import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { intParam, methodNotAllowed, notFound } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
+import { notifyScheduler } from "./scheduler-hook.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage"])
 
@@ -105,6 +106,7 @@ async function handleFocus(
   if (method === "DELETE") {
     const item = completeFocus(db, id)
     if (item === undefined) throw new HttpError(404, "focus item not found")
+    notifyScheduler(ctx, "focus")
     sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
     return
   }
@@ -162,6 +164,7 @@ async function handleFocusRoot(
       }
       throw error
     }
+    notifyScheduler(ctx, "focus")
     sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
     return
   }

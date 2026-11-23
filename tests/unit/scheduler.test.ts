@@ -1,0 +1,351 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  createScheduler,
+  pickNext,
+  schedulerAttemptKey,
+  schedulerIdleLine,
+  schedulerMessage,
+  schedulerReasons,
+  unlockedBy,
+  type BlockedRef,
+  type FocusItem,
+  type ResolvedRef,
+  type SchedulerDeps,
+  type SchedulerSource,
+} from "../../src/server/scheduler.ts"
+
+const NOW = Date.parse("2026-11-23T10:00:00.000Z")
+const MINUTE = 60_000
+
+const noAttempts = (): number => 0
+
+function item(id: string, overrides: Partial<FocusItem> = {}): FocusItem {
+  return {
+    id,
+    text: `条目 ${id}`,
+    state: "open",
+    updatedAt: "2026-11-20T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function refKey(ref: BlockedRef): string {
+  if (ref.kind === "user") return ref.note
+  if (ref.kind === "signal") return ref.name
+  return ref.id
+}
+
+function resolver(met: Record<string, boolean> = {}): (ref: BlockedRef) => ResolvedRef {
+  return (ref) => {
+    const id = refKey(ref)
+    const ok = met[id] === true
+    return { kind: ref.kind, id, met: ok, detail: ok ? "met" : "not met" }
+  }
+}
+
+interface Clock {
+  now: number
+  turn: boolean
+  job: boolean
+  budget: boolean
+}
+
+interface Harness {
+  deps: SchedulerDeps
+  clock: Clock
+  starts: string[]
+  logs: string[]
+  blocked: Array<{ id: string; why: string }>
+  attempts: Map<string, number>
+}
+
+function harness(
+  items: FocusItem[],
+  opts: { met?: Record<string, boolean>; startOk?: boolean } = {},
+): Harness {
+  const clock: Clock = { now: NOW, turn: false, job: false, budget: false }
+  const starts: string[] = []
+  const logs: string[] = []
+  const blocked: Array<{ id: string; why: string }> = []
+  const attempts = new Map<string, number>()
+  const deps: SchedulerDeps = {
+    now: () => clock.now,
+    listFocus: () => items,
+    resolveRef: resolver(opts.met),
+    turnRunning: () => clock.turn,
+    jobRunning: () => clock.job,
+    budgetExhausted: () => clock.budget,
+    start: (text) => {
+      starts.push(text)
+      return opts.startOk ?? true
+    },
+    log: (line) => {
+      logs.push(line)
+    },
+    readAttempts: (id, day) => attempts.get(schedulerAttemptKey(id, day)) ?? 0,
+    writeAttempts: (id, day, n) => {
+      attempts.set(schedulerAttemptKey(id, day), n)
+    },
+    markBlocked: (id, why) => {
+      blocked.push({ id, why })
+    },
+  }
+  return { deps, clock, starts, logs, blocked, attempts }
+}
+
+function attemptsFor(h: Harness, id: string): number {
+  for (const [key, value] of h.attempts) if (key.startsWith(`sched:${id}:`)) return value
+  return 0
+}
+
+function notifyAll(scheduler: { notify(source: SchedulerSource): void }): void {
+  for (const source of ["turn", "job", "proposal", "focus"] as SchedulerSource[]) scheduler.notify(source)
+}
+
+test("no ready item means no turn, and the idle log counts what is waiting", () => {
+  const waiting = [
+    item("f1", { blockedBy: [{ kind: "user", note: "等用户拍板" }] }),
+    item("f2", { blockedBy: [{ kind: "user", note: "等用户验收" }] }),
+    item("f3", { state: "doing", blockedBy: [{ kind: "user", note: "等用户回话" }] }),
+  ]
+  const h = harness(waiting)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    notifyAll(scheduler)
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+    assert.deepEqual(h.blocked, [])
+    assert.equal(scheduler.stats().dispatched, 0)
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.ok(idle !== undefined, JSON.stringify(h.logs))
+    assert.ok(idle.includes("scheduler idle — 0 ready, 3 waiting"), idle)
+    assert.ok(idle.includes("(top: user × 3)"), idle)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a running turn or a running job holds the dispatcher back", () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    h.clock.turn = true
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+
+    h.clock.turn = false
+    h.clock.job = true
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+
+    h.clock.job = false
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("events inside the cooldown collapse into the one turn already sent", () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: MINUTE })
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+
+    for (let i = 0; i < 5; i += 1) scheduler.notify("focus")
+    h.clock.now = NOW + 59_000
+    assert.equal(scheduler.tick(), false)
+    assert.equal(h.starts.length, 1)
+
+    h.clock.now = NOW + 61_000
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 2)
+    assert.equal(scheduler.stats().lastDispatchAt, NOW + 61_000)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("three failed attempts a day mark the item blocked and it stops being picked", () => {
+  const items = [item("f1", { state: "doing" })]
+  const h = harness(items)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: MINUTE, maxAttemptsPerDay: 3 })
+  try {
+    for (let i = 1; i <= 3; i += 1) {
+      assert.equal(scheduler.tick(), true)
+      assert.equal(attemptsFor(h, "f1"), i)
+      h.clock.now += MINUTE + 1
+    }
+    assert.equal(h.starts.length, 3)
+    assert.deepEqual(h.blocked, [{ id: "f1", why: "自动调度 3 次未完成，转人工" }])
+
+    assert.equal(scheduler.tick(), false)
+    assert.equal(h.starts.length, 3)
+    assert.equal(scheduler.stats().dispatched, 3)
+    assert.deepEqual(h.blocked.length, 1)
+
+    const attempts = (id: string) => attemptsFor(h, id)
+    assert.equal(pickNext(items, resolver(), attempts, 3), undefined)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the item that unlocks the most work goes first, and only live dependents count", () => {
+  const dependents = [
+    item("c", { blockedBy: [{ kind: "focus", id: "b" }] }),
+    item("d", { blockedBy: [{ kind: "focus", id: "b" }] }),
+  ]
+  const items = [item("a"), item("b"), ...dependents]
+  assert.equal(pickNext(items, resolver(), noAttempts, 3)?.id, "b")
+  assert.equal(unlockedBy(items, "a").length, 0)
+  assert.equal(unlockedBy(items, "b").length, 2)
+
+  const doneCountsNothing = [
+    item("a", { updatedAt: "2026-11-22T00:00:00.000Z" }),
+    item("b", { updatedAt: "2026-11-18T00:00:00.000Z" }),
+    item("e", { state: "done", blockedBy: [{ kind: "focus", id: "a" }] }),
+  ]
+  assert.equal(unlockedBy(doneCountsNothing, "a").length, 0, "a done dependent is not unlock value")
+  assert.equal(pickNext(doneCountsNothing, resolver(), noAttempts, 3)?.id, "b")
+
+  const doing = [item("a"), item("b", { state: "doing", updatedAt: "2026-11-22T00:00:00.000Z" })]
+  assert.equal(pickNext(doing, resolver(), noAttempts, 3)?.id, "b")
+
+  const finished = [item("a", { state: "done" }), item("b", { state: "dropped" })]
+  assert.equal(pickNext(finished, resolver(), noAttempts, 3), undefined)
+})
+
+test("the message names the next step, why it is possible now, and what it unlocks", () => {
+  const bare = item("f1", { text: "把面板接上 /api/focus" })
+  const plain = schedulerMessage(bare, [], schedulerReasons([]))
+  assert.ok(plain.startsWith("[ctrl] 下一步：把面板接上 /api/focus"), plain)
+  assert.ok(plain.includes("为什么现在能做：没有依赖"), plain)
+  assert.equal(plain.includes("做完能解锁"), false)
+  assert.equal(plain.endsWith("\n"), false, "no dangling blank line")
+
+  const job = schedulerMessage(bare, [], schedulerReasons([resolver({ j1: true })({ kind: "job", id: "j1" })]))
+  assert.ok(job.includes("为什么现在能做：依赖刚满足：job j1 exited"), job)
+
+  assert.deepEqual(schedulerReasons([resolver({ p1: true })({ kind: "proposal", id: "p1" })]), [
+    "依赖刚满足：proposal p1 applied",
+  ])
+  assert.deepEqual(schedulerReasons([resolver({ f2: true })({ kind: "focus", id: "f2" })]), [
+    "依赖刚满足：focus f2 done",
+  ])
+  assert.deepEqual(schedulerReasons([{ kind: "signal", id: "morning", met: true, detail: "due" }]), [
+    "依赖刚满足：signal morning due",
+  ])
+  assert.deepEqual(schedulerReasons([{ kind: "job", id: "j2", met: false, detail: "running" }]), [])
+
+  const unlocked = [item("u1", { text: "接 UI" }), item("u2", { text: "补文档" })]
+  assert.ok(schedulerMessage(bare, unlocked, schedulerReasons([])).includes("做完能解锁：接 UI、补文档"))
+  assert.equal(schedulerMessage(bare, [], schedulerReasons([])).includes("做完能解锁："), false)
+
+  const many = schedulerMessage(
+    bare,
+    [item("u1", { text: "一" }), item("u2", { text: "二" }), item("u3", { text: "三" }), item("u4", { text: "四" })],
+    schedulerReasons([]),
+  )
+  assert.ok(many.includes("做完能解锁：一、二、三"), many)
+  assert.equal(many.includes("四"), false, "three lines at most")
+})
+
+test("a refused start writes no attempt and moves no dispatch stamp", () => {
+  const h = harness([item("f1")], { startOk: false })
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: MINUTE })
+  try {
+    assert.equal(scheduler.tick(), false)
+    assert.equal(h.starts.length, 1)
+    assert.equal(h.attempts.size, 0)
+    assert.equal(scheduler.stats().lastDispatchAt, null)
+    assert.equal(scheduler.stats().dispatched, 0)
+    assert.deepEqual(h.blocked, [])
+
+    h.clock.now = NOW + 59_000
+    assert.equal(scheduler.tick(), false)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a spent daily budget sends nothing", () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    h.clock.budget = true
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+    assert.equal(scheduler.stats().dispatched, 0)
+    assert.equal(h.attempts.size, 0)
+
+    h.clock.budget = false
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("two identical items are ordered by id, a hundred times in a row", () => {
+  const twin = "2026-11-21T00:00:00.000Z"
+  const items = [item("foc-b", { updatedAt: twin }), item("foc-a", { updatedAt: twin })]
+  const seen = new Set<string>()
+  for (let i = 0; i < 100; i += 1) {
+    const shuffled = i % 2 === 0 ? [...items] : [...items].reverse()
+    seen.add(pickNext(shuffled, resolver(), noAttempts, 3)?.id as string)
+  }
+  assert.deepEqual([...seen], ["foc-a"])
+})
+
+test("five notifications inside one window are a single turn", async () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 10 })
+  try {
+    for (let i = 0; i < 5; i += 1) scheduler.notify("focus")
+    assert.deepEqual(h.starts, [], "nothing starts before the window closes")
+    assert.equal(scheduler.stats().notified, 5)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.equal(h.starts.length, 1)
+    assert.equal(scheduler.stats().dispatched, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("stop() drops a pending window and refuses later notifications", async () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 5 })
+  scheduler.notify("turn")
+  scheduler.stop()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.deepEqual(h.starts, [])
+  assert.equal(scheduler.tick(), false)
+  scheduler.notify("job")
+  assert.equal(scheduler.tick(), false)
+  assert.deepEqual(h.starts, [])
+  assert.equal(scheduler.stats().notified, 1)
+})
+
+test("an idle line names the kind that blocks the most waiting items", () => {
+  assert.equal(schedulerIdleLine(0, undefined), "scheduler idle — 0 ready, 0 waiting")
+  assert.equal(
+    schedulerIdleLine(4, { kind: "job", count: 3 }),
+    "scheduler idle — 0 ready, 4 waiting (top: job × 3)",
+  )
+  const h = harness([
+    item("f1", { blockedBy: [{ kind: "job", id: "j1" }, { kind: "proposal", id: "p1" }] }),
+    item("f2", { blockedBy: [{ kind: "job", id: "j2" }] }),
+    item("f3", { state: "done", blockedBy: [{ kind: "job", id: "j3" }] }),
+  ])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 0 ready, 2 waiting (top: job × 2)")
+  } finally {
+    scheduler.stop()
+  }
+})
