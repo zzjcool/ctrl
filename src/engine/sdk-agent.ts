@@ -96,6 +96,8 @@ export interface CompactionRecord {
   firstKeptSeq: number
   fromSeq: number
   toSeq: number
+  tokensBefore?: number
+  tokensAfter?: number
 }
 
 export type DurableAgentRunOptions = AgentRunOptions & {
@@ -316,7 +318,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         inCompaction = false
         if (event.result === undefined) break
         compacted = true
-        recordCompaction(opts, session, event.result.summary, event.result.firstKeptEntryId, seqByEntry, windowStart)
+        recordCompaction(opts, session, event.result, seqByEntry, windowStart)
         break
       default:
         break
@@ -347,20 +349,26 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
 function recordCompaction(
   opts: DurableAgentRunOptions,
   session: SessionSink,
-  summary: string,
-  firstKeptEntryId: string | undefined,
+  result: { summary: string; firstKeptEntryId?: string; tokensBefore?: number; estimatedTokensAfter?: number },
   seqByEntry: Map<string, number>,
   windowStart: number,
 ): void {
+  const firstKeptEntryId = result.firstKeptEntryId
   const firstKeptSeq = firstKeptEntryId === undefined ? undefined : seqByEntry.get(firstKeptEntryId)
+  process.env.CTRL_CACHE_LOG === "1" &&
+    process.stderr.write(
+      `ctrl: compaction before=${result.tokensBefore ?? "?"} after=${result.estimatedTokensAfter ?? "?"} keptFromSeq=${firstKeptSeq ?? "?"}\n`,
+    )
   if (firstKeptSeq === undefined || firstKeptSeq <= windowStart) return
   const record: CompactionRecord = {
-    summary,
+    summary: result.summary,
     firstKeptSeq,
     fromSeq: windowStart,
     toSeq: firstKeptSeq - 1,
+    ...(result.tokensBefore !== undefined ? { tokensBefore: result.tokensBefore } : {}),
+    ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
   }
-  session.appendCompaction({ summary, firstKeptSeq })
+  session.appendCompaction({ summary: record.summary, firstKeptSeq })
   opts.onCompaction?.(record)
 }
 
