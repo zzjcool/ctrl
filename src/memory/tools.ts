@@ -147,10 +147,18 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       }
 
       if (lines.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
-      const capped = lines.slice(0, MAX_SEARCH_LINES)
+      const capped: string[] = []
+      let used = 0
+      for (const line of lines) {
+        if (capped.length >= MAX_SEARCH_LINES) break
+        if (used + line.length > MAX_SEARCH_CHARS && capped.length > 0) break
+        capped.push(line.slice(0, MAX_SEARCH_CHARS))
+        used += line.length + 1
+      }
+      const included = capped.length
       if (cursor !== undefined) capped.push(pagingHint(cursor))
       if (empty.length > 0) capped.push(`no matches for ${empty.map((query) => `"${query}"`).join(", ")}`)
-      if (lines.length > capped.length) capped.push(`(${lines.length - MAX_SEARCH_LINES} more hits withheld — narrow the query or use before=)`)
+      if (lines.length > included) capped.push("(more hits withheld — narrow the query or page with before=)")
       return { ok: true, output: capped.join("\n") }
     },
   }
@@ -159,6 +167,8 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
 export const MAX_SEARCH_QUERIES = 4
 
 export const MAX_SEARCH_LINES = 40
+
+export const MAX_SEARCH_CHARS = 2_000
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
