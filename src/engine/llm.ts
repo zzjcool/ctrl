@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -385,9 +386,16 @@ function parseUsage(value: unknown): LlmUsage {
   const usage = value as Record<string, unknown>
   const promptTokens = finiteNumber(usage.prompt_tokens)
   const completionTokens = finiteNumber(usage.completion_tokens)
+  const details = typeof usage.prompt_tokens_details === "object" && usage.prompt_tokens_details !== null ? (usage.prompt_tokens_details as Record<string, unknown>) : {}
+  const cacheRead = finiteNumber(details.cached_tokens, finiteNumber(usage.prompt_cache_hit_tokens, finiteNumber(usage.cached_tokens)))
+  if (process.env.CTRL_CACHE_LOG === "1" && promptTokens > 0) {
+    const pct = ((cacheRead / promptTokens) * 100).toFixed(1)
+    process.stderr.write(`ctrl: llm.cache prompt=${promptTokens} cached=${cacheRead} pct=${pct}\n`)
+  }
   return {
     promptTokens,
     completionTokens,
+    ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
     totalTokens: finiteNumber(usage.total_tokens, promptTokens + completionTokens),
   }
 }
@@ -429,12 +437,28 @@ function clipBody(text: string): string {
   return clipSnippet(compact)
 }
 
+let dumpSeq = 0
+
+function dumpRequest(payload: string): void {
+  const dir = process.env.CTRL_LLM_DUMP
+  if (dir === undefined || dir === "") return
+  dumpSeq += 1
+  const name = `${dir}/${String(dumpSeq).padStart(4, "0")}.json`
+  try {
+    writeFileSync(name, payload)
+  } catch {
+    return
+  }
+}
+
 function serializeRequest(body: ChatCompletionRequestBody): string {
   let payload = ""
-  return timed("turn.request", () => {
+  const out = timed("turn.request", () => {
     payload = JSON.stringify(body)
     return payload
   }, () => ({ bytes: Buffer.byteLength(payload) }))
+  dumpRequest(payload)
+  return out
 }
 
 function hrNow(): number {
