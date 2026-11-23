@@ -70,7 +70,7 @@ import { flushPendingWake } from "./pending-wake.ts"
 import { dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
-import { createWaker, type Waker } from "./wake.ts"
+import { createWaker, pendingWakeJobs, type Waker } from "./wake.ts"
 import { MAX_PENDING_ATTEMPTS, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
@@ -301,6 +301,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
   process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
+  for (const job of pendingWakeJobs(ensured.home)) {
+    process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the wake never reached the log)\n`)
+    ctx.wake.notify(job)
+  }
 
   try {
     reconcileOrphanedJobs({
@@ -497,6 +501,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
     retryTimer = setInterval(() => retryPendingTurn(), PENDING_RETRY_MS)
     retryTimer.unref?.()
+    ctx.turns.onSettled(() => {
+      ctx.wake?.drain()
+    })
   }
 
   const retryPendingTurn = (): void => {

@@ -26,6 +26,12 @@ interface TurnEntry {
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()
 
+  private settledHooks: Array<() => void> = []
+
+  onSettled(hook: () => void): void {
+    this.settledHooks.push(hook)
+  }
+
   start(sessionId: string, run: TurnRun): boolean {
     const existing = this.entries.get(sessionId)
     if (existing?.running) return false
@@ -61,6 +67,13 @@ export class TurnRegistry {
         entry.partial = ""
         entry.thinking = ""
         task.unregister()
+        for (const hook of this.settledHooks) {
+          try {
+            hook()
+          } catch {
+            continue
+          }
+        }
       }
     })()
     return true

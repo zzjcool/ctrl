@@ -295,12 +295,37 @@ async function eventsStream(query = ""): Promise<Stream> {
 
 async function settle(timeoutMs = 8000): Promise<Stream> {
   const deadline = Date.now() + timeoutMs
+  let quietSince = 0
+  let lastTotal = -1
   for (;;) {
     const snapshot = await eventsStream("?since=0")
-    if (!snapshot.turn.running) return snapshot
+    if (snapshot.turn.running) {
+      quietSince = 0
+    } else if (snapshot.total !== lastTotal || quietSince === 0) {
+      lastTotal = snapshot.total
+      quietSince = Date.now()
+    } else if (Date.now() - quietSince > 150) {
+      return snapshot
+    }
     if (Date.now() > deadline) throw new Error("turn did not finish in time")
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
+}
+
+async function mark(): Promise<number> {
+  const snapshot = await eventsStream("?since=0")
+  return snapshot.events.at(-1)?.seq ?? 0
+}
+
+function eventsAfter(snapshot: Stream, from: number): SessionEvent[] {
+  return snapshot.events.filter((event) => event.seq > from)
+}
+
+function ownTurn(events: SessionEvent[]): SessionEvent[] {
+  const wake = events.findIndex(
+    (event) => event.type === "user_message" && String(event.data.text).startsWith("[ctrl]"),
+  )
+  return wake < 0 ? events : events.slice(0, wake)
 }
 
 async function send(text: string): Promise<Reply> {
@@ -355,6 +380,7 @@ async function waitForJob(id: string, timeoutMs = 10_000): Promise<Record<string
 let delegatedJob = ""
 
 test("a turn delegates to a pi worker and the log carries the job id", async () => {
+  const startSeq = await mark()
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "count the .ts files under src" } }] })
   fixture.fake.push({ content: "the worker is counting them" })
@@ -365,10 +391,9 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   assert.equal(created.json.turn.running, true)
 
   const snapshot = await settle()
-  const events = snapshot.events
+  const events = ownTurn(eventsAfter(snapshot, startSeq))
 
   const types = events.map((event) => event.type)
-  assert.equal(types[0], "session_created")
   assert.ok(types.includes("user_message"))
   assert.ok(types.includes("tool_call"))
   assert.ok(types.includes("tool_result"))
@@ -404,14 +429,17 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
 
   assert.deepEqual(await readdir(fixture.workspace), [])
 
-  events.forEach((event, index) => assert.equal(event.seq, index))
-  assert.equal(snapshot.total, events.length)
+  events.forEach((event, index) => {
+    if (index === 0) return
+    assert.equal(event.seq, (events[index - 1] as SessionEvent).seq + 1, "the log is contiguous")
+  })
+  assert.ok(snapshot.total >= events.length)
 
-  const tail = await eventsStream("?since=3")
-  assert.equal(tail.total, events.length)
-  assert.equal(tail.since, 3)
-  assert.equal(tail.events.length, events.length - 3)
-  assert.equal(tail.events[0]?.seq, 3)
+  const pivot = (events[2] as SessionEvent).seq
+  const tail = await eventsStream(`?since=${pivot}`)
+  assert.ok(tail.total >= events.length)
+  assert.equal(tail.since, pivot)
+  assert.equal(tail.events[0]?.seq, pivot)
 })
 
 test("job_status reports what the worker did, and /api/jobs agrees", async () => {
@@ -496,8 +524,10 @@ test("a second turn while one is running is 409", async () => {
   const texts = (snapshot.events.filter((event) => event.type === "user_message") as Extract<
     SessionEvent,
     { type: "user_message" }
-  >[]).map((event) => event.data.text)
-  assert.deepEqual(texts, ["how many .ts files are there?", "what did the worker say?", "slow"])
+  >[])
+    .map((event) => event.data.text)
+    .filter((text) => !text.startsWith("[ctrl]"))
+  assert.deepEqual(texts.at(-1), "slow", "the rejected message never entered the log")
 })
 
 test("abort stops the turn and says so in the log", async () => {

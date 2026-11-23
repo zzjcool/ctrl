@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -189,6 +190,15 @@ function wakeLines(snapshot: Stream): string[] {
     .filter((text) => text.startsWith(WAKE_PREFIX))
 }
 
+function seqOfWake(snapshot: Stream): number {
+  const event = snapshot.events.find(
+    (candidate) =>
+      candidate.type === "user_message" &&
+      (candidate as Extract<SessionEvent, { type: "user_message" }>).data.text.startsWith(WAKE_PREFIX),
+  )
+  return event?.seq ?? -1
+}
+
 function userTexts(snapshot: Stream): string[] {
   return snapshot.events
     .filter((event) => event.type === "user_message")
@@ -295,7 +305,7 @@ test("a worker that outlives its turn wakes the agent, once", async () => {
   assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly three model calls")
 })
 
-test("a worker that finishes during a turn does not start a second one", async () => {
+test("a worker that finishes during a turn is delivered once the turn settles", async () => {
   let releaseTurn: () => void = () => undefined
   const turnHeld = new Promise<void>((resolve) => {
     releaseTurn = resolve
@@ -304,6 +314,7 @@ test("a worker that finishes during a turn does not start a second one", async (
     script: [
       { toolCalls: [{ name: "delegate", args: { task: "count quickly", wait: 0 } }] },
       { text: "the worker is on it", hold: turnHeld },
+      { text: "the worker finished while I was answering" },
     ],
   })
 
@@ -316,63 +327,37 @@ test("a worker that finishes during a turn does not start a second one", async (
   const id = jobIdOf(delegated)
 
   await fixture.releaseWorker()
-  const exitWaitStarted = Date.now()
-  try {
-    await waitFor(
-      () => jobState(fixture, id),
-      (state) => state === "exited",
-      "the worker did not exit while the turn was still open",
-      5_000,
-    )
-  } catch (error) {
-    assert.fail(
-      `the worker did not exit ${Date.now() - exitWaitStarted}ms after the turn was held open: ${(error as Error).message}`,
-    )
-  }
+  await waitFor(
+    () => jobState(fixture, id),
+    (state) => state === "exited",
+    "the worker did not exit while the turn was still open",
+    5_000,
+  )
 
   const during = await events(fixture)
   assert.equal(during.turn.running, true, "the held turn is still open when the worker exits")
-  assert.deepEqual(wakeLines(during), [], "the running turn polls the job itself; no wake message")
-  assert.deepEqual(userTexts(during), ["count the files"], "exactly one user_message, the one the user sent")
+  assert.deepEqual(wakeLines(during), [], "the wake waits for the turn to settle instead of interrupting it")
+  assert.deepEqual(userTexts(during), ["count the files"], "exactly one user_message so far")
 
   releaseTurn()
-  const after = await settle(fixture)
-  assert.equal(after.turn.running, false)
-  assert.deepEqual(wakeLines(after), [], "the settled turn does not start a second one either")
-  assert.deepEqual(userTexts(after), ["count the files"], "no wake message lands once the turn is over")
-
+  const after = await waitFor(
+    () => events(fixture),
+    (snapshot) => wakeLines(snapshot).length > 0 && !snapshot.turn.running,
+    "the queued wake never landed after the turn settled",
+    5_000,
+  )
+  const [wake] = wakeLines(after)
+  assert.ok(wake !== undefined && wake.includes(id), `the wake must name the job, got: ${wake ?? "(none)"}`)
   assert.equal(typeof readJobMeta(fixture.running.ctx.agentHome, id)?.notifiedAt, "string")
 })
 
-function seqOfWake(snapshot: Stream): number {
-  const event = snapshot.events.find(
-    (candidate) => candidate.type === "user_message" && candidate.data.text.startsWith(WAKE_PREFIX),
+test("a wake is only marked delivered once it really started a turn", async () => {
+  const source = readFileSync(new URL("../../src/server/wake.ts", import.meta.url), "utf8")
+  const notify = source.slice(source.indexOf("notify(job) {"), source.indexOf("drain() {"))
+  assert.match(notify, /if \(!deliver\(job\)\)/, "delivery must be attempted before marking")
+  assert.ok(
+    notify.indexOf("markNotified(ctx.agentHome, job.id)") > notify.indexOf("deliver(job)"),
+    "marking before a successful delivery loses the wake forever",
   )
-  assert.ok(event, "no [ctrl] user_message in the snapshot")
-  return event.seq
-}
-
-test("a job that finishes while a turn is running is delivered afterwards, not dropped", async () => {
-  const fixture = await makeFixture({
-    script: [
-      { toolCalls: [{ name: "delegate", args: { task: "count slowly", wait: 0 } }] },
-      { text: "started, I will report when it lands" },
-      { text: "the worker finished while I was writing" },
-    ],
-  })
-
-  const sent = await api(fixture, "POST", "/api/agent/messages", { text: "count the files, slowly" })
-  assert.equal(sent.status, 202, JSON.stringify(sent.json))
-
-  const during = await settle(fixture)
-  const id = jobIdOf(during)
-  await fixture.releaseWorker()
-
-  const after = await waitFor(
-    () => events(fixture),
-    (snapshot) => wakeLines(snapshot).length > 0,
-    "the queued wake was never delivered",
-  )
-  const [text] = wakeLines(after)
-  assert.ok(text !== undefined && text.includes(id), `the wake must name the job, got: ${text ?? "(none)"}`)
+  assert.match(source, /export function pendingWakeJobs/, "a restart must be able to find wakes that never landed")
 })

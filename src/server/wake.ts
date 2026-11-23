@@ -1,6 +1,6 @@
 import { openSession } from "../engine/durable.ts"
 import type { Session } from "../engine/durable.ts"
-import { readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
+import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
@@ -110,12 +110,16 @@ export function createWaker(ctx: AppContext): Waker {
   return {
     notify(job) {
       if (stopped) return
-      if (!markNotified(ctx.agentHome, job.id)) return
+      if (alreadyNotified(ctx.agentHome, job.id)) return
       if (ctx.turns.isRunning(LOG_ID)) {
         pending.push(job)
         return
       }
-      if (!deliver(job)) pending.push(job)
+      if (!deliver(job)) {
+        pending.push(job)
+        return
+      }
+      markNotified(ctx.agentHome, job.id)
     },
     drain() {
       if (stopped) return
@@ -126,6 +130,7 @@ export function createWaker(ctx: AppContext): Waker {
           warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
           return
         }
+        markNotified(ctx.agentHome, job.id)
         pending.shift()
       }
     },
@@ -145,6 +150,21 @@ function proposalForJob(ctx: AppContext, jobId: string): Proposal | undefined {
     warn(`could not look up the proposal for job ${jobId}: ${errorMessage(error)}`)
     return undefined
   }
+}
+
+export function pendingWakeJobs(agentHome: string, limit = 10): JobView[] {
+  const jobs: JobView[] = []
+  for (const job of listJobs(agentHome, { limit })) {
+    if (job.state === "running") continue
+    if (alreadyNotified(agentHome, job.id)) continue
+    jobs.push(job)
+  }
+  return jobs.reverse()
+}
+
+function alreadyNotified(agentHome: string, id: string): boolean {
+  const meta = readJobMeta(agentHome, id)
+  return meta !== undefined && meta.notifiedAt !== undefined && meta.notifiedAt !== ""
 }
 
 function markNotified(agentHome: string, id: string): boolean {
