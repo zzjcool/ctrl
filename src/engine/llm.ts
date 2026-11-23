@@ -20,6 +20,12 @@ export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
 export const DEFAULT_LLM_BASE_URL = "http://localhost:3425/v1"
 export const DEFAULT_MAX_TOKENS = 2048
 
+export const TURN_RETRY_POLICY = {
+  attempts: 5,
+  baseDelayMs: 500,
+  maxDelayMs: 20_000,
+} as const
+
 export interface ResolveApiKeyOptions {
   env?: NodeJS.ProcessEnv
   authPath?: string
@@ -57,6 +63,8 @@ export interface ChatCompletionsClientOptions {
   attempts?: number
 
   baseDelayMs?: number
+
+  maxDelayMs?: number
 
   random?: () => number
   env?: NodeJS.ProcessEnv
@@ -113,8 +121,9 @@ export function createChatCompletionsClient(
   }
 
   const fetchImpl = opts.fetch ?? fetch
-  const attempts = normalizeAttempts(opts.attempts ?? 3)
-  const baseDelayMs = Math.max(0, opts.baseDelayMs ?? 500)
+  const attempts = normalizeAttempts(opts.attempts ?? TURN_RETRY_POLICY.attempts)
+  const baseDelayMs = Math.max(0, opts.baseDelayMs ?? TURN_RETRY_POLICY.baseDelayMs)
+  const maxDelayMs = Math.max(0, opts.maxDelayMs ?? TURN_RETRY_POLICY.maxDelayMs)
   const sleep = opts.sleep ?? delay
   const random = opts.random ?? Math.random
   const reasoningEffort = normalizeEffort(opts.reasoningEffort ?? env.PI_DURABLE_REASONING_EFFORT)
@@ -171,7 +180,7 @@ export function createChatCompletionsClient(
           }
         }
 
-        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError)
       }
 
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
@@ -226,7 +235,7 @@ export function createChatCompletionsClient(
           }
         }
 
-        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, random, sleep)
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError)
       }
 
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
@@ -410,8 +419,23 @@ function finiteNumber(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
 
-function isRetryableStatus(status: number): boolean {
-  return status === 429 || (status >= 500 && status < 600)
+export function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status < 600)
+}
+
+export function parseRetryAfterMs(value: string | null | undefined): number | undefined {
+  if (typeof value !== "string") return undefined
+  const text = value.trim()
+  if (text === "") return undefined
+  const seconds = Number(text)
+  if (Number.isFinite(seconds)) {
+    if (seconds < 0) return undefined
+    return Math.round(seconds * 1000)
+  }
+  const timestamp = Date.parse(text)
+  if (!Number.isFinite(timestamp)) return undefined
+  const waitMs = timestamp - Date.now()
+  return waitMs > 0 ? waitMs : undefined
 }
 
 export const LLM_ERROR_BODY_CHARS = 300
@@ -420,13 +444,15 @@ export class LlmHttpError extends Error {
   readonly status: number
   readonly endpoint: string
   readonly body: string
+  readonly retryAfterMs?: number
 
-  constructor(status: number, endpoint: string, body: string) {
+  constructor(status: number, endpoint: string, body: string, retryAfterMs?: number) {
     super(`HTTP ${status} from ${endpoint}: ${body}`)
     this.name = "LlmHttpError"
     this.status = status
     this.endpoint = endpoint
     this.body = body
+    this.retryAfterMs = retryAfterMs
   }
 }
 
@@ -488,7 +514,8 @@ async function readErrorBody(response: Response): Promise<string> {
 }
 
 async function httpFailure(response: Response, endpoint: string): Promise<LlmHttpError> {
-  return new LlmHttpError(response.status, endpoint, await readErrorBody(response))
+  const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"))
+  return new LlmHttpError(response.status, endpoint, await readErrorBody(response), retryAfterMs)
 }
 
 type ResponseText = { ok: true; text: string } | { ok: false; error: Error }
@@ -674,15 +701,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-async function waitBeforeRetry(
+function retryAfterDelay(error: Error | undefined): number | undefined {
+  if (!(error instanceof LlmHttpError)) return undefined
+  const value = error.retryAfterMs
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined
+  return value
+}
+
+export async function waitBeforeRetry(
   attempt: number,
   baseDelayMs: number,
+  maxDelayMs: number,
   random: () => number,
   sleep: (milliseconds: number) => Promise<void>,
+  lastError?: Error,
 ): Promise<void> {
+  const retryAfterMs = retryAfterDelay(lastError)
   const randomValue = Math.min(1, Math.max(0, random()))
   const backoff = baseDelayMs * 2 ** (attempt - 1)
-  await sleep(backoff * (0.5 + randomValue))
+  const waitMs = retryAfterMs === undefined ? backoff * (0.5 + randomValue) : Math.min(retryAfterMs, maxDelayMs)
+  const status = lastError instanceof LlmHttpError ? String(lastError.status) : "network"
+  const retryAfter = retryAfterMs === undefined ? "no" : String(Math.round(retryAfterMs))
+  process.stderr.write(`ctrl: llm.retry attempt=${attempt} status=${status} waitMs=${Math.round(waitMs)} retryAfter=${retryAfter}\n`)
+  await sleep(waitMs)
 }
 
 function normalizeAttempts(value: number): number {
