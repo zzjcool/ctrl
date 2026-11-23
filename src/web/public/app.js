@@ -647,6 +647,23 @@ const cardOf = new WeakMap()
 
 const JOB_ID_RE = /\b\d{8}T\d{6}Z-[a-z0-9]{4,12}\b/i
 
+function appendTextWithJobLinks(parent, text) {
+  const pattern = new RegExp(JOB_ID_RE.source, "gi")
+  let last = 0
+  let match = pattern.exec(text)
+  while (match !== null) {
+    if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)))
+    const id = match[0]
+    const span = el("span", "job-id is-link", id)
+    span.dataset.jobId = id
+    span.title = "查看这个 job"
+    parent.appendChild(span)
+    last = match.index + id.length
+    match = pattern.exec(text)
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)))
+}
+
 function jobIdOf(data) {
   for (const candidate of [data?.id, data?.jobId, data?.job_id, data?.job]) {
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
@@ -720,6 +737,8 @@ function registerJob(card, id) {
   card.jobId = id
   card.idEl.textContent = id
   card.idEl.title = id
+  card.idEl.dataset.jobId = id
+  card.idEl.classList.add("is-link")
   const cards = state.jobs.get(id)
   if (!cards) state.jobs.set(id, [card])
   else if (!cards.includes(card)) cards.push(card)
@@ -910,7 +929,7 @@ function buildRow(event) {
         row.classList.add("row-system")
         const line = el("p", "system-text")
         line.appendChild(el("span", "system-mark", "⌃"))
-        line.appendChild(document.createTextNode(text.slice(6).trim()))
+        appendTextWithJobLinks(line, text.slice(6).trim())
         body.appendChild(line)
         break
       }
@@ -920,7 +939,7 @@ function buildRow(event) {
       if (parsed.text) {
         const line = el("p", "user-text")
         line.appendChild(el("span", "user-mark", "›"))
-        line.appendChild(document.createTextNode(parsed.text))
+        appendTextWithJobLinks(line, parsed.text)
         body.appendChild(line)
       }
       if (parsed.images.length > 0) {
@@ -2874,3 +2893,112 @@ async function boot() {
 }
 
 void boot()
+
+const JOB_DRAWER_API = "/api/jobs/"
+
+let drawerJobId = ""
+let drawerTimer = 0
+
+function drawerEls() {
+  return {
+    root: document.getElementById("job-drawer"),
+    backdrop: document.getElementById("job-drawer-backdrop"),
+    close: document.getElementById("job-drawer-close"),
+    title: document.getElementById("job-drawer-title"),
+    badge: document.getElementById("job-drawer-badge"),
+    task: document.getElementById("job-drawer-task"),
+    meta: document.getElementById("job-drawer-meta"),
+    lines: document.getElementById("job-drawer-lines"),
+    hint: document.getElementById("job-drawer-hint"),
+    log: document.getElementById("job-drawer-log"),
+  }
+}
+
+function closeJobDrawer() {
+  drawerJobId = ""
+  window.clearTimeout(drawerTimer)
+  drawerTimer = 0
+  const els = drawerEls()
+  if (els.root) els.root.hidden = true
+}
+
+function fillJobDrawer(els, detail) {
+  const job = detail.job || {}
+  els.title.textContent = job.id || drawerJobId
+  const state = job.state || ""
+  els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
+  els.badge.dataset.state = state
+  els.task.textContent = job.task || ""
+  els.meta.textContent = ""
+  const rows = [
+    ["状态", state],
+    ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
+    ["开始", job.startedAt ? new Date(job.startedAt).toLocaleString() : "—"],
+    ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
+  ]
+  for (const [key, value] of rows) {
+    const dt = el("dt", "", key)
+    const dd = el("dd", "", value)
+    els.meta.append(dt, dd)
+  }
+  els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+  els.hint.textContent = detail.truncated ? "只显示末尾，完整日志在 job 目录" : ""
+  const log = String(detail.log || "")
+  const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
+  els.log.textContent = log === "" ? "(还没有输出)" : log
+  if (stick) els.log.scrollTop = els.log.scrollHeight
+}
+
+async function refreshJobDrawer() {
+  if (drawerJobId === "") return
+  const els = drawerEls()
+  try {
+    const detail = await request(JOB_DRAWER_API + encodeURIComponent(drawerJobId))
+    if (drawerJobId === "") return
+    fillJobDrawer(els, detail)
+    const state = detail.job && detail.job.state
+    window.clearTimeout(drawerTimer)
+    drawerTimer = state === "running" ? window.setTimeout(() => void refreshJobDrawer(), 2000) : 0
+  } catch {
+    els.log.textContent = "读不到这个 job 的日志"
+  }
+}
+
+function openJobDrawer(id) {
+  const jobId = String(id || "").trim()
+  if (jobId === "") return
+  drawerJobId = jobId
+  const els = drawerEls()
+  if (!els.root) return
+  els.root.hidden = false
+  els.log.textContent = "读取中…"
+  void refreshJobDrawer()
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return
+  const els = drawerEls()
+  if (els.root && !els.root.hidden) {
+    event.preventDefault()
+    closeJobDrawer()
+  }
+})
+
+for (const [name, handler] of [
+  ["job-drawer-close", closeJobDrawer],
+  ["job-drawer-backdrop", closeJobDrawer],
+]) {
+  const node = document.getElementById(name)
+  if (node) node.addEventListener("click", handler)
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target
+  if (!(target instanceof Element)) return
+  const holder = target.closest("[data-job-id]")
+  if (!holder) return
+  const id = holder.getAttribute("data-job-id")
+  if (!id) return
+  event.preventDefault()
+  openJobDrawer(id)
+})

@@ -168,8 +168,8 @@ export async function handleApiRequest(
       return true
     }
 
-    if (url.pathname === "/api/jobs") {
-      handleJobsRoute(response, ctx, method)
+    if (segments[0] === "api" && segments[1] === "jobs") {
+      handleJobsRoute(response, ctx, method, segments[2] ?? "")
       return true
     }
 

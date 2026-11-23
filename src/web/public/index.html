@@ -224,6 +224,23 @@
         </div>
       </div>
     </div>
+    <div class="job-drawer" id="job-drawer" hidden>
+      <div class="job-drawer-backdrop" id="job-drawer-backdrop"></div>
+      <section class="job-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="job-drawer-title">
+        <header class="job-drawer-head">
+          <h2 class="job-drawer-title is-mono" id="job-drawer-title">job</h2>
+          <span class="job-drawer-badge" id="job-drawer-badge"></span>
+          <button class="job-drawer-close" id="job-drawer-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="job-drawer-task" id="job-drawer-task"></p>
+        <dl class="job-drawer-meta" id="job-drawer-meta"></dl>
+        <div class="job-drawer-loghead">
+          <span id="job-drawer-lines">日志</span>
+          <span class="job-drawer-hint" id="job-drawer-hint"></span>
+        </div>
+        <pre class="job-drawer-log is-mono" id="job-drawer-log"></pre>
+      </section>
+    </div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

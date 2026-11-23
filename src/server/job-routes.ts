@@ -10,13 +10,41 @@ const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000
 const TRUNCATION_MARK = "…"
 
-export function handleJobsRoute(response: ServerResponse, ctx: AppContext, method: string): void {
+export const DETAIL_MAX_CHARS = 60_000
+
+export const DETAIL_TAIL_CHARS = 400
+
+export function handleJobsRoute(response: ServerResponse, ctx: AppContext, method: string, id = ""): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
   }
+  if (id !== "") {
+    handleJobDetail(response, ctx, id)
+    return
+  }
   sendJson(response, 200, {
     jobs: listJobs(ctx.agentHome, { limit: DEFAULT_LIST_LIMIT }).map((job) => jobSummary(job, ctx.agentHome)),
+  })
+}
+
+function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string): void {
+  const job = listJobs(ctx.agentHome, { limit: DEFAULT_LIST_LIMIT }).find((candidate) => candidate.id === id)
+  if (job === undefined) {
+    sendJson(response, 404, { error: `no such job: ${id}` })
+    return
+  }
+  const raw = readJobLogRaw(ctx.agentHome, id, DETAIL_MAX_CHARS * 4)
+  const full = renderStream(raw, { maxLines: 0 }).trimEnd()
+  const lines = full === "" ? [] : full.split("\n")
+  const clipped = full.length > DETAIL_MAX_CHARS ? full.slice(full.length - DETAIL_MAX_CHARS) : full
+  const truncated = clipped.length < full.length
+  sendJson(response, 200, {
+    job: jobSummary(job, ctx.agentHome),
+    log: clipped,
+    lines: lines.length,
+    truncated,
+    tail: lines.slice(-DETAIL_TAIL_CHARS).join("\n"),
   })
 }
 
