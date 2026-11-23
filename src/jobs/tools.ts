@@ -14,6 +14,12 @@ import { renderStream } from "./stream.ts"
 
 export const DEFAULT_WAIT_MS = 30_000
 
+export const DELEGATE_WAIT_MS = 0
+
+export const DELEGATE_MAX_WAIT_MS = 15_000
+
+export const DELEGATE_TIMEOUT_MS = 25_000
+
 export const MAX_WAIT_MS = 120_000
 
 export const JOB_STATUS_TIMEOUT_MS = 130_000
@@ -107,11 +113,11 @@ export function renderJobStatus(
 
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   const { runner, agentHome } = opts
-  const polls = new Map<string, { count: number; at: number }>()
 
   return [
     {
       name: "delegate",
+      timeoutMs: DELEGATE_TIMEOUT_MS,
       description:
         "Hand a task to a background pi worker and return immediately with a job id. " +
         "You cannot edit files or run commands yourself: reading, searching, running tests and " +
@@ -127,6 +133,12 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           cwd: { type: "string", description: "Working directory for the worker. Default: the agent's workspace." },
           model: { type: "string", description: "Model for the worker. Default: this agent's model." },
           thinking: { type: "string", description: "Thinking budget for the worker: off|low|medium|high|max." },
+          wait: {
+            type: "integer",
+            minimum: 0,
+            maximum: DELEGATE_MAX_WAIT_MS,
+            description: `Block this many ms for a fast job to finish before returning (default ${DELEGATE_WAIT_MS}: return at once with the job id).`,
+          },
         },
         ["task"],
       ),
@@ -143,8 +155,8 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           )
           if (!reply.ok || reply.id === undefined) return reply
 
-          const wait = waitMs(args.wait)
-          const job = await waitForJob(agentHome, reply.id, wait)
+          const wait = Math.min(waitMs(args.wait), DELEGATE_MAX_WAIT_MS)
+          const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
           if (job === undefined || job.state === "running") {
             return { ok: true, output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.` }
           }
@@ -197,7 +209,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (job.state === "running") {
             return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES }) }
           }
-          polls.delete(id)
           return { ok: true, output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full }) }
         })
       },
