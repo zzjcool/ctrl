@@ -8,7 +8,7 @@ import {
   addMemory,
   cleanKindHint,
   keywords,
-  searchMemories,
+  listMemories,
   supersedeMemory,
   type MemoryRow,
 } from "./memories.ts"
@@ -638,7 +638,7 @@ function relevantMemories(db: DatabaseSync, batch: DreamBatch): MemoryRow[] {
   }
   const query = [...words].sort((a, b) => b.length - a.length).slice(0, 12).join(" ")
   if (query.trim() === "") return []
-  return searchMemories(db, query, { limit: DREAM_EXISTING_MEMORIES })
+  return listMemories(db, { query, limit: DREAM_EXISTING_MEMORIES })
 }
 
 export interface DreamRunRow {

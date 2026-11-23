@@ -23,11 +23,9 @@ export const MAX_SEARCH_TERMS = 64
 
 const TERM_CANDIDATES = 40
 
-export const RELEVANCE_FLOOR_SHARE = 0.35
+export const RELEVANCE_FLOOR = 0.5
 
-export const QUERY_COVERAGE_FLOOR = 0.1
-
-export const COVERAGE_HEAD_CHARS = 24
+export const COVERAGE_QUERY_CAP = 24
 
 const QUERY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   lesson: ["经验", "教训"],
@@ -169,14 +167,14 @@ export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): 
   if (query === "") {
     return sortByWeight(rows, opts.now ?? new Date()).slice(0, limit)
   }
-  return matchRows(rows, query, opts.now ?? new Date()).slice(0, limit)
+  return matchRows(rows, query).slice(0, limit)
 }
 
 export function searchMemoriesScored(
   db: DatabaseSync,
   query: string,
   opts: ListMemoriesOptions = {},
-): Array<{ row: MemoryRow; score: number }> {
+): ScoredMemory[] {
   const limit = clampLimit(opts.limit)
   const trimmed = query.trim()
   const now = opts.now ?? new Date()
@@ -184,7 +182,7 @@ export function searchMemoriesScored(
   if (trimmed === "") {
     return sortByWeight(selectRows(db, includeSuperseded), now)
       .slice(0, limit)
-      .map((row) => ({ row, score: weight(row, now) }))
+      .map((row) => ({ row, score: weight(row, now), covered: 0 }))
   }
 
   const terms = searchTerms(trimmed)
@@ -193,7 +191,7 @@ export function searchMemoriesScored(
   const indexed = ensureMemoryIndex(db)
 
   const candidates = candidateRows(db, terms, includeSuperseded, indexed)
-  return admitRelevant(rankScored(candidates, terms, now, trimmed), trimmed, limit)
+  return admitRelevant(rankScored(candidates, terms, trimmed), limit)
 }
 
 export interface ScoredMemory {
@@ -202,15 +200,10 @@ export interface ScoredMemory {
   covered: number
 }
 
-export function admitRelevant(ranked: ScoredMemory[], query: string, limit: number): ScoredMemory[] {
-  const top = ranked[0]
-  if (top === undefined) return []
-  const floor = top.score * RELEVANCE_FLOOR_SHARE
-  const head = Math.min(Math.max(1, charLength(normalizeMemoryText(query))), COVERAGE_HEAD_CHARS)
+export function admitRelevant(ranked: ScoredMemory[], limit: number): ScoredMemory[] {
   const kept: ScoredMemory[] = []
   for (const entry of ranked) {
-    if (entry.score < floor) break
-    if (entry.covered / head < QUERY_COVERAGE_FLOOR) continue
+    if (entry.score < RELEVANCE_FLOOR) break
     kept.push(entry)
     if (kept.length >= limit) break
   }
@@ -291,23 +284,38 @@ function findDuplicate(db: DatabaseSync, text: string): MemoryRow | undefined {
   return undefined
 }
 
-function rankScored(rows: MemoryRow[], terms: string[], now: Date, query: string): ScoredMemory[] {
-  const scored: ScoredMemory[] = []
+function rankScored(rows: MemoryRow[], terms: string[], query: string): ScoredMemory[] {
   const normalizedQuery = normalizeMemoryText(query)
+  const scale = coverageScale(normalizedQuery)
+  const scored: ScoredMemory[] = []
   for (const row of rows) {
     const haystack = haystackOf(row)
-    let hits = 0
     const matched: string[] = []
     for (const term of terms) {
       if (term === "" || !haystack.includes(normalizeMemoryText(term))) continue
-      hits += charLength(term)
       matched.push(term)
     }
-    if (hits === 0) continue
-    scored.push({ row, score: hits * weight(row, now), covered: queryCoverage(haystack, matched, normalizedQuery) })
+    if (matched.length === 0) continue
+    const covered = queryCoverage(haystack, matched, normalizedQuery)
+    scored.push({ row, score: coverageScore(covered, scale), covered })
   }
-  scored.sort((a, b) => b.score - a.score || b.row.importance - a.row.importance || b.row.updatedAt.localeCompare(a.row.updatedAt))
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.covered - a.covered ||
+      b.row.importance - a.row.importance ||
+      b.row.updatedAt.localeCompare(a.row.updatedAt),
+  )
   return scored
+}
+
+function coverageScale(normalizedQuery: string): number {
+  return Math.min(Math.max(1, charLength(normalizedQuery)), COVERAGE_QUERY_CAP)
+}
+
+function coverageScore(covered: number, scale: number): number {
+  if (covered <= 0) return 0
+  return covered / scale
 }
 
 function queryCoverage(haystack: string, matched: string[], normalizedQuery: string): number {
@@ -337,9 +345,9 @@ function queryCoverage(haystack: string, matched: string[], normalizedQuery: str
   return covered + unanchored
 }
 
-function matchRows(rows: MemoryRow[], query: string, now: Date): MemoryRow[] {
+function matchRows(rows: MemoryRow[], query: string): MemoryRow[] {
   const terms = searchTerms(query)
-  return terms.length === 0 ? [] : rankScored(rows, terms, now, query).map((entry) => entry.row)
+  return terms.length === 0 ? [] : rankScored(rows, terms, query).map((entry) => entry.row)
 }
 
 function haystackOf(row: MemoryRow): string {
