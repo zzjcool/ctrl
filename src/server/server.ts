@@ -503,6 +503,15 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     retryTimer.unref?.()
     ctx.turns.onSettled(() => {
       ctx.wake?.drain()
+      flushPendingWake({
+        db: () => ctx.memory.handle(),
+        inject: (text) => {
+          const log = openSession(LOG_ID, { home: ctx.agentHome })
+          if (!ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))) {
+            throw new Error("a turn is already running for this agent")
+          }
+        },
+      })
     })
   }
 
