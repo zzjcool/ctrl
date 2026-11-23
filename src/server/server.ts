@@ -504,21 +504,22 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     )
     ctx.scheduler.tick()
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
-    retryTimer = setInterval(() => retryPendingTurn(), PENDING_RETRY_MS)
-    retryTimer.unref?.()
-    ctx.turns.onSettled(() => {
-      ctx.wake?.drain()
-      flushPendingWake({
-        db: () => ctx.memory.handle(),
-        inject: (text) => {
-          const log = openSession(LOG_ID, { home: ctx.agentHome })
-          if (!ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))) {
-            throw new Error("a turn is already running for this agent")
-          }
-        },
-      })
-    })
   }
+
+  retryTimer = setInterval(() => retryPendingTurn(), PENDING_RETRY_MS)
+  retryTimer.unref?.()
+  ctx.turns.onSettled(() => {
+    ctx.wake?.drain()
+    flushPendingWake({
+      db: () => ctx.memory.handle(),
+      inject: (text) => {
+        const log = openSession(LOG_ID, { home: ctx.agentHome })
+        if (!ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))) {
+          throw new Error("a turn is already running for this agent")
+        }
+      },
+    })
+  })
 
   const retryPendingTurn = (): void => {
     ctx.wake?.drain()

@@ -876,10 +876,14 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
     piBin: fixture.piBin,
   })
 
+  const restarted = await settle()
   const detail = await api("GET", "/api/agent")
   assert.equal(detail.status, 200, detail.text)
   assert.equal(detail.json.agent, AGENT)
-  assert.equal(detail.json.session.eventCount, beforeRestart.total, "the log survived")
+  assert.ok(
+    detail.json.session.eventCount >= beforeRestart.total,
+    "the log survived, and the boot sweep may have appended a wake that never landed",
+  )
   assert.equal(detail.json.session.model, "fake-model", "the model is the one the log recorded")
   assert.equal(detail.json.session.cwd, fixture.workspace, "the workspace is remembered in ctrl.json")
   assert.deepEqual(detail.json.resumePoint, { kind: "clean" })

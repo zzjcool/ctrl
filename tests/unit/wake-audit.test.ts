@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -195,4 +196,13 @@ test("a wake parked during a turn is delivered by a drain, not by the next turn"
   assert.equal(waker.queued(), 0, "a job that is already marked delivered is never queued twice")
 
   waker.stop()
+})
+
+test("the wake drain timer is built even when the scheduler is switched off", () => {
+  const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
+  const branch = source.indexOf("if (schedulerConfig.enabled !== false) {")
+  const timerAt = source.indexOf("retryTimer = setInterval")
+  assert.ok(branch > 0 && timerAt > 0)
+  const branchEnd = source.indexOf("\n  }\n", branch)
+  assert.ok(timerAt > branchEnd, "the drain timer must not live inside the scheduler branch")
 })
