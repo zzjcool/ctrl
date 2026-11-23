@@ -56,6 +56,7 @@ import { notifyScheduler } from "./scheduler-hook.ts"
 import { sendJson, serveStatic } from "./http.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
   createScheduler,
@@ -138,6 +139,7 @@ export interface SchedulerConfig {
   debounceMs?: number
   cooldownMs?: number
   maxAttemptsPerDay?: number
+  tickMs?: number
 }
 
 export interface SelfEditConfig {
@@ -466,8 +468,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         debounceMs: positiveOr(schedulerConfig.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS),
         cooldownMs: positiveOr(schedulerConfig.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS),
         maxAttemptsPerDay: positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
+        tickMs: positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
       },
     )
+    ctx.scheduler.tick()
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
   }
 

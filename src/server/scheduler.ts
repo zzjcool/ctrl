@@ -11,6 +11,8 @@ export const DEFAULT_SCHEDULER_DEBOUNCE_MS = 2_000
 export const DEFAULT_SCHEDULER_COOLDOWN_MS = 60_000
 export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
 
+export const DEFAULT_SCHEDULER_TICK_MS = 300_000
+
 export const SCHEDULER_UNLOCK_LINES = 3
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
@@ -33,6 +35,7 @@ export interface SchedulerOptions {
   debounceMs?: number
   cooldownMs?: number
   maxAttemptsPerDay?: number
+  tickMs?: number
 }
 
 export interface SchedulerStats {
@@ -211,6 +214,15 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(schedulerIdleLine(waiting, topKind(counts)))
   }
 
+  const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
+  let ticker: ReturnType<typeof setInterval> | undefined
+  if (tickMs > 0) {
+    ticker = setInterval(() => {
+      tick()
+    }, tickMs)
+    ticker.unref?.()
+  }
+
   return {
     notify(source) {
       if (stopped) return
@@ -225,6 +237,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     stop() {
       stopped = true
       pending = false
+      if (ticker !== undefined) {
+        clearInterval(ticker)
+        ticker = undefined
+      }
       if (timer === undefined) return
       clearTimeout(timer)
       timer = undefined
