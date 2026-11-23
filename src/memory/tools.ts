@@ -1,7 +1,16 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage } from "./events.ts"
-import { FOCUS_STATES, isFocusState, upsertFocus, type FocusItem } from "./focus.ts"
+import {
+  BLOCKED_REF_KINDS,
+  DEFAULT_FOCUS_STATE,
+  FOCUS_STATES,
+  getFocus,
+  isFocusState,
+  normalizeBlockedRefs,
+  upsertFocus,
+  type FocusItem,
+} from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
 
@@ -135,6 +144,10 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
       "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
       "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
+      "`blocked_by` is what the item is waiting on: focus (another item id), job (a job id), proposal (a " +
+      "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp). " +
+      "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
+      "`evidence` that unblocked you. " +
       "It answers with the item it wrote, including its id.",
     parameters: schema(
       {
@@ -154,6 +167,29 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         accept: { type: "string", description: "How you will know the item is finished." },
         why: { type: "string", description: "What is blocking the item." },
         reason: { type: "string", description: "Why the item was abandoned." },
+        blocked_by: {
+          type: "array",
+          description:
+            "What the item is waiting on. Each entry is {kind:'focus',id}, {kind:'job',id}, " +
+            "{kind:'proposal',id}, {kind:'user',note} or {kind:'signal',name,until}.",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: [...BLOCKED_REF_KINDS] },
+              id: { type: "string", description: "focus, job or proposal id." },
+              note: { type: "string", description: "What you are waiting for from the user (kind user)." },
+              name: { type: "string", description: "Signal name (kind signal)." },
+              until: { type: "string", description: "ISO timestamp the signal is due at (kind signal)." },
+            },
+            required: ["kind"],
+            additionalProperties: false,
+          },
+        },
+        clear_blocked_by: {
+          type: "boolean",
+          description:
+            "Set true to drop every blocked_by entry. Needs non-empty evidence: what unblocked the item.",
+        },
       },
       [],
     ),
@@ -179,6 +215,18 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         const accept = typeof args.accept === "string" ? args.accept : undefined
         const why = typeof args.why === "string" ? args.why : undefined
         const reason = typeof args.reason === "string" ? args.reason : undefined
+        const blockedBy = Array.isArray(args.blocked_by) ? normalizeBlockedRefs(args.blocked_by) : undefined
+        const clearBlockedBy = args.clear_blocked_by === true
+        const target = id === undefined || id === "" ? undefined : getFocus(db, id)
+        const nextState = rawState !== undefined && rawState !== "" ? rawState : target?.state ?? DEFAULT_FOCUS_STATE
+        const nextRefs = clearBlockedBy ? [] : blockedBy ?? target?.blockedBy ?? []
+        if (nextState === "blocked" && !clearBlockedBy && nextRefs.length === 0) {
+          return {
+            ok: true,
+            output:
+              "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)",
+          }
+        }
         const item = upsertFocus(db, {
           ...(id !== undefined && id !== "" ? { id } : {}),
           ...(text !== undefined && text !== "" ? { text } : {}),
@@ -187,6 +235,8 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(accept !== undefined ? { accept } : {}),
           ...(why !== undefined ? { why } : {}),
           ...(reason !== undefined ? { reason } : {}),
+          ...(blockedBy !== undefined ? { blockedBy } : {}),
+          ...(clearBlockedBy ? { clearBlockedBy } : {}),
           source: "agent",
         })
         return { ok: true, output: renderFocus(item) }

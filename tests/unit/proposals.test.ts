@@ -361,7 +361,7 @@ test("an old memory database gains the proposals table on open", async () => {
 
   const db = openMemoryDb(file)
   dbs.push(db)
-  assert.equal(SCHEMA_VERSION, 6)
+  assert.equal(SCHEMA_VERSION, 7)
   assert.equal(schemaVersion(db), SCHEMA_VERSION)
   const row = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'proposals'").get() as
     | { name?: unknown }
@@ -482,7 +482,7 @@ test("opening a legacy database adds reason and backfills it from the old error 
   assert.equal(getProposal(db, "crash")?.reason, "worker_failed")
   assert.equal(getProposal(db, "clean")?.reason, "green")
   assert.equal(getProposal(db, "null-error")?.reason, "green")
-  assert.equal(schemaVersion(db), 6)
+  assert.equal(schemaVersion(db), 7)
 
   db.prepare("UPDATE proposals SET reason = 'verification_failed' WHERE id = 'clean'").run()
   db.close()
@@ -491,5 +491,5 @@ test("opening a legacy database adds reason and backfills it from the old error 
   dbs.push(reopened)
   assert.equal(getProposal(reopened, "clean")?.reason, "verification_failed", "the backfill does not rerun on every boot")
   assert.equal(getProposal(reopened, "slow")?.reason, "timeout")
-  assert.equal(schemaVersion(reopened), 6)
+  assert.equal(schemaVersion(reopened), 7)
 })

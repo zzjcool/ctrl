@@ -3,8 +3,17 @@ import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamLlm, DreamResult } from "../memory/dream.ts"
-import { FOCUS_STATES, FocusError, completeFocus, isFocusState, listFocus, upsertFocusStrict } from "../memory/focus.ts"
-import type { FocusItem } from "../memory/focus.ts"
+import {
+  FOCUS_STATES,
+  FocusError,
+  completeFocus,
+  isFocusState,
+  listFocus,
+  normalizeBlockedRefs,
+  resolveBlocked,
+  upsertFocusStrict,
+} from "../memory/focus.ts"
+import type { BlockedRef, FocusItem } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
@@ -90,13 +99,13 @@ async function handleFocus(
     return
   }
   if (id === undefined) {
-    await handleFocusRoot(request, response, db, url, method)
+    await handleFocusRoot(request, response, ctx, url, method)
     return
   }
   if (method === "DELETE") {
     const item = completeFocus(db, id)
     if (item === undefined) throw new HttpError(404, "focus item not found")
-    sendJson(response, 200, { item: focusView(item) })
+    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
     return
   }
   methodNotAllowed(response, method)
@@ -105,16 +114,17 @@ async function handleFocus(
 async function handleFocusRoot(
   request: IncomingMessage,
   response: ServerResponse,
-  db: DatabaseSync,
+  ctx: AppContext,
   url: URL,
   method: string,
 ): Promise<void> {
+  const db = requireMemoryDb(ctx)
   if (method === "GET") {
     const items = listFocus(db, {
       includeDone: url.searchParams.get("all") === "1",
       limit: intParam(url.searchParams.get("limit")) ?? undefined,
     })
-    sendJson(response, 200, { items: items.map(focusView) })
+    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome)) })
     return
   }
   if (method === "POST") {
@@ -130,6 +140,7 @@ async function handleFocusRoot(
     if (body.evidence !== undefined && (!Array.isArray(body.evidence) || body.evidence.some((value) => typeof value !== "string"))) {
       throw new HttpError(400, "evidence must be an array of strings")
     }
+    const blockedBy = routeBlockedBy(body.blocked_by)
     let item: FocusItem
     try {
       item = upsertFocusStrict(db, {
@@ -140,6 +151,8 @@ async function handleFocusRoot(
         ...(typeof body.accept === "string" ? { accept: body.accept } : {}),
         ...(typeof body.why === "string" ? { why: body.why } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+        ...(blockedBy !== undefined ? { blockedBy } : {}),
+        ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
         source: "user",
       })
     } catch (error) {
@@ -149,10 +162,21 @@ async function handleFocusRoot(
       }
       throw error
     }
-    sendJson(response, 200, { item: focusView(item) })
+    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
     return
   }
   methodNotAllowed(response, method)
+}
+
+function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new HttpError(400, "blocked_by must be an array of refs")
+  for (const entry of value) {
+    if (normalizeBlockedRefs([entry]).length === 0) {
+      throw new HttpError(400, "blocked_by entries need kind plus id, note, or name and until")
+    }
+  }
+  return normalizeBlockedRefs(value)
 }
 
 async function handleMemories(
@@ -271,7 +295,8 @@ function usageDays(raw: string): number {
   return parsed
 }
 
-function focusView(item: FocusItem): Record<string, unknown> {
+function focusView(item: FocusItem, db: DatabaseSync, agentHome: string): Record<string, unknown> {
+  const blocked = resolveBlocked({ db, agentHome }, item)
   return {
     id: item.id,
     text: item.text,
@@ -282,6 +307,8 @@ function focusView(item: FocusItem): Record<string, unknown> {
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
     ...(item.why !== undefined ? { why: item.why } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
+    ready: blocked.ready,
+    blockedBy: blocked.blockedBy,
   }
 }
 

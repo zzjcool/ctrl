@@ -463,8 +463,8 @@ test("a five-era proposals table is migrated to v6 with honest statuses", async 
 
   const db = openMemoryDb(file)
   dbs.push(db)
-  assert.equal(SCHEMA_VERSION, 6)
-  assert.equal(schemaVersion(db), 6)
+  assert.equal(SCHEMA_VERSION, 7)
+  assert.equal(schemaVersion(db), 7)
 
   const columns = (db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>).map((row) =>
     String(row.name ?? ""),
@@ -488,7 +488,7 @@ test("a five-era proposals table is migrated to v6 with honest statuses", async 
   assert.equal(getProposal(reopened, "green")?.status, "open")
   assert.equal(getProposal(reopened, "green")?.error, undefined)
   assert.equal(getProposal(reopened, "red")?.status, "failed")
-  assert.equal(schemaVersion(reopened), 6)
+  assert.equal(schemaVersion(reopened), 7)
 })
 
 test("reasonFor names the one reason that explains a proposal", () => {
