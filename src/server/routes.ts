@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { appendRecord, createMemoryStore, eventsReadStats, resolvePaths } from "../engine/durable.ts"
 import type { AgentMemory, LlmClient, MemoryKind, SessionEvent, ToolSpec } from "../engine/durable.ts"
 import type { JobRunner } from "../jobs/runner.ts"
+import type { LiveJobsHandle } from "../jobs/attach.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
 import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
@@ -30,6 +31,7 @@ export interface AppContext {
   defaultModel: string
   jobs: JobRunner
   jobTimeoutMinutes: number
+  liveJobs?: LiveJobsHandle
   wake: Waker
   heartbeat: Heartbeat
   scheduler?: Scheduler

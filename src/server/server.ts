@@ -13,9 +13,11 @@ import {
   JobRunner,
 } from "../jobs/runner.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
+import { attachLiveJobs } from "../jobs/attach.ts"
 import { countRunning } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
+import { getPendingEdit } from "../memory/pending-edits.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
 import {
   MAX_FOCUS_LIMIT,
@@ -288,10 +290,22 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   })
   bootTrace("context:post-boot-failed")
 
+  const hasPendingEdit = (jobId: string): boolean =>
+    withDb(memory, false, (db) => getPendingEdit(db, jobId) !== undefined)
+
+  ctx.liveJobs = attachLiveJobs({
+    agentHome: ensured.home,
+    exitHandler: () => runner.onExit,
+    hasPendingEdit,
+    warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+  })
+  process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
+
   try {
     reconcileOrphanedJobs({
       agentHome: ensured.home,
       livePids: () => runner.livePids(),
+      hasPendingEdit,
       warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
     })
   } catch (error) {
@@ -621,6 +635,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     url: `http://${host}:${port}`,
     close: async () => {
 
+      ctx.liveJobs?.stop()
       ctx.wake.stop()
       ctx.heartbeat.stop()
       ctx.scheduler?.stop()

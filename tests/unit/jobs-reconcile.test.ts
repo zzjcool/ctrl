@@ -175,3 +175,43 @@ test("a dry run reports the same jobs without touching the disk", async () => {
   assert.equal(await rawMeta(home, id), before)
   assert.match(warnings[0] ?? "", /would be marked orphaned \(dry run\)$/)
 })
+
+test("a dead pid that still owns a pending self-edit is left to attach", async () => {
+  const home = await makeAgentHome()
+  const pid = deadPid()
+  const id = await seedJob(home, "20261120T080009Z-pend01", { pid })
+  const before = await rawMeta(home, id)
+  const asked: string[] = []
+
+  const marked = reconcileOrphanedJobs({
+    agentHome: home,
+    hasPendingEdit: (jobId) => {
+      asked.push(jobId)
+      return jobId === id
+    },
+    warn: () => {},
+  })
+
+  assert.deepEqual(marked, [])
+  assert.deepEqual(asked, [id])
+  assert.equal(await rawMeta(home, id), before, "the job with a pending self-edit is byte-for-byte untouched")
+  assert.equal(readJob(home, id)?.state, "lost", "attach takes the job over from here")
+})
+
+test("a throwing hasPendingEdit does not hide an orphaned job", async () => {
+  const home = await makeAgentHome()
+  const id = await seedJob(home, "20261120T080010Z-pend02")
+  const warnings: string[] = []
+
+  const marked = reconcileOrphanedJobs({
+    agentHome: home,
+    hasPendingEdit: () => {
+      throw new Error("db is gone")
+    },
+    warn: (message) => warnings.push(message),
+  })
+
+  assert.deepEqual(marked, [id])
+  assert.equal(readJobMeta(home, id)?.orphaned, true)
+  assert.match(warnings[0] ?? "", /could not check the pending self-edit for job .*db is gone/)
+})

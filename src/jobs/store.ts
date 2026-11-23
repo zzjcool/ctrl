@@ -36,6 +36,8 @@ export interface JobMeta {
   orphaned?: boolean
 
   orphanReason?: string
+
+  recovered?: boolean
 }
 
 export interface JobView extends JobMeta {
@@ -123,6 +125,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (typeof meta.notifiedAt === "string" && meta.notifiedAt !== "") record.notifiedAt = meta.notifiedAt
   if (meta.orphaned === true) record.orphaned = true
   if (typeof meta.orphanReason === "string" && meta.orphanReason !== "") record.orphanReason = meta.orphanReason
+  if (meta.recovered === true) record.recovered = true
 
   const tmp = `${paths.metaPath}.tmp`
   writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8")
@@ -158,6 +161,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (typeof candidate.notifiedAt === "string" && candidate.notifiedAt !== "") meta.notifiedAt = candidate.notifiedAt
     if (candidate.orphaned === true) meta.orphaned = true
     if (typeof candidate.orphanReason === "string" && candidate.orphanReason !== "") meta.orphanReason = candidate.orphanReason
+    if (candidate.recovered === true) meta.recovered = true
     return meta
   } catch {
     return undefined
@@ -182,6 +186,7 @@ export function isProcessAlive(pid: number): boolean {
 
 export function deriveState(meta: JobMeta): JobState {
   if (meta.orphaned === true) return "exited"
+  if (meta.recovered === true) return "exited"
   const finished = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
   if (finished) {
     if (typeof meta.signal === "string" && meta.signal !== "") return "killed"
