@@ -564,7 +564,7 @@ function buildSdkTools(
       label: tool.name,
       description: tool.description,
       parameters: relaxSchema(tool.parameters) as never,
-      executionMode: "sequential" as const,
+      executionMode: (tool.parallel === true ? "parallel" : "sequential") as "sequential",
       execute: async (toolCallId: string, params: never) => {
         const args = (params ?? {}) as Record<string, unknown>
         const call: ToolCall = { callId: toolCallId, name: tool.name, args }

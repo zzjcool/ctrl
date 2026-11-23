@@ -189,5 +189,7 @@ export interface ToolSpec {
 
   hidden?: boolean
   timeoutMs?: number
+
+  parallel?: boolean
   execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>
 }

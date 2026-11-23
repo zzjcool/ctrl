@@ -74,6 +74,7 @@ const tools: ToolSpec[] = [
   },
   {
     name: "recall",
+    parallel: true,
     description:
       "Search long-term memory for relevant entries. kinds=[skill] also returns lessons, since lessons are " +
       "skill-shaped knowledge; kinds=[lesson] returns only lessons.",

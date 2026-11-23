@@ -154,6 +154,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     {
       name: "job_status",
       timeoutMs: JOB_STATUS_TIMEOUT_MS,
+      parallel: true,
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +

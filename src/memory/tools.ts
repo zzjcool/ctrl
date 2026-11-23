@@ -67,6 +67,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
 
   return {
     name: "search_context",
+    parallel: true,
     description:
       "Search your entire history — every past user message, reply, tool call and tool result — and your memories, " +
       "by substring, newest/most-relevant first. Use it when the user refers to something that is not in the recent " +
@@ -90,12 +91,22 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           minimum: 0,
           description: "Paging token from a previous call: only hits older than this seq are returned.",
         },
+        queries: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: MAX_SEARCH_QUERIES,
+          description: `Several searches in one call (up to ${MAX_SEARCH_QUERIES}); results are merged and de-duplicated. Prefer this over calling search_context repeatedly.`,
+        },
       },
       ["query"],
     ),
     async execute(args): Promise<ToolResult> {
-      const query = typeof args.query === "string" ? args.query.trim() : ""
-      if (query === "") return { ok: true, output: "search_context needs a non-empty query" }
+      const first = typeof args.query === "string" ? args.query.trim() : ""
+      const extra = Array.isArray(args.queries)
+        ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
+        : []
+      const queries = [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, MAX_SEARCH_QUERIES)
+      if (queries.length === 0) return { ok: true, output: "search_context needs a non-empty query" }
       if (!index.available) {
 
         return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
@@ -106,24 +117,48 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       const requested = integerArg(args.limit)
       const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
       const before = integerArg(args.before)
-      const hits = index.search(query, {
-        limit,
-        ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
-      })
+      const seen = new Set<string>()
+      const lines: string[] = []
+      const empty: string[] = []
+      let cursor: number | undefined
 
-      const memories =
-        opts.db === undefined || (before !== undefined && before >= 0)
-          ? []
-          : searchMemories(opts.db, query, { limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT) })
-      if (hits.length === 0 && memories.length === 0) return { ok: true, output: `no matches for "${query}"` }
+      for (const query of queries) {
+        const hits = index.search(query, {
+          limit,
+          ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
+        })
+        const memories =
+          opts.db === undefined || (before !== undefined && before >= 0)
+            ? []
+            : searchMemories(opts.db, query, { limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT) })
+        if (hits.length === 0 && memories.length === 0) {
+          empty.push(query)
+          continue
+        }
+        for (const line of [...memories.map(renderMemoryHit), ...hits.map(renderHit)]) {
+          if (seen.has(line)) continue
+          seen.add(line)
+          lines.push(line)
+        }
+        if (hits.length >= limit) {
+          const smallest = Math.min(...hits.map((hit) => hit.seq))
+          cursor = cursor === undefined ? smallest : Math.min(cursor, smallest)
+        }
+      }
 
-      const lines = [...memories.map(renderMemoryHit), ...hits.map(renderHit)]
-
-      if (hits.length >= limit) lines.push(pagingHint(Math.min(...hits.map((hit) => hit.seq))))
-      return { ok: true, output: lines.join("\n") }
+      if (lines.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
+      const capped = lines.slice(0, MAX_SEARCH_LINES)
+      if (cursor !== undefined) capped.push(pagingHint(cursor))
+      if (empty.length > 0) capped.push(`no matches for ${empty.map((query) => `"${query}"`).join(", ")}`)
+      if (lines.length > capped.length) capped.push(`(${lines.length - MAX_SEARCH_LINES} more hits withheld — narrow the query or use before=)`)
+      return { ok: true, output: capped.join("\n") }
     },
   }
 }
+
+export const MAX_SEARCH_QUERIES = 4
+
+export const MAX_SEARCH_LINES = 40
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
