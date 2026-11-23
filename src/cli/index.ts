@@ -470,6 +470,7 @@ async function dreamCommand(flags: Flags): Promise<number> {
         const client = createChatCompletionsClient({
           model,
           env: process.env,
+          identity: { agent: flags.agent, task: "dream" },
           ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
         })
         return await client.complete(request)

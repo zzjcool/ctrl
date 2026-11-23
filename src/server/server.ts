@@ -213,7 +213,15 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       config.createLlm ??
       ((requested: string, kind: UsageKind = "turn") =>
         createRecordingLlm(
-          createImageLlm(createChatCompletionsClient({ model: requested || model, env, reasoningEffort, maxTokens })),
+          createImageLlm(
+            createChatCompletionsClient({
+              model: requested || model,
+              env,
+              reasoningEffort,
+              maxTokens,
+              identity: { agent: agentName, task: kind },
+            }),
+          ),
           { db: memory.handle(), kind },
         )),
   }

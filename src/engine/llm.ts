@@ -63,6 +63,26 @@ export interface ChatCompletionsClientOptions {
   reasoningEffort?: string
 
   maxTokens?: number
+
+  identity?: { agent?: string; task?: string }
+}
+
+export const CLIENT_NAME = "ctrl"
+
+export function clientVersion(env: NodeJS.ProcessEnv): string {
+  const raw = env.CTRL_VERSION
+  return raw !== undefined && raw.trim() !== "" ? raw.trim() : "0.0.1"
+}
+
+export function identityHeaders(identity: { agent?: string; task?: string } | undefined, env: NodeJS.ProcessEnv): Record<string, string> {
+  const agent = identity?.agent !== undefined && identity.agent !== "" ? identity.agent : "ctrl"
+  const task = identity?.task !== undefined && identity.task !== "" ? identity.task : "turn"
+  return {
+    "user-agent": `${CLIENT_NAME}/${clientVersion(env)} agent=${agent} task=${task}`,
+    "x-ctrl-client": CLIENT_NAME,
+    "x-ctrl-agent": agent,
+    "x-ctrl-task": task,
+  }
 }
 
 const REASONING_EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const
@@ -113,6 +133,7 @@ export function createChatCompletionsClient(
           response = await fetchImpl(endpoint, {
             method: "POST",
             headers: {
+              ...identityHeaders(opts.identity, env),
               authorization: `Bearer ${apiKey}`,
               "content-type": "application/json",
             },
@@ -171,6 +192,7 @@ export function createChatCompletionsClient(
           response = await fetchImpl(endpoint, {
             method: "POST",
             headers: {
+              ...identityHeaders(opts.identity, env),
               authorization: `Bearer ${apiKey}`,
               "content-type": "application/json",
               accept: "text/event-stream",
