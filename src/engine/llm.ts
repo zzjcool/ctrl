@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -382,6 +383,7 @@ function parseToolArguments(value: unknown): Record<string, unknown> {
 }
 
 let cacheTask = "turn"
+let lastHead = ""
 
 function parseUsage(value: unknown, task = cacheTask): LlmUsage {
   if (typeof value !== "object" || value === null) {
@@ -462,6 +464,10 @@ function serializeRequest(body: ChatCompletionRequestBody): string {
     return payload
   }, () => ({ bytes: Buffer.byteLength(payload) }))
   dumpRequest(payload)
+  const head = createHash("sha1").update(payload.slice(0, 4096)).digest("hex").slice(0, 10)
+  const headChanged = head !== lastHead
+  lastHead = head
+  process.env.CTRL_CACHE_LOG === "1" && process.stderr.write(`ctrl: llm.head ${head}${headChanged ? " (changed)" : ""}\n`)
   return out
 }
 
