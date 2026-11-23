@@ -67,6 +67,10 @@ export const MAX_SUMMARY_CHARS = 500
 
 export const RESTART_DELAY_MS = 500
 
+export const RESTART_RETRY_MS = 5_000
+
+export const MAX_RESTART_DEFERRALS = 60
+
 export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
 
 export const EXPERIENCE_SCRIPT = "scripts/experience.mjs"
@@ -90,6 +94,7 @@ export interface SelfEditGateOptions {
   verifyTimeoutMs?: number
   baseBranch?: string
   restart?: () => void
+  restartBusy?: () => boolean
   warn?: (message: string) => void
   now?: () => Date
   experience?: ExperienceRunner
@@ -166,6 +171,7 @@ export class SelfEditGate {
   readonly verifyTimeoutMs: number
   readonly baseBranch: string
   readonly restart: () => void
+  readonly restartBusy: (() => boolean) | undefined
   private readonly runner: SelfEditRunner
   private readonly db: DatabaseSync | undefined
   private readonly agentHome: string | undefined
@@ -186,6 +192,7 @@ export class SelfEditGate {
         : DEFAULT_VERIFY_TIMEOUT_MS
     this.baseBranch = opts.baseBranch?.trim() || DEFAULT_BASE_BRANCH
     this.restart = opts.restart ?? (() => process.exit(0))
+    this.restartBusy = opts.restartBusy
     this.warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     this.now = opts.now ?? (() => new Date())
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
@@ -471,14 +478,20 @@ export class SelfEditGate {
     return updateProposal(db, id, { status: "discarded", endedAt: this.now().toISOString() }) ?? proposal
   }
 
-  scheduleRestart(): void {
+  scheduleRestart(attempt = 0): void {
+    const delay = attempt === 0 ? RESTART_DELAY_MS : RESTART_RETRY_MS
     const timer = setTimeout(() => {
       try {
+        if (attempt < MAX_RESTART_DEFERRALS && this.restartBusy?.() === true) {
+          this.warn(`restart deferred (${attempt + 1}/${MAX_RESTART_DEFERRALS}): a worker is still running`)
+          this.scheduleRestart(attempt + 1)
+          return
+        }
         this.restart()
       } catch (error) {
         this.warn(`restart failed: ${errorMessage(error)}`)
       }
-    }, RESTART_DELAY_MS)
+    }, delay)
     timer.unref()
   }
 

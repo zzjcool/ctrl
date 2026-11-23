@@ -269,6 +269,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
     ...(config.selfEdit?.baseBranch !== undefined ? { baseBranch: config.selfEdit.baseBranch } : {}),
     ...(config.selfEdit?.restart !== undefined ? { restart: config.selfEdit.restart } : {}),
+    restartBusy: () => {
+      try {
+        return countRunning(ensured.home) > 0
+      } catch {
+        return false
+      }
+    },
     experience: createExperienceRunner(repoRoot, ensured.home, env),
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
