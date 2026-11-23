@@ -120,7 +120,9 @@ const TOOL_TIMEOUT_MS = 10_000
 const TOOL_OUTPUT_CHARS = 8_000
 const SDK_PROVIDER = "ctrl"
 const SDK_MODEL_ID = "ctrl"
-const SDK_CONTEXT_WINDOW = 128_000
+export const SDK_CONTEXT_WINDOW = 1_000_000
+
+export const COMPACTION_RESERVE_TOKENS = 600_000
 const SDK_MAX_TOKENS = 8_192
 const STEP_LIMIT_NOTE = "[Maximum steps reached; stopping the tool loop.]"
 
@@ -163,7 +165,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
   const settingsManager = SettingsManager.inMemory({
-    compaction: { enabled: true },
+    compaction: { enabled: true, reserveTokens: COMPACTION_RESERVE_TOKENS, keepRecentTokens: 20_000 },
     retry: { enabled: false },
     enableInstallTelemetry: false,
     enableAnalytics: false,

@@ -48,3 +48,14 @@ test("search_context accepts several queries in one call", () => {
   assert.match(source, /MAX_SEARCH_QUERIES,/)
   assert.ok(MAX_SEARCH_QUERIES >= 2, "batching one query is pointless")
 })
+
+test("the context window matches the model, and compaction is a deliberate policy", () => {
+  const source = readFileSync(path.join(repoRoot, "src/engine/sdk-agent.ts"), "utf8")
+  assert.match(source, /SDK_CONTEXT_WINDOW = 1_000_000/, "deepseek-v4.1-flash serves a 1M window; claiming 128k compacted at 11% of it")
+  const window = Number(/SDK_CONTEXT_WINDOW = ([\d_]+)/.exec(source)?.[1]?.replace(/_/g, "") ?? "0")
+  const reserve = Number(/COMPACTION_RESERVE_TOKENS = ([\d_]+)/.exec(source)?.[1]?.replace(/_/g, "") ?? "0")
+  assert.equal(window, 1_000_000)
+  assert.ok(reserve > 16_384, "the reserve must be a policy choice, not the sdk default")
+  const trigger = window - reserve
+  assert.ok(trigger >= 300_000 && trigger <= 500_000, `compaction should trigger in the 300k-500k band, got ${trigger}`)
+})

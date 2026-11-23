@@ -205,7 +205,7 @@ test("the official compaction lands in the log and in the summaries table", asyn
     session.appendUserMessage(fill(`question ${index}`))
     session.appendAssistantMessage({ text: fill(`answer ${index}`) })
   }
-  const heavy = { promptTokens: 120_000, completionTokens: 10, totalTokens: 120_010 }
+  const heavy = { promptTokens: 500_000, completionTokens: 10, totalTokens: 500_010 }
   let turns = 0
   const { llm, requests } = scriptedLlm([
     (req) => {
