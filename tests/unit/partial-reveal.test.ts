@@ -15,8 +15,8 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const revealSource = sliceFrom("const REVEAL_RATE = 0.22", "const FOCUS_RANK")
-const syncPartialSource = sliceFrom("function syncPartial()", "const REVEAL_RATE")
+const revealSource = sliceFrom("const REVEAL_RATE_WINDOW_MS", "const FOCUS_RANK")
+const syncPartialSource = sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS")
 const clearPartialSource = sliceFrom("function clearPartial()", "function partialText")
 const visibilitySource = sliceFrom('document.addEventListener("visibilitychange"', 'window.addEventListener("focus"')
 
@@ -24,21 +24,40 @@ type Body = { rendered: string }
 
 type PartialEl = { body: Body }
 
-type Snapshot = { text: string; shown: number; drawn: number; max: number; raf: number; row: PartialEl | null }
+type Snapshot = {
+  text: string
+  shown: number
+  drawn: number
+  max: number
+  raf: number
+  row: PartialEl | null
+  ema: number
+  carry: number
+  flushLeft: number
+  arrivals: number
+}
+
+type Arrival = { at: number; chars: number }
 
 type RevealApi = {
-  revealPush: (text: string) => void
-  revealFrame: () => void
-  revealStep: () => boolean
+  revealPush: (text: string, at?: number) => void
+  revealFrame: (stamp?: number) => void
+  revealStep: (dtMs?: number) => boolean
   revealPaint: () => void
   revealShowAll: () => void
   revealReset: () => void
   revealResume: () => void
   revealStop: () => void
+  revealSealBoot: () => void
+  revealFlush: () => void
+  revealRate: (queue: number) => number
+  revealWindowRate: (arrivals: Arrival[], at: number, chars: number) => number
+  revealBlendRate: (previous: number, instant: number) => number
   safeRevealPrefix: (text: string, shown: number) => string
   snapshot: () => Snapshot
   forceShown: (value: number) => void
   forceMax: (value: number) => void
+  forceEma: (value: number) => void
 }
 
 type Visibility = "visible" | "hidden" | "missing"
@@ -55,12 +74,12 @@ type Replay = {
 
 const revealBody = [
   revealSource,
-  `return { revealPush, revealFrame, revealStep, revealPaint, revealShowAll, revealReset, revealResume, revealStop, safeRevealPrefix,`,
-  `  snapshot: () => ({ text: revealText, shown: revealShown, drawn: revealDrawn, max: revealVisibleMax, raf: revealRaf, row: revealRow }),`,
-  `  forceShown: (value) => { revealShown = value }, forceMax: (value) => { revealVisibleMax = value } }`,
+  `return { revealPush, revealFrame, revealStep, revealPaint, revealShowAll, revealReset, revealResume, revealStop, revealSealBoot, revealFlush, revealRate, revealWindowRate, revealBlendRate, safeRevealPrefix,`,
+  `  snapshot: () => ({ text: revealText, shown: revealShown, drawn: revealDrawn, max: revealVisibleMax, raf: revealRaf, row: revealRow, ema: revealRateEma, carry: revealCarry, flushLeft: revealFlushLeft, arrivals: revealArrivals.length }),`,
+  `  forceShown: (value) => { revealShown = value }, forceMax: (value) => { revealVisibleMax = value }, forceEma: (value) => { revealRateEma = value } }`,
 ].join("\n")
 
-function replay(options: { reduced?: boolean; visibility?: Visibility } = {}): Replay {
+function replay(options: { reduced?: boolean; visibility?: Visibility; boot?: boolean } = {}): Replay {
   const frames = new Map<number, () => void>()
   let nextId = 1
   const fakeWindow = {
@@ -101,6 +120,7 @@ function replay(options: { reduced?: boolean; visibility?: Visibility } = {}): R
     console: { warn: (message: unknown) => void },
   ) => RevealApi
   const api = factory(state, fakeWindow, fakeDocument, renderProse, fakeConsole)
+  if (options.boot !== true) api.revealSealBoot()
   const pump = () => {
     const pending = [...frames.entries()]
     frames.clear()
@@ -122,13 +142,17 @@ function settle(ui: Replay): number {
   return count
 }
 
-test("the reveal climbs exponentially, never backtracks and stops on the last character", () => {
+function close(actual: number, expected: number, message: string): void {
+  assert.ok(Math.abs(actual - expected) <= 1e-6, `${message}: expected ${expected}, got ${actual}`)
+}
+
+test("the reveal climbs at a constant speed instead of decaying into a crawl", () => {
   const ui = replay()
   ui.state.partialEl = node()
   const text = "字".repeat(1000)
   ui.api.revealPush(text)
 
-  const seen: number[] = []
+  const seen: number[] = [0]
   let frames = 0
   while (ui.frames.size && frames < 500) {
     ui.pump()
@@ -136,11 +160,16 @@ test("the reveal climbs exponentially, never backtracks and stops on the last ch
     seen.push(ui.api.snapshot().shown)
   }
 
-  assert.ok(frames > 1, "the reveal must be spread over several frames")
-  assert.ok(frames < 40, `1000 characters took ${frames} frames, which is not a smooth reveal`)
+  const steps: number[] = []
   for (let index = 1; index < seen.length; index += 1) {
     assert.ok(seen[index] > seen[index - 1], `frame ${index} went from ${seen[index - 1]} to ${seen[index]}`)
+    steps.push(seen[index] - seen[index - 1])
   }
+  assert.ok(frames > 1, "the reveal must be spread over several frames")
+  assert.ok(
+    Math.abs(steps[0] - steps[steps.length - 1]) <= 1,
+    `the emission drifts from ${steps[0]} to ${steps[steps.length - 1]} characters per frame`,
+  )
   assert.equal(ui.api.snapshot().shown, 1000)
   assert.equal(ui.state.partialEl?.body.rendered, text)
   assert.equal(ui.frames.size, 0, "the loop stops by itself once the text is fully revealed")
@@ -171,8 +200,8 @@ test("a fresh partial row restarts the reveal from zero", () => {
   const first = node()
   ui.state.partialEl = first
   ui.api.revealPush("abcdefghij")
-  ui.pump()
-  assert.ok(ui.api.snapshot().shown > 0)
+  settle(ui)
+  assert.equal(ui.api.snapshot().shown, 10, "the first row reveals itself")
 
   const second = node()
   ui.state.partialEl = second
@@ -182,7 +211,7 @@ test("a fresh partial row restarts the reveal from zero", () => {
   assert.equal(ui.api.snapshot().drawn, -1)
   assert.equal(second.body.rendered, "")
 
-  ui.pump()
+  for (let frame = 0; frame < 10; frame += 1) ui.pump()
   assert.ok(ui.api.snapshot().shown > 0 && ui.api.snapshot().shown < 10)
 })
 
@@ -431,18 +460,21 @@ test("a frame that lands inside the same character does not repaint", () => {
   assert.equal(ui.paints.length, painted + 1)
 })
 
-test("very long answers advance with the bigger step so they do not crawl behind", () => {
+test("a backlog is drained at the rate its own arrival implies, with no ceiling", () => {
   const ui = replay()
   ui.state.partialEl = node()
-  ui.api.revealPush("x".repeat(41000))
-  ui.api.forceShown(40980)
-  assert.equal(ui.api.revealStep(), true)
-  assert.equal(ui.api.snapshot().shown, 40988, "20 characters left, but a 41000 character answer steps at least 8")
+  ui.api.revealPush("x".repeat(1400), 0)
+  close(ui.api.snapshot().ema, 2000, "an arrival burst is not clamped to a constant")
+  close(ui.api.revealRate(0), 2000, "the queue is empty, so the arrival speed is the rate")
+})
 
-  ui.api.revealPush("y".repeat(100))
-  ui.api.forceShown(80)
-  ui.api.revealStep()
-  assert.equal(ui.api.snapshot().shown, 85, "a short answer steps by the exponential rate alone")
+test("a queue that is larger than one window is drained before the next poll lands", () => {
+  const ui = replay()
+  ui.api.forceEma(20)
+  close(ui.api.revealRate(700), 1000, "700 queued characters over the 700 ms window is 1000 c/s")
+  close(ui.api.revealRate(1400), 2000, "twice the backlog drains twice as fast")
+  ui.api.forceEma(Number.NaN)
+  assert.equal(ui.api.revealRate(0), 8, "only a lower bound is kept, so nothing freezes")
 })
 
 test("clearing the partial drops the reveal state and cancels the frame", () => {
@@ -494,7 +526,87 @@ test("a new target replaces the pending frame instead of stacking a second loop"
   ui.api.revealPush("z".repeat(1200))
   assert.equal(ui.frames.size, 1)
   const frames = settle(ui)
-  assert.ok(frames < 40)
+  assert.ok(frames < 70)
   assert.equal(ui.state.partialEl.body.rendered, "z".repeat(1200))
   assert.equal(ui.frames.size, 0)
+})
+
+test("the arrival window drops the batch that landed exactly one window ago", () => {
+  const ui = replay()
+  const arrivals: Arrival[] = []
+  for (const at of [0, 700, 1400, 2100]) {
+    close(ui.api.revealWindowRate(arrivals, at, 700), 1000, `the window is wrong at ${at} ms`)
+    assert.equal(arrivals.length, 1, `the window kept ${arrivals.length} batches at ${at} ms`)
+  }
+
+  const young: Arrival[] = []
+  ui.api.revealWindowRate(young, 0, 350)
+  close(ui.api.revealWindowRate(young, 350, 350), 1000, "two halves of a window are one window")
+})
+
+test("the blend follows the arrival speed with alpha 0.3 and seeds itself on the first sample", () => {
+  const ui = replay()
+  assert.equal(ui.api.revealBlendRate(Number.NaN, 500), 500, "the first sample is the whole EMA")
+  assert.equal(ui.api.revealBlendRate(500, 500), 500)
+  assert.equal(ui.api.revealBlendRate(0, 1000), 300)
+  assert.equal(ui.api.revealBlendRate(1000, 0), 700)
+})
+
+test("the measured rate is the arrival rate, not twice it and not half of it", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  ui.api.revealPush("x".repeat(700), 0)
+  close(ui.api.snapshot().ema, 1000, "700 characters inside one window is 1000 c/s")
+  ui.api.revealPush("x".repeat(1400), 700)
+  close(ui.api.snapshot().ema, 1000, "the poll boundary must not add the previous batch again")
+  close(ui.api.revealRate(700), 1000, "the backlog of one poll is drained inside one window")
+})
+
+test("a slow emitter still counts its fractional characters instead of rounding them to zero", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  ui.api.revealPush("abcdefg", 0)
+  close(ui.api.revealRate(7), 10, "seven queued characters over a 700 ms window is 10 c/s")
+  for (let frame = 0; frame < 10; frame += 1) ui.pump()
+  assert.ok(ui.api.snapshot().shown >= 1, "ten frames at 10 c/s carry 1.67 characters, so one must land")
+  assert.ok(ui.api.snapshot().shown < 7, "and the reveal must not jump to the end either")
+})
+
+test("finishing the turn drains the queue well inside the 150 ms flush ceiling", () => {
+  const ui = replay()
+  ui.state.partialEl = node()
+  ui.api.revealPush("x".repeat(500))
+  ui.api.revealFlush()
+  let elapsed = 0
+  let frames = 0
+  while (ui.frames.size && frames < 100 && ui.api.snapshot().shown < 500) {
+    ui.pump()
+    elapsed += 1000 / 60
+    frames += 1
+  }
+  assert.equal(ui.api.snapshot().shown, 500, "the tail must be fully painted")
+  assert.equal(ui.state.partialEl.body.rendered, "x".repeat(500))
+  assert.ok(elapsed <= 150, `the flush took ${elapsed} ms, which is past the ceiling`)
+  assert.ok(frames > 1, "a flush is fast, not an instant snap")
+})
+
+test("a refresh paints the partial it already had instead of typing it a second time", () => {
+  const ui = replay({ boot: true })
+  ui.state.partialEl = node()
+  const text = "字".repeat(300)
+  ui.api.revealPush(text, 0)
+  assert.equal(ui.api.snapshot().shown, 300, "the boot payload was on screen before this page existed")
+  assert.equal(ui.state.partialEl.body.rendered, text)
+  assert.equal(ui.frames.size, 0, "a refreshed page must not replay the whole answer")
+
+  ui.api.revealSealBoot()
+  const grown = `${text}${"新".repeat(20)}`
+  ui.api.revealPush(grown, 700)
+  assert.equal(ui.frames.size, 1, "characters that arrive during this page do animate")
+  assert.ok(ui.api.snapshot().shown < grown.length)
+
+  const late = replay()
+  late.state.partialEl = node()
+  late.api.revealPush("abcdefghij")
+  assert.equal(late.api.snapshot().shown, 0, "a turn that starts after boot starts from zero")
 })
