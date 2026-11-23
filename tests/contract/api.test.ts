@@ -666,14 +666,31 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered exactly ten tools under fixed names", async () => {
+test("the model is offered eight tools with dev mode off and ten once it is on", async () => {
+  const shared = ["delegate", "focus_set", "job_status", "job_stop", "recall", "remember", "search_context", "view_image"]
+
+  const off = await api("POST", "/api/dev-mode", { devMode: false })
+  assert.equal(off.status, 200, off.text)
+  fixture.fake.reset()
+  fixture.fake.push({ content: "no tool needed" })
+  assert.equal((await send("which tools do you have?")).status, 202)
+  await settle()
+
+  const offBody = fixture.fake.bodies.at(-1)
+  assert.ok(offBody, "the fake model saw a request")
+  const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
+  assert.equal(offNames.length, 8)
+  assert.deepEqual(offNames.slice().sort(), shared)
+
+  const on = await api("POST", "/api/dev-mode", { devMode: true })
+  assert.equal(on.status, 200, on.text)
   fixture.fake.reset()
   fixture.fake.push({ content: "no tool needed" })
   assert.equal((await send("which tools do you have?")).status, 202)
   await settle()
 
   const body = fixture.fake.bodies.at(-1)
-  assert.ok(body, "the fake model saw a request")
+  assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
   assert.equal(names.length, 10)
   assert.deepEqual(names.slice().sort(), [
@@ -688,6 +705,9 @@ test("the model is offered exactly ten tools under fixed names", async () => {
     "self_edit",
     "view_image",
   ])
+
+  const reset = await api("POST", "/api/dev-mode", { devMode: false })
+  assert.equal(reset.status, 200, reset.text)
 })
 
 test("a delegated turn logs only the durable pi event types", async () => {

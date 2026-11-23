@@ -212,6 +212,37 @@ body {
   color: var(--accent);
 }
 
+.status-switch {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.status-switch:hover,
+.status-switch:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.status-switch .status-value {
+  color: inherit;
+}
+
+.status-switch.is-on {
+  border-color: var(--ok-line);
+  color: var(--ok);
+}
+
+.status-switch.is-on .status-value {
+  color: var(--ok);
+}
+
 .status-value.is-cut {
   max-width: 18ch;
   overflow: hidden;

@@ -9,6 +9,7 @@ const FOCUS_API = "/api/focus"
 const MEMORIES_API = "/api/memories"
 
 const PROPOSALS_API = "/api/proposals"
+const DEV_MODE_API = "/api/dev-mode"
 const HEALTH_API = "/api/health"
 const UPLOAD_API = "/api/agent/images"
 
@@ -125,6 +126,8 @@ const state = {
   proposalOpen: null,
   workersMax: null,
 
+  devMode: false,
+
   windowChars: null,
   windowStart: null,
 
@@ -170,6 +173,9 @@ const els = {
   events: document.getElementById("status-events"),
   last: document.getElementById("status-last"),
   workers: document.getElementById("status-workers"),
+  devModeToggle: document.getElementById("dev-mode-toggle"),
+  devModeValue: document.getElementById("dev-mode-value"),
+  proposalBlock: document.getElementById("proposal-block"),
   memoryItem: document.getElementById("status-memory-item"),
   memoryValue: document.getElementById("status-memory"),
   windowItem: document.getElementById("status-window-item"),
@@ -471,6 +477,35 @@ function applyContextMeta(data) {
   if (windowStart !== null) state.windowStart = windowStart
 }
 
+function applyDevMode(data) {
+  if (!data || typeof data.devMode !== "boolean") return
+  if (!data.devMode && state.proposalDrawerOpen) closeProposalDrawer()
+  state.devMode = data.devMode
+}
+
+async function refreshDevMode() {
+  try {
+    applyDevMode(await request(DEV_MODE_API))
+  } catch {
+  }
+}
+
+async function toggleDevMode() {
+  const next = !state.devMode
+  try {
+    applyDevMode(await request(DEV_MODE_API, { method: "POST", body: { devMode: next } }))
+  } catch (error) {
+    toast(`开发模式没切动：${messageOf(error)}`)
+    return
+  }
+  updateHead()
+  toast(
+    state.devMode
+      ? "开发模式已开：下一轮起装配 self_edit / apply_proposal"
+      : "开发模式已关：下一轮起不再装配 self_edit / apply_proposal",
+  )
+}
+
 function updateHead() {
   els.name.textContent = state.name || "—"
   document.title = state.name ? `${state.name} · ctrl` : "ctrl"
@@ -487,8 +522,16 @@ function updateHead() {
         : "眼下没有 worker 在跑"
       : `${workers} / ${workersMax} 个 pi worker 在跑`
 
+  const devMode = state.devMode === true
+  els.devModeToggle.className = devMode ? "status-item status-switch is-on" : "status-item status-switch"
+  els.devModeToggle.title = devMode
+    ? "开发模式：开（self_edit / apply_proposal 已装配，点一下关掉）"
+    : "开发模式：关（self_edit / apply_proposal 不装配，点一下打开）"
+  els.devModeValue.textContent = devMode ? "开" : "关"
+  els.proposalBlock.hidden = !devMode
+
   const selfEdit = state.selfEdit
-  els.selfEditItem.hidden = !selfEdit
+  els.selfEditItem.hidden = !devMode || !selfEdit
   if (selfEdit) {
     const branch = typeof selfEdit.branch === "string" ? selfEdit.branch : ""
     const shown = branch === "" ? "self_edit" : branch.length > 20 ? `…${branch.slice(-16)}` : branch
@@ -497,7 +540,7 @@ function updateHead() {
   }
 
   const proposalOpen = state.proposalOpen
-  els.proposalsItem.hidden = proposalOpen === null || proposalOpen <= 0
+  els.proposalsItem.hidden = !devMode || proposalOpen === null || proposalOpen <= 0
   els.proposalsValue.textContent = proposalOpen === null ? "" : String(proposalOpen)
   els.proposalsItem.title =
     proposalOpen === null ? "待处理提案" : `${proposalOpen} 个提案等着拍板（/api/agent 的 proposals.open）`
@@ -2654,10 +2697,11 @@ async function pollOnce() {
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
   try {
-    const [data, jobsData, proposalsData] = await Promise.all([
+    const [data, jobsData, proposalsData, devModeData] = await Promise.all([
       api(`/events?since=${since}&view=conversation`),
       request(JOBS_API).catch(() => null),
       request(PROPOSALS_API).catch(() => null),
+      request(DEV_MODE_API).catch(() => null),
     ])
     state.errors = 0
     setConnected(true)
@@ -2672,6 +2716,8 @@ async function pollOnce() {
     if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
 
     applyJobs(jobsData)
+
+    applyDevMode(devModeData)
 
     if (proposalsData) applyProposals(proposalsData)
     else noteProposalsFailure()
@@ -2728,7 +2774,7 @@ async function tryLoadAgent() {
     setConnected(true)
     state.loaded = true
     updateHead()
-    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs()])
+    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()
@@ -2748,6 +2794,10 @@ async function tryLoadAgent() {
 
 function bind() {
   watchTimelineGrowth()
+
+  els.devModeToggle.addEventListener("click", () => {
+    void toggleDevMode()
+  })
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault()

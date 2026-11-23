@@ -40,7 +40,6 @@ import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
-import { createTools } from "../tools/index.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
 import {
@@ -67,7 +66,7 @@ import {
 } from "./scheduler.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
-import { dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
+import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
@@ -316,15 +315,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
   bootTrace("context:orphaned-jobs")
 
-  ctx.tools = createTools({
-    agentHome: ensured.home,
-    runner,
-    memory,
-    selfEdit: ctx.selfEdit,
-    sessionId: LOG_ID,
-    attachments: ctx.attachments,
-    onFocusChange: () => notifyScheduler(ctx, "focus"),
-  })
+  const buildTools = () => assembleTools(ctx)
+  ctx.tools = buildTools()
+  ctx.toolsForTurn = buildTools
 
   ctx.dreams = new DreamController({
     run: () => dreamOnce(ctx),
