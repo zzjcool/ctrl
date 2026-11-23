@@ -161,7 +161,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const windowStart = prepared.windowStart
   session.appendUserMessage(opts.input)
 
-  recallInto(opts, session, memoriesRecalled)
+  const recallBlock = recallInto(opts, session, memoriesRecalled)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
   const settingsManager = SettingsManager.inMemory({
@@ -328,7 +328,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   })
 
   try {
-    await agent.prompt(opts.input)
+    await agent.prompt(recallBlock === "" ? opts.input : `${opts.input}\n\n${recallBlock}`)
   } finally {
     unsubscribe()
     agent.dispose()

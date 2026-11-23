@@ -823,8 +823,14 @@ test("a dream-written memory is recalled into the next turn's prompt", async () 
   const request = fixture.fake.bodies.at(-1)
   assert.ok(request, "the fake model saw the request")
   const system = request.messages.find((message) => message.role === "system")?.content ?? ""
-  assert.match(system, /Recalled memory:/, system)
-  assert.match(system, /做梦写下的记忆/, "the dream-written memory reaches the model")
+  assert.doesNotMatch(system, /Recalled memory:/, "the recall must not live in the system prompt — it would invalidate the whole cached prefix")
+  const userTexts = request.messages
+    .filter((message) => message.role === "user")
+    .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
+  const currentTurn = userTexts.at(-1) ?? ""
+  assert.match(currentTurn, /Recalled memory:/, "the current turn carries its own recall next to the question")
+  const recalledId = last.data.memoryIds.at(-1) as string
+  assert.match(currentTurn, new RegExp(recalledId), "the recalled memory, by id, reaches the model")
 })
 
 test("restarting ctrl finds the same log, memory, workspace and jobs", async () => {
@@ -923,7 +929,8 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
       snapshot = await stream()
     }
 
-    assert.match(wake.data.text, /^\[ctrl\] worker \d{8}T\d{6}Z-[a-z0-9]{6} finished \(exited, \d+\.\ds\) — report the result to the user\.$/)
+    assert.match(wake.data.text, /^\[ctrl\] worker \d{8}T\d{6}Z-[a-z0-9]{6} finished \(exited, \d+\.\ds\) — report the result to the user\./)
+    assert.match(wake.data.text, /last 15 lines:\nlate result/, "the wake carries the tail so the agent need not poll")
     const jobId = /\[ctrl\] worker (\S+) finished/.exec(wake.data.text)?.[1] as string
     assert.ok(jobId.length > 0)
 
