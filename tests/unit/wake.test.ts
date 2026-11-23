@@ -243,7 +243,7 @@ test("a worker that outlives its turn wakes the agent, once", async () => {
   assert.ok(wakeText !== undefined)
 
   const shape = new RegExp(
-    `^${WAKE_PREFIX.replace(/[[\]]/g, "\\$&")} ${id} finished \\(exited, \\d+\\.\\ds\\) — report the result to the user\\.$`,
+    `^${WAKE_PREFIX.replace(/[[\]]/g, "\\$&")} ${id} finished \\(exited, \\d+\\.\\ds\\) — report the result to the user\\.`,
   )
   assert.match(wakeText, shape)
 
@@ -351,3 +351,28 @@ function seqOfWake(snapshot: Stream): number {
   assert.ok(event, "no [ctrl] user_message in the snapshot")
   return event.seq
 }
+
+test("a job that finishes while a turn is running is delivered afterwards, not dropped", async () => {
+  const fixture = await makeFixture({
+    script: [
+      { toolCalls: [{ name: "delegate", args: { task: "count slowly", wait: 0 } }] },
+      { text: "started, I will report when it lands" },
+      { text: "the worker finished while I was writing" },
+    ],
+  })
+
+  const sent = await api(fixture, "POST", "/api/agent/messages", { text: "count the files, slowly" })
+  assert.equal(sent.status, 202, JSON.stringify(sent.json))
+
+  const during = await settle(fixture)
+  const id = jobIdOf(during)
+  await fixture.releaseWorker()
+
+  const after = await waitFor(
+    () => events(fixture),
+    (snapshot) => wakeLines(snapshot).length > 0,
+    "the queued wake was never delivered",
+  )
+  const [text] = wakeLines(after)
+  assert.ok(text !== undefined && text.includes(id), `the wake must name the job, got: ${text ?? "(none)"}`)
+})

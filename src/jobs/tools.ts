@@ -115,8 +115,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       description:
         "Hand a task to a background pi worker and return immediately with a job id. " +
         "You cannot edit files or run commands yourself: reading, searching, running tests and " +
-        "editing all happen in the worker. Poll the result with job_status. " +
-        "At most 3 workers run at once.",
+        "editing all happen in the worker. The job runs in the background: you are woken with a " +
+        "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
+        "tell the user it is running and end your turn. At most 3 workers run at once.",
       parameters: schema(
         {
           task: {
@@ -145,7 +146,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const wait = waitMs(args.wait)
           const job = await waitForJob(agentHome, reply.id, wait)
           if (job === undefined || job.state === "running") {
-            return { ok: true, output: `started job ${reply.id} — poll with job_status` }
+            return { ok: true, output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.` }
           }
           return { ok: true, output: renderJobStatus(agentHome, job) }
         })
@@ -158,7 +159,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
-        "It blocks: pass wait to wait for the exit in one call (up to 120s) instead of polling in a loop. " +
+        "You normally do not need this: a finished job wakes you by itself. Use it for a quick look, or pass wait to block (up to 120s). " +
         "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from delegate. Omit to list the recent jobs." },

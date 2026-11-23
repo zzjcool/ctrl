@@ -1,7 +1,8 @@
 import { openSession } from "../engine/durable.ts"
 import type { Session } from "../engine/durable.ts"
-import { readJobMeta, updateJobMeta } from "../jobs/store.ts"
+import { readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
+import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
@@ -32,8 +33,31 @@ const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定
 
 const UNKNOWN_REASON_OPEN_TEXT = "验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。"
 
-export function wakeText(job: JobView): string {
-  return `${WAKE_PREFIX} ${job.id} finished (${job.state}, ${formatElapsed(job.elapsedMs)}) — report the result to the user.`
+export const WAKE_TAIL_LINES = 15
+
+export const WAKE_TAIL_CHARS = 1_200
+
+export function wakeText(job: JobView, agentHome = ""): string {
+  const code = job.code
+  const signal = typeof job.signal === "string" && job.signal !== "" ? job.signal : undefined
+  const noisy = (code !== undefined && code !== 0) || signal !== undefined
+  const exit = noisy && code !== undefined ? `, exit ${code}` : noisy && signal !== undefined ? `, signal ${signal}` : ""
+  const head = `${WAKE_PREFIX} ${job.id} finished (${job.state}${exit}, ${formatElapsed(job.elapsedMs)}) — report the result to the user.`
+  const tail = jobTail(agentHome, job)
+  return tail === "" ? head : `${head}\n\n${tail}`
+}
+
+function jobTail(agentHome: string, job: JobView): string {
+  try {
+    const log = readJobLog(agentHome, job.id, { lines: 0 })
+    const rendered = renderStream(log.text, { maxLines: WAKE_TAIL_LINES }).trimEnd()
+    const flat = rendered.replace(/\n{3,}/gu, "\n\n")
+    if (flat === "") return ""
+    const clipped = flat.length <= WAKE_TAIL_CHARS ? flat : `…${flat.slice(flat.length - WAKE_TAIL_CHARS)}`
+    return `last ${WAKE_TAIL_LINES} lines:\n${clipped}`
+  } catch {
+    return ""
+  }
 }
 
 export function proposalWakeText(job: JobView, proposal: Proposal): string {
@@ -52,9 +76,9 @@ function oneLine(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
 }
 
-export function wakeTextFor(job: JobView, proposal: Proposal | undefined): string {
-  if (proposal === undefined) return wakeText(job)
-  if (proposal.status !== "open" && proposal.status !== "failed") return wakeText(job)
+export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentHome = ""): string {
+  if (proposal === undefined) return wakeText(job, agentHome)
+  if (proposal.status !== "open" && proposal.status !== "failed") return wakeText(job, agentHome)
   return proposalWakeText(job, proposal)
 }
 
@@ -62,34 +86,52 @@ export interface Waker {
 
   notify(job: JobView): void
 
+  drain(): void
+
   stop(): void
 }
 
 export function createWaker(ctx: AppContext): Waker {
   let stopped = false
+  const pending: JobView[] = []
+
+  const deliver = (job: JobView): boolean => {
+    let log: Session
+    try {
+      log = openSession(LOG_ID, { home: ctx.agentHome })
+    } catch (error) {
+      warn(`could not open the log to report job ${job.id}: ${errorMessage(error)}`)
+      return false
+    }
+    const text = wakeTextFor(job, proposalForJob(ctx, job.id), ctx.agentHome)
+    return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
+  }
 
   return {
     notify(job) {
       if (stopped) return
       if (!markNotified(ctx.agentHome, job.id)) return
-
-      if (ctx.turns.isRunning(LOG_ID)) return
-      let log: Session
-      try {
-        log = openSession(LOG_ID, { home: ctx.agentHome })
-      } catch (error) {
-        warn(`could not open the log to report job ${job.id}: ${errorMessage(error)}`)
+      if (ctx.turns.isRunning(LOG_ID)) {
+        pending.push(job)
         return
       }
-      const text = wakeTextFor(job, proposalForJob(ctx, job.id))
-      const started = ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
-      if (!started) {
-
-        warn(`job ${job.id} finished but a turn was already running — not waking twice`)
+      if (!deliver(job)) pending.push(job)
+    },
+    drain() {
+      if (stopped) return
+      while (pending.length > 0) {
+        if (ctx.turns.isRunning(LOG_ID)) return
+        const job = pending[0] as JobView
+        if (!deliver(job)) {
+          warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
+          return
+        }
+        pending.shift()
       }
     },
     stop() {
       stopped = true
+      pending.length = 0
     },
   }
 }

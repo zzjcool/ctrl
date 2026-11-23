@@ -268,6 +268,7 @@ export async function runTurn(
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
     importAfterTurn(ctx)
+    ctx.wake?.drain()
     notifyScheduler(ctx, "turn")
   }
 }
