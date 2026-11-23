@@ -706,16 +706,17 @@ test("recall truncates a long event body so the injected appendix stays inside t
     assert.ok(event !== undefined, "the event must be there")
     assert.equal(event.entry.text.length, EVENT_RECALL_CHARS, "the body must be clipped, not passed through")
 
-    const { capMemories } = await import("../../src/engine/sdk-agent.ts")
+    const { RECALL_BLOCK_MAX_CHARS, capMemories, renderMemories } = await import("../../src/engine/sdk-agent.ts")
     const padded = [
       ...hits.filter((hit) => hit.source !== "event"),
       { ...event, entry: { ...event.entry, text: "x".repeat(1_500) } },
       { ...event, entry: { ...event.entry, text: "y".repeat(900) }, },
     ]
-    const kept = capMemories(padded, 8, 2_000)
-    const used = kept.reduce((total, hit) => total + hit.entry.text.length, 0)
-    assert.ok(used <= 2_000, `the 2000 character budget must hold: ${used}`)
-    assert.ok(kept.length < padded.length, "the hits that do not fit must be dropped, not overflow the budget")
+    const kept = capMemories(padded, 8)
+    assert.equal(kept.length, Math.min(padded.length, 8), "the count cap is the only thing capMemories enforces now")
+    const block = renderMemories(kept)
+    assert.ok(block.length <= RECALL_BLOCK_MAX_CHARS, `the rendered block must stay inside the prompt budget: ${block.length}`)
+    assert.match(block, /…\(entry truncated\)/, "an oversized entry is clipped instead of dropped or overflowing")
   } finally {
     db.close()
   }

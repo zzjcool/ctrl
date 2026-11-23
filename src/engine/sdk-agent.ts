@@ -106,16 +106,18 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   systemPrompt?: string
   agentDir?: string
   maxRecall?: number
-  maxMemoryChars?: number
   onDelta?: LlmDelta
   onCompaction?: (record: CompactionRecord) => void
 }
 
 const DEFAULT_MAX_STEPS = 12
 const DEFAULT_MAX_RECALL = 8
-const DEFAULT_MAX_MEMORY_CHARS = 900
 
 export const RECALL_BLOCK_MAX_CHARS = 1_000
+export const RECALL_HEADER = "Recalled memory:"
+export const RECALL_TRUNCATION_MARK = "…(entry truncated)"
+const RECALL_TAIL_MIN_CHARS = 120
+const recallTail = (dropped: number): string => `\n…(${dropped} more withheld; use search_context for the rest)`
 const TOOL_TIMEOUT_MS = 10_000
 const TOOL_OUTPUT_CHARS = 8_000
 const SDK_PROVIDER = "ctrl"
@@ -786,10 +788,11 @@ function recallInto(opts: DurableAgentRunOptions, session: SessionSink, recalled
   if (memory === undefined) return ""
   try {
     const hits = memory.recall({ text: opts.input, limit: opts.maxRecall ?? DEFAULT_MAX_RECALL })
-    const selected = capMemories(hits, opts.maxRecall ?? DEFAULT_MAX_RECALL, opts.maxMemoryChars ?? DEFAULT_MAX_MEMORY_CHARS)
-    const ids = selected.map((hit) => hit.entry.id)
+    const selected = capMemories(hits, opts.maxRecall ?? DEFAULT_MAX_RECALL)
+    const rendered = renderRecall(selected)
+    const block = rendered.text
+    const ids = rendered.hits.map((hit) => hit.entry.id)
     recalled.push(...ids)
-    const block = renderMemories(selected)
     session.appendMemoryRecall({ memoryIds: ids, query: opts.input, ...(block !== "" ? { text: block } : {}) })
     return block
   } catch (error) {
@@ -890,37 +893,46 @@ function sdkUsage(usage: LlmUsage): Usage {
   }
 }
 
-export function capMemories(hits: MemoryHit[], maxRecall: number, maxChars: number): MemoryHit[] {
-  const selected: MemoryHit[] = []
-  let chars = 0
-  const limit = positiveInteger(maxRecall, DEFAULT_MAX_RECALL)
-  const charLimit = positiveInteger(maxChars, DEFAULT_MAX_MEMORY_CHARS)
-  for (const hit of hits.slice(0, limit)) {
-    const size = hit.entry.text.length
-    if (chars + size > charLimit) continue
-    selected.push(hit)
-    chars += size
+export function capMemories(hits: MemoryHit[], maxRecall: number, _maxChars?: number): MemoryHit[] {
+  return hits.slice(0, positiveInteger(maxRecall, DEFAULT_MAX_RECALL))
+}
+
+export interface RecallRender {
+  text: string
+  hits: MemoryHit[]
+}
+
+export function renderRecall(hits: MemoryHit[]): RecallRender {
+  if (!hits.length) return { text: "", hits: [] }
+  const reservation = recallTail(hits.length).length
+  const budget = RECALL_BLOCK_MAX_CHARS - RECALL_HEADER.length - 1 - reservation
+  const lines: string[] = []
+  const kept: MemoryHit[] = []
+  let used = 0
+  for (const hit of hits) {
+    const { entry } = hit
+    const line = `- [${entry.kind}; ${entry.id}] ${entry.text}`.replace(/[\s\u0085]+/g, " ").trim()
+    const cost = line.length + 1
+    if (used + cost <= budget) {
+      lines.push(line)
+      kept.push(hit)
+      used += cost
+      continue
+    }
+    const room = budget - used - 1
+    if (room >= RECALL_TAIL_MIN_CHARS + RECALL_TRUNCATION_MARK.length) {
+      lines.push(`${line.slice(0, room - RECALL_TRUNCATION_MARK.length)}${RECALL_TRUNCATION_MARK}`)
+      kept.push(hit)
+      used += room
+    }
   }
-  return selected
+  const dropped = hits.length - lines.length
+  const tail = dropped > 0 ? recallTail(dropped) : ""
+  return { text: `${RECALL_HEADER}\n${lines.join("\n")}${tail}`, hits: kept }
 }
 
 export function renderMemories(hits: MemoryHit[]): string {
-  if (!hits.length) return ""
-  const lines: string[] = []
-  let used = "Recalled memory:".length
-  for (const { entry } of hits) {
-    const line = `- [${entry.kind}; ${entry.id}] ${entry.text}`.replace(/\s+/g, " ").trim()
-    if (used + line.length + 1 > RECALL_BLOCK_MAX_CHARS) {
-      if (lines.length > 0) break
-      lines.push(line.slice(0, RECALL_BLOCK_MAX_CHARS - used - 1))
-      break
-    }
-    lines.push(line)
-    used += line.length + 1
-  }
-  const dropped = hits.length - lines.length
-  const tail = dropped > 0 ? `\n…(${dropped} more withheld; use search_context for the rest)` : ""
-  return `Recalled memory:\n${lines.join("\n")}${tail}`
+  return renderRecall(hits).text
 }
 
 function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
