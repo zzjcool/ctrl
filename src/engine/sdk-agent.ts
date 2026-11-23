@@ -630,7 +630,7 @@ export function buildHistory(events: SessionEvent[]): { message: Message; seq: n
     }
     if (event.type === "tool_result") {
       history.push({
-        message: toolResultMessage(event.data.callId, event.data.name, event.data.output, event.data.ok),
+        message: toolResultMessage(event.data.callId, event.data.name, replayToolOutput(event.data.output), event.data.ok),
         seq: event.seq,
       })
     }
@@ -650,6 +650,18 @@ function windowOf(events: SessionEvent[]): number {
 
 function userMessage(text: string): Message {
   return { role: "user", content: [{ type: "text", text }], timestamp: Date.now() }
+}
+
+export const REPLAY_TOOL_CHARS = 2_000
+
+export const REPLAY_TOOL_HEAD_CHARS = 600
+
+export function replayToolOutput(output: string, limit = REPLAY_TOOL_CHARS): string {
+  if (output.length <= limit) return output
+  const head = output.slice(0, Math.min(REPLAY_TOOL_HEAD_CHARS, limit))
+  const tail = output.slice(output.length - (limit - head.length))
+  const dropped = output.length - head.length - tail.length
+  return `${head}\n…[truncated ${dropped.toLocaleString("en-US")} chars; the full output stays in the log — call the tool again if you need it]…\n${tail}`
 }
 
 function toolResultMessage(callId: string, name: string, output: string, ok: boolean): Message {

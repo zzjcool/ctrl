@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { buildHistory } from "../../src/engine/sdk-agent.ts"
+import {
+  REPLAY_TOOL_CHARS,
+  buildHistory,
+  replayToolOutput,
+} from "../../src/engine/sdk-agent.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -63,4 +67,29 @@ test("two turns with different recollections share the same message prefix", () 
   assert.deepEqual(second[0], first[0], "the cached prefix must be byte identical for the replayed turns")
   const secondContent = textOf(second[2]?.message)
   assert.match(secondContent, /记忆 B/, "the new turn gets its own recall")
+})
+
+test("a long tool result is truncated when replayed, and keeps its tail", () => {
+  const body = `${"HEAD-LINE\n".repeat(600)}${"TAIL-LINE\n".repeat(200)}`
+  const replayed = replayToolOutput(body)
+  assert.ok(replayed.length <= REPLAY_TOOL_CHARS + 200, "the replay must stay near the cap")
+  assert.match(replayed, /HEAD-LINE/, "the beginning is kept")
+  assert.match(replayed, /TAIL-LINE/, "the end is kept, that is where the result usually lands")
+  assert.match(replayed, /truncated [\d,]+ chars/, "the model must be told what it lost")
+})
+
+test("a short tool result is replayed untouched", () => {
+  assert.equal(replayToolOutput("job 20261123T000000Z-abc exited 0"), "job 20261123T000000Z-abc exited 0")
+})
+
+test("history replays truncated tool output so the cached prefix stays small", () => {
+  const big = "x".repeat(9000)
+  const history = buildHistory([
+    event(1, "user_message", { text: "poll the job" }),
+    event(2, "assistant_message", { text: "", toolCalls: [{ id: "c1", name: "job_status", arguments: {} }] }),
+    event(3, "tool_result", { callId: "c1", name: "job_status", ok: true, output: big }),
+  ])
+  const replayed = textOf(history[2]?.message)
+  assert.ok(replayed.length < big.length / 3, "the replayed history must not carry the whole job log")
+  assert.match(replayed, /truncated/)
 })
