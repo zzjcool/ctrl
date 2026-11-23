@@ -124,6 +124,8 @@ export function createChatCompletionsClient(
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const policy = requestPolicy(req, reasoningEffort, attempts)
       const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
+      cacheTask = opts.identity?.task ?? "turn"
+      cacheTask = opts.identity?.task ?? "turn"
       const payload = serializeRequest(body)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
@@ -379,7 +381,9 @@ function parseToolArguments(value: unknown): Record<string, unknown> {
   }
 }
 
-function parseUsage(value: unknown): LlmUsage {
+let cacheTask = "turn"
+
+function parseUsage(value: unknown, task = cacheTask): LlmUsage {
   if (typeof value !== "object" || value === null) {
     return { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   }
@@ -390,7 +394,7 @@ function parseUsage(value: unknown): LlmUsage {
   const cacheRead = finiteNumber(details.cached_tokens, finiteNumber(usage.prompt_cache_hit_tokens, finiteNumber(usage.cached_tokens)))
   if (process.env.CTRL_CACHE_LOG === "1" && promptTokens > 0) {
     const pct = ((cacheRead / promptTokens) * 100).toFixed(1)
-    process.stderr.write(`ctrl: llm.cache prompt=${promptTokens} cached=${cacheRead} pct=${pct}\n`)
+    process.stderr.write(`ctrl: llm.cache task=${task} prompt=${promptTokens} cached=${cacheRead} pct=${pct}\n`)
   }
   return {
     promptTokens,
