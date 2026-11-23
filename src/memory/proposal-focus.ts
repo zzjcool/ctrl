@@ -6,16 +6,27 @@ export const MERGED_COMMIT_CHARS = 12
 
 export const FOCUS_EVIDENCE_SUMMARY_CHARS = 40
 
+export type ProposalFocusListener = (proposalId: string) => void
+
+let proposalFocusListener: ProposalFocusListener | undefined
+
+export function setProposalFocusListener(next: ProposalFocusListener | undefined): void {
+  proposalFocusListener = next
+}
+
 export function syncFocusOnApplied(
   db: DatabaseSync | undefined,
   proposalId: string,
   mergedCommit?: string,
 ): void {
   if (db === undefined) return
+  const items = focusItemsFor(db, proposalId)
+  if (items.length === 0) return
   const note = appliedNote(proposalId, mergedCommit)
-  for (const item of focusItemsFor(db, proposalId)) {
+  for (const item of items) {
     upsertFocus(db, { id: item.id, state: "review", evidence: appendEvidence(item, note) })
   }
+  announce(proposalId)
 }
 
 export function syncFocusOnClosed(
@@ -25,10 +36,27 @@ export function syncFocusOnClosed(
   summary: string,
 ): void {
   if (db === undefined) return
+  const items = focusItemsFor(db, proposalId)
+  if (items.length === 0) return
   const note = closedNote(state, summary)
-  for (const item of focusItemsFor(db, proposalId)) {
+  for (const item of items) {
     upsertFocus(db, { id: item.id, state: "open", evidence: appendEvidence(item, note) })
   }
+  announce(proposalId)
+}
+
+function announce(proposalId: string): void {
+  const listener = proposalFocusListener
+  if (listener === undefined) return
+  try {
+    listener(proposalId)
+  } catch (error) {
+    process.stderr.write(`ctrl: proposal focus listener failed: ${errorMessage(error)}\n`)
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function appliedNote(proposalId: string, mergedCommit: string | undefined): string {

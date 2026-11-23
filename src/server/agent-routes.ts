@@ -23,6 +23,7 @@ import { HttpError, readBody, readJson, sendJson } from "./http.ts"
 import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./routes.ts"
 import type { AppContext, EventPage, EventQuery } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
+import { notifyScheduler } from "./scheduler-hook.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "./slow-op.ts"
 
@@ -267,6 +268,7 @@ export async function runTurn(
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
     importAfterTurn(ctx)
+    notifyScheduler(ctx, "turn")
   }
 }
 

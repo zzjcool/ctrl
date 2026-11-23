@@ -13,13 +13,25 @@ import {
   JobRunner,
 } from "../jobs/runner.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
+import { countRunning } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
-import { formatFocusLine, isStale, listFocus, listFocusForPrompt, openFocusCount } from "../memory/focus.ts"
+import {
+  MAX_FOCUS_LIMIT,
+  formatFocusLine,
+  isStale,
+  listFocus,
+  listFocusForPrompt,
+  openFocusCount,
+  resolveRef,
+  upsertFocusStrict,
+} from "../memory/focus.ts"
+import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
+import { setProposalFocusListener } from "../memory/proposal-focus.ts"
 import { createRecordingLlm, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
@@ -40,7 +52,16 @@ import {
   proposalSummary,
 } from "./heartbeat.ts"
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
+import { notifyScheduler } from "./scheduler-hook.ts"
 import { sendJson, serveStatic } from "./http.ts"
+import {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  createScheduler,
+  schedulerAttemptKey,
+  schedulerBlockedWhy,
+} from "./scheduler.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
@@ -90,6 +111,8 @@ export interface ServerConfig {
 
   heartbeatIntervalMs?: number
 
+  scheduler?: SchedulerConfig
+
   piBin?: string
 
   piProvider?: string
@@ -108,6 +131,13 @@ export interface ServerConfig {
   env?: NodeJS.ProcessEnv
 
   createLlm?: (model: string, kind?: UsageKind) => LlmClient
+}
+
+export interface SchedulerConfig {
+  enabled?: boolean
+  debounceMs?: number
+  cooldownMs?: number
+  maxAttemptsPerDay?: number
 }
 
 export interface SelfEditConfig {
@@ -269,6 +299,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     selfEdit: ctx.selfEdit,
     sessionId: LOG_ID,
     attachments: ctx.attachments,
+    onFocusChange: () => notifyScheduler(ctx, "focus"),
   })
 
   ctx.dreams = new DreamController({
@@ -326,6 +357,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         return at === undefined ? undefined : new Date(at).toISOString()
       },
       turnRunning: () => ctx.turns.isRunning(LOG_ID),
+      schedulerLastDispatchAt: () => ctx.scheduler?.stats().lastDispatchAt ?? null,
       start: (text) => {
         const log = openSession(LOG_ID, { home: ensured.home })
         const started = ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "heartbeat"))
@@ -369,12 +401,108 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
   )
 
+  const schedulerConfig = config.scheduler ?? {}
+  if (schedulerConfig.enabled !== false) {
+    ctx.scheduler = createScheduler(
+      {
+        now: () => Date.now(),
+        listFocus: () => withDb(memory, [] as FocusItem[], (db) => listFocus(db, { limit: MAX_FOCUS_LIMIT })),
+        resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
+        turnRunning: () => ctx.turns.isRunning(LOG_ID),
+        jobRunning: () => {
+          try {
+            return countRunning(ensured.home) > 0
+          } catch {
+            return false
+          }
+        },
+        budgetExhausted: () =>
+          withDb(
+            memory,
+            false,
+            (db) => todayTokensByKind(db, ["heartbeat", "wake"]) >= ctx.heartbeat.dailyTokenBudget,
+          ),
+        start: (text) => {
+          try {
+            const log = openSession(LOG_ID, { home: ensured.home })
+            return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler could not start a turn: ${errorMessage(error)}\n`)
+            return false
+          }
+        },
+        log: (line) => process.stderr.write(`ctrl: ${line}\n`),
+        readAttempts: (focusId, day) =>
+          withDb(memory, 0, (db) => {
+            const raw = readMeta(db, schedulerAttemptKey(focusId, day))
+            const parsed = raw === undefined ? 0 : Number.parseInt(raw, 10)
+            return Number.isFinite(parsed) ? parsed : 0
+          }),
+        writeAttempts: (focusId, day, n) => {
+          const db = memory.handle()
+          if (db === undefined) return
+          try {
+            writeMeta(db, schedulerAttemptKey(focusId, day), String(n))
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler attempt not saved: ${errorMessage(error)}\n`)
+          }
+        },
+        markBlocked: (focusId, why) => {
+          const db = memory.handle()
+          if (db === undefined) return
+          try {
+            upsertFocusStrict(db, {
+              id: focusId,
+              state: "blocked",
+              why,
+              blockedBy: [{ kind: "user", note: why }],
+            })
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler could not block ${focusId}: ${errorMessage(error)}\n`)
+          }
+        },
+      },
+      {
+        debounceMs: positiveOr(schedulerConfig.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS),
+        cooldownMs: positiveOr(schedulerConfig.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS),
+        maxAttemptsPerDay: positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
+      },
+    )
+    setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
+  }
+
   runner.onExit = async (job) => {
     const proposal = await ctx.selfEdit.handleExit(job)
     ctx.wake.notify(job)
+    notifyScheduler(ctx, "job")
     return proposal
   }
   return ctx
+}
+
+function positiveOr(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) && value !== undefined && value >= 0 ? Math.floor(value) : fallback
+}
+
+function resolveSchedulerRef(memory: MemoryIndex, agentHome: string, ref: BlockedRef): ResolvedRef {
+  const db = memory.handle()
+  if (db === undefined) return { kind: ref.kind, id: refLabel(ref), met: false, detail: "no-memory-db" }
+  try {
+    return resolveRef({ db, agentHome }, ref)
+  } catch (error) {
+    process.stderr.write(`ctrl: scheduler could not resolve ${refLabel(ref)}: ${errorMessage(error)}\n`)
+    return { kind: ref.kind, id: refLabel(ref), met: false, detail: "unresolved" }
+  }
+}
+
+function refLabel(ref: BlockedRef): string {
+  if (ref.kind === "user") return ref.note
+  if (ref.kind === "signal") return ref.name
+  return ref.id
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) => T): T {
@@ -484,6 +612,8 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
 
       ctx.wake.stop()
       ctx.heartbeat.stop()
+      ctx.scheduler?.stop()
+      setProposalFocusListener(undefined)
       if (sweepTimer !== undefined) {
         clearInterval(sweepTimer)
         sweepTimer = undefined

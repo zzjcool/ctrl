@@ -13,6 +13,7 @@ import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
+import type { Scheduler } from "./scheduler.ts"
 import type { TurnRegistry } from "./turns.ts"
 import type { Waker } from "./wake.ts"
 
@@ -31,6 +32,7 @@ export interface AppContext {
   jobTimeoutMinutes: number
   wake: Waker
   heartbeat: Heartbeat
+  scheduler?: Scheduler
   turns: TurnRegistry
   memory: MemoryIndex
   dreams: DreamController

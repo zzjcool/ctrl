@@ -9,7 +9,8 @@ export const HEARTBEAT_FOCUS_LINES = 5
 export const DEFAULT_HEARTBEAT_IDLE_MINUTES = 60
 export const DEFAULT_HEARTBEAT_TOKEN_BUDGET = 150_000
 export const DEFAULT_HEARTBEAT_MAX_PER_DAY = 4
-export const DEFAULT_HEARTBEAT_TICK_MS = 60_000
+export const DEFAULT_HEARTBEAT_TICK_MS = 3_600_000
+export const DEFAULT_HEARTBEAT_SAFETY_MS = 60 * 60_000
 
 export const HEARTBEAT_INSTRUCTION =
   "Decide whether to move one of these forward right now. If none of it is worth doing, say so in one sentence and end the turn — do not spin."
@@ -57,6 +58,7 @@ export interface HeartbeatDeps {
   start: (text: string) => void
   readCounter: (date: string) => number
   writeCounter: (date: string, count: number) => void
+  schedulerLastDispatchAt?: () => number | null
 }
 
 export interface HeartbeatOptions {
@@ -64,6 +66,7 @@ export interface HeartbeatOptions {
   dailyTokenBudget?: number
   maxPerDay?: number
   tickMs?: number
+  safetyWindowMs?: number
 }
 
 export interface Heartbeat {
@@ -129,6 +132,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   const dailyTokenBudget = number(opts.dailyTokenBudget, DEFAULT_HEARTBEAT_TOKEN_BUDGET)
   const maxPerDay = Math.trunc(number(opts.maxPerDay, DEFAULT_HEARTBEAT_MAX_PER_DAY))
   const tickMs = Math.trunc(number(opts.tickMs, DEFAULT_HEARTBEAT_TICK_MS))
+  const safetyWindowMs = Math.trunc(number(opts.safetyWindowMs, DEFAULT_HEARTBEAT_SAFETY_MS))
   const enabled = idleMinutes > 0 && maxPerDay > 0
   let timer: ReturnType<typeof setInterval> | undefined
   let stopped = false
@@ -138,6 +142,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
     try {
       if (deps.turnRunning()) return false
       const now = deps.now()
+      if (schedulerRanRecently(deps, now, safetyWindowMs)) return false
       const last = lastEventMs(deps)
       if (last === undefined) return false
       const idleMs = now - last
@@ -190,6 +195,14 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
       timer = undefined
     },
   }
+}
+
+function schedulerRanRecently(deps: HeartbeatDeps, now: number, safetyWindowMs: number): boolean {
+  const read = deps.schedulerLastDispatchAt
+  if (read === undefined) return false
+  const at = read()
+  if (at === null || !Number.isFinite(at)) return false
+  return now - at < safetyWindowMs
 }
 
 function lastEventMs(deps: HeartbeatDeps): number | undefined {

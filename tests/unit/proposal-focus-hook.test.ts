@@ -8,7 +8,7 @@ import type { Proposal } from "../../src/memory/proposals.ts"
 import type { ServerResponse } from "node:http"
 import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../../src/engine/types.ts"
 import { handleProposalRoutes } from "../../src/server/proposal-routes.ts"
-import { syncFocusOnApplied, syncFocusOnClosed } from "../../src/memory/proposal-focus.ts"
+import { setProposalFocusListener, syncFocusOnApplied, syncFocusOnClosed } from "../../src/memory/proposal-focus.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { withFocusSync } from "../../src/tools/index.ts"
 
@@ -64,6 +64,34 @@ function fakeApplyTool(result: ToolResult): ToolSpec {
     },
   }
 }
+
+test("a synced proposal tells the listener once, and a quiet sync tells it nothing", () => {
+  const db = fresh()
+  const seen: string[] = []
+  setProposalFocusListener((id) => seen.push(id))
+  try {
+    seed(db, "foc-listener", [`${PROPOSAL_ID} drafted`])
+
+    syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef")
+    assert.deepEqual(seen, [PROPOSAL_ID])
+    assert.equal(read(db, "foc-listener").state, "review")
+
+    syncFocusOnApplied(db, "prop-20261121-nothing")
+    assert.deepEqual(seen, [PROPOSAL_ID], "a proposal no focus item mentions wakes nobody")
+
+    syncFocusOnClosed(db, PROPOSAL_ID, "discarded", "not now")
+    assert.deepEqual(seen, [PROPOSAL_ID, PROPOSAL_ID])
+
+    setProposalFocusListener(() => {
+      throw new Error("listener exploded")
+    })
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", "still counts")
+    assert.equal(read(db, "foc-listener").state, "open", "a throwing listener never breaks the sync")
+  } finally {
+    setProposalFocusListener(undefined)
+    db.close()
+  }
+})
 
 test("applying a proposal moves its focus to review and appends the merged sha", () => {
   const db = fresh()
