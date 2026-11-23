@@ -357,8 +357,15 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
   const stillQueued = ctx.wake.queued()
   if (stillQueued > 0) process.stderr.write(`ctrl: ${stillQueued} wakes still queued\n`)
-  for (const job of wakesMissingFromLog(ensured.home)) {
-    process.stderr.write(`ctrl: job ${job.id} is marked notified but no wake reached the log\n`)
+  const missingWakes = wakesMissingFromLog(ensured.home)
+  if (missingWakes.length > 0) {
+    process.stderr.write(`ctrl: ${missingWakes.length} job(s) are marked notified but no wake reached the log\n`)
+    for (const job of missingWakes.slice(0, WAKE_AUDIT_SHOW)) {
+      process.stderr.write(`ctrl: job ${job.id} is marked notified but no wake reached the log\n`)
+    }
+    if (missingWakes.length > WAKE_AUDIT_SHOW) {
+      process.stderr.write(`ctrl: ${missingWakes.length - WAKE_AUDIT_SHOW} more not shown\n`)
+    }
   }
 
   ctx.heartbeat = createHeartbeat(
@@ -638,6 +645,8 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
 }
 
 const PENDING_RETRY_MS = 30_000
+
+const WAKE_AUDIT_SHOW = 5
 
 let retryTimer: ReturnType<typeof setInterval> | undefined
 
