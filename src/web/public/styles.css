@@ -17,6 +17,7 @@
   --fg-faint: #6a7686;
   --line: #1d232c;
   --line-strong: #2a323d;
+  --stroke-control: #6b7785;
   --stroke-control-disabled: #5c6877;
 
   --accent: #6aa9ff;
@@ -51,6 +52,7 @@
     --fg-faint: #8b95a1;
     --line: #e6eaf0;
     --line-strong: #d3dae4;
+    --stroke-control: #75828f;
     --stroke-control-disabled: #828d99;
 
     --accent: #1f6feb;
@@ -1797,12 +1799,13 @@ body {
 .btn-apply,
 .btn-discard {
   padding: 5px 16px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--stroke-control);
   border-radius: 999px;
   background: transparent;
   color: var(--fg-dim);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  font-weight: 500;
   line-height: 1.6;
   cursor: pointer;
   white-space: nowrap;
