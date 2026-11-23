@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -51,7 +52,7 @@ const EVENTS: LogEvent[] = [
 
 const context = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
 
-test("a memory written by a dream is recalled by the agent loop", async () => {
+test("a memory written by a dream is recalled by the agent loop when the question covers its words", async () => {
   const dir = await home()
   const db = openMemoryDb(":memory:")
   try {
@@ -69,7 +70,7 @@ test("a memory written by a dream is recalled by the agent loop", async () => {
 
     const memory = createSqliteAgentMemory({ db })
 
-    const hits = memory.recall({ text: "我们之前说了语言的事，中文还是英文？", limit: 8 })
+    const hits = memory.recall({ text: "中文交流", limit: 8 })
     assert.equal(hits.length, 1, "the dream-written memory must come back")
     assert.equal(hits[0]?.entry.text, "用户喜欢用中文交流")
     assert.equal(hits[0]?.entry.kind, "preference")
@@ -162,7 +163,7 @@ test("a two-character Chinese query finds the memory through the LIKE fallback",
   }
 })
 
-test("a long Chinese message is fanned out into terms that find something", () => {
+test("a Chinese phrase is fanned out into terms that find the memory it covers", () => {
   const terms = searchTerms("我们上次说的那个编译很慢的问题，你还记得吗")
   assert.ok(terms.length > 3, `expected several terms, got ${JSON.stringify(terms)}`)
   assert.ok(terms.includes("编译很"), "three-character CJK n-grams feed the trigram index")
@@ -173,7 +174,7 @@ test("a long Chinese message is fanned out into terms that find something", () =
     addMemory(db, { text: "编译很慢，要加缓存", kind: "fact" })
     addMemory(db, { text: "部署走 herdr", kind: "fact" })
     const memory = createSqliteAgentMemory({ db })
-    const hits = memory.recall({ text: "我们上次说的那个编译很慢的问题，你还记得吗", limit: 5 })
+    const hits = memory.recall({ text: "编译很慢的问题", limit: 5 })
     assert.equal(hits.length, 1, "a sentence, not a keyword, must still recall")
     assert.match(hits[0]?.entry.text ?? "", /编译很慢/)
   } finally {
@@ -189,7 +190,12 @@ test("a superseded memory is not recalled, and its replacement is", async () => 
     assert.equal(supersedeMemory(db, old.memory.id, replacement.memory.id), true)
 
     const memory = createSqliteAgentMemory({ db })
-    const hits = memory.recall({ text: "Go 在哪台机器", limit: 5 })
+    assert.equal(
+      memory.recall({ text: "构建机", limit: 5 }).length,
+      0,
+      "only the superseded row answers this, so the chain must hide it",
+    )
+    const hits = memory.recall({ text: "笔记本", limit: 5 })
     assert.equal(hits.length, 1)
     assert.equal(hits[0]?.entry.id, replacement.memory.id)
     assert.equal(hits[0]?.entry.supersededBy, undefined)
@@ -199,7 +205,7 @@ test("a superseded memory is not recalled, and its replacement is", async () => 
     assert.ok(!memory.recall({ text: "部署走 herdr", limit: 5 }).some((hit) => hit.entry.id === gone.memory.id))
 
     const all = memory.recall({ text: "Go", includeSuperseded: true, limit: 5 })
-    assert.ok(all.length >= 2, "includeSuperseded shows the chain")
+    assert.ok(all.some((hit) => hit.entry.id === old.memory.id), "includeSuperseded shows the chain")
   } finally {
     db.close()
   }
@@ -725,6 +731,178 @@ test("the floor only trims the tail: the surviving ids keep the order the unfilt
     const prefix = ranked.slice(0, gated.length).map((row) => row.id)
     assert.deepEqual(gated.map((entry) => entry.row.id), prefix, "the floor must not reorder what it keeps")
     assert.deepEqual(prefix, [a.id, b.id])
+  } finally {
+    db.close()
+  }
+})
+
+const NOISE_FACT_ID = "mem-mwqkj0me-3kc1"
+const NOISE_FACT_TEXT =
+  "self_edit 的 worker 有硬超时，被 SIGTERM 杀掉时提案 error 记为 worker exited with code 143；判定提案为什么红要先读 error 里的 exit code 和 tests 字段，而不是看 worker 的完成报告。"
+
+const SCAFFOLD_ONLY_QUESTIONS = [
+  "为什么界面在手机上错位",
+  "缓存为什么不生效",
+  "为什么搜索结果不准",
+  "任务为什么被杀了没输出",
+]
+
+test("importance is only a tie-break: two rows that cover the same query characters carry the exact same score", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const low = addMemory(db, { text: "缓存命中率低，改动没有生效", importance: 0.05, now }).memory
+    const high = addMemory(db, { text: "缓存要查实例生命周期，配置才生效", importance: 1, now }).memory
+    const scored = searchMemoriesScored(db, "缓存为什么不生效", { limit: 8, now })
+    const picked = (id: string) => scored.find((entry) => entry.row.id === id)
+    const a = picked(low.id)
+    const b = picked(high.id)
+    assert.ok(a !== undefined && b !== undefined, `both rows cover 缓存 and 生效: ${JSON.stringify(scored.map((e) => e.row.id))}`)
+    assert.equal(a.score, b.score, "importance must not enter the score")
+    assert.equal(a.covered, b.covered)
+    assert.equal(a.score, 0.5)
+    const order = scored.map((entry) => entry.row.id)
+    assert.ok(order.indexOf(high.id) < order.indexOf(low.id), `importance breaks the tie: ${JSON.stringify(order)}`)
+  } finally {
+    db.close()
+  }
+})
+
+test("the score divides covered characters by the query length, so the same four characters score lower inside a longer question", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const row = addMemory(db, { text: "缓存要查实例生命周期，配置才生效", importance: 0.5, now }).memory
+    const short = searchMemoriesScored(db, "缓存生效", { limit: 8, now })
+    const long = searchMemoriesScored(db, "缓存为什么不生效", { limit: 8, now })
+    assert.equal(short[0]?.row.id, row.id)
+    assert.equal(long[0]?.row.id, row.id)
+    assert.equal(short[0]?.covered, long[0]?.covered, "the same characters are covered in both")
+    assert.equal(short[0]?.score, 1)
+    assert.equal(long[0]?.score, 0.5)
+    assert.ok((long[0]?.score ?? 1) < (short[0]?.score ?? 0), "a longer question dilutes the same match")
+  } finally {
+    db.close()
+  }
+})
+
+test("an absolute floor of half the question rejects a row that covers two of eleven characters and answers nothing instead", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    addMemory(db, { text: "窄屏错位要查 flex 与 viewport", importance: 1 })
+    const memory = createSqliteAgentMemory({ db })
+    const hits = memory.recall({ text: "为什么界面在手机上错位", limit: 8 })
+    assert.deepEqual(hits, [], "two covered characters out of eleven is not an answer, and zero hits is the correct outcome")
+    const scored = searchMemoriesScored(db, "为什么界面在手机上错位", { limit: 8 })
+    assert.deepEqual(scored, [])
+  } finally {
+    db.close()
+  }
+})
+
+test("the relative floor is gone: no gate multiplies the top score, the only gate is the absolute covered-characters floor", () => {
+  const source = readFileSync(new URL("../../src/memory/memories.ts", import.meta.url), "utf8")
+  assert.equal(source.includes("RELEVANCE_FLOOR_SHARE"), false, "the proportional floor constant must be deleted, not shadowed")
+  assert.doesNotMatch(source, /top\.score\s*\*/, "no gate may scale itself by the best candidate's score")
+  assert.match(source, /export const RELEVANCE_FLOOR = 0\.5/, "the floor is one absolute number")
+  assert.match(source, /if \(entry\.score < RELEVANCE_FLOOR\) break/)
+})
+
+test("overlapping matches count once, so 退出 and 出状态 inside 退出状态 cannot push coverage past the whole question", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const row = addMemory(db, { text: "管道退出状态记错就会误报通过", importance: 0.5, now }).memory
+    const scored = searchMemoriesScored(db, "退出状态", { limit: 8, now })
+    assert.equal(scored[0]?.row.id, row.id)
+    assert.equal(scored[0]?.covered, 4, "the union of the matched spans is the four characters of the question")
+    assert.equal(scored[0]?.score, 1, "double counting overlapping terms would push this above 1")
+  } finally {
+    db.close()
+  }
+})
+
+function longPrompt(): { query: string; phrases: string[] } {
+  const phrases = [
+    "每请求都新建 Session 实例导致 events 增量缓存恒 miss",
+    "importEvents 在每个请求里跑一次把空闲也拖慢",
+    "管道命令取退出码不能写 cmd 竖线 tail",
+    "apply_proposal 合入后必须立刻在线上验证",
+  ]
+  const filler = "这一段的其余内容与检索无关，只是把输入撑到一千字以上，用来确认长输入不会因为覆盖率被稀释而全军覆没。"
+  const body = Array.from({ length: 24 }, (_, index) => `${filler}${index}`).join("。")
+  return { query: `${phrases.join("。")}。${body}`, phrases }
+}
+
+test("a thousand-character input still returns what it covers instead of collapsing to nothing under the absolute floor", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const { query } = longPrompt()
+    assert.ok(query.length > 1_000, `the regression needs a production-sized input, got ${query.length}`)
+    const kept = addMemory(db, { text: "每请求都新建 Session 实例导致 events 增量缓存恒 miss", kind: "fact", importance: 0.5 }).memory
+    const memory = createSqliteAgentMemory({ db })
+    const hits = memory.recall({ text: query, limit: 8 })
+    assert.ok(hits.length >= 1, "a long brief must keep recalling, not return nothing")
+    assert.equal(hits[0]?.entry.id, kept.id, `the row the brief covers must survive: ${JSON.stringify(hits.map((h) => h.entry.id))}`)
+    assert.ok((hits[0]?.score ?? 0) >= 0.5)
+  } finally {
+    db.close()
+  }
+})
+
+test("the production prompt replay still recalls the four memories the agent was handed", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const production = ["mem-mwrphe6w-99zc", "mem-mwrmqjgj-a1e2", "mem-mwrgffs2-xfoi", "mem-mwrprqpu-i9cq"]
+    const { query, phrases } = longPrompt()
+    for (let index = 0; index < production.length; index += 1) {
+      addMemory(db, { id: production[index] as string, text: phrases[index] as string, kind: index === 1 ? "lesson" : "fact", importance: 0.85 })
+    }
+    const memory = createSqliteAgentMemory({ db })
+    const hits = memory.recall({ text: query, limit: 8 })
+    const ids = hits.map((hit) => hit.entry.id)
+    for (const id of production) {
+      assert.ok(ids.includes(id), `the replayed brief must still surface ${id}: ${JSON.stringify(ids)}`)
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("the fact that only matched scaffold words used to top these four questions is now refused by every one of them", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    addMemory(db, {
+      id: NOISE_FACT_ID,
+      kind: "fact",
+      text: NOISE_FACT_TEXT,
+      tags: ["self_edit", "worker", "timeout", "proposal"],
+      importance: 0.74,
+    })
+    addMemory(db, { text: "窄屏错位要查 flex 与 viewport", kind: "fact", importance: 1 })
+    const memory = createSqliteAgentMemory({ db })
+    for (const question of SCAFFOLD_ONLY_QUESTIONS) {
+      const hits = memory.recall({ text: question, limit: 8 })
+      const ids = hits.map((hit) => hit.entry.id)
+      assert.equal(ids.includes(NOISE_FACT_ID), false, `${question} must not surface a row that only matches 为什么/什么: ${JSON.stringify(ids)}`)
+    }
+    const narrow = memory.recall({ text: "为什么界面在手机上错位", limit: 8 })
+    assert.deepEqual(narrow, [], "nothing here covers half of that question, so the empty answer is the correct one")
+    const cached = memory.recall({ text: "缓存为什么不生效", limit: 8 })
+    assert.deepEqual(cached, [], "缓存 alone is 2 of 8 characters, still under the floor")
+  } finally {
+    db.close()
+  }
+})
+
+test("a row that shares no covered character with the question is never admitted, even when it shares a synonym", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    addMemory(db, { text: "经验教训要写进 lesson 表", kind: "lesson", importance: 1 })
+    const memory = createSqliteAgentMemory({ db })
+    assert.ok(memory.recall({ text: "lesson", limit: 5 }).length >= 1, "the literal word still resolves")
+    const hits = memory.recall({ text: "哪些提案被拒绝过、为什么", limit: 8 })
+    assert.deepEqual(hits, [], "zero covered characters means zero hits")
   } finally {
     db.close()
   }
