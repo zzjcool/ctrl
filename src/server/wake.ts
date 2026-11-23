@@ -1,4 +1,4 @@
-import { openSession } from "../engine/durable.ts"
+import { isSessionEvent, openSession, readRecords } from "../engine/durable.ts"
 import type { Session } from "../engine/durable.ts"
 import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
@@ -6,7 +6,7 @@ import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
-import { LOG_ID } from "./agents.ts"
+import { LOG_ID, logPath } from "./agents.ts"
 import { runTurn } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
 
@@ -36,6 +36,12 @@ const UNKNOWN_REASON_OPEN_TEXT = "验证全绿（老提案没记 reason），可
 export const WAKE_TAIL_LINES = 15
 
 export const WAKE_TAIL_CHARS = 1_200
+
+export const PENDING_WAKE_LIMIT = 50
+
+export const PENDING_WAKE_WINDOW_MS = 24 * 60 * 60 * 1_000
+
+const PENDING_WAKE_SCAN_LIMIT = 200
 
 export function wakeText(job: JobView, agentHome = ""): string {
   const code = job.code
@@ -88,6 +94,8 @@ export interface Waker {
 
   drain(): void
 
+  queued(): number
+
   stop(): void
 }
 
@@ -134,6 +142,9 @@ export function createWaker(ctx: AppContext): Waker {
         pending.shift()
       }
     },
+    queued() {
+      return pending.length
+    },
     stop() {
       stopped = true
       pending.length = 0
@@ -152,14 +163,58 @@ function proposalForJob(ctx: AppContext, jobId: string): Proposal | undefined {
   }
 }
 
-export function pendingWakeJobs(agentHome: string, limit = 10): JobView[] {
-  const jobs: JobView[] = []
-  for (const job of listJobs(agentHome, { limit })) {
-    if (job.state === "running") continue
-    if (alreadyNotified(agentHome, job.id)) continue
-    jobs.push(job)
+export function pendingWakeJobs(agentHome: string, limit = PENDING_WAKE_LIMIT, now = Date.now()): JobView[] {
+  const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : PENDING_WAKE_LIMIT
+  if (cap === 0) return []
+  const pending = recentFinishedJobs(agentHome, now).filter((job) => !notified(job))
+  return pending.slice(-cap).reverse()
+}
+
+export function wakesMissingFromLog(agentHome: string, now = Date.now()): JobView[] {
+  const marked = recentFinishedJobs(agentHome, now).filter((job) => notified(job))
+  if (marked.length === 0) return []
+  const wakes = loggedWakes(agentHome)
+  if (wakes === undefined) {
+    warn(`could not read the log to check ${marked.length} recorded wake(s)`)
+    return []
   }
-  return jobs.reverse()
+  return marked.filter((job) => !wakes.some((text) => text.includes(job.id)))
+}
+
+function recentFinishedJobs(agentHome: string, now: number): JobView[] {
+  const recent: JobView[] = []
+  for (const job of listJobs(agentHome, { limit: PENDING_WAKE_SCAN_LIMIT, now })) {
+    if (job.state === "running") continue
+    if (now - finishedAt(job) > PENDING_WAKE_WINDOW_MS) continue
+    recent.push(job)
+  }
+  return recent
+}
+
+function finishedAt(job: JobView): number {
+  const parsed = Date.parse(job.exitedAt ?? job.startedAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function notified(job: JobView): boolean {
+  return typeof job.notifiedAt === "string" && job.notifiedAt !== ""
+}
+
+function loggedWakes(agentHome: string): string[] | undefined {
+  let records: unknown[]
+  try {
+    records = readRecords<unknown>(logPath(agentHome))
+  } catch {
+    return undefined
+  }
+  const texts: string[] = []
+  for (const record of records) {
+    if (!isSessionEvent(record)) continue
+    if (record.type !== "user_message") continue
+    if (!record.data.text.startsWith(PROPOSAL_WAKE_PREFIX)) continue
+    texts.push(record.data.text)
+  }
+  return texts
 }
 
 function alreadyNotified(agentHome: string, id: string): boolean {

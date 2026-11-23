@@ -369,3 +369,31 @@ test("the restart sweep runs after the waker exists", () => {
   assert.ok(wakerAt > 0 && sweepAt > 0)
   assert.ok(sweepAt > wakerAt, "notifying before the waker is built crashes the boot")
 })
+
+test("the idle retry tick drains the wake queue before giving up", () => {
+  const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
+  const start = source.indexOf("const retryPendingTurn = ")
+  const end = source.indexOf("runner.onExit = ")
+  assert.ok(start > 0 && end > start)
+  const retry = source.slice(start, end)
+  assert.match(
+    retry,
+    /const retryPendingTurn = \(\): void => \{\s*ctx\.wake\?\.drain\(\)/,
+    "a wake queued with no further turn has to be delivered by the retry tick",
+  )
+  assert.ok(
+    retry.indexOf("ctx.wake?.drain()") < retry.indexOf("ctx.turns.isRunning(LOG_ID)) return"),
+    "draining after the running guard leaves the queue stuck whenever a turn is open",
+  )
+})
+
+test("the boot sweep reports the wakes it could not deliver and audits the ones it marked", () => {
+  const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
+  const start = source.indexOf("ctx.wake = createWaker(ctx)")
+  const end = source.indexOf("ctx.heartbeat = createHeartbeat(")
+  assert.ok(start > 0 && end > start)
+  const sweep = source.slice(start, end)
+  assert.match(sweep, /queued\(\)/, "the boot has to report how many wakes are still queued")
+  assert.match(sweep, /wakes still queued/)
+  assert.match(sweep, /wakesMissingFromLog\(/, "a wake recorded but never logged has to be visible at boot")
+})

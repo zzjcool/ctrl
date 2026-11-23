@@ -70,7 +70,7 @@ import { flushPendingWake } from "./pending-wake.ts"
 import { dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
-import { createWaker, pendingWakeJobs, type Waker } from "./wake.ts"
+import { createWaker, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
 import { MAX_PENDING_ATTEMPTS, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
@@ -355,6 +355,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the wake never reached the log)\n`)
     ctx.wake.notify(job)
   }
+  const stillQueued = ctx.wake.queued()
+  if (stillQueued > 0) process.stderr.write(`ctrl: ${stillQueued} wakes still queued\n`)
+  for (const job of wakesMissingFromLog(ensured.home)) {
+    process.stderr.write(`ctrl: job ${job.id} is marked notified but no wake reached the log\n`)
+  }
 
   ctx.heartbeat = createHeartbeat(
     {
@@ -516,6 +521,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
 
   const retryPendingTurn = (): void => {
+    ctx.wake?.drain()
     if (ctx.turns.isRunning(LOG_ID)) return
     let turn
     try {
