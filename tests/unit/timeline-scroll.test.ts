@@ -27,7 +27,7 @@ const tailSource = sliceFrom("async function loadTail", "async function loadEarl
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")
 const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
-const bootConstantsSource = ["POLL_RUNNING_MS", "POLL_IDLE_MS"].map(constantOf).join("\n")
+const bootConstantsSource = ["POLL_RUNNING_MS", "POLL_IDLE_MS", "BOOT_REVEAL_FALLBACK_MS"].map(constantOf).join("\n")
 
 type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }
 
@@ -366,6 +366,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "toast",
     "sleep",
     "schedulePoll",
+    "revealTimeline",
   ]
   const factory = new Function("els", "state", "window", "ResizeObserver", ...stubbed, body) as (
     els: Observed["els"],
@@ -398,6 +399,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     () => calls.push("toast"),
     async () => calls.push("sleep"),
     (ms: number) => calls.push(`schedulePoll:${ms}`),
+    () => calls.push("revealTimeline"),
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)

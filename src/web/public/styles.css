@@ -241,6 +241,10 @@ body {
   padding: 4px 0 0;
   scroll-behavior: auto;
 }
+.timeline.is-booting {
+  visibility: hidden;
+}
+
 
 .jump-dock {
   position: sticky;

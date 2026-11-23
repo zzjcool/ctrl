@@ -2839,8 +2839,15 @@ function bind() {
   })
 }
 
+const BOOT_REVEAL_FALLBACK_MS = 3000
+
+function revealTimeline() {
+  if (els.timeline) els.timeline.classList.remove("is-booting")
+}
+
 async function boot() {
   bind()
+  window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)
   autosize()
   renderFocus()
   renderWorkers([])
@@ -2862,6 +2869,7 @@ async function boot() {
 
   booting = false
   if (state.stickToBottom) scrollToBottom()
+  revealTimeline()
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 
