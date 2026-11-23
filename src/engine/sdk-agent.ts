@@ -660,10 +660,24 @@ export const REPLAY_TOOL_HEAD_CHARS = 600
 
 export function replayToolOutput(output: string, limit = REPLAY_TOOL_CHARS): string {
   if (output.length <= limit) return output
-  const head = output.slice(0, Math.min(REPLAY_TOOL_HEAD_CHARS, limit))
-  const tail = output.slice(output.length - (limit - head.length))
+  const headBudget = Math.min(REPLAY_TOOL_HEAD_CHARS, limit)
+  const head = lineCutBack(output.slice(0, headBudget))
+  const tail = lineCutForward(output.slice(output.length - (limit - head.length)))
+  const totalLines = output.split("\n").length
+  const keptLines = head.split("\n").length + tail.split("\n").length
   const dropped = output.length - head.length - tail.length
-  return `${head}\n…[truncated ${dropped.toLocaleString("en-US")} chars; the full output stays in the log — call the tool again if you need it]…\n${tail}`
+  const note = `…[truncated ${dropped.toLocaleString("en-US")} chars, kept ${keptLines} of ${totalLines.toLocaleString("en-US")} lines; the full output stays in the log — call the tool again if you need it]…`
+  return `${head}\n${note}\n${tail}`
+}
+
+function lineCutBack(text: string): string {
+  const index = text.lastIndexOf("\n")
+  return index <= 0 ? text : text.slice(0, index)
+}
+
+function lineCutForward(text: string): string {
+  const index = text.indexOf("\n")
+  return index < 0 ? text : text.slice(index + 1)
 }
 
 function toolResultMessage(callId: string, name: string, output: string, ok: boolean): Message {
