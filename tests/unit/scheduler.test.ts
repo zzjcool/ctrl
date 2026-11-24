@@ -8,8 +8,10 @@ import {
   pickNext,
   schedulerAttemptKey,
   schedulerBudgetState,
+  schedulerDay,
   schedulerIdleLine,
   schedulerMessage,
+  schedulerReadiness,
   schedulerReasons,
   unlockedBy,
   type BlockedRef,
@@ -388,9 +390,9 @@ test("stop() drops a pending window and refuses later notifications", async () =
 })
 
 test("an idle line names the kind that blocks the most waiting items", () => {
-  assert.equal(schedulerIdleLine(0, undefined), "scheduler idle — 0 ready, 0 waiting")
+  assert.equal(schedulerIdleLine(0, 0, undefined), "scheduler idle — 0 ready, 0 waiting")
   assert.equal(
-    schedulerIdleLine(4, { kind: "job", count: 3 }),
+    schedulerIdleLine(0, 4, { kind: "job", count: 3 }),
     "scheduler idle — 0 ready, 4 waiting (top: job × 3)",
   )
   const h = harness([
@@ -406,6 +408,115 @@ test("an idle line names the kind that blocks the most waiting items", () => {
   } finally {
     scheduler.stop()
   }
+})
+
+test("the idle line counts the ready candidates instead of a fixed zero", () => {
+  const h = harness([item("f1"), item("f2")])
+  const day = schedulerDay(NOW)
+  h.deps.writeAttempts("f1", day, 3)
+  h.deps.writeAttempts("f2", day, 3)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false, "both items already spent today's attempts")
+    assert.deepEqual(h.starts, [])
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 2 ready, 0 waiting")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("an idle line with nothing ready keeps a true zero", () => {
+  const items = [
+    item("f1", { blockedBy: [{ kind: "signal", name: "morning", until: "2026-12-01T00:00:00.000Z" }] }),
+    item("f2", { blockedBy: [{ kind: "signal", name: "night", until: "2026-12-02T00:00:00.000Z" }] }),
+  ]
+  const readiness = schedulerReadiness(items, resolver())
+  assert.deepEqual(readiness.ready, [])
+  assert.deepEqual(readiness.waiting.map((entry) => entry.id), ["f1", "f2"])
+  assert.equal(
+    schedulerIdleLine(readiness.ready.length, readiness.waiting.length, { kind: "signal", count: 2 }),
+    "scheduler idle — 0 ready, 2 waiting (top: signal × 2)",
+  )
+  const h = harness(items)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 0 ready, 2 waiting (top: signal × 2)")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the idle line splits one ready item from three blocked ones", () => {
+  const items = [
+    item("f1"),
+    item("f2", { blockedBy: [{ kind: "user", note: "等用户拍板" }] }),
+    item("f3", { state: "doing", blockedBy: [{ kind: "job", id: "j1" }] }),
+    item("f4", { blockedBy: [{ kind: "user", note: "等用户验收" }] }),
+  ]
+  const readiness = schedulerReadiness(items, resolver())
+  assert.deepEqual(readiness.ready.map((entry) => entry.id), ["f1"])
+  assert.deepEqual(
+    readiness.waiting.map((entry) => entry.id),
+    ["f2", "f3", "f4"],
+    "a blocked or job-gated item is waiting, a ready one is not",
+  )
+  const h = harness(items)
+  const day = schedulerDay(NOW)
+  h.deps.writeAttempts("f1", day, 3)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 1 ready, 3 waiting (top: user × 2)")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("pickNext keeps its exact choice now that the ready set is shared", () => {
+  const hub = [
+    item("foc-open-old", { updatedAt: "2026-11-19T00:00:00.000Z" }),
+    item("foc-doing", { state: "doing", updatedAt: "2026-11-22T00:00:00.000Z" }),
+    item("foc-hub", { updatedAt: "2026-11-22T00:00:00.000Z" }),
+    item("dep-1", { blockedBy: [{ kind: "focus", id: "foc-hub" }] }),
+    item("dep-2", { blockedBy: [{ kind: "focus", id: "foc-hub" }] }),
+  ]
+  assert.deepEqual(
+    schedulerReadiness(hub, resolver()).ready.map((entry) => entry.id),
+    ["foc-open-old", "foc-doing", "foc-hub"],
+    "the dependents are not ready while their focus blocker is unfinished",
+  )
+  assert.equal(pickNext(hub, resolver(), noAttempts, 3)?.id, "foc-hub", "two live dependents beat the doing state")
+  assert.equal(
+    pickNext(hub, resolver(), (id) => (id === "foc-hub" ? 3 : 0), 3)?.id,
+    "foc-doing",
+    "a capped ready item drops out and the next one in line takes over",
+  )
+  assert.equal(pickNext(hub, resolver(), () => 3, 3), undefined, "every ready item capped means no dispatch")
+  assert.equal(
+    pickNext([...hub].reverse(), resolver(), noAttempts, 3)?.id,
+    "foc-hub",
+    "the input order must not change the winner",
+  )
+
+  const twin = "2026-11-21T00:00:00.000Z"
+  const order = [
+    item("foc-late", { updatedAt: "2026-11-22T00:00:00.000Z" }),
+    item("foc-b", { updatedAt: twin }),
+    item("foc-a", { updatedAt: twin }),
+  ]
+  assert.equal(pickNext(order, resolver(), noAttempts, 3)?.id, "foc-a", "oldest first, then the smaller id")
+  assert.equal(
+    pickNext([order[2], order[1], order[0]], resolver(), noAttempts, 3)?.id,
+    "foc-a",
+    "the id tiebreak does not depend on the input order",
+  )
+  const doneOnly = [item("foc-done", { state: "done" }), item("foc-review", { state: "review" })]
+  assert.deepEqual(schedulerReadiness(doneOnly, resolver()), { ready: [], waiting: [] })
+  assert.equal(pickNext(doneOnly, resolver(), noAttempts, 3), undefined)
 })
 
 test("the scheduler spends its own usage kind so unrelated wakes cannot starve it", () => {
