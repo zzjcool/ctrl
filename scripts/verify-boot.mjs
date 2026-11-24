@@ -5,7 +5,15 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-const DEFAULT_BASE = "http://100.115.91.57:7333"
+const DEFAULT_HOST = "127.0.0.1"
+
+const DEFAULT_PORT = "7333"
+
+function derivedBase(env) {
+  const host = String(env.CTRL_HOST ?? "").trim() || DEFAULT_HOST
+  const port = String(env.CTRL_PORT ?? "").trim() || DEFAULT_PORT
+  return `http://${host}:${port}`
+}
 
 const DEFAULT_TIMEOUT_MS = 8_000
 
@@ -70,7 +78,7 @@ function parsePositiveInt(text) {
 function parseArgs(argv) {
   const envBase = String(process.env.CTRL_VERIFY_BASE ?? "").trim()
   const opts = {
-    base: envBase === "" ? DEFAULT_BASE : envBase,
+    base: envBase === "" ? derivedBase(process.env) : envBase,
     skipExperience: false,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     verbose: false,
@@ -79,7 +87,7 @@ function parseArgs(argv) {
     const flag = argv[index]
     if (flag === "--base") {
       const value = String(argv[index + 1] ?? "").trim()
-      if (value === "") throw new Error("--base needs a value, e.g. --base http://100.115.91.57:7333")
+      if (value === "") throw new Error(`--base needs a value, e.g. --base ${derivedBase(process.env)}`)
       opts.base = value
       index += 1
       continue

@@ -72,6 +72,14 @@ export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
 export const DEFAULT_MAX_STEPS = 12
 
+export function resolveListenHost(host: string | undefined, env: NodeJS.ProcessEnv): string {
+  const fromConfig = host?.trim() ?? ""
+  if (fromConfig !== "") return fromConfig
+  const fromEnv = (env.CTRL_HOST ?? "").trim()
+  if (fromEnv !== "") return fromEnv
+  return DEFAULT_HOST
+}
+
 export const DEFAULT_MODEL = DEFAULT_TURN_MODEL
 export { DEFAULT_REASONING_EFFORT }
 
@@ -162,12 +170,18 @@ function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): vo
     ["maxWorkers", config.maxWorkers],
     ["jobTimeoutMinutes", config.jobTimeoutMinutes],
     ["stallMinutes", config.stallMinutes],
+    ["heartbeatIdleMinutes", config.heartbeatIdleMinutes],
+    ["heartbeatTokenBudget", config.heartbeatBudget],
+    ["heartbeatMaxPerDay", config.heartbeatMaxPerDay],
   ]
+  const patch: Record<string, number> = {}
   for (const [key, value] of seeds) {
-    if (value === undefined || !Number.isFinite(value)) continue
+    if (value === undefined || !Number.isInteger(value)) continue
     if (isOverridden(key)) continue
-    setSettings(db, { [key]: value })
+    patch[key] = value
   }
+  if (Object.keys(patch).length === 0) return
+  setSettings(db, patch)
 }
 
 function settingOverride(key: string): number | undefined {
@@ -693,7 +707,7 @@ function usageKindOf(value: string): UsageKind {
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
   bootTrace("listen:start")
   const { server, ctx } = createAppServer(config)
-  const host = config.host ?? DEFAULT_HOST
+  const host = resolveListenHost(config.host, config.env ?? process.env)
   const requestedPort = config.port ?? DEFAULT_PORT
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error) => reject(error)

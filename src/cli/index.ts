@@ -44,7 +44,7 @@ interface Flags {
 
   name?: string
   port: number
-  host: string
+  host?: string
   workspace?: string
   root?: string
   agent: string
@@ -62,11 +62,11 @@ interface Flags {
   stallMinutes?: number
   maxSteps: number
 
-  heartbeatMinutes: number
+  heartbeatMinutes?: number
 
-  heartbeatBudget: number
+  heartbeatBudget?: number
 
-  heartbeatMax: number
+  heartbeatMax?: number
 
   model?: string
   reasoningEffort?: string
@@ -103,19 +103,20 @@ Serve options:
                      (default ${DEFAULT_STALL_MINUTES}; 0 = off; settings win)
   --max-steps <n>    tool-loop budget per turn (default ${DEFAULT_MAX_STEPS})
   --heartbeat <m>    wake on its own after m idle minutes to look at focus and
-                     pending proposals (default ${DEFAULT_HEARTBEAT_IDLE_MINUTES}; 0 = off)
+                     pending proposals (default ${DEFAULT_HEARTBEAT_IDLE_MINUTES}; 0 = off; settings win)
   --heartbeat-budget <tokens>
                      tokens a day the heartbeat may spend before it goes quiet
-                     (default ${DEFAULT_HEARTBEAT_TOKEN_BUDGET})
+                     (default ${DEFAULT_HEARTBEAT_TOKEN_BUDGET}; settings win)
   --heartbeat-max <n>
-                     heartbeats per day at most (default ${DEFAULT_HEARTBEAT_MAX_PER_DAY}; 0 = off)
+                     heartbeats per day at most (default ${DEFAULT_HEARTBEAT_MAX_PER_DAY}; 0 = no cap;
+                     settings win)
   --model <id>       model for a brand-new log (default workbuddy/deepseek-v4.1-flash,
                      or $PI_DURABLE_MODEL); afterwards the log decides
   --reasoning-effort <level>
                      thinking budget: off|low|medium|high|max
                      (default ${DEFAULT_REASONING_EFFORT})
   --port <n>         port to listen on (default ${DEFAULT_PORT})
-  --host <addr>      address to bind (default ${DEFAULT_HOST})
+  --host <addr>      address to bind (default $CTRL_HOST, else ${DEFAULT_HOST})
   --help             show this message
   --version          show the version
 
@@ -136,15 +137,11 @@ export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
     mode: "serve",
     port: DEFAULT_PORT,
-    host: DEFAULT_HOST,
     agent: DEFAULT_AGENT,
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
     piExtension: "",
     maxSteps: DEFAULT_MAX_STEPS,
-    heartbeatMinutes: DEFAULT_HEARTBEAT_IDLE_MINUTES,
-    heartbeatBudget: DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-    heartbeatMax: DEFAULT_HEARTBEAT_MAX_PER_DAY,
     json: false,
     purge: false,
   }
@@ -520,7 +517,7 @@ async function serveCommand(flags: Flags): Promise<number> {
       root,
       agent: flags.agent,
       port: flags.port,
-      host: flags.host,
+      ...(flags.host !== undefined ? { host: flags.host } : {}),
       workspace,
       piBin: flags.piBin,
       piProvider: flags.piProvider,
@@ -529,9 +526,9 @@ async function serveCommand(flags: Flags): Promise<number> {
       ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
       ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
       maxSteps: flags.maxSteps,
-      heartbeatIdleMinutes: flags.heartbeatMinutes,
-      heartbeatBudget: flags.heartbeatBudget,
-      heartbeatMaxPerDay: flags.heartbeatMax,
+      ...(flags.heartbeatMinutes !== undefined ? { heartbeatIdleMinutes: flags.heartbeatMinutes } : {}),
+      ...(flags.heartbeatBudget !== undefined ? { heartbeatBudget: flags.heartbeatBudget } : {}),
+      ...(flags.heartbeatMax !== undefined ? { heartbeatMaxPerDay: flags.heartbeatMax } : {}),
       ...(flags.model !== undefined ? { model: flags.model } : {}),
       ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
     })
