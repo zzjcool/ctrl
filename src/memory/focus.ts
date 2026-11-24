@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { readJobMeta } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
 import { isRecord } from "./events.ts"
+import { renderFocusPromptBlock } from "./focus-prompt.ts"
 import { getProposal } from "./proposals.ts"
 
 export const FOCUS_STATES = ["open", "doing", "blocked", "review", "done", "dropped"] as const
@@ -568,6 +569,13 @@ export function focusAgeDays(updatedAt: string, now: Date = new Date()): number 
   return Math.max(0, Math.floor((now.getTime() - at) / DAY_MS))
 }
 
+export function focusAgeBucket(days: number): string {
+  if (days <= 1) return "0-1"
+  if (days <= 3) return "2-3"
+  if (days <= 7) return "4-7"
+  return ">7"
+}
+
 export function listFocusForPrompt(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): FocusItem[] {
   const now = opts.now ?? new Date()
   const limit =
@@ -590,13 +598,19 @@ export function listFocusForPrompt(db: DatabaseSync, opts: ListFocusForPromptOpt
 }
 
 export function formatFocusLine(item: FocusItem, now: Date = new Date()): string {
-  const days = focusAgeDays(item.updatedAt, now)
-  const head = isStale(item, now) ? `- [stale ${days}d] ${item.state} ${item.id}` : `- [${item.state}] ${item.id}`
+  const age = focusAgeBucket(focusAgeDays(item.updatedAt, now))
+  const head = isStale(item, now) ? `- [stale ${age}d] ${item.state} ${item.id}` : `- [${item.state}] ${item.id}`
   const evidence =
     item.evidence === undefined || item.evidence.length === 0
       ? "no evidence"
       : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head} ${oneLineText(item.text)}（${days}d, ${evidence}）`
+  return `${head} ${oneLineText(item.text)}（${age}d, ${evidence}）`
+}
+
+export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): string {
+  const now = opts.now ?? new Date()
+  const lines = listFocusForPrompt(db, { ...opts, now }).map((item) => formatFocusLine(item, now))
+  return renderFocusPromptBlock(lines)
 }
 
 function oneLineText(text: string): string {

@@ -368,7 +368,7 @@ test("formatFocusLine spells a row out for the prompt", () => {
     updatedAt: "2026-03-07T00:00:00.000Z",
     evidence: ["a", "b"],
   }
-  assert.equal(formatFocusLine(plain, now), "- [doing] foc-abc 写 README（3d, evidence: a, b）")
+  assert.equal(formatFocusLine(plain, now), "- [doing] foc-abc 写 README（2-3d, evidence: a, b）")
 
   const stale: FocusItem = {
     id: "foc-abc",
@@ -377,7 +377,7 @@ test("formatFocusLine spells a row out for the prompt", () => {
     updatedAt: "2026-03-05T00:00:00.000Z",
     evidence: [],
   }
-  assert.equal(formatFocusLine(stale, now), "- [stale 5d] open foc-abc 收尾（5d, no evidence）")
+  assert.equal(formatFocusLine(stale, now), "- [stale 4-7d] open foc-abc 收尾（4-7d, no evidence）")
 
   const clipped: FocusItem = {
     id: "foc-long",
@@ -386,7 +386,7 @@ test("formatFocusLine spells a row out for the prompt", () => {
     updatedAt: "2026-03-10T00:00:00.000Z",
     evidence: ["z".repeat(41)],
   }
-  assert.equal(formatFocusLine(clipped, now), `- [blocked] foc-long 长证据（0d, evidence: ${"z".repeat(40)}…）`)
+  assert.equal(formatFocusLine(clipped, now), `- [blocked] foc-long 长证据（0-1d, evidence: ${"z".repeat(40)}…）`)
 })
 
 test("the heartbeat names every stale focus row and drops the section when nothing is stale", () => {
@@ -398,7 +398,7 @@ test("the heartbeat names every stale focus row and drops the section when nothi
     updatedAt: "2026-03-05T00:00:00.000Z",
     evidence: [],
   }
-  const focus = ["- [open] foc-new 新任务（0d, no evidence）"]
+  const focus = ["- [open] foc-new 新任务（0-1d, no evidence）"]
   const quiet = heartbeatText({ idleMs: 90 * 60_000, openFocus: 1, focus, openProposals: [] })
   assert.equal(quiet.includes(STALE_FOCUS_INSTRUCTION), false, quiet)
   assert.equal(quiet.includes("stale"), false, quiet)
@@ -412,8 +412,8 @@ test("the heartbeat names every stale focus row and drops the section when nothi
   })
   const lines = loud.split("\n")
   assert.ok(lines.includes(STALE_FOCUS_INSTRUCTION), loud)
-  const at = lines.findIndex((line) => line.startsWith("- [stale 5d] open foc-abc"))
+  const at = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open foc-abc"))
   assert.ok(at > 0, loud)
-  assert.equal(lines[at], "- [stale 5d] open foc-abc 陈旧任务（5d, no evidence）")
+  assert.equal(lines[at], "- [stale 4-7d] open foc-abc 陈旧任务（4-7d, no evidence）")
   assert.equal(lines[at + 1], "  继续（说明下一步）/ 合并到哪一条 / dropped（必须给 reason）")
 })

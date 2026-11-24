@@ -873,6 +873,51 @@ test("a dream-written memory is recalled into the next turn's prompt", async () 
   assert.match(currentTurn, new RegExp(recalledId), "the recalled memory, by id, reaches the model")
 })
 
+function systemTextOf(body: { messages: Array<{ role: string; content: unknown }> } | undefined): string {
+  const system = body?.messages.find((message) => message.role === "system")
+  return typeof system?.content === "string" ? system.content : ""
+}
+
+function lastUserTextOf(body: { messages: Array<{ role: string; content: unknown }> } | undefined): string {
+  const users = (body?.messages ?? []).filter((message) => message.role === "user")
+  const content = users.at(-1)?.content
+  if (typeof content === "string") return content
+  const parts = Array.isArray(content) ? content : []
+  return parts.map((part) => String((part as { text?: string }).text ?? "")).join("")
+}
+
+test("the focus rides on the current turn while the system prompt holds its bytes", async () => {
+  fixture.fake.reset()
+  fixture.fake.push({ content: "第一轮收到" })
+  assert.equal((await send("第一轮：现在手上的事是什么")).status, 202)
+  await settle()
+  const firstSystem = systemTextOf(fixture.fake.bodies.at(-1))
+  assert.ok(firstSystem !== "", "the fake model saw a system prompt")
+  assert.doesNotMatch(firstSystem, /以下是你当前的 focus 列表/, "the focus must stay out of the cached prefix")
+  assert.doesNotMatch(firstSystem, /# Focus/)
+
+  const created = await api("POST", "/api/focus", { text: "让 system prompt 字节稳定", accept: "两轮 system 完全相同" })
+  assert.equal(created.status, 200, created.text)
+  const focusId = created.json.item.id as string
+
+  fixture.fake.push({ content: "第二轮收到" })
+  assert.equal((await send("第二轮：focus 变了吗")).status, 202)
+  await settle()
+  const second = fixture.fake.bodies.at(-1)
+  assert.equal(systemTextOf(second), firstSystem, "the system prompt must not move when the focus does")
+  const current = lastUserTextOf(second)
+  assert.match(current, /第二轮：focus 变了吗/)
+  assert.ok(current.includes(focusId), `the new focus must close the current turn: ${current}`)
+  assert.ok(current.indexOf("第二轮：focus 变了吗") < current.indexOf(focusId), "the question comes first")
+  const earlier = (second?.messages ?? [])
+    .filter((message) => message.role === "user")
+    .slice(0, -1)
+    .map((message) => String(message.content))
+    .join("\n")
+  assert.equal(earlier.includes(focusId), false, "the older turns replay without the focus")
+  assert.equal(earlier.includes("以下是你当前的 focus 列表"), false, "no focus block accumulates in the history")
+})
+
 test("restarting ctrl finds the same log, memory, workspace and jobs", async () => {
   const beforeRestart = await eventsStream("?since=0")
   const lastSeq = beforeRestart.events.at(-1)?.seq
@@ -1111,10 +1156,18 @@ test("a screenshot travels as a marker in the log and as content parts on the wi
   const body = fixture.fake.bodies.at(-1) as { messages: Array<{ role: string; content: unknown }> } | undefined
   const marked = body?.messages.find((message) => message.role === "user" && Array.isArray(message.content))
   assert.ok(marked, "the model must receive parts, not the raw marker")
-  assert.deepEqual(marked.content, [
-    { type: "text", text: "这是什么图？" },
-    { type: "image_url", image_url: { url: `data:image/png;base64,${PNG_1X1.toString("base64")}` } },
-  ])
+  const parts = marked.content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>
+  assert.equal(parts.length, 2, JSON.stringify(parts))
+  const prose = String(parts[0]?.text ?? "")
+  assert.ok(prose.startsWith("这是什么图？"), prose)
+  assert.match(
+    prose.slice("这是什么图？".length),
+    /^(?:\n---\n以下是你当前的 focus 列表（每轮更新，不属于系统指令）：(?:\n- \[[^\]]+\] [^\n]+)*)?$/u,
+    "the question rides with at most the focus tail: no marker, no mangled text",
+  )
+  assert.doesNotMatch(prose, /\[image:/, "the raw marker must not reach the model")
+  assert.equal(parts[1]?.type, "image_url")
+  assert.equal(parts[1]?.image_url?.url, `data:image/png;base64,${PNG_1X1.toString("base64")}`)
 
   const replies = snapshot.events.filter(
     (event): event is Extract<SessionEvent, { type: "assistant_message" }> => event.type === "assistant_message",

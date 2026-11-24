@@ -15,7 +15,7 @@ import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { lastDreamAt, readProfile } from "../memory/dream.ts"
-import { formatFocusLine, listFocusForPrompt, openFocusCount } from "../memory/focus.ts"
+import { focusPromptBlock, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
@@ -440,6 +440,7 @@ async function runTurnBody(
   })
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
+    const memoryDb = ctx.memory.handle()
     await runAgent({
       sessionId: LOG_ID,
       input: text,
@@ -459,8 +460,8 @@ async function runTurnBody(
         name: ctx.agent,
         cwd,
         agentHome: ctx.agentHome,
-        db: ctx.memory.handle(),
       }),
+      ...(memoryDb !== undefined ? { promptTail: focusPromptBlock(memoryDb) } : {}),
     })
   } catch (error) {
     if (signal.aborted) {
@@ -476,21 +477,10 @@ async function runTurnBody(
   }
 }
 
-export function buildSystemPrompt(opts: {
-  name: string
-  cwd: string
-  agentHome: string
-  db?: DatabaseSync
-}): string {
+export function buildSystemPrompt(opts: { name: string; cwd: string; agentHome: string }): string {
   const parts = [agentSystemPrompt({ name: opts.name, cwd: opts.cwd })]
   const profile = readProfile(opts.agentHome) ?? ""
   if (profile !== "") parts.push(`# What you know about this person\n${profile}`)
-  if (opts.db !== undefined) {
-    const focus = listFocusForPrompt(opts.db, { limit: 20 })
-    if (focus.length > 0) {
-      parts.push(`# Focus\n${focus.map((item) => formatFocusLine(item)).join("\n")}`)
-    }
-  }
   return parts.join("\n\n")
 }
 
