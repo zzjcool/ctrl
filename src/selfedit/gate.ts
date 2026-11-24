@@ -343,15 +343,19 @@ export class SelfEditGate {
       return
     }
     try {
-      claimPendingEdit(db, {
-        proposalId: pending.proposalId,
-        jobId: pending.jobId,
-        branch: pending.branch,
-        base: pending.base,
-        task: pending.task,
-        createdAt: pending.createdAt,
-        ...(pending.worktree !== undefined ? { worktree: pending.worktree } : {}),
-      })
+      claimPendingEdit(
+        db,
+        {
+          proposalId: pending.proposalId,
+          jobId: pending.jobId,
+          branch: pending.branch,
+          base: pending.base,
+          task: pending.task,
+          createdAt: pending.createdAt,
+          ...(pending.worktree !== undefined ? { worktree: pending.worktree } : {}),
+        },
+        { warn: (message) => this.warn(message) },
+      )
     } catch (error) {
       this.warn(`could not claim self-edit ${pending.proposalId}: ${errorMessage(error)}`)
     }
@@ -526,7 +530,7 @@ export class SelfEditGate {
   }
 
   private async dropWorktree(root: string): Promise<void> {
-    if (root === this.repoRoot) return
+    if (sameDirectory(root, this.repoRoot)) return
     if (!existsSync(root)) return
     const removed = await gitWorktreeRemove(this.repoRoot, root)
     if (!removed.ok) this.warn(`could not remove worktree ${root}: ${clip(removed.stderr ?? "")}`)
