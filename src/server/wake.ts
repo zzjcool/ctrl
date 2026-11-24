@@ -185,6 +185,7 @@ function recentFinishedJobs(agentHome: string, now: number): JobView[] {
   const recent: JobView[] = []
   for (const job of listJobs(agentHome, { limit: PENDING_WAKE_SCAN_LIMIT, now })) {
     if (job.state === "running") continue
+    if (job.state === "queued") continue
     if (now - finishedAt(job) > PENDING_WAKE_WINDOW_MS) continue
     recent.push(job)
   }

@@ -81,6 +81,7 @@ function clipChars(text: string, max: number): string {
 
 const STATE_HINTS: Partial<Record<JobState, string>> = {
   lost: "the worker process is gone and never recorded an exit — ctrl restarted while it ran",
+  queued: "waiting for a free worker slot — it starts by itself when one exits",
   running: "still working; poll again with job_status",
   killed: "the worker was stopped",
 }
@@ -123,7 +124,8 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         "You cannot edit files or run commands yourself: reading, searching, running tests and " +
         "editing all happen in the worker. The job runs in the background: you are woken with a " +
         "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
-        "tell the user it is running and end your turn. At most 3 workers run at once.",
+        "tell the user it is running and end your turn. At most 3 workers run at once; past that the task waits " +
+        "in a queue and starts by itself when a slot frees up.",
       parameters: schema(
         {
           task: {
@@ -154,6 +156,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) return reply
+          if (reply.state === "queued") return { ok: true, output: reply.output }
 
           const wait = Math.min(waitMs(args.wait), DELEGATE_MAX_WAIT_MS)
           const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
@@ -215,7 +218,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     },
     {
       name: "job_stop",
-      description: "Stop a running worker with SIGTERM. Returns once the process is gone.",
+      description:
+        "Stop a running worker with SIGTERM, or drop a queued job before it starts. " +
+        "Returns once the job is gone.",
       parameters: schema({ id: { type: "string", description: "The job id from delegate." } }, ["id"]),
       async execute(args) {
         return await guard(async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
-import { JobRunner } from "../../src/jobs/runner.ts"
+import { DEFAULT_MAX_QUEUED_JOBS, JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import type { RunnerConfig } from "../../src/jobs/runner.ts"
 import {
   JOB_ID_PATTERN,
@@ -140,6 +140,14 @@ function deadPid(): number {
     if (!isProcessAlive(pid)) return pid
   }
   throw new Error("no free pid found")
+}
+
+async function drainJobs(runner: JobRunner, home: string = agentHome): Promise<void> {
+  for (let round = 0; round < 24; round += 1) {
+    const live = listJobs(home, { limit: 0 }).filter((job) => job.state === "running" || job.state === "queued")
+    if (live.length === 0) return
+    for (const job of live) await runner.stop(job.id)
+  }
 }
 
 async function seedJobIn(
@@ -296,29 +304,219 @@ test("a finished worker is read from disk: state, exit code and the output tail"
   }
 })
 
-test("delegate is refused past the concurrency cap, in words the model can act on", async () => {
-  setEnv({ FAKE_PI_SLEEP: "5" })
-  const runner = makeRunner({ maxWorkers: 2 })
+test("delegate past the concurrency cap queues the job instead of refusing it", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
-    const first = runner.delegate({ task: "one" }, work)
-    const second = runner.delegate({ task: "two" }, work)
-    assert.equal(first.ok, true, first.output)
-    assert.equal(second.ok, true, second.output)
-    assert.equal(countRunning(agentHome), 2)
+    const running = ["cap one", "cap two", "cap three"].map((task) => runner.delegate({ task }, work))
+    for (const reply of running) {
+      assert.equal(reply.ok, true, reply.output)
+      assert.equal(reply.state, "running", "a job that starts at once still says running")
+    }
+    assert.equal(countRunning(agentHome), 3)
 
-    const third = runner.delegate({ task: "three" }, work)
-    assert.equal(third.ok, false)
-    assert.equal(third.output, "2 workers already running — wait for one to finish, then delegate again")
-    assert.equal(third.id, undefined, "a refused delegate starts nothing")
+    const queued = runner.delegate({ task: "cap four" }, work)
+    assert.equal(queued.ok, true, queued.output)
+    assert.equal(queued.state, "queued")
+    assert.match(queued.output, /queued job/)
+    assert.equal(queued.id, readJobMeta(agentHome, queued.id as string)?.id)
 
-    for (const id of [first.id, second.id]) await runner.stop(id as string)
+    const meta = readJobMeta(agentHome, queued.id as string)
+    assert.equal(meta?.pid, 0, "a queued job has no process yet")
+    assert.equal(typeof meta?.queuedAt, "number")
+    assert.equal(readJob(agentHome, queued.id as string)?.state, "queued")
+    assert.equal(countRunning(agentHome), 3, "the cap still holds with a job in the queue")
+    assert.equal(countQueuedJobs(agentHome), 1)
 
-    const fourth = runner.delegate({ task: "four" }, work)
-    assert.equal(fourth.ok, true, fourth.output)
-    await runner.stop(fourth.id as string)
+    const shown = await jobTool(runner, "job_status").execute({ id: queued.id, wait: 0 }, toolContext(work))
+    assert.match(shown.output, /state: queued/, "job_status shows the job waiting in line")
+
+    await runner.stop(running[0]?.id as string)
+    assert.equal(readJob(agentHome, queued.id as string)?.state, "running", "the freed slot starts the queued job")
+    assert.equal(countRunning(agentHome), 3)
   } finally {
-    setEnv({})
+    await drainJobs(runner)
+  }
+})
+
+test("the queue starts jobs the moment a slot frees up, oldest first", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner({ maxWorkers: 1 })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    const holder = runner.delegate({ task: "fifo holder" }, work)
+    const first = runner.delegate({ task: "fifo first" }, work)
+    const second = runner.delegate({ task: "fifo second" }, work)
+    const third = runner.delegate({ task: "fifo third" }, work)
+    for (const reply of [first, second, third]) assert.equal(reply.state, "queued", reply.output)
+    assert.equal(countRunning(agentHome), 1)
+    assert.equal(countQueuedJobs(agentHome), 3)
+
+    await runner.stop(holder.id as string)
+    assert.equal(readJob(agentHome, first.id as string)?.state, "running", "the oldest queued job goes first")
+    assert.equal(readJob(agentHome, second.id as string)?.state, "queued")
+    assert.equal(readJob(agentHome, third.id as string)?.state, "queued")
+    assert.equal(countRunning(agentHome), 1)
+    assert.equal(countQueuedJobs(agentHome), 2)
+
+    await runner.stop(first.id as string)
+    assert.equal(readJob(agentHome, second.id as string)?.state, "running", "then the next one in line")
+    assert.equal(readJob(agentHome, third.id as string)?.state, "queued")
+    assert.equal(countRunning(agentHome), 1)
+    assert.equal(countQueuedJobs(agentHome), 1)
+  } finally {
+    await drainJobs(runner)
+  }
+})
+
+test("the queue caps at eight jobs and keeps the eight that are already waiting", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner({ maxWorkers: 1 })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    runner.delegate({ task: "full queue holder" }, work)
+    const waiting: string[] = []
+    for (let index = 0; index < DEFAULT_MAX_QUEUED_JOBS; index += 1) {
+      const reply = runner.delegate({ task: `waiting ${index}` }, work)
+      assert.equal(reply.state, "queued", reply.output)
+      waiting.push(reply.id as string)
+    }
+    assert.equal(DEFAULT_MAX_QUEUED_JOBS, 8)
+    assert.equal(countQueuedJobs(agentHome), 8)
+
+    const overflow = runner.delegate({ task: "waiting 8" }, work)
+    assert.equal(overflow.ok, false)
+    assert.equal(overflow.id, undefined, "a refused delegate queues nothing")
+    assert.match(overflow.output, /the queue is full \(8 jobs already waiting\)/)
+    assert.match(overflow.output, /job_status/)
+    assert.equal(countQueuedJobs(agentHome), 8, "the cap keeps the oldest eight instead of dropping one")
+    assert.deepEqual(
+      listJobs(agentHome, { limit: 0 })
+        .filter((job) => job.state === "queued")
+        .map((job) => job.id)
+        .sort(),
+      [...waiting].sort(),
+    )
+  } finally {
+    await drainJobs(runner)
+  }
+})
+
+test("delegating the same task twice while it waits answers with the queued job", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner({ maxWorkers: 1 })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    runner.delegate({ task: "dedupe holder" }, work)
+    const first = runner.delegate({ task: "the very same task" }, work)
+    const second = runner.delegate({ task: "the very same task" }, work)
+    assert.equal(first.state, "queued")
+    assert.equal(second.state, "queued")
+    assert.equal(second.id, first.id, "a repeat delegate does not pile a second copy into the queue")
+    assert.match(second.output, /already queued/)
+    assert.equal(countQueuedJobs(agentHome), 1)
+  } finally {
+    await drainJobs(runner)
+  }
+})
+
+test("a fresh runner starts the jobs it finds queued, and leaves none behind", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-resume-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const queuedAt = Date.now()
+  const older = "20261124T120000Z-queue1"
+  const newer = "20261124T120001Z-queue2"
+  await seedJobIn(home, older, { queuedAt: queuedAt - 2_000, pid: 0, cwd: work, task: "resume one" })
+  await seedJobIn(home, newer, { queuedAt: queuedAt - 1_000, pid: 0, cwd: work, task: "resume two" })
+  assert.equal(countQueuedJobs(home), 2)
+
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    piProvider: "any-endpoint",
+    maxWorkers: 2,
+    model: "test-model",
+    thinking: "max",
+    piExtension: "",
+  })
+  try {
+    const deadline = Date.now() + 10_000
+    while (countRunning(home) < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.equal(countRunning(home), 2, "both queued jobs were started by the boot pump")
+    assert.equal(countQueuedJobs(home), 0)
+    const resumed = readJobMeta(home, older)
+    assert.ok((resumed?.pid ?? 0) > 0, "the queued job has a pid once it starts")
+    assert.equal(resumed?.queuedAt, undefined, "starting clears queuedAt")
+    assert.equal(readJob(home, newer)?.state, "running")
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("stopping a queued job cancels it without signalling anything", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner({ maxWorkers: 1 })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    const holder = runner.delegate({ task: "cancel holder" }, work)
+    const waiting = runner.delegate({ task: "cancel me" }, work)
+    assert.equal(waiting.state, "queued")
+
+    const stop = jobTool(runner, "job_stop")
+    const cancelled = await stop.execute({ id: waiting.id as string }, toolContext(work))
+    assert.equal(cancelled.ok, true, cancelled.output)
+    assert.match(cancelled.output, /cancelled queued job/)
+
+    const job = readJob(agentHome, waiting.id as string)
+    assert.equal(job?.state, "killed")
+    assert.equal(job?.queuedAt, undefined)
+    assert.equal(typeof job?.exitedAt, "string")
+    assert.equal(countQueuedJobs(agentHome), 0)
+    assert.equal(countRunning(agentHome), 1, "the running job is untouched")
+    assert.equal(isProcessAlive(process.pid), true, "a queued cancel never kills pid 0")
+
+    const again = await stop.execute({ id: waiting.id as string }, toolContext(work))
+    assert.equal(again.ok, false)
+    assert.match(again.output, /is not running \(killed\)/)
+  } finally {
+    await drainJobs(runner)
+  }
+})
+
+test("a queued job that cannot start is marked failed and the queue keeps moving", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-broken-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const queuedAt = Date.now()
+  const broken = "20261124T130000Z-broke1"
+  const healthy = "20261124T130001Z-queue2"
+  await seedJobIn(home, broken, { queuedAt: queuedAt - 2_000, pid: 0, cwd: work, task: "cannot start" })
+  await mkdir(jobPaths(home, broken).logPath)
+  await seedJobIn(home, healthy, { queuedAt: queuedAt - 1_000, pid: 0, cwd: work, task: "starts fine" })
+
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    model: "test-model",
+    thinking: "max",
+    piExtension: "",
+  })
+  try {
+    const started = runner.pumpQueue()
+    assert.deepEqual(started, [healthy], "one broken job does not stop the rest of the queue")
+
+    const failed = readJob(home, broken)
+    assert.equal(failed?.state, "failed")
+    assert.equal(failed?.queuedAt, undefined)
+    assert.equal(readJob(home, healthy)?.state, "running")
+    assert.equal(countRunning(home), 1)
+    assert.equal(countQueuedJobs(home), 0)
+  } finally {
+    await drainJobs(runner, home)
   }
 })
 

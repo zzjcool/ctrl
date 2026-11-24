@@ -106,6 +106,25 @@ test("a job marked notified without a wake in the log is reported", async () => 
   assert.equal(readJobMeta(agentHome, never)?.notifiedAt, undefined)
 })
 
+test("a queued job is not a finished job for the wake sweep", async () => {
+  const agentHome = await home()
+  const now = Date.now()
+  const queued = newJobId(minutesAgo(now, 5), "queue1")
+  writeJobMeta(agentHome, {
+    id: queued,
+    task: "still waiting for a slot",
+    cwd: "/tmp",
+    model: "fake-model",
+    thinking: "max",
+    startedAt: minutesAgo(now, 5).toISOString(),
+    pid: 0,
+    queuedAt: minutesAgo(now, 5).getTime(),
+  })
+  assert.equal(readJob(agentHome, queued)?.state, "queued")
+  assert.deepEqual(pendingWakeJobs(agentHome), [], "a job that never ran must not wake the agent")
+  assert.deepEqual(wakesMissingFromLog(agentHome), [])
+})
+
 test("the restart sweep covers the last day and stops at the cap", async () => {
   const agentHome = await home()
   const now = Date.now()
