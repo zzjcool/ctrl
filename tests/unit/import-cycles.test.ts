@@ -1,0 +1,225 @@
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const srcDir = path.join(repoRoot, "src")
+
+const SPECIFIER_PATTERNS = [
+  /\bfrom\s*["']([^"']+)["']/g,
+  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+  /\bimport\s*["']([^"']+)["']/g,
+]
+
+function listTsFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) listTsFiles(full, out)
+    else if (entry.isFile() && full.endsWith(".ts")) out.push(full)
+  }
+  return out
+}
+
+function importSpecifiers(source: string): string[] {
+  const specs: string[] = []
+  for (const pattern of SPECIFIER_PATTERNS) {
+    for (const match of source.matchAll(pattern)) specs.push(match[1])
+  }
+  return specs
+}
+
+function localSpecifiers(source: string): string[] {
+  return importSpecifiers(source).filter((spec) => spec.startsWith("."))
+}
+
+function resolveLocal(fromFile: string, spec: string): string | undefined {
+  const base = path.resolve(path.dirname(fromFile), spec)
+  for (const candidate of [base, `${base}.ts`, path.join(base, "index.ts")]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate
+  }
+  return undefined
+}
+
+function buildGraph(files: string[]): Map<string, string[]> {
+  const graph = new Map<string, string[]>()
+  for (const file of files) {
+    const deps: string[] = []
+    for (const spec of localSpecifiers(fs.readFileSync(file, "utf8"))) {
+      const target = resolveLocal(file, spec)
+      if (target !== undefined && !deps.includes(target)) deps.push(target)
+    }
+    graph.set(file, deps)
+  }
+  return graph
+}
+
+interface CycleComponent {
+  members: string[]
+  cycle: string[]
+}
+
+function cycleWithin(graph: Map<string, string[]>, members: string[]): string[] {
+  const inside = new Set(members)
+  const start = members[0]
+  const previous = new Map<string, string>()
+  const seen = new Set<string>([start])
+  const queue: string[] = [start]
+  while (queue.length > 0) {
+    const node = queue.shift() as string
+    for (const next of graph.get(node) ?? []) {
+      if (!inside.has(next)) continue
+      if (next === start) {
+        const backward: string[] = [node]
+        let cursor = node
+        while (cursor !== start) {
+          const parent = previous.get(cursor)
+          if (parent === undefined) break
+          cursor = parent
+          backward.unshift(cursor)
+        }
+        backward.push(start)
+        return backward
+      }
+      if (seen.has(next)) continue
+      seen.add(next)
+      previous.set(next, node)
+      queue.push(next)
+    }
+  }
+  return [start, start]
+}
+
+function findCycles(graph: Map<string, string[]>): CycleComponent[] {
+  const nodes = [...graph.keys()]
+  const index = new Map<string, number>()
+  const lowLink = new Map<string, number>()
+  const onStack = new Set<string>()
+  const stack: string[] = []
+  const components: string[][] = []
+  let counter = 0
+
+  const connect = (node: string): void => {
+    index.set(node, counter)
+    lowLink.set(node, counter)
+    counter += 1
+    stack.push(node)
+    onStack.add(node)
+    for (const next of graph.get(node) ?? []) {
+      if (!index.has(next)) {
+        connect(next)
+        lowLink.set(node, Math.min(lowLink.get(node) as number, lowLink.get(next) as number))
+      } else if (onStack.has(next)) {
+        lowLink.set(node, Math.min(lowLink.get(node) as number, index.get(next) as number))
+      }
+    }
+    if (lowLink.get(node) === index.get(node)) {
+      const component: string[] = []
+      for (;;) {
+        const popped = stack.pop() as string
+        onStack.delete(popped)
+        component.push(popped)
+        if (popped === node) break
+      }
+      components.push(component)
+    }
+  }
+
+  for (const node of nodes) {
+    if (!index.has(node)) connect(node)
+  }
+
+  const cycles: CycleComponent[] = []
+  for (const component of components) {
+    const selfLoop = component.length === 1 && (graph.get(component[0]) ?? []).includes(component[0])
+    if (component.length === 1 && !selfLoop) continue
+    const members = [...component].sort()
+    cycles.push({ members, cycle: cycleWithin(graph, members) })
+  }
+  return cycles
+}
+
+function rel(file: string): string {
+  return path.relative(repoRoot, file).split(path.sep).join("/")
+}
+
+function describeCycles(cycles: CycleComponent[]): string {
+  return cycles
+    .map((entry) => {
+      const trail = entry.cycle.map(rel).join(" → ")
+      const members = entry.members.map((member) => `    ${rel(member)}`).join("\n")
+      return `${trail}\n  ${entry.members.length} modules in this cycle:\n${members}`
+    })
+    .join("\n\n")
+}
+
+test("the detector reports a cycle as a path and leaves a dag alone", () => {
+  const cyclic = new Map<string, string[]>([
+    ["a.ts", ["b.ts"]],
+    ["b.ts", ["c.ts"]],
+    ["c.ts", ["a.ts"]],
+    ["d.ts", ["a.ts"]],
+    ["e.ts", []],
+  ])
+  const cycles = findCycles(cyclic)
+  assert.equal(cycles.length, 1)
+  assert.deepEqual(cycles[0].members, ["a.ts", "b.ts", "c.ts"])
+  assert.equal(cycles[0].cycle[0], cycles[0].cycle[cycles[0].cycle.length - 1])
+  assert.deepEqual([...cycles[0].cycle].sort(), ["a.ts", "a.ts", "b.ts", "c.ts"])
+  assert.match(describeCycles(cycles), /a\.ts → b\.ts → c\.ts → a\.ts/u)
+
+  const acyclic = new Map<string, string[]>([
+    ["a.ts", ["b.ts", "c.ts"]],
+    ["b.ts", ["c.ts"]],
+    ["c.ts", []],
+  ])
+  assert.deepEqual(findCycles(acyclic), [])
+
+  const selfLoop = new Map<string, string[]>([["a.ts", ["a.ts"]]])
+  assert.deepEqual(findCycles(selfLoop)[0].cycle, ["a.ts", "a.ts"])
+})
+
+test("only relative specifiers become edges and they resolve to source files", () => {
+  const source = [
+    'import { a } from "./a.ts"',
+    'import type { B } from "../b.ts"',
+    'export { c } from "./c.ts"',
+    'import "node:fs"',
+    'import { z } from "some-package"',
+    'const lazy = await import("./a.ts")',
+  ].join("\n")
+  assert.deepEqual(localSpecifiers(source), ["./a.ts", "../b.ts", "./c.ts", "./a.ts"])
+
+  const file = path.join(srcDir, "jobs", "limits.ts")
+  assert.equal(resolveLocal(file, "./store.ts"), path.join(srcDir, "jobs", "store.ts"))
+  assert.equal(resolveLocal(file, "./store"), path.join(srcDir, "jobs", "store.ts"))
+  assert.equal(
+    resolveLocal(path.join(srcDir, "server", "routes.ts"), "../tools"),
+    path.join(srcDir, "tools", "index.ts"),
+  )
+  assert.equal(resolveLocal(file, "./missing.ts"), undefined)
+  assert.equal(resolveLocal(file, "node:fs"), undefined)
+})
+
+test("src contains no import cycles", () => {
+  const files = listTsFiles(srcDir).sort()
+  const graph = buildGraph(files)
+  const cycles = findCycles(graph)
+  assert.ok(files.length > 0)
+  assert.equal(cycles.length, 0, describeCycles(cycles))
+})
+
+test("jobs logic reaches the settings registry only through the limits leaf", () => {
+  const limitsFile = path.join(srcDir, "jobs", "limits.ts")
+  assert.deepEqual(localSpecifiers(fs.readFileSync(limitsFile, "utf8")), [])
+
+  const registry = path.join(srcDir, "settings", "registry.ts")
+  const fromJobs = localSpecifiers(fs.readFileSync(registry, "utf8")).filter((spec) =>
+    spec.startsWith("../jobs/"),
+  )
+  assert.deepEqual(fromJobs, ["../jobs/limits.ts"])
+
+  const limitsDeps = buildGraph([...listTsFiles(srcDir).sort()]).get(limitsFile) ?? []
+  assert.deepEqual(limitsDeps, [])
+})

@@ -27,13 +27,15 @@ import {
 } from "../server/scheduler.ts"
 import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
+  DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_QUEUED_JOBS,
   DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
+  DEFAULT_WAIT_MS,
+  MAX_LIST_LIMIT,
+  MAX_WAIT_MS,
   STALL_GRACE_MS,
-} from "../jobs/runner.ts"
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../jobs/store.ts"
-import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "../jobs/tools.ts"
+} from "../jobs/limits.ts"
 import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../memory/tools.ts"
 import { MAX_PENDING_ATTEMPTS, PENDING_RETRY_MS } from "../server/pending-turns.ts"
 import { WAKE_TAIL_LINES } from "../server/wake.ts"

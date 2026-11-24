@@ -14,11 +14,9 @@ export const MAX_OUTPUT_CHARS = 20_000
 
 export const DEFAULT_TAIL_LINES = 40
 
-export const DEFAULT_LIST_LIMIT = 20
+export { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "./limits.ts"
 
 export const DEFAULT_STATUS_LIST = 10
-
-export const MAX_LIST_LIMIT = 200
 
 export type JobState = "queued" | "running" | "exited" | "failed" | "killed" | "lost"
 

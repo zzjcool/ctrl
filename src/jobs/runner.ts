@@ -22,15 +22,14 @@ import type { JobMeta, JobState, JobView } from "./store.ts"
 export const DEFAULT_PI_BIN = "pi"
 
 export const DEFAULT_PI_PROVIDER = "any-endpoint"
-export const DEFAULT_MAX_WORKERS = 3
 
-export const DEFAULT_MAX_QUEUED_JOBS = 8
-
-export const DEFAULT_JOB_TIMEOUT_MINUTES = 30
-
-export const DEFAULT_STALL_MINUTES = 8
-
-export const STALL_GRACE_MS = 120_000
+export {
+  DEFAULT_JOB_TIMEOUT_MINUTES,
+  DEFAULT_MAX_QUEUED_JOBS,
+  DEFAULT_MAX_WORKERS,
+  DEFAULT_STALL_MINUTES,
+  STALL_GRACE_MS,
+} from "./limits.ts"
 
 export const STOP_TIMEOUT_MS = 3_000
 const STOP_POLL_MS = 50

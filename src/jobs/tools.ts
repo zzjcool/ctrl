@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { MAX_FOCUS_LIMIT, getFocus, listFocus } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import type { JobRunner } from "./runner.ts"
 import {
   DEFAULT_STATUS_LIST,
@@ -15,15 +16,13 @@ import {
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
 
-export const DEFAULT_WAIT_MS = 30_000
+export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
 
 export const DELEGATE_WAIT_MS = 0
 
 export const DELEGATE_MAX_WAIT_MS = 15_000
 
 export const DELEGATE_TIMEOUT_MS = 25_000
-
-export const MAX_WAIT_MS = 120_000
 
 export const JOB_STATUS_TIMEOUT_MS = 130_000
 
