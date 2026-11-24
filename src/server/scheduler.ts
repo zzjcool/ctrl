@@ -32,9 +32,9 @@ export interface SchedulerDeps {
 }
 
 export interface SchedulerOptions {
-  debounceMs?: number
-  cooldownMs?: number
-  maxAttemptsPerDay?: number
+  debounceMs?: number | (() => number)
+  cooldownMs?: number | (() => number)
+  maxAttemptsPerDay?: number | (() => number)
   tickMs?: number
 }
 
@@ -129,12 +129,13 @@ export function schedulerIdleLine(waiting: number, top: { kind: string; count: n
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
-  const debounceMs = Math.max(0, Math.trunc(number(opts.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS)))
-  const cooldownMs = Math.max(0, number(opts.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS))
-  const maxAttemptsPerDay = Math.max(
-    1,
-    Math.trunc(number(opts.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)),
-  )
+  const currentDebounceMs = (): number =>
+    Math.max(0, Math.trunc(optionValue(opts.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS)))
+  const currentCooldownMs = (): number => Math.max(0, optionValue(opts.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS))
+  const currentMaxAttempts = (): number => {
+    const attempts = Math.max(0, Math.trunc(optionValue(opts.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)))
+    return attempts === 0 ? Number.POSITIVE_INFINITY : attempts
+  }
   const currentMs = deps.now ?? Date.now
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -161,13 +162,15 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     try {
       if (deps.turnRunning() || deps.jobRunning()) return false
       const now = currentMs()
+      const cooldownMs = currentCooldownMs()
+      const maxAttemptsPerDay = currentMaxAttempts()
       if (lastDispatchAt !== null && now - lastDispatchAt < cooldownMs) return false
       const day = schedulerDay(now)
       const attemptsOf = (id: string) => deps.readAttempts(id, day)
       const items = deps.listFocus()
       const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay)
       if (next === undefined) {
-        idle(items, now)
+        idle(items, now, maxAttemptsPerDay)
         return false
       }
       if (deps.budgetExhausted()) {
@@ -181,7 +184,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       if (!deps.start(text)) return false
       dispatched += 1
       lastDispatchAt = now
-      deps.log(`scheduler dispatched ${next.id} from ${lastSource} (attempt ${used + 1}/${maxAttemptsPerDay})`)
+      const cap = Number.isFinite(maxAttemptsPerDay) ? String(maxAttemptsPerDay) : "∞"
+      deps.log(`scheduler dispatched ${next.id} from ${lastSource} (attempt ${used + 1}/${cap})`)
       try {
         deps.writeAttempts(next.id, day, used + 1)
         if (used + 1 >= maxAttemptsPerDay) deps.markBlocked(next.id, schedulerBlockedWhy(maxAttemptsPerDay))
@@ -195,7 +199,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
   }
 
-  function idle(items: FocusItem[], now: number): void {
+  function idle(items: FocusItem[], now: number, maxAttempts: number): void {
     const day = schedulerDay(now)
     const counts = new Map<string, number>()
     let waiting = 0
@@ -203,7 +207,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       if (isTerminal(item.state)) continue
       const attempts = deps.readAttempts(item.id, day)
       const dispatchable =
-        schedulableState(item.state) && attempts < maxAttemptsPerDay && isReady(item, deps.resolveRef)
+        schedulableState(item.state) && attempts < maxAttempts && isReady(item, deps.resolveRef)
       if (dispatchable) continue
       waiting += 1
       for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
@@ -230,7 +234,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       notified += 1
       pending = true
       if (timer !== undefined) return
-      timer = setTimeout(fire, debounceMs)
+      timer = setTimeout(fire, currentDebounceMs())
       timer.unref?.()
     },
     tick,
@@ -279,6 +283,10 @@ function isTerminal(state: FocusItem["state"]): boolean {
 
 function oneLine(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
+}
+
+function optionValue(value: number | (() => number) | undefined, fallback: number): number {
+  return number(typeof value === "function" ? value() : value, fallback)
 }
 
 function number(value: number | undefined, fallback: number): number {

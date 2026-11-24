@@ -164,8 +164,8 @@ test("a start that throws rolls the day's counter back", () => {
   assert.equal(h.counters.get(TODAY), 2)
 })
 
-test("0 idle minutes or a 0 daily cap turns the heartbeat off", () => {
-  for (const opts of [{ idleMinutes: 0 }, { idleMinutes: -5 }, { maxPerDay: 0 }]) {
+test("0 idle minutes turns the heartbeat off", () => {
+  for (const opts of [{ idleMinutes: 0 }, { idleMinutes: -5 }]) {
     const h = harness()
     assert.equal(tickOnce(h, opts), false, JSON.stringify(opts))
     assert.deepEqual(h.starts, [], JSON.stringify(opts))

@@ -6,6 +6,7 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { DEFAULT_MAX_RECALL, REPLAY_TOOL_CHARS, replayToolOutput } from "../../src/engine/sdk-agent.ts"
+import { MODEL_CHOICES, MODEL_INHERIT, REASONING_EFFORT_VALUES } from "../../src/engine/llm.ts"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../../src/jobs/store.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
@@ -31,6 +32,22 @@ const EXPECTED_KEYS = [
   "jobTimeoutMinutes",
   "stallMinutes",
   "stallGraceMs",
+  "turnModel",
+  "dreamModel",
+  "schedulerModel",
+  "turnEffort",
+  "dreamEffort",
+  "schedulerEffort",
+  "heartbeatIdleMinutes",
+  "heartbeatMaxPerDay",
+  "heartbeatTokenBudget",
+  "heartbeatTickMs",
+  "dreamIdleMinutes",
+  "dreamTickMs",
+  "schedulerCooldownMs",
+  "schedulerDebounceMs",
+  "schedulerMaxAttemptsPerDay",
+  "schedulerTickMs",
   "jobStatusWaitMs",
   "jobStatusMaxWaitMs",
   "maxRecall",
@@ -46,6 +63,8 @@ const EXPECTED_KEYS = [
   "compactionReserveTokens",
   "sdkMaxTokens",
 ]
+
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort"])
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
@@ -241,20 +260,31 @@ test("GET /api/settings returns the full spec of every setting", async () => {
       EXPECTED_KEYS,
     )
     for (const entry of settings) {
+      const key = String(entry.key)
       assert.equal(typeof entry.group, "string")
-      assert.equal(entry.kind, "int")
       assert.equal(typeof entry.label, "string")
-      assert.equal((entry.label as string).length > 0, true, `${String(entry.key)} needs a label`)
+      assert.equal((entry.label as string).length > 0, true, `${key} needs a label`)
       assert.equal(typeof entry.notes, "string")
-      assert.equal((entry.notes as string).length > 40, true, `${String(entry.key)} needs real notes`)
-      assert.match(entry.notes as string, /默认/, `${String(entry.key)} notes must name the default`)
-      assert.match(entry.notes as string, /调大/, `${String(entry.key)} notes must say what raising it does`)
-      assert.match(entry.notes as string, /调小/, `${String(entry.key)} notes must say what lowering it does`)
+      assert.equal((entry.notes as string).length > 40, true, `${key} needs real notes`)
+      assert.match(entry.notes as string, /默认/, `${key} notes must name the default`)
+      assert.equal(entry.overridden, false)
+      assert.equal(entry.value, entry.fallback)
+      if (ENUM_KEYS.has(key)) {
+        assert.equal(entry.kind, "enum")
+        assert.equal(typeof entry.fallback, "string")
+        assert.equal(Array.isArray(entry.options), true, `${key} needs options`)
+        assert.equal((entry.options as string[]).includes(String(entry.fallback)), true, `${key} fallback must be an option`)
+        assert.equal(entry.min, undefined)
+        assert.equal(entry.max, undefined)
+        assert.equal(entry.unit, undefined)
+        continue
+      }
+      assert.equal(entry.kind, "int")
+      assert.match(entry.notes as string, /调大/, `${key} notes must say what raising it does`)
+      assert.match(entry.notes as string, /调小/, `${key} notes must say what lowering it does`)
       assert.equal(typeof entry.fallback, "number")
       assert.equal(typeof entry.min, "number")
       assert.equal(typeof entry.max, "number")
-      assert.equal(entry.overridden, false)
-      assert.equal(entry.value, entry.fallback)
       assert.equal(typeof entry.unit, "string")
     }
     const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
@@ -263,6 +293,17 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     assert.equal(byKey.get("jobsListLimitMax")?.fallback, MAX_LIST_LIMIT)
     assert.equal(byKey.get("replayToolChars")?.fallback, REPLAY_TOOL_CHARS)
     assert.equal(byKey.get("pendingRetryMs")?.restartRequired, true)
+    assert.equal(byKey.get("schedulerTickMs")?.restartRequired, true)
+    assert.equal(byKey.get("heartbeatTickMs")?.restartRequired, true)
+    assert.equal(byKey.get("dreamTickMs")?.restartRequired, true)
+    assert.equal(byKey.get("heartbeatIdleMinutes")?.restartRequired, undefined)
+    assert.equal(byKey.get("dreamIdleMinutes")?.restartRequired, undefined)
+    assert.equal(byKey.get("schedulerCooldownMs")?.restartRequired, undefined)
+    assert.equal(byKey.get("schedulerDebounceMs")?.restartRequired, undefined)
+    assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.restartRequired, undefined)
+    assert.equal(byKey.get("turnModel")?.fallback, MODEL_INHERIT)
+    assert.deepEqual(byKey.get("turnModel")?.options, [...MODEL_CHOICES])
+    assert.deepEqual(byKey.get("turnEffort")?.options, [...REASONING_EFFORT_VALUES])
     assert.equal(byKey.get("maxRecall")?.restartRequired, undefined)
     assert.deepEqual(storedRows(db), [], "a read must not copy defaults into the database")
 
