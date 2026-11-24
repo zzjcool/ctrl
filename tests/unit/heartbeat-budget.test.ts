@@ -258,6 +258,7 @@ test("heartbeatTokenBudget defaults to what four measured heartbeats bill, insid
   assert.equal(spec.unit, "token")
   assert.equal(DEFAULT_HEARTBEAT_TOKEN_BUDGET, 2_500_000)
   assert.equal(spec.fallback(), 2_500_000)
+  assert.equal(spec.max, 5_000_000, "the ceiling must stay pinned at five million, not drift down to the default")
   assert.ok(spec.max !== undefined && spec.max >= 2_500_000, `the ceiling ${spec.max} must clear the default`)
   assert.ok(
     DEFAULT_HEARTBEAT_TOKEN_BUDGET <= (spec.max ?? 0),

@@ -475,10 +475,11 @@ function errorField(payload: Record<string, unknown> | undefined, field: string)
 export function isQuotaBody(body: string): boolean {
   if (body === "") return false
   const payload = errorPayload(body)
+  if (payload === undefined) return QUOTA_BODY_MARKERS.some((marker) => body.includes(marker))
   if (errorField(payload, "type") === "insufficient_quota") return true
   const code = errorField(payload, "code")
   if (code !== undefined && (QUOTA_ERROR_CODES as readonly string[]).includes(code)) return true
-  return QUOTA_BODY_MARKERS.some((marker) => body.includes(marker))
+  return false
 }
 
 export function failureKind(status: number, body: string): LlmFailureKind | undefined {
