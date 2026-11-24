@@ -547,10 +547,17 @@ export class SelfEditGate {
       if (sameDirectory(holder, this.repoRoot)) return this.repoRoot
       if (existsSync(holder)) return holder
       await gitWorktreePrune(this.repoRoot)
-      return this.repoRoot
     }
     if (pending.worktree !== undefined && existsSync(pending.worktree)) return pending.worktree
-    return this.repoRoot
+    if (!this.useWorktree) return this.repoRoot
+    throw this.refuseSettle(pending)
+  }
+
+  private refuseSettle(pending: PendingEdit): GateError {
+    return new GateError(
+      409,
+      `refusing to settle ${pending.branch}: no worktree for that branch could be found — the worktree may have been reclaimed and the changes may still be on disk, so ${this.repoRoot} was left untouched`,
+    )
   }
 
   private keptWorktreeNote(root: string, message: string): string {

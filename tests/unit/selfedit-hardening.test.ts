@@ -68,12 +68,18 @@ function fakeRunner(): SelfEditRunner {
   }
 }
 
-function makeGate(opts: { repo: string; db?: DatabaseSync; home?: string; warn?: (message: string) => void }): SelfEditGate {
+function makeGate(opts: {
+  repo: string
+  db?: DatabaseSync
+  home?: string
+  warn?: (message: string) => void
+  worktree?: boolean
+}): SelfEditGate {
   return new SelfEditGate({
     repoRoot: opts.repo,
     runner: fakeRunner(),
     verifyCommands: ["true"],
-    worktree: true,
+    worktree: opts.worktree ?? true,
     now: () => NOW,
     restart: () => {},
     warn: opts.warn ?? (() => {}),
@@ -96,13 +102,14 @@ interface GitSpy {
   calls: () => Promise<string[]>
 }
 
-async function gitSpy(): Promise<GitSpy> {
+async function gitSpy(opts: { failWorktreeList?: boolean } = {}): Promise<GitSpy> {
   const bin = await scratch("ctrl-hardening-spy-")
   const log = path.join(bin, "calls.log")
   const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
   assert.notEqual(real, "", "a real git must be on PATH")
   const shim = path.join(bin, "git")
-  await writeFile(shim, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexec "${real}" "$@"\n`, "utf8")
+  const guard = opts.failWorktreeList === true ? `case "$*" in\n  *"worktree list"*) exit 1 ;;\nesac\n` : ""
+  await writeFile(shim, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n${guard}exec "${real}" "$@"\n`, "utf8")
   chmodSync(shim, 0o755)
   return {
     bin,
@@ -115,12 +122,52 @@ async function gitSpy(): Promise<GitSpy> {
   }
 }
 
+async function withGitSpy<T>(spy: GitSpy, run: () => Promise<T>): Promise<T> {
+  const original = process.env.PATH
+  try {
+    process.env.PATH = `${spy.bin}${path.delimiter}${original ?? ""}`
+    return await run()
+  } finally {
+    process.env.PATH = original
+  }
+}
+
 async function withoutWorktreeColumn(db: DatabaseSync): Promise<void> {
   db.exec("ALTER TABLE self_edit_pending DROP COLUMN worktree")
   const columns = (db.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>).map(
     (row) => String(row.name ?? ""),
   )
   assert.deepEqual(columns.includes("worktree"), false, "the fixture table really has no worktree column")
+}
+
+interface LostWorktree {
+  repo: string
+  db: DatabaseSync
+  branch: string
+  worktree: string
+  jobId: string
+}
+
+async function lostWorktree(opts: { recordWorktree?: boolean; forgetInGit?: boolean } = {}): Promise<LostWorktree> {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-hardening-lost-")
+  const branch = "self/20261122-093000"
+  const worktree = path.join(home, "worktrees", branch)
+  await mustGit(repo, ["worktree", "add", "-q", "-b", branch, worktree, "HEAD"])
+  await writeFile(path.join(worktree, "answer.txt"), "42\n", "utf8")
+  const jobId = "job-lost-worktree"
+  claimPendingEdit(db, {
+    proposalId: "20261122-093000",
+    jobId,
+    branch,
+    base: "main",
+    task: "add the answer file",
+    createdAt: NOW.toISOString(),
+    ...(opts.recordWorktree === true ? { worktree } : {}),
+  })
+  if (opts.forgetInGit === true) await rm(path.join(repo, ".git", "worktrees"), { recursive: true, force: true })
+  return { repo, db, branch, worktree, jobId }
 }
 
 test("a symlinked repo root never gets removed as a worktree", async () => {
@@ -252,4 +299,133 @@ test("settle finds the worktree through git when the pending row has no worktree
   assert.notEqual(proposal.reason, "no_changes", "the settle found the worktree through git")
   assert.equal((await mustGit(repo, ["show", `${started.branch}:answer.txt`])).trim(), "42")
   assert.equal(existsSync(worktree), false, "the worktree is settled and removed")
+})
+
+test("settle is refused, and the live repo is never checked out, when the worktree cannot be located", async () => {
+  const fixture = await lostWorktree({ forgetInGit: true })
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const spy = await gitSpy()
+  const baseHead = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `git checkout ${fixture.branch} ran in the live repo: ${calls.join(" | ")}`,
+  )
+  assert.deepEqual(calls.filter((call) => call.includes("add -A")), [], `git add -A ran: ${calls.join(" | ")}`)
+  assert.deepEqual(calls.filter((call) => call.includes("commit -m")), [], `git commit ran: ${calls.join(" | ")}`)
+  const checkouts = calls.filter((call) => call.includes("checkout "))
+  assert.deepEqual(
+    checkouts.filter((call) => !call.endsWith(" checkout main")),
+    [],
+    `the only checkout is the return to the base branch: ${checkouts.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined, "the refused settle is still recorded as a proposal")
+  assert.equal(proposal.status, "failed")
+  assert.notEqual(proposal.reason, "no_changes", "a refused settle must not look like a worker that produced nothing")
+  assert.equal(proposal.reason, "worker_failed")
+  const error = String(proposal.error ?? "")
+  assert.ok(error.includes(fixture.branch), `the error names the branch: ${error}`)
+  assert.match(error, /no worktree/)
+  assert.match(error, /reclaimed/)
+  assert.match(error, /may still be on disk/)
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim(), baseHead, "the live repo HEAD never moved")
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(), "main")
+})
+
+test("a gate with worktree disabled still settles in the live repo when git knows no worktree", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const gate = makeGate({ repo, db, worktree: false })
+  const started = await gate.start("add the answer file")
+  assert.equal(started.ok, true, started.output)
+  assert.equal(started.worktree, undefined, "a worktree-disabled gate hands the worker the live repo")
+  assert.ok(started.branch !== undefined)
+  await mustGit(repo, ["checkout", "-q", "main"])
+  assert.equal(
+    (await mustGit(repo, ["worktree", "list", "--porcelain"])).includes(started.branch),
+    false,
+    "no worktree holds the branch",
+  )
+  await writeFile(path.join(repo, "answer.txt"), "42\n", "utf8")
+
+  const spy = await gitSpy()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: started.jobId ?? "", code: 0 }))
+  const calls = await spy.calls()
+  assert.ok(
+    calls.some((call) => call.includes(`checkout ${started.branch}`)),
+    `a worktree-disabled gate checks the branch out in the live repo: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(repo, ["show", `${started.branch}:answer.txt`])).trim(), "42")
+})
+
+test("settle uses the recorded worktree path when git cannot name the branch holder", async () => {
+  const fixture = await lostWorktree({ recordWorktree: true })
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const spy = await gitSpy({ failWorktreeList: true })
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `the live repo was checked out: ${calls.join(" | ")}`,
+  )
+  assert.ok(calls.some((call) => call.includes("add -A")), `the worktree change is staged: ${calls.join(" | ")}`)
+  assert.ok(calls.some((call) => call.includes("commit -m")), `the worktree change is committed: ${calls.join(" | ")}`)
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(fixture.repo, ["show", `${fixture.branch}:answer.txt`])).trim(), "42")
+  assert.equal(existsSync(fixture.worktree), false, "a settled worktree is removed")
+})
+
+test("settle uses the git-located worktree without touching the live repo", async () => {
+  const fixture = await lostWorktree()
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const spy = await gitSpy()
+  const baseHead = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.ok(calls.some((call) => call.includes("worktree list")), "the holder is looked up through git")
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `the live repo was checked out: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(fixture.repo, ["show", `${fixture.branch}:answer.txt`])).trim(), "42")
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim(), baseHead, "the live repo HEAD never moved")
+  assert.equal(existsSync(fixture.worktree), false, "the settled worktree is removed")
+})
+
+test("a refused settle keeps the unreachable worktree and its change on disk", async () => {
+  const fixture = await lostWorktree({ forgetInGit: true })
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const spy = await gitSpy()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.deepEqual(
+    calls.filter((call) => call.includes("worktree remove")),
+    [],
+    `git worktree remove ran: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "failed")
+  assert.equal(proposal.reason, "worker_failed", "the refusal is a failed settle, not a silent no_changes")
+  assert.equal(existsSync(fixture.worktree), true, "the worktree directory stays on disk")
+  assert.equal(
+    (await readFile(path.join(fixture.worktree, "answer.txt"), "utf8")).trim(),
+    "42",
+    "the only copy of the change survives the refusal",
+  )
 })
