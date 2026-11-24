@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { SessionEvent } from "../../src/engine/durable.ts"
+import { MODEL_CHOICES } from "../../src/engine/llm.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import type { ProposalStatus, ProposalTests } from "../../src/memory/proposals.ts"
@@ -180,7 +181,13 @@ interface Reply {
   json: any
 }
 
-function request(port: number, method: string, requestPath: string, body?: unknown): Promise<Reply> {
+function request(
+  port: number,
+  method: string,
+  requestPath: string,
+  body?: unknown,
+  contentType = "application/json",
+): Promise<Reply> {
   return new Promise<Reply>((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = httpRequest(
@@ -192,7 +199,7 @@ function request(port: number, method: string, requestPath: string, body?: unkno
         headers:
           payload === undefined
             ? {}
-            : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
+            : { "content-type": contentType, "content-length": Buffer.byteLength(payload) },
       },
       (response) => {
         const chunks: Buffer[] = []
@@ -355,6 +362,20 @@ after(async () => {
 function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
   return request(fixture.running.port, method, requestPath, body)
 }
+
+function apiAs(method: string, requestPath: string, body: unknown, contentType: string): Promise<Reply> {
+  return request(fixture.running.port, method, requestPath, body, contentType)
+}
+
+const SETTING_KINDS = ["int", "enum", "string"]
+
+const SETTING_GROUPS = ["core", "tuning", "advanced"]
+
+const SETTING_REQUIRED_KEYS = ["key", "group", "kind", "value", "fallback", "label", "notes"]
+
+const SETTING_OPTIONAL_KEYS = ["overridden", "min", "max", "options", "unit", "restartRequired", "valueUnknown"]
+
+const SETTING_ALLOWED_KEYS = [...SETTING_REQUIRED_KEYS, ...SETTING_OPTIONAL_KEYS]
 
 interface Stream {
   events: SessionEvent[]
@@ -872,6 +893,100 @@ test("GET /api/events/stats reports the read counters and refuses a write, so th
   const wrote = await api("POST", "/api/events/stats", {})
   assert.equal(wrote.status, 405)
   assert.deepEqual(wrote.json, { error: "method POST not allowed" })
+})
+
+test("GET /api/settings keeps the full setting shape, the fixed kinds and the fixed groups", async () => {
+  const reply = await api("GET", "/api/settings")
+  assert.equal(reply.status, 200, reply.text)
+  const settings = reply.json.settings as Array<Record<string, any>>
+  assert.equal(Array.isArray(settings), true, reply.text)
+  assert.equal(settings.length > 0, true)
+  assert.equal(new Set(settings.map((entry) => entry.key)).size, settings.length, "setting keys must stay unique")
+  for (const entry of settings) {
+    const key = String(entry.key)
+    for (const required of SETTING_REQUIRED_KEYS) {
+      assert.equal(Object.prototype.hasOwnProperty.call(entry, required), true, `${key} must carry ${required}`)
+    }
+    for (const present of Object.keys(entry)) {
+      assert.equal(SETTING_ALLOWED_KEYS.includes(present), true, `${key} grew an unexpected key ${present}`)
+    }
+    assert.equal(SETTING_KINDS.includes(entry.kind), true, `${key} has an unknown kind ${String(entry.kind)}`)
+    assert.equal(SETTING_GROUPS.includes(entry.group), true, `${key} has an unknown group ${String(entry.group)}`)
+    assert.equal(typeof entry.label, "string")
+    assert.equal(entry.label.length > 0, true, `${key} needs a label`)
+    assert.equal(typeof entry.notes, "string")
+    assert.equal(entry.notes.length > 0, true, `${key} needs notes`)
+    assert.equal(typeof entry.overridden, "boolean", `${key} must say whether it is overridden`)
+    if ("valueUnknown" in entry) assert.equal(typeof entry.valueUnknown, "boolean", `${key} valueUnknown must be a boolean`)
+    if ("restartRequired" in entry) {
+      assert.equal(typeof entry.restartRequired, "boolean", `${key} restartRequired must be a boolean`)
+    }
+    if (entry.kind === "int") {
+      assert.equal(typeof entry.value, "number", `${key} is an int with a non number value`)
+      assert.equal(typeof entry.fallback, "number", `${key} is an int with a non number fallback`)
+      assert.equal(entry.options, undefined, `${key} is an int and must not offer options`)
+      assert.equal(entry.valueUnknown, undefined, `${key} is an int and can never be unknown`)
+      continue
+    }
+    assert.equal(typeof entry.fallback, "string", `${key} fallback must be a string`)
+    assert.equal(typeof entry.value, "string", `${key} value must be a string`)
+    if (entry.kind === "enum") {
+      assert.equal(Array.isArray(entry.options), true, `${key} is an enum without options`)
+      assert.equal(entry.options.length > 0, true, `${key} is an enum with an empty option list`)
+      assert.equal(entry.options.every((option: unknown) => typeof option === "string"), true, `${key} options must be names`)
+      assert.equal(entry.options.includes(entry.fallback), true, `${key} fallback must be one of its options`)
+    }
+  }
+  const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
+  for (const key of ["turnModel", "dreamModel", "schedulerModel"]) {
+    const model = byKey.get(key) as Record<string, any>
+    assert.equal(model.kind, "enum")
+    assert.equal(model.group, "core")
+    assert.equal(model.fallback, "inherit")
+    assert.equal(model.options[0], "inherit", `${key} must keep inherit first`)
+    for (const choice of MODEL_CHOICES) {
+      assert.equal(model.options.includes(choice), true, `${key} must offer the code default ${choice}`)
+    }
+  }
+  assert.equal(byKey.get("maxRecall")?.kind, "int")
+  assert.equal(byKey.get("maxRecall")?.group, "tuning")
+  assert.equal((await api("PUT", "/api/settings")).status, 405)
+})
+
+test("a config.json model list reaches the dropdown without hiding the builtin models", async () => {
+  const previousRoot = process.env.CTRL_ROOT
+  const modelsRoot = await mkdtemp(path.join(tmpdir(), "ctrl-contract-models-"))
+  const configPath = path.join(modelsRoot, "config.json")
+  process.env.CTRL_ROOT = modelsRoot
+  try {
+    await writeFile(configPath, JSON.stringify({ models: ["contract/only"] }), "utf8")
+    const reply = await api("GET", "/api/settings")
+    assert.equal(reply.status, 200, reply.text)
+    const options = (reply.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "turnModel")
+      ?.options as string[]
+    assert.equal(options.includes("contract/only"), true, "the config list must be offered")
+    for (const choice of MODEL_CHOICES) {
+      assert.equal(options.includes(choice), true, `${choice} is the code default and must stay selectable`)
+    }
+  } finally {
+    if (previousRoot === undefined) delete process.env.CTRL_ROOT
+    else process.env.CTRL_ROOT = previousRoot
+    await rm(modelsRoot, { recursive: true, force: true })
+  }
+})
+
+test("the settings endpoint refuses an unknown key with 400 and a non json body with 415", async () => {
+  const unknown = await api("POST", "/api/settings", { values: { notASetting: 1 } })
+  assert.equal(unknown.status, 400, unknown.text)
+  assert.equal(typeof unknown.json.error, "string")
+
+  const plain = await apiAs("POST", "/api/settings", { values: { maxRecall: 3 } }, "text/plain")
+  assert.equal(plain.status, 415, plain.text)
+  assert.deepEqual(plain.json, { error: "content-type must be application/json" })
+
+  const after = await api("GET", "/api/settings")
+  const maxRecall = (after.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "maxRecall")
+  assert.equal(maxRecall?.overridden, false, "a refused write must not land")
 })
 
 test("GET /api/proposals answers an empty shape and unknown ids 404", async () => {
