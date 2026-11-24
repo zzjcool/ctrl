@@ -11,7 +11,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { recordUsage, todayBillableTokensByKind, todayTokensByKind } from "../../src/memory/usage.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { DEFAULT_HEARTBEAT_TOKEN_BUDGET } from "../../src/server/heartbeat.ts"
-import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../../src/server/scheduler.ts"
+import { SCHEDULER_BUDGET_SPENT_REASON, DEFAULT_SCHEDULER_TOKEN_BUDGET, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
@@ -140,9 +140,12 @@ test("four measured heartbeats still fit the default day once the cache hits are
       billable < DEFAULT_HEARTBEAT_TOKEN_BUDGET,
       `${billable} billable tokens must fit the default budget of ${DEFAULT_HEARTBEAT_TOKEN_BUDGET}`,
     )
+    const billableRounds = DEFAULT_HEARTBEAT_TOKEN_BUDGET / (BILLABLE_TOTAL / MEASURED_ROUNDS)
+    const legacyRounds = DEFAULT_HEARTBEAT_TOKEN_BUDGET / (LEGACY_TOTAL / MEASURED_ROUNDS)
     assert.ok(
-      legacy >= DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-      `${legacy} prompt-inclusive tokens must blow the default budget of ${DEFAULT_HEARTBEAT_TOKEN_BUDGET}`,
+      billableRounds > legacyRounds,
+      `the same ${DEFAULT_HEARTBEAT_TOKEN_BUDGET} budget affords ${billableRounds.toFixed(1)} billable beats ` +
+        `against ${legacyRounds.toFixed(1)} prompt-inclusive ones`,
     )
 
     assert.equal(
@@ -246,19 +249,66 @@ test("the server wires both budgets to the same uncached column", () => {
   )
 })
 
-test("heartbeatTokenBudget keeps its one hundred fifty thousand default and explains the bill", () => {
+test("heartbeatTokenBudget defaults to what four measured heartbeats bill, inside its own ceiling", () => {
   const spec = settingSpec("heartbeatTokenBudget")
   assert.ok(spec, "the registry must carry heartbeatTokenBudget")
   assert.equal(spec.group, "core")
   assert.equal(spec.kind, "int")
-  assert.equal(spec.min, 0)
-  assert.equal(spec.max, 5_000_000)
-  assert.equal(spec.fallback(), 150_000)
-  assert.equal(DEFAULT_HEARTBEAT_TOKEN_BUDGET, 150_000)
+  assert.equal(spec.min, 0, "min stays at zero so 0 can still mean unlimited")
   assert.equal(spec.unit, "token")
+  assert.equal(DEFAULT_HEARTBEAT_TOKEN_BUDGET, 2_500_000)
+  assert.equal(spec.fallback(), 2_500_000)
+  assert.ok(spec.max !== undefined && spec.max >= 2_500_000, `the ceiling ${spec.max} must clear the default`)
+  assert.ok(
+    DEFAULT_HEARTBEAT_TOKEN_BUDGET <= (spec.max ?? 0),
+    `the ${DEFAULT_HEARTBEAT_TOKEN_BUDGET} default must sit inside the ${spec.max} ceiling`,
+  )
+  assert.ok(DEFAULT_HEARTBEAT_TOKEN_BUDGET >= 1_200_000, "the default must cover more than one worst-case beat")
+
+  const maxPerDay = settingSpec("heartbeatMaxPerDay")
+  assert.equal(maxPerDay?.fallback(), 4, "the budget is sized against four beats a day")
+  const medianBeat = 558_928
+  const worstBeat = 1_332_191
+  assert.ok(
+    DEFAULT_HEARTBEAT_TOKEN_BUDGET >= 4 * medianBeat,
+    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must cover four median beats of ${medianBeat}`,
+  )
+  assert.ok(
+    Math.floor(DEFAULT_HEARTBEAT_TOKEN_BUDGET / worstBeat) >= 1,
+    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must still admit one worst-case beat of ${worstBeat}`,
+  )
+})
+
+test("the heartbeatTokenBudget notes spell out the meter, the zero, the pause and the measured capacity", () => {
+  const spec = settingSpec("heartbeatTokenBudget")
+  assert.ok(spec, "the registry must carry heartbeatTokenBudget")
   assert.match(spec.notes, /非缓存/, "the notes must name the uncached billing")
   assert.match(spec.notes, /cached/, "the notes must show what is subtracted")
   assert.match(spec.notes, /prompt/, "the notes must name the prompt side")
   assert.match(spec.notes, /completion/, "the notes must name the completion side")
+  assert.ok(
+    spec.notes.includes("billable = (prompt - cached) + completion"),
+    "the notes must carry the exact billing formula",
+  )
   assert.match(spec.notes, /0 表示不限制/, "zero is unlimited, not forbidden")
+  assert.match(spec.notes, /schedulerTokenBudget/, "the notes must say it is not the scheduler budget")
+  assert.match(spec.notes, /自然日/, "the notes must say it pauses until the natural day rolls over")
+  assert.match(spec.notes, /56 万/, "the notes must size one median heartbeat turn")
+  assert.match(spec.notes, /133 万/, "the notes must name the worst measured turn")
+  assert.match(spec.notes, /约 4 次/, "the notes must call the capacity an approximation, not a promise")
+  assert.match(spec.notes, /heartbeatMaxPerDay/, "the notes must tie the capacity to the daily cap")
+  assert.match(spec.notes, /2500000/, "the notes must state the new default")
+  assert.match(spec.notes, /cached_tokens = 0/, "the notes must warn that pre-cache rows bill in full")
+})
+
+test("the schedulerTokenBudget default and meter survive next to the resized heartbeat budget", () => {
+  const spec = settingSpec("schedulerTokenBudget")
+  assert.ok(spec, "the registry must carry schedulerTokenBudget")
+  assert.equal(spec.fallback(), DEFAULT_SCHEDULER_TOKEN_BUDGET)
+  assert.equal(DEFAULT_SCHEDULER_TOKEN_BUDGET, 1_000_000)
+  assert.equal(spec.min, 0)
+  assert.equal(spec.max, 20_000_000)
+  assert.match(spec.notes, /billable = \(prompt - cached\) \+ completion/, "the scheduler keeps the same meter")
+  assert.match(spec.notes, /回合数/, "the scheduler notes keep their capacity guidance")
+  assert.match(spec.notes, /heartbeatTokenBudget/, "the scheduler notes must still exclude heartbeat spend")
 })

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  DEFAULT_HEARTBEAT_TOKEN_BUDGET,
   HEARTBEAT_INSTRUCTION,
   HEARTBEAT_PREFIX,
   PROPOSAL_BLOCKING_MS,
@@ -89,11 +90,11 @@ test("a running turn starts nothing", () => {
 })
 
 test("a spent daily token budget starts nothing, one token short still does", () => {
-  const spent = harness({ usageToday: () => ({ tokens: 150_000 }) })
+  const spent = harness({ usageToday: () => ({ tokens: DEFAULT_HEARTBEAT_TOKEN_BUDGET }) })
   assert.equal(tickOnce(spent), false)
   assert.deepEqual(spent.starts, [])
 
-  const short = harness({ usageToday: () => ({ tokens: 149_999 }) })
+  const short = harness({ usageToday: () => ({ tokens: DEFAULT_HEARTBEAT_TOKEN_BUDGET - 1 }) })
   assert.equal(tickOnce(short), true)
   assert.equal(short.starts.length, 1)
 })
