@@ -260,12 +260,18 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "heartbeat 每日 token 预算",
     unit: "token",
     notes:
-      "heartbeat 当天累计花掉多少 billable token 以后就停手，单位 token，默认 150000。" +
+      "heartbeat 自己的每日 token 预算：当天累计花掉多少 billable token 以后就不再自发开新一轮，单位 token，默认 2500000。" +
+      "它只算 heartbeat 自己开出来的回合，和 schedulerTokenBudget（scheduler 的预算）各管各的，两个额度互不占用。" +
       "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
       "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱，和 schedulerTokenBudget 的口径一致；" +
-      "没有 cache 信息的老行（cached 记 0）按 prompt + completion 全额算，保守一些；所以按含缓存的今日总量看，会比这个数字跑得快。" +
-      "0 表示不限制（不是禁止 heartbeat，照常按空闲时间和 heartbeatMaxPerDay 来）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
-      "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 150000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
+      "更早写入的旧记录 cached_tokens = 0（缓存列是后加的），会被按 prompt + completion 全额计费，口径切换当天账面上的单回合成本会高一个量级，额度看起来偏紧；" +
+      "所以按含缓存的今日总量看，会比这个数字跑得快。" +
+      "容量估法：单个 heartbeat 回合的中位成本约 56 万 billable（最差见过 133 万），默认 2500000 按中位数估下来约 4 次，和 heartbeatMaxPerDay 的默认 4 次对齐；" +
+      "这是按中位数算的约数、不是硬承诺，回合大小随 prompt 和缓存命中率浮动，最差情况下两三个回合就能吃掉大半。" +
+      "0 表示不限制（不是禁止 heartbeat，照常按空闲时间和 heartbeatMaxPerDay 来）。" +
+      "超出预算后本次 tick 直接不启动，暂停到自然日切换（本地时区）后当天计费从 0 重新累计。" +
+      "它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 2500000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
     key: "schedulerTokenBudget",

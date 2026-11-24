@@ -344,7 +344,7 @@ test("schedulerTickMs is advertised as requiring a restart, the value items are 
     assert.equal(byKey.get("turnEffort")?.fallback, "max")
     assert.equal(byKey.get("dreamEffort")?.fallback, "off")
     assert.equal(byKey.get("dreamIdleMinutes")?.fallback, 10)
-    assert.equal(byKey.get("heartbeatTokenBudget")?.fallback, 150_000)
+    assert.equal(byKey.get("heartbeatTokenBudget")?.fallback, 2_500_000)
     assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.fallback, 3)
     assert.deepEqual(storedRows(db), [], "reading must not copy defaults into the database")
   } finally {
