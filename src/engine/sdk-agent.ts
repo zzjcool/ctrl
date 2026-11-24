@@ -116,6 +116,9 @@ const DEFAULT_MAX_RECALL = 8
 export const RECALL_BLOCK_MAX_CHARS = 1_000
 export const RECALL_HEADER = "Recalled memory:"
 export const RECALL_TRUNCATION_MARK = "…(entry truncated)"
+export const COMPACTION_SUMMARY_MAX_CHARS = 16_000
+export const COMPACTION_SUMMARY_TRUNCATION_MARK = "\n…(summary truncated)"
+export const COMPACTION_SUMMARY_HEADER = "Earlier context was compacted into this summary:"
 const RECALL_TAIL_MIN_CHARS = 120
 const recallTail = (dropped: number): string => `\n…(${dropped} more withheld; use search_context for the rest)`
 const TOOL_TIMEOUT_MS = 10_000
@@ -285,7 +288,10 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   modelRuntime.registerNativeProvider(provider)
 
   const sessionManager = SessionManager.inMemory(cwd)
-  for (const item of history) seqByEntry.set(sessionManager.appendMessage(item.message), item.seq)
+  for (const item of history) {
+    const entryId = sessionManager.appendMessage(item.message)
+    if (item.seq !== undefined) seqByEntry.set(entryId, item.seq)
+  }
 
   const steering: { session?: AgentSession } = {}
   const customTools = buildSdkTools(opts, toolContext, session, {
@@ -623,9 +629,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function buildHistory(events: SessionEvent[]): { message: Message; seq: number }[] {
+export function latestCompactionSummary(events: SessionEvent[]): string | undefined {
+  return latestCompaction(events)?.summary
+}
+
+function latestCompaction(events: SessionEvent[]): { summary: string; ts: string } | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event === undefined || event.type !== "compaction") continue
+    const summary = event.data.summary
+    if (typeof summary !== "string" || summary.trim() === "") continue
+    return { summary: capCompactionSummary(summary), ts: event.ts }
+  }
+  return undefined
+}
+
+function capCompactionSummary(summary: string): string {
+  if (summary.length <= COMPACTION_SUMMARY_MAX_CHARS) return summary
+  const room = COMPACTION_SUMMARY_MAX_CHARS - COMPACTION_SUMMARY_TRUNCATION_MARK.length
+  return `${summary.slice(0, room)}${COMPACTION_SUMMARY_TRUNCATION_MARK}`
+}
+
+function renderCompactionSummary(summary: string): string {
+  return `${COMPACTION_SUMMARY_HEADER}\n\n<summary>\n${summary}\n</summary>`
+}
+
+function eventTimestamp(ts: string): number {
+  const parsed = Date.parse(ts)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+export function buildHistory(events: SessionEvent[]): { message: Message; seq?: number }[] {
   const start = windowOf(events)
-  const history: { message: Message; seq: number }[] = []
+  const history: { message: Message; seq?: number }[] = []
+  const compacted = latestCompaction(events)
+  if (compacted !== undefined) {
+    history.push({ message: userMessage(renderCompactionSummary(compacted.summary), eventTimestamp(compacted.ts)) })
+  }
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index] as SessionEvent
     if (event.seq < start) continue
@@ -662,8 +702,8 @@ function windowOf(events: SessionEvent[]): number {
   return 0
 }
 
-function userMessage(text: string): Message {
-  return { role: "user", content: [{ type: "text", text }], timestamp: Date.now() }
+function userMessage(text: string, timestamp: number = Date.now()): Message {
+  return { role: "user", content: [{ type: "text", text }], timestamp }
 }
 
 export const REPLAY_TOOL_CHARS = 2_000
