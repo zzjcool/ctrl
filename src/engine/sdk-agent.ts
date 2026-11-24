@@ -22,7 +22,12 @@ import type {
 } from "@earendil-works/pi-ai"
 import type { Session } from "./log.ts"
 import type { MemoryStore } from "./memory.ts"
-import { stripPromptTail } from "../memory/prompt-tail.ts"
+import {
+  emitPromptTailLog,
+  promptTailMetrics,
+  stripPromptTailTally,
+  type PromptTailTally,
+} from "../memory/prompt-tail.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
@@ -163,7 +168,10 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const contextSource = session.events()
   const prepared = timed(
     "turn.context",
-    () => ({ history: buildHistory(contextSource), windowStart: windowOf(contextSource) }),
+    () => {
+      const built = buildHistoryWithStats(contextSource)
+      return { history: built.history, windowStart: windowOf(contextSource), tail: built.tail }
+    },
     () => ({ events: contextSource.length, chars: JSON.stringify(contextSource).length }),
   )
   const history = prepared.history
@@ -342,6 +350,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   try {
     const prompt = recallBlock === "" ? opts.input : `${opts.input}\n\n${recallBlock}`
     const tail = opts.promptTail ?? ""
+    emitPromptTailLog(promptTailMetrics(tail, prepared.tail))
     await agent.prompt(tail === "" ? prompt : `${prompt}\n\n${tail}`)
   } finally {
     unsubscribe()
@@ -665,9 +674,13 @@ function eventTimestamp(ts: string): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export function buildHistory(events: SessionEvent[]): { message: Message; seq?: number }[] {
+export function buildHistoryWithStats(events: SessionEvent[]): {
+  history: { message: Message; seq?: number }[]
+  tail: PromptTailTally
+} {
   const start = windowOf(events)
   const history: { message: Message; seq?: number }[] = []
+  const tail: PromptTailTally = { stripped: 0, bytesRemoved: 0 }
   const compacted = latestCompaction(events)
   if (compacted !== undefined) {
     history.push({ message: userMessage(renderCompactionSummary(compacted.summary), eventTimestamp(compacted.ts)) })
@@ -677,7 +690,10 @@ export function buildHistory(events: SessionEvent[]): { message: Message; seq?: 
     if (event.seq < start) continue
     if (event.type === "user_message") {
       const recall = events[index + 1]
-      const spoken = stripPromptTail(event.data.text)
+      const trimmed = stripPromptTailTally(event.data.text)
+      tail.stripped += trimmed.stripped
+      tail.bytesRemoved += trimmed.bytesRemoved
+      const spoken = trimmed.text
       const attached =
         recall !== undefined && recall.type === "memory_recall" && typeof recall.data.text === "string" && recall.data.text !== ""
           ? `${spoken}\n\n${recall.data.text}`
@@ -696,7 +712,11 @@ export function buildHistory(events: SessionEvent[]): { message: Message; seq?: 
       })
     }
   }
-  return history
+  return { history, tail }
+}
+
+export function buildHistory(events: SessionEvent[]): { message: Message; seq?: number }[] {
+  return buildHistoryWithStats(events).history
 }
 
 function windowOf(events: SessionEvent[]): number {
