@@ -41,6 +41,7 @@ export const VERIFICATION_FAILED_ERROR = "verification did not pass"
 export interface ProposalTestResult {
   ok: boolean
   output?: string
+  durationMs?: number
 }
 
 export type ProposalTests = Record<string, ProposalTestResult>

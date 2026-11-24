@@ -56,3 +56,13 @@ test("self_edit and apply_proposal carry a long timeout instead of the shared te
     index.close()
   }
 })
+
+test("a passing verification records how long it took, so ok:true is evidence", async () => {
+  const { readFileSync } = await import("node:fs")
+  const source = readFileSync(new URL("../../src/selfedit/gate.ts", import.meta.url), "utf8")
+  const body = source.slice(source.indexOf("private async runVerify"))
+  assert.match(body, /const startedAt = Date\.now\(\)/)
+  assert.match(body, /durationMs: Date\.now\(\) - startedAt/, "a failure must still record its duration")
+  assert.match(body, /if \(result\.ok\) \{[\s\S]{0,200}durationMs/, "a success must record its duration too")
+  assert.match(body, /VERIFY_SUMMARY_CHARS/, "a success keeps the tail of the command output, not just a boolean")
+})

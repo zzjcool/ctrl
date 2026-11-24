@@ -17,7 +17,7 @@ import {
   testsGreen,
   updateProposal,
 } from "../memory/proposals.ts"
-import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
+import type { Proposal, ProposalReason, ProposalStatus, ProposalTestResult, ProposalTests } from "../memory/proposals.ts"
 import { readAutoApplyConfig } from "../server/auto-apply.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { uiOnlyScope } from "../server/ui-only-scope.ts"
@@ -62,6 +62,8 @@ export const DEFAULT_VERIFY_TIMEOUT_MS = 600_000
 export const MAX_DIFF_CHARS = 200_000
 
 export const MAX_TEST_OUTPUT_CHARS = 20_000
+
+export const VERIFY_SUMMARY_CHARS = 500
 
 export const MAX_COMMIT_TASK_CHARS = 60
 
@@ -661,26 +663,31 @@ export class SelfEditGate {
     return tests
   }
 
-  private async verifyOne(command: string, retry: boolean, cwd: string): Promise<{ ok: boolean; output?: string }> {
+  private async verifyOne(command: string, retry: boolean, cwd: string): Promise<ProposalTestResult> {
     const first = await this.runVerify(command, cwd)
     if (first.ok || !retry) return first
     return await this.runVerify(command, cwd)
   }
 
-  private async runVerify(command: string, cwd: string = this.repoRoot): Promise<{ ok: boolean; output?: string }> {
+  private async runVerify(command: string, cwd: string = this.repoRoot): Promise<ProposalTestResult> {
+    const startedAt = Date.now()
     try {
       const result = await runCommand(command, [], {
         cwd,
         shell: true,
         timeoutMs: this.verifyTimeoutMs,
       })
-      if (result.ok) return { ok: true }
+      const durationMs = Date.now() - startedAt
       const parts = [result.stdout, result.stderr].map((part) => part.trimEnd()).filter((part) => part !== "")
       const detail = parts.join("\n")
+      if (result.ok) {
+        const summary = tailChars(detail, VERIFY_SUMMARY_CHARS)
+        return summary === "" ? { ok: true, durationMs } : { ok: true, durationMs, output: summary }
+      }
       const output = detail === "" ? `exit ${result.code ?? result.signal ?? "unknown"}` : detail
-      return { ok: false, output: tailChars(output, MAX_TEST_OUTPUT_CHARS) }
+      return { ok: false, durationMs, output: tailChars(output, MAX_TEST_OUTPUT_CHARS) }
     } catch (error) {
-      return { ok: false, output: errorMessage(error) }
+      return { ok: false, durationMs: Date.now() - startedAt, output: errorMessage(error) }
     }
   }
 
