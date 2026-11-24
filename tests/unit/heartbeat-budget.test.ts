@@ -249,7 +249,7 @@ test("the server wires both budgets to the same uncached column", () => {
   )
 })
 
-test("heartbeatTokenBudget defaults to what four measured heartbeats bill, inside its own ceiling", () => {
+test("heartbeatTokenBudget stays inside its own ceiling and clears one cold beat", () => {
   const spec = settingSpec("heartbeatTokenBudget")
   assert.ok(spec, "the registry must carry heartbeatTokenBudget")
   assert.equal(spec.group, "core")
@@ -268,15 +268,15 @@ test("heartbeatTokenBudget defaults to what four measured heartbeats bill, insid
 
   const maxPerDay = settingSpec("heartbeatMaxPerDay")
   assert.equal(maxPerDay?.fallback(), 4, "the budget is sized against four beats a day")
-  const medianBeat = 558_928
-  const worstBeat = 1_332_191
+  const warmBeat = 2_456
+  const coldBeat = 157_244
   assert.ok(
-    DEFAULT_HEARTBEAT_TOKEN_BUDGET >= 4 * medianBeat,
-    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must cover four median beats of ${medianBeat}`,
+    DEFAULT_HEARTBEAT_TOKEN_BUDGET >= 4 * warmBeat,
+    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must cover four warm beats of ${warmBeat}`,
   )
   assert.ok(
-    Math.floor(DEFAULT_HEARTBEAT_TOKEN_BUDGET / worstBeat) >= 1,
-    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must still admit one worst-case beat of ${worstBeat}`,
+    DEFAULT_HEARTBEAT_TOKEN_BUDGET >= 4 * coldBeat,
+    `${DEFAULT_HEARTBEAT_TOKEN_BUDGET} must still cover four cold beats of ${coldBeat}`,
   )
 })
 
@@ -294,12 +294,78 @@ test("the heartbeatTokenBudget notes spell out the meter, the zero, the pause an
   assert.match(spec.notes, /0 表示不限制/, "zero is unlimited, not forbidden")
   assert.match(spec.notes, /schedulerTokenBudget/, "the notes must say it is not the scheduler budget")
   assert.match(spec.notes, /自然日/, "the notes must say it pauses until the natural day rolls over")
-  assert.match(spec.notes, /56 万/, "the notes must size one median heartbeat turn")
-  assert.match(spec.notes, /133 万/, "the notes must name the worst measured turn")
-  assert.match(spec.notes, /约 4 次/, "the notes must call the capacity an approximation, not a promise")
   assert.match(spec.notes, /heartbeatMaxPerDay/, "the notes must tie the capacity to the daily cap")
   assert.match(spec.notes, /2500000/, "the notes must state the new default")
   assert.match(spec.notes, /cached_tokens = 0/, "the notes must warn that pre-cache rows bill in full")
+})
+
+const STALE_NOTE_NUMBERS = [
+  { pattern: /56 万/, label: "the history-wide per-turn median" },
+  { pattern: /133 万/, label: "the worst case from the uncached era" },
+  { pattern: /(?:^|[^0-9])5\.7 万/, label: "the scheduler average from the uncached era" },
+  { pattern: /17~50/, label: "the old scheduler range" },
+  { pattern: /22\.8/, label: "the stale scheduler per-turn average" },
+]
+
+test("neither budget note still quotes a number carried over from the uncached era", () => {
+  for (const key of ["heartbeatTokenBudget", "schedulerTokenBudget"]) {
+    const spec = settingSpec(key)
+    assert.ok(spec, `the registry must carry ${key}`)
+    for (const stale of STALE_NOTE_NUMBERS) {
+      assert.doesNotMatch(spec.notes, stale.pattern, `${key} must not quote ${stale.label}`)
+    }
+  }
+})
+
+test("the heartbeatTokenBudget notes quote measured per-turn costs with their sample size", () => {
+  const spec = settingSpec("heartbeatTokenBudget")
+  assert.ok(spec, "the registry must carry heartbeatTokenBudget")
+  const notes = spec.notes
+  assert.match(notes, /2\.5 千/, "the cached turn must be quoted from the current ledger")
+  assert.match(notes, /15\.7 万/, "the cold turn must be quoted from the current ledger")
+  assert.match(notes, /实测/, "the numbers must be labelled as measured")
+  assert.match(notes, /实测 n=3/, "the cached median must carry its sample size")
+  assert.match(notes, /实测 n=1/, "the cold start must carry its sample size")
+  assert.match(notes, /样本偏少/, "a one-sample cold start must be flagged as thin")
+  assert.match(notes, /排除旧行/, "the numbers must be scoped to the rows that carry a cache column")
+  assert.match(notes, /\(预算 - 已用\) \/ 单回合成本/, "the capacity must stay a formula, not a number")
+  assert.doesNotMatch(notes, /约 \d+ 个回合/, "a single fixed turn count goes stale with the cache hit rate")
+  assert.doesNotMatch(notes, /够 \d+ 次/, "a single fixed turn count goes stale with the cache hit rate")
+})
+
+test("the heartbeatTokenBudget notes separate the daily cap from the spend", () => {
+  const spec = settingSpec("heartbeatTokenBudget")
+  assert.ok(spec, "the registry must carry heartbeatTokenBudget")
+  const notes = spec.notes
+  assert.match(notes, /不是一个维度/, "the cap and the budget must be told apart")
+  assert.match(notes, /全局硬上限/, "maxPerDay must be named as the hard count ceiling")
+  assert.match(notes, /管次数/, "maxPerDay must be described as the count knob")
+  assert.match(notes, /管花费/, "the budget must be described as the spend knob")
+  assert.match(notes, /先撞预算/, "an all-cold day must hit the budget first")
+  assert.match(notes, /形同虚设/, "an all-warm day must make the budget inert")
+})
+
+test("both budget notes say the pre-cache rows were billed in full and are not today's cost", () => {
+  for (const key of ["heartbeatTokenBudget", "schedulerTokenBudget"]) {
+    const spec = settingSpec(key)
+    assert.ok(spec, `the registry must carry ${key}`)
+    assert.match(spec.notes, /cached_tokens = 0/, `${key} must warn that pre-cache rows bill in full`)
+    assert.match(spec.notes, /全额计费/, `${key} must describe the old rows as billed in full`)
+    assert.match(spec.notes, /历史记账方式/, `${key} must call the old rows a bookkeeping artifact`)
+  }
+})
+
+test("the two budgets keep their fallbacks, floors and ceilings after the note rewrite", () => {
+  const heartbeat = settingSpec("heartbeatTokenBudget")
+  assert.ok(heartbeat, "the registry must carry heartbeatTokenBudget")
+  assert.equal(heartbeat.min, 0)
+  assert.equal(heartbeat.max, 5_000_000)
+  assert.equal(heartbeat.fallback(), 2_500_000)
+  const scheduler = settingSpec("schedulerTokenBudget")
+  assert.ok(scheduler, "the registry must carry schedulerTokenBudget")
+  assert.equal(scheduler.min, 0)
+  assert.equal(scheduler.max, 20_000_000)
+  assert.equal(scheduler.fallback(), 1_000_000)
 })
 
 test("the schedulerTokenBudget default and meter survive next to the resized heartbeat budget", () => {
