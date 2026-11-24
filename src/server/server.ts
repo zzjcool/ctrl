@@ -32,7 +32,7 @@ import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
-import { getIntSetting, isOverridden, loadSettings, setSettings } from "../settings/settings.ts"
+import { getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
@@ -173,6 +173,12 @@ function bootTrace(stage: string): void {
   console.error(`ctrl: boot ${stage} +${process.uptime().toFixed(2)}s`)
 }
 
+export function pumpQueueOnSettingsChange(runner: JobRunner): void {
+  onSettingsChange(() => {
+    runner.pumpQueue()
+  })
+}
+
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
   const env = config.env ?? process.env
@@ -217,6 +223,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     model: defaultModel,
     thinking: reasoningEffort,
   })
+
+  pumpQueueOnSettingsChange(runner)
 
   const ctx: AppContext = {
     root,
