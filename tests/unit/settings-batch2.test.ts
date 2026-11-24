@@ -13,7 +13,7 @@ import type { DreamLlm, DreamResult } from "../../src/memory/dream.ts"
 import type { LogEvent } from "../../src/memory/events.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import type { HeartbeatDeps } from "../../src/server/heartbeat.ts"
-import { createScheduler } from "../../src/server/scheduler.ts"
+import { createScheduler, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, SchedulerDeps } from "../../src/server/scheduler.ts"
 import { createSettingLlmFactory } from "../../src/server/llm-factory.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -284,7 +284,7 @@ function schedulerHarness(): SchedulerHarness {
     resolveRef: (ref: BlockedRef): ResolvedRef => ({ kind: ref.kind, id: "f1", met: true, detail: "met" }),
     turnRunning: () => false,
     jobRunning: () => false,
-    budgetExhausted: () => false,
+    budget: () => schedulerBudgetState(0, 0, 0),
     start: (text) => {
       starts.push(text)
       return true

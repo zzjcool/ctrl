@@ -145,6 +145,8 @@ type HeadEls = {
   selfEditValue: TextNode
   proposalsItem: { hidden: boolean; title: string }
   proposalsValue: TextNode
+  schedulerItem: { hidden: boolean; title: string }
+  schedulerValue: TextNode
 }
 
 type HeadState = {
@@ -159,6 +161,7 @@ type HeadState = {
   selfEdit: unknown
   proposalOpen: number | null
   workersMax: number | null
+  scheduler: unknown
   devMode: boolean
   loaded: boolean
 }
@@ -470,6 +473,8 @@ function headHarness() {
     selfEditValue: { textContent: "" },
     proposalsItem: { hidden: true, title: "" },
     proposalsValue: { textContent: "" },
+    schedulerItem: { hidden: true, title: "" },
+    schedulerValue: { textContent: "" },
   }
   const state: HeadState = {
     name: "",
@@ -483,6 +488,7 @@ function headHarness() {
     selfEdit: null,
     proposalOpen: null,
     workersMax: null,
+    scheduler: null,
     devMode: true,
     loaded: false,
   }

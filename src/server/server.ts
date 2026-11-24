@@ -56,9 +56,11 @@ import {
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
   DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
   createScheduler,
   schedulerAttemptKey,
   schedulerBlockedWhy,
+  schedulerBudgetState,
 } from "./scheduler.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
@@ -503,12 +505,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             return false
           }
         },
-        budgetExhausted: () =>
-          withDb(
-            memory,
-            false,
-            (db) => todayBillableTokensByKind(db, ["scheduler"]) >= ctx.heartbeat.dailyTokenBudget,
-          ),
+        budget: () => {
+          const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
+          const todayTokens = withDb(memory, 0, (db) => todayTokensByKind(db, ["scheduler"]))
+          const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"]))
+          return schedulerBudgetState(todayTokens, todayBillableTokens, budget)
+        },
         start: (text) => {
           try {
             const log = openSession(LOG_ID, { home: ensured.home })

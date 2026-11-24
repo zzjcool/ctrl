@@ -1,0 +1,192 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+
+function sliceFrom(marker: string, until: string): string {
+  const start = appJs.indexOf(marker)
+  assert.ok(start >= 0, `app.js is missing ${marker}`)
+  const end = appJs.indexOf(until, start)
+  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
+  return appJs.slice(start, end)
+}
+
+const numberOfSource = sliceFrom("function numberOf(value) {", "const pad2")
+const schedulerSource = sliceFrom("function applySchedulerMeta(data) {", "function applyContextMeta")
+const headSource = sliceFrom("function updateHead", "function updateEmpty")
+
+type Node = { hidden?: boolean; title?: string; textContent?: string; className?: string }
+
+type HeadEls = {
+  name: Node
+  events: Node
+  workers: Node
+  last: Node
+  resume: Node
+  devModeToggle: Node
+  devModeValue: Node
+  proposalBlock: Node
+  memoryItem: Node
+  memoryValue: Node
+  memoryBtnCount: Node
+  memoryBtn: Node
+  windowItem: Node
+  windowValue: Node
+  selfEditItem: Node
+  selfEditValue: Node
+  proposalsItem: Node
+  proposalsValue: Node
+  schedulerItem: Node
+  schedulerValue: Node
+}
+
+function headHarness() {
+  const els: HeadEls = {
+    name: { textContent: "" },
+    events: { textContent: "" },
+    workers: { textContent: "", title: "" },
+    last: { textContent: "", title: "" },
+    resume: { hidden: true, title: "" },
+    devModeToggle: { className: "status-item status-switch", title: "" },
+    devModeValue: { textContent: "" },
+    proposalBlock: { hidden: true },
+    memoryItem: { hidden: true },
+    memoryValue: { textContent: "" },
+    memoryBtnCount: { textContent: "" },
+    memoryBtn: { title: "" },
+    windowItem: { hidden: true, title: "" },
+    windowValue: { textContent: "" },
+    selfEditItem: { hidden: true, title: "" },
+    selfEditValue: { textContent: "" },
+    proposalsItem: { hidden: true, title: "" },
+    proposalsValue: { textContent: "" },
+    schedulerItem: { hidden: true, title: "" },
+    schedulerValue: { textContent: "—" },
+  }
+  const state: Record<string, unknown> = {
+    name: "",
+    eventCount: 3,
+    lastActivity: "",
+    workerCount: 0,
+    resumePoint: null,
+    memoryCount: null,
+    windowChars: null,
+    windowStart: null,
+    selfEdit: null,
+    proposalOpen: null,
+    workersMax: null,
+    scheduler: null,
+    devMode: false,
+    loaded: true,
+  }
+  const fakeDocument = { title: "" }
+
+  const factory = new Function(
+    "els",
+    "state",
+    "document",
+    "resumeKind",
+    "timeAgo",
+    "absoluteTime",
+    `${numberOfSource}\n${schedulerSource}\n${headSource}\nreturn { applySchedulerMeta, updateHead }`,
+  ) as (
+    els: HeadEls,
+    state: Record<string, unknown>,
+    document: { title: string },
+    resumeKind: () => string,
+    timeAgo: (when: string) => string,
+    absoluteTime: (when: string) => string,
+  ) => { applySchedulerMeta: (data: unknown) => void; updateHead: () => void }
+
+  const api = factory(els, state, fakeDocument, () => "", (when) => when, (when) => when)
+  return { els, state, applySchedulerMeta: api.applySchedulerMeta, updateHead: api.updateHead }
+}
+
+function statusItem(id: string): string {
+  const anchor = html.indexOf(`id="${id}"`)
+  assert.ok(anchor > 0, `index.html is missing #${id}`)
+  const open = html.lastIndexOf("<span", anchor)
+  const close = html.indexOf("\n          </span>", anchor)
+  assert.ok(open >= 0 && close > anchor, `index.html has no closing tag for #${id}`)
+  return html.slice(open, close)
+}
+
+test("the scheduler line starts hidden in the header", () => {
+  const item = statusItem("status-scheduler-item")
+  assert.match(item, /hidden/, "the scheduler line must not take up room before it has something to say")
+  const head = headHarness()
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, true)
+  assert.match(appJs, /applyQueueMeta\(data\)\n  applySchedulerMeta\(data\)/, "the snapshot poll must feed the scheduler line")
+})
+
+test("a paused scheduler names the budget in millions", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, budget: 1_000_000 } })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, false)
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 1.13M/1.00M")
+  assert.match(String(head.els.schedulerItem.title), /1\.13M/)
+  assert.match(String(head.els.schedulerItem.title), /1\.00M/)
+  assert.match(String(head.els.schedulerItem.title), /daily token budget is spent/, "the bar must carry the pause reason")
+})
+
+test("a reason-less pause still renders the budget line", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: null, todayTokens: 2_500_000, budget: 1_000_000 } })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, false)
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 2.50M/1.00M")
+})
+
+test("a running scheduler keeps the line out of the bar entirely", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, budget: 1_000_000 } })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, false)
+
+  head.applySchedulerMeta({ scheduler: { paused: false, reason: null, todayTokens: 42, budget: 1_000_000 } })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, true, "an unpaused scheduler must not leave an empty line behind")
+})
+
+test("an old service without the scheduler field stays silent", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ session: { eventCount: 3 }, jobs: { running: 0, max: 2 } })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, true)
+  assert.equal(head.els.schedulerValue.textContent, "—", "a missing payload must not scribble over the bar")
+
+  head.applySchedulerMeta(undefined)
+  head.applySchedulerMeta(null)
+  head.applySchedulerMeta({ scheduler: null })
+  head.updateHead()
+  assert.equal(head.els.schedulerItem.hidden, true)
+})
+
+test("a malformed scheduler payload never throws", () => {
+  for (const payload of ["paused", 42, [], { paused: "yes" }, { scheduler: "nope" }, { scheduler: [] }]) {
+    const head = headHarness()
+    assert.doesNotThrow(() => head.applySchedulerMeta(payload))
+    assert.doesNotThrow(() => head.updateHead())
+    assert.equal(head.els.schedulerItem.hidden, true)
+  }
+})
+
+test("a payload without numeric totals falls back to zero instead of NaN", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent" } })
+  head.updateHead()
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 0.00M/0.00M")
+})
+
+test("the scheduler line adds no polling of its own", () => {
+  const schedulerUses = appJs.split("applySchedulerMeta").length - 1
+  assert.equal(schedulerUses, 2, "applySchedulerMeta must only be defined once and called from the snapshot apply")
+  assert.equal(/setInterval/g.test(schedulerSource), false, "the scheduler line must ride the existing refresh loop")
+})
