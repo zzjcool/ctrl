@@ -462,9 +462,18 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         dailyTokenBudget: settingOverride("heartbeatTokenBudget") ?? heartbeatBudgetBase,
         maxPerDay: settingOverride("heartbeatMaxPerDay") ?? heartbeatMaxPerDayBase,
       }),
-      start: (text) => {
+      start: (text, settled) => {
         const log = openSession(LOG_ID, { home: ensured.home })
-        const started = ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "heartbeat"))
+        const before = log.events().length
+        const started = ctx.turns.start(LOG_ID, async (signal) => {
+          try {
+            await runTurn(ctx, log, text, signal, "heartbeat")
+            settled?.(!signal.aborted && !turnFailedSince(log, before))
+          } catch (error) {
+            settled?.(false)
+            throw error
+          }
+        })
         if (!started) throw new Error("a turn is already running for this agent")
       },
       readCounter: (date) =>

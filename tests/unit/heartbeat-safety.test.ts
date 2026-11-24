@@ -27,8 +27,9 @@ function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
     openProposals: () => [],
     lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
     turnRunning: () => false,
-    start: (text) => {
+    start: (text, settled) => {
       starts.push(text)
+      settled?.(true)
     },
     readCounter: (date) => counters.get(date) ?? 0,
     writeCounter: (date, count) => {

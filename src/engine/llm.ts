@@ -35,6 +35,14 @@ export const TURN_RETRY_POLICY = {
   maxDelayMs: 20_000,
 } as const
 
+export const MAX_RETRY_AFTER_MS = 300_000
+
+export type LlmFailureKind = "quota" | "rate-limit"
+
+export const QUOTA_ERROR_CODES = ["14018"] as const
+
+export const QUOTA_BODY_MARKERS = ["insufficient_quota", "额度", "配额"] as const
+
 export interface ResolveApiKeyOptions {
   env?: NodeJS.ProcessEnv
   authPath?: string
@@ -178,7 +186,7 @@ export function createChatCompletionsClient(
         if (response !== undefined) {
           if (!response.ok) {
             const failure = await httpFailure(response, endpoint)
-            if (!isRetryableStatus(response.status)) throw failure
+            if (!failure.retryable) throw failure
             lastError = failure
           } else {
             const read = await readResponseText(response)
@@ -239,7 +247,7 @@ export function createChatCompletionsClient(
           if (!response.ok) {
             ttfb.end()
             const failure = await httpFailure(response, endpoint)
-            if (!isRetryableStatus(response.status)) throw failure
+            if (!failure.retryable) throw failure
             lastError = failure
           } else {
             try {
@@ -435,8 +443,47 @@ function finiteNumber(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
 
-export function isRetryableStatus(status: number): boolean {
+export function isRetryableStatus(status: number, kind?: LlmFailureKind): boolean {
+  if (kind === "quota") return false
   return status === 408 || status === 429 || (status >= 500 && status < 600)
+}
+
+function scalarField(payload: Record<string, unknown>, field: string): string | undefined {
+  const value = payload[field]
+  if (typeof value === "string") return value.trim() === "" ? undefined : value.trim()
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
+function errorPayload(body: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(body)
+    return isRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function errorField(payload: Record<string, unknown> | undefined, field: string): string | undefined {
+  if (payload === undefined) return undefined
+  const nested = isRecord(payload.error) ? payload.error : undefined
+  const own = scalarField(payload, field)
+  if (own !== undefined) return own
+  return nested === undefined ? undefined : scalarField(nested, field)
+}
+
+export function isQuotaBody(body: string): boolean {
+  if (body === "") return false
+  const payload = errorPayload(body)
+  if (errorField(payload, "type") === "insufficient_quota") return true
+  const code = errorField(payload, "code")
+  if (code !== undefined && (QUOTA_ERROR_CODES as readonly string[]).includes(code)) return true
+  return QUOTA_BODY_MARKERS.some((marker) => body.includes(marker))
+}
+
+export function failureKind(status: number, body: string): LlmFailureKind | undefined {
+  if (isQuotaBody(body)) return "quota"
+  return status === 429 ? "rate-limit" : undefined
 }
 
 export function parseRetryAfterMs(value: string | null | undefined): number | undefined {
@@ -461,14 +508,24 @@ export class LlmHttpError extends Error {
   readonly endpoint: string
   readonly body: string
   readonly retryAfterMs?: number
+  readonly kind: LlmFailureKind | undefined
+  readonly retryable: boolean
 
-  constructor(status: number, endpoint: string, body: string, retryAfterMs?: number) {
+  constructor(
+    status: number,
+    endpoint: string,
+    body: string,
+    retryAfterMs?: number,
+    kind?: LlmFailureKind,
+  ) {
     super(`HTTP ${status} from ${endpoint}: ${body}`)
     this.name = "LlmHttpError"
     this.status = status
     this.endpoint = endpoint
     this.body = body
     this.retryAfterMs = retryAfterMs
+    this.kind = kind ?? failureKind(status, body)
+    this.retryable = isRetryableStatus(status, this.kind)
   }
 }
 
@@ -734,8 +791,9 @@ export async function waitBeforeRetry(
 ): Promise<void> {
   const retryAfterMs = retryAfterDelay(lastError)
   const randomValue = Math.min(1, Math.max(0, random()))
-  const backoff = baseDelayMs * 2 ** (attempt - 1)
-  const waitMs = retryAfterMs === undefined ? backoff * (0.5 + randomValue) : Math.min(retryAfterMs, maxDelayMs)
+  const backoff = Math.min(baseDelayMs * 2 ** (attempt - 1) * (0.5 + randomValue), maxDelayMs)
+  const waitMs =
+    retryAfterMs === undefined ? backoff : Math.min(Math.max(retryAfterMs, backoff), MAX_RETRY_AFTER_MS)
   const status = lastError instanceof LlmHttpError ? String(lastError.status) : "network"
   const retryAfter = retryAfterMs === undefined ? "no" : String(Math.round(retryAfterMs))
   process.stderr.write(`ctrl: llm.retry attempt=${attempt} status=${status} waitMs=${Math.round(waitMs)} retryAfter=${retryAfter}\n`)

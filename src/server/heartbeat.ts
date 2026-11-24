@@ -52,6 +52,8 @@ export interface HeartbeatLimits {
   maxPerDay: number
 }
 
+export type HeartbeatSettle = (ok: boolean) => void
+
 export interface HeartbeatDeps {
   now: () => number
   usageToday: () => { tokens: number }
@@ -61,7 +63,7 @@ export interface HeartbeatDeps {
   openProposals: () => ProposalSummary[]
   lastEventAt: () => string | undefined
   turnRunning: () => boolean
-  start: (text: string) => void
+  start: (text: string, settled?: HeartbeatSettle) => void
   readCounter: (date: string) => number
   writeCounter: (date: string, count: number) => void
   schedulerLastDispatchAt?: () => number | null
@@ -170,11 +172,19 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         staleFocus: deps.staleFocusTexts === undefined ? [] : deps.staleFocusTexts(),
         openProposals: proposals,
       })
-      deps.writeCounter(date, used + 1)
+      let landed = false
+      const settle: HeartbeatSettle = (ok) => {
+        if (!ok || landed) return
+        landed = true
+        try {
+          deps.writeCounter(date, deps.readCounter(date) + 1)
+        } catch (error) {
+          warn(`heartbeat counter not saved: ${errorMessage(error)}`)
+        }
+      }
       try {
-        deps.start(text)
+        deps.start(text, settle)
       } catch (error) {
-        deps.writeCounter(date, used)
         warn(`heartbeat turn did not start: ${errorMessage(error)}`)
         return false
       }
