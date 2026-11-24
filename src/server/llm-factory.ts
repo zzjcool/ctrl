@@ -33,6 +33,8 @@ export function resolveEffortSetting(kind: UsageKind, base: string | undefined):
   return isOverridden(key) ? String(getSetting(key)) : base
 }
 
+export const MAX_CACHED_CLIENTS = 8
+
 export interface SettingLlmFactoryOptions {
   baseModel: string
   baseEffort?: string
@@ -40,18 +42,23 @@ export interface SettingLlmFactoryOptions {
   maxTokens: number
   agent?: string
   clientOptions?: Partial<ChatCompletionsClientOptions>
+  cache?: Map<string, LlmClient>
   wrap?: (client: LlmClient, kind: UsageKind) => LlmClient
 }
 
 export type SettingLlmFactory = (requested: string, kind?: UsageKind) => LlmClient
 
 export function createSettingLlmFactory(opts: SettingLlmFactoryOptions): SettingLlmFactory {
-  const clients = new Map<string, LlmClient>()
+  const clients = opts.cache ?? new Map<string, LlmClient>()
   return (requested: string, kind: UsageKind = "turn"): LlmClient => {
     const model = resolveModelSetting(kind, requested === "" ? opts.baseModel : requested)
     const cacheKey = `${kind}\u0000${model}`
     const cached = clients.get(cacheKey)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) {
+      clients.delete(cacheKey)
+      clients.set(cacheKey, cached)
+      return cached
+    }
     const built = createChatCompletionsClient({
       ...opts.clientOptions,
       model,
@@ -64,6 +71,10 @@ export function createSettingLlmFactory(opts: SettingLlmFactoryOptions): Setting
       },
     })
     const client = opts.wrap === undefined ? built : opts.wrap(built, kind)
+    if (clients.size >= MAX_CACHED_CLIENTS) {
+      const oldest = clients.keys().next().value
+      if (oldest !== undefined) clients.delete(oldest)
+    }
     clients.set(cacheKey, client)
     return client
   }
