@@ -11,12 +11,14 @@ import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { WAKE_TAIL_LINES } from "../../src/server/wake.ts"
 import {
   SettingsError,
   clearSettingsCache,
   deleteSetting,
   getIntSetting,
   getSetting,
+  isOverridden,
   loadSettings,
   setSettings,
   settingDbKey,
@@ -72,7 +74,12 @@ interface Reply {
   json: Record<string, unknown>
 }
 
-async function callSettings(db: DatabaseSync | undefined, method: string, body?: unknown): Promise<Reply> {
+async function callSettingsUrl(
+  db: DatabaseSync | undefined,
+  method: string,
+  url: string,
+  body?: unknown,
+): Promise<Reply> {
   let status = 0
   let payload = ""
   const raw = {
@@ -88,8 +95,12 @@ async function callSettings(db: DatabaseSync | undefined, method: string, body?:
     },
   }
   const ctx = { memory: { handle: () => db } } as unknown as AppContext
-  await handleApiRequest(fakeRequest(method, "/api/settings", body), raw as unknown as ServerResponse, ctx)
+  await handleApiRequest(fakeRequest(method, url, body), raw as unknown as ServerResponse, ctx)
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
+}
+
+async function callSettings(db: DatabaseSync | undefined, method: string, body?: unknown): Promise<Reply> {
+  return callSettingsUrl(db, method, "/api/settings", body)
 }
 
 test("a written setting takes effect in the same process without rebuilding anything", () => {
@@ -167,7 +178,7 @@ test("a value that is not a number is rejected and nothing is written", async ()
   const db = scratchDb()
   try {
     assert.throws(() => setSettings(db, { maxRecall: "abc" }), rejected(400))
-    assert.throws(() => setSettings(db, { maxRecall: null }), rejected(400))
+    assert.throws(() => setSettings(db, { maxRecall: [] }), rejected(400))
     assert.throws(() => setSettings(db, { maxRecall: true }), rejected(400))
     assert.deepEqual(storedRows(db), [])
 
@@ -271,7 +282,7 @@ test("the settings endpoint refuses bodies it cannot read and methods it does no
       assert.equal(reply.status, 400, `body ${JSON.stringify(body)} must be a 400`)
       assert.equal(typeof reply.json.error, "string")
     }
-    const removed = await callSettings(db, "DELETE")
+    const removed = await callSettings(db, "PUT")
     assert.equal(removed.status, 405)
     assert.deepEqual(storedRows(db), [])
   } finally {
@@ -316,6 +327,182 @@ test("junk rows in the database are ignored instead of leaking into the cache", 
     assert.equal(getSetting("sdkMaxTokens"), 65_536)
     assert.equal(readMeta(db, settingDbKey("devMode")), "1")
     assert.throws(() => getSetting("devMode"), rejected(400))
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("DELETE /api/settings?key=maxRecall returns that key to the code constant", async () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { maxRecall: 12 })
+    assert.equal(getSetting("maxRecall"), 12)
+    assert.deepEqual(storedRows(db), [["setting.maxRecall", "12"]])
+
+    const reply = await callSettingsUrl(db, "DELETE", "/api/settings?key=maxRecall")
+    assert.equal(reply.status, 200)
+    const settings = reply.json.settings as Array<Record<string, unknown>>
+    assert.equal(settings.length, 1)
+    assert.equal(settings[0].key, "maxRecall")
+    assert.equal(settings[0].value, DEFAULT_MAX_RECALL)
+    assert.equal(settings[0].fallback, DEFAULT_MAX_RECALL)
+    assert.equal(settings[0].overridden, false)
+
+    assert.equal(getSetting("maxRecall"), DEFAULT_MAX_RECALL)
+    assert.equal(getIntSetting("maxRecall"), DEFAULT_MAX_RECALL)
+    assert.equal(readMeta(db, settingDbKey("maxRecall")), undefined)
+    assert.deepEqual(storedRows(db), [])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("DELETE /api/settings clears every override and leaves no rows behind", async () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { maxRecall: 4, wakeTailLines: 2, jobsListLimit: 5 })
+    writeMeta(db, "theme", "dark")
+    assert.equal(storedRows(db).length, 3)
+
+    const reply = await callSettingsUrl(db, "DELETE", "/api/settings")
+    assert.equal(reply.status, 200)
+    const settings = reply.json.settings as Array<Record<string, unknown>>
+    assert.deepEqual(
+      settings.map((entry) => entry.key),
+      EXPECTED_KEYS,
+    )
+    for (const entry of settings) {
+      assert.equal(entry.overridden, false, `${String(entry.key)} must not stay overridden`)
+      assert.equal(entry.value, entry.fallback, `${String(entry.key)} must be back at its fallback`)
+    }
+    const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
+    assert.equal(byKey.get("maxRecall")?.value, DEFAULT_MAX_RECALL)
+    assert.equal(byKey.get("wakeTailLines")?.value, WAKE_TAIL_LINES)
+    assert.equal(getSetting("maxRecall"), DEFAULT_MAX_RECALL)
+    assert.equal(getSetting("wakeTailLines"), WAKE_TAIL_LINES)
+    assert.equal(isOverridden("maxRecall"), false)
+    assert.equal(isOverridden("jobsListLimit"), false)
+
+    assert.deepEqual(storedRows(db), [])
+    assert.equal(readMeta(db, "theme"), "dark")
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("DELETE /api/settings refuses a key outside the registry and keeps the row", async () => {
+  const db = scratchDb()
+  try {
+    writeMeta(db, settingDbKey("devMode"), "1")
+
+    const reply = await callSettingsUrl(db, "DELETE", "/api/settings?key=devMode")
+    assert.equal(reply.status, 400)
+    assert.equal(typeof reply.json.error, "string")
+
+    assert.equal(readMeta(db, settingDbKey("devMode")), "1")
+    assert.deepEqual(storedRows(db), [["setting.devMode", "1"]])
+    assert.throws(() => getSetting("devMode"), rejected(400))
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("DELETE /api/settings refuses a key that no spec knows", async () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { maxRecall: 6 })
+    for (const key of ["nonexistent", "setting.maxRecall", ""]) {
+      const reply = await callSettingsUrl(db, "DELETE", `/api/settings?key=${encodeURIComponent(key)}`)
+      assert.equal(reply.status, 400, `key ${JSON.stringify(key)} must be a 400`)
+      assert.equal(typeof reply.json.error, "string")
+    }
+    assert.deepEqual(storedRows(db), [["setting.maxRecall", "6"]])
+    assert.equal(getSetting("maxRecall"), 6)
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("POST /api/settings with a null value deletes one override and clamps nothing", async () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { maxRecall: 9 })
+    assert.equal(readMeta(db, settingDbKey("maxRecall")), "9")
+
+    const reply = await callSettings(db, "POST", { values: { maxRecall: null } })
+    assert.equal(reply.status, 200)
+    assert.deepEqual(reply.json.clamped, [])
+    const entry = (reply.json.settings as Array<Record<string, unknown>>).find((item) => item.key === "maxRecall")
+    assert.equal(entry?.value, DEFAULT_MAX_RECALL)
+    assert.equal(entry?.fallback, DEFAULT_MAX_RECALL)
+    assert.equal(entry?.overridden, false)
+
+    assert.equal(getSetting("maxRecall"), DEFAULT_MAX_RECALL)
+    assert.equal(readMeta(db, settingDbKey("maxRecall")), undefined)
+    assert.deepEqual(storedRows(db), [])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("POST /api/settings mixes writes and nulls in one request", async () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { maxRecall: 20, wakeTailLines: 4 })
+    assert.deepEqual(
+      storedRows(db).sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+      [
+        ["setting.maxRecall", "20"],
+        ["setting.wakeTailLines", "4"],
+      ],
+    )
+
+    const reply = await callSettings(db, "POST", { values: { maxRecall: 3, wakeTailLines: null } })
+    assert.equal(reply.status, 200)
+    assert.deepEqual(reply.json.clamped, [])
+    const settings = reply.json.settings as Array<Record<string, unknown>>
+    const maxRecall = settings.find((entry) => entry.key === "maxRecall")
+    const wakeTail = settings.find((entry) => entry.key === "wakeTailLines")
+    assert.equal(maxRecall?.value, 3)
+    assert.equal(maxRecall?.overridden, true)
+    assert.equal(wakeTail?.value, WAKE_TAIL_LINES)
+    assert.equal(wakeTail?.fallback, WAKE_TAIL_LINES)
+    assert.equal(wakeTail?.overridden, false)
+
+    assert.equal(getSetting("maxRecall"), 3)
+    assert.equal(getSetting("wakeTailLines"), WAKE_TAIL_LINES)
+    assert.equal(readMeta(db, settingDbKey("maxRecall")), "3")
+    assert.equal(readMeta(db, settingDbKey("wakeTailLines")), undefined)
+    assert.deepEqual(storedRows(db), [["setting.maxRecall", "3"]])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a null next to a lowering list cap stays deleted instead of being rewritten", () => {
+  const db = scratchDb()
+  try {
+    setSettings(db, { jobsListLimit: 30, jobsListLimitMax: 40 })
+
+    const dropped = setSettings(db, { jobsListLimit: null, jobsListLimitMax: 6 })
+    assert.deepEqual(dropped.clamped, [])
+    assert.equal(getIntSetting("jobsListLimitMax"), 6)
+    assert.equal(getIntSetting("jobsListLimit"), DEFAULT_LIST_LIMIT)
+    assert.equal(isOverridden("jobsListLimit"), false)
+    assert.deepEqual(storedRows(db), [["setting.jobsListLimitMax", "6"]])
+
+    const raised = setSettings(db, { jobsListLimit: 50, jobsListLimitMax: null })
+    assert.deepEqual(raised.clamped, [])
+    assert.equal(getIntSetting("jobsListLimit"), 50)
+    assert.equal(getIntSetting("jobsListLimitMax"), MAX_LIST_LIMIT)
+    assert.deepEqual(storedRows(db), [["setting.jobsListLimit", "50"]])
   } finally {
     db.close()
     clearSettingsCache()
