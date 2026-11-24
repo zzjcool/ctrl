@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
+import type { TestContext } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { DEFAULT_MAX_QUEUED_JOBS, JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import type { RunnerConfig } from "../../src/jobs/runner.ts"
@@ -140,6 +141,16 @@ function deadPid(): number {
     if (!isProcessAlive(pid)) return pid
   }
   throw new Error("no free pid found")
+}
+
+function spyOnKills(t: TestContext): { calls: { pid: number; signal: string }[] } {
+  const real = process.kill.bind(process)
+  const calls: { pid: number; signal: string }[] = []
+  t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
+    calls.push({ pid, signal: String(signal ?? 0) })
+    return real(pid, signal)
+  })
+  return { calls }
 }
 
 async function drainJobs(runner: JobRunner, home: string = agentHome): Promise<void> {
@@ -517,6 +528,123 @@ test("a queued job that cannot start is marked failed and the queue keeps moving
     assert.equal(countQueuedJobs(home), 0)
   } finally {
     await drainJobs(runner, home)
+  }
+})
+
+test("a queued job that spawned but could not be recorded is killed before it is marked failed", async (t) => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-ghost-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const ghost = "20261124T131000Z-ghost1"
+  const blocker = `${jobPaths(home, ghost).metaPath}.tmp`
+  await seedJobIn(home, ghost, { queuedAt: Date.now(), pid: 0, cwd: work, task: "spawn then fail" })
+  await mkdir(blocker)
+
+  const kills = spyOnKills(t)
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    model: "test-model",
+    thinking: "max",
+    piExtension: "",
+  })
+  try {
+    const started = runner.pumpQueue()
+    rmSync(blocker, { recursive: true, force: true })
+    assert.deepEqual(started, [], "a job that cannot be recorded is not reported as started")
+
+    const hard = kills.calls.filter((call) => call.signal === "SIGKILL")
+    assert.equal(hard.length, 1, `expected one SIGKILL, got ${JSON.stringify(kills.calls)}`)
+    const target = hard[0]?.pid as number
+    assert.ok(target < 0, "the whole process group is killed, not just the leader")
+    assert.ok(-target > 1, `the worker pid is a real child, got ${target}`)
+
+    const deadline = Date.now() + 5_000
+    while (isProcessAlive(-target) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.equal(isProcessAlive(-target), false, "no orphan worker is left running")
+    assert.equal(runner.livePids().has(-target), false, "the runner forgets the pid it killed")
+
+    const settled = await waitFor(() => readJob(home, ghost), (job) => job.state !== "queued", "the ghost never settled")
+    assert.equal(settled.state, "killed")
+    assert.equal(countQueuedJobs(home), 0, "the dead job is not pumped again")
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("a queued job that never spawned sends no signal at all", async (t) => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-nopid-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const broken = "20261124T131100Z-nopid1"
+  await seedJobIn(home, broken, { queuedAt: Date.now(), pid: 0, cwd: work, task: "never spawned" })
+  await mkdir(jobPaths(home, broken).logPath)
+
+  const kills = spyOnKills(t)
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    model: "test-model",
+    thinking: "max",
+    piExtension: "",
+  })
+  try {
+    assert.deepEqual(runner.pumpQueue(), [])
+    assert.equal(readJob(home, broken)?.state, "failed")
+    assert.deepEqual(
+      kills.calls.filter((call) => call.signal !== "0"),
+      [],
+      "without a pid nothing may be signalled — kill(0) hits our own process group",
+    )
+    assert.equal(isProcessAlive(process.pid), true)
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("pumpQueue is public, so the boot path starts the queue itself", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-pump-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const waiting = "20261124T131200Z-pumped"
+
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    model: "test-model",
+    thinking: "max",
+    piExtension: "",
+  })
+  try {
+    await new Promise((resolve) => setImmediate(resolve))
+    await seedJobIn(home, waiting, { queuedAt: Date.now(), pid: 0, cwd: work, task: "pump me" })
+    assert.equal(typeof runner.pumpQueue, "function", "callers outside the runner need it")
+    assert.deepEqual(runner.pumpQueue(), [waiting])
+    assert.equal(readJob(home, waiting)?.state, "running")
+    assert.deepEqual(runner.pumpQueue(), [], "a second pump starts nothing twice")
+    assert.equal(countRunning(home), 1)
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("the queued delegate answer says it will be woken, so the agent does not poll", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const runner = makeRunner({ maxWorkers: 1 })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    runner.delegate({ task: "wake holder" }, work)
+    const reply = await jobTool(runner, "delegate").execute({ task: "wake me", wait: 0 }, toolContext(work))
+    assert.equal(reply.ok, true, reply.output)
+    assert.match(reply.output, /queued job \S+/)
+    assert.match(reply.output, /job_status shows where it is in line/, "the queue position hint survives")
+    assert.match(reply.output, /starts on its own when your turn comes/)
+    assert.match(reply.output, /you will be woken when it exits/)
+    assert.match(reply.output, /Do not poll\./)
+  } finally {
+    await drainJobs(runner)
   }
 })
 

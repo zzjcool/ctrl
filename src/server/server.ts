@@ -296,6 +296,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   ctx.liveJobs = attachLiveJobs({
     agentHome: ensured.home,
     exitHandler: () => runner.onExit,
+    onSettled: () => {
+      runner.pumpQueue()
+    },
     hasPendingEdit,
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
@@ -311,6 +314,14 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   } catch (error) {
     process.stderr.write(
       `ctrl: could not reconcile orphaned jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+    )
+  }
+  try {
+    const pumped = runner.pumpQueue()
+    if (pumped.length > 0) process.stderr.write(`ctrl: started ${pumped.length} queued job(s)\n`)
+  } catch (error) {
+    process.stderr.write(
+      `ctrl: could not start the queued jobs: ${error instanceof Error ? error.message : String(error)}\n`,
     )
   }
   bootTrace("context:orphaned-jobs")
