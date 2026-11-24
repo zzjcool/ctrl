@@ -514,6 +514,7 @@ function applySchedulerMeta(data) {
     paused: scheduler.paused === true,
     reason: typeof scheduler.reason === "string" && scheduler.reason ? scheduler.reason : null,
     todayTokens: numberOf(scheduler.todayTokens),
+    todayBillableTokens: numberOf(scheduler.todayBillableTokens),
     budget: numberOf(scheduler.budget),
   }
 }
@@ -600,10 +601,13 @@ function updateHead() {
   els.schedulerItem.hidden = !schedulerPaused
   if (schedulerPaused) {
     const mega = (value) => `${(Math.max(0, value === null ? 0 : value) / 1_000_000).toFixed(2)}M`
-    const spent = mega(scheduler.todayTokens)
+    const billable = numberOf(scheduler.todayBillableTokens)
+    const cachedTotal = mega(scheduler.todayTokens)
+    const spent = mega(billable === null ? scheduler.todayTokens : billable)
     const limit = mega(scheduler.budget)
-    els.schedulerValue.textContent = `自己找活干已暂停：今日预算 ${spent}/${limit}`
-    els.schedulerItem.title = `scheduler 今日花掉 ${spent} token，预算 ${limit}，暂停原因：${scheduler.reason || "daily token budget is spent"}，到自然日切换才恢复（/api/agent 的 scheduler）`
+    const cachedNote = billable === null || billable === scheduler.todayTokens ? "" : `（含缓存共 ${cachedTotal}）`
+    els.schedulerValue.textContent = `自己找活干已暂停：今日预算 ${spent}/${limit}${cachedNote}`
+    els.schedulerItem.title = `scheduler 今日花掉 ${spent} billable token（含缓存共 ${cachedTotal}），预算 ${limit}，暂停原因：${scheduler.reason || "daily token budget is spent"}，到自然日切换才恢复（/api/agent 的 scheduler）`
   }
 
   const when = state.lastActivity

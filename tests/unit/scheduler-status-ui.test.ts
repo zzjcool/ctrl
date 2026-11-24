@@ -125,34 +125,74 @@ test("the scheduler line starts hidden in the header", () => {
   assert.match(appJs, /applyQueueMeta\(data\)\n  applySchedulerMeta\(data\)/, "the snapshot poll must feed the scheduler line")
 })
 
-test("a paused scheduler names the budget in millions", () => {
+test("a paused scheduler shows the total it is judged against, not the cached one", () => {
   const head = headHarness()
-  head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, budget: 1_000_000 } })
+  head.applySchedulerMeta({
+    scheduler: {
+      paused: true,
+      reason: "daily token budget is spent",
+      todayTokens: 1_130_402,
+      todayBillableTokens: 227_636,
+      budget: 1_000_000,
+    },
+  })
   head.updateHead()
   assert.equal(head.els.schedulerItem.hidden, false)
-  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 1.13M/1.00M")
-  assert.match(String(head.els.schedulerItem.title), /1\.13M/)
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 0.23M/1.00M（含缓存共 1.13M）")
+  assert.doesNotMatch(
+    String(head.els.schedulerValue.textContent),
+    /1\.13M\/1\.00M/,
+    "the bar must not divide the cached total by the billable budget",
+  )
+  assert.match(String(head.els.schedulerItem.title), /0\.23M/)
   assert.match(String(head.els.schedulerItem.title), /1\.00M/)
+  assert.match(String(head.els.schedulerItem.title), /1\.13M/, "the cached total must stay visible in the tooltip")
   assert.match(String(head.els.schedulerItem.title), /daily token budget is spent/, "the bar must carry the pause reason")
+})
+
+test("the cached total stays readable next to the billed one", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({
+    scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, todayBillableTokens: 227_636, budget: 1_000_000 },
+  })
+  head.updateHead()
+  const line = String(head.els.schedulerValue.textContent)
+  assert.match(line, /0\.23M/, "the billed spend must be the numerator")
+  assert.match(line, /1\.13M/, "the cached total must still be on the line")
+  assert.equal(line.includes("NaN"), false)
 })
 
 test("a reason-less pause still renders the budget line", () => {
   const head = headHarness()
-  head.applySchedulerMeta({ scheduler: { paused: true, reason: null, todayTokens: 2_500_000, budget: 1_000_000 } })
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: null, todayTokens: 2_500_000, todayBillableTokens: 500_000, budget: 1_000_000 } })
   head.updateHead()
   assert.equal(head.els.schedulerItem.hidden, false)
-  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 2.50M/1.00M")
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 0.50M/1.00M（含缓存共 2.50M）")
+})
+
+test("an old service without the billable total falls back to the number it sends", () => {
+  const head = headHarness()
+  head.applySchedulerMeta({ scheduler: { paused: true, reason: null, todayTokens: 2_500_000, budget: 1_000_000 } })
+  head.updateHead()
+  const line = String(head.els.schedulerValue.textContent)
+  assert.equal(line, "自己找活干已暂停：今日预算 2.50M/1.00M")
+  assert.equal(/NaN|undefined|null/.test(line), false, "a missing billable total must not leak into the bar")
+  assert.match(headSource, /todayBillableTokens/, "the bar must read the billable total")
+  assert.match(appJs, /todayBillableTokens:\s*numberOf\(scheduler\.todayBillableTokens\)/, "the snapshot must carry the billable total")
 })
 
 test("a running scheduler keeps the line out of the bar entirely", () => {
   const head = headHarness()
-  head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, budget: 1_000_000 } })
+  head.applySchedulerMeta({
+    scheduler: { paused: true, reason: "daily token budget is spent", todayTokens: 1_130_402, todayBillableTokens: 227_636, budget: 1_000_000 },
+  })
   head.updateHead()
   assert.equal(head.els.schedulerItem.hidden, false)
 
-  head.applySchedulerMeta({ scheduler: { paused: false, reason: null, todayTokens: 42, budget: 1_000_000 } })
+  head.applySchedulerMeta({ scheduler: { paused: false, reason: null, todayTokens: 1_130_402, todayBillableTokens: 227_636, budget: 1_000_000 } })
   head.updateHead()
   assert.equal(head.els.schedulerItem.hidden, true, "an unpaused scheduler must not leave an empty line behind")
+  assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 0.23M/1.00M（含缓存共 1.13M）", "a hidden line must not be rewritten")
 })
 
 test("an old service without the scheduler field stays silent", () => {
@@ -183,6 +223,7 @@ test("a payload without numeric totals falls back to zero instead of NaN", () =>
   head.applySchedulerMeta({ scheduler: { paused: true, reason: "daily token budget is spent" } })
   head.updateHead()
   assert.equal(head.els.schedulerValue.textContent, "自己找活干已暂停：今日预算 0.00M/0.00M")
+  assert.equal(String(head.els.schedulerValue.textContent).includes("NaN"), false)
 })
 
 test("the scheduler line adds no polling of its own", () => {
