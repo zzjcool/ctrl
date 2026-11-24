@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { readJobLog } from "../jobs/store.ts"
@@ -32,6 +32,8 @@ import {
   gitCommit,
   gitCreateBranch,
   gitWorktreeAdd,
+  gitWorktreeForBranch,
+  gitWorktreePrune,
   gitWorktreeRemove,
   gitDeleteBranch,
   gitDiff,
@@ -348,6 +350,7 @@ export class SelfEditGate {
         base: pending.base,
         task: pending.task,
         createdAt: pending.createdAt,
+        ...(pending.worktree !== undefined ? { worktree: pending.worktree } : {}),
       })
     } catch (error) {
       this.warn(`could not claim self-edit ${pending.proposalId}: ${errorMessage(error)}`)
@@ -367,6 +370,7 @@ export class SelfEditGate {
         base: row.base,
         task: row.task,
         createdAt: row.createdAt,
+        ...(row.worktree ? { worktree: row.worktree } : {}),
       }
       this.pending.set(jobId, pending)
       return pending
@@ -495,7 +499,7 @@ export class SelfEditGate {
       if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
     }
 
-    await this.dropWorktree(proposal.branch)
+    await this.removeWorktreeFor(proposal.branch)
     if (await gitBranchExists(this.repoRoot, proposal.branch)) {
       const deleted = await gitDeleteBranch(this.repoRoot, proposal.branch)
       if (!deleted.ok) throw new GateError(409, `could not delete ${proposal.branch}: ${clip(deleted.stderr)}`)
@@ -521,11 +525,33 @@ export class SelfEditGate {
     timer.unref()
   }
 
-  private async dropWorktree(branch: string): Promise<void> {
-    const worktree = join(this.worktreeRoot(), branch)
-    if (!existsSync(worktree)) return
-    const removed = await gitWorktreeRemove(this.repoRoot, worktree)
-    if (!removed.ok) this.warn(`could not remove worktree ${worktree}: ${clip(removed.stderr ?? "")}`)
+  private async dropWorktree(root: string): Promise<void> {
+    if (root === this.repoRoot) return
+    if (!existsSync(root)) return
+    const removed = await gitWorktreeRemove(this.repoRoot, root)
+    if (!removed.ok) this.warn(`could not remove worktree ${root}: ${clip(removed.stderr ?? "")}`)
+  }
+
+  private async removeWorktreeFor(branch: string): Promise<void> {
+    const holder = await gitWorktreeForBranch(this.repoRoot, branch)
+    await this.dropWorktree(holder ?? join(this.worktreeRoot(), branch))
+  }
+
+  private async settleRoot(pending: PendingEdit): Promise<string> {
+    const holder = await gitWorktreeForBranch(this.repoRoot, pending.branch)
+    if (holder !== undefined) {
+      if (sameDirectory(holder, this.repoRoot)) return this.repoRoot
+      if (existsSync(holder)) return holder
+      await gitWorktreePrune(this.repoRoot)
+      return this.repoRoot
+    }
+    if (pending.worktree !== undefined && existsSync(pending.worktree)) return pending.worktree
+    return this.repoRoot
+  }
+
+  private keptWorktreeNote(root: string, message: string): string {
+    if (root === this.repoRoot || !existsSync(root)) return message
+    return `${message} (the worktree at ${root} was kept)`
   }
 
   private worktreeRoot(): string {
@@ -547,11 +573,11 @@ export class SelfEditGate {
   }
 
   private async settle(pending: PendingEdit, exit: SelfEditExit): Promise<Proposal | undefined> {
-    const root = pending.worktree ?? this.repoRoot
-    const switched = pending.worktree === undefined
-      ? await gitCheckout(this.repoRoot, pending.branch)
-      : { ok: true, stdout: "", stderr: "", code: 0 }
-    const branchError = switched.ok ? undefined : `could not check out ${pending.branch}: ${clip(switched.stderr)}`
+    const root = await this.settleRoot(pending)
+    const switched = root === this.repoRoot ? await gitCheckout(this.repoRoot, pending.branch) : undefined
+    const checkoutError = switched !== undefined && !switched.ok
+      ? `could not check out ${pending.branch}: ${clip(switched.stderr)}`
+      : undefined
 
     const tests = await this.verify(root)
     const green = testsGreen(tests)
@@ -583,7 +609,11 @@ export class SelfEditGate {
       if (!commit.ok) commitError = `commit failed: ${clip(commit.stderr)}`
     }
 
-    await this.dropWorktree(pending.branch)
+    const settled = checkoutError === undefined && commitError === undefined
+    if (settled) await this.dropWorktree(root)
+    const branchError = checkoutError === undefined ? undefined : this.keptWorktreeNote(root, checkoutError)
+    const commitFailure = commitError === undefined ? undefined : this.keptWorktreeNote(root, commitError)
+
     const diffstat = await this.diffstat(pending)
     const changed = diffstat !== undefined
     if (!changed) {
@@ -598,7 +628,7 @@ export class SelfEditGate {
       diffstat: diffstat ?? "",
       jobError,
       branchError,
-      commitError,
+      commitError: commitFailure,
       timedOut: stoppedByTimeout(this.agentHome, pending.jobId, exit),
       exitCode,
       exitSignal,
@@ -790,6 +820,14 @@ function pendingWakeText(id: string): string {
 }
 
 const STOP_NOTE_PATTERN = /^ctrl: (?:job exceeded \d+m|no output for \d+m) — stopped$/
+
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return a === b
+  }
+}
 
 function stoppedByTimeout(agentHome: string | undefined, jobId: string, exit: SelfEditExit): boolean {
   if (typeof exit.signal !== "string" || exit.signal === "") return false
