@@ -1792,6 +1792,22 @@ function compareFocus(a, b) {
   return (b.seq ?? 0) - (a.seq ?? 0)
 }
 
+function readFocusJobs(value) {
+  if (!Array.isArray(value)) return []
+  const jobs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!id) continue
+    jobs.push({
+      id,
+      state: typeof entry.state === "string" ? entry.state : "",
+      task: typeof entry.task === "string" ? entry.task.trim() : "",
+    })
+  }
+  return jobs
+}
+
 function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -1807,10 +1823,41 @@ function readFocus(data) {
       state: normalizeFocusState(entry.state),
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
       seq: numberOf(entry.seq),
+      jobs: readFocusJobs(entry.jobs),
     })
   }
   items.sort(compareFocus)
   return items
+}
+
+function focusJobsEl(item) {
+  const wrap = el("div", "focus-jobs")
+  const jobs = Array.isArray(item.jobs) ? item.jobs : []
+  if (jobs.length === 0) {
+    wrap.append(el("span", "focus-jobs-count is-empty", "未关联"))
+    return wrap
+  }
+  const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
+  toggle.type = "button"
+  toggle.setAttribute("aria-expanded", "false")
+  const list = el("ul", "focus-job-list")
+  list.hidden = true
+  for (const job of jobs) {
+    const row = el("li", "focus-job-row")
+    row.dataset.jobId = job.id
+    const idEl = el("span", "focus-job-id is-mono", shortJobId(job.id))
+    idEl.title = job.id
+    row.append(idEl, el("span", "focus-job-state", job.state), el("span", "focus-job-task", shortTask(job.task)))
+    list.appendChild(row)
+  }
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation()
+    const open = list.hidden
+    list.hidden = !open
+    toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  })
+  wrap.append(toggle, list)
+  return wrap
 }
 
 function focusItemEl(item) {
@@ -1823,6 +1870,7 @@ function focusItemEl(item) {
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
   row.append(dot, el("span", "focus-text", item.text), el("span", "focus-state", item.state))
+  row.appendChild(focusJobsEl(item))
   return row
 }
 
@@ -2981,6 +3029,8 @@ function bind() {
   })
 
   const activateFocus = (target) => {
+    if (target.closest("[data-job-id]")) return
+    if (target.closest(".focus-jobs")) return
     const row = target.closest("li.focus-item")
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
@@ -3484,6 +3534,7 @@ const JOB_DRAWER_API = "/api/jobs/"
 
 let drawerJobId = ""
 let drawerTimer = 0
+let drawerReturn = null
 
 function drawerEls() {
   return {
@@ -3496,21 +3547,50 @@ function drawerEls() {
     meta: document.getElementById("job-drawer-meta"),
     lines: document.getElementById("job-drawer-lines"),
     hint: document.getElementById("job-drawer-hint"),
+    focus: document.getElementById("job-drawer-focus"),
     log: document.getElementById("job-drawer-log"),
   }
 }
 
 function closeJobDrawer() {
   drawerJobId = ""
+  drawerReturn = null
   window.clearTimeout(drawerTimer)
   drawerTimer = 0
   const els = drawerEls()
   if (els.root) els.root.hidden = true
 }
 
+function showDrawerFocus(els, returnTo) {
+  if (!els.focus) return
+  if (!returnTo || returnTo.kind !== "focus" || !returnTo.id) {
+    els.focus.hidden = true
+    els.focus.textContent = ""
+    els.focus.dataset.id = ""
+    return
+  }
+  els.focus.hidden = false
+  els.focus.dataset.id = returnTo.id
+  els.focus.textContent = `属于 focus ${returnTo.id}`
+}
+
+function backToFocus() {
+  const drawer = drawerEls()
+  const focusId = drawer.focus ? String(drawer.focus.dataset.id || "") : ""
+  closeJobDrawer()
+  setPanelOpen(true)
+  refreshFocus()
+  if (!focusId) return
+  const row = els.focusList.querySelector(`li.focus-item[data-id="${focusId}"]`)
+  if (!row) return
+  row.scrollIntoView({ block: "nearest" })
+  row.focus()
+}
+
 function fillJobDrawer(els, detail) {
   const job = detail.job || {}
   els.title.textContent = job.id || drawerJobId
+  showDrawerFocus(els, drawerReturn)
   const state = job.state || ""
   els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
   els.badge.dataset.state = state
@@ -3550,14 +3630,16 @@ async function refreshJobDrawer() {
   }
 }
 
-function openJobDrawer(id) {
+function openJobDrawer(id, returnTo) {
   const jobId = String(id || "").trim()
   if (jobId === "") return
   drawerJobId = jobId
+  drawerReturn = returnTo && returnTo.kind === "focus" && returnTo.id ? { kind: "focus", id: String(returnTo.id) } : null
   const els = drawerEls()
   if (!els.root) return
   els.root.hidden = false
   els.log.textContent = "读取中…"
+  showDrawerFocus(els, drawerReturn)
   void refreshJobDrawer()
 }
 
@@ -3573,6 +3655,7 @@ document.addEventListener("keydown", (event) => {
 for (const [name, handler] of [
   ["job-drawer-close", closeJobDrawer],
   ["job-drawer-backdrop", closeJobDrawer],
+  ["job-drawer-focus", backToFocus],
 ]) {
   const node = document.getElementById(name)
   if (node) node.addEventListener("click", handler)
@@ -3586,5 +3669,7 @@ document.addEventListener("click", (event) => {
   const id = holder.getAttribute("data-job-id")
   if (!id) return
   event.preventDefault()
-  openJobDrawer(id)
+  const focusRow = holder.closest("li.focus-item")
+  const focusId = focusRow ? String(focusRow.dataset.id || "") : ""
+  openJobDrawer(id, focusId ? { kind: "focus", id: focusId } : undefined)
 })

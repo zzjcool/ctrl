@@ -33,6 +33,8 @@ export interface JobMeta {
 
   queuedAt?: number
 
+  focusId?: string
+
   exitedAt?: string
   code?: number | null
   signal?: string | null
@@ -126,6 +128,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
     pid: meta.pid,
   }
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
+  if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
@@ -163,6 +166,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
       pid: typeof candidate.pid === "number" && Number.isInteger(candidate.pid) ? candidate.pid : 0,
     }
     if (typeof candidate.queuedAt === "number" && Number.isFinite(candidate.queuedAt)) meta.queuedAt = candidate.queuedAt
+    if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
@@ -249,6 +253,37 @@ export function listJobIds(agentHome: string): string[] {
     return []
   }
   return names.sort().reverse()
+}
+
+export interface FocusJobRef {
+  id: string
+  state: JobState
+  task: string
+  startedAt: string
+  elapsedMs: number
+}
+
+export function jobsByFocus(agentHome: string, now: number = Date.now()): Map<string, FocusJobRef[]> {
+  const index = new Map<string, FocusJobRef[]>()
+  for (const id of listJobIds(agentHome)) {
+    const meta = readJobMeta(agentHome, id)
+    const focusId = meta?.focusId
+    if (meta === undefined || focusId === undefined) continue
+    const ref: FocusJobRef = {
+      id: meta.id,
+      state: deriveState(meta),
+      task: meta.task,
+      startedAt: meta.startedAt,
+      elapsedMs: elapsedMs(meta, now),
+    }
+    const bucket = index.get(focusId)
+    if (bucket === undefined) index.set(focusId, [ref])
+    else bucket.push(ref)
+  }
+  for (const bucket of index.values()) {
+    bucket.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+  }
+  return index
 }
 
 export function listJobs(

@@ -480,7 +480,7 @@ test("the manual reason survives the read back whitelist", () => {
   db.exec(
     "CREATE TABLE proposals (id TEXT PRIMARY KEY, branch TEXT NOT NULL, base TEXT NOT NULL, task TEXT NOT NULL, " +
       "summary TEXT, diffstat TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, ended_at TEXT, tests TEXT, " +
-      "error TEXT, applied_at TEXT, merged_commit TEXT, job_id TEXT, reason TEXT)",
+      "error TEXT, applied_at TEXT, merged_commit TEXT, job_id TEXT, focus_id TEXT, reason TEXT)",
   )
   createProposal(db, {
     id: "readback",

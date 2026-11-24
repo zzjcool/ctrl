@@ -113,7 +113,8 @@ CREATE TABLE IF NOT EXISTS proposals (
   error TEXT,
   applied_at TEXT,
   merged_commit TEXT,
-  job_id TEXT
+  job_id TEXT,
+  focus_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS proposals_created ON proposals(created_at);
@@ -191,6 +192,7 @@ export function openMemoryDb(file: string): DatabaseSync {
 export function migrate(db: DatabaseSync): void {
   ensureProposalsTable(db)
   migrateProposalsColumns(db)
+  migrateProposalFocusId(db)
   migrateProposalReason(db)
   migrateProposalStatuses(db)
   ensurePendingEditsTable(db)
@@ -222,6 +224,14 @@ export function migrateProposalsColumns(db: DatabaseSync): void {
   if (!existing.has("applied_at")) db.exec("ALTER TABLE proposals ADD COLUMN applied_at TEXT")
   if (!existing.has("merged_commit")) db.exec("ALTER TABLE proposals ADD COLUMN merged_commit TEXT")
   if (!existing.has("job_id")) db.exec("ALTER TABLE proposals ADD COLUMN job_id TEXT")
+}
+
+export function migrateProposalFocusId(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (existing.has("focus_id")) return
+  db.exec("ALTER TABLE proposals ADD COLUMN focus_id TEXT")
 }
 
 export function migrateProposalReason(db: DatabaseSync): void {
