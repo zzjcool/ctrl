@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
+import { jobsByFocus } from "../jobs/store.ts"
+import type { FocusJobRef } from "../jobs/store.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
@@ -17,6 +19,7 @@ import type { BlockedRef, FocusItem } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
+import { getProposalByJob } from "../memory/proposals.ts"
 import { USAGE_MAX_DAYS, usageSummary } from "../memory/usage.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -126,7 +129,8 @@ async function handleFocusRoot(
       includeDone: url.searchParams.get("all") === "1",
       limit: intParam(url.searchParams.get("limit")) ?? undefined,
     })
-    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome)) })
+    const jobs = jobsByFocus(ctx.agentHome)
+    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome, jobs)) })
     return
   }
   if (method === "POST") {
@@ -298,8 +302,14 @@ function usageDays(raw: string): number {
   return parsed
 }
 
-function focusView(item: FocusItem, db: DatabaseSync, agentHome: string): Record<string, unknown> {
+function focusView(
+  item: FocusItem,
+  db: DatabaseSync,
+  agentHome: string,
+  jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
+): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
+  const related = jobs.get(item.id) ?? []
   return {
     id: item.id,
     text: item.text,
@@ -312,6 +322,17 @@ function focusView(item: FocusItem, db: DatabaseSync, agentHome: string): Record
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
     blockedBy: blocked.blockedBy,
+    jobs: related.map((job) => ({
+      id: job.id,
+      state: job.state,
+      task: job.task,
+      startedAt: job.startedAt,
+      elapsedMs: job.elapsedMs,
+    })),
+    proposals: related.flatMap((job) => {
+      const proposal = getProposalByJob(db, job.id)
+      return proposal === undefined ? [] : [{ id: proposal.id, status: proposal.status }]
+    }),
   }
 }
 

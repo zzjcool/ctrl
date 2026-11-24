@@ -61,7 +61,7 @@ function withLongTimeout(tools: ToolSpec[]): ToolSpec[] {
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
   const devMode = opts.devMode ?? true
   return [
-    ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner }),
+    ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db: opts.memory.handle() }),
     ...(opts.selfEdit !== undefined && devMode
       ? [
           ...withLongTimeout(createSelfEditTool({ gate: opts.selfEdit })),

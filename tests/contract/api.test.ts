@@ -747,6 +747,51 @@ test("GET /api/jobs reports exactly id, state, task, startedAt, elapsedMs and th
   assert.equal((await api("POST", "/api/jobs", {})).status, 405)
 })
 
+test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no focus id", async () => {
+  const created = await api("POST", "/api/focus", { text: "把 job 挂到 focus 上", accept: "面板能看到这个 job" })
+  assert.equal(created.status, 200, created.text)
+  const focusId = created.json.item.id as string
+  assert.deepEqual(created.json.item.jobs, [])
+  assert.deepEqual(created.json.item.proposals, [])
+  assert.deepEqual(Object.keys(created.json.item).sort(), [
+    "accept",
+    "blockedBy",
+    "id",
+    "jobs",
+    "proposals",
+    "ready",
+    "seq",
+    "state",
+    "text",
+    "updatedAt",
+  ])
+
+  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "link me", focus: focusId } }] })
+  const reply = await send("delegate with a focus")
+  assert.equal(reply.status, 202, reply.text)
+  await settle()
+
+  const jobs = await settledJobs()
+  const job = jobs.find((entry) => entry.task === "link me")
+  assert.ok(job, `the linked job must exist: ${JSON.stringify(jobs)}`)
+  assert.equal("focusId" in job, false, "/api/jobs must not leak focusId")
+  assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+
+  const panel = await api("GET", "/api/focus")
+  assert.equal(panel.status, 200, panel.text)
+  const item = (panel.json.items as Array<Record<string, any>>).find((entry) => entry.id === focusId)
+  assert.ok(item !== undefined, `focus ${focusId} must stay on the panel`)
+  assert.deepEqual((item.jobs as Array<Record<string, any>>).map((entry) => entry.id), [job.id])
+  assert.deepEqual(Object.keys((item.jobs as Array<Record<string, any>>)[0] as Record<string, any>).sort(), [
+    "elapsedMs",
+    "id",
+    "startedAt",
+    "state",
+    "task",
+  ])
+  assert.deepEqual(item.proposals, [])
+})
+
 test("event paging caps at 200, since returns the first seq and before outranks tail", async () => {
   let guard = 0
   while ((await eventCount()) < 210) {

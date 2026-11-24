@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import { readJobLog } from "../jobs/store.ts"
+import { readJobLog, readJobMeta } from "../jobs/store.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
 import {
@@ -747,6 +747,15 @@ export class SelfEditGate {
     }
   }
 
+  private jobFocus(jobId: string): string | undefined {
+    if (this.agentHome === undefined) return undefined
+    try {
+      return readJobMeta(this.agentHome, jobId)?.focusId
+    } catch {
+      return undefined
+    }
+  }
+
   private record(input: {
     pending: PendingEdit
     tests: ProposalTests
@@ -762,6 +771,7 @@ export class SelfEditGate {
       return undefined
     }
     const status = input.status ?? proposalStatusFor(input.tests)
+    const focusId = this.jobFocus(input.pending.jobId)
     try {
       return createProposal(db, {
         id: input.pending.proposalId,
@@ -772,6 +782,7 @@ export class SelfEditGate {
         jobId: input.pending.jobId,
         createdAt: input.pending.createdAt,
         tests: input.tests,
+        ...(focusId !== undefined ? { focusId } : {}),
         ...(input.summary !== undefined ? { summary: input.summary } : {}),
         ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
         ...(input.error !== undefined ? { error: input.error } : {}),

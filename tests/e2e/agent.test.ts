@@ -669,12 +669,16 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "accept",
     "blockedBy",
     "id",
+    "jobs",
+    "proposals",
     "ready",
     "seq",
     "state",
     "text",
     "updatedAt",
   ])
+  assert.deepEqual(created.json.item.jobs, [])
+  assert.deepEqual(created.json.item.proposals, [])
   assert.equal(created.json.item.ready, true)
   assert.deepEqual(created.json.item.blockedBy, [])
   assert.equal(created.json.item.state, "open")
@@ -695,6 +699,8 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "blockedBy",
     "evidence",
     "id",
+    "jobs",
+    "proposals",
     "ready",
     "seq",
     "state",

@@ -1,4 +1,6 @@
+import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { MAX_FOCUS_LIMIT, getFocus, listFocus } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import type { JobRunner } from "./runner.ts"
 import {
@@ -32,6 +34,30 @@ export interface JobToolsOptions {
   runner: JobRunner
 
   agentHome: string
+
+  db?: DatabaseSync
+}
+
+export interface FocusAttribution {
+  focusId?: string
+  note?: string
+  error?: string
+}
+
+export function resolveDelegateFocus(db: DatabaseSync | undefined, requested: string): FocusAttribution {
+  if (requested !== "") {
+    if (db === undefined) return { error: `cannot check focus ${requested}: the memory database is unavailable` }
+    if (getFocus(db, requested) === undefined) {
+      return { error: `delegate focus does not exist: ${requested} — check the focus ids on the focus panel` }
+    }
+    return { focusId: requested }
+  }
+  if (db === undefined) return {}
+  const doing = listFocus(db, { limit: MAX_FOCUS_LIMIT }).filter((item) => item.state === "doing")
+  if (doing.length !== 1) return {}
+  const only = doing[0]
+  if (only === undefined) return {}
+  return { focusId: only.id, note: `按唯一 doing 项归因到 ${only.id}` }
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -114,7 +140,7 @@ export function renderJobStatus(
 }
 
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
-  const { runner, agentHome } = opts
+  const { runner, agentHome, db } = opts
 
   return [
     {
@@ -136,6 +162,12 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           cwd: { type: "string", description: "Working directory for the worker. Default: the agent's workspace." },
           model: { type: "string", description: "Model for the worker. Default: this agent's model." },
           thinking: { type: "string", description: "Thinking budget for the worker: off|low|medium|high|max." },
+          focus: {
+            type: "string",
+            description:
+              "Focus id this job works on. Default: the focus in doing, when exactly one is doing. " +
+              "An unknown id is refused.",
+          },
           wait: {
             type: "integer",
             minimum: 0,
@@ -147,12 +179,17 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       ),
       async execute(args, ctx) {
         return await guard(async () => {
+          const requested = typeof args.focus === "string" ? args.focus.trim() : ""
+          const attribution = resolveDelegateFocus(db, requested)
+          if (attribution.error !== undefined) return { ok: false, output: attribution.error }
+          const note = attribution.note === undefined ? "" : ` ${attribution.note}`
           const reply = runner.delegate(
             {
               task: typeof args.task === "string" ? args.task : "",
               ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
               ...(typeof args.model === "string" ? { model: args.model } : {}),
               ...(typeof args.thinking === "string" ? { thinking: args.thinking } : {}),
+              ...(attribution.focusId === undefined ? {} : { focusId: attribution.focusId }),
             },
             ctx.cwd,
           )
@@ -162,16 +199,19 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               ok: true,
               output:
                 `${reply.output} — it is queued and starts on its own when your turn comes; ` +
-                "you will be woken when it exits. Do not poll.",
+                `you will be woken when it exits. Do not poll.${note}`,
             }
           }
 
           const wait = Math.min(waitMs(args.wait), DELEGATE_MAX_WAIT_MS)
           const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
           if (job === undefined || job.state === "running") {
-            return { ok: true, output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.` }
+            return {
+              ok: true,
+              output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.${note}`,
+            }
           }
-          return { ok: true, output: renderJobStatus(agentHome, job) }
+          return { ok: true, output: `${renderJobStatus(agentHome, job)}${note}` }
         })
       },
     },

@@ -467,12 +467,16 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       "accept",
       "blockedBy",
       "id",
+      "jobs",
+      "proposals",
       "ready",
       "seq",
       "state",
       "text",
       "updatedAt",
     ])
+    assert.deepEqual(open.json.item.jobs, [])
+    assert.deepEqual(open.json.item.proposals, [])
     assert.equal(open.json.item.ready, true)
     assert.deepEqual(open.json.item.blockedBy, [])
 
@@ -485,6 +489,8 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     assert.deepEqual(Object.keys(blocked.json.item).sort(), [
       "blockedBy",
       "id",
+      "jobs",
+      "proposals",
       "ready",
       "seq",
       "state",
@@ -498,6 +504,8 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     assert.deepEqual(Object.keys(dropped.json.item).sort(), [
       "blockedBy",
       "id",
+      "jobs",
+      "proposals",
       "ready",
       "reason",
       "seq",
@@ -510,6 +518,8 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     for (const row of await listFocus(h)) {
       assert.equal(typeof row.ready, "boolean", `${String(row.id)} carries ready`)
       assert.ok(Array.isArray(row.blockedBy), `${String(row.id)} carries blockedBy`)
+      assert.ok(Array.isArray(row.jobs), `${String(row.id)} carries jobs`)
+      assert.ok(Array.isArray(row.proposals), `${String(row.id)} carries proposals`)
       assert.equal(typeof row.id, "string")
       assert.equal(typeof row.text, "string")
       assert.equal(typeof row.state, "string")

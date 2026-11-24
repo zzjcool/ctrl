@@ -55,6 +55,7 @@ export interface DelegateInput {
   cwd?: string
   model?: string
   thinking?: string
+  focusId?: string
 }
 
 export interface RunnerReply {
@@ -71,6 +72,7 @@ interface QueuedTask {
   cwd: string
   model: string
   thinking: string
+  focusId?: string
 }
 
 interface StartJobInput extends QueuedTask {
@@ -169,8 +171,9 @@ export class JobRunner {
 
     const model = nonEmpty(input.model) ?? this.model
     const thinking = nonEmpty(input.thinking) ?? this.thinking
+    const focusId = nonEmpty(input.focusId)
     const running = countRunning(this.agentHome)
-    if (running >= this.maxWorkers) return this.enqueueJob({ task, cwd, model, thinking }, running)
+    if (running >= this.maxWorkers) return this.enqueueJob({ task, cwd, model, thinking, ...(focusId === undefined ? {} : { focusId }) }, running)
 
     let paths: ReturnType<typeof createJobPaths>
     try {
@@ -179,7 +182,15 @@ export class JobRunner {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
     }
 
-    return this.startJob({ id: paths.id, task, cwd, model, thinking, startedAt: new Date().toISOString() })
+    return this.startJob({
+      id: paths.id,
+      task,
+      cwd,
+      model,
+      thinking,
+      ...(focusId === undefined ? {} : { focusId }),
+      startedAt: new Date().toISOString(),
+    })
   }
 
   pumpQueue(): string[] {
@@ -193,6 +204,7 @@ export class JobRunner {
         cwd: job.cwd,
         model: job.model,
         thinking: job.thinking,
+        ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
         startedAt: new Date().toISOString(),
       })
       if (reply.ok) {
@@ -268,6 +280,7 @@ export class JobRunner {
         startedAt: new Date(queuedAt).toISOString(),
         pid: 0,
         queuedAt,
+        ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       })
     } catch (error) {
       return { ok: false, output: `could not queue the job: ${errorMessage(error)}` }
@@ -346,6 +359,7 @@ export class JobRunner {
       thinking: input.thinking,
       startedAt: input.startedAt,
       pid,
+      ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
     }
     try {
       writeJobMeta(this.agentHome, meta)

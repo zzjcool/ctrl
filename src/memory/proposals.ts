@@ -54,6 +54,7 @@ export interface Proposal {
   status: ProposalStatus
   createdAt: string
   jobId?: string
+  focusId?: string
   summary?: string
   diffstat?: string
   endedAt?: string
@@ -71,6 +72,7 @@ export interface ProposalDraft {
   task: string
   createdAt?: string
   jobId?: string
+  focusId?: string
   summary?: string
   diffstat?: string
   status?: ProposalStatus
@@ -82,6 +84,7 @@ export interface ProposalDraft {
 export interface ProposalPatch {
   status?: ProposalStatus
   jobId?: string
+  focusId?: string
   summary?: string
   diffstat?: string
   endedAt?: string
@@ -96,8 +99,8 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
   const createdAt = draft.createdAt ?? new Date().toISOString()
   const status = draft.status ?? "open"
   db.prepare(
-    "INSERT INTO proposals(id, branch, base, task, summary, diffstat, status, created_at, ended_at, tests, error, applied_at, merged_commit, job_id, reason) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO proposals(id, branch, base, task, summary, diffstat, status, created_at, ended_at, tests, error, applied_at, merged_commit, job_id, focus_id, reason) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     draft.id,
     draft.branch,
@@ -113,6 +116,7 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     null,
     null,
     draft.jobId ?? null,
+    draft.focusId ?? null,
     draft.reason ?? null,
   )
   const stored = getProposal(db, draft.id)
@@ -125,6 +129,7 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     status,
     createdAt,
     ...(draft.jobId !== undefined ? { jobId: draft.jobId } : {}),
+    ...(draft.focusId !== undefined ? { focusId: draft.focusId } : {}),
     ...(draft.summary !== undefined ? { summary: draft.summary } : {}),
     ...(draft.diffstat !== undefined ? { diffstat: draft.diffstat } : {}),
     ...(draft.tests !== undefined ? { tests: draft.tests } : {}),
@@ -137,7 +142,7 @@ export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatc
   const current = getProposal(db, id)
   if (current === undefined) return undefined
   db.prepare(
-    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, reason = ? WHERE id = ?",
+    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ? WHERE id = ?",
   ).run(
     patch.status ?? current.status,
     patch.summary ?? current.summary ?? null,
@@ -148,6 +153,7 @@ export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatc
     patch.appliedAt ?? current.appliedAt ?? null,
     patch.mergedCommit ?? current.mergedCommit ?? null,
     patch.jobId ?? current.jobId ?? null,
+    patch.focusId ?? current.focusId ?? null,
     patch.reason !== undefined ? (patch.reason ?? null) : (current.reason ?? null),
     id,
   )
@@ -248,6 +254,7 @@ function toProposal(raw: unknown): Proposal | undefined {
   if (id === undefined || branch === undefined || base === undefined || task === undefined) return undefined
   if (status === undefined || createdAt === undefined) return undefined
   const jobId = text(row.job_id)
+  const focusId = text(row.focus_id)
   const summary = text(row.summary)
   const diffstat = text(row.diffstat)
   const endedAt = text(row.ended_at)
@@ -264,6 +271,7 @@ function toProposal(raw: unknown): Proposal | undefined {
     status,
     createdAt,
     ...(jobId !== undefined ? { jobId } : {}),
+    ...(focusId !== undefined ? { focusId } : {}),
     ...(summary !== undefined ? { summary } : {}),
     ...(diffstat !== undefined ? { diffstat } : {}),
     ...(endedAt !== undefined ? { endedAt } : {}),

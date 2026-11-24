@@ -1105,6 +1105,92 @@ body {
   white-space: nowrap;
 }
 
+.focus-jobs {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: 3px;
+}
+
+.focus-jobs-count {
+  justify-self: start;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.focus-jobs-count:hover {
+  color: var(--fg-body);
+  border-color: var(--accent);
+}
+
+.focus-jobs-count.is-empty {
+  border-color: transparent;
+  cursor: default;
+}
+
+.focus-job-list {
+  margin: 0;
+  padding: 0 0 0 2px;
+  list-style: none;
+  display: grid;
+  gap: 1px;
+}
+
+.focus-job-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.focus-job-row:hover {
+  background: var(--panel);
+}
+
+.focus-job-id {
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.focus-job-state {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--fg-faint);
+}
+
+.focus-job-task {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-drawer-focus {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.job-drawer-focus:hover {
+  border-color: var(--accent);
+}
+
 .worker-list {
   display: grid;
   gap: 2px;
