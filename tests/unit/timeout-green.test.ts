@@ -120,6 +120,68 @@ test("a SIGKILL signal with four green slots is also timeout_green", () => {
   assert.equal(settled.reason, "timeout_green")
 })
 
+const SOME_DIFFSTAT = " src/web/public/app.js | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)"
+
+test("a killed worker with four green slots and an empty diffstat is no_changes, not timeout_green", () => {
+  const settled = outcome({ exitCode: 143, jobError: KILLED_143, changed: true, diffstat: "" })
+  assert.equal(settled.reason, "no_changes")
+  assert.notEqual(settled.reason, "green")
+  assert.notEqual(settled.reason, "timeout_green")
+  assert.equal(settled.status, "failed")
+  assert.equal(settled.timedOutGreen, false)
+  assert.match(settled.error, /no changes/)
+})
+
+test("a clean exit with four green slots and an empty diffstat is no_changes, not green", () => {
+  const settled = outcome({ exitCode: 0, changed: true, diffstat: "" })
+  assert.equal(settled.reason, "no_changes")
+  assert.notEqual(settled.reason, "green")
+  assert.equal(settled.status, "failed")
+})
+
+test("a killed worker with a real diffstat keeps timeout_green", () => {
+  const settled = outcome({ exitCode: 143, jobError: KILLED_143, diffstat: SOME_DIFFSTAT })
+  assert.equal(settled.timedOutGreen, true)
+  assert.equal(settled.status, "open")
+  assert.equal(settled.reason, "timeout_green")
+})
+
+test("a clean exit with a real diffstat keeps plain green", () => {
+  const settled = outcome({ exitCode: 0, diffstat: SOME_DIFFSTAT })
+  assert.equal(settled.timedOutGreen, false)
+  assert.equal(settled.status, "open")
+  assert.equal(settled.reason, "green")
+})
+
+test("a worker stopped by the timeout sweep with an empty diffstat is no_changes, not timeout", () => {
+  const settled = outcome({
+    exitCode: undefined,
+    exitSignal: "SIGTERM",
+    jobError: "worker exited on signal SIGTERM",
+    timedOut: true,
+    changed: true,
+    diffstat: "   \n",
+  })
+  assert.equal(settled.reason, "no_changes")
+  assert.notEqual(settled.reason, "timeout_green")
+  assert.equal(settled.status, "failed")
+  assert.equal(settled.timedOutGreen, false)
+})
+
+test("a worker stopped by the timeout sweep with a real diffstat still records timeout", () => {
+  const settled = outcome({
+    exitCode: undefined,
+    exitSignal: "SIGTERM",
+    jobError: "worker exited on signal SIGTERM",
+    timedOut: true,
+    tests: ONE_GREEN_SLOT,
+    diffstat: SOME_DIFFSTAT,
+  })
+  assert.equal(settled.reason, "timeout")
+  assert.equal(settled.status, "failed")
+  assert.equal(settled.timedOutGreen, false)
+})
+
 const NOW = new Date(2026, 10, 22, 5, 53, 24)
 
 const GREEN_COMMANDS = ["true", "true", "true", "true"]
@@ -215,6 +277,26 @@ test("a timeout_green ui-only proposal is merged without anyone calling apply", 
   )
   assert.match(rig.warnings.join("\n"), new RegExp(`auto-apply ${proposal.id} \\(ui-only, four-green\\)`))
   assert.equal(rig.gate.busy, false)
+})
+
+test("a killed worker whose branch never landed is no_changes even when four slots are green", async () => {
+  const rig = await autoApplyRig()
+  const started = await rig.gate.start("touch nothing at all")
+  assert.equal(started.ok, true, started.output)
+  await mustGit(rig.repo, ["checkout", "-q", "main"])
+  await mustGit(rig.repo, ["branch", "-D", started.branch ?? ""])
+
+  const proposal = await rig.gate.handleExit({ id: started.jobId ?? "", code: 143 })
+  assert.ok(proposal)
+  assert.equal(proposal.reason, "no_changes")
+  assert.notEqual(proposal.reason, "green")
+  assert.notEqual(proposal.reason, "timeout_green")
+  assert.equal(proposal.status, "failed")
+  assert.match(String(proposal.error), /no changes/)
+  assert.match(String(proposal.error), /could not check out/)
+  assert.equal(proposal.mergedCommit, undefined)
+  assert.match(rig.warnings.join("\n"), /no diff produced \(diffstat empty\)/)
+  assert.equal(await gitBranch(rig.repo), "main")
 })
 
 test("a timeout_green proposal outside the ui-only scope stays open", async () => {

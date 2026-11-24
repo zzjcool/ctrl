@@ -36,7 +36,6 @@ import {
   gitDeleteBranch,
   gitDiff,
   gitDiffNameStatus,
-  gitDiffQuiet,
   gitDiffStat,
   gitHasStagedChanges,
   gitMergeNoFf,
@@ -562,8 +561,13 @@ export class SelfEditGate {
 
     await gitAddAllExcept(root, SUPPORT_DIRS)
     const staged = await gitHasStagedChanges(root)
-    const committedChanges = await this.changed(pending)
-    const killedGreen = timedOutGreen({ tests, changed: staged || committedChanges, exitCode, exitSignal })
+    const stagedDiffstat = await this.diffstat(pending)
+    const killedGreen = timedOutGreen({
+      tests,
+      changed: staged || stagedDiffstat !== undefined,
+      exitCode,
+      exitSignal,
+    })
 
     let commitError: string | undefined
     if (staged) {
@@ -580,12 +584,18 @@ export class SelfEditGate {
     }
 
     await this.dropWorktree(pending.branch)
-    const changed = await this.changed(pending)
-    const diffstat = changed ? await this.diffstat(pending) : undefined
+    const diffstat = await this.diffstat(pending)
+    const changed = diffstat !== undefined
+    if (!changed) {
+      this.warn(
+        `self-edit ${pending.proposalId}: no diff produced (diffstat empty) — marking no_changes instead of green/timeout_green`,
+      )
+    }
     const manual = await this.manualMerge(pending)
     const outcome = settleOutcome({
       tests,
       changed,
+      diffstat: diffstat ?? "",
       jobError,
       branchError,
       commitError,
@@ -689,11 +699,6 @@ export class SelfEditGate {
     } catch (error) {
       return { ok: false, durationMs: Date.now() - startedAt, output: errorMessage(error) }
     }
-  }
-
-  private async changed(pending: PendingEdit): Promise<boolean> {
-    const result = await gitDiffQuiet(this.repoRoot, pending.base, pending.branch)
-    return result.code !== 0
   }
 
   private async diffstat(pending: PendingEdit): Promise<string | undefined> {
@@ -825,6 +830,7 @@ export function timedOutGreen(input: {
 export interface SettleOutcomeInput {
   tests: ProposalTests | undefined
   changed: boolean
+  diffstat?: string
   jobError: string | undefined
   branchError: string | undefined
   commitError: string | undefined
@@ -843,12 +849,19 @@ export interface SettleOutcome {
 
 export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
   const green = testsGreen(input.tests)
-  const greenAfterTimeout = timedOutGreen(input)
+  const noDiff = input.diffstat !== undefined && input.diffstat.trim() === ""
+  const changed = noDiff ? false : input.changed
+  const greenAfterTimeout = timedOutGreen({
+    tests: input.tests,
+    changed,
+    exitCode: input.exitCode,
+    exitSignal: input.exitSignal,
+  })
   const jobError = greenAfterTimeout ? undefined : input.jobError
-  const error = [input.branchError, jobError, input.commitError, input.changed ? undefined : NO_CHANGES_ERROR]
+  const error = [input.branchError, jobError, input.commitError, changed ? undefined : NO_CHANGES_ERROR]
     .filter((part): part is string => part !== undefined && part !== "")
     .join("; ")
-  if (input.manual === true && green && input.changed) {
+  if (input.manual === true && green && changed) {
     return { status: "open", reason: "manual", error, timedOutGreen: false }
   }
   if (greenAfterTimeout) return { status: "open", reason: "timeout_green", error, timedOutGreen: true }
@@ -857,8 +870,8 @@ export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
     : input.jobError !== undefined || input.branchError !== undefined || input.commitError !== undefined
       ? "worker_failed"
       : "ok"
-  const reason = reasonFor({ green, changed: input.changed, failure })
-  const status: ProposalStatus = green && input.changed && error === "" ? "open" : "failed"
+  const reason = noDiff ? "no_changes" : reasonFor({ green, changed, failure })
+  const status: ProposalStatus = green && changed && error === "" ? "open" : "failed"
   return { status, reason, error, timedOutGreen: false }
 }
 
