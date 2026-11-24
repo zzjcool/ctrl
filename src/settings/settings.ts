@@ -46,6 +46,25 @@ export interface SettingsWrite {
 
 const cache = new Map<string, SettingValue>()
 
+type SettingsChangeListener = (changedKeys: readonly string[]) => void
+
+let changeListener: SettingsChangeListener | undefined
+
+export function onSettingsChange(listener: SettingsChangeListener | undefined): void {
+  changeListener = listener
+}
+
+function notifySettingsChange(changedKeys: readonly string[]): void {
+  if (changedKeys.length === 0) return
+  const listener = changeListener
+  if (listener === undefined) return
+  try {
+    listener(changedKeys)
+  } catch {
+    return
+  }
+}
+
 export function settingDbKey(key: string): string {
   return `${SETTING_PREFIX}${key}`
 }
@@ -214,8 +233,15 @@ export function setSettings(db: DatabaseSync | undefined, patch: Record<string, 
   for (const [key, value] of applied) rows[settingDbKey(key)] = String(value)
   for (const key of removals) deleteMeta(db, settingDbKey(key))
   writeMetaMany(db, rows)
-  for (const [key, value] of applied) cache.set(key, value)
-  for (const key of removals) cache.delete(key)
+  const changedKeys: string[] = []
+  for (const [key, value] of applied) {
+    if (cache.get(key) !== value) changedKeys.push(key)
+    cache.set(key, value)
+  }
+  for (const key of removals) {
+    if (cache.delete(key)) changedKeys.push(key)
+  }
+  notifySettingsChange(changedKeys)
   return { settings: describeSettings(), clamped: [...clamped.values()] }
 }
 

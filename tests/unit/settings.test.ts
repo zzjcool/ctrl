@@ -20,6 +20,7 @@ import {
   getSetting,
   isOverridden,
   loadSettings,
+  onSettingsChange,
   setSettings,
   settingDbKey,
 } from "../../src/settings/settings.ts"
@@ -524,6 +525,36 @@ test("the replayed tool output follows the setting, not the frozen constant", ()
     assert.equal(replayed.length <= 100 + 200, true, `the replay must follow the new cap, got ${replayed.length}`)
     assert.match(replayed, /truncated/)
   } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a settings write tells the listener exactly which keys really changed", () => {
+  const db = scratchDb()
+  const seen: string[][] = []
+  onSettingsChange((keys) => seen.push([...keys]))
+  try {
+    setSettings(db, { maxWorkers: 4, stallMinutes: 8 })
+    assert.deepEqual(seen, [["maxWorkers", "stallMinutes"]])
+
+    setSettings(db, { maxWorkers: 4 })
+    assert.equal(seen.length, 1, "writing the same value again is not a change")
+
+    setSettings(db, { maxWorkers: 6, stallMinutes: null })
+    assert.deepEqual(seen[1], ["maxWorkers", "stallMinutes"], "a null that drops an override counts as a change")
+
+    setSettings(db, { stallMinutes: null })
+    assert.equal(seen.length, 2, "a null that drops nothing counts as no change")
+
+    onSettingsChange(() => {
+      throw new Error("listener exploded")
+    })
+    const write = setSettings(db, { maxWorkers: 5 })
+    assert.equal(getIntSetting("maxWorkers"), 5, "a throwing listener never breaks the write")
+    assert.equal(write.settings.length > 0, true)
+  } finally {
+    onSettingsChange(undefined)
     db.close()
     clearSettingsCache()
   }
