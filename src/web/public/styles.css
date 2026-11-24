@@ -1118,6 +1118,14 @@ body {
   color: var(--fg-faint);
 }
 
+.focus-item.is-finished {
+  opacity: 0.6;
+}
+
+.focus-item.is-finished .focus-text {
+  text-decoration: line-through;
+}
+
 .focus-chain-more {
   margin-left: 28px;
   padding: 1px 8px;

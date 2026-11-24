@@ -79,8 +79,9 @@ const fakeDocument = {
 
 function sandboxSource(): string {
   return [
-    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3 }',
-    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open" }',
+    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }',
+    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }',
+    'const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }',
     "const FOCUS_MAX = 10",
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
@@ -88,6 +89,7 @@ function sandboxSource(): string {
     functionSource("oneLine"),
     functionSource("numberOf"),
     functionSource("toDate"),
+    functionSource("isFocusFinished"),
     functionSource("normalizeFocusState"),
     functionSource("focusTime"),
     functionSource("compareFocus"),

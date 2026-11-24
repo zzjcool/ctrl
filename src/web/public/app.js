@@ -1770,9 +1770,15 @@ function revealPush(text, at) {
   revealSchedule()
 }
 
-const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3 }
-const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open" }
+const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
+const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
+const FOCUS_FETCH_LIMIT = 50
+const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
+
+function isFocusFinished(item) {
+  return item !== null && typeof item === "object" && Object.hasOwn(FOCUS_FINISHED, item.state)
+}
 
 function normalizeFocusState(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
@@ -1896,13 +1902,17 @@ function focusJobsEl(item) {
 
 function focusItemEl(item, depth) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
-  const row = el("li", level > 1 ? "focus-item is-chain-child" : "focus-item")
+  const finished = isFocusFinished(item)
+  const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
+  const row = el("li", finished ? `${classes} is-finished` : classes)
   row.dataset.id = item.id
   row.dataset.state = item.state
   row.dataset.chainDepth = String(level)
   row.tabIndex = 0
   row.setAttribute("role", "button")
-  row.title = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
+  const hint = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
+  row.title = finished ? `${FOCUS_FINISHED[item.state]} · ${hint}` : hint
+  if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
   row.append(dot, el("span", "focus-text", item.text), el("span", "focus-state", item.state))
@@ -1965,18 +1975,20 @@ function focusChainRows(items) {
   for (const item of items) {
     const parent = item.parent
     if (parent && parent !== item.id && byId.has(parent)) continue
+    if (isFocusFinished(item)) continue
     walk(item, 1)
   }
   for (const item of items) {
     if (seen.has(item.id)) continue
+    if (isFocusFinished(item)) continue
     walk(item, 1)
   }
   return rows
 }
 
 function renderFocus() {
-  const visible = state.focus.filter((item) => item.state !== "done")
-  const rows = focusChainRows(visible)
+  const visible = state.focus.filter((item) => !isFocusFinished(item))
+  const rows = focusChainRows(state.focus)
   const shown = rows.slice(0, FOCUS_MAX)
   els.focusList.textContent = ""
   for (const entry of shown) {
@@ -2000,7 +2012,7 @@ async function refreshFocus() {
   if (focusBusy) return false
   focusBusy = true
   try {
-    const items = readFocus(await request(FOCUS_API))
+    const items = readFocus(await request(`${FOCUS_API}?all=1&limit=${FOCUS_FETCH_LIMIT}`))
     if (!items) return false
     state.focus = items
     state.focusLoaded = true
