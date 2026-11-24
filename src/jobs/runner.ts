@@ -16,12 +16,14 @@ import {
   updateJobMeta,
   writeJobMeta,
 } from "./store.ts"
-import type { JobMeta, JobView } from "./store.ts"
+import type { JobMeta, JobState, JobView } from "./store.ts"
 
 export const DEFAULT_PI_BIN = "pi"
 
 export const DEFAULT_PI_PROVIDER = "any-endpoint"
 export const DEFAULT_MAX_WORKERS = 3
+
+export const DEFAULT_MAX_QUEUED_JOBS = 8
 
 export const DEFAULT_JOB_TIMEOUT_MINUTES = 30
 
@@ -40,6 +42,8 @@ export interface RunnerConfig {
 
   piExtension?: string
   maxWorkers?: number
+
+  maxQueuedJobs?: number
 
   jobTimeoutMinutes?: number
 
@@ -64,6 +68,20 @@ export interface RunnerReply {
   output: string
 
   id?: string
+
+  state?: JobState
+}
+
+interface QueuedTask {
+  task: string
+  cwd: string
+  model: string
+  thinking: string
+}
+
+interface StartJobInput extends QueuedTask {
+  id: string
+  startedAt: string
 }
 
 function errorMessage(error: unknown): string {
@@ -81,6 +99,8 @@ export class JobRunner {
 
   readonly piExtension: string | undefined
   readonly maxWorkers: number
+
+  readonly maxQueuedJobs: number
 
   readonly jobTimeoutMinutes: number
 
@@ -101,6 +121,10 @@ export class JobRunner {
       config.maxWorkers !== undefined && Number.isFinite(config.maxWorkers) && config.maxWorkers > 0
         ? Math.floor(config.maxWorkers)
         : DEFAULT_MAX_WORKERS
+    this.maxQueuedJobs =
+      config.maxQueuedJobs !== undefined && Number.isFinite(config.maxQueuedJobs) && config.maxQueuedJobs >= 0
+        ? Math.floor(config.maxQueuedJobs)
+        : DEFAULT_MAX_QUEUED_JOBS
     this.jobTimeoutMinutes =
       config.jobTimeoutMinutes !== undefined && Number.isFinite(config.jobTimeoutMinutes) && config.jobTimeoutMinutes >= 0
         ? Math.floor(config.jobTimeoutMinutes)
@@ -112,6 +136,8 @@ export class JobRunner {
     this.onExit = config.onExit
     this.model = config.model
     this.thinking = config.thinking
+    const resume = setImmediate(() => this.resumeQueue())
+    resume.unref()
   }
 
   get jobTimeoutMs(): number {
@@ -147,17 +173,83 @@ export class JobRunner {
     const task = nonEmpty(input.task)
     if (task === undefined) return { ok: false, output: "delegate requires a non-empty task" }
 
-    const running = countRunning(this.agentHome)
-    if (running >= this.maxWorkers) {
-      return { ok: false, output: `${running} workers already running — wait for one to finish, then delegate again` }
-    }
-
     const cwd = resolveCwd(input.cwd, fallbackCwd)
     if (cwd === undefined) return { ok: false, output: `delegate cwd does not exist: ${input.cwd ?? fallbackCwd}` }
 
-    const binary = resolveBinary(this.piBin)
-    if (binary === undefined) {
+    if (resolveBinary(this.piBin) === undefined) {
       return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
+    }
+
+    const model = nonEmpty(input.model) ?? this.model
+    const thinking = nonEmpty(input.thinking) ?? this.thinking
+    const running = countRunning(this.agentHome)
+    if (running >= this.maxWorkers) return this.enqueueJob({ task, cwd, model, thinking }, running)
+
+    let paths: ReturnType<typeof createJobPaths>
+    try {
+      paths = createJobPaths(this.agentHome)
+    } catch (error) {
+      return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
+    }
+
+    return this.startJob({ id: paths.id, task, cwd, model, thinking, startedAt: new Date().toISOString() })
+  }
+
+  pumpQueue(): string[] {
+    if (countQueuedJobs(this.agentHome) === 0) return []
+    const started: string[] = []
+    for (const job of this.queuedJobs()) {
+      if (countRunning(this.agentHome) >= this.maxWorkers) break
+      const reply = this.startJob({
+        id: job.id,
+        task: job.task,
+        cwd: job.cwd,
+        model: job.model,
+        thinking: job.thinking,
+        startedAt: new Date().toISOString(),
+      })
+      if (reply.ok) {
+        started.push(job.id)
+        continue
+      }
+      this.failQueuedJob(job.id, reply.output)
+    }
+    return started
+  }
+
+  private queuedJobs(): JobView[] {
+    return listJobs(this.agentHome, { limit: 0 })
+      .filter((job) => job.state === "queued")
+      .sort(queuedFirst)
+  }
+
+  private resumeQueue(): void {
+    try {
+      this.pumpQueue()
+    } catch (error) {
+      process.stderr.write(`ctrl: could not resume the queued jobs: ${errorMessage(error)}\n`)
+    }
+  }
+
+  private enqueueJob(input: QueuedTask, running: number): RunnerReply {
+    const queued = this.queuedJobs()
+    const duplicate = queued.find((job) => job.task === input.task)
+    if (duplicate !== undefined) {
+      return {
+        ok: true,
+        output: `job ${duplicate.id} is already queued for this task — it starts by itself when a worker exits`,
+        id: duplicate.id,
+        state: "queued",
+      }
+    }
+
+    if (queued.length >= this.maxQueuedJobs) {
+      return {
+        ok: false,
+        output:
+          `the queue is full (${this.maxQueuedJobs} jobs already waiting) — ` +
+          "look at them with job_status, then delegate again",
+      }
     }
 
     let paths: ReturnType<typeof createJobPaths>
@@ -167,22 +259,66 @@ export class JobRunner {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
     }
 
-    const startedAt = new Date().toISOString()
-    const model = nonEmpty(input.model) ?? this.model
-    const thinking = nonEmpty(input.thinking) ?? this.thinking
-    const args = this.workerArgv({ id: paths.id, task, model, thinking })
+    const queuedAt = Math.max(Date.now(), (queued[queued.length - 1]?.queuedAt ?? 0) + 1)
+    try {
+      closeSync(openSync(paths.logPath, "a"))
+      writeJobMeta(this.agentHome, {
+        id: paths.id,
+        task: input.task,
+        cwd: input.cwd,
+        model: input.model,
+        thinking: input.thinking,
+        startedAt: new Date(queuedAt).toISOString(),
+        pid: 0,
+        queuedAt,
+      })
+    } catch (error) {
+      return { ok: false, output: `could not queue the job: ${errorMessage(error)}` }
+    }
+
+    return {
+      ok: true,
+      output:
+        `queued job ${paths.id} — ${running} workers already running; it starts by itself when one exits ` +
+        "(job_status shows where it is in line)",
+      id: paths.id,
+      state: "queued",
+    }
+  }
+
+  private failQueuedJob(id: string, reason: string): void {
+    appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: could not start the queued job: ${reason}`)
+    try {
+      updateJobMeta(this.agentHome, id, {
+        exitedAt: new Date().toISOString(),
+        code: null,
+        signal: null,
+        queuedAt: undefined,
+      })
+    } catch (error) {
+      process.stderr.write(`ctrl: could not mark queued job ${id} as failed: ${errorMessage(error)}\n`)
+    }
+  }
+
+  private startJob(input: StartJobInput): RunnerReply {
+    const binary = resolveBinary(this.piBin)
+    if (binary === undefined) {
+      return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
+    }
+
+    const paths = jobPaths(this.agentHome, input.id)
+    const args = this.workerArgv(input)
 
     let child: ChildProcess
     let logFd: number
     try {
-
       logFd = openSync(paths.logPath, "a")
     } catch (error) {
       return { ok: false, output: `could not open ${paths.logPath}: ${errorMessage(error)}` }
     }
     try {
       child = spawn(binary, args, {
-        cwd,
+        cwd: input.cwd,
         detached: true,
         stdio: ["ignore", logFd, logFd],
       })
@@ -194,24 +330,24 @@ export class JobRunner {
     closeSync(logFd)
 
     const pid = child.pid ?? 0
-    if (pid > 0) this.children.set(paths.id, pid)
+    if (pid > 0) this.children.set(input.id, pid)
 
     child.on("exit", (code, signal) => {
-      this.finalize(paths.id, { code: code ?? null, signal: signal ?? null })
+      this.finalize(input.id, { code: code ?? null, signal: signal ?? null })
     })
     child.on("error", (error) => {
       appendNote(paths.logPath, `ctrl: failed to start ${this.piBin}: ${errorMessage(error)}`)
-      this.finalize(paths.id, { code: 127, signal: null })
+      this.finalize(input.id, { code: 127, signal: null })
     })
     child.unref()
 
     const meta: JobMeta = {
-      id: paths.id,
-      task,
-      cwd,
-      model,
-      thinking,
-      startedAt,
+      id: input.id,
+      task: input.task,
+      cwd: input.cwd,
+      model: input.model,
+      thinking: input.thinking,
+      startedAt: input.startedAt,
       pid,
     }
     try {
@@ -220,13 +356,14 @@ export class JobRunner {
       return { ok: false, output: `started pid ${pid} but could not write meta.json: ${errorMessage(error)}` }
     }
 
-    return { ok: true, output: `started job ${paths.id} — poll with job_status`, id: paths.id }
+    return { ok: true, output: `started job ${input.id} — poll with job_status`, id: input.id, state: "running" }
   }
 
   async stop(id: string): Promise<RunnerReply> {
     if (!isJobId(id)) return { ok: false, output: `invalid job id: ${id}` }
     const job = readJob(this.agentHome, id)
     if (job === undefined) return { ok: false, output: `no such job: ${id}` }
+    if (job.state === "queued") return this.cancelQueued(job)
     if (job.state !== "running") return { ok: false, output: `job ${id} is not running (${job.state})` }
 
     signalGroup(job.pid, "SIGTERM")
@@ -251,19 +388,40 @@ export class JobRunner {
     return { ok: false, output: `job ${id} did not stop within ${Math.round(STOP_TIMEOUT_MS / 1000)}s (pid ${job.pid})` }
   }
 
+  private cancelQueued(job: JobView): RunnerReply {
+    appendNote(jobPaths(this.agentHome, job.id).logPath, "ctrl: cancelled while queued — it never started")
+    let updated: JobMeta | undefined
+    try {
+      updated = updateJobMeta(this.agentHome, job.id, {
+        exitedAt: new Date().toISOString(),
+        code: null,
+        signal: "SIGTERM",
+        queuedAt: undefined,
+      })
+    } catch (error) {
+      return { ok: false, output: `could not cancel queued job ${job.id}: ${errorMessage(error)}` }
+    }
+    if (updated === undefined) return { ok: false, output: `could not cancel queued job ${job.id}` }
+    return { ok: true, output: `cancelled queued job ${job.id}` }
+  }
+
   private finalize(id: string, exit: { code: number | null; signal: string | null }): void {
     this.children.delete(id)
-    const meta = readJobMeta(this.agentHome, id)
-    if (meta === undefined) return
-    if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return
-    updateJobMeta(this.agentHome, id, {
-      exitedAt: new Date().toISOString(),
-      code: exit.code,
-      signal: exit.signal,
-    })
+    try {
+      const meta = readJobMeta(this.agentHome, id)
+      if (meta === undefined) return
+      if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return
+      updateJobMeta(this.agentHome, id, {
+        exitedAt: new Date().toISOString(),
+        code: exit.code,
+        signal: exit.signal,
+      })
 
-    const job = readJob(this.agentHome, id)
-    if (job !== undefined) this.emitExit(job)
+      const job = readJob(this.agentHome, id)
+      if (job !== undefined) this.emitExit(job)
+    } finally {
+      this.resumeQueue()
+    }
   }
 
   private emitExit(job: JobView): void {
@@ -323,6 +481,16 @@ export class JobRunner {
       task.unregister()
     }
   }
+}
+
+export function countQueuedJobs(agentHome: string, now: number = Date.now()): number {
+  return listJobs(agentHome, { limit: 0, now }).filter((job) => job.state === "queued").length
+}
+
+function queuedFirst(a: JobView, b: JobView): number {
+  const left = a.queuedAt ?? 0
+  const right = b.queuedAt ?? 0
+  return left - right || a.id.localeCompare(b.id)
 }
 
 function resolveBinary(requested: string): string | undefined {
