@@ -114,25 +114,27 @@ export function isOverridden(key: string): boolean {
   return cache.has(key)
 }
 
+export function describeSetting(spec: SettingSpec): SettingView {
+  const view: SettingView = {
+    key: spec.key,
+    group: spec.group,
+    kind: spec.kind,
+    value: getSetting(spec.key),
+    fallback: spec.fallback(),
+    label: spec.label,
+    notes: spec.notes,
+    overridden: cache.has(spec.key),
+  }
+  if (spec.min !== undefined) view.min = spec.min
+  if (spec.max !== undefined) view.max = spec.max
+  if (spec.options !== undefined) view.options = [...spec.options]
+  if (spec.unit !== undefined) view.unit = spec.unit
+  if (spec.restartRequired === true) view.restartRequired = true
+  return view
+}
+
 export function describeSettings(): SettingView[] {
-  return SETTING_SPECS.map((spec) => {
-    const view: SettingView = {
-      key: spec.key,
-      group: spec.group,
-      kind: spec.kind,
-      value: getSetting(spec.key),
-      fallback: spec.fallback(),
-      label: spec.label,
-      notes: spec.notes,
-      overridden: cache.has(spec.key),
-    }
-    if (spec.min !== undefined) view.min = spec.min
-    if (spec.max !== undefined) view.max = spec.max
-    if (spec.options !== undefined) view.options = [...spec.options]
-    if (spec.unit !== undefined) view.unit = spec.unit
-    if (spec.restartRequired === true) view.restartRequired = true
-    return view
-  })
+  return SETTING_SPECS.map((spec: SettingSpec): SettingView => describeSetting(spec))
 }
 
 function readValue(spec: SettingSpec, raw: unknown): SettingValue {
@@ -171,10 +173,23 @@ export function setSettings(db: DatabaseSync | undefined, patch: Record<string, 
   if (db === undefined) throw new SettingsError(503, "memory database unavailable")
   const specs = Object.keys(patch).map((key) => requireSpec(key))
   const requested = new Map<string, SettingValue>()
-  for (const spec of specs) requested.set(spec.key, readValue(spec, patch[spec.key]))
-
+  const removals: string[] = []
+  for (const spec of specs) {
+    const raw = patch[spec.key]
+    if (raw === null) {
+      removals.push(spec.key)
+      continue
+    }
+    requested.set(spec.key, readValue(spec, raw))
+  }
   const clamped = new Map<string, SettingClamp>()
   const applied = new Map<string, SettingValue>()
+  const removed = new Set(removals)
+  const effective = (key: string): number => {
+    if (removed.has(key)) return Number(requireSpec(key).fallback())
+    const written = applied.get(key)
+    return Number(written ?? getSetting(key))
+  }
   const ordered = [...specs].sort((left, right) => writeRank(left.key) - writeRank(right.key))
   for (const spec of ordered) {
     const raw = requested.get(spec.key)
@@ -188,27 +203,31 @@ export function setSettings(db: DatabaseSync | undefined, patch: Record<string, 
     applied.set(spec.key, value)
   }
 
-  const listMax = Number(applied.get("jobsListLimitMax") ?? getSetting("jobsListLimitMax"))
-  const listLimit = Number(applied.get("jobsListLimit") ?? getSetting("jobsListLimit"))
-  if (listLimit > listMax) {
+  const listMax = effective("jobsListLimitMax")
+  const listLimit = effective("jobsListLimit")
+  if (listLimit > listMax && !removed.has("jobsListLimit")) {
     noteClamp(clamped, "jobsListLimit", listLimit, listMax)
     applied.set("jobsListLimit", listMax)
   }
 
   const rows: Record<string, string> = {}
   for (const [key, value] of applied) rows[settingDbKey(key)] = String(value)
+  for (const key of removals) deleteMeta(db, settingDbKey(key))
   writeMetaMany(db, rows)
   for (const [key, value] of applied) cache.set(key, value)
+  for (const key of removals) cache.delete(key)
   return { settings: describeSettings(), clamped: [...clamped.values()] }
 }
 
-export function deleteSetting(db: DatabaseSync | undefined, key: string): void {
+export function deleteSetting(db: DatabaseSync | undefined, key: string): SettingView {
   const spec = requireSpec(key)
   if (db !== undefined) deleteMeta(db, settingDbKey(spec.key))
   cache.delete(spec.key)
+  return describeSetting(spec)
 }
 
-export function resetSettings(db: DatabaseSync | undefined): void {
+export function resetSettings(db: DatabaseSync | undefined): SettingView[] {
   if (db !== undefined) deleteMetaPrefix(db, SETTING_PREFIX)
   cache.clear()
+  return describeSettings()
 }

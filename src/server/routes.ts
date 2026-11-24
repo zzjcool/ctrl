@@ -9,7 +9,14 @@ import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
-import { SETTINGS_PATH, SettingsError, describeSettings, setSettings } from "../settings/settings.ts"
+import {
+  SETTINGS_PATH,
+  SettingsError,
+  deleteSetting,
+  describeSettings,
+  resetSettings,
+  setSettings,
+} from "../settings/settings.ts"
 import { createTools } from "../tools/index.ts"
 import { LOG_ID } from "./agents.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
@@ -220,7 +227,7 @@ export async function handleApiRequest(
     }
 
     if (url.pathname === SETTINGS_PATH) {
-      await handleSettingsRoute(request, response, ctx, method)
+      await handleSettingsRoute(request, response, ctx, url, method)
       return true
     }
 
@@ -264,11 +271,24 @@ async function handleSettingsRoute(
   request: IncomingMessage,
   response: ServerResponse,
   ctx: AppContext,
+  url: URL,
   method: string,
 ): Promise<void> {
   const db = ctx.memory.handle()
   if (method === "GET") {
     sendJson(response, 200, { settings: describeSettings() })
+    return
+  }
+  if (method === "DELETE") {
+    if (db === undefined) throw new HttpError(503, "memory database unavailable")
+    const key = url.searchParams.get("key")
+    try {
+      const settings = key === null ? resetSettings(db) : [deleteSetting(db, key)]
+      sendJson(response, 200, { settings })
+    } catch (error) {
+      if (error instanceof SettingsError) throw new HttpError(error.status, error.message)
+      throw error
+    }
     return
   }
   if (method !== "POST") {
