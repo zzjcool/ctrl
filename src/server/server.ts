@@ -39,6 +39,7 @@ import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
+import { getIntSetting, loadSettings } from "../settings/settings.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
@@ -70,7 +71,7 @@ import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } 
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
-import { MAX_PENDING_ATTEMPTS, takeRetryableTurn } from "./pending-turns.ts"
+import { takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -199,6 +200,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const defaultModel = ensured.session.meta().model || model
 
   const memory = createMemoryIndex({ agentHome: ensured.home, eventsFile: logPath(ensured.home) })
+
+  loadSettings(memory.handle())
 
   memory.importEvents()
 
@@ -517,7 +520,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
   }
 
-  retryTimer = setInterval(() => retryPendingTurn(), PENDING_RETRY_MS)
+  retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
   retryTimer.unref?.()
   ctx.turns.onSettled(() => {
     ctx.wake?.drain()
@@ -554,7 +557,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       runTurn(ctx, log, turn.text, signal, usageKindOf(turn.origin)),
     )
     if (!started) return
-    process.stderr.write(`ctrl: retrying a failed turn (attempt ${turn.attempts + 1}/${MAX_PENDING_ATTEMPTS})\n`)
+    process.stderr.write(`ctrl: retrying a failed turn (attempt ${turn.attempts + 1}/${getIntSetting("maxPendingAttempts")})\n`)
   }
 
   runner.onExit = async (job) => {
@@ -647,8 +650,6 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
   })
   return { server, ctx }
 }
-
-const PENDING_RETRY_MS = 30_000
 
 const WAKE_AUDIT_SHOW = 5
 

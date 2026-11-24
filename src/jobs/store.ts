@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { getIntSetting } from "../settings/settings.ts"
 
 export const JOBS_DIRNAME = "jobs"
 export const META_FILENAME = "meta.json"
@@ -255,7 +256,7 @@ export function listJobs(
   opts: { limit?: number; offset?: number; now?: number } = {},
 ): JobView[] {
   const now = opts.now ?? Date.now()
-  const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : DEFAULT_LIST_LIMIT
+  const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : getIntSetting("jobsListLimit")
   const offset = opts.offset !== undefined && Number.isFinite(opts.offset) ? Math.max(0, Math.floor(opts.offset)) : 0
   const jobs = listJobIds(agentHome)
     .map((id) => readJob(agentHome, id, now))

@@ -23,6 +23,7 @@ import type {
 import type { Session } from "./log.ts"
 import type { MemoryStore } from "./memory.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
 import type {
   LlmClient,
@@ -111,7 +112,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
 }
 
 const DEFAULT_MAX_STEPS = 12
-const DEFAULT_MAX_RECALL = 8
+export const DEFAULT_MAX_RECALL = 8
 
 export const RECALL_BLOCK_MAX_CHARS = 1_000
 export const RECALL_HEADER = "Recalled memory:"
@@ -128,7 +129,7 @@ const SDK_MODEL_ID = "ctrl"
 export const SDK_CONTEXT_WINDOW = 1_000_000
 
 export const COMPACTION_RESERVE_TOKENS = 600_000
-const SDK_MAX_TOKENS = 8_192
+export const SDK_MAX_TOKENS = 8_192
 const STEP_LIMIT_NOTE = "[Maximum steps reached; stopping the tool loop.]"
 
 export const MAX_EMPTY_ATTEMPTS = 3
@@ -170,7 +171,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
   const settingsManager = SettingsManager.inMemory({
-    compaction: { enabled: true, reserveTokens: COMPACTION_RESERVE_TOKENS, keepRecentTokens: 20_000 },
+    compaction: { enabled: true, reserveTokens: getIntSetting("compactionReserveTokens"), keepRecentTokens: 20_000 },
     retry: { enabled: false },
     enableInstallTelemetry: false,
     enableAnalytics: false,
@@ -710,11 +711,12 @@ export const REPLAY_TOOL_CHARS = 2_000
 
 export const REPLAY_TOOL_HEAD_CHARS = 600
 
-export function replayToolOutput(output: string, limit = REPLAY_TOOL_CHARS): string {
-  if (output.length <= limit) return output
-  const headBudget = Math.min(REPLAY_TOOL_HEAD_CHARS, limit)
+export function replayToolOutput(output: string, limit?: number): string {
+  const cap = limit === undefined ? getIntSetting("replayToolChars") : Math.floor(limit)
+  if (output.length <= cap) return output
+  const headBudget = Math.min(REPLAY_TOOL_HEAD_CHARS, cap)
   const head = lineCutBack(output.slice(0, headBudget))
-  const tail = lineCutForward(output.slice(output.length - (limit - head.length)))
+  const tail = lineCutForward(output.slice(output.length - (cap - head.length)))
   const totalLines = output.split("\n").length
   const keptLines = head.split("\n").length + tail.split("\n").length
   const dropped = output.length - head.length - tail.length
@@ -826,9 +828,11 @@ function toParts(content: readonly { type: string; text?: string; data?: string;
 function recallInto(opts: DurableAgentRunOptions, session: SessionSink, recalled: string[]): string {
   const memory = opts.memory
   if (memory === undefined) return ""
+  const maxRecall = opts.maxRecall ?? getIntSetting("maxRecall")
+  if (maxRecall <= 0) return ""
   try {
-    const hits = memory.recall({ text: opts.input, limit: opts.maxRecall ?? DEFAULT_MAX_RECALL })
-    const selected = capMemories(hits, opts.maxRecall ?? DEFAULT_MAX_RECALL)
+    const hits = memory.recall({ text: opts.input, limit: maxRecall })
+    const selected = capMemories(hits, maxRecall)
     const rendered = renderRecall(selected)
     const block = rendered.text
     const ids = rendered.hits.map((hit) => hit.entry.id)
@@ -907,7 +911,7 @@ function sdkModel(): Model<string> {
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: SDK_CONTEXT_WINDOW,
-    maxTokens: SDK_MAX_TOKENS,
+    maxTokens: getIntSetting("sdkMaxTokens"),
   }
 }
 
@@ -934,7 +938,7 @@ function sdkUsage(usage: LlmUsage): Usage {
 }
 
 export function capMemories(hits: MemoryHit[], maxRecall: number, _maxChars?: number): MemoryHit[] {
-  return hits.slice(0, positiveInteger(maxRecall, DEFAULT_MAX_RECALL))
+  return hits.slice(0, positiveInteger(maxRecall, getIntSetting("maxRecall")))
 }
 
 export interface RecallRender {
@@ -945,7 +949,7 @@ export interface RecallRender {
 export function renderRecall(hits: MemoryHit[]): RecallRender {
   if (!hits.length) return { text: "", hits: [] }
   const reservation = recallTail(hits.length).length
-  const budget = RECALL_BLOCK_MAX_CHARS - RECALL_HEADER.length - 1 - reservation
+  const budget = getIntSetting("recallBlockMaxChars") - RECALL_HEADER.length - 1 - reservation
   const lines: string[] = []
   const kept: MemoryHit[] = []
   let used = 0

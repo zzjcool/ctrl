@@ -6,6 +6,7 @@ import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { LOG_ID, logPath } from "./agents.ts"
 import { runTurn } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
@@ -54,13 +55,15 @@ export function wakeText(job: JobView, agentHome = ""): string {
 }
 
 function jobTail(agentHome: string, job: JobView): string {
+  const lines = getIntSetting("wakeTailLines")
+  if (lines <= 0) return ""
   try {
     const log = readJobLog(agentHome, job.id, { lines: 0 })
-    const rendered = renderStream(log.text, { maxLines: WAKE_TAIL_LINES }).trimEnd()
+    const rendered = renderStream(log.text, { maxLines: lines }).trimEnd()
     const flat = rendered.replace(/\n{3,}/gu, "\n\n")
     if (flat === "") return ""
     const clipped = flat.length <= WAKE_TAIL_CHARS ? flat : `…${flat.slice(flat.length - WAKE_TAIL_CHARS)}`
-    return `last ${WAKE_TAIL_LINES} lines:\n${clipped}`
+    return `last ${lines} lines:\n${clipped}`
   } catch {
     return ""
   }

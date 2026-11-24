@@ -1,7 +1,8 @@
 import type { ServerResponse } from "node:http"
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
+import { listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobView } from "../jobs/store.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
 import { intParam, methodNotAllowed } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
@@ -16,8 +17,8 @@ export const DETAIL_TAIL_CHARS = 400
 
 export function clampListLimit(raw: string | null): number {
   const parsed = intParam(raw)
-  if (parsed === undefined || parsed <= 0) return DEFAULT_LIST_LIMIT
-  return Math.min(parsed, MAX_LIST_LIMIT)
+  if (parsed === undefined || parsed <= 0) return getIntSetting("jobsListLimit")
+  return Math.min(parsed, getIntSetting("jobsListLimitMax"))
 }
 
 export function clampListOffset(raw: string | null): number {

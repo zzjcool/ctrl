@@ -1,9 +1,12 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { getIntSetting } from "../settings/settings.ts"
 
 export const PENDING_TURNS_FILE = "pending-turns.json"
 
 export const MAX_PENDING_ATTEMPTS = 3
+
+export const PENDING_RETRY_MS = 30_000
 
 export interface PendingTurn {
   text: string
@@ -75,11 +78,13 @@ export function enqueuePendingTurn(agentHome: string, input: { text: string; ori
 }
 
 export function takeRetryableTurn(agentHome: string): PendingTurn | undefined {
-  return readAll(agentHome).find((turn) => turn.attempts < MAX_PENDING_ATTEMPTS)
+  const maxAttempts = getIntSetting("maxPendingAttempts")
+  return readAll(agentHome).find((turn) => turn.attempts < maxAttempts)
 }
 
 export function exhaustedTurns(agentHome: string): PendingTurn[] {
-  return readAll(agentHome).filter((turn) => turn.attempts >= MAX_PENDING_ATTEMPTS)
+  const maxAttempts = getIntSetting("maxPendingAttempts")
+  return readAll(agentHome).filter((turn) => turn.attempts >= maxAttempts)
 }
 
 export function dropPendingTurn(agentHome: string, text: string): void {

@@ -1,4 +1,5 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import type { JobRunner } from "./runner.ts"
 import {
   DEFAULT_STATUS_LIST,
@@ -66,8 +67,8 @@ export function formatExit(job: JobView): string | undefined {
 }
 
 function waitMs(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_WAIT_MS
-  return Math.max(0, Math.min(MAX_WAIT_MS, Math.floor(value)))
+  if (typeof value !== "number" || !Number.isFinite(value)) return getIntSetting("jobStatusWaitMs")
+  return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), Math.floor(value)))
 }
 
 function oneLine(text: string, max: number): string {

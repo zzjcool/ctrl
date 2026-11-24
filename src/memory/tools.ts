@@ -13,6 +13,7 @@ import {
 } from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
+import { getIntSetting } from "../settings/settings.ts"
 
 export function formatEventTime(ts: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(ts)
@@ -105,7 +106,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       const extra = Array.isArray(args.queries)
         ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
         : []
-      const queries = [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, MAX_SEARCH_QUERIES)
+      const queries = [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, getIntSetting("maxSearchQueries"))
       if (queries.length === 0) return { ok: true, output: "search_context needs a non-empty query" }
       if (!index.available) {
 
@@ -148,11 +149,12 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
 
       if (lines.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
       const capped: string[] = []
+      const searchChars = getIntSetting("maxSearchChars")
       let used = 0
       for (const line of lines) {
         if (capped.length >= MAX_SEARCH_LINES) break
-        if (used + line.length > MAX_SEARCH_CHARS && capped.length > 0) break
-        capped.push(line.slice(0, MAX_SEARCH_CHARS))
+        if (used + line.length > searchChars && capped.length > 0) break
+        capped.push(line.slice(0, searchChars))
         used += line.length + 1
       }
       const included = capped.length

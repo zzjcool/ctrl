@@ -284,6 +284,43 @@ export function writeMeta(db: DatabaseSync, key: string, value: string): void {
   db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(key, value)
 }
 
+export function writeMetaMany(db: DatabaseSync, entries: Record<string, string>): void {
+  const keys = Object.keys(entries)
+  if (keys.length === 0) return
+  const statement = db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)")
+  db.exec("BEGIN")
+  try {
+    for (const key of keys) statement.run(key, entries[key] as string)
+    db.exec("COMMIT")
+  } catch (error) {
+    db.exec("ROLLBACK")
+    throw error
+  }
+}
+
+export function deleteMeta(db: DatabaseSync, key: string): void {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(key)
+}
+
+export function readMetaPrefix(db: DatabaseSync, prefix: string): Record<string, string> {
+  const rows = db
+    .prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?")
+    .all(prefix.length, prefix) as Array<Record<string, unknown>>
+  const found: Record<string, string> = {}
+  for (const row of rows) {
+    const key = row.key
+    const value = row.value
+    if (typeof key !== "string") continue
+    if (typeof value === "string") found[key] = value
+    else if (value !== null && value !== undefined) found[key] = String(value)
+  }
+  return found
+}
+
+export function deleteMetaPrefix(db: DatabaseSync, prefix: string): void {
+  db.prepare("DELETE FROM meta WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix)
+}
+
 export function schemaVersion(db: DatabaseSync): number {
   const raw = readMeta(db, META_SCHEMA_VERSION)
   if (raw === undefined) return 0
