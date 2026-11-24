@@ -156,7 +156,14 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) return reply
-          if (reply.state === "queued") return { ok: true, output: reply.output }
+          if (reply.state === "queued") {
+            return {
+              ok: true,
+              output:
+                `${reply.output} — it is queued and starts on its own when your turn comes; ` +
+                "you will be woken when it exits. Do not poll.",
+            }
+          }
 
           const wait = Math.min(waitMs(args.wait), DELEGATE_MAX_WAIT_MS)
           const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)

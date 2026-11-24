@@ -142,6 +142,109 @@ test("a worker that dies after the restart is settled exactly once", async (t) =
   handle.stop()
 })
 
+test("a settled worker wakes the queue exactly once", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-pump")
+  const id = await seedJob(home, "20261124T000013Z-pump01", { pid: 4_701, task: "pump me" })
+  const clock = fakeClock()
+  const seen: string[] = []
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: () => {},
+    onSettled: (jobId) => {
+      seen.push(jobId)
+    },
+    isAlive: () => alive,
+    now: clock.now,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  t.mock.timers.tick(POLL_MS)
+  assert.deepEqual(seen, [], "a worker that keeps running never wakes the queue")
+
+  alive = false
+  clock.advance(1_000)
+  for (let cycle = 0; cycle < 5; cycle += 1) t.mock.timers.tick(POLL_MS)
+
+  assert.deepEqual(seen, [id], "five dead polls still wake the queue exactly once")
+  assert.equal(readJobMeta(home, id)?.exitedAt, new Date(START + 1_000).toISOString())
+  assert.deepEqual(handle.jobs(), [], "the job leaves the attach list once settled")
+  handle.stop()
+})
+
+test("a throwing onSettled never blocks the exit handler", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-pump-boom")
+  const broken = await seedJob(home, "20261124T000014Z-pump02", { pid: 4_702 })
+  const plain = await seedJob(home, "20261124T000015Z-pump03", { pid: 4_703 })
+  const exits: string[] = []
+  const warnings: string[] = []
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: (job) => {
+      exits.push(job.id)
+    },
+    onSettled: (jobId) => {
+      if (jobId === broken) throw new Error("pump boom")
+    },
+    isAlive: () => alive,
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: (message) => {
+      warnings.push(message)
+    },
+  })
+
+  alive = false
+  t.mock.timers.tick(POLL_MS)
+
+  assert.deepEqual([...exits].sort(), [broken, plain].sort(), "both jobs still settle")
+  assert.equal(warnings.filter((line) => line.includes("settled handler failed")).length, 1)
+  handle.stop()
+})
+
+test("without onSettled the settle path stays exactly as it was", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-no-pump")
+  const id = await seedJob(home, "20261124T000016Z-pump04", { pid: 4_704 })
+  const clock = fakeClock()
+  const handler = collect([id])
+  const warnings: string[] = []
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: handler.onExit,
+    isAlive: () => alive,
+    now: clock.now,
+    pollMs: POLL_MS,
+    warn: (message) => {
+      warnings.push(message)
+    },
+  })
+
+  t.mock.timers.tick(POLL_MS)
+  assert.deepEqual(handler.seen, [], "still running")
+
+  alive = false
+  t.mock.timers.tick(POLL_MS * 3)
+  clock.advance(3_000)
+  t.mock.timers.tick(POLL_MS * 3)
+
+  assert.deepEqual(handler.seen, [id], "one exit callback, exactly as before")
+  assert.deepEqual(warnings, [], "no onSettled means no new warnings")
+  const meta = readJobMeta(home, id)
+  assert.equal(meta?.recovered, true)
+  assert.equal(meta?.exitedAt, new Date(START).toISOString(), "the first settle wins")
+  assert.deepEqual(handle.jobs(), [])
+  handle.stop()
+})
+
 test("a worker that dies after stop() is never settled", async (t) => {
   fakeTimers(t)
   const home = await makeAgentHome("attach-stopped")

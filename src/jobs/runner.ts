@@ -353,6 +353,10 @@ export class JobRunner {
     try {
       writeJobMeta(this.agentHome, meta)
     } catch (error) {
+      if (pid > 0) {
+        this.children.delete(input.id)
+        signalGroup(pid, "SIGKILL")
+      }
       return { ok: false, output: `started pid ${pid} but could not write meta.json: ${errorMessage(error)}` }
     }
 

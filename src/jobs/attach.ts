@@ -16,6 +16,8 @@ export interface AttachLiveJobsOptions {
 
   onExit?: (job: JobView) => void
 
+  onSettled?: (jobId: string) => void
+
   hasPendingEdit?: (jobId: string) => boolean
 
   isAlive?: (pid: number) => boolean
@@ -77,6 +79,16 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     }
   }
 
+  const notifySettled = (id: string): void => {
+    const callback = opts.onSettled
+    if (callback === undefined) return
+    try {
+      callback(id)
+    } catch (error) {
+      warn(`job ${id} settled handler failed: ${errorMessage(error)}`)
+    }
+  }
+
   const invokeExit = (callback: (job: JobView) => void, job: JobView): void => {
     try {
       const returned: unknown = callback(job)
@@ -111,6 +123,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     }
     const job = readJob(opts.agentHome, id, now())
     if (job !== undefined) invokeExit(callback, job)
+    notifySettled(id)
     return true
   }
 
