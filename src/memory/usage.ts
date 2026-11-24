@@ -4,6 +4,8 @@ import { errorMessage, isRecord } from "./events.ts"
 
 export const USAGE_DEFAULT_DAYS = 7
 
+const cachedColumnDbs = new WeakSet<DatabaseSync>()
+
 export const USAGE_MAX_DAYS = 90
 
 export type UsageKind = "turn" | "dream" | "wake" | "heartbeat" | "scheduler"
@@ -13,6 +15,7 @@ export interface UsageEntry {
   model?: string | null
   promptTokens?: number
   completionTokens?: number
+  cachedTokens?: number
   ms?: number
   ok?: boolean
 }
@@ -21,6 +24,7 @@ export interface UsageTotals {
   calls: number
   promptTokens: number
   completionTokens: number
+  cachedTokens: number
   ms: number
 }
 
@@ -29,6 +33,7 @@ export interface UsageDay {
   calls: number
   promptTokens: number
   completionTokens: number
+  cachedTokens: number
 }
 
 export interface UsageSummary {
@@ -44,9 +49,7 @@ export interface RecordingLlmOptions {
 
 export function recordUsage(db: DatabaseSync, entry: UsageEntry): void {
   try {
-    db.prepare(
-      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
+    const values = [
       usageId(),
       new Date().toISOString(),
       entry.kind,
@@ -55,7 +58,16 @@ export function recordUsage(db: DatabaseSync, entry: UsageEntry): void {
       count(entry.completionTokens),
       count(entry.ms),
       entry.ok === false ? 0 : 1,
-    )
+    ]
+    if (hasCachedColumn(db)) {
+      db.prepare(
+        "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(...values, count(entry.cachedTokens))
+      return
+    }
+    db.prepare(
+      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(...values)
   } catch (error) {
     process.stderr.write(`ctrl: usage record failed: ${errorMessage(error)}\n`)
   }
@@ -100,6 +112,45 @@ export function todayTokensByKind(db: DatabaseSync, kinds: UsageKind[], now: Dat
   return typeof value === "number" ? value : 0
 }
 
+export function todayBillableTokensByKind(
+  db: DatabaseSync,
+  kinds: UsageKind[],
+  now: Date = new Date(),
+): number {
+  if (kinds.length === 0) return 0
+  const start = startOfLocalDay(now)
+  const billable = hasCachedColumn(db)
+    ? sumUsage(db, kinds, start, "max(0, prompt_tokens - cached_tokens) + completion_tokens")
+    : undefined
+  const value = billable ?? sumUsage(db, kinds, start, "prompt_tokens + completion_tokens") ?? 0
+  return Math.max(0, value)
+}
+
+function sumUsage(db: DatabaseSync, kinds: UsageKind[], start: Date, expression: string): number | undefined {
+  const placeholders = kinds.map(() => "?").join(", ")
+  try {
+    const row = db
+      .prepare(`SELECT sum(${expression}) AS n FROM usage WHERE ts >= ? AND kind IN (${placeholders})`)
+      .get(start.toISOString(), ...kinds)
+    const value = row?.n
+    return typeof value === "number" ? value : 0
+  } catch {
+    return undefined
+  }
+}
+
+function hasCachedColumn(db: DatabaseSync): boolean {
+  if (cachedColumnDbs.has(db)) return true
+  try {
+    const columns = db.prepare("PRAGMA table_info(usage)").all()
+    const found = columns.some((row) => isRecord(row) && row.name === "cached_tokens")
+    if (found) cachedColumnDbs.add(db)
+    return found
+  } catch {
+    return false
+  }
+}
+
 export function usageSummary(db: DatabaseSync, opts: { days?: number; now?: Date } = {}): UsageSummary {
   const days = clampUsageDays(opts.days)
   const now = opts.now ?? new Date()
@@ -108,13 +159,15 @@ export function usageSummary(db: DatabaseSync, opts: { days?: number; now?: Date
   for (let offset = days - 1; offset >= 0; offset -= 1) {
     const date = localDate(addDays(now, -offset))
     dates.push(date)
-    buckets.set(date, { date, calls: 0, promptTokens: 0, completionTokens: 0 })
+    buckets.set(date, { date, calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 })
   }
   const todayKey = localDate(now)
   const today = emptyTotals()
   const total = emptyTotals()
   const rows = db
-    .prepare("SELECT ts, prompt_tokens, completion_tokens, ms FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC")
+    .prepare(
+      `SELECT ts, prompt_tokens, completion_tokens, ${hasCachedColumn(db) ? "cached_tokens" : "0 AS cached_tokens"}, ms FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
+    )
     .all(
       startOfLocalDay(addDays(now, -(days - 1))).toISOString(),
       startOfLocalDay(addDays(now, 1)).toISOString(),
@@ -126,21 +179,25 @@ export function usageSummary(db: DatabaseSync, opts: { days?: number; now?: Date
     const date = localDate(at)
     const promptTokens = count(row.prompt_tokens)
     const completionTokens = count(row.completion_tokens)
+    const cachedTokens = count(row.cached_tokens)
     const ms = count(row.ms)
     const bucket = buckets.get(date)
     if (bucket !== undefined) {
       bucket.calls += 1
       bucket.promptTokens += promptTokens
       bucket.completionTokens += completionTokens
+      bucket.cachedTokens += cachedTokens
     }
     total.calls += 1
     total.promptTokens += promptTokens
     total.completionTokens += completionTokens
+    total.cachedTokens += cachedTokens
     total.ms += ms
     if (date === todayKey) {
       today.calls += 1
       today.promptTokens += promptTokens
       today.completionTokens += completionTokens
+      today.cachedTokens += cachedTokens
       today.ms += ms
     }
   }
@@ -171,6 +228,7 @@ function writeUsage(
     model: model ?? null,
     promptTokens: count(usage?.promptTokens),
     completionTokens: count(usage?.completionTokens),
+    cachedTokens: count(usage?.cacheReadTokens),
     ms,
     ok,
   })
@@ -203,7 +261,7 @@ function localDate(at: Date): string {
 }
 
 function emptyTotals(): UsageTotals {
-  return { calls: 0, promptTokens: 0, completionTokens: 0, ms: 0 }
+  return { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 }
 }
 
 function usageId(): string {
