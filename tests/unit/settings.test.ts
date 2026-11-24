@@ -559,3 +559,124 @@ test("a settings write tells the listener exactly which keys really changed", ()
     clearSettingsCache()
   }
 })
+
+test("every listener registered for settings changes hears the change", () => {
+  const db = scratchDb()
+  const first: string[][] = []
+  const second: string[][] = []
+  const offFirst = onSettingsChange((keys) => first.push([...keys]))
+  const offSecond = onSettingsChange((keys) => second.push([...keys]))
+  try {
+    setSettings(db, { maxWorkers: 7 })
+    assert.deepEqual(first, [["maxWorkers"]], "the first listener hears the change")
+    assert.deepEqual(second, [["maxWorkers"]], "the second listener is not shadowed by the first")
+    setSettings(db, { maxWorkers: 8, stallMinutes: 7 })
+    assert.deepEqual(first[1], ["maxWorkers", "stallMinutes"])
+    assert.deepEqual(second[1], ["maxWorkers", "stallMinutes"])
+  } finally {
+    offFirst()
+    offSecond()
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a listener that throws never hides the change from the other listeners", () => {
+  const db = scratchDb()
+  const before: string[][] = []
+  const after: string[][] = []
+  const offBefore = onSettingsChange((keys) => before.push([...keys]))
+  const offBad = onSettingsChange(() => {
+    throw new Error("listener exploded")
+  })
+  const offAfter = onSettingsChange((keys) => after.push([...keys]))
+  try {
+    const write = setSettings(db, { stallMinutes: 11 })
+    assert.deepEqual(before, [["stallMinutes"]], "a listener registered before the throwing one still runs")
+    assert.deepEqual(after, [["stallMinutes"]], "the throwing listener does not stop the listeners after it")
+    assert.equal(getIntSetting("stallMinutes"), 11, "a throwing listener never breaks the write")
+    assert.equal(write.settings.length > 0, true)
+  } finally {
+    offBefore()
+    offBad()
+    offAfter()
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("settings listeners run in the order they registered", () => {
+  const db = scratchDb()
+  const order: string[] = []
+  const offFirst = onSettingsChange(() => order.push("first"))
+  const offSecond = onSettingsChange(() => order.push("second"))
+  const offThird = onSettingsChange(() => order.push("third"))
+  try {
+    setSettings(db, { maxRecall: 12 })
+    assert.deepEqual(order, ["first", "second", "third"])
+  } finally {
+    offFirst()
+    offSecond()
+    offThird()
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a settings write that changes nothing notifies no listener", () => {
+  const db = scratchDb()
+  setSettings(db, { jobTimeoutMinutes: 9 })
+  const first: string[][] = []
+  const second: string[][] = []
+  const offFirst = onSettingsChange((keys) => first.push([...keys]))
+  const offSecond = onSettingsChange((keys) => second.push([...keys]))
+  try {
+    const write = setSettings(db, { jobTimeoutMinutes: 9 })
+    assert.deepEqual(first, [], "an unchanged value reaches no listener")
+    assert.deepEqual(second, [])
+    assert.equal(write.clamped.length, 0)
+  } finally {
+    offFirst()
+    offSecond()
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a listener that unsubscribes stops hearing changes and leaves the others alone", () => {
+  const db = scratchDb()
+  const dropped: string[][] = []
+  const kept: string[][] = []
+  const offDropped = onSettingsChange((keys) => dropped.push([...keys]))
+  const offKept = onSettingsChange((keys) => kept.push([...keys]))
+  try {
+    setSettings(db, { maxWorkers: 3 })
+    assert.equal(dropped.length, 1)
+    offDropped()
+    offDropped()
+    setSettings(db, { maxWorkers: 4 })
+    assert.equal(dropped.length, 1, "the unsubscribed listener is silent")
+    assert.deepEqual(kept, [["maxWorkers"], ["maxWorkers"]], "the surviving listener keeps hearing every change")
+  } finally {
+    offKept()
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("clearing the settings listeners drops every registration at once", () => {
+  const db = scratchDb()
+  const first: string[][] = []
+  const second: string[][] = []
+  onSettingsChange((keys) => first.push([...keys]))
+  onSettingsChange((keys) => second.push([...keys]))
+  try {
+    onSettingsChange(undefined)
+    setSettings(db, { maxWorkers: 2 })
+    assert.deepEqual(first, [])
+    assert.deepEqual(second, [])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})

@@ -48,20 +48,29 @@ const cache = new Map<string, SettingValue>()
 
 type SettingsChangeListener = (changedKeys: readonly string[]) => void
 
-let changeListener: SettingsChangeListener | undefined
+const changeListeners: SettingsChangeListener[] = []
 
-export function onSettingsChange(listener: SettingsChangeListener | undefined): void {
-  changeListener = listener
+export function onSettingsChange(listener: SettingsChangeListener | undefined): () => void {
+  if (listener === undefined) {
+    changeListeners.length = 0
+    return () => {}
+  }
+  changeListeners.push(listener)
+  return () => {
+    const index = changeListeners.indexOf(listener)
+    if (index === -1) return
+    changeListeners.splice(index, 1)
+  }
 }
 
 function notifySettingsChange(changedKeys: readonly string[]): void {
   if (changedKeys.length === 0) return
-  const listener = changeListener
-  if (listener === undefined) return
-  try {
-    listener(changedKeys)
-  } catch {
-    return
+  for (const listener of [...changeListeners]) {
+    try {
+      listener(changedKeys)
+    } catch {
+      continue
+    }
   }
 }
 
