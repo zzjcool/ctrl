@@ -1,9 +1,9 @@
 import type { ServerResponse } from "node:http"
-import { DEFAULT_LIST_LIMIT, listJobs, readJobLogRaw } from "../jobs/store.ts"
+import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobView } from "../jobs/store.ts"
 import { sendJson } from "./http.ts"
-import { methodNotAllowed } from "./routes.ts"
+import { intParam, methodNotAllowed } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
 
 const SUMMARY_MAX_LINES = 15
@@ -14,7 +14,24 @@ export const DETAIL_MAX_CHARS = 60_000
 
 export const DETAIL_TAIL_CHARS = 400
 
-export function handleJobsRoute(response: ServerResponse, ctx: AppContext, method: string, id = ""): void {
+export function clampListLimit(raw: string | null): number {
+  const parsed = intParam(raw)
+  if (parsed === undefined || parsed <= 0) return DEFAULT_LIST_LIMIT
+  return Math.min(parsed, MAX_LIST_LIMIT)
+}
+
+export function clampListOffset(raw: string | null): number {
+  const parsed = intParam(raw)
+  return parsed === undefined || parsed <= 0 ? 0 : parsed
+}
+
+export function handleJobsRoute(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  id = "",
+  url?: URL,
+): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
@@ -23,13 +40,15 @@ export function handleJobsRoute(response: ServerResponse, ctx: AppContext, metho
     handleJobDetail(response, ctx, id)
     return
   }
+  const limit = clampListLimit(url?.searchParams.get("limit") ?? null)
+  const offset = clampListOffset(url?.searchParams.get("offset") ?? null)
   sendJson(response, 200, {
-    jobs: listJobs(ctx.agentHome, { limit: DEFAULT_LIST_LIMIT }).map((job) => jobSummary(job, ctx.agentHome)),
+    jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome)),
   })
 }
 
 function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string): void {
-  const job = listJobs(ctx.agentHome, { limit: DEFAULT_LIST_LIMIT }).find((candidate) => candidate.id === id)
+  const job = readJob(ctx.agentHome, id)
   if (job === undefined) {
     sendJson(response, 404, { error: `no such job: ${id}` })
     return

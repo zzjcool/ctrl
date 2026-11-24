@@ -189,7 +189,7 @@ export async function handleApiRequest(
     }
 
     if (segments[0] === "api" && segments[1] === "jobs") {
-      handleJobsRoute(response, ctx, method, segments[2] ?? "")
+      handleJobsRoute(response, ctx, method, segments[2] ?? "", url)
       return true
     }
 

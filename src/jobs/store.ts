@@ -17,6 +17,8 @@ export const DEFAULT_LIST_LIMIT = 20
 
 export const DEFAULT_STATUS_LIST = 10
 
+export const MAX_LIST_LIMIT = 200
+
 export type JobState = "running" | "exited" | "failed" | "killed" | "lost"
 
 export interface JobMeta {
@@ -240,15 +242,17 @@ export function listJobIds(agentHome: string): string[] {
 
 export function listJobs(
   agentHome: string,
-  opts: { limit?: number; now?: number } = {},
+  opts: { limit?: number; offset?: number; now?: number } = {},
 ): JobView[] {
   const now = opts.now ?? Date.now()
   const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : DEFAULT_LIST_LIMIT
+  const offset = opts.offset !== undefined && Number.isFinite(opts.offset) ? Math.max(0, Math.floor(opts.offset)) : 0
   const jobs = listJobIds(agentHome)
     .map((id) => readJob(agentHome, id, now))
     .filter((job): job is JobView => job !== undefined)
   jobs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
-  return limit > 0 ? jobs.slice(0, limit) : jobs
+  const window = offset > 0 ? jobs.slice(offset) : jobs
+  return limit > 0 ? window.slice(0, limit) : window
 }
 
 export function countRunning(agentHome: string, now: number = Date.now()): number {
