@@ -34,26 +34,42 @@ test("schedulerTokenBudget is a core setting with its own one million default", 
   assert.equal(SETTING_SPECS.filter((entry) => entry.key === "schedulerTokenBudget").length, 1)
 })
 
-test("the notes estimate the cap with a formula and a range instead of one fixed turn count", () => {
+test("the scheduler notes size the cap with a formula and point at the per-focus attempt cap", () => {
   const spec = settingSpec("schedulerTokenBudget")
   assert.ok(spec, "the registry must carry schedulerTokenBudget")
   const notes = spec.notes
   assert.doesNotMatch(notes, /\d+\.\d+ 个调度回合/, "a single fixed turn count goes stale as soon as the cache hit rate moves")
+  assert.doesNotMatch(notes, /约 \d+ 个回合/, "a single fixed turn count goes stale as soon as the cache hit rate moves")
   assert.equal(notes.includes("4.4"), false, "the old 4.4 turn estimate must be gone")
   assert.match(notes, /prompt/, "the notes must name the prompt side of the ledger")
   assert.match(notes, /cached/, "the notes must name the cached side of the ledger")
   assert.match(notes, /billable = \(prompt - cached\) \+ completion/, "the notes must spell out the billing formula")
   assert.match(notes, /0 表示不限制/, "zero must read as unlimited, not as a ban")
   assert.match(notes, /自然日切换/, "the notes must say the pause runs until the day flips")
-  assert.match(notes, /17~50/, "the capacity estimate must be a range")
-  assert.match(notes, /区间/, "the range must be called a range in words")
-  assert.match(notes, /10\.5 万/, "the measured average prompt must be in the notes")
-  assert.match(notes, /4\.8 万/, "the measured average cached prompt must be in the notes")
-  assert.match(notes, /5\.7 万/, "the measured average billable must be in the notes")
-  assert.match(notes, /46%~99%/, "the notes must say how far the cache hit rate floats")
+  assert.match(notes, /3\.7 千/, "the cached turn must be quoted from the current ledger")
+  assert.match(notes, /22\.7 万/, "the cold turn must be quoted from the current ledger")
+  assert.match(notes, /实测 n=19/, "the cached median must carry its sample size")
+  assert.match(notes, /实测 n=2/, "the cold start must carry its sample size")
+  assert.match(notes, /排除旧行/, "the numbers must be scoped to the rows that carry a cache column")
+  assert.match(notes, /\(预算 - 已用\) \/ 单回合成本/, "the capacity must stay a formula, not a number")
   assert.match(notes, /旧记录/, "the notes must warn about the old rows")
   assert.match(notes, /全额/, "the old rows must be described as billed in full")
   assert.doesNotMatch(notes, /22\.8/, "the stale per-turn average must be gone")
+})
+
+test("the notes name the per-focus attempt cap as the real control, not the budget", () => {
+  const spec = settingSpec("schedulerTokenBudget")
+  assert.ok(spec, "the registry must carry schedulerTokenBudget")
+  const notes = spec.notes
+  assert.match(notes, /schedulerMaxAttemptsPerDay/, "the attempt cap must be named as the real control")
+  assert.match(notes, /每条 focus/, "the attempt cap must read as per focus, not as a global three")
+  assert.match(notes, /每天 3 次/, "the per-focus cap of three must be stated")
+  assert.match(notes, /focus 越多当天总量越大/, "the notes must say the total grows with the focus count")
+  assert.match(notes, /兜底/, "the budget must be described as a last-resort backstop")
+  const attempts = settingSpec("schedulerMaxAttemptsPerDay")
+  assert.ok(attempts, "the registry must carry schedulerMaxAttemptsPerDay")
+  assert.equal(attempts.fallback(), 3, "the notes must match the per-focus cap of three")
+  assert.match(attempts.notes, /同一条 focus/, "the cap itself must be described per focus")
 })
 
 test("a zero budget never pauses the scheduler", () => {
