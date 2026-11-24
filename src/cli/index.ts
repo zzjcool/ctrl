@@ -55,11 +55,11 @@ interface Flags {
 
   piExtension: string
 
-  maxWorkers: number
+  maxWorkers?: number
 
-  jobTimeoutMinutes: number
+  jobTimeoutMinutes?: number
 
-  stallMinutes: number
+  stallMinutes?: number
   maxSteps: number
 
   heartbeatMinutes: number
@@ -94,12 +94,13 @@ Serve options:
   --workspace <dir>  directory the agent works in (default: current directory)
   --pi-bin <path>    the pi binary a worker is spawned as (default ${DEFAULT_PI_BIN})
   --pi-provider <p>  provider a worker passes to pi (default ${DEFAULT_PI_PROVIDER})
-  --max-workers <n>  how many workers may run at once (default ${DEFAULT_MAX_WORKERS})
+  --max-workers <n>  how many workers may run at once when the settings page
+                     has no value yet (default ${DEFAULT_MAX_WORKERS}; settings win)
   --job-timeout <m>  kill a worker that has run longer than m minutes, and report it
-                     (default ${DEFAULT_JOB_TIMEOUT_MINUTES}; 0 = no limit)
+                     (default ${DEFAULT_JOB_TIMEOUT_MINUTES}; 0 = no limit; settings win)
   --stall-minutes <m>
                      kill a worker that wrote nothing to its log for m minutes
-                     (default ${DEFAULT_STALL_MINUTES}; 0 = off)
+                     (default ${DEFAULT_STALL_MINUTES}; 0 = off; settings win)
   --max-steps <n>    tool-loop budget per turn (default ${DEFAULT_MAX_STEPS})
   --heartbeat <m>    wake on its own after m idle minutes to look at focus and
                      pending proposals (default ${DEFAULT_HEARTBEAT_IDLE_MINUTES}; 0 = off)
@@ -140,9 +141,6 @@ export function parseArgs(argv: string[]): Flags {
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
     piExtension: "",
-    maxWorkers: DEFAULT_MAX_WORKERS,
-    jobTimeoutMinutes: DEFAULT_JOB_TIMEOUT_MINUTES,
-    stallMinutes: DEFAULT_STALL_MINUTES,
     maxSteps: DEFAULT_MAX_STEPS,
     heartbeatMinutes: DEFAULT_HEARTBEAT_IDLE_MINUTES,
     heartbeatBudget: DEFAULT_HEARTBEAT_TOKEN_BUDGET,
@@ -527,9 +525,9 @@ async function serveCommand(flags: Flags): Promise<number> {
       piBin: flags.piBin,
       piProvider: flags.piProvider,
       ...(flags.piExtension !== "" ? { piExtension: flags.piExtension } : {}),
-      maxWorkers: flags.maxWorkers,
-      jobTimeoutMinutes: flags.jobTimeoutMinutes,
-      stallMinutes: flags.stallMinutes,
+      ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
+      ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
+      ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
       maxSteps: flags.maxSteps,
       heartbeatIdleMinutes: flags.heartbeatMinutes,
       heartbeatBudget: flags.heartbeatBudget,

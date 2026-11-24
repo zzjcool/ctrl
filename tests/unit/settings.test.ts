@@ -25,6 +25,11 @@ import {
 } from "../../src/settings/settings.ts"
 
 const EXPECTED_KEYS = [
+  "maxWorkers",
+  "maxQueuedJobs",
+  "jobTimeoutMinutes",
+  "stallMinutes",
+  "stallGraceMs",
   "jobStatusWaitMs",
   "jobStatusMaxWaitMs",
   "maxRecall",

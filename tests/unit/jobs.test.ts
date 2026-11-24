@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, before, test } from "node:test"
+import { after, before, beforeEach, test } from "node:test"
 import type { TestContext } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { DEFAULT_MAX_QUEUED_JOBS, JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
@@ -25,6 +25,7 @@ import {
 import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
+import { resetSettings, seedSettings } from "./settings-harness.ts"
 
 const FAKE_PI_SOURCE = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -87,7 +88,6 @@ function makeRunner(opts: Partial<RunnerConfig> = {}): JobRunner {
     agentHome,
     piBin: fakePi,
     piProvider: "any-endpoint",
-    maxWorkers: 3,
     model: "test-model",
     thinking: "max",
     piExtension: "",
@@ -184,6 +184,10 @@ async function seedJobIn(
 async function seedJob(id: string, startedAt: string, meta: Partial<JobMeta> = {}): Promise<string> {
   return await seedJobIn(agentHome, id, meta, startedAt)
 }
+
+beforeEach(() => {
+  resetSettings()
+})
 
 before(async () => {
   const dir = await scratchDir("ctrl-fake-pi-")
@@ -353,7 +357,8 @@ test("delegate past the concurrency cap queues the job instead of refusing it", 
 
 test("the queue starts jobs the moment a slot frees up, oldest first", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
-  const runner = makeRunner({ maxWorkers: 1 })
+  seedSettings({ maxWorkers: 1 })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     const holder = runner.delegate({ task: "fifo holder" }, work)
@@ -383,7 +388,8 @@ test("the queue starts jobs the moment a slot frees up, oldest first", async () 
 
 test("the queue caps at eight jobs and keeps the eight that are already waiting", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
-  const runner = makeRunner({ maxWorkers: 1 })
+  seedSettings({ maxWorkers: 1 })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     runner.delegate({ task: "full queue holder" }, work)
@@ -416,7 +422,8 @@ test("the queue caps at eight jobs and keeps the eight that are already waiting"
 
 test("delegating the same task twice while it waits answers with the queued job", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
-  const runner = makeRunner({ maxWorkers: 1 })
+  seedSettings({ maxWorkers: 1 })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     runner.delegate({ task: "dedupe holder" }, work)
@@ -443,11 +450,11 @@ test("a fresh runner starts the jobs it finds queued, and leaves none behind", a
   await seedJobIn(home, newer, { queuedAt: queuedAt - 1_000, pid: 0, cwd: work, task: "resume two" })
   assert.equal(countQueuedJobs(home), 2)
 
+  seedSettings({ maxWorkers: 2 })
   const runner = new JobRunner({
     agentHome: home,
     piBin: fakePi,
     piProvider: "any-endpoint",
-    maxWorkers: 2,
     model: "test-model",
     thinking: "max",
     piExtension: "",
@@ -470,7 +477,8 @@ test("a fresh runner starts the jobs it finds queued, and leaves none behind", a
 
 test("stopping a queued job cancels it without signalling anything", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
-  const runner = makeRunner({ maxWorkers: 1 })
+  seedSettings({ maxWorkers: 1 })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     const holder = runner.delegate({ task: "cancel holder" }, work)
@@ -632,7 +640,8 @@ test("pumpQueue is public, so the boot path starts the queue itself", async () =
 
 test("the queued delegate answer says it will be woken, so the agent does not poll", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
-  const runner = makeRunner({ maxWorkers: 1 })
+  seedSettings({ maxWorkers: 1 })
+  const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     runner.delegate({ task: "wake holder" }, work)
@@ -779,7 +788,8 @@ test("the sweep leaves a worker alone until it is actually past the timeout", as
   const work = await scratchDir("ctrl-jobs-work-")
   try {
 
-    const unlimited = makeRunner({ jobTimeoutMinutes: 0 })
+    seedSettings({ jobTimeoutMinutes: 0 })
+    const unlimited = makeRunner()
     assert.equal(unlimited.jobTimeoutMinutes, 0)
     assert.deepEqual(await unlimited.sweepTimeouts(Date.now() + 365 * 24 * 60 * 60_000), [])
 
@@ -788,12 +798,13 @@ test("the sweep leaves a worker alone until it is actually past the timeout", as
     const id = idOf(reply.output)
 
     const startedAt = Date.parse(readJobMeta(agentHome, id)?.startedAt ?? "")
+    assert.deepEqual(await unlimited.sweepTimeouts(startedAt + 365 * 24 * 60 * 60_000), [])
+    assert.equal(readJob(agentHome, id)?.state, "running", "0 disables the sweep")
+
+    seedSettings({ jobTimeoutMinutes: 30 })
     assert.deepEqual(await runner.sweepTimeouts(startedAt + 30 * 60_000), [], "elapsed == timeout is not over")
     assert.deepEqual(await runner.sweepTimeouts(), [])
     assert.equal(readJob(agentHome, id)?.state, "running")
-
-    assert.deepEqual(await unlimited.sweepTimeouts(startedAt + 365 * 24 * 60 * 60_000), [])
-    assert.equal(readJob(agentHome, id)?.state, "running", "0 disables the sweep")
 
     await runner.stop(id)
     assert.equal(readJob(agentHome, id)?.state, "killed")
@@ -863,7 +874,7 @@ test("the stall sweep leaves a young worker and a busy worker alone", async () =
   }
 })
 
-test("--stall-minutes 0 turns the stall sweep off", async () => {
+test("stallMinutes 0 turns the stall sweep off", async () => {
   setEnv({ FAKE_PI_SLEEP: "30" })
   const work = await scratchDir("ctrl-jobs-work-")
   try {
@@ -876,12 +887,13 @@ test("--stall-minutes 0 turns the stall sweep off", async () => {
     await utimes(jobPaths(agentHome, id).logPath, quietSince, quietSince)
     updateJobMeta(agentHome, id, { startedAt: quietSince.toISOString() })
 
-    const off = makeRunner({ stallMinutes: 0 })
-    assert.equal(off.stallMinutes, 0)
-    assert.deepEqual(await off.sweepStalls(), [])
+    seedSettings({ stallMinutes: 0 })
+    assert.equal(runner.stallMinutes, 0)
+    assert.deepEqual(await runner.sweepStalls(), [])
     assert.equal(readJob(agentHome, id)?.state, "running")
 
-    await runner.stop(id)
+    seedSettings({ stallMinutes: 8 })
+    assert.deepEqual(await runner.sweepStalls(), [id], "raising it back re-arms the sweep")
     assert.equal(readJob(agentHome, id)?.state, "killed")
   } finally {
     setEnv({})

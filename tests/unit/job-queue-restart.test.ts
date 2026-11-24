@@ -8,6 +8,7 @@ import { attachLiveJobs } from "../../src/jobs/attach.ts"
 import { JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import { jobPaths, listJobs, readJob, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta } from "../../src/jobs/store.ts"
+import { resetSettings, seedSettings } from "./settings-harness.ts"
 
 const START = Date.parse("2026-11-24T12:00:00.000Z")
 
@@ -90,12 +91,13 @@ function spyPump(runner: JobRunner): PumpSpy {
 }
 
 function makeRunner(home: string, maxWorkers: number): JobRunner {
+  resetSettings()
+  seedSettings({ maxWorkers })
   return new JobRunner({
     agentHome: home,
     piBin: fakePi,
     piProvider: "any-endpoint",
     piExtension: "",
-    maxWorkers,
     model: "test-model",
     thinking: "max",
   })
