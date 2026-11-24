@@ -100,7 +100,7 @@ test("the scheduler wires its own setting and bills the uncached side of the led
   )
   assert.match(server, /todayBillableTokensByKind\(db, \["scheduler"\]\)/, "the pause must bill uncached tokens")
   const block = server.slice(server.indexOf("budget: () => {"))
-  const head = block.slice(0, block.indexOf("start: (text)"))
+  const head = block.slice(0, block.indexOf("start: (text, settled)"))
   assert.equal(head.includes("heartbeat"), false, "the scheduler budget must not read the heartbeat budget")
   assert.equal(head.includes("budgetExhausted"), false, "the old boolean dependency must be gone")
 })

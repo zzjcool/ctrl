@@ -56,7 +56,7 @@ function jobMeta(home: string, exited: boolean): string {
     model: "fake-model",
     thinking: "off",
     startedAt: "2026-11-23T10:10:10.000Z",
-    pid: 4242,
+    pid: process.pid,
     ...(exited ? { exitedAt: "2026-11-23T10:20:00.000Z", code: 0 } : {}),
   })
 }

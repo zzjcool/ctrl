@@ -19,9 +19,9 @@ import {
   isStale,
   listFocus,
   listFocusForPrompt,
+  noteFocusExhausted,
   openFocusCount,
   resolveRef,
-  upsertFocusStrict,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
@@ -59,8 +59,8 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
   createScheduler,
   schedulerAttemptKey,
-  schedulerBlockedWhy,
   schedulerBudgetState,
+  schedulerExhaustedWhy,
 } from "./scheduler.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
@@ -511,10 +511,19 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"]))
           return schedulerBudgetState(todayTokens, todayBillableTokens, budget)
         },
-        start: (text) => {
+        start: (text, settled) => {
           try {
             const log = openSession(LOG_ID, { home: ensured.home })
-            return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "scheduler"))
+            const before = log.events().length
+            return ctx.turns.start(LOG_ID, async (signal) => {
+              try {
+                await runTurn(ctx, log, text, signal, "scheduler")
+                settled(!turnFailedSince(log, before))
+              } catch (error) {
+                settled(false)
+                throw error
+              }
+            })
           } catch (error) {
             process.stderr.write(`ctrl: scheduler could not start a turn: ${errorMessage(error)}\n`)
             return false
@@ -536,18 +545,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler attempt not saved: ${errorMessage(error)}\n`)
           }
         },
-        markBlocked: (focusId, why) => {
+        markExhausted: (focusId, why) => {
           const db = memory.handle()
           if (db === undefined) return
           try {
-            upsertFocusStrict(db, {
-              id: focusId,
-              state: "blocked",
-              why,
-              blockedBy: [{ kind: "user", note: why }],
-            })
+            noteFocusExhausted(db, focusId, why)
           } catch (error) {
-            process.stderr.write(`ctrl: scheduler could not block ${focusId}: ${errorMessage(error)}\n`)
+            process.stderr.write(`ctrl: scheduler could not note ${focusId}: ${errorMessage(error)}\n`)
           }
         },
       },
@@ -616,6 +620,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     return proposal
   }
   return ctx
+}
+
+function turnFailedSince(log: ReturnType<typeof openSession>, before: number): boolean {
+  return log
+    .events()
+    .slice(before)
+    .some((event) => event.type === "error" && event.data.fatal === true)
 }
 
 function resolveSchedulerRef(memory: MemoryIndex, agentHome: string, ref: BlockedRef): ResolvedRef {

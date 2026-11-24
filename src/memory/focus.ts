@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { readJobMeta } from "../jobs/store.ts"
+import { deriveState, readJobMeta } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
 import { isRecord } from "./events.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
@@ -9,7 +9,7 @@ export const FOCUS_STATES = ["open", "doing", "blocked", "review", "done", "drop
 export type FocusState = (typeof FOCUS_STATES)[number]
 export const DEFAULT_FOCUS_STATE: FocusState = "open"
 
-export const TERMINAL_FOCUS_STATES = ["done", "dropped"] as const
+export const TERMINAL_FOCUS_STATES = ["done", "dropped", "review"] as const
 export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
 
 export const FOCUS_ORDER: Record<FocusState, number> = {
@@ -261,7 +261,11 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
     const meta = agentHome === undefined ? undefined : readJobMeta(agentHome, ref.id)
     if (meta === undefined) return { kind: ref.kind, id: ref.id, met: false, detail: "missing" }
     const exited = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
-    if (!exited) return { kind: ref.kind, id: ref.id, met: false, detail: "running" }
+    if (!exited) {
+      const state = deriveState(meta)
+      const live = state === "running" || state === "queued"
+      return { kind: ref.kind, id: ref.id, met: !live, detail: state }
+    }
     const code = typeof meta.code === "number" ? String(meta.code) : "?"
     return { kind: ref.kind, id: ref.id, met: true, detail: `exit=${code}` }
   }
@@ -554,6 +558,13 @@ export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): Fo
   }
 
   return upsertFocus(db, { ...input, ...(id !== undefined ? { id } : {}), state })
+}
+
+export function noteFocusExhausted(db: DatabaseSync, id: string, why: string): FocusItem | undefined {
+  const note = cleanFocusField(why)
+  if (note === undefined) return getFocus(db, id)
+  db.prepare("UPDATE focus SET why = ? WHERE id = ?").run(note, id)
+  return getFocus(db, id)
 }
 
 export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {

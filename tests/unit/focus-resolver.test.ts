@@ -49,7 +49,7 @@ function writeJobMeta(dir: string, id: string, meta: Record<string, unknown>): v
       model: "fake-model",
       thinking: "off",
       startedAt: "2026-11-23T10:10:10.000Z",
-      pid: 4242,
+      pid: process.pid,
       ...meta,
     }),
   )

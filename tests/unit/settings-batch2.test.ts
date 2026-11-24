@@ -275,7 +275,7 @@ interface SchedulerHarness {
 function schedulerHarness(): SchedulerHarness {
   const clock = { now: NOW }
   const starts: string[] = []
-  const blocked: string[] = []
+  const exhausted: string[] = []
   const attempts = new Map<string, number>()
   const items: FocusItem[] = [{ id: "f1", text: "条目 f1", state: "open", updatedAt: "2026-11-20T00:00:00.000Z" }]
   const deps: SchedulerDeps = {
@@ -294,8 +294,8 @@ function schedulerHarness(): SchedulerHarness {
     writeAttempts: (id, day, n) => {
       attempts.set(`${id}:${day}`, n)
     },
-    markBlocked: (id) => {
-      blocked.push(id)
+    markExhausted: (id) => {
+      exhausted.push(id)
     },
   }
   return { deps, clock, starts }

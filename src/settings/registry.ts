@@ -369,9 +369,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "scheduler 每条 focus 每天尝试上限",
     unit: "次",
     notes:
-      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就标 blocked、转人工，默认 3 次。" +
-      "调大：难题能多试几次再交给人；调小：更快放弃、不在同一条上反复烧额度。" +
-      "0 表示不限次数（不再自动转人工）。它每次派发判断时重新读，改完立刻生效、不用重启。",
+      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就记一条 why 留在 open，第二天自动复活，默认 3 次。" +
+      "调大：难题能多试几次；调小：更快把当天的额度留给别的条目。" +
+      "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",
   },
   {
     key: "schedulerTickMs",

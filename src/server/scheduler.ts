@@ -13,6 +13,10 @@ export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
 
 export const DEFAULT_SCHEDULER_TICK_MS = 300_000
 
+export const SCHEDULER_SKIP_LOG_MS = 600_000
+
+export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
+
 export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
 
 export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
@@ -28,11 +32,11 @@ export interface SchedulerDeps {
   turnRunning: () => boolean
   jobRunning: () => boolean
   budget: () => SchedulerBudgetState
-  start: (text: string) => boolean
+  start: (text: string, settled: (ok: boolean) => void) => boolean
   log: (line: string) => void
   readAttempts: (focusId: string, day: string) => number
   writeAttempts: (focusId: string, day: string, n: number) => void
-  markBlocked: (focusId: string, why: string) => void
+  markExhausted: (focusId: string, why: string) => void
 }
 
 export interface SchedulerOptions {
@@ -92,8 +96,8 @@ export function schedulerAttemptKey(focusId: string, day: string): string {
   return `${SCHEDULER_ATTEMPT_PREFIX}:${focusId}:${day}`
 }
 
-export function schedulerBlockedWhy(maxAttempts: number): string {
-  return `自动调度 ${maxAttempts} 次未完成，转人工`
+export function schedulerExhaustedWhy(maxAttempts: number): string {
+  return `今日自动调度 ${maxAttempts} 次未完成，明天自动重试`
 }
 
 export function schedulableState(state: FocusItem["state"]): boolean {
@@ -174,6 +178,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let notified = 0
   let dispatched = 0
   let lastDispatchAt: number | null = null
+  let lastSkipLogAt: number | null = null
   let lastSource: SchedulerSource = "focus"
 
   function fire(): void {
@@ -190,8 +195,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       timer = undefined
     }
     try {
-      if (deps.turnRunning() || deps.jobRunning()) return false
       const now = currentMs()
+      if (deps.turnRunning() || deps.jobRunning()) {
+        noteSkip(now)
+        return false
+      }
       const cooldownMs = currentCooldownMs()
       const maxAttemptsPerDay = currentMaxAttempts()
       if (lastDispatchAt !== null && now - lastDispatchAt < cooldownMs) return false
@@ -211,14 +219,33 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       if (used >= maxAttemptsPerDay) return false
       const refs = (next.blockedBy ?? []).map((ref) => deps.resolveRef(ref))
       const text = schedulerMessage(next, unlockedBy(items, next.id), schedulerReasons(refs))
-      if (!deps.start(text)) return false
+      let recorded = false
+      let outcome: boolean | undefined
+      const giveBack = (): void => {
+        if (!recorded) return
+        recorded = false
+        try {
+          deps.writeAttempts(next.id, day, used)
+        } catch (error) {
+          deps.log(`scheduler could not give back the attempt for ${next.id}: ${errorMessage(error)}`)
+        }
+        deps.log(`scheduler attempt for ${next.id} given back after a failed turn`)
+      }
+      const settle = (ok: boolean): void => {
+        if (outcome !== undefined) return
+        outcome = ok
+        if (!ok) giveBack()
+      }
+      if (!deps.start(text, settle)) return false
       dispatched += 1
       lastDispatchAt = now
       const cap = Number.isFinite(maxAttemptsPerDay) ? String(maxAttemptsPerDay) : "∞"
       deps.log(`scheduler dispatched ${next.id} from ${lastSource} (attempt ${used + 1}/${cap})`)
       try {
         deps.writeAttempts(next.id, day, used + 1)
-        if (used + 1 >= maxAttemptsPerDay) deps.markBlocked(next.id, schedulerBlockedWhy(maxAttemptsPerDay))
+        recorded = true
+        if (outcome === false) giveBack()
+        else if (used + 1 >= maxAttemptsPerDay) deps.markExhausted(next.id, schedulerExhaustedWhy(maxAttemptsPerDay))
       } catch (error) {
         deps.log(`scheduler could not record the attempt for ${next.id}: ${errorMessage(error)}`)
       }
@@ -227,6 +254,12 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       deps.log(`scheduler tick failed: ${errorMessage(error)}`)
       return false
     }
+  }
+
+  function noteSkip(now: number): void {
+    if (lastSkipLogAt !== null && now - lastSkipLogAt < SCHEDULER_SKIP_LOG_MS) return
+    lastSkipLogAt = now
+    deps.log(SCHEDULER_SKIP_LINE)
   }
 
   function idle(items: FocusItem[], now: number, maxAttempts: number): void {
@@ -311,7 +344,7 @@ function refPhrase(ref: ResolvedRef): string {
 }
 
 function isTerminal(state: FocusItem["state"]): boolean {
-  return state === "done" || state === "dropped"
+  return state === "done" || state === "dropped" || state === "review"
 }
 
 function oneLine(text: string): string {

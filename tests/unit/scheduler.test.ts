@@ -63,7 +63,7 @@ interface Harness {
   clock: Clock
   starts: string[]
   logs: string[]
-  blocked: Array<{ id: string; why: string }>
+  exhausted: Array<{ id: string; why: string }>
   attempts: Map<string, number>
 }
 
@@ -74,7 +74,7 @@ function harness(
   const clock: Clock = { now: NOW, turn: false, job: false, budgetTokens: 0, budgetBillable: 0, budgetLimit: BUDGET }
   const starts: string[] = []
   const logs: string[] = []
-  const blocked: Array<{ id: string; why: string }> = []
+  const exhausted: Array<{ id: string; why: string }> = []
   const attempts = new Map<string, number>()
   const deps: SchedulerDeps = {
     now: () => clock.now,
@@ -94,11 +94,11 @@ function harness(
     writeAttempts: (id, day, n) => {
       attempts.set(schedulerAttemptKey(id, day), n)
     },
-    markBlocked: (id, why) => {
-      blocked.push({ id, why })
+    markExhausted: (id, why) => {
+      exhausted.push({ id, why })
     },
   }
-  return { deps, clock, starts, logs, blocked, attempts }
+  return { deps, clock, starts, logs, exhausted, attempts }
 }
 
 function attemptsFor(h: Harness, id: string): number {
@@ -124,7 +124,7 @@ test("no ready item means no turn, and the idle log counts what is waiting", () 
     notifyAll(scheduler)
     assert.equal(scheduler.tick(), false)
     assert.deepEqual(h.starts, [])
-    assert.deepEqual(h.blocked, [])
+    assert.deepEqual(h.exhausted, [])
     assert.equal(scheduler.stats().dispatched, 0)
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
     assert.ok(idle !== undefined, JSON.stringify(h.logs))
@@ -177,7 +177,7 @@ test("events inside the cooldown collapse into the one turn already sent", () =>
   }
 })
 
-test("three failed attempts a day mark the item blocked and it stops being picked", () => {
+test("three attempts a day note the spent quota and the next day starts over", () => {
   const items = [item("f1", { state: "doing" })]
   const h = harness(items)
   const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: MINUTE, maxAttemptsPerDay: 3 })
@@ -188,15 +188,20 @@ test("three failed attempts a day mark the item blocked and it stops being picke
       h.clock.now += MINUTE + 1
     }
     assert.equal(h.starts.length, 3)
-    assert.deepEqual(h.blocked, [{ id: "f1", why: "自动调度 3 次未完成，转人工" }])
+    assert.deepEqual(h.exhausted, [{ id: "f1", why: "今日自动调度 3 次未完成，明天自动重试" }])
 
     assert.equal(scheduler.tick(), false)
     assert.equal(h.starts.length, 3)
     assert.equal(scheduler.stats().dispatched, 3)
-    assert.deepEqual(h.blocked.length, 1)
+    assert.deepEqual(h.exhausted.length, 1)
+    assert.equal(items[0].state, "doing", "a spent quota never rewrites the state")
 
     const attempts = (id: string) => attemptsFor(h, id)
     assert.equal(pickNext(items, resolver(), attempts, 3), undefined)
+
+    h.clock.now += MINUTE * 60 * 24
+    assert.equal(scheduler.tick(), true, "the next day brings the item back")
+    assert.equal(h.starts.length, 4)
   } finally {
     scheduler.stop()
   }
@@ -271,7 +276,7 @@ test("a refused start writes no attempt and moves no dispatch stamp", () => {
     assert.equal(h.attempts.size, 0)
     assert.equal(scheduler.stats().lastDispatchAt, null)
     assert.equal(scheduler.stats().dispatched, 0)
-    assert.deepEqual(h.blocked, [])
+    assert.deepEqual(h.exhausted, [])
 
     h.clock.now = NOW + 59_000
     assert.equal(scheduler.tick(), false)
