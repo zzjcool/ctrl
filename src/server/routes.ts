@@ -9,6 +9,7 @@ import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
+import { SETTINGS_PATH, SettingsError, describeSettings, setSettings } from "../settings/settings.ts"
 import { createTools } from "../tools/index.ts"
 import { LOG_ID } from "./agents.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
@@ -218,6 +219,11 @@ export async function handleApiRequest(
       return true
     }
 
+    if (url.pathname === SETTINGS_PATH) {
+      await handleSettingsRoute(request, response, ctx, method)
+      return true
+    }
+
     notFound(response)
     return true
   } catch (error) {
@@ -252,6 +258,35 @@ async function handleDevModeRoute(
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
   writeDevMode(db, body.devMode)
   sendJson(response, 200, { devMode: readDevMode(db) })
+}
+
+async function handleSettingsRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+): Promise<void> {
+  const db = ctx.memory.handle()
+  if (method === "GET") {
+    sendJson(response, 200, { settings: describeSettings() })
+    return
+  }
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const body = await readJson(request)
+  const values = body.values
+  if (typeof values !== "object" || values === null || Array.isArray(values)) {
+    throw new HttpError(400, "values must be an object mapping setting keys to values")
+  }
+  if (db === undefined) throw new HttpError(503, "memory database unavailable")
+  try {
+    sendJson(response, 200, setSettings(db, values as Record<string, unknown>))
+  } catch (error) {
+    if (error instanceof SettingsError) throw new HttpError(error.status, error.message)
+    throw error
+  }
 }
 
 async function handleMemoryStoreRoutes(
