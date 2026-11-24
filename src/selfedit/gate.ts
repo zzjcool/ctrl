@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { readJobLog, readJobMeta } from "../jobs/store.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
@@ -581,20 +581,33 @@ export class SelfEditGate {
     const holder = await gitWorktreeForBranch(this.repoRoot, pending.branch)
     if (holder !== undefined) {
       if (sameDirectory(holder, this.repoRoot)) return this.repoRoot
-      if (existsSync(holder)) return holder
+      if (await this.isWorktreeOf(holder, pending.branch, holder)) return holder
       await gitWorktreePrune(this.repoRoot)
     }
-    if (pending.worktree !== undefined && existsSync(pending.worktree)) return pending.worktree
+    const recorded = pending.worktree
+    if (recorded !== undefined && (await this.isWorktreeOf(recorded, pending.branch, holder))) return recorded
     if (!this.useWorktree) return this.repoRoot
+    if (recorded !== undefined && existsSync(recorded)) throw this.refuseSettle(pending, recorded)
     throw this.refuseSettle(pending)
   }
 
-  private refuseSettle(pending: PendingEdit): GateError {
-    return new GateError(
-      409,
-      `refusing to settle ${pending.branch}: no worktree for that branch could be found — the worktree may have been reclaimed and the changes may still be on disk, so ${this.repoRoot} was left untouched`,
-      SETTLE_REFUSED_CODE,
-    )
+  private async isWorktreeOf(dir: string, branch: string, holder: string | undefined): Promise<boolean> {
+    if (sameDirectory(dir, this.repoRoot)) return true
+    const top = await git(dir, ["rev-parse", "--show-toplevel"])
+    if (!top.ok || top.stdout.trim() === "" || !sameDirectory(top.stdout.trim(), dir)) return false
+    const repoGit = await git(this.repoRoot, ["rev-parse", "--git-common-dir"])
+    const dirGit = await git(dir, ["rev-parse", "--git-common-dir"])
+    if (!repoGit.ok || !dirGit.ok || repoGit.stdout.trim() === "" || dirGit.stdout.trim() === "") return false
+    if (!sameDirectory(resolve(this.repoRoot, repoGit.stdout.trim()), resolve(dir, dirGit.stdout.trim()))) return false
+    if (holder !== undefined) return sameDirectory(holder, dir)
+    return (await gitBranch(dir)) === branch
+  }
+
+  private refuseSettle(pending: PendingEdit, stray?: string): GateError {
+    const reason = stray === undefined
+      ? `no worktree for that branch could be found — the worktree may have been reclaimed and the changes may still be on disk, so ${this.repoRoot} was left untouched`
+      : `${stray} exists but is not a worktree of ${this.repoRoot} on ${pending.branch} — it is probably an empty leftover directory, so it was not used as the settle root and ${this.repoRoot} was left untouched`
+    return new GateError(409, `refusing to settle ${pending.branch}: ${reason}`, SETTLE_REFUSED_CODE)
   }
 
   private keptWorktreeNote(root: string, message: string): string {

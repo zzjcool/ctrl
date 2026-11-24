@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, realpathSync, symlinkSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -466,4 +466,182 @@ test("a refused settle keeps the unreachable worktree and its change on disk", a
     "42",
     "the only copy of the change survives the refusal",
   )
+})
+
+interface HollowPending {
+  repo: string
+  db: DatabaseSync
+  branch: string
+  worktree: string
+  jobId: string
+}
+
+async function hollowPending(): Promise<HollowPending> {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-hardening-hollow-")
+  const branch = "self/20261122-094500"
+  await mustGit(repo, ["branch", branch])
+  const worktree = path.join(home, "worktrees", branch)
+  await mkdir(worktree, { recursive: true })
+  const jobId = "job-hollow-worktree"
+  claimPendingEdit(db, {
+    proposalId: "20261122-094500",
+    jobId,
+    branch,
+    base: "main",
+    task: "add the answer file",
+    createdAt: NOW.toISOString(),
+    worktree,
+  })
+  return { repo, db, branch, worktree, jobId }
+}
+
+interface StalePending {
+  repo: string
+  db: DatabaseSync
+  branch: string
+  worktree: string
+  stale: string
+  jobId: string
+}
+
+async function stalePending(): Promise<StalePending> {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-hardening-stale-")
+  const branch = "self/20261122-095500"
+  const worktree = path.join(home, "worktrees", branch)
+  await mustGit(repo, ["worktree", "add", "-q", "-b", branch, worktree, "HEAD"])
+  await writeFile(path.join(worktree, "answer.txt"), "42\n", "utf8")
+  const stale = path.join(home, "stale", branch)
+  await mkdir(stale, { recursive: true })
+  const jobId = "job-stale-worktree"
+  claimPendingEdit(db, {
+    proposalId: "20261122-095500",
+    jobId,
+    branch,
+    base: "main",
+    task: "add the answer file",
+    createdAt: NOW.toISOString(),
+    worktree: stale,
+  })
+  return { repo, db, branch, worktree, stale, jobId }
+}
+
+test("a settle is refused when the recorded worktree path is an empty shell", async () => {
+  const fixture = await hollowPending()
+  assert.deepEqual(await readdir(fixture.worktree), [], "the recorded path really is an empty shell")
+  const baseHead = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db, worktree: true })
+  const spy = await gitSpy()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `the live repo was checked out: ${calls.join(" | ")}`,
+  )
+  assert.deepEqual(calls.filter((call) => call.includes("add -A")), [], `git add -A ran: ${calls.join(" | ")}`)
+  assert.deepEqual(calls.filter((call) => call.includes("commit -m")), [], `git commit ran: ${calls.join(" | ")}`)
+  assert.deepEqual(
+    calls.filter((call) => call.includes("worktree remove")),
+    [],
+    `git worktree remove ran: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "failed", `an empty shell is never a settle root: ${String(proposal.reason)}`)
+  assert.equal(proposal.reason, "settle_refused", "the empty shell is a refusal, not a silent no_changes")
+  const error = String(proposal.error ?? "")
+  assert.ok(error.includes(fixture.worktree), `the error names the empty shell: ${error}`)
+  assert.match(error, /not a worktree of/)
+  assert.match(error, /left untouched/)
+  assert.deepEqual(await readdir(fixture.worktree), [], "the empty shell is left alone, never filled in")
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim(), baseHead, "the live repo HEAD never moved")
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(), "main")
+  assert.deepEqual(listPendingEdits(fixture.db), [], "the refused settle still releases the pending row")
+})
+
+test("a settle still accepts a recorded worktree path git really knows", async () => {
+  const fixture = await lostWorktree({ recordWorktree: true })
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const spy = await gitSpy({ failWorktreeList: true })
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `the live repo was checked out: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(fixture.repo, ["show", `${fixture.branch}:answer.txt`])).trim(), "42")
+  assert.equal(existsSync(fixture.worktree), false, "a settled worktree is removed")
+})
+
+test("a worktree-disabled gate still settles in the live repo when the recorded path is an empty shell", async () => {
+  const fixture = await hollowPending()
+  await writeFile(path.join(fixture.repo, "answer.txt"), "42\n", "utf8")
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db, worktree: false })
+  const spy = await gitSpy()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.ok(
+    calls.some((call) => call.includes(`checkout ${fixture.branch}`)),
+    `a worktree-disabled gate checks the branch out in the live repo: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(fixture.repo, ["show", `${fixture.branch}:answer.txt`])).trim(), "42")
+  assert.deepEqual(await readdir(fixture.worktree), [], "the empty shell is never used as the settle root")
+})
+
+test("settle follows the worktree git names for the branch, not a stale recorded path", async () => {
+  const fixture = await stalePending()
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db, worktree: true })
+  const spy = await gitSpy()
+  const baseHead = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
+
+  const calls = await spy.calls()
+  assert.ok(calls.some((call) => call.includes("worktree list")), "the holder is looked up through git")
+  assert.deepEqual(
+    calls.filter((call) => call.includes(`checkout ${fixture.branch}`)),
+    [],
+    `the live repo was checked out: ${calls.join(" | ")}`,
+  )
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "open")
+  assert.equal(proposal.reason, "green")
+  assert.equal((await mustGit(fixture.repo, ["show", `${fixture.branch}:answer.txt`])).trim(), "42")
+  assert.equal((await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim(), baseHead, "the live repo HEAD never moved")
+  assert.equal(existsSync(fixture.worktree), false, "the git-named worktree is settled and removed")
+  assert.deepEqual(await readdir(fixture.stale), [], "the stale recorded path is never used as the settle root")
+})
+
+test("an empty shell and a missing worktree are refused with different messages", async () => {
+  const missing = await lostWorktree({ forgetInGit: true })
+  const missingGate = makeGate({ repo: missing.repo, db: missing.db, worktree: true })
+  const missingProposal = await missingGate.handleExit({ id: missing.jobId, code: 0 })
+  const hollow = await hollowPending()
+  const hollowGate = makeGate({ repo: hollow.repo, db: hollow.db, worktree: true })
+  const hollowProposal = await hollowGate.handleExit({ id: hollow.jobId, code: 0 })
+
+  assert.equal(missingProposal?.reason, "settle_refused")
+  assert.equal(hollowProposal?.reason, "settle_refused")
+  const missingError = String(missingProposal?.error ?? "")
+  const hollowError = String(hollowProposal?.error ?? "")
+  assert.notEqual(missingError, hollowError, "an empty shell is refused for a different reason than a missing worktree")
+  assert.match(missingError, /no worktree for that branch could be found/)
+  assert.match(missingError, /may still be on disk/)
+  assert.match(hollowError, /not a worktree of/)
+  assert.match(hollowError, /empty leftover/)
+  assert.ok(hollowError.includes(hollow.worktree), `the empty shell is named: ${hollowError}`)
+  assert.equal(hollowError.includes("could be found"), false, `the shell is not reported as missing: ${hollowError}`)
+  assert.equal(missingError.includes(hollow.worktree), false, "a missing worktree is never blamed on the shell path")
 })
