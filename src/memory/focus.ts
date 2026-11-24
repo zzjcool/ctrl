@@ -52,7 +52,7 @@ export const FOCUS_REQUIREMENTS: Record<FocusState, FocusRequiredField[]> = {
   dropped: ["reason"],
 }
 
-export type FocusErrorCode = "missing-field" | "illegal-transition" | "cycle"
+export type FocusErrorCode = "missing-field" | "illegal-transition" | "cycle" | "unknown-parent"
 
 export class FocusError extends Error {
   readonly code: FocusErrorCode
@@ -96,13 +96,28 @@ export type RefSource = DatabaseSync | RefContext
 
 export const MAX_FOCUS_CYCLE_DEPTH = 64
 
+export const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
+
+export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
+
+export type EvidenceRefKind = "job" | "proposal"
+
+export interface EvidenceRef {
+  kind: EvidenceRefKind
+  id: string
+}
+
+export type FocusEvidence = string | EvidenceRef
+
 export interface FocusItem {
   id: string
   text: string
   state: FocusState
   updatedAt: string
 
-  evidence?: string[]
+  evidence?: FocusEvidence[]
+
+  parent?: string
 
   seq?: number
 
@@ -130,10 +145,12 @@ export interface UpsertFocusInput {
   id?: string
   text?: string
   state?: string
-  evidence?: string[]
+  evidence?: FocusEvidence[]
   accept?: string
   why?: string
   reason?: string
+
+  parent?: string
 
   blockedBy?: BlockedRef[]
 
@@ -199,6 +216,24 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
 export function getFocus(db: DatabaseSync, id: string): FocusItem | undefined {
   const row = db.prepare("SELECT * FROM focus WHERE id = ?").get(id)
   return row === undefined ? undefined : mapRow(row)
+}
+
+export function focusChildren(db: DatabaseSync): Map<string, string[]> {
+  const rows = timed("focus.children", () =>
+    db.prepare("SELECT id, parent FROM focus WHERE parent IS NOT NULL AND parent <> ''").all(),
+  ) as unknown[]
+  const index = new Map<string, string[]>()
+  for (const raw of rows) {
+    const row = isRecord(raw) ? raw : {}
+    const id = cleanFocusField(row.id)
+    const parent = cleanFocusField(row.parent)
+    if (id === undefined || parent === undefined) continue
+    const bucket = index.get(parent)
+    if (bucket === undefined) index.set(parent, [id])
+    else bucket.push(id)
+  }
+  for (const bucket of index.values()) bucket.sort()
+  return index
 }
 
 export function openFocusCount(db: DatabaseSync): number {
@@ -302,6 +337,25 @@ function assertNoFocusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): v
   if (chain !== undefined) throw new FocusError("cycle", `focus cycle: ${chain}`, "blocked_by")
 }
 
+function parentChain(db: DatabaseSync, start: string, node: string, path: string[]): string[] | undefined {
+  if (node === start) return [...path, node]
+  if (path.includes(node) || path.length > MAX_FOCUS_CYCLE_DEPTH) return undefined
+  const target = getFocus(db, node)
+  if (target === undefined) return undefined
+  const next = target.parent
+  return next === undefined ? undefined : parentChain(db, start, next, [...path, node])
+}
+
+function assertFocusParent(db: DatabaseSync, id: string, parent: string | undefined): void {
+  if (parent === undefined) return
+  if (parent === id) throw new FocusError("cycle", `focus cycle: ${id} -> ${parent}`, "parent")
+  if (getFocus(db, parent) === undefined) {
+    throw new FocusError("unknown-parent", `parent focus ${parent} does not exist`, "parent")
+  }
+  const chain = parentChain(db, id, parent, [id])
+  if (chain !== undefined) throw new FocusError("cycle", `focus cycle: ${chain.join(" -> ")}`, "parent")
+}
+
 function toBlockedRef(value: unknown): BlockedRef | undefined {
   if (!isRecord(value)) return undefined
   if (value.kind === "focus" || value.kind === "job" || value.kind === "proposal") {
@@ -333,6 +387,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   const state = isFocusState(input.state) ? input.state : undefined
   const id = typeof input.id === "string" && input.id.trim() !== "" ? input.id.trim() : undefined
   const evidence = input.evidence === undefined ? undefined : normalizeEvidence(input.evidence)
+  const parent = cleanFocusField(input.parent)
   const accept = cleanFocusField(input.accept)
   const why = cleanFocusField(input.why)
   const reason = cleanFocusField(input.reason)
@@ -351,13 +406,14 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     if (existing !== undefined) {
       const refs = blockedBy ?? existing.blockedBy ?? []
       assertNoFocusCycle(db, id, refs)
+      assertFocusParent(db, id, parent)
       const nextEvidence = clearBlockedBy
         ? evidenceJson(mergeEvidence(existing.evidence, evidence ?? []))
         : evidence === undefined
           ? evidenceJson(existing.evidence ?? [])
           : evidenceJson(evidence)
       db.prepare(
-        "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ? WHERE id = ?",
+        "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ? WHERE id = ?",
       ).run(
         text !== undefined && text !== "" ? text : existing.text,
         state ?? existing.state,
@@ -369,6 +425,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         mergeFocusField(why, existing.why),
         mergeFocusField(reason, existing.reason),
         blockedByJson(refs),
+        parent ?? existing.parent ?? null,
         id,
       )
       return getFocus(db, id) as FocusItem
@@ -377,12 +434,25 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     if (text === undefined || text === "") throw new Error("focus needs text when the id is new")
     const twin = findFocusTwin(db, text)
     if (twin !== undefined) {
-      return reuseFocus(db, twin, { text, state, stamp, evidence, accept, why, reason, blockedBy, clearBlockedBy, input })
+      return reuseFocus(db, twin, {
+        text,
+        state,
+        stamp,
+        evidence,
+        parent,
+        accept,
+        why,
+        reason,
+        blockedBy,
+        clearBlockedBy,
+        input,
+      })
     }
     const freshRefs = blockedBy ?? []
     assertNoFocusCycle(db, id, freshRefs)
+    assertFocusParent(db, id, parent)
     db.prepare(
-      "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       id,
       text,
@@ -395,6 +465,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       why ?? null,
       reason ?? null,
       blockedByJson(freshRefs),
+      parent ?? null,
     )
     return getFocus(db, id) as FocusItem
   }
@@ -403,14 +474,27 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
 
   const twin = findFocusTwin(db, text)
   if (twin !== undefined) {
-    return reuseFocus(db, twin, { text, state, stamp, evidence, accept, why, reason, blockedBy, clearBlockedBy, input })
+    return reuseFocus(db, twin, {
+      text,
+      state,
+      stamp,
+      evidence,
+      parent,
+      accept,
+      why,
+      reason,
+      blockedBy,
+      clearBlockedBy,
+      input,
+    })
   }
 
   const fresh = newFocusId(now)
   const freshRefs = blockedBy ?? []
   assertNoFocusCycle(db, fresh, freshRefs)
+  assertFocusParent(db, fresh, parent)
   db.prepare(
-    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     fresh,
     text,
@@ -423,6 +507,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     why ?? null,
     reason ?? null,
     blockedByJson(freshRefs),
+    parent ?? null,
   )
   return getFocus(db, fresh) as FocusItem
 }
@@ -518,8 +603,8 @@ function oneLineText(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
 }
 
-function clipFocusEvidence(value: string): string {
-  const text = oneLineText(value)
+function clipFocusEvidence(value: FocusEvidence): string {
+  const text = oneLineText(evidenceText(value))
   return text.length > FOCUS_EVIDENCE_MAX_CHARS ? `${text.slice(0, FOCUS_EVIDENCE_MAX_CHARS)}…` : text
 }
 
@@ -534,8 +619,13 @@ function findFocusTwin(db: DatabaseSync, text: string): FocusItem | undefined {
     .find((item) => normalizeFocusText(item.text) === wanted)
 }
 
-function mergeEvidence(existing: string[] | undefined, incoming: string[]): string[] {
-  return normalizeEvidence([...(existing ?? []), ...incoming])
+function mergeEvidence(existing: FocusEvidence[] | undefined, incoming: FocusEvidence[]): FocusEvidence[] {
+  const out: FocusEvidence[] = []
+  for (const entry of [...(existing ?? []), ...incoming]) {
+    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
+    out.push(entry)
+  }
+  return out
 }
 
 function reuseFocus(
@@ -545,7 +635,8 @@ function reuseFocus(
     text: string
     state: FocusState | undefined
     stamp: string
-    evidence: string[] | undefined
+    evidence: FocusEvidence[] | undefined
+    parent: string | undefined
     accept: string | undefined
     why: string | undefined
     reason: string | undefined
@@ -556,13 +647,14 @@ function reuseFocus(
 ): FocusItem {
   const refs = next.blockedBy ?? twin.blockedBy ?? []
   assertNoFocusCycle(db, twin.id, refs)
+  assertFocusParent(db, twin.id, next.parent)
   const evidence = next.clearBlockedBy
     ? evidenceJson(mergeEvidence(twin.evidence, next.evidence ?? []))
     : next.evidence === undefined
       ? evidenceJson(twin.evidence ?? [])
       : evidenceJson(mergeEvidence(twin.evidence, next.evidence))
   db.prepare(
-    "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ? WHERE id = ?",
+    "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ? WHERE id = ?",
   ).run(
     next.text,
     next.state ?? twin.state,
@@ -574,6 +666,7 @@ function reuseFocus(
     mergeFocusField(next.why, twin.why),
     mergeFocusField(next.reason, twin.reason),
     blockedByJson(refs),
+    next.parent ?? twin.parent ?? null,
     twin.id,
   )
   return getFocus(db, twin.id) as FocusItem
@@ -596,7 +689,7 @@ function blockedByJson(refs: BlockedRef[]): string | null {
   return refs.length === 0 ? null : JSON.stringify(refs)
 }
 
-function parseFocusEvidence(raw: unknown): string[] {
+function parseFocusEvidence(raw: unknown): FocusEvidence[] {
   if (typeof raw !== "string") return []
   const trimmed = raw.trim()
   if (trimmed === "") return []
@@ -607,21 +700,55 @@ function parseFocusEvidence(raw: unknown): string[] {
     return []
   }
   if (!Array.isArray(parsed)) return []
-  return normalizeEvidence(parsed)
-}
-
-function normalizeEvidence(values: unknown[]): string[] {
-  const out: string[] = []
-  for (const value of values) {
-    if (typeof value !== "string") continue
-    const trimmed = value.trim()
-    if (trimmed === "" || out.includes(trimmed)) continue
-    out.push(trimmed)
+  const out: FocusEvidence[] = []
+  for (const value of parsed) {
+    const entry = readEvidenceEntry(value)
+    if (entry === undefined) continue
+    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
+    out.push(entry)
   }
   return out
 }
 
-function evidenceJson(evidence: string[]): string | null {
+function readEvidenceEntry(value: unknown): FocusEvidence | undefined {
+  if (typeof value === "string") return cleanFocusField(value)
+  if (!isRecord(value)) return undefined
+  if (value.kind !== "job" && value.kind !== "proposal") return undefined
+  const id = cleanFocusField(value.id)
+  return id === undefined ? undefined : { kind: value.kind, id }
+}
+
+export function normalizeEvidenceEntry(value: unknown): FocusEvidence | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (trimmed === "") return undefined
+    if (EVIDENCE_JOB_ID.test(trimmed)) return { kind: "job", id: trimmed }
+    if (EVIDENCE_PROPOSAL_ID.test(trimmed)) return { kind: "proposal", id: trimmed }
+    return trimmed
+  }
+  return readEvidenceEntry(value)
+}
+
+function normalizeEvidence(values: unknown[]): FocusEvidence[] {
+  const out: FocusEvidence[] = []
+  for (const value of values) {
+    const entry = normalizeEvidenceEntry(value)
+    if (entry === undefined) continue
+    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
+    out.push(entry)
+  }
+  return out
+}
+
+export function evidenceKey(entry: FocusEvidence): string {
+  return typeof entry === "string" ? `text:${entry}` : `${entry.kind}:${entry.id}`
+}
+
+export function evidenceText(entry: FocusEvidence): string {
+  return typeof entry === "string" ? entry : `${entry.kind} ${entry.id}`
+}
+
+function evidenceJson(evidence: FocusEvidence[]): string | null {
   return evidence.length === 0 ? null : JSON.stringify(evidence)
 }
 
@@ -656,6 +783,7 @@ function mapRow(raw: unknown): FocusItem {
   const why = typeof row.why === "string" ? row.why : undefined
   const reason = typeof row.reason === "string" ? row.reason : undefined
   const blockedBy = parseBlockedBy(row.blocked_by)
+  const parent = cleanFocusField(row.parent)
   const attempts =
     typeof row.attempts === "number" ? row.attempts : typeof row.attempts === "bigint" ? Number(row.attempts) : 0
   return {
@@ -664,6 +792,7 @@ function mapRow(raw: unknown): FocusItem {
     state,
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
     evidence: parseFocusEvidence(row.evidence),
+    ...(parent !== undefined ? { parent } : {}),
     ...(seq !== undefined ? { seq } : {}),
     ...(typeof row.source === "string" ? { source: row.source } : {}),
     ...(accept !== undefined ? { accept } : {}),

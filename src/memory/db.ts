@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS focus (
   why TEXT,
   reason TEXT,
   blocked_by TEXT,
+  parent TEXT,
   attempts INTEGER DEFAULT 0
 );
 
@@ -279,6 +280,7 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("why")) db.exec("ALTER TABLE focus ADD COLUMN why TEXT")
   if (!existing.has("reason")) db.exec("ALTER TABLE focus ADD COLUMN reason TEXT")
   if (!existing.has("blocked_by")) db.exec("ALTER TABLE focus ADD COLUMN blocked_by TEXT")
+  if (!existing.has("parent")) db.exec("ALTER TABLE focus ADD COLUMN parent TEXT")
   if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
 }
 

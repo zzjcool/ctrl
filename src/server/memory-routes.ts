@@ -9,13 +9,15 @@ import {
   FOCUS_STATES,
   FocusError,
   completeFocus,
+  focusChildren,
   isFocusState,
   listFocus,
   normalizeBlockedRefs,
+  normalizeEvidenceEntry,
   resolveBlocked,
   upsertFocusStrict,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusItem } from "../memory/focus.ts"
+import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
@@ -110,7 +112,7 @@ async function handleFocus(
     const item = completeFocus(db, id)
     if (item === undefined) throw new HttpError(404, "focus item not found")
     notifyScheduler(ctx, "focus")
-    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
+    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db)) })
     return
   }
   methodNotAllowed(response, method)
@@ -130,7 +132,8 @@ async function handleFocusRoot(
       limit: intParam(url.searchParams.get("limit")) ?? undefined,
     })
     const jobs = jobsByFocus(ctx.agentHome)
-    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome, jobs)) })
+    const children = focusChildren(db)
+    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children)) })
     return
   }
   if (method === "POST") {
@@ -143,8 +146,11 @@ async function handleFocusRoot(
     if (body.state !== undefined && !isFocusState(body.state)) {
       throw new HttpError(400, `state must be one of ${FOCUS_STATES.join(", ")}`)
     }
-    if (body.evidence !== undefined && (!Array.isArray(body.evidence) || body.evidence.some((value) => typeof value !== "string"))) {
-      throw new HttpError(400, "evidence must be an array of strings")
+    if (body.evidence !== undefined && (!Array.isArray(body.evidence) || body.evidence.some((value) => normalizeEvidenceEntry(value) === undefined))) {
+      throw new HttpError(400, "evidence must be an array of strings or {kind:'job'|'proposal', id}")
+    }
+    if (body.parent !== undefined && typeof body.parent !== "string") {
+      throw new HttpError(400, "parent must be the id of an existing focus item")
     }
     const blockedBy = routeBlockedBy(body.blocked_by)
     let item: FocusItem
@@ -153,10 +159,11 @@ async function handleFocusRoot(
         ...(updateId !== undefined && updateId !== "" ? { id: updateId } : {}),
         ...(text !== undefined && text !== "" ? { text } : {}),
         ...(body.state !== undefined ? { state: String(body.state) } : {}),
-        ...(Array.isArray(body.evidence) ? { evidence: body.evidence as string[] } : {}),
+        ...(Array.isArray(body.evidence) ? { evidence: body.evidence as FocusEvidence[] } : {}),
         ...(typeof body.accept === "string" ? { accept: body.accept } : {}),
         ...(typeof body.why === "string" ? { why: body.why } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+        ...(typeof body.parent === "string" ? { parent: body.parent } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
         source: "user",
@@ -169,7 +176,7 @@ async function handleFocusRoot(
       throw error
     }
     notifyScheduler(ctx, "focus")
-    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome) })
+    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db)) })
     return
   }
   methodNotAllowed(response, method)
@@ -307,6 +314,7 @@ function focusView(
   db: DatabaseSync,
   agentHome: string,
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
+  children: Map<string, string[]> = new Map(),
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const related = jobs.get(item.id) ?? []
@@ -316,6 +324,8 @@ function focusView(
     state: item.state,
     updatedAt: item.updatedAt,
     seq: item.seq ?? null,
+    parent: item.parent ?? null,
+    children: children.get(item.id) ?? [],
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
     ...(item.why !== undefined ? { why: item.why } : {}),

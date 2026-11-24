@@ -466,8 +466,10 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     assert.deepEqual(Object.keys(open.json.item).sort(), [
       "accept",
       "blockedBy",
+      "children",
       "id",
       "jobs",
+      "parent",
       "proposals",
       "ready",
       "seq",
@@ -488,8 +490,10 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     })
     assert.deepEqual(Object.keys(blocked.json.item).sort(), [
       "blockedBy",
+      "children",
       "id",
       "jobs",
+      "parent",
       "proposals",
       "ready",
       "seq",
@@ -503,8 +507,10 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     const dropped = await postFocus(h, { text: "放弃的也在", state: "dropped", reason: "不做了" })
     assert.deepEqual(Object.keys(dropped.json.item).sort(), [
       "blockedBy",
+      "children",
       "id",
       "jobs",
+      "parent",
       "proposals",
       "ready",
       "reason",

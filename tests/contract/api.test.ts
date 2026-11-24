@@ -753,11 +753,15 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   const focusId = created.json.item.id as string
   assert.deepEqual(created.json.item.jobs, [])
   assert.deepEqual(created.json.item.proposals, [])
+  assert.equal(created.json.item.parent, null, "a first focus is a chain head")
+  assert.deepEqual(created.json.item.children, [], "nobody follows it up yet")
   assert.deepEqual(Object.keys(created.json.item).sort(), [
     "accept",
     "blockedBy",
+    "children",
     "id",
     "jobs",
+    "parent",
     "proposals",
     "ready",
     "seq",
