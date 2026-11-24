@@ -19,7 +19,7 @@ export const DEFAULT_STATUS_LIST = 10
 
 export const MAX_LIST_LIMIT = 200
 
-export type JobState = "running" | "exited" | "failed" | "killed" | "lost"
+export type JobState = "queued" | "running" | "exited" | "failed" | "killed" | "lost"
 
 export interface JobMeta {
   id: string
@@ -29,6 +29,9 @@ export interface JobMeta {
   thinking: string
   startedAt: string
   pid: number
+
+  queuedAt?: number
+
   exitedAt?: string
   code?: number | null
   signal?: string | null
@@ -121,6 +124,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
     startedAt: meta.startedAt,
     pid: meta.pid,
   }
+  if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
@@ -157,6 +161,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
       startedAt: candidate.startedAt,
       pid: typeof candidate.pid === "number" && Number.isInteger(candidate.pid) ? candidate.pid : 0,
     }
+    if (typeof candidate.queuedAt === "number" && Number.isFinite(candidate.queuedAt)) meta.queuedAt = candidate.queuedAt
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
@@ -174,6 +179,10 @@ export function updateJobMeta(agentHome: string, id: string, patch: Partial<Omit
   const meta = readJobMeta(agentHome, id)
   if (meta === undefined) return undefined
   return writeJobMeta(agentHome, { ...meta, ...patch })
+}
+
+export function isQueuedJob(meta: JobMeta): boolean {
+  return typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)
 }
 
 export function isProcessAlive(pid: number): boolean {
@@ -196,6 +205,7 @@ export function deriveState(meta: JobMeta): JobState {
 
     return "failed"
   }
+  if (isQueuedJob(meta)) return "queued"
 
   return isProcessAlive(meta.pid) ? "running" : "lost"
 }

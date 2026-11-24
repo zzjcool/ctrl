@@ -1,4 +1,4 @@
-import { isProcessAlive, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
+import { isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
 import type { JobView } from "./store.ts"
 
 export const DEFAULT_ATTACH_POLL_MS = 2_000
@@ -95,6 +95,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     if (meta === undefined) return true
     if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return true
     if (meta.orphaned === true) return true
+    if (isQueuedJob(meta)) return true
     if (isAlive(meta.pid)) return false
     const callback = exitCallback()
     if (callback === undefined) return false
@@ -157,6 +158,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
         if (meta === undefined) continue
         if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") continue
         if (meta.orphaned === true) continue
+        if (isQueuedJob(meta)) continue
         if (isAlive(meta.pid)) {
           claim(id, meta.pid, true)
           continue
