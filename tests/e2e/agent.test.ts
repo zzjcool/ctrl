@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { SessionEvent } from "../../src/engine/durable.ts"
+import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
 interface FakeToolCall {
@@ -916,6 +917,20 @@ test("the focus rides on the current turn while the system prompt holds its byte
     .join("\n")
   assert.equal(earlier.includes(focusId), false, "the older turns replay without the focus")
   assert.equal(earlier.includes("以下是你当前的 focus 列表"), false, "no focus block accumulates in the history")
+
+  await writeFile(
+    path.join(fixture.root, "agents", AGENT, "profile.md"),
+    "# Profile\n- 用户改口说英文了\n",
+    "utf8",
+  )
+  fixture.fake.push({ content: "第三轮收到" })
+  assert.equal((await send("第三轮：档案重写了吗")).status, 202)
+  await settle()
+  const third = fixture.fake.bodies.at(-1)
+  assert.equal(systemTextOf(third), firstSystem, "a rewritten profile must not move the cached prefix")
+  const afterRewrite = lastUserTextOf(third)
+  assert.match(afterRewrite, /用户改口说英文了/, "the rewritten profile rides on the current turn")
+  assert.ok(afterRewrite.indexOf("第三轮：档案重写了吗") < afterRewrite.indexOf("用户改口说英文了"))
 })
 
 test("restarting ctrl finds the same log, memory, workspace and jobs", async () => {
@@ -1160,10 +1175,10 @@ test("a screenshot travels as a marker in the log and as content parts on the wi
   assert.equal(parts.length, 2, JSON.stringify(parts))
   const prose = String(parts[0]?.text ?? "")
   assert.ok(prose.startsWith("这是什么图？"), prose)
-  assert.match(
-    prose.slice("这是什么图？".length),
-    /^(?:\n---\n以下是你当前的 focus 列表（每轮更新，不属于系统指令）：(?:\n- \[[^\]]+\] [^\n]+)*)?$/u,
-    "the question rides with at most the focus tail: no marker, no mangled text",
+  assert.equal(
+    stripPromptTail(prose),
+    "这是什么图？",
+    "the question rides with at most the profile and focus tails: no marker, no mangled text",
   )
   assert.doesNotMatch(prose, /\[image:/, "the raw marker must not reach the model")
   assert.equal(parts[1]?.type, "image_url")
