@@ -13,7 +13,9 @@ import {
   type MemoryRow,
 } from "./memories.ts"
 import { RETRO_MAX_TOKENS, applyLessons, buildRetroPrompt, parseRetroPayload } from "./retro.ts"
+import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 import { registerTask } from "../server/task-registry.ts"
+import { getSetting, isOverridden } from "../settings/settings.ts"
 
 export const META_LAST_DREAM_SEQ = "last_dream_seq"
 export const META_LAST_DREAM_AT = "last_dream_at"
@@ -29,13 +31,15 @@ export const DREAM_IDLE_MS = 10 * 60_000
 
 export const DREAM_TICK_MS = 60_000
 
-export const DREAM_REASONING_EFFORTS = ["off", "low", "medium", "high", "max"] as const
+export const DREAM_REASONING_EFFORTS = REASONING_EFFORT_VALUES
 
 export type DreamReasoningEffort = (typeof DREAM_REASONING_EFFORTS)[number]
 
 export const DEFAULT_DREAM_REASONING_EFFORT: DreamReasoningEffort = "off"
 
 export const DREAM_REASONING_EFFORT_KEY = "dreamReasoningEffort"
+
+export const DREAM_EFFORT_SETTING = "dreamEffort"
 
 export const DREAM_ATTEMPTS = 2
 
@@ -414,11 +418,18 @@ export function readDreamReasoningEffort(
   return DEFAULT_DREAM_REASONING_EFFORT
 }
 
+export function dreamEffortOverride(): DreamReasoningEffort | undefined {
+  if (!isOverridden(DREAM_EFFORT_SETTING)) return undefined
+  return cleanDreamReasoningEffort(getSetting(DREAM_EFFORT_SETTING))
+}
+
 export function resolveDreamReasoningEffort(
   requested: string | undefined,
   agentHome: string,
   note?: (message: string) => void,
 ): DreamReasoningEffort {
+  const override = dreamEffortOverride()
+  if (override !== undefined) return override
   if (requested === undefined) return readDreamReasoningEffort(agentHome, note)
   const effort = cleanDreamReasoningEffort(requested)
   if (effort !== undefined) return effort
@@ -690,7 +701,7 @@ export interface DreamControllerOptions {
   busy?: () => boolean
 
   lastActivity?: () => number | undefined
-  idleMs?: number
+  idleMs?: number | (() => number)
   intervalMs?: number
   now?: () => number
   warn?: (message: string) => void
@@ -749,7 +760,10 @@ export class DreamController {
     const last = this.opts.lastActivity?.()
     if (last === undefined || !Number.isFinite(last)) return false
     const now = this.opts.now?.() ?? Date.now()
-    if (now - last < (this.opts.idleMs ?? DREAM_IDLE_MS)) return false
+    const raw = typeof this.opts.idleMs === "function" ? this.opts.idleMs() : this.opts.idleMs
+    const idleMs = typeof raw === "number" && Number.isFinite(raw) ? raw : DREAM_IDLE_MS
+    if (idleMs <= 0) return false
+    if (now - last < idleMs) return false
     void this.start()
     return true
   }

@@ -2,8 +2,9 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
-import { createChatCompletionsClient, openSession } from "../engine/durable.ts"
+import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
+import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
@@ -48,12 +49,13 @@ import {
 } from "./heartbeat.ts"
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
+import { createSettingLlmFactory } from "./llm-factory.ts"
 import { sendJson, serveStatic } from "./http.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
-  DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
   createScheduler,
   schedulerAttemptKey,
   schedulerBlockedWhy,
@@ -70,8 +72,8 @@ export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
 export const DEFAULT_MAX_STEPS = 12
 
-export const DEFAULT_MODEL = "workbuddy/deepseek-v4.1-flash"
-export const DEFAULT_REASONING_EFFORT = "max"
+export const DEFAULT_MODEL = DEFAULT_TURN_MODEL
+export { DEFAULT_REASONING_EFFORT }
 
 export const DEFAULT_MAX_TOKENS = 8192
 
@@ -168,6 +170,14 @@ function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): vo
   }
 }
 
+function settingOverride(key: string): number | undefined {
+  return isOverridden(key) ? getIntSetting(key) : undefined
+}
+
+function positiveOr(value: number | undefined, fallback: number): number {
+  return Number.isFinite(value) && value !== undefined && value >= 0 ? Math.floor(value) : fallback
+}
+
 function bootTrace(stage: string): void {
   if (process.env.CTRL_BOOT_TRACE !== "1") return
   console.error(`ctrl: boot ${stage} +${process.uptime().toFixed(2)}s`)
@@ -256,19 +266,14 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     env,
     createLlm:
       config.createLlm ??
-      ((requested: string, kind: UsageKind = "turn") =>
-        createRecordingLlm(
-          createImageLlm(
-            createChatCompletionsClient({
-              model: requested || model,
-              env,
-              reasoningEffort,
-              maxTokens,
-              identity: { agent: agentName, task: kind },
-            }),
-          ),
-          { db: memory.handle(), kind },
-        )),
+      createSettingLlmFactory({
+        baseModel: model,
+        baseEffort: reasoningEffort,
+        env,
+        maxTokens,
+        agent: agentName,
+        wrap: (client, kind) => createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
+      }),
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
@@ -341,6 +346,15 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
 
+  const dreamIdleBase =
+    Number.isFinite(config.dreamIdleMs) && (config.dreamIdleMs ?? 0) >= 0
+      ? Math.floor(config.dreamIdleMs as number)
+      : DREAM_IDLE_MS
+  const dreamIntervalBase =
+    Number.isFinite(config.dreamIntervalMs) && (config.dreamIntervalMs ?? 0) > 0
+      ? Math.floor(config.dreamIntervalMs as number)
+      : DREAM_TICK_MS
+
   ctx.dreams = new DreamController({
     run: () => dreamOnce(ctx),
     hasWork: () => {
@@ -354,14 +368,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     busy: () => ctx.turns.isRunning(LOG_ID),
     lastActivity: () => lastActivityMs(ctx.agentHome),
-    idleMs:
-      Number.isFinite(config.dreamIdleMs) && (config.dreamIdleMs ?? 0) >= 0
-        ? Math.floor(config.dreamIdleMs as number)
-        : DREAM_IDLE_MS,
-    intervalMs:
-      Number.isFinite(config.dreamIntervalMs) && (config.dreamIntervalMs ?? 0) > 0
-        ? Math.floor(config.dreamIntervalMs as number)
-        : DREAM_TICK_MS,
+    idleMs: () => {
+      const minutes = settingOverride("dreamIdleMinutes")
+      return minutes === undefined ? dreamIdleBase : minutes * 60_000
+    },
+    intervalMs: settingOverride("dreamTickMs") ?? dreamIntervalBase,
     warn: (message) => process.stderr.write(`${message}\n`),
   })
 
@@ -382,6 +393,23 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       process.stderr.write(`ctrl: ${missingWakes.length - WAKE_AUDIT_SHOW} more not shown\n`)
     }
   }
+
+  const heartbeatIdleBase =
+    Number.isFinite(config.heartbeatIdleMinutes) && config.heartbeatIdleMinutes !== undefined
+      ? (config.heartbeatIdleMinutes as number)
+      : DEFAULT_HEARTBEAT_IDLE_MINUTES
+  const heartbeatBudgetBase =
+    Number.isFinite(config.heartbeatBudget) && config.heartbeatBudget !== undefined
+      ? Math.floor(config.heartbeatBudget as number)
+      : DEFAULT_HEARTBEAT_TOKEN_BUDGET
+  const heartbeatMaxPerDayBase =
+    Number.isFinite(config.heartbeatMaxPerDay) && config.heartbeatMaxPerDay !== undefined
+      ? Math.floor(config.heartbeatMaxPerDay as number)
+      : DEFAULT_HEARTBEAT_MAX_PER_DAY
+  const heartbeatTickBase =
+    Number.isFinite(config.heartbeatIntervalMs) && (config.heartbeatIntervalMs ?? 0) > 0
+      ? Math.floor(config.heartbeatIntervalMs as number)
+      : DEFAULT_HEARTBEAT_TICK_MS
 
   ctx.heartbeat = createHeartbeat(
     {
@@ -413,6 +441,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       },
       turnRunning: () => ctx.turns.isRunning(LOG_ID),
       schedulerLastDispatchAt: () => ctx.scheduler?.stats().lastDispatchAt ?? null,
+      limits: () => ({
+        idleMinutes: settingOverride("heartbeatIdleMinutes") ?? heartbeatIdleBase,
+        dailyTokenBudget: settingOverride("heartbeatTokenBudget") ?? heartbeatBudgetBase,
+        maxPerDay: settingOverride("heartbeatMaxPerDay") ?? heartbeatMaxPerDayBase,
+      }),
       start: (text) => {
         const log = openSession(LOG_ID, { home: ensured.home })
         const started = ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "heartbeat"))
@@ -437,22 +470,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       },
     },
     {
-      idleMinutes:
-        Number.isFinite(config.heartbeatIdleMinutes) && config.heartbeatIdleMinutes !== undefined
-          ? (config.heartbeatIdleMinutes as number)
-          : DEFAULT_HEARTBEAT_IDLE_MINUTES,
-      dailyTokenBudget:
-        Number.isFinite(config.heartbeatBudget) && config.heartbeatBudget !== undefined
-          ? Math.floor(config.heartbeatBudget as number)
-          : DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-      maxPerDay:
-        Number.isFinite(config.heartbeatMaxPerDay) && config.heartbeatMaxPerDay !== undefined
-          ? Math.floor(config.heartbeatMaxPerDay as number)
-          : DEFAULT_HEARTBEAT_MAX_PER_DAY,
-      tickMs:
-        Number.isFinite(config.heartbeatIntervalMs) && (config.heartbeatIntervalMs ?? 0) > 0
-          ? Math.floor(config.heartbeatIntervalMs as number)
-          : DEFAULT_HEARTBEAT_TICK_MS,
+      tickMs: settingOverride("heartbeatTickMs") ?? heartbeatTickBase,
     },
   )
 
@@ -518,10 +536,17 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         },
       },
       {
-        debounceMs: positiveOr(schedulerConfig.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS),
-        cooldownMs: positiveOr(schedulerConfig.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS),
-        maxAttemptsPerDay: positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
-        tickMs: positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
+        debounceMs: () =>
+          settingOverride("schedulerDebounceMs") ??
+          positiveOr(schedulerConfig.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS),
+        cooldownMs: () =>
+          settingOverride("schedulerCooldownMs") ??
+          positiveOr(schedulerConfig.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS),
+        maxAttemptsPerDay: () =>
+          settingOverride("schedulerMaxAttemptsPerDay") ??
+          positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
+        tickMs:
+          settingOverride("schedulerTickMs") ?? positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
       },
     )
     ctx.scheduler.tick()
@@ -575,10 +600,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     return proposal
   }
   return ctx
-}
-
-function positiveOr(value: number | undefined, fallback: number): number {
-  return Number.isFinite(value) && value !== undefined && value >= 0 ? Math.floor(value) : fallback
 }
 
 function resolveSchedulerRef(memory: MemoryIndex, agentHome: string, ref: BlockedRef): ResolvedRef {

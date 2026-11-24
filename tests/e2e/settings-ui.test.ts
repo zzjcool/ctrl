@@ -313,14 +313,14 @@ after(async () => {
 })
 
 test("the drawer renders every setting the API describes, in core, tuning and advanced sections", async () => {
-  assert.equal(payload.settings.length, 19, `API returned ${payload.settings.length} settings`)
+  assert.equal(payload.settings.length, 35, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 19, `drawer rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 35, `drawer rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key),
     payload.settings.map((setting) => setting.key),

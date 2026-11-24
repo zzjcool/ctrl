@@ -46,6 +46,12 @@ export function proposalSummary(
   }
 }
 
+export interface HeartbeatLimits {
+  idleMinutes: number
+  dailyTokenBudget: number
+  maxPerDay: number
+}
+
 export interface HeartbeatDeps {
   now: () => number
   usageToday: () => { tokens: number }
@@ -59,6 +65,7 @@ export interface HeartbeatDeps {
   readCounter: (date: string) => number
   writeCounter: (date: string, count: number) => void
   schedulerLastDispatchAt?: () => number | null
+  limits?: () => HeartbeatLimits
 }
 
 export interface HeartbeatOptions {
@@ -133,27 +140,29 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   const maxPerDay = Math.trunc(number(opts.maxPerDay, DEFAULT_HEARTBEAT_MAX_PER_DAY))
   const tickMs = Math.trunc(number(opts.tickMs, DEFAULT_HEARTBEAT_TICK_MS))
   const safetyWindowMs = Math.trunc(number(opts.safetyWindowMs, DEFAULT_HEARTBEAT_SAFETY_MS))
-  const enabled = idleMinutes > 0 && maxPerDay > 0
+  const currentLimits = (): HeartbeatLimits => deps.limits?.() ?? { idleMinutes, dailyTokenBudget, maxPerDay }
   let timer: ReturnType<typeof setInterval> | undefined
   let stopped = false
 
   const tick = (): boolean => {
-    if (stopped || !enabled) return false
+    if (stopped) return false
     try {
       if (deps.turnRunning()) return false
+      const limits = currentLimits()
+      if (!(limits.idleMinutes > 0)) return false
       const now = deps.now()
       if (schedulerRanRecently(deps, now, safetyWindowMs)) return false
       const last = lastEventMs(deps)
       if (last === undefined) return false
       const idleMs = now - last
-      if (idleMs < idleMinutes * 60_000) return false
+      if (idleMs < limits.idleMinutes * 60_000) return false
       const openFocus = deps.openFocus()
       const proposals = deps.openProposals()
       if (openFocus <= 0 && proposals.length === 0) return false
-      if (deps.usageToday().tokens >= dailyTokenBudget) return false
+      if (limits.dailyTokenBudget > 0 && deps.usageToday().tokens >= limits.dailyTokenBudget) return false
       const date = heartbeatDate(now)
       const used = deps.readCounter(date)
-      if (used >= maxPerDay) return false
+      if (limits.maxPerDay > 0 && used >= limits.maxPerDay) return false
       const text = heartbeatText({
         idleMs,
         openFocus,
@@ -176,7 +185,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
     }
   }
 
-  if (enabled && tickMs > 0) {
+  if (tickMs > 0) {
     timer = setInterval(() => {
       tick()
     }, tickMs)
@@ -184,9 +193,15 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   }
 
   return {
-    idleMinutes,
-    dailyTokenBudget,
-    maxPerDay,
+    get idleMinutes() {
+      return currentLimits().idleMinutes
+    },
+    get dailyTokenBudget() {
+      return currentLimits().dailyTokenBudget
+    },
+    get maxPerDay() {
+      return currentLimits().maxPerDay
+    },
     tick,
     stop() {
       stopped = true

@@ -6,6 +6,27 @@ import {
   SDK_MAX_TOKENS,
 } from "../engine/sdk-agent.ts"
 import {
+  DEFAULT_LLM_MODEL,
+  DEFAULT_REASONING_EFFORT,
+  DEFAULT_TURN_MODEL,
+  MODEL_CHOICES,
+  MODEL_INHERIT,
+  REASONING_EFFORT_VALUES,
+} from "../engine/llm.ts"
+import { DEFAULT_DREAM_REASONING_EFFORT, DREAM_IDLE_MS, DREAM_TICK_MS } from "../memory/dream.ts"
+import {
+  DEFAULT_HEARTBEAT_IDLE_MINUTES,
+  DEFAULT_HEARTBEAT_MAX_PER_DAY,
+  DEFAULT_HEARTBEAT_TICK_MS,
+  DEFAULT_HEARTBEAT_TOKEN_BUDGET,
+} from "../server/heartbeat.ts"
+import {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
+} from "../server/scheduler.ts"
+import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
   DEFAULT_MAX_QUEUED_JOBS,
   DEFAULT_MAX_WORKERS,
@@ -98,6 +119,238 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "毫秒",
     notes:
       "stall 判定的宽限期，单位毫秒，默认 120000（2 分钟）：任务启动后这段时间内不管输出多旧都不做 stall 判断。调大：冷启动慢的任务更安全、误杀更少；调小：刚起来就停住的任务更快被抓出来。注意这里的 0 和其他三项相反：不是关闭，而是没有宽限期、立刻判定；要关掉 stall 检测请设 stallMinutes=0。改完立刻生效。",
+  },
+  {
+    key: "turnModel",
+    group: "core",
+    kind: "enum",
+    options: MODEL_CHOICES,
+    fallback: () => MODEL_INHERIT,
+    label: "对话模型",
+    notes:
+      "每轮对话（含 wake 唤醒轮和 heartbeat 轮）用哪个 model，默认 inherit，也就是跟随代码默认 " +
+      `${DEFAULT_TURN_MODEL}、ctrl serve --model 传进来的值或日志里记下的 model。` +
+      "可选值是白名单：inherit、" +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "换成具体 model 后下一次 LLM 调用就会按新 model 重建 client 并立刻生效，不用重启；model 没变时 client 复用，没有额外开销。" +
+      "白名单以外的名字会被直接拒绝（400），既不写库也不影响正在跑的轮次。dream 和 scheduler 各有一项，跟这里互不影响。",
+  },
+  {
+    key: "dreamModel",
+    group: "core",
+    kind: "enum",
+    options: MODEL_CHOICES,
+    fallback: () => MODEL_INHERIT,
+    label: "dream 模型",
+    notes:
+      "dream（离线整理记忆）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
+      "可选值是白名单：inherit、" +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "换成具体 model 后下一次 dream 就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
+      "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字会被拒绝（400）。",
+  },
+  {
+    key: "schedulerModel",
+    group: "core",
+    kind: "enum",
+    options: MODEL_CHOICES,
+    fallback: () => MODEL_INHERIT,
+    label: "scheduler 模型",
+    notes:
+      "scheduler 自动推进 focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
+      "可选值是白名单：inherit、" +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "换成具体 model 后下一次自动调度轮次就用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
+      "自动调度是无人监督的轮次，想让它的模型和对话分开就改这里，不影响 turnModel。白名单以外的名字会被拒绝（400）。",
+  },
+  {
+    key: "turnEffort",
+    group: "core",
+    kind: "enum",
+    options: REASONING_EFFORT_VALUES,
+    fallback: () => DEFAULT_REASONING_EFFORT,
+    label: "对话 reasoning effort",
+    notes:
+      "每轮对话的 reasoning effort，默认 max（代码默认）。可选 off / low / medium / high / max：off 最省最快、思考最少，max 想得最久也最贵。" +
+      "它每次请求都重新读，改完下一次 LLM 调用就用新值，连 client 都不用重建、不用重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --reasoning-effort 或 PI_DURABLE_REASONING_EFFORT > 代码默认 max；" +
+      "没显式改过时这里显示的是代码默认，实际生效值可能来自 flag。",
+  },
+  {
+    key: "dreamEffort",
+    group: "core",
+    kind: "enum",
+    options: REASONING_EFFORT_VALUES,
+    fallback: () => DEFAULT_DREAM_REASONING_EFFORT,
+    label: "dream reasoning effort",
+    notes:
+      "dream 的 reasoning effort，默认 off（代码默认，config.json 里的 dreamReasoningEffort 也能设）。" +
+      "可选 off / low / medium / high / max：调高会让 dream 想得更细、整理出的记忆更准，但更慢更贵；调低更省。" +
+      "优先级：设置页/API 显式改过的值 > config.json 的 dreamReasoningEffort > 代码默认 off；" +
+      "显式改过的值下一次 dream 就生效，连 client 都不用重建、不用重启。没显式改过时这里显示代码默认 off。",
+  },
+  {
+    key: "schedulerEffort",
+    group: "core",
+    kind: "enum",
+    options: REASONING_EFFORT_VALUES,
+    fallback: () => DEFAULT_REASONING_EFFORT,
+    label: "scheduler reasoning effort",
+    notes:
+      "scheduler 自动推进 focus 时的 reasoning effort，默认 max（代码默认）。" +
+      "可选 off / low / medium / high / max：调高更会挑下一步该做什么，但每轮更慢更贵；调低更省，适合 focus 简单、只要照着做的场景。" +
+      "它每次请求都重新读，改完下一次自动调度轮次就用新值，不用重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --reasoning-effort 或 PI_DURABLE_REASONING_EFFORT > 代码默认 max；" +
+      "没显式改过时这里显示的是代码默认。",
+  },
+  {
+    key: "heartbeatIdleMinutes",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 1440,
+    fallback: () => DEFAULT_HEARTBEAT_IDLE_MINUTES,
+    label: "heartbeat 空闲分钟数",
+    unit: "分钟",
+    notes:
+      "主 agent 空闲多久以后 heartbeat 才允许自发开一轮，单位分钟，默认 60。" +
+      "调大：更少自己找活干，打扰更少、额度更省；调小：一闲下来就更主动地推进 focus 和待办提案。" +
+      "0 表示关闭 heartbeat，这是关掉它的唯一开关。它每次 tick 判断时都重新读，改完立刻生效、不用重启；" +
+      "只有在 tick 周期到了以后才会看出来，想连 tick 周期一起改得重启。",
+  },
+  {
+    key: "heartbeatMaxPerDay",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 48,
+    fallback: () => DEFAULT_HEARTBEAT_MAX_PER_DAY,
+    label: "heartbeat 每天上限",
+    unit: "次",
+    notes:
+      "heartbeat 一天最多自发开几轮，默认 4 次。" +
+      "调大：一天能自己推进更多轮，无人值守时更活跃，但也更烧额度；调小：更克制，留额度给人发起的对话。" +
+      "0 表示不限次数（每天都会尝试，只受 heartbeatIdleMinutes、heartbeatTokenBudget 和焦点是否有活约束）；想彻底不跑 heartbeat 就把 heartbeatIdleMinutes 设成 0。" +
+      "它按自然日计数（本地时区），每次 tick 判断时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "heartbeatTokenBudget",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 5_000_000,
+    fallback: () => DEFAULT_HEARTBEAT_TOKEN_BUDGET,
+    label: "heartbeat 每日 token 预算",
+    unit: "token",
+    notes:
+      "heartbeat 当天累计用掉多少 token 以后就停手，单位 token，默认 150000。" +
+      "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
+      "0 表示不限额度（只受 heartbeatMaxPerDay 约束）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。",
+  },
+  {
+    key: "heartbeatTickMs",
+    group: "core",
+    kind: "int",
+    min: 1_000,
+    max: 3_600_000,
+    fallback: () => DEFAULT_HEARTBEAT_TICK_MS,
+    label: "heartbeat 巡检周期",
+    unit: "毫秒",
+    notes:
+      "heartbeat 多久醒一次看该不该自发开一轮，单位毫秒，默认 3600000（1 小时）。" +
+      "调大：一小时内更少唤醒、更省，但决定得更晚；调小：反应更快，代价是更频繁地查用量、计数器、焦点和提案。" +
+      "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
+      "0 不生效（最小值 1000）；只想改「空闲多久才动手」用 heartbeatIdleMinutes，那个是立刻生效的。",
+    restartRequired: true,
+  },
+  {
+    key: "dreamIdleMinutes",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 1440,
+    fallback: () => DREAM_IDLE_MS / 60_000,
+    label: "dream 空闲分钟数",
+    unit: "分钟",
+    notes:
+      "主 agent 空闲多久以后才自动 dream 一次，单位分钟，默认 10。" +
+      "调大：更少在活跃期打断，dream 更集中在长时间没人说话之后；调小：只要有新事件、稍一空下来就整理。" +
+      "0 表示关闭自动 dream（手动触发和 API 触发的 dream 不受影响）。它每次 tick 判断时重新读，改完立刻生效、不用重启；" +
+      "dream 多久醒一次是另一项 dreamTickMs，那个要重启。",
+  },
+  {
+    key: "dreamTickMs",
+    group: "core",
+    kind: "int",
+    min: 1_000,
+    max: 3_600_000,
+    fallback: () => DREAM_TICK_MS,
+    label: "dream 巡检周期",
+    unit: "毫秒",
+    notes:
+      "dream 多久醒一次看该不该自动整理记忆，单位毫秒，默认 60000（1 分钟）。" +
+      "调大：更少醒、更省，但空闲满足条件后可能要等更久才开工；调小：开工更及时，代价是更频繁地查新事件和空闲时间。" +
+      "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
+      "0 不生效（最小值 1000）；只想改「空闲多久才整理」用 dreamIdleMinutes，那个是立刻生效的。",
+    restartRequired: true,
+  },
+  {
+    key: "schedulerCooldownMs",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 3_600_000,
+    fallback: () => DEFAULT_SCHEDULER_COOLDOWN_MS,
+    label: "scheduler 冷却时间",
+    unit: "毫秒",
+    notes:
+      "scheduler 两次自动派发之间至少隔多久，单位毫秒，默认 60000（1 分钟）。" +
+      "调大：不会连着推好几轮，给人留出反应时间，也更省额度；调小：焦点并行度高时推进更快，但容易出现连着自动开轮。" +
+      "0 表示没有冷却，条件满足就派发。它每次派发判断时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "schedulerDebounceMs",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 600_000,
+    fallback: () => DEFAULT_SCHEDULER_DEBOUNCE_MS,
+    label: "scheduler 防抖窗口",
+    unit: "毫秒",
+    notes:
+      "scheduler 收到 notify 后等多久再派发，用来把连着发生的几个事件合成一次，单位毫秒，默认 2000。" +
+      "调大：一串事件只会触发一次调度，更省；调小：反应更快，但可能刚派发完又被下一个事件叫起来。" +
+      "0 表示不防抖，收到 notify 立刻派发。它不是周期定时器，每次 notify 都按当前值重建计时，改完下一次 notify 就生效、不用重启。",
+  },
+  {
+    key: "schedulerMaxAttemptsPerDay",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 200,
+    fallback: () => DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+    label: "scheduler 每条 focus 每天尝试上限",
+    unit: "次",
+    notes:
+      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就标 blocked、转人工，默认 3 次。" +
+      "调大：难题能多试几次再交给人；调小：更快放弃、不在同一条上反复烧额度。" +
+      "0 表示不限次数（不再自动转人工）。它每次派发判断时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "schedulerTickMs",
+    group: "core",
+    kind: "int",
+    min: 1_000,
+    max: 3_600_000,
+    fallback: () => DEFAULT_SCHEDULER_TICK_MS,
+    label: "scheduler 巡检周期",
+    unit: "毫秒",
+    notes:
+      "scheduler 多久自己巡检一次有没有可推进的 focus，单位毫秒，默认 300000（5 分钟）。" +
+      "调大：更少扫库、更省电，但事件之外的时机发现得更慢；调小：发现得快，代价是更频繁地查 focus 和依赖。" +
+      "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
+      "0 不生效（最小值 1000）。只想改「冷多长时间」用 schedulerCooldownMs，那个是立刻生效的。",
+    restartRequired: true,
   },
   {
     key: "jobStatusWaitMs",

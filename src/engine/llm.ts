@@ -16,9 +16,18 @@ import type {
 } from "./types.ts"
 import { beginSlow, timed, type SlowSpan } from "../server/slow-op.ts"
 
+export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
 export const DEFAULT_LLM_BASE_URL = "http://localhost:3425/v1"
 export const DEFAULT_MAX_TOKENS = 2048
+
+export const MODEL_INHERIT = "inherit"
+
+export const MODEL_CHOICES = [MODEL_INHERIT, DEFAULT_TURN_MODEL, DEFAULT_LLM_MODEL] as const
+
+export const REASONING_EFFORT_VALUES = ["off", "low", "medium", "high", "max"] as const
+
+export const DEFAULT_REASONING_EFFORT = "max"
 
 export const TURN_RETRY_POLICY = {
   attempts: 5,
@@ -70,7 +79,7 @@ export interface ChatCompletionsClientOptions {
   env?: NodeJS.ProcessEnv
   authPath?: string
 
-  reasoningEffort?: string
+  reasoningEffort?: string | (() => string | undefined)
 
   maxTokens?: number
 
@@ -126,13 +135,20 @@ export function createChatCompletionsClient(
   const maxDelayMs = Math.max(0, opts.maxDelayMs ?? TURN_RETRY_POLICY.maxDelayMs)
   const sleep = opts.sleep ?? delay
   const random = opts.random ?? Math.random
-  const reasoningEffort = normalizeEffort(opts.reasoningEffort ?? env.PI_DURABLE_REASONING_EFFORT)
+  const effortSource = opts.reasoningEffort
+  const staticEffort = normalizeEffort(
+    typeof effortSource === "function"
+      ? env.PI_DURABLE_REASONING_EFFORT
+      : (effortSource ?? env.PI_DURABLE_REASONING_EFFORT),
+  )
+  const currentEffort = (): string | undefined =>
+    typeof effortSource === "function" ? normalizeEffort(effortSource()) : staticEffort
   const defaultMaxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS
 
   return {
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
-      const policy = requestPolicy(req, reasoningEffort, attempts)
+      const policy = requestPolicy(req, currentEffort(), attempts)
       const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
       cacheTask = opts.identity?.task ?? "turn"
       cacheTask = opts.identity?.task ?? "turn"
@@ -188,7 +204,7 @@ export function createChatCompletionsClient(
       })
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
-      const policy = requestPolicy(req, reasoningEffort, attempts)
+      const policy = requestPolicy(req, currentEffort(), attempts)
       const body: ChatCompletionRequestBody = {
         ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens),
         stream: true,

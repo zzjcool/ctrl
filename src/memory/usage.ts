@@ -38,7 +38,7 @@ export interface UsageSummary {
 }
 
 export interface RecordingLlmOptions {
-  db: DatabaseSync | undefined
+  db: DatabaseSync | undefined | (() => DatabaseSync | undefined)
   kind: UsageKind
 }
 
@@ -152,6 +152,10 @@ export function clampUsageDays(value: unknown): number {
   return Math.max(1, Math.min(parsed, USAGE_MAX_DAYS))
 }
 
+function usageDb(opts: RecordingLlmOptions): DatabaseSync | undefined {
+  return typeof opts.db === "function" ? opts.db() : opts.db
+}
+
 function writeUsage(
   opts: RecordingLlmOptions,
   model: string | undefined,
@@ -159,9 +163,10 @@ function writeUsage(
   ms: number,
   ok: boolean,
 ): void {
-  if (opts.db === undefined) return
+  const db = usageDb(opts)
+  if (db === undefined) return
   const usage = isRecord(response) && isRecord(response.usage) ? response.usage : undefined
-  recordUsage(opts.db, {
+  recordUsage(db, {
     kind: opts.kind,
     model: model ?? null,
     promptTokens: count(usage?.promptTokens),
