@@ -37,6 +37,7 @@ test("every reason code has a console label", () => {
     "no_changes",
     "timeout",
     "worker_failed",
+    "settle_refused",
     "post_boot_failed",
     "experience_failed",
     "timeout_green",
@@ -53,7 +54,14 @@ test("every reason code has a console label", () => {
   assert.equal(api.proposalReasonText("timeout_green"), "超时但全绿")
   assert.equal(api.proposalReasonText("auto_applied"), "自动合入")
   assert.equal(api.proposalReasonText("manual"), "需在仓库外合并")
-  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 10)
+  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 11)
+})
+
+test("the settle refusal badge names the worktree and asks for a human", () => {
+  const text = api.proposalReasonText("settle_refused")
+  assert.match(text, /worktree/, "the badge has to name the worktree the gate could not find")
+  assert.match(text, /人工/, "the badge has to say that a human takes over")
+  assert.notEqual(text, api.proposalReasonText("worker_failed"), "a refused settle must not read like a worker failure")
 })
 
 test("an unknown or missing reason normalizes to null instead of a label", () => {
@@ -63,6 +71,7 @@ test("an unknown or missing reason normalizes to null instead of a label", () =>
   assert.equal(api.normalizeProposalReason(" GREEN "), "green")
   assert.equal(api.normalizeProposalReason("Timeout"), "timeout")
   assert.equal(api.normalizeProposalReason("worker_failed"), "worker_failed")
+  assert.equal(api.normalizeProposalReason("settle_refused"), "settle_refused")
   assert.equal(api.normalizeProposalReason("manual"), "manual")
   assert.equal(api.proposalReasonText(api.normalizeProposalReason("nonsense")), "")
 })

@@ -15,6 +15,7 @@ export type ProposalReason =
   | "no_changes"
   | "timeout"
   | "worker_failed"
+  | "settle_refused"
   | "post_boot_failed"
   | "experience_failed"
   | "timeout_green"
@@ -27,6 +28,7 @@ export const PROPOSAL_REASONS: ProposalReason[] = [
   "no_changes",
   "timeout",
   "worker_failed",
+  "settle_refused",
   "post_boot_failed",
   "experience_failed",
   "timeout_green",
@@ -176,12 +178,15 @@ export function proposalStatusFor(tests: ProposalTests | undefined): ProposalSta
   return testsGreen(tests) ? "open" : "failed"
 }
 
+export type ProposalFailure = "ok" | "timeout" | "worker_failed" | "settle_refused"
+
 export function reasonFor(input: {
   green: boolean
   changed: boolean
-  failure: "ok" | "timeout" | "worker_failed"
+  failure: ProposalFailure
 }): ProposalReason {
   if (input.failure === "timeout") return "timeout"
+  if (input.failure === "settle_refused") return "settle_refused"
   if (input.failure === "worker_failed") return "worker_failed"
   if (!input.changed) return "no_changes"
   if (!input.green) return "verification_failed"

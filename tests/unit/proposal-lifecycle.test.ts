@@ -25,7 +25,7 @@ import {
   reasonFor,
   updateProposal,
 } from "../../src/memory/proposals.ts"
-import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
+import type { ProposalFailure, ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
 import { claimPendingEdit, getPendingEdit, listPendingEdits } from "../../src/memory/pending-edits.ts"
 import { flushPendingWake } from "../../src/server/pending-wake.ts"
 import { wakeTextFor } from "../../src/server/wake.ts"
@@ -384,6 +384,7 @@ test("the wake text names the job and branches on the reason code", async () => 
   created("empty", "failed", GREEN, "no_changes")
   created("slow", "failed", RED, "timeout")
   created("broken", "failed", RED, "worker_failed")
+  created("lost", "failed", RED, "settle_refused")
   created("old", "failed", RED, undefined)
 
   assert.equal(
@@ -405,6 +406,10 @@ test("the wake text names the job and branches on the reason code", async () => 
   assert.equal(
     wakeTextFor(jobView("job-broken"), getProposalByJob(db, "job-broken")),
     "[ctrl] job-broken finished → proposal broken worker 自己失败了，结果不可信，不会自动合；查一下再 self_edit，或写一句理由 discard。",
+  )
+  assert.equal(
+    wakeTextFor(jobView("job-lost"), getProposalByJob(db, "job-lost")),
+    "[ctrl] job-lost finished → proposal lost settle 被闸门拒绝了：找不到这个分支的 worktree，主仓库没被碰过；改动可能还在磁盘上，得人工看一下再处理。",
   )
   assert.equal(
     wakeTextFor(jobView("job-old"), getProposalByJob(db, "job-old")),
@@ -501,14 +506,19 @@ test("reasonFor names the one reason that explains a proposal", () => {
   assert.equal(reasonFor({ green: true, changed: false, failure: "ok" }), "no_changes")
   assert.equal(reasonFor({ green: true, changed: true, failure: "timeout" }), "timeout")
   assert.equal(reasonFor({ green: true, changed: true, failure: "worker_failed" }), "worker_failed")
+  assert.equal(reasonFor({ green: true, changed: true, failure: "settle_refused" }), "settle_refused")
 })
 
-test("reasonFor ranks timeout, then worker_failed, then no_changes, then verification_failed, then green", () => {
-  const cases: Array<[{ green: boolean; changed: boolean; failure: "ok" | "timeout" | "worker_failed" }, ProposalReason]> = [
+test("reasonFor ranks timeout, then settle_refused, then worker_failed, then no_changes, then verification_failed, then green", () => {
+  const cases: Array<[{ green: boolean; changed: boolean; failure: ProposalFailure }, ProposalReason]> = [
     [{ green: true, changed: true, failure: "timeout" }, "timeout"],
     [{ green: true, changed: false, failure: "timeout" }, "timeout"],
     [{ green: false, changed: true, failure: "timeout" }, "timeout"],
     [{ green: false, changed: false, failure: "timeout" }, "timeout"],
+    [{ green: true, changed: true, failure: "settle_refused" }, "settle_refused"],
+    [{ green: true, changed: false, failure: "settle_refused" }, "settle_refused"],
+    [{ green: false, changed: true, failure: "settle_refused" }, "settle_refused"],
+    [{ green: false, changed: false, failure: "settle_refused" }, "settle_refused"],
     [{ green: true, changed: true, failure: "worker_failed" }, "worker_failed"],
     [{ green: true, changed: false, failure: "worker_failed" }, "worker_failed"],
     [{ green: false, changed: true, failure: "worker_failed" }, "worker_failed"],
