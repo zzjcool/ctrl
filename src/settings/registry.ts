@@ -9,7 +9,6 @@ import {
   DEFAULT_LLM_MODEL,
   DEFAULT_REASONING_EFFORT,
   DEFAULT_TURN_MODEL,
-  MODEL_CHOICES,
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../engine/llm.ts"
@@ -38,6 +37,7 @@ import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "../jobs/tools.ts"
 import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../memory/tools.ts"
 import { MAX_PENDING_ATTEMPTS, PENDING_RETRY_MS } from "../server/pending-turns.ts"
 import { WAKE_TAIL_LINES } from "../server/wake.ts"
+import { knownModels } from "./models.ts"
 
 export type SettingKind = "int" | "enum" | "string"
 
@@ -52,6 +52,8 @@ export interface SettingSpec {
   min?: number
   max?: number
   options?: readonly string[]
+  optionsOf?: () => readonly string[]
+  allowUnknownValue?: boolean
   fallback: () => SettingValue
   label: string
   unit?: string
@@ -124,44 +126,50 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     key: "turnModel",
     group: "core",
     kind: "enum",
-    options: MODEL_CHOICES,
+    optionsOf: () => knownModels(),
+    allowUnknownValue: true,
     fallback: () => MODEL_INHERIT,
     label: "对话模型",
     notes:
       "每轮对话（含 wake 唤醒轮和 heartbeat 轮）用哪个 model，默认 inherit，也就是跟随代码默认 " +
       `${DEFAULT_TURN_MODEL}、ctrl serve --model 传进来的值或日志里记下的 model。` +
-      "可选值是白名单：inherit、" +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析，改完配置不用重启。` +
       "换成具体 model 后下一次 LLM 调用就会按新 model 重建 client 并立刻生效，不用重启；model 没变时 client 复用，没有额外开销。" +
-      "白名单以外的名字会被直接拒绝（400），既不写库也不影响正在跑的轮次。dream 和 scheduler 各有一项，跟这里互不影响。",
+      "白名单以外的名字写入会被直接拒绝（400），既不写库也不影响正在跑的轮次，错字写不进来；库里已经存着的旧名字仍然会显示出来，" +
+      "只是标成当前已不可用，实际调用回落到 inherit。dream 和 scheduler 各有一项，跟这里互不影响。",
   },
   {
     key: "dreamModel",
     group: "core",
     kind: "enum",
-    options: MODEL_CHOICES,
+    optionsOf: () => knownModels(),
+    allowUnknownValue: true,
     fallback: () => MODEL_INHERIT,
     label: "dream 模型",
     notes:
       "dream（离线整理记忆）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
-      "可选值是白名单：inherit、" +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析。` +
       "换成具体 model 后下一次 dream 就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
-      "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字会被拒绝（400）。",
+      "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字写不进来（400），" +
+      "库里已存的旧名字照样显示但标成当前已不可用，实际调用回落到 inherit。",
   },
   {
     key: "schedulerModel",
     group: "core",
     kind: "enum",
-    options: MODEL_CHOICES,
+    optionsOf: () => knownModels(),
+    allowUnknownValue: true,
     fallback: () => MODEL_INHERIT,
     label: "scheduler 模型",
     notes:
       "scheduler 自动推进 focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
-      "可选值是白名单：inherit、" +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}。` +
+      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析。` +
       "换成具体 model 后下一次自动调度轮次就用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
-      "自动调度是无人监督的轮次，想让它的模型和对话分开就改这里，不影响 turnModel。白名单以外的名字会被拒绝（400）。",
+      "自动调度是无人监督的轮次，想让它的模型和对话分开就改这里，不影响 turnModel。白名单以外的名字写不进来（400），" +
+      "库里已存的旧名字照样显示但标成当前已不可用，实际调用回落到 inherit。",
   },
   {
     key: "turnEffort",

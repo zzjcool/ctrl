@@ -525,14 +525,36 @@ test("stored model and effort choices survive a restart and land in the specs", 
   }
 })
 
-test("a junk enum row is ignored instead of leaking into the cache", () => {
+test("a stored model that left the whitelist never reaches the gateway", async () => {
+  const db = scratchDb()
+  const recorded = recorder()
+  try {
+    db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run(settingDbKey("turnModel"), "workbuddy/retired-model")
+    loadSettings(db)
+    assert.equal(getSetting("turnModel"), "workbuddy/retired-model")
+    const factory = turnFactory(recorded)
+    const client = factory("workbuddy/agent-chosen", "turn")
+    assert.equal(client.model, "workbuddy/agent-chosen")
+    await client.complete({ messages: [{ role: "user", content: "hi" }] })
+    assert.equal(recorded.bodies[0]?.model, "workbuddy/agent-chosen")
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a junk effort row is ignored while a retired model row is kept and flagged", async () => {
   const db = scratchDb()
   try {
     db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run(settingDbKey("turnEffort"), "turbo")
     db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run(settingDbKey("turnModel"), "gpt-9")
     loadSettings(db)
     assert.equal(getSetting("turnEffort"), "max")
-    assert.equal(getSetting("turnModel"), "inherit")
+    assert.equal(getSetting("turnModel"), "gpt-9")
+    const byKey = settingsByKey(await callSettings(db, "GET"))
+    assert.equal(byKey.get("turnModel")?.value, "gpt-9")
+    assert.equal(byKey.get("turnModel")?.valueUnknown, true)
+    assert.equal(byKey.get("turnEffort")?.valueUnknown, undefined)
   } finally {
     db.close()
     clearSettingsCache()

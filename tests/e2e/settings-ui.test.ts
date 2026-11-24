@@ -137,6 +137,7 @@ type SettingView = {
   notes: string
   overridden: boolean
   restartRequired?: boolean
+  valueUnknown?: boolean
   min?: number
   max?: number
   unit?: string
@@ -354,6 +355,38 @@ test("the drawer renders every setting the API describes, in core, tuning and ad
   view.api.closeSettingsDrawer()
   assert.equal(view.els.settingsDrawer.hidden, true)
   assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "false")
+})
+
+test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
+  const stale = "workbuddy/retired-model"
+  const view = panel()
+  view.queue.push({
+    status: 200,
+    body: {
+      settings: payload.settings.map((setting) =>
+        setting.key === "turnModel" ? { ...setting, value: stale, overridden: true, valueUnknown: true } : setting,
+      ),
+    },
+  })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const row = rowFor(view.els.settingsBody, "turnModel")
+  const select = controlOf(row)
+  assert.equal(select.value, stale, "the dropdown must select the stored value, not the first option")
+  const staleOption = select.children.find((node) => node.value === stale)
+  assert.ok(staleOption !== undefined, "the dropdown must keep the stored value as a selectable option")
+  assert.ok(textOf(staleOption).includes("当前值已不可用"), "the stale option must say it is unavailable")
+  assert.ok(textOf(row).includes("当前值已不可用"), "the row must flag the stale value")
+  assert.deepEqual(
+    select.children.map((node) => node.value),
+    [...(payload.settings.find((setting) => setting.key === "turnModel")?.options ?? []), stale],
+    "the whitelist options must stay and the stale value is added last",
+  )
+
+  const current = payload.settings.find((setting) => setting.key === "turnModel")
+  assert.ok(current !== undefined)
+  assert.equal((current.options ?? []).includes(stale), false, "the whitelist itself must not grow")
 })
 
 test("editing an int and saving posts the exact values body", async () => {

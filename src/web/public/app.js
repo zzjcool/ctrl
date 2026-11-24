@@ -3328,6 +3328,7 @@ function readSetting(raw) {
     notes: String(raw && raw.notes !== undefined ? raw.notes : ""),
     overridden: Boolean(raw && raw.overridden === true),
     restartRequired: Boolean(raw && raw.restartRequired === true),
+    valueUnknown: Boolean(raw && raw.valueUnknown === true),
   }
   if (raw && typeof raw.min === "number") setting.min = raw.min
   if (raw && typeof raw.max === "number") setting.max = raw.max
@@ -3416,10 +3417,12 @@ function settingControlEl(setting, onChange) {
   const draft = settingDraft(setting)
   if (setting.kind === "enum" && Array.isArray(setting.options)) {
     const select = el("select", "setting-input setting-select")
-    for (const option of setting.options) {
+    const options = setting.options.slice()
+    if (draft !== "" && !options.includes(draft)) options.push(draft)
+    for (const option of options) {
       const node = el("option")
       node.value = option
-      node.textContent = option
+      node.textContent = option === draft && setting.valueUnknown === true ? `${option}（当前值已不可用）` : option
       select.append(node)
     }
     select.value = draft
@@ -3456,6 +3459,7 @@ function settingRowEl(setting) {
   const head = el("div", "setting-head")
   head.append(el("span", "setting-label", setting.label))
   if (setting.restartRequired === true) head.append(el("span", "setting-badge is-warn", "需重启"))
+  if (setting.valueUnknown === true) head.append(el("span", "setting-badge is-warn", "当前值已不可用"))
   if (setting.overridden === true) head.append(el("span", "setting-badge", "已改"))
   row.append(head)
 

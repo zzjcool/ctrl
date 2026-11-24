@@ -3,6 +3,7 @@ import type { ChatCompletionsClientOptions } from "../engine/llm.ts"
 import type { LlmClient } from "../engine/types.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
+import { knownModels } from "../settings/models.ts"
 
 export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnModel",
@@ -23,6 +24,7 @@ export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
 export function resolveModelSetting(kind: UsageKind, requested: string): string {
   const choice = String(getSetting(MODEL_SETTING_BY_KIND[kind]))
   if (choice === MODEL_INHERIT) return requested
+  if (!knownModels().includes(choice)) return requested
   return choice
 }
 
