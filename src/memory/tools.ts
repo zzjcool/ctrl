@@ -9,6 +9,7 @@ import {
   isFocusState,
   normalizeBlockedRefs,
   upsertFocus,
+  type FocusEvidence,
   type FocusItem,
 } from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
@@ -192,6 +193,9 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
       "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
       "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
+      "`parent` links this item to the focus it follows up on: it is the earlier item's id, and the panel shows " +
+      "the chain oldest first. `parent` is a permanent belonging, not a wait: it is independent of `blocked_by`. " +
+      "An evidence entry that is exactly a job id or a proposal id is stored as a {kind,id} reference. " +
       "`blocked_by` is what the item is waiting on: focus (another item id), job (a job id), proposal (a " +
       "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp). " +
       "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
@@ -209,8 +213,28 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         },
         evidence: {
           type: "array",
-          items: { type: "string" },
-          description: "Concrete proof the item is really done or under way (commands, files, results).",
+          description:
+            "Concrete proof the item is really done or under way (commands, files, results). A bare job id or " +
+            "proposal id is stored as a {kind:'job'|'proposal',id} reference.",
+          items: {
+            anyOf: [
+              { type: "string" },
+              {
+                type: "object",
+                properties: {
+                  kind: { type: "string", enum: ["job", "proposal"] },
+                  id: { type: "string" },
+                },
+                required: ["kind", "id"],
+                additionalProperties: false,
+              },
+            ],
+          },
+        },
+        parent: {
+          type: "string",
+          description:
+            "Id of the focus this item follows up on. The parent must already exist and must not lead back here.",
         },
         accept: { type: "string", description: "How you will know the item is finished." },
         why: { type: "string", description: "What is blocking the item." },
@@ -257,9 +281,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         return { ok: true, output: `unknown state "${rawState}": use one of ${FOCUS_STATES.join(", ")}` }
       }
       try {
-        const evidence = Array.isArray(args.evidence)
-          ? args.evidence.filter((value): value is string => typeof value === "string")
-          : undefined
+        const evidence = Array.isArray(args.evidence) ? (args.evidence as FocusEvidence[]) : undefined
         const accept = typeof args.accept === "string" ? args.accept : undefined
         const why = typeof args.why === "string" ? args.why : undefined
         const reason = typeof args.reason === "string" ? args.reason : undefined
@@ -283,6 +305,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(accept !== undefined ? { accept } : {}),
           ...(why !== undefined ? { why } : {}),
           ...(reason !== undefined ? { reason } : {}),
+          ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           source: "agent",

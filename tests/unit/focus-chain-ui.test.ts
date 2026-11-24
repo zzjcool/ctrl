@@ -1,0 +1,259 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+
+function functionSource(name: string): string {
+  const start = appJs.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `app.js is missing function ${name}`)
+  const open = appJs.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(start, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+class FakeEl {
+  readonly tagName: string
+  className = ""
+  textContent = ""
+  type = ""
+  title = ""
+  hidden = false
+  tabIndex = -1
+  readonly children: FakeEl[] = []
+  readonly dataset: Record<string, string> = {}
+  readonly attributes: Record<string, string> = {}
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  append(...nodes: FakeEl[]): void {
+    this.children.push(...nodes)
+  }
+
+  appendChild(node: FakeEl): FakeEl {
+    this.children.push(node)
+    return node
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null
+  }
+
+  addEventListener(name: string, handler: (event: unknown) => void): void {
+    const list = this.listeners.get(name) ?? []
+    list.push(handler)
+    this.listeners.set(name, list)
+  }
+
+  find(predicate: (node: FakeEl) => boolean): FakeEl | undefined {
+    if (predicate(this)) return this
+    for (const child of this.children) {
+      const hit = child.find(predicate)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+}
+
+const fakeDocument = {
+  createElement(tag: string) {
+    return new FakeEl(tag)
+  },
+}
+
+function sandboxSource(): string {
+  return [
+    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3 }',
+    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open" }',
+    "const FOCUS_MAX = 10",
+    "const FOCUS_CHAIN_DEPTH = 3",
+    "const WORKER_TASK_CHARS = 40",
+    functionSource("el"),
+    functionSource("oneLine"),
+    functionSource("numberOf"),
+    functionSource("toDate"),
+    functionSource("normalizeFocusState"),
+    functionSource("focusTime"),
+    functionSource("compareFocus"),
+    functionSource("readFocusJobs"),
+    functionSource("readFocusParent"),
+    functionSource("readFocusIds"),
+    functionSource("readFocusBlocked"),
+    functionSource("readFocus"),
+    functionSource("shortJobId"),
+    functionSource("shortTask"),
+    functionSource("focusJobsEl"),
+    functionSource("focusItemEl"),
+    functionSource("focusChainMoreEl"),
+    functionSource("focusChainRows"),
+    functionSource("renderFocus"),
+    "return { readFocus, focusChainRows, focusItemEl, renderFocus }",
+  ].join("\n\n")
+}
+
+interface PanelEls {
+  focusList: FakeEl
+  focusMore: FakeEl
+  focusEmpty: FakeEl
+  focusError: FakeEl
+  focusCount: FakeEl
+}
+
+interface PanelSandbox {
+  readFocus: (data: unknown) => Array<Record<string, any>> | null
+  focusChainRows: (items: Array<Record<string, any>>) => Array<Record<string, any>>
+  focusItemEl: (item: unknown, depth?: number) => FakeEl
+  renderFocus: () => void
+  state: Record<string, any>
+  els: PanelEls
+}
+
+function panelSandbox(items: Array<Record<string, any>>, stateExtra: Record<string, any> = {}): PanelSandbox {
+  const els: PanelEls = {
+    focusList: new FakeEl("ul"),
+    focusMore: new FakeEl("p"),
+    focusEmpty: new FakeEl("p"),
+    focusError: new FakeEl("p"),
+    focusCount: new FakeEl("span"),
+  }
+  const state = { focus: items, focusLoaded: true, focusError: false, focusOpen: null, ...stateExtra }
+  const build = new Function("document", "state", "els", sandboxSource()) as (
+    document: unknown,
+    state: unknown,
+    els: unknown,
+  ) => Omit<PanelSandbox, "state" | "els">
+  return { ...build(fakeDocument, state, els), state, els }
+}
+
+function card(id: string, depth: number, children: string[] = [], extra: Record<string, unknown> = {}) {
+  return { id, text: `事项 ${id}`, state: "open", updatedAt: "2026-11-24T10:00:00.000Z", parent: "", children, ...extra }
+}
+
+function renderedIds(list: FakeEl): string[] {
+  return list.children.map((child) => child.dataset.id ?? child.textContent)
+}
+
+function depthOf(list: FakeEl, id: string): string | undefined {
+  return list.children.find((child) => child.dataset.id === id)?.dataset.chainDepth
+}
+
+test("a three step chain renders oldest first, one row per step", () => {
+  const panel = panelSandbox([
+    card("foc-root", 0, ["foc-follow"]),
+    card("foc-follow", 0, ["foc-last"], { parent: "foc-root" }),
+    card("foc-last", 0, [], { parent: "foc-follow" }),
+  ])
+  panel.renderFocus()
+  assert.deepEqual(renderedIds(panel.els.focusList), ["foc-root", "foc-follow", "foc-last"])
+  assert.deepEqual(
+    panel.els.focusList.children.map((child) => child.dataset.chainDepth),
+    ["1", "2", "3"],
+  )
+  assert.equal(
+    panel.els.focusList.children.some((child) => child.textContent === "…"),
+    false,
+    "nothing is folded at three levels",
+  )
+  const follow = panel.els.focusList.children[1] as FakeEl
+  assert.equal(follow.className, "focus-item is-chain-child")
+  assert.equal(panel.els.focusList.children[0]?.className, "focus-item")
+})
+
+test("a fourth step folds into a single ellipsis row", () => {
+  const panel = panelSandbox([
+    card("foc-root", 0, ["foc-follow"]),
+    card("foc-follow", 0, ["foc-third"], { parent: "foc-root" }),
+    card("foc-third", 0, ["foc-fourth"], { parent: "foc-follow" }),
+    card("foc-fourth", 0, [], { parent: "foc-third" }),
+  ])
+  panel.renderFocus()
+  assert.deepEqual(renderedIds(panel.els.focusList), ["foc-root", "foc-follow", "foc-third", "…"])
+  const folded = panel.els.focusList.children[3] as FakeEl
+  assert.equal(folded.className, "focus-chain-more")
+  assert.equal(folded.textContent, "…")
+  assert.equal(folded.dataset.chainDepth, "3")
+  assert.equal(
+    panel.els.focusList.children.some((child) => child.dataset.id === "foc-fourth"),
+    false,
+    "the fourth step never reaches the panel",
+  )
+  assert.equal(
+    panel.els.focusList.children.some((child) => child.textContent.includes("事项 foc-fourth")),
+    false,
+  )
+})
+
+test("an orphan whose parent is gone starts its own chain instead of vanishing", () => {
+  const panel = panelSandbox([
+    card("foc-lonely", 0, [], { parent: "foc-gone" }),
+    card("foc-follow", 0, [], { parent: "foc-lonely" }),
+  ])
+  panel.renderFocus()
+  assert.deepEqual(renderedIds(panel.els.focusList), ["foc-lonely", "foc-follow"])
+  assert.equal(depthOf(panel.els.focusList, "foc-lonely"), "1")
+  assert.equal(depthOf(panel.els.focusList, "foc-follow"), "2")
+})
+
+test("blocked_by stays a side line on the card instead of joining the chain", () => {
+  const panel = panelSandbox([
+    card("foc-root", 0, ["foc-follow"]),
+    card("foc-follow", 0, [], {
+      parent: "foc-root",
+      blockedBy: [{ kind: "job", id: "20261123T101010Z-abc123", met: false }],
+    }),
+  ])
+  panel.renderFocus()
+  assert.deepEqual(renderedIds(panel.els.focusList), ["foc-root", "foc-follow"], "the blockage adds no chain row")
+  const follow = panel.els.focusList.children[1] as FakeEl
+  assert.equal(follow.dataset.chainDepth, "2")
+  const blocked = follow.find((node) => node.className === "focus-blocked")
+  assert.ok(blocked !== undefined, "the card carries the blockage as text")
+  assert.equal(blocked.textContent, "等 job abc123")
+  assert.equal((panel.els.focusList.children[0] as FakeEl).find((node) => node.className === "focus-blocked"), undefined)
+})
+
+test("readFocus keeps parent, children and the resolved blocked refs", () => {
+  const panel = panelSandbox([])
+  const items = panel.readFocus({
+    items: [
+      {
+        id: "foc-follow",
+        text: "后续",
+        state: "blocked",
+        updatedAt: "2026-11-24T10:00:00.000Z",
+        seq: 7,
+        parent: "foc-root",
+        children: ["foc-a", " foc-a ", 7, ""],
+        blockedBy: [{ kind: "job", id: "20261123T101010Z-abc123", met: true, detail: "exit=0" }, { kind: 7 }],
+        jobs: [],
+        proposals: [],
+      },
+      { id: "foc-root", text: "根因", state: "open", parent: null, children: ["foc-follow"] },
+    ],
+  })
+  assert.ok(items !== null)
+  const follow = (items as Array<Record<string, any>>).find((entry) => entry.id === "foc-follow")
+  assert.ok(follow !== undefined)
+  assert.equal(follow.parent, "foc-root")
+  assert.deepEqual(follow.children, ["foc-a"])
+  assert.deepEqual(follow.blockedBy, [{ kind: "job", id: "20261123T101010Z-abc123", met: true }])
+  const root = (items as Array<Record<string, any>>).find((entry) => entry.id === "foc-root")
+  assert.equal(root?.parent, "", "a null parent reads as no parent")
+  assert.deepEqual(root?.children, ["foc-follow"])
+})

@@ -1105,6 +1105,35 @@ body {
   white-space: nowrap;
 }
 
+.focus-item.is-chain-child {
+  margin-left: 14px;
+}
+
+.focus-item[data-chain-depth="3"] {
+  margin-left: 28px;
+}
+
+.focus-item.is-chain-child .focus-text::before {
+  content: "↳ ";
+  color: var(--fg-faint);
+}
+
+.focus-chain-more {
+  margin-left: 28px;
+  padding: 1px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.focus-blocked {
+  grid-column: 2 / -1;
+  padding-top: 1px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  word-break: break-word;
+}
+
 .focus-jobs {
   grid-column: 2 / -1;
   display: grid;

@@ -1772,6 +1772,7 @@ function revealPush(text, at) {
 
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open" }
+const FOCUS_CHAIN_DEPTH = 3
 
 function normalizeFocusState(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
@@ -1808,6 +1809,36 @@ function readFocusJobs(value) {
   return jobs
 }
 
+function readFocusParent(value) {
+  if (typeof value !== "string") return ""
+  return value.trim()
+}
+
+function readFocusIds(value) {
+  if (!Array.isArray(value)) return []
+  const ids = []
+  for (const entry of value) {
+    if (typeof entry !== "string") continue
+    const id = entry.trim()
+    if (!id || ids.includes(id)) continue
+    ids.push(id)
+  }
+  return ids
+}
+
+function readFocusBlocked(value) {
+  if (!Array.isArray(value)) return []
+  const refs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!kind || !id) continue
+    refs.push({ kind, id, met: entry.met === true })
+  }
+  return refs
+}
+
 function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -1823,6 +1854,9 @@ function readFocus(data) {
       state: normalizeFocusState(entry.state),
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
       seq: numberOf(entry.seq),
+      parent: readFocusParent(entry.parent),
+      children: readFocusIds(entry.children),
+      blockedBy: readFocusBlocked(entry.blockedBy),
       jobs: readFocusJobs(entry.jobs),
     })
   }
@@ -1860,27 +1894,97 @@ function focusJobsEl(item) {
   return wrap
 }
 
-function focusItemEl(item) {
-  const row = el("li", "focus-item")
+function focusItemEl(item, depth) {
+  const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
+  const row = el("li", level > 1 ? "focus-item is-chain-child" : "focus-item")
   row.dataset.id = item.id
   row.dataset.state = item.state
+  row.dataset.chainDepth = String(level)
   row.tabIndex = 0
   row.setAttribute("role", "button")
   row.title = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
   row.append(dot, el("span", "focus-text", item.text), el("span", "focus-state", item.state))
+  const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
+  if (refs.length > 0) {
+    const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")
+    row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
+  }
   row.appendChild(focusJobsEl(item))
   return row
 }
 
+function focusChainMoreEl(depth) {
+  const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : FOCUS_CHAIN_DEPTH
+  const row = el("li", "focus-chain-more", "…")
+  row.dataset.chainDepth = String(level)
+  row.title = "链还有更后的环节，已折叠"
+  return row
+}
+
+function focusChainRows(items) {
+  const byId = new Map()
+  for (const item of items) byId.set(item.id, item)
+  const kids = new Map()
+  const link = (parentId, child) => {
+    const list = kids.get(parentId)
+    if (list === undefined) kids.set(parentId, [child])
+    else if (!list.includes(child)) list.push(child)
+  }
+  for (const item of items) {
+    for (const id of Array.isArray(item.children) ? item.children : []) {
+      const child = byId.get(id)
+      if (child === undefined || child.id === item.id) continue
+      link(item.id, child)
+    }
+    const parent = item.parent
+    if (!parent || parent === item.id || !byId.has(parent)) continue
+    link(parent, item)
+  }
+  const rows = []
+  const seen = new Set()
+  const mark = (node) => {
+    if (seen.has(node.id)) return
+    seen.add(node.id)
+    for (const kid of kids.get(node.id) || []) mark(kid)
+  }
+  const walk = (item, level) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    rows.push({ item, depth: level })
+    const children = kids.get(item.id) || []
+    if (children.length === 0) return
+    if (level >= FOCUS_CHAIN_DEPTH) {
+      rows.push({ more: true, depth: level })
+      for (const child of children) mark(child)
+      return
+    }
+    for (const child of children) walk(child, level + 1)
+  }
+  for (const item of items) {
+    const parent = item.parent
+    if (parent && parent !== item.id && byId.has(parent)) continue
+    walk(item, 1)
+  }
+  for (const item of items) {
+    if (seen.has(item.id)) continue
+    walk(item, 1)
+  }
+  return rows
+}
+
 function renderFocus() {
   const visible = state.focus.filter((item) => item.state !== "done")
-  const shown = visible.slice(0, FOCUS_MAX)
+  const rows = focusChainRows(visible)
+  const shown = rows.slice(0, FOCUS_MAX)
   els.focusList.textContent = ""
-  for (const item of shown) els.focusList.appendChild(focusItemEl(item))
+  for (const entry of shown) {
+    if (entry.more) els.focusList.appendChild(focusChainMoreEl(entry.depth))
+    else els.focusList.appendChild(focusItemEl(entry.item, entry.depth))
+  }
 
-  const rest = visible.length - shown.length
+  const rest = rows.length - shown.length
   els.focusMore.hidden = rest <= 0
   if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条，做梦会收拾）`
 

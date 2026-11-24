@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { getFocus, upsertFocus } from "../memory/focus.ts"
-import type { FocusItem } from "../memory/focus.ts"
+import { evidenceText, getFocus, upsertFocus } from "../memory/focus.ts"
+import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 
 export const MERGED_COMMIT_CHARS = 12
 
@@ -78,9 +78,9 @@ function clipSummary(text: string): string {
     : chars.join("")
 }
 
-function appendEvidence(item: FocusItem, note: string): string[] {
+function appendEvidence(item: FocusItem, note: string): FocusEvidence[] {
   const next = [...(item.evidence ?? [])]
-  if (!next.includes(note)) next.push(note)
+  if (!next.some((entry) => evidenceText(entry) === note)) next.push(note)
   return next
 }
 
@@ -94,7 +94,7 @@ function focusItemsFor(db: DatabaseSync, proposalId: string): FocusItem[] {
     if (typeof value !== "string") continue
     const item = getFocus(db, value)
     if (item === undefined) continue
-    if (!(item.evidence ?? []).some((entry) => entry.includes(id))) continue
+    if (!(item.evidence ?? []).some((entry) => evidenceText(entry).includes(id))) continue
     items.push(item)
   }
   return items
