@@ -260,9 +260,11 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "heartbeat 每日 token 预算",
     unit: "token",
     notes:
-      "heartbeat 当天累计用掉多少 token 以后就停手，单位 token，默认 150000。" +
+      "heartbeat 当天累计花掉多少 billable token 以后就停手，单位 token，默认 150000。" +
       "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
-      "0 表示不限额度（只受 heartbeatMaxPerDay 约束）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
+      "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱，和 schedulerTokenBudget 的口径一致；" +
+      "没有 cache 信息的老行（cached 记 0）按 prompt + completion 全额算，保守一些；所以按含缓存的今日总量看，会比这个数字跑得快。" +
+      "0 表示不限制（不是禁止 heartbeat，照常按空闲时间和 heartbeatMaxPerDay 来）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
       "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 150000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
