@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { statSync } from "node:fs"
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -7,8 +8,14 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { DEFAULT_MAX_RECALL, REPLAY_TOOL_CHARS, replayToolOutput } from "../../src/engine/sdk-agent.ts"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../../src/jobs/store.ts"
-import { MODEL_CHOICES, MODEL_INHERIT, REASONING_EFFORT_VALUES } from "../../src/engine/llm.ts"
-import { knownModels } from "../../src/settings/models.ts"
+import {
+  DEFAULT_LLM_MODEL,
+  DEFAULT_TURN_MODEL,
+  MODEL_CHOICES,
+  MODEL_INHERIT,
+  REASONING_EFFORT_VALUES,
+} from "../../src/engine/llm.ts"
+import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -87,6 +94,10 @@ function settingsEntry(reply: Reply, key: string): Record<string, unknown> {
 }
 
 const MISSING_ROOT = path.join(tmpdir(), "ctrl-settings-models-that-do-not-exist")
+
+function modelUnion(...groups: ReadonlyArray<readonly string[]>): string[] {
+  return [...new Set(groups.flat().filter((name) => name !== ""))].sort()
+}
 
 function rejected(status: number): (error: unknown) => boolean {
   return (error: unknown) => error instanceof SettingsError && error.status === status
@@ -343,21 +354,19 @@ test("knownModels falls back to the builtin models when nothing is configured", 
 test("knownModels reads CTRL_MODELS, drops blanks and duplicates and keeps inherit first", () => {
   assert.deepEqual(knownModels({ CTRL_MODELS: "beta/two, alpha/one ,beta/two,,alpha/one" }, MISSING_ROOT), [
     MODEL_INHERIT,
-    "alpha/one",
-    "beta/two",
+    ...modelUnion(["alpha/one", "beta/two"], BUILTIN_MODELS),
   ])
   assert.deepEqual(knownModels({ PI_DURABLE_MODEL: "workbuddy/from-env" }, MISSING_ROOT), [
     MODEL_INHERIT,
-    "workbuddy/from-env",
+    ...modelUnion(["workbuddy/from-env"], BUILTIN_MODELS),
   ])
   assert.deepEqual(knownModels({ CTRL_MODELS: "workbuddy/listed", PI_DURABLE_MODEL: "workbuddy/from-env" }, MISSING_ROOT), [
     MODEL_INHERIT,
-    "workbuddy/from-env",
-    "workbuddy/listed",
+    ...modelUnion(["workbuddy/from-env", "workbuddy/listed"], BUILTIN_MODELS),
   ])
 })
 
-test("knownModels reads the model list from config.json and it outranks the environment", async () => {
+test("knownModels merges the config list, the environment and the builtin models into one whitelist", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-models-"))
   try {
     await writeFile(
@@ -367,15 +376,13 @@ test("knownModels reads the model list from config.json and it outranks the envi
     )
     assert.deepEqual(knownModels({ CTRL_MODELS: "env/one", PI_DURABLE_MODEL: "env/two" }, root), [
       MODEL_INHERIT,
-      "cfg/one",
-      "cfg/two",
+      ...modelUnion(["cfg/one", "cfg/two", "env/one", "env/two"], BUILTIN_MODELS),
     ])
 
     await writeFile(path.join(root, "config.json"), JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/" }), "utf8")
     assert.deepEqual(knownModels({ CTRL_MODELS: "env/one", PI_DURABLE_MODEL: "env/two" }, root), [
       MODEL_INHERIT,
-      "env/one",
-      "env/two",
+      ...modelUnion(["env/one", "env/two"], BUILTIN_MODELS),
     ])
 
     await writeFile(path.join(root, "config.json"), "not json {", "utf8")
@@ -383,6 +390,117 @@ test("knownModels reads the model list from config.json and it outranks the envi
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("a config list never hides the builtin models, so the two defaults stay writable", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-union-"))
+  try {
+    await writeFile(path.join(root, "config.json"), JSON.stringify({ models: ["cfg/one", "cfg/two"] }), "utf8")
+    const models = knownModels({}, root)
+    assert.deepEqual(models, [MODEL_INHERIT, ...modelUnion(["cfg/one", "cfg/two"], BUILTIN_MODELS)])
+    for (const builtin of BUILTIN_MODELS) {
+      assert.equal(models.includes(builtin), true, `${builtin} is the code default and must stay selectable`)
+    }
+    assert.equal(models.includes(DEFAULT_TURN_MODEL), true)
+    assert.equal(models.includes(DEFAULT_LLM_MODEL), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a model named by both config.json and the environment is offered once", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-dedupe-"))
+  try {
+    await writeFile(
+      path.join(root, "config.json"),
+      JSON.stringify({ models: [DEFAULT_TURN_MODEL, "cfg/one", "cfg/one"] }),
+      "utf8",
+    )
+    const models = knownModels(
+      { CTRL_MODELS: `${DEFAULT_LLM_MODEL},cfg/one, cfg/two `, PI_DURABLE_MODEL: DEFAULT_TURN_MODEL },
+      root,
+    )
+    assert.deepEqual(models, [
+      MODEL_INHERIT,
+      ...modelUnion([DEFAULT_TURN_MODEL, DEFAULT_LLM_MODEL, "cfg/one", "cfg/two"], BUILTIN_MODELS),
+    ])
+    assert.deepEqual(models.filter((name) => name === DEFAULT_TURN_MODEL), [DEFAULT_TURN_MODEL])
+    assert.equal(new Set(models).size, models.length)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("knownModels is never empty whatever the config and the environment say", async () => {
+  const broken = await mkdtemp(path.join(tmpdir(), "ctrl-settings-empty-union-"))
+  try {
+    await writeFile(path.join(broken, "config.json"), JSON.stringify({ models: [] }), "utf8")
+    const roots = [MISSING_ROOT, broken, undefined]
+    const envs: NodeJS.ProcessEnv[] = [{}, { CTRL_MODELS: "" }, { CTRL_MODELS: " , ,", PI_DURABLE_MODEL: "  " }]
+    for (const root of roots) {
+      for (const env of envs) {
+        const models = root === undefined ? knownModels(env) : knownModels(env, root)
+        assert.equal(models.length > 0, true, `${JSON.stringify(env)} over ${String(root)} must offer something`)
+        assert.equal(models[0], MODEL_INHERIT)
+        for (const builtin of BUILTIN_MODELS) assert.equal(models.includes(builtin), true)
+      }
+    }
+  } finally {
+    await rm(broken, { recursive: true, force: true })
+  }
+})
+
+test("an unchanged config.json is served from the mtime cache instead of being read again", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-cache-hit-"))
+  const configPath = path.join(root, "config.json")
+  const frozen = new Date("2026-03-01T00:00:00.000Z")
+  try {
+    await writeFile(configPath, JSON.stringify({ models: ["cache/aaa"] }), "utf8")
+    await utimes(configPath, frozen, frozen)
+    const sizeBefore = statSync(configPath).size
+    const first = knownModels({}, root)
+    assert.equal(first.includes("cache/aaa"), true)
+
+    await writeFile(configPath, JSON.stringify({ models: ["cache/bbb"] }), "utf8")
+    await utimes(configPath, frozen, frozen)
+    assert.equal(statSync(configPath).size, sizeBefore, "the rewrite keeps the size, so only mtime could reveal it")
+    assert.deepEqual(
+      knownModels({}, root),
+      first,
+      "an unchanged size and mtime must hand back the cached list, so no second read happened",
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a config.json whose mtime moved is read again", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-cache-miss-"))
+  const configPath = path.join(root, "config.json")
+  const before = new Date("2026-03-01T00:00:00.000Z")
+  const after = new Date("2026-03-01T00:00:01.000Z")
+  try {
+    await writeFile(configPath, JSON.stringify({ models: ["cache/aaa"] }), "utf8")
+    await utimes(configPath, before, before)
+    assert.equal(knownModels({}, root).includes("cache/aaa"), true)
+
+    await writeFile(configPath, JSON.stringify({ models: ["cache/zzz"] }), "utf8")
+    await utimes(configPath, after, after)
+    const models = knownModels({}, root)
+    assert.equal(models.includes("cache/zzz"), true, "a changed mtime must be a fresh read")
+    assert.equal(models.includes("cache/aaa"), false)
+    assert.deepEqual(models, [MODEL_INHERIT, ...modelUnion(["cache/zzz"], BUILTIN_MODELS)])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a missing config.json answers the builtin models and never throws", () => {
+  const root = path.join(tmpdir(), "ctrl-settings-no-config-here")
+  const models = knownModels({}, root)
+  assert.deepEqual(models, [...MODEL_CHOICES])
+  assert.equal(models.includes(MODEL_INHERIT), true)
+  assert.equal(knownModels({}, path.join(root, "deeper", "still-missing")).length > 0, true)
 })
 
 test("CTRL_MODELS decides what the settings page offers for the model dropdowns", async () => {
@@ -394,9 +512,10 @@ test("CTRL_MODELS decides what the settings page offers for the model dropdowns"
   try {
     const reply = await callSettings(db, "GET")
     assert.equal(reply.status, 200)
-    assert.deepEqual(settingsEntry(reply, "turnModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
-    assert.deepEqual(settingsEntry(reply, "dreamModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
-    assert.deepEqual(settingsEntry(reply, "schedulerModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
+    const offered = [MODEL_INHERIT, ...modelUnion(["workbuddy/one", "workbuddy/two"], BUILTIN_MODELS)]
+    assert.deepEqual(settingsEntry(reply, "turnModel").options, offered)
+    assert.deepEqual(settingsEntry(reply, "dreamModel").options, offered)
+    assert.deepEqual(settingsEntry(reply, "schedulerModel").options, offered)
     assert.deepEqual(settingsEntry(reply, "turnEffort").options, [...REASONING_EFFORT_VALUES])
   } finally {
     if (previousRoot === undefined) delete process.env.CTRL_ROOT

@@ -133,8 +133,10 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     notes:
       "每轮对话（含 wake 唤醒轮和 heartbeat 轮）用哪个 model，默认 inherit，也就是跟随代码默认 " +
       `${DEFAULT_TURN_MODEL}、ctrl serve --model 传进来的值或日志里记下的 model。` +
-      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析，改完配置不用重启。` +
+      "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "因为 inherit 指向的就是内置 model，把内置 model 写进来必须一直合法。inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、" +
+      "没变就直接用上一次的结果，改了才重读，改完配置不用重启。" +
       "换成具体 model 后下一次 LLM 调用就会按新 model 重建 client 并立刻生效，不用重启；model 没变时 client 复用，没有额外开销。" +
       "白名单以外的名字写入会被直接拒绝（400），既不写库也不影响正在跑的轮次，错字写不进来；库里已经存着的旧名字仍然会显示出来，" +
       "只是标成当前已不可用，实际调用回落到 inherit。dream 和 scheduler 各有一项，跟这里互不影响。",
@@ -149,8 +151,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "dream 模型",
     notes:
       "dream（离线整理记忆）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
-      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析。` +
+      "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、没变就用上一次的结果，改了才重读。" +
       "换成具体 model 后下一次 dream 就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
       "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字写不进来（400），" +
       "库里已存的旧名字照样显示但标成当前已不可用，实际调用回落到 inherit。",
@@ -165,8 +168,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "scheduler 模型",
     notes:
       "scheduler 自动推进 focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
-      "可选值是一份白名单，优先级是 config.json 的 models 数组 > 环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）> 内置的 " +
-      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL}；inherit 永远可选，每次读取都重新解析。` +
+      "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
+      `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、没变就用上一次的结果，改了才重读。" +
       "换成具体 model 后下一次自动调度轮次就用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
       "自动调度是无人监督的轮次，想让它的模型和对话分开就改这里，不影响 turnModel。白名单以外的名字写不进来（400），" +
       "库里已存的旧名字照样显示但标成当前已不可用，实际调用回落到 inherit。",
