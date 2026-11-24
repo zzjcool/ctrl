@@ -316,6 +316,12 @@ test("settle is refused, and the live repo is never checked out, when the worktr
   )
   assert.deepEqual(calls.filter((call) => call.includes("add -A")), [], `git add -A ran: ${calls.join(" | ")}`)
   assert.deepEqual(calls.filter((call) => call.includes("commit -m")), [], `git commit ran: ${calls.join(" | ")}`)
+  const checkouts = calls.filter((call) => call.includes("checkout "))
+  assert.deepEqual(
+    checkouts.filter((call) => !call.endsWith(" checkout main")),
+    [],
+    `the only checkout is the return to the base branch: ${checkouts.join(" | ")}`,
+  )
   assert.ok(proposal !== undefined, "the refused settle is still recorded as a proposal")
   assert.equal(proposal.status, "failed")
   assert.notEqual(proposal.reason, "no_changes", "a refused settle must not look like a worker that produced nothing")
