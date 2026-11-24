@@ -126,7 +126,8 @@ CREATE TABLE IF NOT EXISTS self_edit_pending (
   branch TEXT NOT NULL,
   base TEXT NOT NULL,
   task TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  worktree TEXT NULL
 );
 `
 
@@ -193,6 +194,7 @@ export function migrate(db: DatabaseSync): void {
   migrateProposalReason(db)
   migrateProposalStatuses(db)
   ensurePendingEditsTable(db)
+  migratePendingEditsColumns(db)
   ensureUsageTable(db)
   ensureDreamLessonsColumn(db)
   migrateFocusColumns(db)
@@ -239,6 +241,13 @@ export function migrateProposalReason(db: DatabaseSync): void {
 
 export function ensurePendingEditsTable(db: DatabaseSync): void {
   db.exec(PENDING_EDITS_DDL)
+}
+
+export function migratePendingEditsColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("worktree")) db.exec("ALTER TABLE self_edit_pending ADD COLUMN worktree TEXT NULL")
 }
 
 export function migrateProposalStatuses(db: DatabaseSync): void {

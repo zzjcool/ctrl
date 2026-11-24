@@ -7,12 +7,13 @@ export interface PendingEditRow {
   base: string
   task: string
   createdAt: string
+  worktree?: string
 }
 
 export function claimPendingEdit(db: DatabaseSync, row: PendingEditRow): void {
   db.prepare(
-    "INSERT OR REPLACE INTO self_edit_pending(job_id, proposal_id, branch, base, task, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-  ).run(row.jobId, row.proposalId, row.branch, row.base, row.task, row.createdAt)
+    "INSERT OR REPLACE INTO self_edit_pending(job_id, proposal_id, branch, base, task, created_at, worktree) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(row.jobId, row.proposalId, row.branch, row.base, row.task, row.createdAt, row.worktree ?? null)
 }
 
 export function getPendingEdit(db: DatabaseSync, jobId: string): PendingEditRow | undefined {
@@ -42,6 +43,7 @@ function toRow(raw: unknown): PendingEditRow | undefined {
   const createdAt = text(row.created_at)
   if (jobId === undefined || proposalId === undefined || branch === undefined) return undefined
   if (base === undefined || createdAt === undefined) return undefined
+  const worktree = text(row.worktree)
   return {
     proposalId,
     jobId,
@@ -49,6 +51,7 @@ function toRow(raw: unknown): PendingEditRow | undefined {
     base,
     task: typeof row.task === "string" ? row.task : "",
     createdAt,
+    ...(worktree !== undefined ? { worktree } : {}),
   }
 }
 

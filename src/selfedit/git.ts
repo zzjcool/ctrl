@@ -135,6 +135,78 @@ export async function gitWorktreePrune(repo: string, opts: GitOptions = {}): Pro
   return await git(repo, ["worktree", "prune"], opts)
 }
 
+export interface WorktreeEntry {
+  path: string
+  head?: string
+  branch?: string
+  bare: boolean
+  detached: boolean
+  locked?: string
+}
+
+export function parseWorktreeList(stdout: string): WorktreeEntry[] {
+  const entries: WorktreeEntry[] = []
+  let current: WorktreeEntry | undefined
+  const flush = (): void => {
+    if (current !== undefined) entries.push(current)
+    current = undefined
+  }
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.trimEnd()
+    if (line === "") {
+      flush()
+      continue
+    }
+    const space = line.indexOf(" ")
+    const key = space === -1 ? line : line.slice(0, space)
+    const value = space === -1 ? "" : line.slice(space + 1)
+    switch (key) {
+      case "worktree":
+        flush()
+        current = { path: value, bare: false, detached: false }
+        break
+      case "HEAD":
+        if (current !== undefined) current.head = value
+        break
+      case "branch":
+        if (current !== undefined) current.branch = value.replace(/^refs\/heads\//, "")
+        break
+      case "bare":
+        if (current !== undefined) current.bare = true
+        break
+      case "detached":
+        if (current !== undefined) current.detached = true
+        break
+      case "locked":
+        if (current !== undefined) current.locked = value
+        break
+      default:
+        break
+    }
+  }
+  flush()
+  return entries.filter((entry) => entry.path !== "")
+}
+
+export async function gitWorktreeList(repo: string, opts: GitOptions = {}): Promise<WorktreeEntry[] | undefined> {
+  const result = await git(repo, ["worktree", "list", "--porcelain"], opts)
+  if (!result.ok) return undefined
+  return parseWorktreeList(result.stdout)
+}
+
+export async function gitWorktreeForBranch(
+  repo: string,
+  branch: string,
+  opts: GitOptions = {},
+): Promise<string | undefined> {
+  const entries = await gitWorktreeList(repo, opts)
+  if (entries === undefined) return undefined
+  const wanted = branch.trim().replace(/^refs\/heads\//, "")
+  if (wanted === "") return undefined
+  const holder = entries.find((entry) => entry.branch === wanted)
+  return holder === undefined ? undefined : holder.path
+}
+
 export async function gitCheckout(
   repo: string,
   branch: string,

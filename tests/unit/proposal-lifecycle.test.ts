@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -25,7 +26,7 @@ import {
   updateProposal,
 } from "../../src/memory/proposals.ts"
 import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
-import { listPendingEdits } from "../../src/memory/pending-edits.ts"
+import { claimPendingEdit, getPendingEdit, listPendingEdits } from "../../src/memory/pending-edits.ts"
 import { flushPendingWake } from "../../src/server/pending-wake.ts"
 import { wakeTextFor } from "../../src/server/wake.ts"
 import { GateError, RESTART_DELAY_MS, SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
@@ -653,6 +654,121 @@ test("a job that outlives a ctrl restart still lands its proposal", async () => 
   assert.equal(proposal.jobId, started.jobId)
   assert.deepEqual(listPendingEdits(second), [])
   assert.equal(getProposalByJob(second, started.jobId ?? "")?.id, proposal.id)
+})
+
+function worktreeGate(opts: { repo: string; db: DatabaseSync; home: string }): SelfEditGate {
+  return new SelfEditGate({
+    repoRoot: opts.repo,
+    runner: fakeRunner(),
+    db: opts.db,
+    agentHome: opts.home,
+    verifyCommands: ["true"],
+    worktree: true,
+    now: () => NOW,
+    restart: () => {},
+    warn: () => {},
+  })
+}
+
+test("a worktree job that outlives a ctrl restart still commits its change", async () => {
+  const repo = await makeRepo()
+  const dbHome = await scratch("ctrl-lifecycle-restart-wt-db-")
+  const agentHome = await scratch("ctrl-lifecycle-restart-wt-home-")
+  const file = memoryDbPath(dbHome)
+  const first = openMemoryDb(file)
+  dbs.push(first)
+  const before = worktreeGate({ repo, db: first, home: agentHome })
+  const started = await before.start("add the answer file")
+  assert.equal(started.ok, true, started.output)
+  const worktree = started.worktree
+  assert.ok(worktree !== undefined, "the worktree gate hands the worker a worktree")
+  const claimed = listPendingEdits(first)
+  assert.equal(claimed.length, 1)
+  assert.equal(claimed[0]?.jobId, started.jobId)
+  assert.equal(claimed[0]?.branch, started.branch)
+
+  await writeFile(path.join(worktree, "answer.txt"), "42\n", "utf8")
+  const baseSha = (await mustGit(repo, ["rev-parse", "main"])).trim()
+
+  dbs.splice(dbs.indexOf(first), 1)
+  first.close()
+
+  const second = openMemoryDb(file)
+  dbs.push(second)
+  const after = worktreeGate({ repo, db: second, home: agentHome })
+  assert.equal(after.busy, false, "a restart does not adopt the old job in memory")
+  const proposal = await after.handleExit({ id: started.jobId ?? "", code: 0 })
+  assert.ok(proposal, "the recovered job still produces its proposal")
+  assert.notEqual(proposal.reason, "no_changes", "a settled worktree job is never no_changes")
+  assert.equal(proposal.status, "open")
+  const headSha = (await mustGit(repo, ["rev-parse", started.branch ?? ""])).trim()
+  assert.notEqual(headSha, baseSha, "the branch ref advanced past the base commit")
+  const committed = (await mustGit(repo, ["show", `${started.branch}:answer.txt`])).trim()
+  assert.equal(committed, "42", "the worktree change is inside the commit")
+  assert.equal(claimed[0]?.worktree, worktree, "the pending row keeps the worktree path across the restart")
+})
+
+test("a worktree is kept, and named in the error, when the commit fails", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-lifecycle-commit-fail-")
+  const gate = worktreeGate({ repo, db, home })
+  const started = await gate.start("add the answer file")
+  assert.equal(started.ok, true, started.output)
+  const worktree = started.worktree
+  assert.ok(worktree !== undefined)
+
+  await writeFile(path.join(worktree, "answer.txt"), "42\n", "utf8")
+  await mustGit(worktree, ["add", "-A"])
+  const gitDir = (await mustGit(worktree, ["rev-parse", "--absolute-git-dir"])).trim()
+  await writeFile(path.join(gitDir, "index.lock"), "", "utf8")
+
+  const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 0 })
+  assert.ok(proposal)
+  assert.equal(proposal.status, "failed")
+  assert.match(String(proposal.error), /commit failed/)
+  assert.ok(String(proposal.error).includes(worktree), `the error names the kept worktree: ${proposal.error}`)
+  assert.equal(existsSync(worktree), true, "the only copy of the change stays on disk")
+})
+
+test("an old self_edit_pending table gains the worktree column and keeps it", async () => {
+  const home = await scratch("ctrl-lifecycle-legacy-pending-")
+  const file = memoryDbPath(home)
+  const legacy = new DatabaseSync(file)
+  legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+  legacy.exec(
+    "CREATE TABLE self_edit_pending (job_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL, branch TEXT NOT NULL, " +
+      "base TEXT NOT NULL, task TEXT NOT NULL, created_at TEXT NOT NULL)",
+  )
+  legacy.close()
+
+  const first = openMemoryDb(file)
+  dbs.push(first)
+  const columns = (first.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>).map(
+    (row) => String(row.name ?? ""),
+  )
+  assert.ok(columns.includes("worktree"), "the migration adds the worktree column")
+  claimPendingEdit(first, {
+    proposalId: "legacy",
+    jobId: "job-legacy",
+    branch: "self/legacy",
+    base: "main",
+    task: "legacy task",
+    createdAt: NOW.toISOString(),
+    worktree: "/tmp/ctrl-worktree-legacy",
+  })
+  assert.equal(getPendingEdit(first, "job-legacy")?.worktree, "/tmp/ctrl-worktree-legacy")
+  dbs.splice(dbs.indexOf(first), 1)
+  first.close()
+
+  const second = openMemoryDb(file)
+  dbs.push(second)
+  const reopened = (second.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>).map(
+    (row) => String(row.name ?? ""),
+  )
+  assert.deepEqual(reopened, columns, "a second migrate is a no-op")
+  assert.equal(getPendingEdit(second, "job-legacy")?.worktree, "/tmp/ctrl-worktree-legacy")
+  assert.equal(schemaVersion(second), SCHEMA_VERSION)
 })
 
 test("an exit for a job that was never claimed changes nothing", async () => {
