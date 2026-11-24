@@ -1,4 +1,4 @@
-import { isProcessAlive, listJobIds, readJobMeta, updateJobMeta } from "./store.ts"
+import { isProcessAlive, isQueuedJob, listJobIds, readJobMeta, updateJobMeta } from "./store.ts"
 
 export const ORPHAN_REASON = "server restarted while the job was running"
 
@@ -48,6 +48,7 @@ function orphanCandidates(
     const meta = readJobMeta(agentHome, id)
     if (meta === undefined) continue
     if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") continue
+    if (isQueuedJob(meta)) continue
     if (meta.orphaned === true) continue
     if (pendingEdit(hasPendingEdit, id, warn)) continue
     if (isProcessAlive(meta.pid)) continue
