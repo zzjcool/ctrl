@@ -13,6 +13,10 @@ export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
 
 export const DEFAULT_SCHEDULER_TICK_MS = 300_000
 
+export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
+
+export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
+
 export const SCHEDULER_UNLOCK_LINES = 3
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
@@ -23,7 +27,7 @@ export interface SchedulerDeps {
   resolveRef: (ref: BlockedRef) => ResolvedRef
   turnRunning: () => boolean
   jobRunning: () => boolean
-  budgetExhausted: () => boolean
+  budget: () => SchedulerBudgetState
   start: (text: string) => boolean
   log: (line: string) => void
   readAttempts: (focusId: string, day: string) => number
@@ -44,11 +48,37 @@ export interface SchedulerStats {
   lastDispatchAt: number | null
 }
 
+export interface SchedulerBudgetState {
+  paused: boolean
+  reason: string | null
+  todayTokens: number
+  todayBillableTokens: number
+  budget: number
+}
+
 export interface Scheduler {
   notify(source: SchedulerSource): void
   tick(): boolean
   stop(): void
   stats(): SchedulerStats
+  budget(): SchedulerBudgetState
+}
+
+export function schedulerBudgetState(
+  todayTokens: number,
+  todayBillableTokens: number,
+  budget: number,
+): SchedulerBudgetState {
+  const used = Math.max(0, Math.trunc(todayBillableTokens))
+  const limit = Math.max(0, Math.trunc(budget))
+  const paused = limit > 0 && used >= limit
+  return {
+    paused,
+    reason: paused ? SCHEDULER_BUDGET_SPENT_REASON : null,
+    todayTokens: Math.max(0, Math.trunc(todayTokens)),
+    todayBillableTokens: used,
+    budget: limit,
+  }
 }
 
 export function schedulerDay(at: number): string {
@@ -173,8 +203,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         idle(items, now, maxAttemptsPerDay)
         return false
       }
-      if (deps.budgetExhausted()) {
-        deps.log("scheduler paused — the daily token budget is spent")
+      if (deps.budget().paused) {
+        deps.log(`scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`)
         return false
       }
       const used = deps.readAttempts(next.id, day)
@@ -251,6 +281,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     },
     stats() {
       return { notified, dispatched, lastDispatchAt }
+    },
+    budget() {
+      return deps.budget()
     },
   }
 }

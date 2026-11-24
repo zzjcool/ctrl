@@ -433,7 +433,7 @@ const ALLOWED_EVENT_TYPES = [
   "user_message",
 ]
 
-test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, context, selfEdit, proposals and jobs", async () => {
+test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, context, selfEdit, proposals, jobs and scheduler", async () => {
   const reply = await api("GET", "/api/agent")
   assert.equal(reply.status, 200, reply.text)
   assert.deepEqual(Object.keys(reply.json).sort(), [
@@ -443,6 +443,7 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
     "memory",
     "proposals",
     "resumePoint",
+    "scheduler",
     "selfEdit",
     "session",
     "turn",
@@ -477,6 +478,22 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
   assert.deepEqual(Object.keys(reply.json.context).sort(), ["chars", "windowStart"])
   assert.equal(reply.json.context.windowStart, 0)
   assert.equal(reply.json.context.chars, 0)
+})
+
+test("GET /api/agent reports the scheduler budget and says why it paused", async () => {
+  const reply = await api("GET", "/api/agent")
+  assert.equal(reply.status, 200, reply.text)
+  const scheduler = reply.json.scheduler
+  assert.deepEqual(Object.keys(scheduler).sort(), ["budget", "paused", "reason", "todayBillableTokens", "todayTokens"])
+  assert.equal(typeof scheduler.paused, "boolean")
+  assert.equal(scheduler.paused, false, "a fresh fixture has no scheduler usage at all")
+  assert.equal(scheduler.reason, null, "an unpaused scheduler must report a null reason")
+  assert.equal(typeof scheduler.todayTokens, "number")
+  assert.equal(scheduler.todayTokens, 0)
+  assert.equal(typeof scheduler.todayBillableTokens, "number")
+  assert.equal(scheduler.todayBillableTokens, 0)
+  assert.equal(typeof scheduler.budget, "number")
+  assert.equal(scheduler.budget, 1_000_000, "the scheduler reads its own default, not the heartbeat budget")
 })
 
 test("focus, memories and dreams answer with an empty shape instead of 404", async () => {
@@ -957,6 +974,15 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   }
   assert.equal(byKey.get("maxRecall")?.kind, "int")
   assert.equal(byKey.get("maxRecall")?.group, "tuning")
+  const schedulerBudget = byKey.get("schedulerTokenBudget") as Record<string, any>
+  assert.equal(schedulerBudget.kind, "int")
+  assert.equal(schedulerBudget.group, "core")
+  assert.equal(schedulerBudget.min, 0)
+  assert.equal(schedulerBudget.fallback, 1_000_000)
+  assert.equal(schedulerBudget.value, 1_000_000)
+  assert.equal(schedulerBudget.overridden, false)
+  assert.match(schedulerBudget.notes, /不限制/)
+  assert.match(schedulerBudget.notes, /缓存/)
   assert.equal((await api("PUT", "/api/settings")).status, 405)
 })
 
@@ -1171,4 +1197,44 @@ test("the usage ledger counts every model call and buckets it by local day", asy
   const summed = (reply.json.days as Array<Record<string, any>>).reduce((sum, day) => sum + day.calls, 0)
   assert.equal(summed, reply.json.total.calls)
   assert.ok(reply.json.days.at(-1).promptTokens >= 1000)
+})
+
+test("the scheduler budget follows the live override and bills only the uncached tokens", async () => {
+  const written = await api("POST", "/api/settings", { values: { schedulerTokenBudget: 1000 } })
+  assert.equal(written.status, 200, written.text)
+
+  const loose = await api("GET", "/api/agent")
+  const before = loose.json.scheduler
+  assert.equal(before.budget, 1000, "the budget must be the live setting override")
+  assert.equal(before.paused, false)
+  assert.equal(before.reason, null)
+
+  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
+  try {
+    db.prepare(
+      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+    ).run("contract-scheduler-budget", new Date().toISOString(), "scheduler", "fake-model", 5_000, 100, 5, 4_000)
+  } finally {
+    db.close()
+  }
+
+  const reply = await api("GET", "/api/agent")
+  assert.equal(reply.status, 200, reply.text)
+  const scheduler = reply.json.scheduler
+  assert.equal(scheduler.paused, true)
+  assert.equal(scheduler.reason, "daily token budget is spent")
+  assert.equal(scheduler.budget, 1000)
+  assert.equal(scheduler.todayTokens - before.todayTokens, 5_100, "the shown total includes the cached prompt")
+  assert.equal(
+    scheduler.todayBillableTokens - before.todayBillableTokens,
+    1_100,
+    "the pause bills prompt minus cache plus completion",
+  )
+  assert.notEqual(scheduler.todayTokens, scheduler.todayBillableTokens)
+
+  const cleared = await api("DELETE", "/api/settings")
+  assert.equal(cleared.status <= 299, true, cleared.text)
+  const restored = await api("GET", "/api/agent")
+  assert.equal(restored.json.scheduler.budget, 1_000_000, "clearing the override falls back to the code default")
+  assert.equal(restored.json.scheduler.paused, false, "the measured spend is well under the default budget")
 })

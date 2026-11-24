@@ -7,6 +7,7 @@ import {
   createScheduler,
   pickNext,
   schedulerAttemptKey,
+  schedulerBudgetState,
   schedulerIdleLine,
   schedulerMessage,
   schedulerReasons,
@@ -20,6 +21,7 @@ import {
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
+const BUDGET = 1_000_000
 
 const noAttempts = (): number => 0
 
@@ -51,7 +53,9 @@ interface Clock {
   now: number
   turn: boolean
   job: boolean
-  budget: boolean
+  budgetTokens: number
+  budgetBillable: number
+  budgetLimit: number
 }
 
 interface Harness {
@@ -67,7 +71,7 @@ function harness(
   items: FocusItem[],
   opts: { met?: Record<string, boolean>; startOk?: boolean } = {},
 ): Harness {
-  const clock: Clock = { now: NOW, turn: false, job: false, budget: false }
+  const clock: Clock = { now: NOW, turn: false, job: false, budgetTokens: 0, budgetBillable: 0, budgetLimit: BUDGET }
   const starts: string[] = []
   const logs: string[] = []
   const blocked: Array<{ id: string; why: string }> = []
@@ -78,7 +82,7 @@ function harness(
     resolveRef: resolver(opts.met),
     turnRunning: () => clock.turn,
     jobRunning: () => clock.job,
-    budgetExhausted: () => clock.budget,
+    budget: () => schedulerBudgetState(clock.budgetTokens, clock.budgetBillable, clock.budgetLimit),
     start: (text) => {
       starts.push(text)
       return opts.startOk ?? true
@@ -280,13 +284,57 @@ test("a spent daily budget sends nothing", () => {
   const h = harness([item("f1")])
   const scheduler = createScheduler(h.deps, { debounceMs: 0 })
   try {
-    h.clock.budget = true
+    h.clock.budgetBillable = h.clock.budgetLimit
     assert.equal(scheduler.tick(), false)
     assert.deepEqual(h.starts, [])
     assert.equal(scheduler.stats().dispatched, 0)
     assert.equal(h.attempts.size, 0)
+    assert.equal(scheduler.budget().paused, true)
+    assert.equal(scheduler.budget().reason, "daily token budget is spent")
+    assert.equal(
+      h.logs.some((line) => line === "scheduler paused — the daily token budget is spent"),
+      true,
+      "the pause must say why",
+    )
 
-    h.clock.budget = false
+    h.clock.budgetBillable = h.clock.budgetLimit - 1
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+    assert.equal(scheduler.budget().paused, false)
+    assert.equal(scheduler.budget().reason, null)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a cached prompt total over the budget does not pause the scheduler", () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    h.clock.budgetTokens = 5_000_000
+    h.clock.budgetBillable = 227_636
+    assert.equal(scheduler.budget().paused, false)
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a zero token budget means unlimited, not forbidden", () => {
+  const h = harness([item("f1")])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    h.clock.budgetLimit = 0
+    h.clock.budgetTokens = 9_999_999
+    h.clock.budgetBillable = 9_999_999
+    assert.deepEqual(scheduler.budget(), {
+      paused: false,
+      reason: null,
+      todayTokens: 9_999_999,
+      todayBillableTokens: 9_999_999,
+      budget: 0,
+    })
     assert.equal(scheduler.tick(), true)
     assert.equal(h.starts.length, 1)
   } finally {

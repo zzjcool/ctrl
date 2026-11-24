@@ -134,6 +134,7 @@ const state = {
   selfEdit: null,
   proposalOpen: null,
   workersMax: null,
+  scheduler: null,
 
   devMode: false,
 
@@ -210,6 +211,8 @@ const els = {
   selfEditValue: document.getElementById("status-selfedit"),
   proposalsItem: document.getElementById("status-proposals-item"),
   proposalsValue: document.getElementById("status-proposals"),
+  schedulerItem: document.getElementById("status-scheduler-item"),
+  schedulerValue: document.getElementById("status-scheduler"),
   panelToggle: document.getElementById("panel-toggle"),
   panelBackdrop: document.getElementById("panel-backdrop"),
   connDot: document.getElementById("conn-dot"),
@@ -464,6 +467,7 @@ function applyAgent(data) {
   if (data && data.turn !== undefined) applyTurn(data.turn)
   applyMemoryMeta(data)
   applyQueueMeta(data)
+  applySchedulerMeta(data)
   applyContextMeta(data)
 }
 
@@ -497,6 +501,20 @@ function applyQueueMeta(data) {
   if (jobs) {
     const max = numberOf(jobs.max)
     if (max !== null) state.workersMax = Math.max(0, max)
+  }
+}
+
+function applySchedulerMeta(data) {
+  const scheduler = data && typeof data.scheduler === "object" && data.scheduler ? data.scheduler : null
+  if (scheduler === null) {
+    state.scheduler = null
+    return
+  }
+  state.scheduler = {
+    paused: scheduler.paused === true,
+    reason: typeof scheduler.reason === "string" && scheduler.reason ? scheduler.reason : null,
+    todayTokens: numberOf(scheduler.todayTokens),
+    budget: numberOf(scheduler.budget),
   }
 }
 
@@ -576,6 +594,17 @@ function updateHead() {
   els.proposalsValue.textContent = proposalOpen === null ? "" : String(proposalOpen)
   els.proposalsItem.title =
     proposalOpen === null ? "待处理提案" : `${proposalOpen} 个提案等着拍板（/api/agent 的 proposals.open）`
+
+  const scheduler = state.scheduler
+  const schedulerPaused = scheduler !== null && scheduler.paused === true
+  els.schedulerItem.hidden = !schedulerPaused
+  if (schedulerPaused) {
+    const mega = (value) => `${(Math.max(0, value === null ? 0 : value) / 1_000_000).toFixed(2)}M`
+    const spent = mega(scheduler.todayTokens)
+    const limit = mega(scheduler.budget)
+    els.schedulerValue.textContent = `自己找活干已暂停：今日预算 ${spent}/${limit}`
+    els.schedulerItem.title = `scheduler 今日花掉 ${spent} token，预算 ${limit}，暂停原因：${scheduler.reason || "daily token budget is spent"}，到自然日切换才恢复（/api/agent 的 scheduler）`
+  }
 
   const when = state.lastActivity
   els.last.textContent = when ? timeAgo(when) : "—"

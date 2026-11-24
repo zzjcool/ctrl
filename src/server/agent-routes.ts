@@ -239,6 +239,7 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
     jobs: { running: runningWorkers(ctx), max: ctx.jobs.maxWorkers },
+    scheduler: ctx.scheduler?.budget(),
     context: state.context,
   }
 }

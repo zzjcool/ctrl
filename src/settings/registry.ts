@@ -24,6 +24,7 @@ import {
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
   DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../server/scheduler.ts"
 import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
@@ -263,6 +264,23 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
       "0 表示不限额度（只受 heartbeatMaxPerDay 约束）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
       "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 150000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
+  },
+  {
+    key: "schedulerTokenBudget",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 20_000_000,
+    fallback: () => DEFAULT_SCHEDULER_TOKEN_BUDGET,
+    label: "scheduler 每日 token 预算",
+    unit: "token",
+    notes:
+      "scheduler（自己找活干）当天累计花掉多少 token 以后就暂停自动派发，单位 token，默认 1000000。" +
+      "按实测一个调度回合大约 22.8 万 token（缓存命中的 prompt 不算），默认额度差不多是 4.4 个调度回合，值班一整天差不多就这个水位；调大：无人值守时能自己推进更多轮，但一天下来更贵；调小：额度一用完就停下来等你，余额留给人的对话。" +
+      "它只算 scheduler 自己开出来的回合，和 heartbeatTokenBudget 无关，后者只管心跳。" +
+      "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱；状态条上的今日总量含缓存，所以那个数字会比预算跑得快。" +
+      "0 表示不限制（不是禁止，照常按冷却和每天的尝试上限派发）。它每次派发判断时重新读当天用量，改完立刻生效、不用重启。" +
+      "超出预算后 scheduler 暂停到自然日切换（本地时区），暂停原因会在状态接口和界面状态条上显示出来。",
   },
   {
     key: "heartbeatTickMs",

@@ -49,6 +49,7 @@ const EXPECTED_KEYS = [
   "heartbeatIdleMinutes",
   "heartbeatMaxPerDay",
   "heartbeatTokenBudget",
+  "schedulerTokenBudget",
   "heartbeatTickMs",
   "dreamIdleMinutes",
   "dreamTickMs",
