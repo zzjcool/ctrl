@@ -7,6 +7,7 @@ import type { LlmClient, LlmDelta } from "../../src/engine/durable.ts"
 import {
   LLM_ERROR_BODY_CHARS,
   LlmHttpError,
+  MAX_RETRY_AFTER_MS,
   TURN_RETRY_POLICY,
   createChatCompletionsClient,
   isRetryableStatus,
@@ -256,12 +257,12 @@ test("waitBeforeRetry prefers retry-after over exponential backoff", async () =>
   assert.deepEqual(backoff, [1000], "without retry-after the jittered backoff still applies")
 })
 
-test("waitBeforeRetry clamps a huge retry-after to the policy ceiling", async () => {
+test("waitBeforeRetry stops a huge retry-after at the absolute ceiling", async () => {
   const waits: number[] = []
   await waitBeforeRetry(1, 500, 20_000, () => 0.5, async (ms) => {
     waits.push(ms)
   }, new LlmHttpError(503, "http://fake.local/v1/chat/completions", "busy", 999_999))
-  assert.deepEqual(waits, [20_000])
+  assert.deepEqual(waits, [MAX_RETRY_AFTER_MS])
 })
 
 test("the turn retry policy allows five attempts with a twenty second ceiling", () => {

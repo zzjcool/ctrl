@@ -370,8 +370,9 @@ function heartbeatHarness(): HeartbeatHarness {
     openProposals: () => [],
     lastEventAt: () => new Date(NOW - 24 * 60 * MINUTE).toISOString(),
     turnRunning: () => false,
-    start: (text) => {
+    start: (text, settled) => {
       starts.push(text)
+      settled?.(true)
     },
     readCounter: () => counter.used,
     writeCounter: (_date, count) => {

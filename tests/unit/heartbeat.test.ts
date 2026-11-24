@@ -41,8 +41,9 @@ function harness(overrides: Partial<HeartbeatDeps> = {}, seed: Record<string, nu
     openProposals: () => OPEN_PROPOSALS,
     lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
     turnRunning: () => false,
-    start: (text) => {
+    start: (text, settled) => {
       starts.push(text)
+      settled?.(true)
     },
     readCounter: (date) => counters.get(date) ?? 0,
     writeCounter: (date, count) => {
@@ -151,7 +152,7 @@ test("only the first five focus items ride along", () => {
   assert.ok(!text.includes("- seven"), text)
 })
 
-test("a start that throws rolls the day's counter back", () => {
+test("a start that throws leaves the day's counter alone", () => {
   const h = harness(
     {
       start: () => {
@@ -162,6 +163,56 @@ test("a start that throws rolls the day's counter back", () => {
   )
   assert.equal(tickOnce(h), false)
   assert.equal(h.counters.get(TODAY), 2)
+})
+
+test("a heartbeat turn that ends in failure spends none of the day's quota", () => {
+  const held: Array<(ok: boolean) => void> = []
+  const h = harness(
+    {
+      start: (_text, settled) => {
+        if (settled !== undefined) held.push(settled)
+      },
+    },
+    { [TODAY]: 1 },
+  )
+  assert.equal(tickOnce(h), true, "the turn still gets dispatched")
+  assert.equal(h.counters.get(TODAY), 1, "nothing is counted before the turn lands")
+  assert.equal(held.length, 1, "the heartbeat handed the turn a settle hook")
+  held[0]?.(false)
+  assert.equal(h.counters.get(TODAY), 1, "a failed turn leaves the counter where it was")
+})
+
+test("a heartbeat turn that lands adds exactly one to the day's quota", () => {
+  const held: Array<(ok: boolean) => void> = []
+  const h = harness({
+    start: (_text, settled) => {
+      if (settled !== undefined) held.push(settled)
+    },
+  })
+  assert.equal(tickOnce(h), true)
+  assert.equal(h.counters.get(TODAY), undefined, "the quota is not spent up front")
+  held[0]?.(true)
+  held[0]?.(true)
+  assert.equal(h.counters.get(TODAY), 1, "a turn that settles twice still counts once")
+})
+
+test("a failed heartbeat does not eat into maxPerDay", () => {
+  const held: Array<(ok: boolean) => void> = []
+  const h = harness(
+    {
+      start: (_text, settled) => {
+        if (settled !== undefined) held.push(settled)
+      },
+    },
+    { [TODAY]: 3 },
+  )
+  assert.equal(tickOnce(h, { maxPerDay: 4 }), true)
+  held[0]?.(false)
+  assert.equal(h.counters.get(TODAY), 3, "three spent beats, one failed, three still spent")
+  assert.equal(tickOnce(h, { maxPerDay: 4 }), true, "the fourth beat is still available")
+  held[1]?.(true)
+  assert.equal(h.counters.get(TODAY), 4)
+  assert.equal(tickOnce(h, { maxPerDay: 4 }), false, "the fourth landed beat closes the day")
 })
 
 test("0 idle minutes turns the heartbeat off", () => {
