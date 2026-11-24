@@ -5,7 +5,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import { buildSystemPrompt } from "../../src/server/routes.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
+import { focusPromptBlock, upsertFocus } from "../../src/memory/focus.ts"
 
 const homes: string[] = []
 after(() => {
@@ -19,7 +19,7 @@ async function agentHome(): Promise<string> {
   return home
 }
 
-test("the prompt carries the profile and the open focus items", async () => {
+test("the prompt carries the profile and keeps the focus out of it", async () => {
   const home = await agentHome()
   await writeFile(path.join(home, "profile.md"), "# 用户\n- 只说中文\n- 在做一个叫 ctrl 的 agent\n", "utf8")
   const db = openMemoryDb(path.join(home, "memory.db"))
@@ -28,18 +28,21 @@ test("the prompt carries the profile and the open focus items", async () => {
   upsertFocus(db, { text: "已经做完的事", state: "done" })
   const long = "y".repeat(60)
   const opened = upsertFocus(db, { text: "补一条 contract", state: "open", evidence: [long] })
-  db.close()
 
-  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work", agentHome: home, db: openMemoryDb(path.join(home, "memory.db")) })
+  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work", agentHome: home })
   assert.match(prompt, /You are scout, a persistent agent/)
   assert.match(prompt, /Your workspace is \/tmp\/work/)
   assert.match(prompt, /# What you know about this person/)
   assert.match(prompt, /只说中文/)
-  assert.match(prompt, /# Focus/)
-  assert.ok(prompt.includes(`- [doing] ${shipping.id} 把记忆层收尾（0d, evidence: tsc）`), prompt)
-  assert.ok(prompt.includes(`- [open] ${readme.id} 写 README（0d, no evidence）`), prompt)
-  assert.ok(prompt.includes(`- [open] ${opened.id} 补一条 contract（0d, evidence: ${"y".repeat(40)}…）`), prompt)
-  assert.doesNotMatch(prompt, /已经做完的事/, "done items stay out of the prompt")
+  assert.doesNotMatch(prompt, /# Focus/)
+  assert.doesNotMatch(prompt, new RegExp(shipping.id))
+
+  const block = focusPromptBlock(db)
+  assert.ok(block.includes(`- [doing] ${shipping.id} 把记忆层收尾（0-1d, evidence: tsc）`), block)
+  assert.ok(block.includes(`- [open] ${readme.id} 写 README（0-1d, no evidence）`), block)
+  assert.ok(block.includes(`- [open] ${opened.id} 补一条 contract（0-1d, evidence: ${"y".repeat(40)}…）`), block)
+  assert.doesNotMatch(block, /已经做完的事/, "done items stay out of the prompt")
+  db.close()
 })
 
 test("a missing profile and an unavailable db leave just the identity", async () => {
@@ -48,4 +51,5 @@ test("a missing profile and an unavailable db leave just the identity", async ()
   assert.match(prompt, /You are scout/)
   assert.doesNotMatch(prompt, /# What you know about this person/)
   assert.doesNotMatch(prompt, /# Focus/)
+  assert.doesNotMatch(prompt, /以下是你当前的 focus 列表/)
 })

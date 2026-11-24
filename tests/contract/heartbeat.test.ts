@@ -233,8 +233,8 @@ test("a stale focus is named row by row, oldest first, and the fresh one stays i
     const lines = text.split("\n")
 
     assert.ok(lines.includes(STALE_FOCUS_INSTRUCTION), text)
-    const olderAt = lines.findIndex((line) => line.startsWith("- [stale 5d] open ") && line.includes("陈旧 focus 甲"))
-    const newerAt = lines.findIndex((line) => line.startsWith("- [stale 4d] open ") && line.includes("陈旧 focus 乙"))
+    const olderAt = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open ") && line.includes("陈旧 focus 甲"))
+    const newerAt = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open ") && line.includes("陈旧 focus 乙"))
     assert.ok(olderAt > 0, text)
     assert.ok(newerAt > olderAt, `the older row comes first: ${text}`)
     assert.equal(lines[olderAt + 1], STALE_FOCUS_OPTIONS)
