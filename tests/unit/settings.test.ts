@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { DEFAULT_MAX_RECALL, REPLAY_TOOL_CHARS, replayToolOutput } from "../../src/engine/sdk-agent.ts"
-import { MODEL_CHOICES, MODEL_INHERIT, REASONING_EFFORT_VALUES } from "../../src/engine/llm.ts"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../../src/jobs/store.ts"
+import { MODEL_CHOICES, MODEL_INHERIT, REASONING_EFFORT_VALUES } from "../../src/engine/llm.ts"
+import { knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -77,6 +78,15 @@ function storedRows(db: DatabaseSync): Array<[unknown, unknown]> {
   >
   return rows.map((row) => [row.key, row.value])
 }
+
+function settingsEntry(reply: Reply, key: string): Record<string, unknown> {
+  const settings = reply.json.settings as Array<Record<string, unknown>>
+  const found = settings.find((entry) => entry.key === key)
+  if (found === undefined) throw new Error(`/api/settings has no ${key}`)
+  return found
+}
+
+const MISSING_ROOT = path.join(tmpdir(), "ctrl-settings-models-that-do-not-exist")
 
 function rejected(status: number): (error: unknown) => boolean {
   return (error: unknown) => error instanceof SettingsError && error.status === status
@@ -302,7 +312,9 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     assert.equal(byKey.get("schedulerDebounceMs")?.restartRequired, undefined)
     assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.restartRequired, undefined)
     assert.equal(byKey.get("turnModel")?.fallback, MODEL_INHERIT)
-    assert.deepEqual(byKey.get("turnModel")?.options, [...MODEL_CHOICES])
+    assert.deepEqual(byKey.get("turnModel")?.options, [...knownModels()])
+    assert.deepEqual(byKey.get("dreamModel")?.options, [...knownModels()])
+    assert.deepEqual(byKey.get("schedulerModel")?.options, [...knownModels()])
     assert.deepEqual(byKey.get("turnEffort")?.options, [...REASONING_EFFORT_VALUES])
     assert.equal(byKey.get("maxRecall")?.restartRequired, undefined)
     assert.deepEqual(storedRows(db), [], "a read must not copy defaults into the database")
@@ -315,6 +327,137 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     assert.equal(after?.fallback, DEFAULT_MAX_RECALL)
     assert.equal(after?.overridden, true)
     assert.deepEqual(storedRows(db), [["setting.maxRecall", "3"]])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("knownModels falls back to the builtin models when nothing is configured", () => {
+  const models = knownModels({}, MISSING_ROOT)
+  assert.deepEqual(models, [...MODEL_CHOICES])
+  assert.ok(models.length > 0)
+  assert.equal(models.includes(MODEL_INHERIT), true)
+})
+
+test("knownModels reads CTRL_MODELS, drops blanks and duplicates and keeps inherit first", () => {
+  assert.deepEqual(knownModels({ CTRL_MODELS: "beta/two, alpha/one ,beta/two,,alpha/one" }, MISSING_ROOT), [
+    MODEL_INHERIT,
+    "alpha/one",
+    "beta/two",
+  ])
+  assert.deepEqual(knownModels({ PI_DURABLE_MODEL: "workbuddy/from-env" }, MISSING_ROOT), [
+    MODEL_INHERIT,
+    "workbuddy/from-env",
+  ])
+  assert.deepEqual(knownModels({ CTRL_MODELS: "workbuddy/listed", PI_DURABLE_MODEL: "workbuddy/from-env" }, MISSING_ROOT), [
+    MODEL_INHERIT,
+    "workbuddy/from-env",
+    "workbuddy/listed",
+  ])
+})
+
+test("knownModels reads the model list from config.json and it outranks the environment", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-models-"))
+  try {
+    await writeFile(
+      path.join(root, "config.json"),
+      JSON.stringify({ models: ["cfg/two", "cfg/one", 7, "cfg/one"] }),
+      "utf8",
+    )
+    assert.deepEqual(knownModels({ CTRL_MODELS: "env/one", PI_DURABLE_MODEL: "env/two" }, root), [
+      MODEL_INHERIT,
+      "cfg/one",
+      "cfg/two",
+    ])
+
+    await writeFile(path.join(root, "config.json"), JSON.stringify({ experienceUrl: "http://127.0.0.1:7333/" }), "utf8")
+    assert.deepEqual(knownModels({ CTRL_MODELS: "env/one", PI_DURABLE_MODEL: "env/two" }, root), [
+      MODEL_INHERIT,
+      "env/one",
+      "env/two",
+    ])
+
+    await writeFile(path.join(root, "config.json"), "not json {", "utf8")
+    assert.deepEqual(knownModels({}, root), [...MODEL_CHOICES])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("CTRL_MODELS decides what the settings page offers for the model dropdowns", async () => {
+  const db = scratchDb()
+  const previousRoot = process.env.CTRL_ROOT
+  const previousModels = process.env.CTRL_MODELS
+  process.env.CTRL_ROOT = MISSING_ROOT
+  process.env.CTRL_MODELS = "workbuddy/one,workbuddy/two"
+  try {
+    const reply = await callSettings(db, "GET")
+    assert.equal(reply.status, 200)
+    assert.deepEqual(settingsEntry(reply, "turnModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
+    assert.deepEqual(settingsEntry(reply, "dreamModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
+    assert.deepEqual(settingsEntry(reply, "schedulerModel").options, [MODEL_INHERIT, "workbuddy/one", "workbuddy/two"])
+    assert.deepEqual(settingsEntry(reply, "turnEffort").options, [...REASONING_EFFORT_VALUES])
+  } finally {
+    if (previousRoot === undefined) delete process.env.CTRL_ROOT
+    else process.env.CTRL_ROOT = previousRoot
+    if (previousModels === undefined) delete process.env.CTRL_MODELS
+    else process.env.CTRL_MODELS = previousModels
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a stored model the whitelist no longer knows still loads and is flagged as unknown", async () => {
+  const db = scratchDb()
+  try {
+    db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run(settingDbKey("turnModel"), "workbuddy/retired-model")
+    loadSettings(db)
+    assert.equal(getSetting("turnModel"), "workbuddy/retired-model")
+
+    const reply = await callSettings(db, "GET")
+    assert.equal(reply.status, 200)
+    const entry = settingsEntry(reply, "turnModel")
+    assert.equal(entry.value, "workbuddy/retired-model")
+    assert.equal(entry.valueUnknown, true)
+    assert.equal(entry.overridden, true)
+    assert.equal((entry.options as string[]).includes("workbuddy/retired-model"), false)
+    assert.equal(settingsEntry(reply, "dreamModel").valueUnknown, undefined)
+    assert.equal(settingsEntry(reply, "dreamModel").value, MODEL_INHERIT)
+    assert.equal((reply.json.settings as Array<Record<string, unknown>>).length, EXPECTED_KEYS.length)
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a model outside the whitelist is rejected on write even though reads are lenient", async () => {
+  const db = scratchDb()
+  try {
+    const reply = await callSettings(db, "POST", { values: { turnModel: "workbuddy/retired-model" } })
+    assert.equal(reply.status, 400)
+    assert.match(String(reply.json.error), /must be one of/)
+    assert.deepEqual(storedRows(db), [])
+    assert.throws(() => setSettings(db, { dreamModel: "gpt-9-turbo" }), rejected(400))
+    assert.throws(() => setSettings(db, { schedulerModel: "inherit " }), rejected(400))
+    assert.deepEqual(storedRows(db), [])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("a whitelisted model writes normally", async () => {
+  const db = scratchDb()
+  try {
+    const allowed = knownModels()[1]
+    assert.equal(typeof allowed, "string")
+    const reply = await callSettings(db, "POST", { values: { schedulerModel: allowed } })
+    assert.equal(reply.status, 200)
+    assert.equal(settingsEntry(reply, "schedulerModel").value, allowed)
+    assert.equal(settingsEntry(reply, "schedulerModel").valueUnknown, undefined)
+    assert.equal(getSetting("schedulerModel"), allowed)
+    assert.deepEqual(storedRows(db), [["setting.schedulerModel", allowed]])
   } finally {
     db.close()
     clearSettingsCache()

@@ -30,6 +30,7 @@ export interface SettingView {
   label: string
   notes: string
   overridden: boolean
+  valueUnknown?: boolean
   restartRequired?: boolean
 }
 
@@ -94,6 +95,10 @@ function boundInt(spec: SettingSpec, requested: number): number {
   return Math.min(max, Math.max(min, Math.floor(requested)))
 }
 
+function specOptions(spec: SettingSpec): readonly string[] | undefined {
+  return spec.optionsOf === undefined ? spec.options : spec.optionsOf()
+}
+
 function parseStored(spec: SettingSpec, raw: string): SettingValue | undefined {
   if (spec.kind === "int") {
     const trimmed = raw.trim()
@@ -103,8 +108,11 @@ function parseStored(spec: SettingSpec, raw: string): SettingValue | undefined {
     return boundInt(spec, parsed)
   }
   if (spec.kind === "enum") {
-    if (spec.options === undefined || !spec.options.includes(raw)) return undefined
-    return raw
+    if (raw === "") return undefined
+    const options = specOptions(spec)
+    if (options !== undefined && options.includes(raw)) return raw
+    if (spec.allowUnknownValue === true) return raw
+    return undefined
   }
   return raw
 }
@@ -143,11 +151,13 @@ export function isOverridden(key: string): boolean {
 }
 
 export function describeSetting(spec: SettingSpec): SettingView {
+  const value = getSetting(spec.key)
+  const options = specOptions(spec)
   const view: SettingView = {
     key: spec.key,
     group: spec.group,
     kind: spec.kind,
-    value: getSetting(spec.key),
+    value,
     fallback: spec.fallback(),
     label: spec.label,
     notes: spec.notes,
@@ -155,9 +165,10 @@ export function describeSetting(spec: SettingSpec): SettingView {
   }
   if (spec.min !== undefined) view.min = spec.min
   if (spec.max !== undefined) view.max = spec.max
-  if (spec.options !== undefined) view.options = [...spec.options]
+  if (options !== undefined) view.options = [...options]
   if (spec.unit !== undefined) view.unit = spec.unit
   if (spec.restartRequired === true) view.restartRequired = true
+  if (typeof value === "string" && options !== undefined && !options.includes(value)) view.valueUnknown = true
   return view
 }
 
@@ -173,7 +184,7 @@ function readValue(spec: SettingSpec, raw: unknown): SettingValue {
     return Math.floor(raw)
   }
   if (spec.kind === "enum") {
-    const options = spec.options ?? []
+    const options = specOptions(spec) ?? []
     if (typeof raw !== "string" || !options.includes(raw)) {
       throw new SettingsError(400, `${spec.key} must be one of: ${options.join(", ")}`)
     }
