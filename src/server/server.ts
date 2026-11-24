@@ -431,7 +431,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     {
       now: () => Date.now(),
       usageToday: () => ({
-        tokens: withDb(memory, 0, (db) => todayTokensByKind(db, ["heartbeat"])),
+        tokens: withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["heartbeat"])),
       }),
       openFocus: () => withDb(memory, 0, (db) => openFocusCount(db)),
       focusTexts: () =>
