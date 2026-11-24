@@ -63,6 +63,15 @@
           <span class="status-item status-resume" id="status-resume" hidden>已恢复</span>
           <span class="status-spacer"></span>
           <button
+            class="panel-toggle settings-toggle"
+            id="settings-toggle"
+            type="button"
+            aria-label="设置"
+            aria-controls="settings-drawer"
+            aria-expanded="false"
+            title="设置"
+          >⚙</button>
+          <button
             class="panel-toggle"
             id="panel-toggle"
             type="button"
@@ -244,6 +253,26 @@
             <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
             <span class="proposal-note" id="proposal-note"></span>
           </div>
+        </div>
+      </div>
+
+      <div
+        class="drawer drawer-settings"
+        id="settings-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置"
+        hidden
+      >
+        <div class="drawer-box settings-box">
+          <div class="drawer-head">
+            <span class="drawer-title">设置</span>
+            <span class="drawer-sum is-mono" id="settings-sum"></span>
+            <button class="drawer-close" id="settings-close" type="button" aria-label="关闭">×</button>
+          </div>
+          <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
+          <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
+          <div class="settings-body" id="settings-body"></div>
         </div>
       </div>
     </div>

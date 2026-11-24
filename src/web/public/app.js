@@ -10,6 +10,7 @@ const MEMORIES_API = "/api/memories"
 
 const PROPOSALS_API = "/api/proposals"
 const DEV_MODE_API = "/api/dev-mode"
+const SETTINGS_API = "/api/settings"
 const HEALTH_API = "/api/health"
 const UPLOAD_API = "/api/agent/images"
 
@@ -73,6 +74,12 @@ const PROPOSAL_REASON_TEXT = {
 }
 
 const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓库外自己合并"
+
+const SETTING_GROUPS = [
+  { id: "core", label: "核心" },
+  { id: "tuning", label: "调优" },
+  { id: "advanced", label: "高级" },
+]
 
 const state = {
   name: "",
@@ -164,6 +171,22 @@ const state = {
   proposalApplyState: "",
 
   proposalNote: "",
+
+  settingsOpen: false,
+
+  settings: [],
+
+  settingsLoaded: false,
+
+  settingsDrafts: {},
+
+  settingsNotesOpen: {},
+
+  settingsError: "",
+
+  settingsClamped: [],
+
+  settingsBusy: false,
 }
 
 try {
@@ -240,6 +263,13 @@ const els = {
   proposalApply: document.getElementById("proposal-apply"),
   proposalDiscard: document.getElementById("proposal-discard"),
   proposalNote: document.getElementById("proposal-note"),
+  settingsToggle: document.getElementById("settings-toggle"),
+  settingsDrawer: document.getElementById("settings-drawer"),
+  settingsClose: document.getElementById("settings-close"),
+  settingsSum: document.getElementById("settings-sum"),
+  settingsError: document.getElementById("settings-error"),
+  settingsClamped: document.getElementById("settings-clamped"),
+  settingsBody: document.getElementById("settings-body"),
 }
 
 function el(tag, className, text) {
@@ -2388,6 +2418,7 @@ async function loadProposalDetail(id) {
 function openProposalDrawer(id) {
   if (!id) return
   if (state.drawerOpen) closeDrawer()
+  if (state.settingsOpen) closeSettingsDrawer()
   state.proposalDrawerOpen = true
   state.proposalDetailId = id
   state.proposalDetail = null
@@ -2511,6 +2542,7 @@ async function discardProposal(id) {
 }
 
 function openDrawer() {
+  if (state.settingsOpen) closeSettingsDrawer()
   state.drawerOpen = true
   els.drawer.hidden = false
   els.drawerQuery.value = state.drawerQuery
@@ -3056,6 +3088,11 @@ function bind() {
       closeProposalDrawer()
       return
     }
+    if (state.settingsOpen) {
+      event.preventDefault()
+      closeSettingsDrawer()
+      return
+    }
     if (document.body.classList.contains("panel-open")) setPanelOpen(false)
   })
 
@@ -3112,6 +3149,298 @@ function bind() {
   window.addEventListener("focus", () => {
     if (state.loaded) schedulePoll(0)
   })
+
+  els.settingsToggle.addEventListener("click", () => {
+    toggleSettingsDrawer()
+  })
+
+  els.settingsClose.addEventListener("click", () => {
+    closeSettingsDrawer()
+  })
+
+  els.settingsDrawer.addEventListener("click", (event) => {
+    if (event.target === els.settingsDrawer) closeSettingsDrawer()
+  })
+}
+
+function readSetting(raw) {
+  const setting = {
+    key: String(raw && raw.key !== undefined ? raw.key : ""),
+    group: String(raw && raw.group !== undefined ? raw.group : ""),
+    kind: String(raw && raw.kind !== undefined ? raw.kind : "string"),
+    value: raw ? raw.value : undefined,
+    fallback: raw ? raw.fallback : undefined,
+    label: String(raw && raw.label !== undefined ? raw.label : ""),
+    notes: String(raw && raw.notes !== undefined ? raw.notes : ""),
+    overridden: Boolean(raw && raw.overridden === true),
+    restartRequired: Boolean(raw && raw.restartRequired === true),
+  }
+  if (raw && typeof raw.min === "number") setting.min = raw.min
+  if (raw && typeof raw.max === "number") setting.max = raw.max
+  if (raw && Array.isArray(raw.options)) setting.options = raw.options.map((option) => String(option))
+  if (raw && typeof raw.unit === "string" && raw.unit !== "") setting.unit = raw.unit
+  return setting
+}
+
+function settingOf(key) {
+  return state.settings.find((setting) => setting.key === key) || null
+}
+
+function settingText(value) {
+  if (value === null || value === undefined) return "—"
+  return String(value)
+}
+
+function settingDraft(setting) {
+  const raw = state.settingsDrafts[setting.key]
+  return raw === undefined ? settingText(setting.value) : raw
+}
+
+function settingDirty(setting) {
+  return settingDraft(setting) !== settingText(setting.value)
+}
+
+function settingBounds(setting) {
+  const hasMin = typeof setting.min === "number"
+  const hasMax = typeof setting.max === "number"
+  if (hasMin && hasMax) return `${setting.min} – ${setting.max}`
+  if (hasMin) return `≥ ${setting.min}`
+  if (hasMax) return `≤ ${setting.max}`
+  return ""
+}
+
+function settingPatch(setting, raw) {
+  if (setting.kind !== "int") return raw
+  if (String(raw).trim() === "") return null
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return null
+  return Math.trunc(parsed)
+}
+
+function applySettingsPayload(data) {
+  if (data && Array.isArray(data.settings)) state.settings = data.settings.map(readSetting)
+  if (data && Array.isArray(data.clamped)) state.settingsClamped = data.clamped
+}
+
+function settingsClampText(clamp) {
+  const setting = settingOf(clamp.key)
+  const name = setting && setting.label ? setting.label : String(clamp.key)
+  return `${name} 超出范围，已调整为 ${clamp.applied}`
+}
+
+function renderSettingsFeedback() {
+  if (!els.settingsError || !els.settingsClamped) return
+  els.settingsError.hidden = state.settingsError === ""
+  els.settingsError.textContent = state.settingsError
+  els.settingsClamped.hidden = state.settingsClamped.length === 0
+  els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
+  els.settingsSum.textContent = state.settings.length > 0 ? `${state.settings.length} 项` : ""
+}
+
+function settingNotesEl(setting) {
+  const wrap = el("div", "setting-notes-wrap")
+  const text = el("p", "setting-notes")
+  text.textContent = setting.notes
+  const toggle = el("button", "setting-more")
+  toggle.type = "button"
+  const sync = () => {
+    const open = state.settingsNotesOpen[setting.key] === true
+    text.classList.toggle("is-collapsed", !open)
+    toggle.textContent = open ? "收起" : "详情"
+    toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  }
+  toggle.addEventListener("click", () => {
+    state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
+    sync()
+  })
+  sync()
+  wrap.append(text, toggle)
+  return wrap
+}
+
+function settingControlEl(setting, onChange) {
+  const draft = settingDraft(setting)
+  if (setting.kind === "enum" && Array.isArray(setting.options)) {
+    const select = el("select", "setting-input setting-select")
+    for (const option of setting.options) {
+      const node = el("option")
+      node.value = option
+      node.textContent = option
+      select.append(node)
+    }
+    select.value = draft
+    select.addEventListener("change", () => {
+      state.settingsDrafts[setting.key] = select.value
+      onChange()
+    })
+    return select
+  }
+  const input = el("input", "setting-input setting-number")
+  input.type = setting.kind === "int" ? "number" : "text"
+  if (setting.kind === "int") {
+    if (typeof setting.min === "number") {
+      input.min = String(setting.min)
+      input.setAttribute("min", String(setting.min))
+    }
+    if (typeof setting.max === "number") {
+      input.max = String(setting.max)
+      input.setAttribute("max", String(setting.max))
+    }
+  }
+  input.value = draft
+  input.addEventListener("input", () => {
+    state.settingsDrafts[setting.key] = input.value
+    onChange()
+  })
+  return input
+}
+
+function settingRowEl(setting) {
+  const row = el("div", "setting-row")
+  row.dataset.key = setting.key
+
+  const head = el("div", "setting-head")
+  head.append(el("span", "setting-label", setting.label))
+  if (setting.restartRequired === true) head.append(el("span", "setting-badge is-warn", "需重启"))
+  if (setting.overridden === true) head.append(el("span", "setting-badge", "已改"))
+  row.append(head)
+
+  const values = el("div", "setting-values")
+  values.append(el("span", "setting-value is-mono", settingText(setting.value)))
+  if (setting.unit) values.append(el("span", "setting-unit", setting.unit))
+  values.append(el("span", "setting-default", `默认 ${settingText(setting.fallback)}`))
+  row.append(values)
+
+  const save = el("button", "btn-setting-save", "保存")
+  save.type = "button"
+  save.hidden = !settingDirty(setting)
+
+  const control = el("div", "setting-control")
+  control.append(
+    settingControlEl(setting, () => {
+      save.hidden = !settingDirty(setting)
+    }),
+  )
+  const bounds = settingBounds(setting)
+  if (bounds !== "") control.append(el("span", "setting-bounds", bounds))
+  row.append(control)
+
+  const reset = el("button", "btn-setting-reset", "恢复默认")
+  reset.type = "button"
+  save.addEventListener("click", () => {
+    void saveSetting(setting.key)
+  })
+  reset.addEventListener("click", () => {
+    void resetSetting(setting.key)
+  })
+  const actions = el("div", "setting-actions")
+  actions.append(save, reset)
+  row.append(actions)
+
+  row.append(settingNotesEl(setting))
+  return row
+}
+
+function renderSettings() {
+  renderSettingsFeedback()
+  const body = els.settingsBody
+  if (!body) return
+  body.replaceChildren()
+  for (const group of SETTING_GROUPS) {
+    const items = state.settings.filter((setting) => setting.group === group.id)
+    if (items.length === 0) continue
+    const section = el("section", "settings-group")
+    section.dataset.group = group.id
+    const title = el("h3", "settings-group-title", group.label)
+    title.append(el("span", "settings-group-count", String(items.length)))
+    section.append(title)
+    for (const setting of items) section.append(settingRowEl(setting))
+    body.append(section)
+  }
+  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-note", "没有可调的设置。"))
+}
+
+async function loadSettings() {
+  try {
+    applySettingsPayload(await request(SETTINGS_API))
+    state.settingsLoaded = true
+  } catch (error) {
+    state.settingsError = `设置拉不到：${messageOf(error)}`
+  }
+  renderSettings()
+}
+
+async function saveSetting(key) {
+  const setting = settingOf(key)
+  if (!setting || state.settingsBusy) return
+  const value = settingPatch(setting, settingDraft(setting))
+  state.settingsError = ""
+  state.settingsClamped = []
+  if (value === null) {
+    state.settingsError = "请输入数字"
+    renderSettingsFeedback()
+    return
+  }
+  state.settingsBusy = true
+  renderSettingsFeedback()
+  try {
+    applySettingsPayload(await request(SETTINGS_API, { method: "POST", body: { values: { [key]: value } } }))
+    delete state.settingsDrafts[key]
+  } catch (error) {
+    state.settingsError = error && error.status === 400 ? messageOf(error) : "保存失败，请重试"
+    applySettingsPayload(error ? error.data : undefined)
+  } finally {
+    state.settingsBusy = false
+  }
+  renderSettings()
+}
+
+async function resetSetting(key) {
+  const setting = settingOf(key)
+  if (!setting || state.settingsBusy) return
+  state.settingsBusy = true
+  state.settingsError = ""
+  state.settingsClamped = []
+  renderSettingsFeedback()
+  try {
+    const data = await request(`${SETTINGS_API}?key=${encodeURIComponent(key)}`, { method: "DELETE" })
+    const list = data && Array.isArray(data.settings) ? data.settings.map(readSetting) : []
+    const replaced = new Map(list.map((item) => [item.key, item]))
+    state.settings = state.settings.map((item) => replaced.get(item.key) || item)
+    delete state.settingsDrafts[key]
+  } catch (error) {
+    state.settingsError = error && error.status === 400 ? messageOf(error) : "恢复失败，请重试"
+  } finally {
+    state.settingsBusy = false
+  }
+  renderSettings()
+}
+
+function openSettingsDrawer() {
+  if (state.drawerOpen) closeDrawer()
+  if (state.proposalDrawerOpen) closeProposalDrawer()
+  state.settingsOpen = true
+  state.settingsDrafts = {}
+  state.settingsError = ""
+  state.settingsClamped = []
+  els.settingsDrawer.hidden = false
+  els.settingsToggle.setAttribute("aria-expanded", "true")
+  renderSettings()
+  void loadSettings()
+}
+
+function closeSettingsDrawer() {
+  state.settingsOpen = false
+  state.settingsDrafts = {}
+  state.settingsError = ""
+  state.settingsClamped = []
+  els.settingsDrawer.hidden = true
+  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "false")
+}
+
+function toggleSettingsDrawer() {
+  if (state.settingsOpen) closeSettingsDrawer()
+  else openSettingsDrawer()
 }
 
 const BOOT_REVEAL_FALLBACK_MS = 3000

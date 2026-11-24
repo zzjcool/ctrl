@@ -1,0 +1,491 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { request as httpRequest } from "node:http"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+
+function sliceFrom(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `app.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
+interface FakeNode {
+  tagName: string
+  className: string
+  textContent: string
+  children: FakeNode[]
+  parent: FakeNode | null
+  dataset: Record<string, string>
+  attributes: Record<string, string>
+  hidden: boolean
+  value: string
+  type: string
+  min: string
+  max: string
+  listeners: Map<string, Array<(event: unknown) => void>>
+  classList: {
+    add: (name: string) => void
+    remove: (name: string) => void
+    toggle: (name: string, force?: boolean) => boolean
+    contains: (name: string) => boolean
+  }
+  append: (...nodes: FakeNode[]) => void
+  appendChild: (node: FakeNode) => FakeNode
+  replaceChildren: (...nodes: FakeNode[]) => void
+  setAttribute: (name: string, value: string) => void
+  getAttribute: (name: string) => string | null
+  addEventListener: (type: string, handler: (event: unknown) => void) => void
+  dispatch: (type: string) => void
+}
+
+function makeNode(tagName: string): FakeNode {
+  const node: FakeNode = {
+    tagName: tagName.toUpperCase(),
+    className: "",
+    textContent: "",
+    children: [],
+    parent: null,
+    dataset: {},
+    attributes: {},
+    hidden: false,
+    value: "",
+    type: "",
+    min: "",
+    max: "",
+    listeners: new Map(),
+    classList: {
+      add: (name) => {
+        node.className = [...new Set([...node.className.split(" ").filter(Boolean), name])].join(" ")
+      },
+      remove: (name) => {
+        node.className = node.className.split(" ").filter((token) => token !== name).join(" ")
+      },
+      toggle: (name, force) => {
+        const has = node.className.split(" ").includes(name)
+        const want = force === undefined ? !has : force
+        if (want) node.classList.add(name)
+        else node.classList.remove(name)
+        return want
+      },
+      contains: (name) => node.className.split(" ").includes(name),
+    },
+    append: (...nodes) => {
+      for (const child of nodes) node.appendChild(child)
+    },
+    appendChild: (child) => {
+      child.parent = node
+      node.children.push(child)
+      return child
+    },
+    replaceChildren: (...nodes) => {
+      node.children = []
+      for (const child of nodes) node.appendChild(child)
+    },
+    setAttribute: (name, value) => {
+      node.attributes[name] = String(value)
+    },
+    getAttribute: (name) => (node.attributes[name] === undefined ? null : node.attributes[name]),
+    addEventListener: (type, handler) => {
+      const list = node.listeners.get(type) ?? []
+      list.push(handler)
+      node.listeners.set(type, list)
+    },
+    dispatch: (type) => {
+      for (const handler of [...(node.listeners.get(type) ?? [])]) handler({ type, target: node })
+    },
+  }
+  return node
+}
+
+const fakeDocument = {
+  createElement: (tagName: string) => makeNode(tagName),
+}
+
+function walk(root: FakeNode, match: (node: FakeNode) => boolean, found: FakeNode[] = []): FakeNode[] {
+  if (match(root)) found.push(root)
+  for (const child of root.children) walk(child, match, found)
+  return found
+}
+
+function hasClass(node: FakeNode, name: string): boolean {
+  return node.className.split(" ").includes(name)
+}
+
+function textOf(node: FakeNode): string {
+  return `${node.textContent}${node.children.map(textOf).join("")}`
+}
+
+type SettingView = {
+  key: string
+  group: string
+  kind: string
+  value: unknown
+  fallback: unknown
+  label: string
+  notes: string
+  overridden: boolean
+  restartRequired?: boolean
+  min?: number
+  max?: number
+  unit?: string
+  options?: string[]
+}
+
+type SettingsApi = {
+  openSettingsDrawer: () => void
+  closeSettingsDrawer: () => void
+  renderSettings: () => void
+  saveSetting: (key: string) => Promise<void>
+  resetSetting: (key: string) => Promise<void>
+}
+
+const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
+const constantsSource = [
+  slice('const SETTINGS_API = "/api/settings"', "const HEALTH_API"),
+  slice("const SETTING_GROUPS = [", "const state = {"),
+].join("\n")
+const settingsSource = slice("function readSetting(raw)", "const BOOT_REVEAL_FALLBACK_MS")
+const helperSource = [
+  slice("function el(tag, className, text)", "function sleep(ms)"),
+  slice("function messageOf(error)", "function numberOf(value)"),
+  slice("async function request(fullPath, options)", "function api(path, options)"),
+].join("\n")
+
+type Reply = { status: number; body: unknown }
+
+type Call = { url: string; method: string; body: string }
+
+type Panel = {
+  els: Record<string, FakeNode>
+  state: Record<string, unknown>
+  calls: Call[]
+  queue: Reply[]
+  api: SettingsApi
+}
+
+function panel(): Panel {
+  const els: Record<string, FakeNode> = {
+    settingsToggle: makeNode("button"),
+    settingsDrawer: makeNode("div"),
+    settingsClose: makeNode("button"),
+    settingsSum: makeNode("span"),
+    settingsError: makeNode("p"),
+    settingsClamped: makeNode("p"),
+    settingsBody: makeNode("div"),
+  }
+  const state: Record<string, unknown> = {
+    drawerOpen: false,
+    proposalDrawerOpen: false,
+    settingsOpen: false,
+    settings: [],
+    settingsLoaded: false,
+    settingsDrafts: {},
+    settingsNotesOpen: {},
+    settingsError: "",
+    settingsClamped: [],
+    settingsBusy: false,
+  }
+  const calls: Call[] = []
+  const queue: Reply[] = []
+  const fetchStub = async (url: string, init: { method?: string; body?: string }) => {
+    calls.push({
+      url: String(url),
+      method: String(init.method ?? "GET"),
+      body: init.body === undefined ? "" : String(init.body),
+    })
+    const reply = queue.shift()
+    if (reply === undefined) throw new Error(`unexpected fetch: ${url}`)
+    const text = JSON.stringify(reply.body)
+    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => text }
+  }
+  const body = [
+    constantsSource,
+    helperSource,
+    settingsSource,
+    "return { openSettingsDrawer, closeSettingsDrawer, renderSettings, saveSetting, resetSetting }",
+  ].join("\n")
+  const factory = new Function("els", "state", "document", "fetch", body) as (
+    els: Record<string, FakeNode>,
+    state: Record<string, unknown>,
+    document: unknown,
+    fetch: unknown,
+  ) => SettingsApi
+  return { els, state, calls, queue, api: factory(els, state, fakeDocument, fetchStub) }
+}
+
+async function settle(): Promise<void> {
+  for (let tick = 0; tick < 8; tick += 1) await Promise.resolve()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function rows(body: FakeNode): FakeNode[] {
+  return walk(body, (node) => hasClass(node, "setting-row"))
+}
+
+function rowFor(body: FakeNode, key: string): FakeNode {
+  const found = rows(body).find((node) => node.dataset.key === key)
+  assert.ok(found !== undefined, `no row rendered for ${key}`)
+  return found
+}
+
+function controlOf(row: FakeNode): FakeNode {
+  const found = walk(row, (node) => node.tagName === "INPUT" || node.tagName === "SELECT")
+  assert.ok(found.length > 0, "row has no control")
+  return found[0]
+}
+
+function saveButtonOf(row: FakeNode): FakeNode {
+  const found = walk(row, (node) => hasClass(node, "btn-setting-save"))
+  assert.ok(found.length === 1, "row has no save button")
+  return found[0]
+}
+
+function resetButtonOf(row: FakeNode): FakeNode {
+  const found = walk(row, (node) => hasClass(node, "btn-setting-reset"))
+  assert.ok(found.length === 1, "row has no reset button")
+  return found[0]
+}
+
+let fixture: { running: RunningServer; root: string; workspace: string }
+let payload: { settings: SettingView[] }
+
+function request(port: number, method: string, requestPath: string, body?: unknown): Promise<{ status: number; json: any }> {
+  return new Promise<{ status: number; json: any }>((resolve, reject) => {
+    const encoded = body === undefined ? undefined : JSON.stringify(body)
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path: requestPath,
+        headers:
+          encoded === undefined
+            ? {}
+            : { "content-type": "application/json", "content-length": Buffer.byteLength(encoded) },
+      },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8")
+          let json: unknown
+          try {
+            json = JSON.parse(text)
+          } catch {
+            json = undefined
+          }
+          resolve({ status: response.statusCode ?? 0, json })
+        })
+      },
+    )
+    req.on("error", reject)
+    if (encoded !== undefined) req.write(encoded)
+    req.end()
+  })
+}
+
+before(async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-work-"))
+  const running = await startServer({ root, agent: "settings-ui", workspace, port: 0, host: "127.0.0.1", dream: false })
+  fixture = { running, root, workspace }
+  const reply = await request(running.port, "GET", "/api/settings")
+  assert.equal(reply.status, 200)
+  payload = reply.json as { settings: SettingView[] }
+})
+
+after(async () => {
+  await fixture.running.close()
+  await rm(fixture.root, { recursive: true, force: true })
+  await rm(fixture.workspace, { recursive: true, force: true })
+})
+
+test("the drawer renders every setting the API describes, in core, tuning and advanced sections", async () => {
+  assert.equal(payload.settings.length, 19, `API returned ${payload.settings.length} settings`)
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const rendered = rows(view.els.settingsBody)
+  assert.equal(rendered.length, 19, `drawer rendered ${rendered.length} rows`)
+  assert.deepEqual(
+    rendered.map((row) => row.dataset.key),
+    payload.settings.map((setting) => setting.key),
+    "rows must follow the API order",
+  )
+
+  const sections = walk(view.els.settingsBody, (node) => hasClass(node, "settings-group"))
+  assert.deepEqual(
+    sections.map((section) => section.dataset.group),
+    ["core", "tuning", "advanced"],
+    "the three groups must render in a fixed order",
+  )
+  for (const section of sections) {
+    assert.ok(rows(section).length > 0, `group ${section.dataset.group} rendered no rows`)
+  }
+
+  for (const setting of payload.settings) {
+    const row = rowFor(view.els.settingsBody, setting.key)
+    assert.ok(textOf(row).includes(setting.label), `row ${setting.key} is missing its API label`)
+    assert.ok(textOf(row).includes(setting.notes.slice(0, 20)), `row ${setting.key} is missing its API notes`)
+    assert.ok(
+      textOf(row).includes(`默认 ${setting.fallback}`),
+      `row ${setting.key} is missing its fallback`,
+    )
+    assert.equal(controlOf(row).value, String(setting.value), `row ${setting.key} shows the wrong value`)
+  }
+
+  assert.equal(view.els.settingsDrawer.hidden, false, "opening the drawer must unhide it")
+  assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "true")
+
+  view.api.closeSettingsDrawer()
+  assert.equal(view.els.settingsDrawer.hidden, true)
+  assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "false")
+})
+
+test("editing an int and saving posts the exact values body", async () => {
+  const target = "maxWorkers"
+  const perRow = payload.settings.find((setting) => setting.key === target)
+  assert.ok(perRow !== undefined, "the API must describe maxWorkers")
+
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const row = rowFor(view.els.settingsBody, target)
+  const input = controlOf(row)
+  assert.equal(input.type, "number")
+  assert.equal(saveButtonOf(row).hidden, true, "an untouched row must not show a save button")
+
+  input.value = "7"
+  input.dispatch("input")
+  assert.equal(saveButtonOf(row).hidden, false, "a dirty row must show a save button")
+
+  const saved = payload.settings.map((setting) => (setting.key === target ? { ...setting, value: 7 } : setting))
+  view.queue.push({ status: 200, body: { settings: saved, clamped: [] } })
+  saveButtonOf(row).dispatch("click")
+  await settle()
+
+  const post = view.calls.filter((call) => call.method === "POST")
+  assert.equal(post.length, 1, "one click must send one POST")
+  assert.equal(post[0].url, "/api/settings")
+  assert.equal(post[0].body, JSON.stringify({ values: { [target]: 7 } }))
+  assert.equal(controlOf(rowFor(view.els.settingsBody, target)).value, "7", "the response must update the panel")
+  assert.equal(saveButtonOf(rowFor(view.els.settingsBody, target)).hidden, true, "a clean row hides save again")
+})
+
+test("a 400 shows the server error at the top of the panel", async () => {
+  const target = "maxWorkers"
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const row = rowFor(view.els.settingsBody, target)
+  controlOf(row).value = "99"
+  controlOf(row).dispatch("input")
+  view.queue.push({ status: 400, body: { error: "maxWorkers must be between 1 and 12" } })
+  saveButtonOf(row).dispatch("click")
+  await settle()
+
+  assert.equal(view.els.settingsError.hidden, false, "the error line must be visible")
+  assert.match(textOf(view.els.settingsError), /maxWorkers must be between 1 and 12/)
+  assert.match(html, /<p class="panel-note is-fail" id="settings-error"[^>]*role="alert"[^>]*hidden>/)
+})
+
+test("a network failure says retry instead of staying silent", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const row = rowFor(view.els.settingsBody, "maxWorkers")
+  controlOf(row).value = "4"
+  controlOf(row).dispatch("input")
+  view.queue.push({ status: 500, body: { error: "boom" } })
+  saveButtonOf(row).dispatch("click")
+  await settle()
+
+  assert.equal(view.els.settingsError.hidden, false)
+  assert.match(textOf(view.els.settingsError), /保存失败，请重试/)
+})
+
+test("reset to default asks the API for one key and shows the fallback value", async () => {
+  const target = "maxWorkers"
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const overridden = payload.settings.map((setting) => (setting.key === target ? { ...setting, value: 7 } : setting))
+  view.queue.push({ status: 200, body: { settings: overridden, clamped: [] } })
+  await view.api.saveSetting(target)
+  await settle()
+  assert.equal(controlOf(rowFor(view.els.settingsBody, target)).value, "7")
+
+  const before = view.calls.length
+  const reset = payload.settings.find((setting) => setting.key === target)
+  assert.ok(reset !== undefined)
+  view.queue.push({ status: 200, body: { settings: [{ ...reset, value: reset.fallback }] } })
+  resetButtonOf(rowFor(view.els.settingsBody, target)).dispatch("click")
+  await settle()
+
+  const del = view.calls.slice(before).filter((call) => call.method === "DELETE")
+  assert.equal(del.length, 1, "reset must send one DELETE")
+  assert.equal(del[0].url, `/api/settings?key=${target}`)
+
+  const row = rowFor(view.els.settingsBody, target)
+  assert.equal(controlOf(row).value, String(reset.fallback), "the input must show the fallback")
+  assert.ok(textOf(row).includes(`默认 ${reset.fallback}`), "the fallback line stays visible")
+})
+
+test("the settings code hardcodes no key and no blurb of its own", () => {
+  for (const setting of payload.settings) {
+    assert.equal(
+      settingsSource.includes(setting.key),
+      false,
+      `${setting.key} must come from /api/settings, not from app.js`,
+    )
+    assert.equal(
+      settingsSource.includes(setting.label),
+      false,
+      `the label ${setting.label} must come from /api/settings`,
+    )
+  }
+  assert.equal(settingsSource.includes("notes"), true, "notes must be read from the payload")
+  assert.equal(settingsSource.includes("fallback"), true, "fallback must be read from the payload")
+})
+
+test("narrow screens give every settings control a 44px touch target", () => {
+  const opener = /@media \(max-width: 620px\) \{/g
+  const match = opener.exec(styles)
+  assert.ok(match !== null, "styles.css needs a 620px media query")
+  let depth = 1
+  let index = opener.lastIndex
+  while (index < styles.length && depth > 0) {
+    if (styles[index] === "{") depth += 1
+    else if (styles[index] === "}") depth -= 1
+    index += 1
+  }
+  const narrow = styles.slice(opener.lastIndex, index - 1)
+  for (const selector of [".setting-input", ".setting-select", ".btn-setting-save", ".btn-setting-reset", ".setting-more", ".settings-toggle"]) {
+    assert.ok(narrow.includes(selector), `the narrow block must touch ${selector}`)
+  }
+  assert.match(narrow, /\.setting-input,[\s\S]*?min-height: 44px/)
+  assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 44px/)
+  assert.match(narrow, /#settings-close[\s\S]*?min-height: 44px/)
+})
