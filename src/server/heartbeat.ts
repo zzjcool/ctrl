@@ -145,12 +145,40 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   const currentLimits = (): HeartbeatLimits => deps.limits?.() ?? { idleMinutes, dailyTokenBudget, maxPerDay }
   let timer: ReturnType<typeof setInterval> | undefined
   let stopped = false
+  let owed: { date: string; count: number } | undefined
+
+  const store = (date: string, count: number): boolean => {
+    try {
+      deps.writeCounter(date, count)
+    } catch (error) {
+      warn(`heartbeat quota write failed: ${errorMessage(error)} (${date} needs ${count})`)
+      return false
+    }
+    let stored: number
+    try {
+      stored = deps.readCounter(date)
+    } catch (error) {
+      warn(`heartbeat quota unverified: ${errorMessage(error)} (${date} needs ${count})`)
+      return false
+    }
+    if (stored >= count) return true
+    warn(`heartbeat quota lost: ${date} still reads ${stored} after writing ${count}`)
+    return false
+  }
+
+  const flush = (): boolean => {
+    if (owed === undefined) return true
+    if (!store(owed.date, owed.count)) return false
+    owed = undefined
+    return true
+  }
 
   const tick = (): boolean => {
     if (stopped) return false
     try {
-      if (deps.turnRunning()) return false
       const limits = currentLimits()
+      if (!flush() && limits.maxPerDay > 0) return false
+      if (deps.turnRunning()) return false
       if (!(limits.idleMinutes > 0)) return false
       const now = deps.now()
       if (schedulerRanRecently(deps, now, safetyWindowMs)) return false
@@ -177,15 +205,18 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         if (!ok || landed) return
         landed = true
         try {
-          deps.writeCounter(date, deps.readCounter(date) + 1)
+          const count = deps.readCounter(date) + 1
+          if (store(date, count)) return
+          if (owed === undefined) owed = { date, count }
         } catch (error) {
-          warn(`heartbeat counter not saved: ${errorMessage(error)}`)
+          warn(`heartbeat quota not counted: ${errorMessage(error)} (${date})`)
         }
       }
       try {
         deps.start(text, settle)
       } catch (error) {
         warn(`heartbeat turn did not start: ${errorMessage(error)}`)
+        settle(false)
         return false
       }
       return true
