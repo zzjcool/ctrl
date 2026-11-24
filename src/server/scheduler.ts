@@ -169,13 +169,26 @@ export function schedulerMessage(item: FocusItem, unlocked: FocusItem[], reasons
   return lines.join("\n")
 }
 
+export function dispatchableToday(
+  ready: FocusItem[],
+  attemptsOf: (id: string) => number,
+  maxAttemptsPerDay: number,
+): number {
+  return ready.filter((item) => attemptsOf(item.id) < maxAttemptsPerDay).length
+}
+
 export function schedulerIdleLine(
   ready: number,
   waiting: number,
   top: { kind: string; count: number } | undefined,
+  dispatchable?: number,
 ): string {
   const suffix = top === undefined ? "" : ` (top: ${top.kind} × ${top.count})`
-  return `scheduler idle — ${idleCount(ready)} ready, ${idleCount(waiting)} waiting${suffix}`
+  const readyText =
+    dispatchable === undefined
+      ? `${idleCount(ready)} ready`
+      : `${idleCount(ready)} ready (${idleCount(dispatchable)} dispatchable today)`
+  return `scheduler idle — ${readyText}, ${idleCount(waiting)} waiting${suffix}`
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
@@ -224,7 +237,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       const items = deps.listFocus()
       const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay)
       if (next === undefined) {
-        idle(items)
+        idle(items, attemptsOf, maxAttemptsPerDay)
         return false
       }
       if (deps.budget().paused) {
@@ -278,7 +291,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(SCHEDULER_SKIP_LINE)
   }
 
-  function idle(items: FocusItem[]): void {
+  function idle(items: FocusItem[], attemptsOf: (id: string) => number, maxAttemptsPerDay: number): void {
     const readiness = schedulerReadiness(items, deps.resolveRef)
     const counts = new Map<string, number>()
     for (const item of readiness.waiting) {
@@ -287,7 +300,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
       }
     }
-    deps.log(schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts)))
+    const dispatchable = dispatchableToday(readiness.ready, attemptsOf, maxAttemptsPerDay)
+    deps.log(
+      schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts), dispatchable),
+    )
   }
 
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))

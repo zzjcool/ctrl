@@ -147,7 +147,7 @@ test("a focus in review does not inflate the waiting count", () => {
     try {
       assert.equal(scheduler.tick(), false)
       assert.deepEqual(p.starts, [])
-      assert.equal(idleLine(p), "scheduler idle — 0 ready, 0 waiting")
+      assert.equal(idleLine(p), "scheduler idle — 0 ready (0 dispatchable today), 0 waiting")
     } finally {
       scheduler.stop()
     }
