@@ -21,6 +21,7 @@ const POLL_CATCHUP_MS = 60
 const RESTICK_GAP_PX = 4
 const STICK_POLL_MS = 200
 const STICK_UP_PX = 2
+const JUMP_PILL_MIN_ROWS = 2
 const MAX_INPUT_HEIGHT = 200
 
 const FOCUS_MAX = 10
@@ -111,6 +112,7 @@ const state = {
   lastTimelineScrollTop: 0,
   pendingNewCount: 0,
   jumpPillFrame: 0,
+  pillAnchorTop: null,
 
   focus: [],
 
@@ -859,6 +861,7 @@ function scheduleTaskMeasure() {
 function setJobTask(card, text) {
   card.taskEl.textContent = String(text ?? "")
   measureJobTask(card)
+  invalidatePillAnchor()
 }
 
 function toggleJobTask(card, force) {
@@ -866,6 +869,7 @@ function toggleJobTask(card, force) {
   card.root.dataset.open = open ? "true" : "false"
   card.toggle.textContent = open ? "收起" : "展开全文"
   measureJobTask(card)
+  invalidatePillAnchor()
 }
 
 function outputIsTruncated(output) {
@@ -883,6 +887,7 @@ function applyJobToCard(card, job) {
     card.pre.textContent = job.output.trim()
     card.pre.classList.remove("is-empty")
   }
+  invalidatePillAnchor()
 }
 
 function fillJobCall(card, data, ts) {
@@ -1147,6 +1152,7 @@ function appendEvents(events) {
   els.rows.appendChild(fragment)
   for (const record of records) state.rows.push(record)
   if (state.pendingEl) els.rows.appendChild(state.pendingEl)
+  invalidatePillAnchor()
   if (!state.stickToBottom) {
     state.pendingNewCount += records.length
     updateJumpPill()
@@ -1178,6 +1184,7 @@ function prependEvents(events) {
   }
   els.rows.insertBefore(fragment, els.rows.firstElementChild)
   state.rows = records.concat(state.rows)
+  invalidatePillAnchor()
   scheduleTaskMeasure()
   scheduleStickToBottom()
 }
@@ -1192,20 +1199,73 @@ function timelineGap() {
   return els.timeline.scrollHeight - els.timeline.clientHeight - els.timeline.scrollTop
 }
 
-function pastFirstScreen(scrollTop, clientHeight) {
-  if (!clientHeight) return false
-  return scrollTop > clientHeight
+function pillRowCount() {
+  let count = 0
+  for (const record of state.rows) {
+    const node = record && record.el
+    if (!node || node.parentNode !== els.rows) continue
+    if (node.classList && node.classList.contains("row-pending")) continue
+    count += 1
+  }
+  if (state.partialEl && state.partialEl.row.parentNode === els.rows) count += 1
+  return count
 }
 
-function scrolledPastFirstScreen() {
-  if (!els.timeline) return false
-  return pastFirstScreen(els.timeline.scrollTop, els.timeline.clientHeight)
+function pillAnchorRow() {
+  if (pillRowCount() < JUMP_PILL_MIN_ROWS) return null
+  if (state.partialEl && state.partialEl.row.parentNode === els.rows) return state.partialEl.row
+  if (state.thinkingEl && state.thinkingEl.row.parentNode === els.rows) return state.thinkingEl.row
+  for (let index = state.rows.length - 1; index >= 0; index -= 1) {
+    const record = state.rows[index]
+    const node = record && record.el
+    if (!node || node.parentNode !== els.rows) continue
+    if (node.classList && !node.classList.contains("row")) continue
+    if (node.classList && node.classList.contains("row-pending")) continue
+    return node
+  }
+  return null
+}
+
+function measurePillAnchorTop(scrollTop) {
+  const box = els.timeline
+  if (!box || typeof box.getBoundingClientRect !== "function") return null
+  const row = pillAnchorRow()
+  if (!row || typeof row.getBoundingClientRect !== "function") return null
+  const rowRect = row.getBoundingClientRect()
+  const boxRect = box.getBoundingClientRect()
+  return rowRect.top - boxRect.top + scrollTop
+}
+
+function pillAnchorTop(scrollTop) {
+  if (typeof state.pillAnchorTop !== "number") state.pillAnchorTop = measurePillAnchorTop(scrollTop)
+  return state.pillAnchorTop
+}
+
+function invalidatePillAnchor() {
+  state.pillAnchorTop = null
+}
+
+function onRowToggle() {
+  invalidatePillAnchor()
+  scheduleJumpPill()
+}
+
+function jumpPillWanted() {
+  const box = els.timeline
+  if (!box) return false
+  const scrollTop = box.scrollTop
+  const clientHeight = box.clientHeight
+  if (!clientHeight) return false
+  if (box.scrollHeight - clientHeight - scrollTop <= RESTICK_GAP_PX) return false
+  const anchorTop = pillAnchorTop(scrollTop)
+  if (typeof anchorTop !== "number") return false
+  return scrollTop + clientHeight <= anchorTop
 }
 
 function updateJumpPill() {
   if (!els.jumpPill) return
   const pending = state.pendingNewCount > 0 ? state.pendingNewCount : 0
-  const hidden = state.stickToBottom || !scrolledPastFirstScreen()
+  const hidden = state.stickToBottom || !jumpPillWanted()
   const label = pending > 0 ? `${pending} 条新消息 · ` : ""
   if (els.jumpPill.hidden !== hidden) els.jumpPill.hidden = hidden
   if (els.jumpPillCount.textContent !== label) els.jumpPillCount.textContent = label
@@ -1221,13 +1281,14 @@ function scheduleJumpPill() {
 
 function onViewportResize() {
   if (state.jobCards.length) scheduleTaskMeasure()
+  invalidatePillAnchor()
   scheduleJumpPill()
 }
 
 function watchViewportSize() {
-  window.addEventListener("orientationchange", scheduleJumpPill, { passive: true })
+  window.addEventListener("orientationchange", onViewportResize, { passive: true })
   if (!window.visualViewport) return
-  window.visualViewport.addEventListener("resize", scheduleJumpPill, { passive: true })
+  window.visualViewport.addEventListener("resize", onViewportResize, { passive: true })
 }
 
 function scrollToBottom() {
@@ -1372,6 +1433,7 @@ function clearThinking() {
   if (!state.thinkingEl) return
   state.thinkingEl.row.remove()
   state.thinkingEl = null
+  invalidatePillAnchor()
 }
 
 function thinkingText() {
@@ -1386,7 +1448,10 @@ function syncThinking() {
     clearThinking()
     return
   }
-  if (!state.thinkingEl) state.thinkingEl = buildThinking()
+  if (!state.thinkingEl) {
+    state.thinkingEl = buildThinking()
+    invalidatePillAnchor()
+  }
   const node = state.thinkingEl
   if (node.pre.textContent !== text) node.pre.textContent = text
   if (!node.manual) {
@@ -1422,6 +1487,7 @@ function clearPartial() {
   if (!state.partialEl) return
   state.partialEl.row.remove()
   state.partialEl = null
+  invalidatePillAnchor()
 }
 
 function partialText() {
@@ -1436,7 +1502,10 @@ function syncPartial() {
     clearPartial()
     return
   }
-  if (!state.partialEl) state.partialEl = buildPartial()
+  if (!state.partialEl) {
+    state.partialEl = buildPartial()
+    invalidatePillAnchor()
+  }
   const anchor = state.pendingEl && state.pendingEl.parentNode === els.rows ? state.pendingEl : null
   if (anchor ? state.partialEl.row.nextElementSibling !== anchor : els.rows.lastElementChild !== state.partialEl.row) {
     els.rows.insertBefore(state.partialEl.row, anchor)
@@ -3002,6 +3071,8 @@ function bind() {
   els.timeline.addEventListener("scroll", noteTimelineScroll, { passive: true })
 
   els.jumpPill.addEventListener("click", jumpToLatest)
+
+  els.rows.addEventListener("toggle", onRowToggle, true)
 
   els.rows.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null
