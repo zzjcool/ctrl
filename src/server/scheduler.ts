@@ -113,21 +113,34 @@ export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
   )
 }
 
+export interface SchedulerReadiness {
+  ready: FocusItem[]
+  waiting: FocusItem[]
+}
+
+function readyCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
+  return items.filter((item) => schedulableState(item.state) && isReady(item, resolve))
+}
+
+export function schedulerReadiness(
+  items: FocusItem[],
+  resolve: (ref: BlockedRef) => ResolvedRef,
+): SchedulerReadiness {
+  const ready = readyCandidates(items, resolve)
+  const readyIds = new Set(ready.map((item) => item.id))
+  const waiting = items.filter((item) => !isTerminal(item.state) && !readyIds.has(item.id))
+  return { ready, waiting }
+}
+
 export function pickNext(
   items: FocusItem[],
   resolve: (ref: BlockedRef) => ResolvedRef,
   attemptsOf: (id: string) => number,
   maxAttempts: number,
 ): FocusItem | undefined {
-  const candidates = items
-    .filter((item) => schedulableState(item.state))
-    .map((item) => ({
-      item,
-      unlocks: unlockedBy(items, item.id).length,
-      ready: isReady(item, resolve),
-      attempts: attemptsOf(item.id),
-    }))
-    .filter((candidate) => candidate.ready && candidate.attempts < maxAttempts)
+  const candidates = readyCandidates(items, resolve)
+    .map((item) => ({ item, unlocks: unlockedBy(items, item.id).length, attempts: attemptsOf(item.id) }))
+    .filter((candidate) => candidate.attempts < maxAttempts)
   candidates.sort((a, b) => {
     if (a.unlocks !== b.unlocks) return b.unlocks - a.unlocks
     const doing = Number(b.item.state === "doing") - Number(a.item.state === "doing")
@@ -156,10 +169,13 @@ export function schedulerMessage(item: FocusItem, unlocked: FocusItem[], reasons
   return lines.join("\n")
 }
 
-export function schedulerIdleLine(waiting: number, top: { kind: string; count: number } | undefined): string {
-  if (waiting <= 0) return "scheduler idle — 0 ready, 0 waiting"
+export function schedulerIdleLine(
+  ready: number,
+  waiting: number,
+  top: { kind: string; count: number } | undefined,
+): string {
   const suffix = top === undefined ? "" : ` (top: ${top.kind} × ${top.count})`
-  return `scheduler idle — 0 ready, ${waiting} waiting${suffix}`
+  return `scheduler idle — ${idleCount(ready)} ready, ${idleCount(waiting)} waiting${suffix}`
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
@@ -208,7 +224,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       const items = deps.listFocus()
       const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay)
       if (next === undefined) {
-        idle(items, now, maxAttemptsPerDay)
+        idle(items)
         return false
       }
       if (deps.budget().paused) {
@@ -262,23 +278,16 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(SCHEDULER_SKIP_LINE)
   }
 
-  function idle(items: FocusItem[], now: number, maxAttempts: number): void {
-    const day = schedulerDay(now)
+  function idle(items: FocusItem[]): void {
+    const readiness = schedulerReadiness(items, deps.resolveRef)
     const counts = new Map<string, number>()
-    let waiting = 0
-    for (const item of items) {
-      if (isTerminal(item.state)) continue
-      const attempts = deps.readAttempts(item.id, day)
-      const dispatchable =
-        schedulableState(item.state) && attempts < maxAttempts && isReady(item, deps.resolveRef)
-      if (dispatchable) continue
-      waiting += 1
+    for (const item of readiness.waiting) {
       for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
         if (ref.met) continue
         counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
       }
     }
-    deps.log(schedulerIdleLine(waiting, topKind(counts)))
+    deps.log(schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts)))
   }
 
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
@@ -324,6 +333,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
 function isReady(item: FocusItem, resolve: (ref: BlockedRef) => ResolvedRef): boolean {
   const refs = (item.blockedBy ?? []).map((ref) => resolve(ref))
   return evaluateBlocked(item, refs).ready
+}
+
+function idleCount(value: number): number {
+  return Math.max(0, Math.trunc(value))
 }
 
 function topKind(counts: Map<string, number>): { kind: string; count: number } | undefined {
