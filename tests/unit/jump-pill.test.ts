@@ -66,23 +66,46 @@ function pillHeightFrom(block: string): number {
   return Math.ceil(vertical + lineBox + border * 2)
 }
 
-const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
+const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX", "JUMP_PILL_MIN_ROWS"].map(constantOf).join("\n")
 const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
-type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }
+type Rect = { top: number; height: number; bottom: number }
 
-type Row = { day: string | null; date: string; el: object }
+type Timeline = {
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
+  getBoundingClientRect?: () => Rect
+}
+
+type NodeSpec = { top?: number; height?: number; classes?: string[] }
+
+type FakeNode = {
+  top: number
+  height: number
+  classes: string[]
+  parentNode: unknown
+  dataset: Record<string, string>
+  classList: { contains: (name: string) => boolean }
+  getBoundingClientRect: () => Rect
+  remove: () => void
+}
+
+type Row = { day: string | null; date: string; el: FakeNode }
 
 type State = {
   stickToBottom: boolean
   lastTimelineScrollTop: number
   pendingNewCount: number
   jumpPillFrame: number
+  pillAnchorTop: number | null
   jobCards: unknown[]
   rows: Row[]
-  pendingEl: object | null
+  pendingEl: FakeNode | null
+  partialEl: { row: FakeNode } | null
+  thinkingEl: { row: FakeNode } | null
   eventCount: number
   loaded: boolean
 }
@@ -91,9 +114,14 @@ type TextNode = { textContent: string }
 
 type Pill = { hidden: boolean; readonly textContent: string }
 
+type RowsEl = {
+  appendChild: (node: unknown) => void
+  addEventListener: (type: string, handler: () => void, capture?: boolean) => void
+}
+
 type TimelineEls = {
   timeline: Timeline
-  rows: { appendChild: (node: unknown) => void }
+  rows: RowsEl
   jumpPill: Pill
   jumpPillCount: TextNode
 }
@@ -135,22 +163,12 @@ type HeadState = {
   loaded: boolean
 }
 
-function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partial<State> } = {}) {
-  const count: TextNode = { textContent: "" }
-  const label: TextNode = { textContent: "回到最新 ↓" }
-  const pill: Pill = {
-    hidden: true,
-    get textContent() {
-      return `${count.textContent}${label.textContent}`
-    },
-  }
-  const size = {
-    scrollTop: options.timeline?.scrollTop ?? 0,
-    scrollHeight: options.timeline?.scrollHeight ?? 9000,
-    clientHeight: options.timeline?.clientHeight ?? 641,
-  }
-  const reads = { scrollTop: 0, clientHeight: 0 }
-  const timeline: Timeline = {
+function makeTimeline(
+  size: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  reads: { scrollTop: number; clientHeight: number },
+  rects: { calls: number },
+): Timeline {
+  return {
     get scrollTop() {
       reads.scrollTop += 1
       return size.scrollTop
@@ -171,21 +189,109 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     set clientHeight(value: number) {
       size.clientHeight = value
     },
+    getBoundingClientRect: () => {
+      rects.calls += 1
+      return { top: 0, height: size.clientHeight, bottom: size.clientHeight }
+    },
   }
-  const els: TimelineEls = {
-    timeline,
-    rows: { appendChild: (_node: unknown) => {} },
-    jumpPill: pill,
-    jumpPillCount: count,
+}
+
+type Fragment = { nodes: unknown[]; appendChild: (node: unknown) => void }
+
+function timelineHarness(
+  options: {
+    timeline?: Partial<Timeline>
+    state?: Partial<State>
+    rows?: NodeSpec[]
+    pending?: NodeSpec | null
+    partial?: NodeSpec | null
+    thinking?: NodeSpec | null
+  } = {},
+) {
+  const count: TextNode = { textContent: "" }
+  const label: TextNode = { textContent: "回到最新 ↓" }
+  const pill: Pill = {
+    hidden: true,
+    get textContent() {
+      return `${count.textContent}${label.textContent}`
+    },
   }
+  const size = {
+    scrollTop: options.timeline?.scrollTop ?? 0,
+    scrollHeight: options.timeline?.scrollHeight ?? 9000,
+    clientHeight: options.timeline?.clientHeight ?? 641,
+  }
+  const reads = { scrollTop: 0, clientHeight: 0 }
+  const rects = { calls: 0 }
+  const nodes: FakeNode[] = []
+  const next = { top: 0 }
+  const timeline = makeTimeline(size, reads, rects)
+
+  const rowsEl: RowsEl = {
+    appendChild: (node: unknown) => {
+      const list =
+        node && typeof node === "object" && Array.isArray((node as { nodes?: unknown[] }).nodes)
+          ? ((node as { nodes: unknown[] }).nodes as unknown[])
+          : [node]
+      for (const item of list) attach(item)
+    },
+    addEventListener: () => {},
+  }
+
+  function attach(node: unknown): void {
+    if (!node || typeof node !== "object") return
+    const candidate = node as { parentNode?: unknown }
+    if (!("parentNode" in candidate)) return
+    candidate.parentNode = rowsEl
+  }
+
+  function makeNode(spec: NodeSpec = {}): FakeNode {
+    const top = spec.top ?? next.top
+    const height = spec.height ?? 40
+    const node: FakeNode = {
+      top,
+      height,
+      classes: spec.classes ?? ["row", "row-agent"],
+      parentNode: null,
+      dataset: {},
+      classList: { contains: (name: string) => node.classes.includes(name) },
+      getBoundingClientRect: () => {
+        rects.calls += 1
+        const edge = node.top - size.scrollTop
+        return { top: edge, height: node.height, bottom: edge + node.height }
+      },
+      remove: () => {
+        node.parentNode = null
+      },
+    }
+    next.top = top + height
+    nodes.push(node)
+    return node
+  }
+
+  function place(spec: NodeSpec = {}): FakeNode {
+    const node = makeNode(spec)
+    attach(node)
+    return node
+  }
+
+  const seeded = (options.rows ?? []).map((spec) => place(spec))
+  const pendingNode = options.pending ? place(options.pending) : null
+  const partialNode = options.partial ? place(options.partial) : null
+  const thinkingNode = options.thinking ? place(options.thinking) : null
+
+  const els: TimelineEls = { timeline, rows: rowsEl, jumpPill: pill, jumpPillCount: count }
   const state: State = {
     stickToBottom: true,
     lastTimelineScrollTop: 0,
     pendingNewCount: 0,
     jumpPillFrame: 0,
+    pillAnchorTop: null,
     jobCards: [],
-    rows: [],
-    pendingEl: null,
+    rows: seeded.map((node) => ({ day: "2026-11-21", date: "2026-11-21", el: node })),
+    pendingEl: pendingNode,
+    partialEl: partialNode ? { row: partialNode } : null,
+    thinkingEl: thinkingNode ? { row: thinkingNode } : null,
     eventCount: 0,
     loaded: true,
     ...(options.state || {}),
@@ -245,7 +351,12 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     disconnect() {}
   }
 
-  const fakeDocument = { createDocumentFragment: () => ({ appendChild: (_node: unknown) => {} }) }
+  const fakeDocument = {
+    createDocumentFragment: (): Fragment => {
+      const fragment: Fragment = { nodes: [], appendChild: (node: unknown) => fragment.nodes.push(node) }
+      return fragment
+    },
+  }
 
   type Api = {
     appendEvents: (events: unknown[]) => void
@@ -256,18 +367,22 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     jumpToLatest: () => void
     scheduleStickToBottom: () => void
     watchTimelineGrowth: () => void
-    pastFirstScreen: (scrollTop: number, clientHeight: number) => boolean
-    scrolledPastFirstScreen: () => boolean
     scheduleJumpPill: () => void
     onViewportResize: () => void
     watchViewportSize: () => void
+    onRowToggle: () => void
+    invalidatePillAnchor: () => void
+    pillRowCount: () => number
+    pillAnchorRow: () => FakeNode | null
+    pillAnchorTop: (scrollTop: number) => number | null
+    jumpPillWanted: () => boolean
   }
 
   const body = [
     constantsSource,
     scrollerSource,
     appendSource,
-    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth, pastFirstScreen, scrolledPastFirstScreen, scheduleJumpPill, onViewportResize, watchViewportSize }",
+    "return { appendEvents, updateJumpPill, noteTimelineScroll, stopStickToBottom, scrollToBottom, jumpToLatest, scheduleStickToBottom, watchTimelineGrowth, scheduleJumpPill, onViewportResize, watchViewportSize, onRowToggle, invalidatePillAnchor, pillRowCount, pillAnchorRow, pillAnchorTop, jumpPillWanted }",
   ].join("\n")
 
   const factory = new Function(
@@ -299,7 +414,7 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     fakeWindow,
     Observer,
     fakeDocument,
-    () => ({ day: "2026-11-21", date: "2026-11-21", el: {} }),
+    () => ({ day: "2026-11-21", date: "2026-11-21", el: place() }),
     () => ({}),
     () => {},
     () => {
@@ -315,13 +430,23 @@ function timelineHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     frames,
     flush,
     reads,
+    rects,
     measure,
+    nodes,
+    size,
     window: fakeWindow,
     windowListeners,
     visualListeners,
     fireWindow: (type: string) => fire(windowListeners, type),
     fireVisual: (type: string) => fire(visualListeners, type),
+    place,
     api,
+    view: (overrides: Partial<Timeline> = {}) => {
+      if (overrides.scrollTop !== undefined) size.scrollTop = overrides.scrollTop
+      if (overrides.scrollHeight !== undefined) size.scrollHeight = overrides.scrollHeight
+      if (overrides.clientHeight !== undefined) size.clientHeight = overrides.clientHeight
+      return makeTimeline(size, reads, rects)
+    },
   }
 }
 
@@ -406,12 +531,20 @@ test("the jump pill ships hidden and stays hidden while the timeline is stuck to
   assert.equal(harness.pill.textContent, "回到最新 ↓")
 })
 
-test("a manual upward swipe reveals the pill with no count yet", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 4000 }, state: { lastTimelineScrollTop: 5000 } })
+test("a manual upward swipe reveals the pill once the newest message is gone", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 4000, scrollHeight: 9000 },
+    state: { lastTimelineScrollTop: 5000 },
+    rows: [
+      { top: 4200, height: 600 },
+      { top: 4800, height: 600 },
+    ],
+  })
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false)
-  assert.equal(harness.pill.hidden, false, "reading history must surface the jump pill")
+  assert.equal(harness.pill.hidden, false, "reading above the newest message must surface the jump pill")
   assert.equal(harness.pill.textContent, "回到最新 ↓")
+  assert.equal(harness.state.pillAnchorTop, 4800, "the anchor is the newest row's top edge in content coordinates")
 })
 
 test("new rows that land while reading history stack up in the pill", () => {
@@ -430,10 +563,17 @@ test("new rows that land while reading history stack up in the pill", () => {
 })
 
 test("jumping to the latest message clears the counter and hides the pill", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 4000 }, state: { lastTimelineScrollTop: 5000 } })
+  const harness = timelineHarness({
+    timeline: { scrollTop: 4000, scrollHeight: 9000 },
+    state: { lastTimelineScrollTop: 5000 },
+    rows: [
+      { top: 4000, height: 600 },
+      { top: 4600, height: 600 },
+    ],
+  })
   harness.api.noteTimelineScroll()
   harness.api.appendEvents([{}, {}])
-  assert.equal(harness.pill.hidden, false)
+  assert.equal(harness.pill.hidden, false, "two rows land below a viewport that no longer reaches the newest one")
 
   harness.api.jumpToLatest()
   assert.equal(harness.state.stickToBottom, true)
@@ -456,103 +596,155 @@ test("scrolling back to the bottom by hand clears the pill without a jump", () =
 })
 
 test("a slight scroll that breaks the stick does not surface the pill", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 40 }, state: { lastTimelineScrollTop: 100 } })
+  const harness = timelineHarness({
+    timeline: { scrollTop: 40, scrollHeight: 9000 },
+    state: { lastTimelineScrollTop: 500 },
+    rows: [
+      { top: 0, height: 641 },
+      { top: 641, height: 641 },
+    ],
+  })
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false, "the swipe still breaks the stick")
-  assert.equal(harness.pill.hidden, true, "40px into a 641px viewport is nowhere near the first screen")
+  assert.equal(harness.pill.hidden, true, "40px up still shows the newest message, so the pill stays down")
   assert.equal(harness.pill.textContent, "回到最新 ↓", "a hidden pill must not print a count")
 })
 
-test("the pill waits until the first screen has been scrolled away", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 700 }, state: { lastTimelineScrollTop: 800 } })
+test("the pill waits until the newest message has left the viewport", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 400, scrollHeight: 9000 },
+    state: { lastTimelineScrollTop: 900 },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false)
-  assert.equal(harness.pill.hidden, false, "one full screen of history is enough to offer the jump")
+  assert.equal(harness.pill.hidden, true, "400 + 641 still reaches into the newest message")
+  assert.equal(harness.pill.textContent, "回到最新 ↓", "the pill must not print a count while it is down")
+
+  harness.els.timeline.scrollTop = 359
+  harness.api.noteTimelineScroll()
+  assert.equal(harness.pill.hidden, false, "the newest message's top edge now sits on the viewport edge")
   assert.equal(harness.pill.textContent, "回到最新 ↓")
 })
 
-test("the first-screen threshold is exclusive: the pill needs one pixel past the viewport", () => {
-  const atScreen = timelineHarness({ timeline: { scrollTop: 641 }, state: { lastTimelineScrollTop: 700 } })
-  atScreen.api.noteTimelineScroll()
-  assert.equal(
-    atScreen.pill.hidden,
-    true,
-    "scrollTop === clientHeight still fills the viewport with the first screen, so the pill stays down",
+test("the threshold sits on the newest row's top edge, one pixel either way", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 360, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "one pixel of the newest message is still on screen")
+
+  harness.els.timeline.scrollTop = 359
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "the top edge touching the viewport edge means nothing of it is left")
+
+  harness.els.timeline.scrollTop = 358
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "two pixels further up must keep the pill up")
+})
+
+test("the newest-row predicate is a pure comparison of the top edge against the viewport", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 0, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
+  const seen: number[] = []
+  for (let scrollTop = 350; scrollTop <= 370; scrollTop += 1) {
+    harness.els.timeline.scrollTop = scrollTop
+    if (harness.api.jumpPillWanted()) seen.push(scrollTop)
+  }
+  assert.deepEqual(
+    seen,
+    [350, 351, 352, 353, 354, 355, 356, 357, 358, 359],
+    "every position whose viewport bottom stays at or above the top edge answers true, and nothing else",
   )
-
-  const pastScreen = timelineHarness({ timeline: { scrollTop: 642 }, state: { lastTimelineScrollTop: 700 } })
-  pastScreen.api.noteTimelineScroll()
-  assert.equal(pastScreen.state.stickToBottom, false, "scrolling up still breaks the stick one pixel past the screen")
-  assert.equal(pastScreen.pill.hidden, false, "scrollTop === clientHeight + 1 clears the first screen exactly")
+  assert.equal(harness.api.pillAnchorTop(0), 1000, "the predicate reads the newest row's top edge, not its height")
+  assert.equal(harness.state.pillAnchorTop, 1000, "and it keeps the measured value instead of reading geometry again")
 })
 
-test("the first-screen predicate is a pure strict-greater comparison", () => {
-  const { api } = timelineHarness()
-  assert.equal(api.pastFirstScreen(0, 641), false, "a view at the very top is inside the first screen")
-  assert.equal(api.pastFirstScreen(641, 641), false, "one full viewport of scroll is still not past the first screen")
-  assert.equal(api.pastFirstScreen(642, 641), true, "one pixel beyond the viewport is past the first screen")
-  assert.equal(api.pastFirstScreen(5000, 0), false, "a collapsed panel has no first screen to leave behind")
-  assert.equal(api.pastFirstScreen(0, 0), false, "a zero-height viewport must not throw or claim progress")
-})
-
-test("the pill vanishes on the same scroll event that returns to the very top", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 1200 }, state: { lastTimelineScrollTop: 1200 } })
-  harness.api.stopStickToBottom()
-  harness.api.appendEvents([{}, {}])
-  assert.equal(harness.pill.hidden, false, "well past the first screen the pill is up")
+test("the pill closes on the same scroll event that lands back on the bottom", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 1200, scrollHeight: 9000 },
+    state: { stickToBottom: false, pendingNewCount: 2 },
+    rows: [
+      { top: 8920, height: 40 },
+      { top: 8960, height: 40 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "the newest message is far below this viewport")
   assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新 ↓")
 
-  harness.els.timeline.scrollTop = 0
+  harness.els.timeline.scrollTop = 9000 - 641
   harness.api.noteTimelineScroll()
-  assert.equal(harness.state.stickToBottom, false, "the top of a long log is nowhere near the bottom")
-  assert.equal(
-    harness.pill.hidden,
-    true,
-    "scrollTop 0 must hide the pill inside the scroll handler, with no trailing frame or delay",
-  )
+  assert.equal(harness.state.stickToBottom, true, "landing on the bottom re-arms the stick")
+  assert.equal(harness.state.pendingNewCount, 0, "coming back to the bottom hands the pending rows over")
+  assert.equal(harness.pill.hidden, true, "the pill must go on the same event that reaches the bottom")
 })
 
-test("the pill leaves the screen again when the view climbs back above the first screen", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 2000 }, state: { lastTimelineScrollTop: 2000 } })
-  harness.api.stopStickToBottom()
-  harness.api.appendEvents([{}, {}])
-  assert.equal(harness.pill.hidden, false, "2000px into a 641px viewport must show the pill")
+test("the pill stays up for every position above the newest message", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 2000, scrollHeight: 9000 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 2000 },
+    rows: [
+      { top: 0, height: 2800 },
+      { top: 2800, height: 6000 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "2000px sits above the newest message's top edge at 2800px")
 
-  for (let top = 1998; top >= 640; top -= 2) {
+  for (let top = 1980; top >= 640; top -= 20) {
     harness.els.timeline.scrollTop = top
     harness.api.noteTimelineScroll()
+    assert.equal(harness.pill.hidden, false, `the pill must stay up at ${top}`)
   }
   assert.equal(harness.els.timeline.scrollTop, 640)
   assert.equal(
     harness.state.stickToBottom,
     false,
-    "a creep of upward drift only ever detaches, and a 3700px gap is nowhere near RESTICK_GAP_PX",
+    "a creep of upward drift only ever detaches, and a 8000px gap is nowhere near RESTICK_GAP_PX",
   )
-  assert.equal(
-    harness.pill.hidden,
-    true,
-    "the pill stayed stuck on screen after the view climbed back above the first screen",
-  )
+  assert.equal(harness.pill.hidden, false, "the newest message is still off screen at 640px, so the pill stays")
 
-  harness.els.timeline.scrollTop = 500
+  harness.els.timeline.scrollTop = 0
   harness.api.noteTimelineScroll()
-  assert.equal(harness.pill.hidden, true, "walking back to 500px must keep the pill off screen")
+  assert.equal(harness.pill.hidden, false, "the very top of a long log still offers the way back")
 })
 
-test("rows that land below the threshold are counted, then handed over once the first screen goes by", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 300 }, state: { lastTimelineScrollTop: 300 } })
-  harness.api.stopStickToBottom()
+test("rows that land while the pill is down are counted, then handed over once the newest row goes by", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 1500, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 560, height: 640 },
+      { top: 1200, height: 640 },
+    ],
+  })
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, true, "300px of a 641px viewport is still the first screen")
+  assert.equal(harness.pill.hidden, true, "1500 + 641 still reaches into the second message")
 
   harness.api.appendEvents([{}, {}, {}])
   harness.api.appendEvents([{}, {}])
   assert.equal(harness.state.pendingNewCount, 5, "the counter keeps growing while the pill is hidden")
-  assert.equal(harness.pill.hidden, true)
+  assert.equal(harness.pill.hidden, true, "five rows below the viewport still leave the newest one on screen")
+  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓")
 
-  harness.els.timeline.scrollTop = 700
+  harness.els.timeline.scrollTop = 1359
   harness.api.noteTimelineScroll()
-  assert.equal(harness.pill.hidden, false, "crossing the first screen surfaces the pill")
+  assert.equal(harness.pill.hidden, false, "the newest row's top edge is on the viewport edge here")
   assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓", "the pill must inherit the rows counted while hidden")
 })
 
@@ -560,37 +752,87 @@ test("a timeline shorter than the viewport never offers the jump", () => {
   const harness = timelineHarness({
     timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 },
     state: { stickToBottom: false },
+    rows: [
+      { top: 300, height: 100 },
+      { top: 400, height: 100 },
+    ],
   })
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, true, "with nothing to scroll past, scrollTop can never reach clientHeight")
+  assert.equal(harness.api.pillAnchorTop(0), 400, "the newest row's top edge is measured anyway")
+  assert.equal(harness.pill.hidden, true, "with no scroll room there is nothing above to read")
 
   harness.api.appendEvents([{}, {}])
   assert.equal(harness.state.pendingNewCount, 2)
-  assert.equal(harness.pill.hidden, true, "a short log has no first screen to leave behind")
+  harness.api.appendEvents([{}, {}])
+  assert.equal(harness.state.pendingNewCount, 4)
+  assert.equal(harness.pill.hidden, true, "a short log has no history to climb into")
 })
 
-test("a viewport that measures zero, or a missing scroller, keeps the pill hidden", () => {
-  const harness = timelineHarness({ timeline: { scrollTop: 5000, clientHeight: 0 }, state: { stickToBottom: false } })
+test("sitting on the bottom always wins over the edge comparison", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 359, scrollHeight: 1000, clientHeight: 641 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 0 },
+    ],
+  })
+  assert.equal(harness.api.pillAnchorTop(359), 1000, "the top edge sits exactly on the viewport edge")
+  assert.equal(harness.api.jumpPillWanted(), false, "a gap of zero to the bottom hides the pill regardless")
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, true, "clientHeight 0 means no screen has gone by")
+  assert.equal(harness.pill.hidden, true)
+})
+
+test("a viewport that measures zero, a scroller without geometry, or a missing scroller keeps the pill hidden", () => {
+  const flat = timelineHarness({
+    timeline: { scrollTop: 5000, clientHeight: 0 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 5600, height: 40 },
+      { top: 5640, height: 40 },
+    ],
+  })
+  flat.api.updateJumpPill()
+  assert.equal(flat.pill.hidden, true, "clientHeight 0 means there is no viewport to leave")
+
+  const harness = timelineHarness({
+    timeline: { scrollTop: 5000, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 5700, height: 40 },
+      { top: 5740, height: 40 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "a real viewport 5000px down must still show the pill")
 
   const els = harness.els as { timeline?: Timeline }
   els.timeline = { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 }
+  harness.api.invalidatePillAnchor()
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, false, "a real viewport at 5000px must still show the pill")
+  assert.equal(harness.pill.hidden, true, "a scroller without geometry cannot place the newest row")
+
+  els.timeline = harness.view({ scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 })
+  harness.api.invalidatePillAnchor()
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "geometry coming back restores the pill")
 
   els.timeline = undefined
   harness.api.updateJumpPill()
   assert.equal(harness.pill.hidden, true, "a missing scroller hides the pill instead of throwing")
 })
 
-test("jumping to the latest hides the pill even just past the first screen", () => {
+test("jumping to the latest hides the pill even when the newest message is off screen", () => {
   const harness = timelineHarness({
-    timeline: { scrollTop: 700 },
+    timeline: { scrollTop: 300, scrollHeight: 9000 },
     state: { stickToBottom: false, pendingNewCount: 4 },
+    rows: [
+      { top: 400, height: 600 },
+      { top: 1000, height: 700 },
+    ],
   })
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, false)
+  assert.equal(harness.pill.hidden, false, "300 + 641 clears the newest row's top edge at 1000")
 
   harness.api.jumpToLatest()
   assert.equal(harness.state.stickToBottom, true)
@@ -601,55 +843,73 @@ test("jumping to the latest hides the pill even just past the first screen", () 
 
 test("a taller viewport hides the pill without a single scroll event", () => {
   const harness = timelineHarness({
-    timeline: { scrollTop: 700, clientHeight: 620 },
+    timeline: { scrollTop: 700, clientHeight: 620, scrollHeight: 9000 },
     state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+    rows: [
+      { top: 900, height: 500 },
+      { top: 1400, height: 500 },
+    ],
   })
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, false, "700px past a 620px viewport offers the jump")
+  assert.equal(harness.pill.hidden, false, "700 + 620 clears the newest row's top edge at 1400")
   const readsAtShow = harness.reads.scrollTop
+  const rectsAtShow = harness.rects.calls
 
   harness.els.timeline.clientHeight = 900
   harness.api.onViewportResize()
+  assert.equal(harness.state.pillAnchorTop, null, "a viewport change drops the cached anchor")
   harness.flush()
 
   assert.equal(harness.els.timeline.clientHeight, 900)
   assert.equal(harness.pill.hidden, true, "the keyboard going away left a stale pill on a 900px viewport")
   assert.equal(harness.reads.scrollTop, readsAtShow + 1, "only the pill predicate read scrollTop, so no scroll handler ran")
+  assert.equal(harness.rects.calls, rectsAtShow + 2, "the frame re-measured the newest row exactly once")
   assert.equal(harness.state.lastTimelineScrollTop, 700, "noteTimelineScroll would have rewritten the scroll anchor")
   assert.equal(harness.windowListeners.has("scroll"), false, "the fix must not need a scroll event to land")
 })
 
 test("a shorter viewport reveals the pill without waiting for a scroll", () => {
   const harness = timelineHarness({
-    timeline: { scrollTop: 700, clientHeight: 900 },
+    timeline: { scrollTop: 700, clientHeight: 900, scrollHeight: 9000 },
     state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+    rows: [
+      { top: 900, height: 500 },
+      { top: 1400, height: 500 },
+    ],
   })
   harness.api.updateJumpPill()
-  assert.equal(harness.pill.hidden, true, "700px inside a 900px viewport is still the first screen")
+  assert.equal(harness.pill.hidden, true, "700 + 900 still reaches into the newest row")
   const readsAtHide = harness.reads.scrollTop
 
   harness.els.timeline.clientHeight = 620
   harness.api.onViewportResize()
   harness.flush()
 
-  assert.equal(harness.pill.hidden, false, "a 620px viewport leaves 700px of history above, so the pill must come up")
+  assert.equal(harness.pill.hidden, false, "a 620px viewport leaves the newest row above the edge, so the pill comes up")
   assert.equal(harness.reads.scrollTop, readsAtHide + 1, "the flip came from the size change alone")
   assert.equal(harness.state.lastTimelineScrollTop, 700, "no scroll handler touched the anchor")
 })
 
 test("a burst of viewport events in one frame re-evaluates the pill exactly once", () => {
   const harness = timelineHarness({
-    timeline: { scrollTop: 700, clientHeight: 620 },
+    timeline: { scrollTop: 700, clientHeight: 620, scrollHeight: 9000 },
     state: { stickToBottom: false, lastTimelineScrollTop: 700 },
+    rows: [
+      { top: 900, height: 500 },
+      { top: 1400, height: 500 },
+    ],
   })
   const readsBefore = harness.reads.scrollTop
+  const rectsBefore = harness.rects.calls
 
   for (let index = 0; index < 5; index += 1) harness.api.onViewportResize()
   assert.equal(harness.frames.size, 1, "five resize events in one frame must share a single animation frame")
   assert.equal(harness.reads.scrollTop, readsBefore, "nothing is measured until the frame runs")
+  assert.equal(harness.rects.calls, rectsBefore, "and no geometry is touched until then either")
 
   harness.flush()
   assert.equal(harness.reads.scrollTop, readsBefore + 1, "five events, one updateJumpPill")
+  assert.equal(harness.rects.calls, rectsBefore + 2, "five events, one anchor measurement")
   assert.equal(harness.frames.size, 0)
   assert.equal(harness.pill.hidden, false)
 
@@ -660,6 +920,7 @@ test("a burst of viewport events in one frame re-evaluates the pill exactly once
   assert.equal(harness.frames.size, 1, "keyboard and rotation events still collapse into one frame")
   harness.flush()
   assert.equal(harness.reads.scrollTop, readsBefore + 2, "one re-evaluation for the whole burst")
+  assert.equal(harness.rects.calls, rectsBefore + 4, "and one re-measurement for it")
   assert.equal(harness.pill.hidden, true, "the taller viewport hides the pill after the burst")
 })
 
@@ -687,6 +948,301 @@ test("a window resize still measures job cards while it re-checks the pill", () 
   bare.api.onViewportResize()
   assert.equal(bare.measure.calls, 0, "an empty card list has nothing to measure")
   assert.equal(bare.frames.size, 1)
+})
+
+test("three messages: seeing the second one keeps the pill down", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 60, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 300 },
+      { top: 300, height: 400 },
+      { top: 700, height: 40 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.state.pillAnchorTop, 700, "the newest row is the third message")
+  assert.equal(
+    harness.pill.hidden,
+    true,
+    "the second message fills the screen and one pixel of the third still sits on the bottom edge",
+  )
+
+  harness.els.timeline.scrollTop = 59
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "the third message's top edge has reached the viewport edge")
+})
+
+test("three messages: the newest one leaving the viewport is enough, however tall it is", () => {
+  const short = timelineHarness({
+    timeline: { scrollTop: 5000, scrollHeight: 12000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 3000, height: 1000 },
+      { top: 4000, height: 590 },
+      { top: 4590, height: 40 },
+    ],
+  })
+  short.api.updateJumpPill()
+  assert.equal(short.pill.hidden, true, "5000 + 641 is far above the third message")
+
+  short.els.timeline.scrollTop = 3949
+  short.api.updateJumpPill()
+  assert.equal(short.pill.hidden, false, "the third message is gone, so only the second one is left on screen")
+
+  const tall = timelineHarness({
+    timeline: { scrollTop: 5000, scrollHeight: 12000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 3000, height: 1000 },
+      { top: 4000, height: 590 },
+      { top: 4590, height: 3000 },
+    ],
+  })
+  tall.api.updateJumpPill()
+  assert.equal(tall.pill.hidden, true, "a 3000px third message is hidden at the same position")
+  assert.equal(tall.state.pillAnchorTop, 4590, "a 3000px newest row is judged by its top edge alone")
+
+  tall.els.timeline.scrollTop = 3949
+  tall.api.updateJumpPill()
+  assert.equal(tall.pill.hidden, false, "the same position flips the pill for the 3000px row too")
+
+  tall.els.timeline.scrollTop = 3950
+  tall.api.updateJumpPill()
+  assert.equal(tall.pill.hidden, true, "one pixel back down and the tall row is on screen again")
+})
+
+test("a single message never lights the pill", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 0, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [{ top: 8960, height: 40 }],
+  })
+  assert.equal(harness.api.pillAnchorRow(), null, "one message leaves nothing to jump back over")
+  assert.equal(harness.api.jumpPillWanted(), false)
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "the pill must not cover a log that holds a single message")
+
+  harness.api.appendEvents([{}])
+  assert.equal(harness.api.pillRowCount(), 2, "the second message makes the jump meaningful")
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false)
+})
+
+test("two messages pinned to the bottom keep the pill down", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 9000 - 641, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 8920, height: 40 },
+      { top: 8960, height: 40 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.api.pillAnchorTop(8359), 8960, "both messages are measured")
+  assert.equal(harness.pill.hidden, true, "the newest message is on screen, so there is nothing to jump to")
+})
+
+test("a running placeholder is not the newest message", () => {
+  const placeholder = { top: 700, height: 40, classes: ["row", "row-pending"] }
+  const harness = timelineHarness({
+    timeline: { scrollTop: 20, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [{ top: 0, height: 300 }, { top: 300, height: 400 }, placeholder],
+    pending: placeholder,
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.state.pillAnchorTop, 300, "the anchor skips the placeholder and lands on the newest message")
+  assert.equal(harness.pill.hidden, true, "20px up is nowhere near the newest message")
+
+  const separate = timelineHarness({
+    timeline: { scrollTop: 20, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [{ top: 0, height: 300 }, { top: 300, height: 400 }],
+    pending: placeholder,
+  })
+  separate.api.updateJumpPill()
+  assert.equal(separate.state.pillAnchorTop, 300, "a placeholder that lives outside the row list cannot be the anchor")
+  assert.equal(separate.pill.hidden, true)
+
+  const degraded = timelineHarness({
+    timeline: { scrollTop: 20, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [{ top: 0, height: 300 }, { top: 300, height: 400 }, { top: 700, height: 40 }],
+  })
+  degraded.api.updateJumpPill()
+  assert.equal(degraded.state.pillAnchorTop, 700, "a real third message would move the anchor to 700")
+  assert.equal(
+    degraded.pill.hidden,
+    false,
+    "anchoring on a 40px placeholder at the bottom would light the pill after a 20px swipe, which is the old bug",
+  )
+})
+
+test("the streaming partial row counts as the newest message", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 60, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 300 },
+      { top: 300, height: 400 },
+    ],
+    partial: { top: 700, height: 120 },
+  })
+  assert.equal(harness.api.pillRowCount(), 3, "the streaming row counts as a message")
+  assert.equal(harness.api.pillAnchorRow(), harness.state.partialEl?.row, "the streaming row is the newest one")
+  harness.api.updateJumpPill()
+  assert.equal(harness.state.pillAnchorTop, 700, "the partial row's top edge is the threshold")
+  assert.equal(harness.pill.hidden, true, "60 + 641 still reaches the partial row")
+
+  harness.els.timeline.scrollTop = 59
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false)
+
+  const lone = timelineHarness({
+    timeline: { scrollTop: 59, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [{ top: 0, height: 700 }],
+    partial: { top: 700, height: 120 },
+  })
+  lone.api.updateJumpPill()
+  assert.equal(lone.api.pillRowCount(), 2, "one message plus the streaming row is two")
+  assert.equal(lone.pill.hidden, false, "a streaming answer keeps the jump usable")
+})
+
+test("a thinking block below the newest message is real reading height", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 50, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 300 },
+      { top: 300, height: 400 },
+    ],
+    thinking: { top: 700, height: 200, classes: ["row", "row-agent", "row-thinking"] },
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.state.pillAnchorTop, 700, "the thinking block is the newest content on screen")
+  assert.equal(harness.pill.hidden, false, "50 + 641 clears the thinking block's top edge")
+})
+
+test("a row growing word by word never re-measures the anchor", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 400, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  const rectsAfterMeasure = harness.rects.calls
+  const hiddenAtStart = harness.pill.hidden
+
+  const growing = harness.nodes[harness.nodes.length - 1]
+  for (let step = 0; step < 50; step += 1) {
+    growing.height += 40
+    harness.api.updateJumpPill()
+  }
+  assert.equal(harness.rects.calls, rectsAfterMeasure, "the newest row's top edge never moves, so nothing is measured again")
+  assert.equal(harness.pill.hidden, hiddenAtStart, "2000px of new text must not change the threshold")
+  assert.equal(harness.state.pillAnchorTop, 1000)
+})
+
+test("a scroll event only compares numbers once the anchor is cached", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 400, scrollHeight: 12000 },
+    state: { stickToBottom: false, lastTimelineScrollTop: 400 },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 9000 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  const rectsAtStart = harness.rects.calls
+
+  for (let step = 1; step <= 20; step += 1) {
+    harness.els.timeline.scrollTop = 400 - step * 10
+    harness.api.noteTimelineScroll()
+  }
+  assert.equal(harness.els.timeline.scrollTop, 200)
+  assert.equal(harness.rects.calls, rectsAtStart, "twenty scroll events read no geometry at all")
+  assert.equal(harness.state.pillAnchorTop, 1000, "the cached anchor survived the whole scroll")
+  assert.equal(harness.pill.hidden, false, "200 + 641 is above the newest row's top edge")
+})
+
+test("a new message drops the cached anchor, and the next check re-measures once", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 400, scrollHeight: 9000 },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
+  assert.equal(harness.api.pillAnchorTop(400), 1000, "the first check measures the newest row's top edge")
+  assert.equal(harness.state.pillAnchorTop, 1000)
+  const rectsAfterMeasure = harness.rects.calls
+
+  harness.api.appendEvents([{}])
+  assert.equal(harness.state.pillAnchorTop, null, "a new row invalidates the cached anchor")
+
+  harness.els.timeline.scrollTop = 1000
+  assert.equal(harness.api.pillAnchorTop(1000), 1400, "the new row became the anchor")
+  assert.equal(harness.rects.calls, rectsAfterMeasure + 2, "exactly one re-measurement")
+})
+
+test("expanding a block above the newest row drops the cached anchor", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 400, scrollHeight: 9000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 400 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  const rectsAfterMeasure = harness.rects.calls
+
+  harness.api.onRowToggle()
+  assert.equal(harness.state.pillAnchorTop, null, "a details toggle can move every row below it")
+  assert.equal(harness.frames.size, 1, "and it re-checks the pill in one frame")
+
+  harness.flush()
+  assert.equal(harness.state.pillAnchorTop, 1000)
+  assert.equal(harness.rects.calls, rectsAfterMeasure + 2)
+})
+
+test("every structural change to the rows drops the cached anchor", () => {
+  assert.match(sliceFrom("function appendEvents", "function prependEvents"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function prependEvents", "let stickObserver"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function clearPartial", "function partialText"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function clearThinking", "function thinkingText"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function syncThinking", "function buildPartial"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function applyJobToCard", "function fillJobCall"), /invalidatePillAnchor\(\)/, "job output resizes a row above the newest one")
+  assert.match(sliceFrom("function setJobTask", "function outputIsTruncated"), /invalidatePillAnchor\(\)/, "job task text resizes a card")
+  assert.match(sliceFrom("function onViewportResize", "function watchViewportSize"), /invalidatePillAnchor\(\)/)
+  assert.match(appJs, /els\.rows\.addEventListener\("toggle", onRowToggle, true\)/, "a details toggle must invalidate too")
+})
+
+test("a 3000px newest message is judged by its top edge, not by how far the reader scrolls", () => {
+  const harness = timelineHarness({
+    timeline: { scrollTop: 2999, scrollHeight: 40000 },
+    state: { stickToBottom: false },
+    rows: [
+      { top: 0, height: 1000 },
+      { top: 1000, height: 3000 },
+    ],
+  })
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "2999 + 641 still reaches the top edge at 1000")
+
+  harness.els.timeline.scrollTop = 360
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, true, "one pixel of the 3000px message is still on screen")
+
+  harness.els.timeline.scrollTop = 359
+  harness.api.updateJumpPill()
+  assert.equal(harness.pill.hidden, false, "the whole 3000px message is gone, so the pill comes up")
 })
 
 test("the status bar shows — until the agent snapshot lands, and a real zero still reads 0", () => {

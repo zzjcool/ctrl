@@ -134,10 +134,12 @@ const applyCard = new Function(
   "badgeText",
   "formatDuration",
   "setJobTask",
+  "invalidatePillAnchor",
   `${applySource}\nreturn applyJobToCard`,
 )(
   (state: string) => state,
   (ms: number) => `${ms}ms`,
+  () => {},
   () => {},
 )
 

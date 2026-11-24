@@ -205,6 +205,7 @@ function harness(): Harness {
     "noteCursors",
     "scheduleTaskMeasure",
     "scheduleStickToBottom",
+    "invalidatePillAnchor",
     `${partialSource}\n${appendSource}\nreturn { syncPending, syncPartial, syncThinking, appendEvents, revealShowAll }`,
   ) as (
     els: unknown,
@@ -220,6 +221,7 @@ function harness(): Harness {
     noteCursors: unknown,
     scheduleTaskMeasure: unknown,
     scheduleStickToBottom: unknown,
+    invalidatePillAnchor: unknown,
   ) => {
     syncPending: () => void
     syncPartial: () => void
@@ -248,6 +250,7 @@ function harness(): Harness {
       separator.className = "sep"
       return separator
     },
+    () => {},
     () => {},
     () => {},
     () => {},
