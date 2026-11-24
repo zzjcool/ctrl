@@ -6,6 +6,8 @@ import {
   MAX_RETRY_AFTER_MS,
   TURN_RETRY_POLICY,
   createChatCompletionsClient,
+  failureKind,
+  isQuotaBody,
   isRetryableStatus,
   waitBeforeRetry,
 } from "../../src/engine/llm.ts"
@@ -120,6 +122,60 @@ test("a plain rate-limit 429 keeps its whole retry budget", async () => {
     },
   )
   assert.equal(fake.calls(), 5, "a real throttle still gets its five tries")
+  assert.equal(fake.waits().length, 4)
+})
+
+test("a spent quota is named from its structured fields alone", () => {
+  assert.equal(isQuotaBody(QUOTA_BODY), true)
+  assert.equal(failureKind(429, QUOTA_BODY), "quota")
+  const coded = JSON.stringify({ error: { code: 14018, message: "daily quota exhausted" } })
+  assert.equal(isQuotaBody(coded), true)
+  assert.equal(failureKind(429, coded), "quota")
+  const chinese = "额度已用尽，请在控制台续费"
+  assert.equal(isQuotaBody(chinese), true)
+  assert.equal(failureKind(429, chinese), "quota")
+})
+
+test("a real throttle that merely talks about quotas stays retryable", () => {
+  const bodies = [
+    JSON.stringify({ error: { message: "rate limit exceeded for quota group", type: "rate_limit_error" } }),
+    "rate limit exceeded for quota group, retry later",
+    JSON.stringify({
+      error: { message: "slow down, this is not an insufficient_quota failure", type: "rate_limit_error" },
+    }),
+    JSON.stringify({ error: { message: "请求过于频繁，请稍后重试；额度本身没有问题", type: "rate_limit" } }),
+  ]
+  for (const body of bodies) {
+    assert.equal(isQuotaBody(body), false, `a throttle was misread as a spent quota: ${body}`)
+    assert.equal(failureKind(429, body), "rate-limit", `a throttle was misread as a spent quota: ${body}`)
+  }
+})
+
+test("an empty, null or unparsable body is never a spent quota", () => {
+  const bodies = ["", "null", "gateway timeout", "<html>502 Bad Gateway</html>", "{}", "[]"]
+  for (const body of bodies) {
+    assert.equal(isQuotaBody(body), false, `misread as a spent quota: ${JSON.stringify(body)}`)
+    assert.equal(failureKind(429, body), "rate-limit", `misread as a spent quota: ${JSON.stringify(body)}`)
+  }
+})
+
+test("a throttle that mentions the quota marker still burns its whole retry budget", async () => {
+  const body = JSON.stringify({
+    error: { message: "slow down, this is not an insufficient_quota failure", type: "rate_limit_error" },
+  })
+  const fake = fakeClient(() => new Response(body, { status: 429 }))
+  await assert.rejects(
+    () => fake.client.complete(REQUEST),
+    (error: unknown) => {
+      assert.match((error as Error).message, /failed after 5 attempts/)
+      const cause = (error as Error & { cause?: unknown }).cause
+      assert.ok(cause instanceof LlmHttpError)
+      assert.equal(cause.kind, "rate-limit")
+      assert.equal(cause.retryable, true)
+      return true
+    },
+  )
+  assert.equal(fake.calls(), 5, "a throttle that talks about quota must not be written off")
   assert.equal(fake.waits().length, 4)
 })
 
