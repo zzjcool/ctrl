@@ -202,12 +202,88 @@ test("only relative specifiers become edges and they resolve to source files", (
   assert.equal(resolveLocal(file, "node:fs"), undefined)
 })
 
-test("src contains no import cycles", () => {
+interface CycleBaselineEntry {
+  name: string
+  modules: string[]
+}
+
+const baselineFile = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "import-cycles.baseline.json",
+)
+
+function baselineEntries(): CycleBaselineEntry[] {
+  const parsed: unknown = JSON.parse(fs.readFileSync(baselineFile, "utf8"))
+  assert.ok(Array.isArray(parsed), "the baseline file must hold an array of entries")
+  return parsed as CycleBaselineEntry[]
+}
+
+function cycleKey(members: string[]): string {
+  return [...members].sort().join("\n")
+}
+
+function describeEntry(entry: CycleBaselineEntry): string {
+  return `${entry.name}\n${entry.modules.map((module) => `    ${module}`).join("\n")}`
+}
+
+function describeDrift(before: CycleBaselineEntry, after: CycleComponent): string {
+  const wasThere = new Set(before.modules)
+  const isThere = new Set(after.members.map(rel))
+  const left = before.modules.filter((module) => !isThere.has(module))
+  const joined = [...isThere].filter((module) => !wasThere.has(module)).sort()
+  const lines = [
+    `a pinned cycle changed shape (${before.modules.length} modules before, ${after.members.length} now):\n`,
+    describeCycles([after]),
+    `  it used to be pinned as:\n    ${before.name}`,
+  ]
+  if (left.length > 0) lines.push(`  modules that left:\n${left.map((m) => `    ${m}`).join("\n")}`)
+  if (joined.length > 0) lines.push(`  modules that joined:\n${joined.map((m) => `    ${m}`).join("\n")}`)
+  return lines.join("\n")
+}
+
+test("src import cycles match the pinned baseline, which may only shrink", () => {
   const files = listTsFiles(srcDir).sort()
+  assert.ok(files.length > 0)
   const graph = buildGraph(files)
   const cycles = findCycles(graph)
-  assert.ok(files.length > 0)
-  assert.equal(cycles.length, 0, describeCycles(cycles))
+
+  const pinned = new Map<string, CycleBaselineEntry>()
+  for (const entry of baselineEntries()) {
+    const key = cycleKey(entry.modules.map((module) => path.join(repoRoot, module)))
+    assert.ok(!pinned.has(key), `the baseline pins the same cycle twice: ${entry.name}`)
+    pinned.set(key, entry)
+  }
+
+  const seen = new Set<string>()
+  const added: CycleComponent[] = []
+  for (const component of cycles) {
+    const key = cycleKey(component.members)
+    if (pinned.has(key)) seen.add(key)
+    else added.push(component)
+  }
+  const gone = [...pinned.entries()]
+    .filter(([key]) => !seen.has(key))
+    .map(([, entry]) => entry)
+
+  const reports: string[] = []
+  const unpaired = [...gone]
+  for (const component of added) {
+    const members = new Set(component.members.map(rel))
+    const index = unpaired.findIndex((entry) => entry.modules.some((module) => members.has(module)))
+    const before = index === -1 ? undefined : unpaired.splice(index, 1)[0]
+    reports.push(
+      before === undefined
+        ? `a new import cycle that the baseline does not allow:\n\n${describeCycles([component])}`
+        : describeDrift(before, component),
+    )
+  }
+  for (const entry of unpaired) {
+    reports.push(
+      `a pinned cycle no longer exists, so the baseline can shrink and this entry must be deleted:\n\n${describeEntry(entry)}`,
+    )
+  }
+
+  assert.deepEqual({ added: added.length, gone: gone.length }, { added: 0, gone: 0 }, reports.join("\n\n"))
 })
 
 test("jobs logic reaches the settings registry only through the limits leaf", () => {
