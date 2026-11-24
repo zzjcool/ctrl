@@ -34,6 +34,78 @@ export function sendText(response: ServerResponse, status: number, value: string
   response.end(value)
 }
 
+export const JSON_MEDIA_TYPE = "application/json"
+
+export const HEALTH_PATH = "/api/health"
+
+export const STATE_CHANGING_METHODS: readonly string[] = ["POST", "PUT", "PATCH", "DELETE"]
+
+export const RAW_BODY_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  "/api/agent/images": ["image/png", "image/jpeg", "image/webp"],
+}
+
+export function headerValue(message: IncomingMessage, name: string): string | undefined {
+  const raw = message.headers[name]
+  if (raw === undefined) return undefined
+  return Array.isArray(raw) ? raw[0] : raw
+}
+
+export function mediaTypeOf(header: string | undefined): string {
+  if (header === undefined) return ""
+  const semicolon = header.indexOf(";")
+  const base = semicolon === -1 ? header : header.slice(0, semicolon)
+  return base.trim().toLowerCase()
+}
+
+export function requestHasBody(request: IncomingMessage): boolean {
+  const length = headerValue(request, "content-length")
+  const declared = length === undefined ? Number.NaN : Number.parseInt(length, 10)
+  if (Number.isFinite(declared) && declared > 0) return true
+  const encoding = (headerValue(request, "transfer-encoding") ?? "").trim().toLowerCase()
+  return encoding !== "" && encoding !== "identity"
+}
+
+export function bodyContentTypeAllowed(pathname: string, header: string | undefined): boolean {
+  const type = mediaTypeOf(header)
+  if (type === JSON_MEDIA_TYPE) return true
+  const raw = RAW_BODY_ROUTES[pathname]
+  return raw !== undefined && raw.includes(type)
+}
+
+export function originAllowed(request: IncomingMessage): boolean {
+  const origin = headerValue(request, "origin")
+  if (origin === undefined) return true
+  const host = (headerValue(request, "host") ?? "").trim().toLowerCase()
+  if (host === "") return false
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  const socket = request.socket as typeof request.socket & { encrypted?: boolean }
+  const scheme = socket.encrypted === true ? "https:" : "http:"
+  return parsed.protocol === scheme && parsed.host.toLowerCase() === host
+}
+
+export function refuseUnsafeRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  pathname: string,
+): boolean {
+  if (pathname === HEALTH_PATH) return false
+  if (!originAllowed(request)) {
+    sendJson(response, 403, { error: "cross-origin request refused" })
+    return true
+  }
+  const method = (request.method ?? "GET").toUpperCase()
+  if (!STATE_CHANGING_METHODS.includes(method)) return false
+  if (!requestHasBody(request)) return false
+  if (bodyContentTypeAllowed(pathname, headerValue(request, "content-type"))) return false
+  sendJson(response, 415, { error: "content-type must be application/json" })
+  return true
+}
+
 export async function readBody(
   request: IncomingMessage,
   opts: { maxBytes?: number } = {},
