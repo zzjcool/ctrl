@@ -904,14 +904,23 @@ test("GET /api/events/stats reports the read counters and refuses a write, so th
   assert.equal(body.eventsReads.hit.ms, 0, "a hit does no sql, so it costs no sql time")
 
   await eventsStream("?since=0")
-  const hitsBefore = ((await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }).eventsReads.hit.reads
+  const before = (await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }
   await eventsStream("?since=1")
   await eventsStream("?since=1")
   const after = (await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }
   assert.equal(
-    after.eventsReads.hit.reads,
-    hitsBefore + 2,
-    "two repeat polls of an unchanged log are two hits, not two whole-table reads",
+    after.eventsReads.full.reads,
+    before.eventsReads.full.reads,
+    "repeat polls must never re-run the whole-table read",
+  )
+  assert.ok(
+    after.eventsReads.hit.reads >= before.eventsReads.hit.reads + 1,
+    "a background write may evict the cache between the polls, so only the floor is guaranteed",
+  )
+  assert.equal(
+    (after.eventsReads.hit.reads + after.eventsReads.incr.reads) - (before.eventsReads.hit.reads + before.eventsReads.incr.reads),
+    2,
+    "each poll is either a hit or one incremental catch-up, never a window re-read",
   )
 
   const wrote = await api("POST", "/api/events/stats", {})
