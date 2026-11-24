@@ -123,7 +123,6 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     }
     const job = readJob(opts.agentHome, id, now())
     if (job !== undefined) invokeExit(callback, job)
-    notifySettled(id)
     return true
   }
 
@@ -136,8 +135,10 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
       warn(`could not recover job ${id}: ${errorMessage(error)}`)
       done = true
     }
-    if (done) settled.add(id)
-    return done
+    if (!done) return false
+    settled.add(id)
+    notifySettled(id)
+    return true
   }
 
   const tick = (pid: number): void => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -172,6 +173,74 @@ test("a settled worker wakes the queue exactly once", async (t) => {
   assert.deepEqual(seen, [id], "five dead polls still wake the queue exactly once")
   assert.equal(readJobMeta(home, id)?.exitedAt, new Date(START + 1_000).toISOString())
   assert.deepEqual(handle.jobs(), [], "the job leaves the attach list once settled")
+  handle.stop()
+})
+
+test("a job that disappears during the settle write still wakes the queue", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-gone-write")
+  const id = await seedJob(home, "20261124T000017Z-lost01", { pid: 4_705 })
+  const seen: string[] = []
+  const warnings: string[] = []
+  let probes = 0
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: () => {},
+    onSettled: (jobId) => {
+      seen.push(jobId)
+    },
+    isAlive: () => {
+      probes += 1
+      if (probes === 1) return true
+      if (probes >= 3) rmSync(jobPaths(home, id).metaPath, { force: true })
+      return false
+    },
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: (message) => {
+      warnings.push(message)
+    },
+  })
+
+  t.mock.timers.tick(POLL_MS)
+
+  assert.equal(
+    warnings.filter((line) => line.includes(`could not read job ${id} back after recovering it`)).length,
+    1,
+    "the settle really ran through the branch where updateJobMeta answers undefined",
+  )
+  assert.deepEqual(seen, [id], "a job that vanished mid-settle still wakes the queue")
+  assert.deepEqual(handle.jobs(), [], "the vanished job leaves the attach list")
+  handle.stop()
+})
+
+test("a job deleted while it is being watched still wakes the queue", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-gone-job")
+  const id = await seedJob(home, "20261124T000018Z-lost02", { pid: 4_706 })
+  const seen: string[] = []
+  let alive = true
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: () => {},
+    onSettled: (jobId) => {
+      seen.push(jobId)
+    },
+    isAlive: () => alive,
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  assert.deepEqual(handle.jobs(), [id])
+  rmSync(jobPaths(home, id).dir, { recursive: true, force: true })
+  alive = false
+  t.mock.timers.tick(POLL_MS)
+
+  assert.deepEqual(seen, [id], "a job that vanished off disk never stalls the queue")
+  assert.deepEqual(handle.jobs(), [])
   handle.stop()
 })
 
