@@ -17,7 +17,14 @@ import {
   testsGreen,
   updateProposal,
 } from "../memory/proposals.ts"
-import type { Proposal, ProposalReason, ProposalStatus, ProposalTestResult, ProposalTests } from "../memory/proposals.ts"
+import type {
+  Proposal,
+  ProposalFailure,
+  ProposalReason,
+  ProposalStatus,
+  ProposalTestResult,
+  ProposalTests,
+} from "../memory/proposals.ts"
 import { readAutoApplyConfig } from "../server/auto-apply.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { uiOnlyScope } from "../server/ui-only-scope.ts"
@@ -159,13 +166,21 @@ interface PendingEdit {
   worktree?: string
 }
 
+export const SETTLE_REFUSED_CODE = "settle_refused"
+
 export class GateError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.name = "GateError"
     this.status = status
+    if (code !== undefined) this.code = code
   }
+}
+
+export function isSettleRefused(error: unknown): boolean {
+  return error instanceof GateError && error.code === SETTLE_REFUSED_CODE
 }
 
 export function selfEditBranchName(now: Date = new Date()): string {
@@ -347,7 +362,8 @@ export class SelfEditGate {
     try {
       return await this.settle(pending, exit)
     } catch (error) {
-      return this.recordFailure(pending, exit, errorMessage(error))
+      const refused = isSettleRefused(error)
+      return this.recordFailure(pending, exit, errorMessage(error), refused)
     } finally {
       this.pending.delete(exit.id)
       this.releasePending(exit.id)
@@ -577,6 +593,7 @@ export class SelfEditGate {
     return new GateError(
       409,
       `refusing to settle ${pending.branch}: no worktree for that branch could be found — the worktree may have been reclaimed and the changes may still be on disk, so ${this.repoRoot} was left untouched`,
+      SETTLE_REFUSED_CODE,
     )
   }
 
@@ -825,10 +842,19 @@ export class SelfEditGate {
     }
   }
 
-  private recordFailure(pending: PendingEdit, exit: SelfEditExit, message: string): Proposal | undefined {
+  private recordFailure(
+    pending: PendingEdit,
+    exit: SelfEditExit,
+    message: string,
+    refused: boolean = false,
+  ): Proposal | undefined {
     this.warn(`self-edit ${pending.proposalId} failed: ${message}`)
     const jobError = jobFailure(exit)
-    const failure = stoppedByTimeout(this.agentHome, pending.jobId, exit) ? "timeout" : "worker_failed"
+    const failure: ProposalFailure = stoppedByTimeout(this.agentHome, pending.jobId, exit)
+      ? "timeout"
+      : refused
+        ? "settle_refused"
+        : "worker_failed"
     return this.record({
       pending,
       tests: {},

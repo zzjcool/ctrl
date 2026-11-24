@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { claimPendingEdit, getPendingEdit, listPendingEdits } from "../../src/memory/pending-edits.ts"
-import { SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
+import { SelfEditGate, SETTLE_REFUSED_CODE, GateError, isSettleRefused, type SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
 
 const dirs: string[] = []
@@ -303,9 +303,15 @@ test("settle finds the worktree through git when the pending row has no worktree
 
 test("settle is refused, and the live repo is never checked out, when the worktree cannot be located", async () => {
   const fixture = await lostWorktree({ forgetInGit: true })
-  const gate = makeGate({ repo: fixture.repo, db: fixture.db })
+  const gate = makeGate({ repo: fixture.repo, db: fixture.db, worktree: true })
   const spy = await gitSpy()
   const baseHead = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  assert.equal(
+    (await mustGit(fixture.repo, ["worktree", "list", "--porcelain"])).includes(fixture.branch),
+    false,
+    "git knows no worktree for the branch",
+  )
+  assert.equal(listPendingEdits(fixture.db)[0]?.worktree, undefined, "the pending row never stored a worktree path")
   const proposal = await withGitSpy(spy, () => gate.handleExit({ id: fixture.jobId, code: 0 }))
 
   const calls = await spy.calls()
@@ -325,14 +331,46 @@ test("settle is refused, and the live repo is never checked out, when the worktr
   assert.ok(proposal !== undefined, "the refused settle is still recorded as a proposal")
   assert.equal(proposal.status, "failed")
   assert.notEqual(proposal.reason, "no_changes", "a refused settle must not look like a worker that produced nothing")
-  assert.equal(proposal.reason, "worker_failed")
+  assert.equal(proposal.reason, "settle_refused", "the refusal is the gate's failure, not the worker's")
   const error = String(proposal.error ?? "")
   assert.ok(error.includes(fixture.branch), `the error names the branch: ${error}`)
   assert.match(error, /no worktree/)
   assert.match(error, /reclaimed/)
   assert.match(error, /may still be on disk/)
+  assert.deepEqual(listPendingEdits(fixture.db), [], "the refused settle still releases the pending row")
   assert.equal((await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim(), baseHead, "the live repo HEAD never moved")
   assert.equal((await mustGit(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(), "main")
+})
+
+test("a settle refusal is recognized by its code, never by its message", () => {
+  assert.equal(isSettleRefused(new GateError(409, "some unrelated gate problem")), false, "a plain GateError is not a refusal")
+  assert.equal(isSettleRefused(new GateError(503, "the memory database is unavailable")), false)
+  assert.equal(
+    isSettleRefused(new Error("refusing to settle self/20261122-093000: no worktree for that branch could be found")),
+    false,
+    "the refusal text alone must not be enough — it has to come from the gate",
+  )
+  assert.equal(isSettleRefused(undefined), false)
+  assert.equal(isSettleRefused("settle_refused"), false, "a bare string is not a refusal")
+  assert.equal(isSettleRefused(new GateError(409, "refusing to settle", SETTLE_REFUSED_CODE)), true)
+})
+
+test("a worker that really failed keeps worker_failed instead of settle_refused", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-hardening-crash-")
+  const gate = makeGate({ repo, db, home })
+  const started = await gate.start("add the answer file")
+  assert.equal(started.ok, true, started.output)
+  const worktree = started.worktree
+  assert.ok(worktree !== undefined, "the gate runs the worker in a worktree")
+  await writeFile(path.join(worktree, "answer.txt"), "42\n", "utf8")
+  const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 1 })
+  assert.ok(proposal !== undefined)
+  assert.equal(proposal.status, "failed")
+  assert.equal(proposal.reason, "worker_failed")
+  assert.match(String(proposal.error ?? ""), /exited with code 1/)
+  assert.equal(existsSync(worktree), false, "the settle still ran and cleaned up the worktree")
 })
 
 test("a gate with worktree disabled still settles in the live repo when git knows no worktree", async () => {
@@ -421,7 +459,7 @@ test("a refused settle keeps the unreachable worktree and its change on disk", a
   )
   assert.ok(proposal !== undefined)
   assert.equal(proposal.status, "failed")
-  assert.equal(proposal.reason, "worker_failed", "the refusal is a failed settle, not a silent no_changes")
+  assert.equal(proposal.reason, "settle_refused", "the refusal is a failed settle, not a silent no_changes")
   assert.equal(existsSync(fixture.worktree), true, "the worktree directory stays on disk")
   assert.equal(
     (await readFile(path.join(fixture.worktree, "answer.txt"), "utf8")).trim(),

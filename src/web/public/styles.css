@@ -1730,6 +1730,12 @@ body {
   color: var(--fail);
 }
 
+.proposal-reason[data-reason="settle_refused"] {
+  border-color: var(--fail-line);
+  border-style: dashed;
+  color: var(--fail);
+}
+
 .proposal-reason[data-reason="post_boot_failed"] {
   border-color: var(--fail-line);
   color: var(--fail);
