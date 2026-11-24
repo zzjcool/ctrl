@@ -50,7 +50,7 @@ import {
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import { createSettingLlmFactory } from "./llm-factory.ts"
-import { sendJson, serveStatic } from "./http.ts"
+import { refuseUnsafeRequest, sendJson, serveStatic } from "./http.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
@@ -785,8 +785,9 @@ async function handleRequest(
   publicDir: string,
 ): Promise<void> {
   try {
-    if (await handleApiRequest(request, response, ctx)) return
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    if (refuseUnsafeRequest(request, response, pathname)) return
+    if (await handleApiRequest(request, response, ctx)) return
 
     if (pathname.startsWith(MEDIA_PREFIX)) {
       await serveMedia(request, response, pathname, ctx.agentHome)
