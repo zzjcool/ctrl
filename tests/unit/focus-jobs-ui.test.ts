@@ -107,15 +107,17 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),
+    functionSource("isFocusFinished"),
     functionSource("focusItemEl"),
     "return { focusItemEl }",
   ].join("\n\n")
-  const build = new Function("document", "FOCUS_NEXT", "WORKER_TASK_CHARS", source) as (
+  const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", source) as (
     document: unknown,
     next: Record<string, string>,
+    finished: Record<string, string>,
     chars: number,
   ) => { focusItemEl: (item: unknown) => FakeEl }
-  return build(fakeDocument, { open: "doing" }, 60)
+  return build(fakeDocument, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 60)
 }
 
 const JOB_ID = "20261124T100000Z-aaaaaa"
