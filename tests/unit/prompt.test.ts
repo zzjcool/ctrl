@@ -19,7 +19,7 @@ async function agentHome(): Promise<string> {
   return home
 }
 
-test("the prompt carries the profile and keeps the focus out of it", async () => {
+test("the prompt keeps the profile and the focus out of it", async () => {
   const home = await agentHome()
   await writeFile(path.join(home, "profile.md"), "# 用户\n- 只说中文\n- 在做一个叫 ctrl 的 agent\n", "utf8")
   const db = openMemoryDb(path.join(home, "memory.db"))
@@ -29,11 +29,11 @@ test("the prompt carries the profile and keeps the focus out of it", async () =>
   const long = "y".repeat(60)
   const opened = upsertFocus(db, { text: "补一条 contract", state: "open", evidence: [long] })
 
-  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work", agentHome: home })
+  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work" })
   assert.match(prompt, /You are scout, a persistent agent/)
   assert.match(prompt, /Your workspace is \/tmp\/work/)
-  assert.match(prompt, /# What you know about this person/)
-  assert.match(prompt, /只说中文/)
+  assert.doesNotMatch(prompt, /# What you know about this person/, "a dream rewrite must not move the cached prefix")
+  assert.doesNotMatch(prompt, /只说中文/)
   assert.doesNotMatch(prompt, /# Focus/)
   assert.doesNotMatch(prompt, new RegExp(shipping.id))
 
@@ -45,9 +45,8 @@ test("the prompt carries the profile and keeps the focus out of it", async () =>
   db.close()
 })
 
-test("a missing profile and an unavailable db leave just the identity", async () => {
-  const home = await agentHome()
-  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp", agentHome: home })
+test("an absent profile and an absent focus leave just the identity", async () => {
+  const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp" })
   assert.match(prompt, /You are scout/)
   assert.doesNotMatch(prompt, /# What you know about this person/)
   assert.doesNotMatch(prompt, /# Focus/)

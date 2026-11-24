@@ -22,7 +22,7 @@ import type {
 } from "@earendil-works/pi-ai"
 import type { Session } from "./log.ts"
 import type { MemoryStore } from "./memory.ts"
-import { stripFocusPromptBlock } from "../memory/focus-prompt.ts"
+import { stripPromptTail } from "../memory/prompt-tail.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
@@ -676,7 +676,7 @@ export function buildHistory(events: SessionEvent[]): { message: Message; seq?: 
     if (event.seq < start) continue
     if (event.type === "user_message") {
       const recall = events[index + 1]
-      const spoken = stripFocusPromptBlock(event.data.text)
+      const spoken = stripPromptTail(event.data.text)
       const attached =
         recall !== undefined && recall.type === "memory_recall" && typeof recall.data.text === "string" && recall.data.text !== ""
           ? `${spoken}\n\n${recall.data.text}`

@@ -86,7 +86,7 @@ const DAY = 24 * 60 * 60 * 1000
 test("two turns with different focus keep one system prompt, byte for byte", async () => {
   const { home, session } = await newSession()
   const db = openMemoryDb(path.join(home, "memory.db"))
-  const systemPrompt = buildSystemPrompt({ name: "scout", cwd: "/w", agentHome: home })
+  const systemPrompt = buildSystemPrompt({ name: "scout", cwd: "/w" })
   const { llm, requests } = scriptedLlm([reply("第一轮回答"), reply("第二轮回答")])
   const tools: ToolSpec[] = []
   try {
@@ -122,7 +122,7 @@ test("two turns with different focus keep one system prompt, byte for byte", asy
 test("the focus tail rides at the very end of the user message, never in the system prompt", async () => {
   const { home, session } = await newSession()
   const db = openMemoryDb(path.join(home, "memory.db"))
-  const systemPrompt = buildSystemPrompt({ name: "scout", cwd: "/w", agentHome: home })
+  const systemPrompt = buildSystemPrompt({ name: "scout", cwd: "/w" })
   const { llm, requests } = scriptedLlm([reply("好的")])
   try {
     const item = upsertFocus(db, { text: "写报告", state: "doing", evidence: ["v-unit"] })
@@ -151,15 +151,15 @@ test("a system prompt built twice around a moving focus is the same bytes", asyn
   const db = openMemoryDb(path.join(home, "memory.db"))
   try {
     upsertFocus(db, { text: "先把 focus 搬走", state: "doing" })
-    const before = buildSystemPrompt({ name: "scout", cwd: "/tmp/work", agentHome: home })
+    const before = buildSystemPrompt({ name: "scout", cwd: "/tmp/work" })
     const blockBefore = focusPromptBlock(db)
     upsertFocus(db, { text: "先把 focus 搬走", state: "done" })
     upsertFocus(db, { text: "新的重点", state: "open", evidence: ["x"] })
-    const afterPrompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work", agentHome: home })
+    const afterPrompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work" })
     const blockAfter = focusPromptBlock(db)
     assert.equal(afterPrompt, before)
     assert.equal(Buffer.from(afterPrompt).toString("hex"), Buffer.from(before).toString("hex"))
-    assert.match(before, /只说中文/, "the profile still rides on the system prompt")
+    assert.doesNotMatch(before, /只说中文/, "the profile rides on the tail, not on the system prompt")
     assert.doesNotMatch(before, /focus/iu)
     assert.notEqual(blockAfter, blockBefore, "the tail is what moves")
     assert.match(blockAfter, /新的重点/)

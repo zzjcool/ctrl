@@ -19,6 +19,7 @@ import { focusPromptBlock, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
+import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
@@ -441,6 +442,10 @@ async function runTurnBody(
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
     const memoryDb = ctx.memory.handle()
+    const tail = composePromptTail([
+      renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
+      memoryDb === undefined ? "" : focusPromptBlock(memoryDb),
+    ])
     await runAgent({
       sessionId: LOG_ID,
       input: text,
@@ -456,12 +461,8 @@ async function runTurnBody(
       onCompaction: (record) => {
         recordCompactionSummary(ctx.memory.handle(), { ...record, at: new Date() })
       },
-      systemPrompt: buildSystemPrompt({
-        name: ctx.agent,
-        cwd,
-        agentHome: ctx.agentHome,
-      }),
-      ...(memoryDb !== undefined ? { promptTail: focusPromptBlock(memoryDb) } : {}),
+      systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
+      ...(tail !== "" ? { promptTail: tail } : {}),
     })
   } catch (error) {
     if (signal.aborted) {
@@ -477,11 +478,8 @@ async function runTurnBody(
   }
 }
 
-export function buildSystemPrompt(opts: { name: string; cwd: string; agentHome: string }): string {
-  const parts = [agentSystemPrompt({ name: opts.name, cwd: opts.cwd })]
-  const profile = readProfile(opts.agentHome) ?? ""
-  if (profile !== "") parts.push(`# What you know about this person\n${profile}`)
-  return parts.join("\n\n")
+export function buildSystemPrompt(opts: { name: string; cwd: string }): string {
+  return agentSystemPrompt({ name: opts.name, cwd: opts.cwd })
 }
 
 export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
