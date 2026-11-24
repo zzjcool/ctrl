@@ -90,7 +90,7 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 | page | `GET /` | HTML 里有时间线容器 |
 | experience | `scripts/experience.mjs` | `0 failing` 且 exit 0 |
 
-实测返回形状（`100.115.91.57:7333`）：
+实测返回形状（host 由 `CTRL_HOST` 决定，port 由 `CTRL_PORT` 决定，默认 `127.0.0.1:7333`）：
 
 | 接口 | 形状 |
 | --- | --- |
@@ -109,9 +109,15 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 失败最后一行 `verify-boot: FAIL at step N (<name>)`、exit 1（参数错是 `step 0 (args)`）。
 中途每步一行 `verify-boot: N/6 <name> ok|FAIL (elapsed) [detail]`。
 
-参数：`--base`（默认 `http://100.115.91.57:7333`，也可用 `CTRL_VERIFY_BASE`）、
+参数：`--base`（默认从 `CTRL_HOST` / `CTRL_PORT` 派生，两者都没设就是 `http://127.0.0.1:7333`；
+也可用 `CTRL_VERIFY_BASE`；优先级 `--base` > `CTRL_VERIFY_BASE` > 派生默认）、
 `--skip-experience`（跳过第 6 项，第 5 项后直接 PASS）、`--timeout`（单次请求毫秒，
 默认 2500）、`--verbose`（把每步响应体前 200 字符打到 stdout）。
+
+跨机器验证就把同一个 host 传下去，比如 ctrl 跑在 Tailscale 上：
+`CTRL_HOST=100.64.0.7 ctrl serve --port 7333` 起服务，验证时
+`CTRL_HOST=100.64.0.7 node scripts/verify-boot.mjs`（或直接
+`node scripts/verify-boot.mjs --base http://100.64.0.7:7333`）。
 
 传输层失败（超时 / ECONNREFUSED / DNS）会重试一次再判 FAIL：线上进程有 2-3 秒的
 事件循环停顿尖峰（`/` 见过 3.2s），一次慢响应不等于启动失败。HTTP 状态码不重试，

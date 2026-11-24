@@ -216,7 +216,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "主 agent 空闲多久以后 heartbeat 才允许自发开一轮，单位分钟，默认 60。" +
       "调大：更少自己找活干，打扰更少、额度更省；调小：一闲下来就更主动地推进 focus 和待办提案。" +
       "0 表示关闭 heartbeat，这是关掉它的唯一开关。它每次 tick 判断时都重新读，改完立刻生效、不用重启；" +
-      "只有在 tick 周期到了以后才会看出来，想连 tick 周期一起改得重启。",
+      "只有在 tick 周期到了以后才会看出来，想连 tick 周期一起改得重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat 传进来的值 > 代码默认 60；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
     key: "heartbeatMaxPerDay",
@@ -231,7 +232,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "heartbeat 一天最多自发开几轮，默认 4 次。" +
       "调大：一天能自己推进更多轮，无人值守时更活跃，但也更烧额度；调小：更克制，留额度给人发起的对话。" +
       "0 表示不限次数（每天都会尝试，只受 heartbeatIdleMinutes、heartbeatTokenBudget 和焦点是否有活约束）；想彻底不跑 heartbeat 就把 heartbeatIdleMinutes 设成 0。" +
-      "它按自然日计数（本地时区），每次 tick 判断时重新读，改完立刻生效、不用重启。",
+      "它按自然日计数（本地时区），每次 tick 判断时重新读，改完立刻生效、不用重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-max 传进来的值 > 代码默认 4；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
     key: "heartbeatTokenBudget",
@@ -245,7 +247,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     notes:
       "heartbeat 当天累计用掉多少 token 以后就停手，单位 token，默认 150000。" +
       "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
-      "0 表示不限额度（只受 heartbeatMaxPerDay 约束）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。",
+      "0 表示不限额度（只受 heartbeatMaxPerDay 约束）。它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
+      "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 150000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
     key: "heartbeatTickMs",
