@@ -64,6 +64,26 @@ export const MAX_DIFF_CHARS = 200_000
 
 export const MAX_TEST_OUTPUT_CHARS = 20_000
 
+export const MAX_FAILED_TEST_LINES = 20
+
+export const MAX_FAILED_TEST_DETAIL_LINES = 10
+
+export const FAILED_TESTS_HEADER = "[failed tests]"
+
+export const FAILED_TESTS_TAIL_HEADER = "[tail of output]"
+
+export const FAILED_TESTS_UNKNOWN = "失败用例名未能提取（输出不是 TAP 格式，也没有 error TS 行），完整输出见下。"
+
+const TAP_NOT_OK = /^\s*not ok\b/
+
+const TAP_DETAIL_KEY = /^([A-Za-z_]+):/
+
+const TAP_DETAIL_NAMES = ["error", "expected", "actual", "operator", "code", "name", "failureType", "location", "diff"]
+
+const TAP_FAIL_COUNT = /^# fail \d/
+
+const TS_ERROR = /error TS\d+/
+
 export const VERIFY_SUMMARY_CHARS = 500
 
 export const MAX_COMMIT_TASK_CHARS = 60
@@ -736,7 +756,7 @@ export class SelfEditGate {
         return summary === "" ? { ok: true, durationMs } : { ok: true, durationMs, output: summary }
       }
       const output = detail === "" ? `exit ${result.code ?? result.signal ?? "unknown"}` : detail
-      return { ok: false, durationMs, output: tailChars(output, MAX_TEST_OUTPUT_CHARS) }
+      return { ok: false, durationMs, output: failureRecord(output) }
     } catch (error) {
       return { ok: false, durationMs: Date.now() - startedAt, output: errorMessage(error) }
     }
@@ -984,6 +1004,77 @@ function oneLine(text: string, max: number): string {
 
 function tailChars(text: string, max: number): string {
   return text.length <= max ? text : text.slice(text.length - max)
+}
+
+function failureRecord(output: string, max: number = MAX_TEST_OUTPUT_CHARS): string {
+  const failed = failedTestLines(output)
+  const head = failed.length === 0 ? FAILED_TESTS_UNKNOWN : failed.join("\n")
+  return `${FAILED_TESTS_HEADER}\n${head}\n\n${FAILED_TESTS_TAIL_HEADER}\n${tailChars(output, max)}`
+}
+
+export function failedTestLines(output: string): string[] {
+  const lines = output.split("\n")
+  const tap = tapFailures(lines)
+  if (tap.length > 0) return withFailCount(tap, lines)
+  const typecheck = typecheckErrors(lines)
+  return typecheck.length === 0 ? [] : withFailCount(typecheck, lines)
+}
+
+function tapFailures(lines: string[]): string[] {
+  const found: string[] = []
+  let seen = 0
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index] ?? ""
+    if (!TAP_NOT_OK.test(raw)) continue
+    if (seen >= MAX_FAILED_TEST_LINES) break
+    seen += 1
+    found.push(raw.trimEnd())
+    found.push(...tapDetail(lines, index + 1, raw.length - raw.trimStart().length))
+  }
+  return found
+}
+
+function tapDetail(lines: string[], start: number, baseIndent: number): string[] {
+  const detail: string[] = []
+  let keyIndent = -1
+  for (let index = start; index < lines.length && detail.length < MAX_FAILED_TEST_DETAIL_LINES; index += 1) {
+    const raw = lines[index] ?? ""
+    const flat = raw.trim()
+    if (flat === "") continue
+    const indent = raw.length - raw.trimStart().length
+    if (indent <= baseIndent || flat === "...") break
+    if (flat === "---") continue
+    const key = TAP_DETAIL_KEY.exec(flat)
+    if (key !== null && (keyIndent < 0 || indent <= keyIndent)) {
+      const name = key[1] as string
+      if (!TAP_DETAIL_NAMES.includes(name)) {
+        keyIndent = -1
+        continue
+      }
+      detail.push(`  ${flat}`)
+      keyIndent = indent
+      continue
+    }
+    if (keyIndent >= 0 && indent > keyIndent) detail.push(`    ${flat}`)
+  }
+  return detail
+}
+
+function typecheckErrors(lines: string[]): string[] {
+  return lines
+    .filter((line) => TS_ERROR.test(line))
+    .slice(0, MAX_FAILED_TEST_LINES)
+    .map((line) => line.trimEnd())
+}
+
+function withFailCount(found: string[], lines: string[]): string[] {
+  let count: string | undefined
+  for (const line of lines) {
+    const flat = line.trim()
+    if (TAP_FAIL_COUNT.test(flat)) count = flat
+  }
+  if (count === undefined || found.includes(count)) return found
+  return [...found, count]
 }
 
 function clip(text: string, max = 500): string {
