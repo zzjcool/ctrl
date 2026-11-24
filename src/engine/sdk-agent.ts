@@ -91,6 +91,7 @@ export interface LlmUsage {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  cacheReadTokens?: number
 }
 
 export interface CompactionRecord {
@@ -931,12 +932,12 @@ function zeroSdkUsage(): Usage {
   }
 }
 
-function sdkUsage(usage: LlmUsage): Usage {
+export function sdkUsage(usage: LlmUsage): Usage {
   return {
     input: usage.promptTokens,
     output: usage.completionTokens,
     totalTokens: usage.totalTokens,
-    cacheRead: 0,
+    cacheRead: usage.cacheReadTokens ?? 0,
     cacheWrite: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   }
@@ -984,16 +985,17 @@ export function renderMemories(hits: MemoryHit[]): string {
   return renderRecall(hits).text
 }
 
-function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
+export function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
   return {
     promptTokens: left.promptTokens + right.promptTokens,
     completionTokens: left.completionTokens + right.completionTokens,
     totalTokens: left.totalTokens + right.totalTokens,
+    cacheReadTokens: (left.cacheReadTokens ?? 0) + (right.cacheReadTokens ?? 0),
   }
 }
 
 function zeroUsage(): LlmUsage {
-  return { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  return { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
 }
 
 function positiveInteger(value: number, fallback: number): number {
