@@ -28,7 +28,7 @@ import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
 import { setProposalFocusListener } from "../memory/proposal-focus.ts"
-import { createRecordingLlm, todayTokensByKind, usageSummary } from "../memory/usage.ts"
+import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
@@ -507,7 +507,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           withDb(
             memory,
             false,
-            (db) => todayTokensByKind(db, ["scheduler"]) >= ctx.heartbeat.dailyTokenBudget,
+            (db) => todayBillableTokensByKind(db, ["scheduler"]) >= ctx.heartbeat.dailyTokenBudget,
           ),
         start: (text) => {
           try {

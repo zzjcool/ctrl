@@ -13,6 +13,7 @@ import {
   clampUsageDays,
   createRecordingLlm,
   recordUsage,
+  todayBillableTokensByKind,
   todayTokensByKind,
   usageSummary,
 } from "../../src/memory/usage.ts"
@@ -46,6 +47,7 @@ interface UsageRow {
   model: string | null
   prompt_tokens: number
   completion_tokens: number
+  cached_tokens?: number
   ms: number
   ok: number
 }
@@ -59,6 +61,19 @@ interface UsageSeed {
 }
 
 let seeded = 0
+
+const LEGACY_USAGE_DDL = `
+CREATE TABLE IF NOT EXISTS usage (
+  id TEXT PRIMARY KEY,
+  ts TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  model TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  ms INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 1
+);
+`
 
 function insert(db: DatabaseSync, seed: UsageSeed): void {
   seeded += 1
@@ -263,9 +278,21 @@ test("the summary buckets rows by local date over the requested window", async (
     summary.days.map((day) => day.calls),
     [0, 1, 2],
   )
-  assert.deepEqual(summary.days.at(-1), { date: "2026-01-20", calls: 2, promptTokens: 11, completionTokens: 7 })
-  assert.deepEqual(summary.today, { calls: 2, promptTokens: 11, completionTokens: 7, ms: 100 })
-  assert.deepEqual(summary.total, { calls: 3, promptTokens: 15, completionTokens: 13, ms: 200 })
+  assert.deepEqual(summary.days.at(-1), {
+    date: "2026-01-20",
+    calls: 2,
+    promptTokens: 11,
+    completionTokens: 7,
+    cachedTokens: 0,
+  })
+  assert.deepEqual(summary.today, { calls: 2, promptTokens: 11, completionTokens: 7, cachedTokens: 0, ms: 100 })
+  assert.deepEqual(summary.total, {
+    calls: 3,
+    promptTokens: 15,
+    completionTokens: 13,
+    cachedTokens: 0,
+    ms: 200,
+  })
 
   const wide = usageSummary(db, { days: 30, now })
   assert.equal(wide.total.calls, 4)
@@ -301,4 +328,147 @@ test("the heartbeat budget counts only what heartbeats spent, not the user's own
   } finally {
     db.close()
   }
+})
+
+const measuredSteps = [
+  { prompt: 219_392, cached: 1_152 },
+  { prompt: 224_512, cached: 219_392 },
+  { prompt: 225_792, cached: 224_512 },
+  { prompt: 226_048, cached: 225_792 },
+  { prompt: 228_788, cached: 226_048 },
+]
+
+const measuredPromptTokens = 1_124_532
+
+const measuredBillableTokens = 227_636
+
+async function legacyHome(ddl: string, seed: (db: DatabaseSync) => void): Promise<DatabaseSync> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-usage-legacy-"))
+  dirs.push(home)
+  const file = memoryDbPath(home)
+  const legacy = new DatabaseSync(file)
+  legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+  legacy.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '3')").run()
+  legacy.exec(ddl)
+  seed(legacy)
+  legacy.close()
+  const db = openMemoryDb(file)
+  dbs.push(db)
+  return db
+}
+
+test("one scheduler dispatch no longer spends the whole daily budget", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    for (const step of measuredSteps) {
+      recordUsage(db, { kind: "scheduler", model: "m", promptTokens: step.prompt, cachedTokens: step.cached })
+    }
+    const billable = todayBillableTokensByKind(db, ["scheduler"])
+    assert.equal(todayTokensByKind(db, ["scheduler"]), measuredPromptTokens)
+    assert.equal(billable, measuredBillableTokens, `the billable total moved to ${billable}`)
+    assert.ok(billable < 1_000_000, `billable=${billable} against prompt-only ${measuredPromptTokens}`)
+    assert.equal(
+      measuredPromptTokens - billable,
+      896_896,
+      "the discount is exactly the cache read the provider reported",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("billable tokens count the completion side, which is never cached", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    recordUsage(db, { kind: "scheduler", promptTokens: 1_000, completionTokens: 400 })
+    recordUsage(db, { kind: "scheduler", promptTokens: 1_000, cachedTokens: 900, completionTokens: 60 })
+    assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 1_560)
+    assert.equal(todayTokensByKind(db, ["scheduler"]), 2_460)
+  } finally {
+    db.close()
+  }
+})
+
+test("a cache hit larger than the prompt never pushes the bill below zero", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    recordUsage(db, { kind: "scheduler", promptTokens: 100, cachedTokens: 500, completionTokens: 30 })
+    assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 30)
+    recordUsage(db, { kind: "scheduler", promptTokens: 10, cachedTokens: 9_999 })
+    assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 30)
+    assert.ok(todayBillableTokensByKind(db, ["scheduler"]) >= 0)
+  } finally {
+    db.close()
+  }
+})
+
+test("a row without cache information is billed in full", async () => {
+  const db = await makeDb()
+  insert(db, { at: new Date(), promptTokens: 1_000, completionTokens: 200, kind: "scheduler" })
+  assert.equal(stored(db)[0]?.cached_tokens, 0)
+  assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 1_200)
+  assert.equal(todayTokensByKind(db, ["scheduler"]), 1_200)
+})
+
+test("yesterday's rows keep billing in full so an already spent day stays spent", async () => {
+  const db = await legacyHome(LEGACY_USAGE_DDL, (legacy) => {
+    const insertRow = legacy.prepare(
+      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, 1, 1)",
+    )
+    measuredSteps.forEach((step, index) => {
+      insertRow.run(`legacy-${index}`, new Date().toISOString(), "scheduler", "m", step.prompt, 0)
+    })
+  })
+  assert.equal(todayBillableTokensByKind(db, ["scheduler"]), measuredPromptTokens)
+  assert.ok(todayBillableTokensByKind(db, ["scheduler"]) >= 150_000)
+})
+
+test("a ledger that predates the column gains it without losing a row", async () => {
+  const db = await legacyHome(LEGACY_USAGE_DDL, (legacy) => {
+    legacy
+      .prepare(
+        "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, 1, 1)",
+      )
+      .run("old-1", new Date().toISOString(), "scheduler", "m", 900, 100)
+  })
+  const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
+  assert.ok(columns.some((row) => row.name === "cached_tokens"))
+  const row = stored(db)[0] as UsageRow
+  assert.equal(row.prompt_tokens, 900)
+  assert.equal(row.completion_tokens, 100)
+  assert.equal(row.cached_tokens, 0)
+  assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 1_000)
+})
+
+test("a ledger without the cached column survives a read and a write", async () => {
+  const db = await legacyHome(LEGACY_USAGE_DDL, () => {})
+  db.exec("DROP TABLE usage")
+  db.exec(LEGACY_USAGE_DDL)
+  assert.doesNotThrow(() => recordUsage(db, { kind: "scheduler", promptTokens: 700, cachedTokens: 400 }))
+  assert.equal(stored(db).length, 1)
+  assert.equal((stored(db)[0] as UsageRow).cached_tokens, undefined)
+  assert.doesNotThrow(() => todayBillableTokensByKind(db, ["scheduler"]))
+  assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 700)
+  assert.equal(todayTokensByKind(db, ["scheduler"]), 700)
+})
+
+test("the cache read reported by the provider lands on the row", async () => {
+  const db = await makeDb()
+  recordUsage(db, { kind: "scheduler", promptTokens: 900, completionTokens: 20, cachedTokens: 700 })
+  assert.equal((stored(db)[0] as UsageRow).cached_tokens, 700)
+  const wrapped = createRecordingLlm(
+    fakeClient(async () =>
+      answer({ promptTokens: 900, completionTokens: 20, totalTokens: 920, cacheReadTokens: 800 }),
+    ),
+    { db, kind: "scheduler" },
+  )
+  await wrapped.complete({ messages: [{ role: "user", content: "hi" }] })
+  const caches = stored(db)
+    .map((row) => row.cached_tokens)
+    .sort()
+  assert.deepEqual(caches, [700, 800])
+  const written = stored(db).find((row) => row.cached_tokens === 800) as UsageRow
+  assert.equal(written.prompt_tokens, 900)
+  assert.equal(written.completion_tokens, 20)
+  assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 340)
 })

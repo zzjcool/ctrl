@@ -512,14 +512,21 @@ test("GET /api/usage answers a zeroed window on a fresh ledger", async () => {
   const reply = await api("GET", "/api/usage?days=3")
   assert.equal(reply.status, 200, reply.text)
   assert.deepEqual(Object.keys(reply.json).sort(), ["days", "today", "total"])
-  assert.deepEqual(reply.json.today, { calls: 0, promptTokens: 0, completionTokens: 0, ms: 0 })
-  assert.deepEqual(reply.json.total, { calls: 0, promptTokens: 0, completionTokens: 0, ms: 0 })
+  assert.deepEqual(reply.json.today, { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 })
+  assert.deepEqual(reply.json.total, { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 })
   assert.equal(reply.json.days.length, 3)
   for (const day of reply.json.days as Array<Record<string, any>>) {
-    assert.deepEqual(Object.keys(day).sort(), ["calls", "completionTokens", "date", "promptTokens"])
+    assert.deepEqual(Object.keys(day).sort(), [
+      "cachedTokens",
+      "calls",
+      "completionTokens",
+      "date",
+      "promptTokens",
+    ])
     assert.equal(day.calls, 0)
     assert.equal(day.promptTokens, 0)
     assert.equal(day.completionTokens, 0)
+    assert.equal(day.cachedTokens, 0)
   }
   assert.equal(reply.json.days.at(-1).date, localDay(new Date()))
 
@@ -1156,6 +1163,7 @@ test("the usage ledger counts every model call and buckets it by local day", asy
       calls: reply.json.total.calls,
       promptTokens: reply.json.total.promptTokens,
       completionTokens: reply.json.total.completionTokens,
+      cachedTokens: reply.json.total.cachedTokens,
       ms: reply.json.today.ms,
     },
     "every call in a two day window landed today",

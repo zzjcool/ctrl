@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS usage (
   prompt_tokens INTEGER NOT NULL DEFAULT 0,
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   ms INTEGER NOT NULL DEFAULT 0,
-  ok INTEGER NOT NULL DEFAULT 1
+  ok INTEGER NOT NULL DEFAULT 1,
+  cached_tokens INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
@@ -199,6 +200,7 @@ export function migrate(db: DatabaseSync): void {
   ensurePendingEditsTable(db)
   migratePendingEditsColumns(db)
   ensureUsageTable(db)
+  migrateUsageColumns(db)
   ensureDreamLessonsColumn(db)
   migrateFocusColumns(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
@@ -286,6 +288,13 @@ export function migrateFocusColumns(db: DatabaseSync): void {
 
 export function ensureUsageTable(db: DatabaseSync): void {
   db.exec(USAGE_DDL)
+}
+
+export function migrateUsageColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("cached_tokens")) db.exec("ALTER TABLE usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0")
 }
 
 export function ensureDreamLessonsColumn(db: DatabaseSync): void {
