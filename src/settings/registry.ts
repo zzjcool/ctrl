@@ -5,6 +5,13 @@ import {
   REPLAY_TOOL_CHARS,
   SDK_MAX_TOKENS,
 } from "../engine/sdk-agent.ts"
+import {
+  DEFAULT_JOB_TIMEOUT_MINUTES,
+  DEFAULT_MAX_QUEUED_JOBS,
+  DEFAULT_MAX_WORKERS,
+  DEFAULT_STALL_MINUTES,
+  STALL_GRACE_MS,
+} from "../jobs/runner.ts"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../jobs/store.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "../jobs/tools.ts"
 import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../memory/tools.ts"
@@ -32,6 +39,66 @@ export interface SettingSpec {
 }
 
 export const SETTING_SPECS: readonly SettingSpec[] = [
+  {
+    key: "maxWorkers",
+    group: "core",
+    kind: "int",
+    min: 1,
+    max: 12,
+    fallback: () => DEFAULT_MAX_WORKERS,
+    label: "worker 并发上限",
+    unit: "个",
+    notes:
+      "同时最多跑几个 worker，默认 3。调大：一次能并行更多任务，但每轮 LLM 调用也更多、更烧额度和机器；调小：并发更省，多出来的任务进队列等空位。0 不生效（最小值 1），改完立刻生效，不用重启。优先级：设置页/API 显式改过的值 > ctrl serve --max-workers 传进来的值 > 代码默认 3；flag 只在设置里还没有这项时写入，之后以设置页为准。",
+  },
+  {
+    key: "maxQueuedJobs",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 50,
+    fallback: () => DEFAULT_MAX_QUEUED_JOBS,
+    label: "排队上限",
+    unit: "个",
+    notes:
+      "并发满了以后最多排队几个任务，默认 8。调大：突发任务都能排在队里、少收到拒绝；调小：队列更浅，排不进来的直接拒绝。0 表示关闭排队，并发满时 delegate 直接拒绝而不是入队。改完立刻生效。",
+  },
+  {
+    key: "jobTimeoutMinutes",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 240,
+    fallback: () => DEFAULT_JOB_TIMEOUT_MINUTES,
+    label: "任务硬超时",
+    unit: "分钟",
+    notes:
+      "worker 跑多久算超时被强杀，单位分钟，默认 30。调大：长任务不容易被打断；调小：卡住的任务更快被清掉，但正在跑的长任务会被提前杀掉。0 表示关闭硬超时，任务可以一直跑。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --job-timeout 传进来的值 > 代码默认 30；flag 只在设置里还没有这项时写入。",
+  },
+  {
+    key: "stallMinutes",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 120,
+    fallback: () => DEFAULT_STALL_MINUTES,
+    label: "stall 判定分钟数",
+    unit: "分钟",
+    notes:
+      "worker 日志多久没有新输出就判定卡死并强杀，单位分钟，默认 8。调大：慢但还在干活的任务不会被误杀；调小：真卡死的任务更快被回收，但输出稀疏的长任务容易误判。0 表示关闭 stall 检测。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --stall-minutes 传进来的值 > 代码默认 8；flag 只在设置里还没有这项时写入。",
+  },
+  {
+    key: "stallGraceMs",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 600_000,
+    fallback: () => STALL_GRACE_MS,
+    label: "stall 宽限期",
+    unit: "毫秒",
+    notes:
+      "stall 判定的宽限期，单位毫秒，默认 120000（2 分钟）：任务启动后这段时间内不管输出多旧都不做 stall 判断。调大：冷启动慢的任务更安全、误杀更少；调小：刚起来就停住的任务更快被抓出来。注意这里的 0 和其他三项相反：不是关闭，而是没有宽限期、立刻判定；要关掉 stall 检测请设 stallMinutes=0。改完立刻生效。",
+  },
   {
     key: "jobStatusWaitMs",
     group: "tuning",

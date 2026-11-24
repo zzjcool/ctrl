@@ -4,14 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { createChatCompletionsClient, openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
-import {
-  DEFAULT_JOB_TIMEOUT_MINUTES,
-  DEFAULT_MAX_WORKERS,
-  DEFAULT_PI_BIN,
-  DEFAULT_PI_PROVIDER,
-  DEFAULT_STALL_MINUTES,
-  JobRunner,
-} from "../jobs/runner.ts"
+import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import { countRunning } from "../jobs/store.ts"
@@ -39,7 +32,7 @@ import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
-import { getIntSetting, loadSettings } from "../settings/settings.ts"
+import { getIntSetting, isOverridden, loadSettings, setSettings } from "../settings/settings.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
@@ -161,6 +154,20 @@ export interface RunningServer {
   close(): Promise<void>
 }
 
+function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): void {
+  if (db === undefined) return
+  const seeds: Array<[string, number | undefined]> = [
+    ["maxWorkers", config.maxWorkers],
+    ["jobTimeoutMinutes", config.jobTimeoutMinutes],
+    ["stallMinutes", config.stallMinutes],
+  ]
+  for (const [key, value] of seeds) {
+    if (value === undefined || !Number.isFinite(value)) continue
+    if (isOverridden(key)) continue
+    setSettings(db, { [key]: value })
+  }
+}
+
 function bootTrace(stage: string): void {
   if (process.env.CTRL_BOOT_TRACE !== "1") return
   console.error(`ctrl: boot ${stage} +${process.uptime().toFixed(2)}s`)
@@ -181,11 +188,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ? Math.floor(config.maxSteps as number)
     : DEFAULT_MAX_STEPS
 
-  const jobTimeoutMinutes =
-    Number.isFinite(config.jobTimeoutMinutes) && (config.jobTimeoutMinutes ?? 0) >= 0
-      ? Math.floor(config.jobTimeoutMinutes as number)
-      : DEFAULT_JOB_TIMEOUT_MINUTES
-
   const root = resolveRoot(config.root, env)
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
@@ -203,6 +205,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   loadSettings(memory.handle())
 
+  seedCliSettings(memory.handle(), config)
+
   memory.importEvents()
 
   const runner = new JobRunner({
@@ -210,12 +214,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     piBin: config.piBin ?? DEFAULT_PI_BIN,
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
     ...(config.piExtension !== undefined ? { piExtension: config.piExtension } : {}),
-    maxWorkers: config.maxWorkers ?? DEFAULT_MAX_WORKERS,
-    jobTimeoutMinutes,
-    stallMinutes:
-      Number.isFinite(config.stallMinutes) && (config.stallMinutes ?? 0) >= 0
-        ? Math.floor(config.stallMinutes as number)
-        : DEFAULT_STALL_MINUTES,
     model: defaultModel,
     thinking: reasoningEffort,
   })
@@ -228,7 +226,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     maxSteps,
     defaultModel,
     jobs: runner,
-    jobTimeoutMinutes,
+    get jobTimeoutMinutes(): number {
+      return getIntSetting("jobTimeoutMinutes")
+    },
 
     wake: undefined as unknown as Waker,
     heartbeat: undefined as unknown as Heartbeat,
@@ -697,11 +697,9 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ? Math.floor(config.sweepIntervalMs as number)
       : DEFAULT_SWEEP_INTERVAL_MS
   let sweepTimer: NodeJS.Timeout | undefined
-  if (ctx.jobTimeoutMinutes > 0 || ctx.jobs.stallMinutes > 0) {
-    sweepJobs(ctx)
-    sweepTimer = setInterval(() => sweepJobs(ctx), sweepIntervalMs)
-    sweepTimer.unref()
-  }
+  sweepJobs(ctx)
+  sweepTimer = setInterval(() => sweepJobs(ctx), sweepIntervalMs)
+  sweepTimer.unref()
   return {
     server,
     ctx,

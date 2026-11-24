@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { providerExtensionPath } from "./pi-extensions.ts"
 import { registerTask } from "../server/task-registry.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import type { ChildProcess } from "node:child_process"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
@@ -41,13 +42,6 @@ export interface RunnerConfig {
   piProvider?: string
 
   piExtension?: string
-  maxWorkers?: number
-
-  maxQueuedJobs?: number
-
-  jobTimeoutMinutes?: number
-
-  stallMinutes?: number
 
   model: string
 
@@ -98,13 +92,22 @@ export class JobRunner {
   readonly piProvider: string
 
   readonly piExtension: string | undefined
-  readonly maxWorkers: number
 
-  readonly maxQueuedJobs: number
+  get maxWorkers(): number {
+    return getIntSetting("maxWorkers")
+  }
 
-  readonly jobTimeoutMinutes: number
+  get maxQueuedJobs(): number {
+    return getIntSetting("maxQueuedJobs")
+  }
 
-  readonly stallMinutes: number
+  get jobTimeoutMinutes(): number {
+    return getIntSetting("jobTimeoutMinutes")
+  }
+
+  get stallMinutes(): number {
+    return getIntSetting("stallMinutes")
+  }
 
   onExit?: (job: JobView) => void
   private readonly model: string
@@ -117,22 +120,6 @@ export class JobRunner {
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
     this.piProvider = nonEmpty(config.piProvider) ?? DEFAULT_PI_PROVIDER
     this.piExtension = config.piExtension === undefined ? providerExtensionPath() : nonEmpty(config.piExtension)
-    this.maxWorkers =
-      config.maxWorkers !== undefined && Number.isFinite(config.maxWorkers) && config.maxWorkers > 0
-        ? Math.floor(config.maxWorkers)
-        : DEFAULT_MAX_WORKERS
-    this.maxQueuedJobs =
-      config.maxQueuedJobs !== undefined && Number.isFinite(config.maxQueuedJobs) && config.maxQueuedJobs >= 0
-        ? Math.floor(config.maxQueuedJobs)
-        : DEFAULT_MAX_QUEUED_JOBS
-    this.jobTimeoutMinutes =
-      config.jobTimeoutMinutes !== undefined && Number.isFinite(config.jobTimeoutMinutes) && config.jobTimeoutMinutes >= 0
-        ? Math.floor(config.jobTimeoutMinutes)
-        : DEFAULT_JOB_TIMEOUT_MINUTES
-    this.stallMinutes =
-      config.stallMinutes !== undefined && Number.isFinite(config.stallMinutes) && config.stallMinutes >= 0
-        ? Math.floor(config.stallMinutes)
-        : DEFAULT_STALL_MINUTES
     this.onExit = config.onExit
     this.model = config.model
     this.thinking = config.thinking
@@ -243,11 +230,21 @@ export class JobRunner {
       }
     }
 
-    if (queued.length >= this.maxQueuedJobs) {
+    const limit = this.maxQueuedJobs
+    if (limit <= 0) {
       return {
         ok: false,
         output:
-          `the queue is full (${this.maxQueuedJobs} jobs already waiting) — ` +
+          "every worker slot is busy and the queue is off (maxQueuedJobs is 0) — " +
+          "wait for a running job to finish, then delegate again",
+      }
+    }
+
+    if (queued.length >= limit) {
+      return {
+        ok: false,
+        output:
+          `the queue is full (${limit} jobs already waiting) — ` +
           "look at them with job_status, then delegate again",
       }
     }
@@ -467,10 +464,11 @@ export class JobRunner {
     try {
       const stallMs = this.stallMs
       if (stallMs <= 0) return []
+      const graceMs = getIntSetting("stallGraceMs")
       const stopped: string[] = []
       for (const job of listJobs(this.agentHome, { limit: 0, now })) {
         if (job.state !== "running") continue
-        if (job.elapsedMs <= STALL_GRACE_MS) continue
+        if (job.elapsedMs <= graceMs) continue
         const logPath = jobPaths(this.agentHome, job.id).logPath
         const lastWrite = lastModifiedMs(logPath)
         if (lastWrite === undefined) continue
