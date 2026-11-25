@@ -51,6 +51,7 @@ const EXPECTED_KEYS = [
   "heartbeatTokenBudget",
   "schedulerTokenBudget",
   "heartbeatTickMs",
+  "heartbeatSafetyMs",
   "dreamIdleMinutes",
   "dreamTickMs",
   "schedulerCooldownMs",

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  DEFAULT_HEARTBEAT_SAFETY_MS,
+  DEFAULT_HEARTBEAT_TICK_MS,
+  createHeartbeat,
+  type HeartbeatDeps,
+  type HeartbeatOptions,
+  type HeartbeatStatus,
+} from "../../src/server/heartbeat.ts"
+import { settingSpec } from "../../src/settings/registry.ts"
+
+const NOW = Date.parse("2026-11-24T09:00:00.000Z")
+const MINUTE = 60_000
+
+interface Harness {
+  deps: HeartbeatDeps
+  starts: string[]
+  counters: Map<string, number>
+}
+
+function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
+  const starts: string[] = []
+  const counters = new Map<string, number>()
+  const deps: HeartbeatDeps = {
+    now: () => NOW,
+    usageToday: () => ({ tokens: 0 }),
+    openFocus: () => 1,
+    focusTexts: () => ["make the idle window real"],
+    openProposals: () => [],
+    lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
+    turnRunning: () => false,
+    start: (text, settled) => {
+      starts.push(text)
+      settled?.(true)
+    },
+    readCounter: (date) => counters.get(date) ?? 0,
+    writeCounter: (date, count) => {
+      counters.set(date, count)
+    },
+    ...overrides,
+  }
+  return { deps, starts, counters }
+}
+
+interface Outcome {
+  ok: boolean
+  status: HeartbeatStatus
+}
+
+function run(h: Harness, opts: HeartbeatOptions = {}): Outcome {
+  const heartbeat = createHeartbeat(h.deps, { tickMs: 0, ...opts })
+  try {
+    const ok = heartbeat.tick()
+    return { ok, status: heartbeat.status() }
+  } finally {
+    heartbeat.stop()
+  }
+}
+
+test("the heartbeat checks once a minute by default and the setting agrees", () => {
+  assert.equal(DEFAULT_HEARTBEAT_TICK_MS, 60_000, "a five minute idle window cannot be served by an hourly check")
+  const tick = settingSpec("heartbeatTickMs")
+  assert.equal(tick?.fallback(), DEFAULT_HEARTBEAT_TICK_MS, "the setting fallback is the code default, not a second number")
+  assert.equal(tick?.fallback(), 60_000)
+  assert.equal(tick?.min, 1_000)
+  assert.equal(tick?.max, 300_000)
+  assert.equal(tick?.restartRequired, true, "a period registered once at boot cannot pretend to hot reload")
+})
+
+test("a tick that dispatches nothing still stamps the check, never the dispatch", () => {
+  const h = harness({ turnRunning: () => true })
+  const skipped = run(h)
+  assert.equal(skipped.ok, false)
+  assert.equal(
+    skipped.status.lastCheckAt,
+    new Date(NOW).toISOString(),
+    "every entry into tick stamps the check, even when no beat goes out",
+  )
+  assert.equal(skipped.status.lastDispatchAt, null, "a skipped tick leaves the dispatch stamp alone")
+  assert.equal(skipped.status.lastTickAt, null, "the legacy alias tracks the dispatch stamp")
+  assert.equal(skipped.status.lastSkipReason, "turn-running")
+  assert.deepEqual(h.starts, [])
+})
+
+test("the skip reason names the branch that actually returned", () => {
+  const busy = run(harness({ turnRunning: () => true }))
+  assert.equal(busy.status.lastSkipReason, "turn-running")
+  assert.equal(busy.status.lastDispatchAt, null)
+
+  const tooSoon = run(harness({ lastEventAt: () => new Date(NOW - 4 * MINUTE).toISOString() }), { idleMinutes: 5 })
+  assert.equal(tooSoon.ok, false)
+  assert.equal(tooSoon.status.lastSkipReason, "idle-below-threshold")
+  assert.equal(tooSoon.status.lastCheckAt, new Date(NOW).toISOString())
+
+  const nothingToDo = run(harness({ openFocus: () => 0 }))
+  assert.equal(nothingToDo.ok, false)
+  assert.equal(nothingToDo.status.lastSkipReason, "no-work")
+
+  const landed = run(harness())
+  assert.equal(landed.ok, true)
+  assert.equal(landed.status.lastSkipReason, null, "a landed beat clears the reason instead of keeping the last one")
+  assert.equal(typeof landed.status.lastDispatchAt, "string", "a landed beat stamps the dispatch")
+  assert.equal(typeof landed.status.lastCheckAt, "string")
+  assert.equal(
+    landed.status.lastTickAt,
+    landed.status.lastDispatchAt,
+    "lastTickAt is kept as an alias of lastDispatchAt, not a second clock",
+  )
+})
+
+test("the scheduler safety window defaults to five minutes and the setting can widen or drop it", () => {
+  assert.equal(DEFAULT_HEARTBEAT_SAFETY_MS, 5 * MINUTE, "a one minute check must not be walled off for an hour")
+  const spec = settingSpec("heartbeatSafetyMs")
+  assert.equal(spec?.fallback(), DEFAULT_HEARTBEAT_SAFETY_MS)
+  assert.equal(spec?.fallback(), 300_000)
+  assert.equal(spec?.min, 0, "zero has to be the documented off switch")
+  assert.equal(spec?.max, 60 * MINUTE)
+  assert.equal(spec?.restartRequired, true)
+
+  const inside = harness({ schedulerLastDispatchAt: () => NOW - 4 * MINUTE })
+  const blocked = run(inside)
+  assert.equal(blocked.ok, false, "a scheduler dispatch four minutes ago is still inside the five minute window")
+  assert.equal(blocked.status.lastSkipReason, "scheduler-recent")
+  assert.deepEqual(inside.starts, [])
+
+  const outside = harness({ schedulerLastDispatchAt: () => NOW - 6 * MINUTE })
+  const freed = run(outside)
+  assert.equal(freed.ok, true, "once the window is over the heartbeat may take the idle slot")
+  assert.equal(outside.starts.length, 1)
+
+  const exact = harness({ schedulerLastDispatchAt: () => NOW - 5 * MINUTE })
+  assert.equal(run(exact).ok, true, "the window is half open: at exactly five minutes the heartbeat is free")
+
+  const off = harness({ schedulerLastDispatchAt: () => NOW - 1 })
+  assert.equal(run(off, { safetyWindowMs: 0 }).ok, true, "zero disables the window without touching anything else")
+})
+
+test("the idle minutes still gate the beat at exactly that many minutes", () => {
+  const enough = harness({ lastEventAt: () => new Date(NOW - 5 * MINUTE).toISOString() })
+  assert.equal(run(enough, { idleMinutes: 5 }).ok, true, "exactly five idle minutes is enough")
+
+  const short = harness({ lastEventAt: () => new Date(NOW - 5 * MINUTE + 1).toISOString() })
+  const shortRun = run(short, { idleMinutes: 5 })
+  assert.equal(shortRun.ok, false, "one millisecond short is still too soon")
+  assert.equal(shortRun.status.lastSkipReason, "idle-below-threshold")
+
+  const off = run(harness(), { idleMinutes: 0 })
+  assert.equal(off.ok, false, "zero still means off")
+  assert.equal(off.status.lastSkipReason, "idle-disabled")
+})
+
+test("budget, day cap and the missing event still refuse a beat exactly as before", () => {
+  const spent = run(harness({ usageToday: () => ({ tokens: 2_500_000 }) }), { dailyTokenBudget: 2_500_000 })
+  assert.equal(spent.ok, false)
+  assert.equal(spent.status.lastSkipReason, "over-budget")
+
+  const capped = run(harness({ readCounter: () => 4 }), { maxPerDay: 4 })
+  assert.equal(capped.ok, false)
+  assert.equal(capped.status.lastSkipReason, "over-daily-cap")
+
+  const noEvent = run(harness({ lastEventAt: () => undefined }))
+  assert.equal(noEvent.ok, false)
+  assert.equal(noEvent.status.lastSkipReason, "no-event")
+
+  const broken = run(
+    harness({
+      writeCounter: () => {
+        throw new Error("database is locked")
+      },
+    }),
+  )
+  assert.equal(broken.ok, true, "a dead ledger still lets the first beat out, as before")
+  assert.equal(broken.status.blocked, true)
+})

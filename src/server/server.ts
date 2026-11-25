@@ -40,6 +40,7 @@ import { createExperienceRunner } from "./experience-runner.ts"
 import {
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
+  DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
   HEARTBEAT_FOCUS_LINES,
@@ -496,6 +497,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     {
       tickMs: settingOverride("heartbeatTickMs") ?? heartbeatTickBase,
+      safetyWindowMs: settingOverride("heartbeatSafetyMs") ?? DEFAULT_HEARTBEAT_SAFETY_MS,
     },
   )
 
