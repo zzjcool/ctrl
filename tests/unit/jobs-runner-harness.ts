@@ -43,7 +43,7 @@ export async function seedJob(
     cwd: home,
     model: "test-model",
     thinking: "max",
-    startedAt: new Date(startedAt).toISOString(),
+    startedAt: meta.queuedAt === undefined ? new Date(startedAt).toISOString() : undefined,
     pid: 0,
     ...meta,
   })

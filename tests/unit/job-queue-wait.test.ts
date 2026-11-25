@@ -164,7 +164,7 @@ test("a job that waited keeps queuedAt and reports the wait once it starts", asy
   }
 })
 
-test("a queued job is still derived as queued, both without startedAt and with the older pair of stamps", async () => {
+test("a job without a start stamp is queued, while the older pair of stamps reads as a started job", async () => {
   const agentHome = await scratchDir("ctrl-queue-wait-derive-")
   const queuedAt = Date.parse("2026-11-25T09:00:00.000Z")
   const fresh = await seedMeta(agentHome, baseMeta(agentHome, "20261125T090001Z-fresh1", { queuedAt }))
@@ -187,11 +187,11 @@ test("a queued job is still derived as queued, both without startedAt and with t
 
   const legacyMeta = readJobMeta(agentHome, legacy)
   assert.ok(legacyMeta !== undefined)
-  assert.equal(isQueuedJob(legacyMeta), true, "the queue shape written before this change stays queued")
-  assert.equal(deriveState(legacyMeta), "queued")
-  assert.equal(readJob(agentHome, legacy)?.state, "queued")
-  assert.equal(readJob(agentHome, legacy)?.queuedMs, undefined)
-  assert.equal(countQueuedJobs(agentHome), 2)
+  assert.equal(isQueuedJob(legacyMeta), false, "a start stamp means the job already started, so it is not queued")
+  assert.equal(deriveState(legacyMeta), "lost", "it started but no process answers for its pid")
+  assert.equal(readJob(agentHome, legacy)?.state, "lost")
+  assert.equal(readJob(agentHome, legacy)?.queuedMs, 0, "the wait it recorded stays on the record")
+  assert.equal(countQueuedJobs(agentHome), 1)
 })
 
 test("an old meta with only startedAt still derives running, lost, exited and failed", async () => {

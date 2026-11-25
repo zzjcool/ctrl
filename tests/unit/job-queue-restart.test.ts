@@ -51,7 +51,7 @@ async function seedJob(home: string, id: string, meta: Partial<JobMeta> = {}): P
     cwd: home,
     model: "test-model",
     thinking: "max",
-    startedAt: new Date(START).toISOString(),
+    startedAt: meta.queuedAt === undefined ? new Date(START).toISOString() : undefined,
     pid: 0,
     ...meta,
   })
@@ -211,6 +211,36 @@ test("a settle with two free slots starts the queue in queuedAt order", async (t
     assert.equal(countQueuedJobs(home), 1)
   } finally {
     handle.stop()
+    await drain(runner, home)
+  }
+})
+
+test("the pump starts a real waiting job and leaves a started job with no pid alone", async () => {
+  const home = await makeScratch("queue-restart-spawned")
+  const work = await makeScratch("queue-restart-spawned-work")
+  const runner = makeRunner(home, 2)
+  await new Promise((resolve) => setImmediate(resolve))
+
+  const waiting = await seedJob(home, "20261124T122001Z-queu06", { pid: 0, cwd: work, queuedAt: START + 1_000 })
+  const spawned = await seedJob(home, "20261124T122002Z-spaw01", {
+    pid: 0,
+    cwd: work,
+    queuedAt: START + 2_000,
+    startedAt: new Date(START + 3_000).toISOString(),
+  })
+
+  try {
+    assert.equal(readJob(home, waiting)?.state, "queued", "a job with only a queue stamp is still waiting")
+    assert.equal(readJob(home, spawned)?.state, "lost", "a job that already started never reads as queued")
+    assert.equal(countQueuedJobs(home), 1, "only the job that never started is in the queue")
+
+    assert.deepEqual(runner.pumpQueue(), [waiting], "the pump still starts the real waiting job")
+    assert.equal(readJob(home, waiting)?.state, "running")
+    assert.equal(readJob(home, spawned)?.state, "lost", "the started job is not spawned a second time")
+    assert.equal(readJobMeta(home, spawned)?.pid, 0, "the lost job keeps its empty pid")
+    assert.equal(readJobMeta(home, spawned)?.startedAt, new Date(START + 3_000).toISOString())
+    assert.deepEqual(runner.pumpQueue(), [], "the queue is empty once the waiting job started")
+  } finally {
     await drain(runner, home)
   }
 })
