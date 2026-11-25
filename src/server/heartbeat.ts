@@ -315,7 +315,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         settle(false)
         return skip("start-failed")
       }
-      lastDispatchAt = Date.now()
+      lastDispatchAt = deps.now()
       lastSkipReason = null
       return true
     } catch (error) {
