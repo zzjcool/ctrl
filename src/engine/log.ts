@@ -646,6 +646,8 @@ export type EventsCacheLabel = "hit" | "miss" | "grow" | "n/a"
 
 export const EVENTS_INCREMENTAL_ENV = "CTRL_EVENTS_INCREMENTAL"
 
+export const EVENTS_REPAIR_MIN_MS = 1000
+
 let eventsIncremental = process.env[EVENTS_INCREMENTAL_ENV] !== "0"
 
 export function eventsIncrementalEnabled(): boolean {
@@ -1155,6 +1157,8 @@ export class Session {
   private readonly metaFile: string
   private readonly paths: ReturnType<typeof resolvePaths>
   private eventsCache: EventsCache | undefined
+  private pagedCold = false
+  private repairedAt = 0
 
   constructor(sessionId: string, home?: string) {
     this.sessionId = sessionId
@@ -1237,7 +1241,20 @@ export class Session {
     }
     const grown = this.growEventsCache()
     if (grown !== undefined) return { events: grown.slice(from, from + limit), total: grown.length }
+    const repaired = this.repairEventsCache()
+    if (repaired !== undefined) return { events: repaired.slice(from, from + limit), total: repaired.length }
     return readSessionEventsWindow(this.paths, this.sessionId, from, limit)
+  }
+
+  private repairEventsCache(): readonly SessionEvent[] | undefined {
+    if (this.eventsCache === undefined && !this.pagedCold) {
+      this.pagedCold = true
+      return undefined
+    }
+    const now = Date.now()
+    if (now - this.repairedAt < EVENTS_REPAIR_MIN_MS) return undefined
+    this.repairedAt = now
+    return this.refillEventsCache()
   }
 
   private liveEventsCache(): readonly SessionEvent[] | undefined {
@@ -1251,11 +1268,11 @@ export class Session {
   }
 
   private refillEventsCache(): readonly SessionEvent[] {
-    const store = storeEpoch
-    const rebuild = rebuildEpoch
     const source = sourceSignature(this.eventsFile)
     const dataVersion = storeDataVersion(this.paths)
     const read = this.replayWithMaxSeq("miss")
+    const store = storeEpoch
+    const rebuild = rebuildEpoch
     const events = Object.freeze(read.events)
     this.eventsCache = { events, store, rebuild, source, dataVersion, maxTableSeq: read.maxTableSeq }
     return events

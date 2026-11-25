@@ -653,6 +653,93 @@ test("the read counters separate zero-SQL hits from whole-table reads so the imp
   assert.equal(stats.incremental, true)
 })
 
+test("a page read that found no snapshot repairs one instead of falling back to the window statement forever", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 40)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+
+  const cold = capture(() => poll(home, "?since=8"))
+  assert.deepEqual(cold.ops, ["events.read.incr"], "nothing is cached yet, so the first page read is the window statement")
+  assert.equal(cold.meta.cache, "window")
+  assert.equal(eventsReadStats().window.reads, 1)
+  assert.equal(eventsReadStats().hit.reads, 0)
+
+  const repaired = capture(() => poll(home, "?since=8"))
+  assert.deepEqual(repaired.ops, ["events.read"], "the second page read fills the snapshot instead of asking for another window")
+  assert.equal(repaired.meta.cache, "miss")
+  assert.equal(eventsReadStats().window.reads, 1, "the window statement is not used a second time")
+  assert.deepStrictEqual(repaired.result.page, cold.result.page, "the repaired page carries the same rows, total and cursor")
+
+  const warm = capture(() => poll(home, "?since=8"))
+  assert.equal(warm.reads, 0, "the third page read needs no sql at all")
+  assert.equal(eventsReadStats().hit.reads, 1, "and it is counted as a hit")
+  assert.equal(eventsReadStats().window.reads, 1)
+  assert.deepStrictEqual(warm.result.page, cold.result.page)
+})
+
+test("five page reads of an unchanged log replay the whole table at most once, so a repair cannot become a per-poll cost", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 30)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+
+  const pages: EventPage[] = []
+  for (let round = 0; round < 5; round++) pages.push(capture(() => poll(home, "?since=7")).result.page)
+
+  const stats = eventsReadStats()
+  assert.equal(stats.full.reads, 1, "one whole-table replay covers the five polls")
+  assert.equal(stats.window.reads, 1, "the window statement runs on the first poll only")
+  assert.equal(stats.hit.reads, 3, "the three polls after the repair are answered from memory")
+  for (const page of pages) assert.deepStrictEqual(page, pages[0], "every poll hands out the same page")
+})
+
+test("the repaired page matches the window statement at every cursor and still shows a row appended after the repair", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 260)
+  const total = 261
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+  poll(home, "?since=5")
+  poll(home, "?since=5")
+
+  for (const since of ["1", "5", "61", "260", "261", "262", "999"]) {
+    const paged = poll(home, `?since=${since}`).page
+    const reference = pageEvents(openSession(LOG_ID, { home }).events(), { since })
+    assert.deepStrictEqual(paged, reference, `since=${since}`)
+    assert.equal(paged.total, total, `since=${since} keeps the whole-log total`)
+    assert.ok(paged.events.length <= MAX_EVENTS_PER_CALL, `since=${since} stays inside one page`)
+  }
+  assert.equal(poll(home, "?since=1").page.events.length, MAX_EVENTS_PER_CALL, "a long page is cut at one page, not the whole log")
+  assert.equal(poll(home, `?since=${total + 1}`).page.since, total, "a cursor past the end is clamped, so a poller cannot spin")
+
+  session.appendUserMessage(bulky("after the repair"))
+  const afterAppend = poll(home, `?since=${total - 2}`).page
+  assert.equal(afterAppend.total, total + 1, "the appended row is visible")
+  assert.equal(afterAppend.events.length, 3)
+  assert.equal(has(afterAppend.events, "after the repair"), true)
+  assert.equal(eventsReadStats().window.reads, 1, "no cursor here needed the window statement")
+})
+
+test("a page read that keeps missing the snapshot is throttled, so an outside writer cannot turn every poll into a whole-table replay", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 20)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+  poll(home, "?since=4")
+
+  const started = Date.now()
+  for (let round = 0; round < 5; round++) {
+    externalTouch(home)
+    assert.equal(poll(home, "?since=4").page.total, 21, `round ${round} still answers the page`)
+  }
+  const elapsed = Date.now() - started
+  const stats = eventsReadStats()
+  const allowed = 1 + Math.floor(elapsed / 1000)
+  assert.ok(stats.full.reads <= allowed, `${stats.full.reads} whole-table replays in ${elapsed}ms, so a repair happened more than once per second`)
+  assert.ok(stats.window.reads >= 2, `the throttled polls answer through the window statement, saw ${stats.window.reads}`)
+})
+
 test("the shared Session map is bounded so a process that reads many session ids cannot grow its snapshot cache without limit", async () => {
   const home = await tempHome()
   __resetAgentSessionCacheForTests()
