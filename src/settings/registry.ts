@@ -328,7 +328,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "scheduler 刚派发过以后，这段时间内 heartbeat 不介入，单位毫秒，默认 300000（5 分钟）。" +
       "它在这段时间里把空闲窗口让给 scheduler（避免两个自动回合抢同一段空闲、重复做同一件事），窗口过了才轮到 heartbeat 判断。" +
       "调大：scheduler 活跃时 heartbeat 更少插话，但空闲窗口被让出去更久，反应更慢；调小：heartbeat 更容易在 scheduler 之后接手，代价是可能和 scheduler 抢同一段空闲。" +
-      "实际反应时间由三个参数一起决定：heartbeatTickMs 决定多久看一次、heartbeatSafetyMs 决定 scheduler 派发后挡多久、heartbeatIdleMinutes 决定要求空闲多久；三者叠加才是真正派发的时刻。" +
+      "实际派发时刻是三道互相独立的时间下界同时满足的那一次检查，取最严、不是把三者加起来：本项管「scheduler 上次派发 + safetyMs」这条下界，heartbeatIdleMinutes 管「最后一次事件 + idleMinutes × 60000」那条下界，两条里更晚到的那条说了算；heartbeatTickMs 本身不是下界，只决定多久能看见下界被满足一次，所以真正动手的时刻是「最晚那条下界过了之后的第一个 tick」。" +
+      "调大本项只会把「scheduler 之后」那条下界往后推，一旦 idleMinutes 那条更晚它就不再是决定因素，反过来也一样；两条下界从来不合并成一段更长的等待，所以调大本项也不会把 idleMinutes 的时间再算一遍。" +
       "0 表示不限制（scheduler 派发过也不挡 heartbeat，只受 tick 和 idleMinutes 约束），回退成旧行为不用改代码。" +
       "它和 tick 周期一样只在启动时读一次，改完要重启才生效。",
     restartRequired: true,

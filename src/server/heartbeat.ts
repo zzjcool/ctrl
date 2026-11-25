@@ -300,7 +300,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         try {
           const count = deps.readCounter(date) + 1
           if (store(date, count)) {
-            lastSettleAt = Date.now()
+            lastSettleAt = deps.now()
             return
           }
           if (owed === undefined) owed = { date, count }
