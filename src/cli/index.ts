@@ -36,6 +36,7 @@ import {
   startServer,
 } from "../server/server.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
+import { settingSpec } from "../settings/registry.ts"
 
 export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "help" | "version"
 
@@ -218,26 +219,26 @@ export function parseArgs(argv: string[]): Flags {
         flags.piExtension = inline !== undefined ? inline.trim() : value().trim()
         break
       case "--max-workers":
-        flags.maxWorkers = integer(value(), "--max-workers", 1, 64)
+        flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
         break
       case "--job-timeout":
 
-        flags.jobTimeoutMinutes = integer(value(), "--job-timeout", 0, 10_080)
+        flags.jobTimeoutMinutes = bounded(value(), "--job-timeout", "jobTimeoutMinutes")
         break
       case "--stall-minutes":
-        flags.stallMinutes = integer(value(), "--stall-minutes", 0, 10_080)
+        flags.stallMinutes = bounded(value(), "--stall-minutes", "stallMinutes")
         break
       case "--max-steps":
         flags.maxSteps = integer(value(), "--max-steps", 1, 200)
         break
       case "--heartbeat":
-        flags.heartbeatMinutes = integer(value(), "--heartbeat", 0, 10_080)
+        flags.heartbeatMinutes = bounded(value(), "--heartbeat", "heartbeatIdleMinutes")
         break
       case "--heartbeat-budget":
-        flags.heartbeatBudget = integer(value(), "--heartbeat-budget", 0, 100_000_000)
+        flags.heartbeatBudget = bounded(value(), "--heartbeat-budget", "heartbeatTokenBudget")
         break
       case "--heartbeat-max":
-        flags.heartbeatMax = integer(value(), "--heartbeat-max", 0, 96)
+        flags.heartbeatMax = bounded(value(), "--heartbeat-max", "heartbeatMaxPerDay")
         break
       case "--model":
         flags.model = word(value(), "--model")
@@ -304,11 +305,19 @@ function effort(raw: string): string {
   return level
 }
 
-function integer(raw: string, label: string, min: number, max: number): number {
+function integer(raw: string, label: string, min: number, max: number, note = ""): number {
   if (!/^\d+$/.test(raw)) throw new UsageError(`${label} must be a number, got "${raw}"`)
   const value = Number.parseInt(raw, 10)
-  if (value < min || value > max) throw new UsageError(`${label} must be between ${min} and ${max}`)
+  if (value < min || value > max) throw new UsageError(`${label} must be between ${min} and ${max}${note}, got ${value}`)
   return value
+}
+
+function bounded(raw: string, label: string, key: string): number {
+  const spec = settingSpec(key)
+  if (spec === undefined || spec.min === undefined || spec.max === undefined) {
+    throw new UsageError(`${label} maps to setting ${key}, which has no range in the settings registry`)
+  }
+  return integer(raw, label, spec.min, spec.max, ` (setting ${key}; ctrl refuses instead of clamping it)`)
 }
 
 export function version(): string {

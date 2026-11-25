@@ -33,7 +33,8 @@ import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
-import { getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
+import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
+import { settingSpec } from "../settings/registry.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
@@ -167,9 +168,10 @@ export interface RunningServer {
   close(): Promise<void>
 }
 
-function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): void {
-  if (db === undefined) return
-  const seeds: Array<[string, number | undefined]> = [
+type Seed = readonly [string, number]
+
+function cliSeeds(config: ServerConfig): Seed[] {
+  const candidates: Array<[string, number | undefined]> = [
     ["maxWorkers", config.maxWorkers],
     ["jobTimeoutMinutes", config.jobTimeoutMinutes],
     ["stallMinutes", config.stallMinutes],
@@ -177,9 +179,40 @@ function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): vo
     ["heartbeatTokenBudget", config.heartbeatBudget],
     ["heartbeatMaxPerDay", config.heartbeatMaxPerDay],
   ]
+  const seeds: Seed[] = []
+  for (const [key, value] of candidates) {
+    if (value === undefined || !Number.isInteger(value)) continue
+    seeds.push([key, value])
+  }
+  return seeds
+}
+
+function seedRange(key: string): readonly [number, number] {
+  const spec = settingSpec(key)
+  const min = spec?.min ?? Number.NEGATIVE_INFINITY
+  const max = spec?.max ?? Number.POSITIVE_INFINITY
+  return [min, max]
+}
+
+function refuseOutOfRangeSeeds(seeds: readonly Seed[]): void {
+  const refused: string[] = []
+  for (const [key, value] of seeds) {
+    const [min, max] = seedRange(key)
+    if (value < min || value > max) refused.push(`${key}=${value} (allowed ${min}..${max})`)
+  }
+  if (refused.length === 0) return
+  throw new SettingsError(
+    400,
+    `refusing the command line: ${refused.join(", ")}. ctrl does not clamp a flag into range — pass a value inside the range, or drop the flag and set it on the settings page.`,
+  )
+}
+
+function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): void {
+  if (db === undefined) return
+  const seeds = cliSeeds(config)
+  refuseOutOfRangeSeeds(seeds)
   const patch: Record<string, number> = {}
   for (const [key, value] of seeds) {
-    if (value === undefined || !Number.isInteger(value)) continue
     if (isOverridden(key)) continue
     patch[key] = value
   }
@@ -208,6 +241,7 @@ export function pumpQueueOnSettingsChange(runner: JobRunner): void {
 
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
+  refuseOutOfRangeSeeds(cliSeeds(config))
   const env = config.env ?? process.env
   const workspace = config.workspace?.trim() || process.cwd()
   const model = config.model?.trim() || env.PI_DURABLE_MODEL || DEFAULT_MODEL

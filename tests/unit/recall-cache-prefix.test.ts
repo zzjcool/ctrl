@@ -5,6 +5,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import {
   RECALL_BLOCK_MAX_CHARS,
+  RECALL_HEADER,
+  RECALL_TRUNCATION_MARK,
   REPLAY_TOOL_CHARS,
   buildHistory,
   capMemories,
@@ -12,6 +14,9 @@ import {
   replayToolOutput,
 } from "../../src/engine/sdk-agent.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { settingSpec } from "../../src/settings/registry.ts"
+import { clearSettingsCache, getIntSetting, setSettings } from "../../src/settings/settings.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const source = readFileSync(path.join(repoRoot, "src/engine/sdk-agent.ts"), "utf8")
@@ -179,4 +184,55 @@ test("capping only limits how many memories are taken", () => {
 test("a single short memory passes through untouched", () => {
   const block = renderMemories([{ entry: { id: "m1", kind: "fact", text: "端口是 7333" }, score: 9 }] as never[])
   assert.equal(block, "Recalled memory:\n- [fact; m1] 端口是 7333")
+})
+
+const TRUNCATION_ROOM_FLOOR = 120
+
+function recallFixedCost(): number {
+  const block = renderMemories(hitsOf(Array.from({ length: 50 }, () => "长".repeat(400))))
+  const tail = block.slice(block.lastIndexOf("\n…("))
+  return RECALL_HEADER.length + 1 + tail.length
+}
+
+function recallLayoutFloor(): number {
+  const clippedEntry = TRUNCATION_ROOM_FLOOR + RECALL_TRUNCATION_MARK.length + 1
+  return recallFixedCost() + clippedEntry
+}
+
+test("the recall block minimum clears the layout floor the block needs", () => {
+  const spec = settingSpec("recallBlockMaxChars")
+  const min = spec?.min
+  assert.ok(min !== undefined, "recallBlockMaxChars needs a min")
+  const floor = recallLayoutFloor()
+  assert.equal(
+    floor,
+    RECALL_HEADER.length + 1 + 53 + TRUNCATION_ROOM_FLOOR + RECALL_TRUNCATION_MARK.length + 1,
+    `floor = heading ${RECALL_HEADER.length}+1 + tail 53 + clipped entry ${TRUNCATION_ROOM_FLOOR}+${RECALL_TRUNCATION_MARK.length}+1`,
+  )
+  assert.ok(min >= floor, `min ${min} must not sit below the ${floor}-char floor, or the block cannot hold one memory`)
+  assert.ok(min > floor, `min ${min} must stay above the ${floor}-char floor, so the budget is never a guaranteed-broken value`)
+})
+
+test("at its minimum the recall budget still renders a heading, a tail and one clipped memory", () => {
+  const spec = settingSpec("recallBlockMaxChars")
+  const min = spec?.min
+  assert.ok(min !== undefined)
+  const db = openMemoryDb(":memory:")
+  try {
+    clearSettingsCache()
+    const written = setSettings(db, { recallBlockMaxChars: min, maxRecall: 50 })
+    assert.deepEqual(written.clamped, [], "the minimum itself is writable without being clamped")
+    const block = renderMemories(hitsOf(Array.from({ length: 50 }, () => "长".repeat(400))))
+    assert.ok(block.length <= min, `block ${block.length} must fit the ${min}-char budget`)
+    assert.match(block, new RegExp(`^${RECALL_HEADER}\n`), "the heading stays")
+    assert.match(block, /more withheld; use search_context for the rest\)$/, "the withheld tail stays complete")
+    assert.equal(recallLineCount(block), 1, "one memory survives at the floor")
+    assert.match(block, /…\(entry truncated\)/, "the surviving memory is clipped, not blanked out")
+    const below = setSettings(db, { recallBlockMaxChars: 200 })
+    assert.equal(getIntSetting("recallBlockMaxChars"), min, "a budget below the floor is raised to it, never stored")
+    assert.deepEqual(below.clamped, [{ key: "recallBlockMaxChars", requested: 200, applied: min }])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
 })
