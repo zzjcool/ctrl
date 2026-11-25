@@ -72,6 +72,7 @@ export interface SchedulerSkipCounts {
 
 export interface SchedulerActivity {
   skipped: SchedulerSkipCounts
+  countersSince: number
   suppressed: number
   lastSkipReason: SchedulerSkipReason | null
   lastSkipAt: number | null
@@ -237,6 +238,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipLogAt: number | null = null
   let lastSource: SchedulerSource = "focus"
   const logGate: SchedulerLogGate = { states: new Map([[SCHEDULER_LOG_BUDGET, "open"]]), suppressed: 0 }
+  const countersSince = currentMs()
   const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
   let lastSkipReason: SchedulerSkipReason | null = null
   let lastSkipAt: number | null = null
@@ -412,7 +414,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       return deps.budget()
     },
     activity() {
-      return { skipped: { ...skipped }, suppressed: logGate.suppressed, lastSkipReason, lastSkipAt, lastTickAt }
+      return {
+        skipped: { ...skipped },
+        countersSince,
+        suppressed: logGate.suppressed,
+        lastSkipReason,
+        lastSkipAt,
+        lastTickAt,
+      }
     },
   }
 }
