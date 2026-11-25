@@ -682,11 +682,25 @@ export class SelfEditGate {
         `self-edit ${pending.proposalId}: no diff produced (diffstat empty) — marking no_changes instead of green/timeout_green`,
       )
     }
+    const tree = await compareTree(this.repoRoot, this.baseBranch, pending.branch)
+    const duplicate = changed && tree.state === "identical" && tree.sha !== undefined
+      ? { ref: tree.ref, sha: tree.sha }
+      : undefined
+    if (duplicate !== undefined) {
+      this.warn(
+        `self-edit ${pending.proposalId}: ${pending.branch} has the same tree as ${duplicate.ref} at ${duplicate.sha} — recording no_changes (duplicate) instead of green/timeout_green`,
+      )
+    } else if (tree.state === "unknown") {
+      this.warn(
+        `self-edit ${pending.proposalId}: could not compare ${pending.branch} with ${tree.ref} (${tree.detail ?? "no detail"}) — falling back to the diff against ${pending.base}`,
+      )
+    }
     const manual = await this.manualMerge(pending)
     const outcome = settleOutcome({
       tests,
       changed,
       diffstat: diffstat ?? "",
+      ...(duplicate !== undefined ? { duplicateTree: duplicate } : {}),
       jobError,
       branchError,
       commitError: commitFailure,
@@ -946,10 +960,45 @@ export function timedOutGreen(input: {
   return killedBySignal(input.exitCode, input.exitSignal) && input.changed && fourGreen(input.tests)
 }
 
+export type TreeState = "identical" | "different" | "unknown"
+
+export interface TreeCheck {
+  ref: string
+  state: TreeState
+  sha?: string
+  detail?: string
+}
+
+export interface DuplicateTree {
+  ref: string
+  sha: string
+}
+
+export function diffExitState(result: { ok: boolean; code: number | null; timedOut: boolean }): TreeState {
+  if (result.ok) return "identical"
+  if (!result.timedOut && result.code === 1) return "different"
+  return "unknown"
+}
+
+export async function compareTree(repo: string, ref: string, branch: string): Promise<TreeCheck> {
+  const sha = await gitRevParse(repo, ref)
+  if (sha === undefined) return { ref, state: "unknown", detail: `cannot resolve ${ref}` }
+  const branchSha = await gitRevParse(repo, branch)
+  if (branchSha === undefined) return { ref, sha, state: "unknown", detail: `cannot resolve ${branch}` }
+  const result = await git(repo, ["diff", "--quiet", sha, branchSha])
+  const state = diffExitState(result)
+  if (state !== "unknown") return { ref, sha, state }
+  const detail = result.stderr.trim() === ""
+    ? `git diff --quiet ${ref} ${branch} exited with ${result.code ?? result.signal ?? "unknown"}`
+    : clip(result.stderr)
+  return { ref, sha, state, detail }
+}
+
 export interface SettleOutcomeInput {
   tests: ProposalTests | undefined
   changed: boolean
   diffstat?: string
+  duplicateTree?: DuplicateTree
   jobError: string | undefined
   branchError: string | undefined
   commitError: string | undefined
@@ -969,7 +1018,8 @@ export interface SettleOutcome {
 export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
   const green = testsGreen(input.tests)
   const noDiff = input.diffstat !== undefined && input.diffstat.trim() === ""
-  const changed = noDiff ? false : input.changed
+  const duplicate = noDiff ? undefined : input.duplicateTree
+  const changed = noDiff || duplicate !== undefined ? false : input.changed
   const greenAfterTimeout = timedOutGreen({
     tests: input.tests,
     changed,
@@ -977,7 +1027,14 @@ export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
     exitSignal: input.exitSignal,
   })
   const jobError = greenAfterTimeout ? undefined : input.jobError
-  const error = [input.branchError, jobError, input.commitError, changed ? undefined : NO_CHANGES_ERROR]
+  const noChangeError = noDiff
+    ? NO_CHANGES_ERROR
+    : duplicate !== undefined
+      ? duplicateTreeError(duplicate)
+      : changed
+        ? undefined
+        : NO_CHANGES_ERROR
+  const error = [input.branchError, jobError, input.commitError, noChangeError]
     .filter((part): part is string => part !== undefined && part !== "")
     .join("; ")
   if (input.manual === true && green && changed) {
@@ -989,9 +1046,13 @@ export function settleOutcome(input: SettleOutcomeInput): SettleOutcome {
     : input.jobError !== undefined || input.branchError !== undefined || input.commitError !== undefined
       ? "worker_failed"
       : "ok"
-  const reason = noDiff ? "no_changes" : reasonFor({ green, changed, failure })
+  const reason = noDiff || duplicate !== undefined ? "no_changes" : reasonFor({ green, changed, failure })
   const status: ProposalStatus = green && changed && error === "" ? "open" : "failed"
   return { status, reason, error, timedOutGreen: false }
+}
+
+function duplicateTreeError(tree: DuplicateTree): string {
+  return `duplicate: the branch tree is identical to ${tree.ref} at ${tree.sha} — the change is already there, so nothing would be merged`
 }
 
 async function runExperience(repoRoot: string): Promise<ExperienceRun> {
