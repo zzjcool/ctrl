@@ -178,6 +178,28 @@ test("the dispatch stamp comes from the injected clock, like the check stamp", (
   assert.equal(typeof landed.status.lastDispatchAt, "string", "the outward field stays an ISO string")
 })
 
+test("the settle stamp rides the same injected clock and still leaves as an ISO string", () => {
+  const past = Date.parse("2020-03-04T05:06:07.000Z")
+  assert.ok(
+    Math.abs(Date.now() - past) > 24 * 60 * MINUTE,
+    "the injected instant has to sit far from the wall clock for this to prove anything",
+  )
+  const h = harness({ now: () => past, lastEventAt: () => new Date(past - 90 * MINUTE).toISOString() })
+  const landed = run(h)
+  assert.equal(landed.ok, true)
+  assert.equal(
+    landed.status.lastSettleAt,
+    new Date(past).toISOString(),
+    "the settle stamp is the injected instant, not the wall clock",
+  )
+  assert.equal(typeof landed.status.lastSettleAt, "string", "the outward field stays an ISO string")
+  assert.equal(
+    landed.status.lastSettleAt,
+    landed.status.lastCheckAt,
+    "check, dispatch and settle all read the one clock they were handed",
+  )
+})
+
 test("the idle minutes still gate the beat at exactly that many minutes", () => {
   const enough = harness({ lastEventAt: () => new Date(NOW - 5 * MINUTE).toISOString() })
   assert.equal(run(enough, { idleMinutes: 5 }).ok, true, "exactly five idle minutes is enough")
