@@ -123,6 +123,50 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 事件循环停顿尖峰（`/` 见过 3.2s），一次慢响应不等于启动失败。HTTP 状态码不重试，
 直接判 FAIL。
 
+## 已知概率性测试
+
+**「重跑一次就绿」不是答案，是症状。** 闸门确实有重跑兜底，但兜底是静默的：
+`src/selfedit/gate.ts` 的 `verifyOne` 第一次红就原样再跑一次，返回**第二次**的结果；
+而 `ProposalTestResult` 只有 `ok / output / durationMs` 三个字段，没有任何地方记下
+「第一次红过」。于是一次 flake 在 commit、在数据库、在任何报表里都不留痕——只有这张表记着它。
+
+环境事实：Node `--test` 默认并发 = `availableParallelism() - 1`（本机 10 核 → **9 路并行**），
+全仓没有一处传 `--test-concurrency`。机器一忙，9 个测试文件就在互相拉长对方的等待时间，
+这是明确的负载放大因素，不是玄学。
+
+闸门四项的重跑策略（`VERIFY_SLOTS = ["typecheck", "unit", "e2e", "contract"]`）：
+
+| slot | 命令 | 失败后是否重跑 |
+| --- | --- | --- |
+| `typecheck` | `npm run typecheck` | **否**（`retry = name !== "typecheck"`）——它不该是概率性的，红就是真红了 |
+| `unit` | `npm test` | 是，原样再跑一次 |
+| `e2e` | `npm run test:e2e` | 是，原样再跑一次 |
+| `contract` | `npm run test:contract` | 是，原样再跑一次 |
+
+已知条目（频率全部是实测：`/tmp` 里 63 份 contract 运行日志中的计数，2026-11-25）：
+
+| 文件 | 测试名 | 触发条件 | 实测频率 | 状态 |
+| --- | --- | --- | --- | --- |
+| `tests/contract/api.test.ts:923` | `GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible` | 断言全局计数器的**绝对值**（模块级共享状态），同进程里别的轮询先读了一次就 `2 !== 3` | 修前 2 次（`nocache.log`、`reverse-contract.log`，各是单文件 28 条里红 1 条）；修后 **76 连跑 0 次** | **已修**：改断言单次请求的读取种类（响应新增 `read` 字段），不再比绝对值；复测 10 次串行 + 3 进程并行全绿 |
+| `tests/contract/api.test.ts:879` | `event paging caps at 200, since returns the first seq and before outranks tail` | 断言「两次读之间 total 不变」（906 行 `assert.equal(fromSeq.total, total)`）；后台还在追加事件时就红 | **4/63**（`c-after-full-5.log` `213 !== 210`、`v-c-3.log` `212 !== 210`、`pre-c-8.log` `214 !== 213`、`pre-c-10.log` deep-equal 200 条长度不符）；本轮 8 次复跑 0 次 | **未修**，断言仍在。最值得先处理：四次都是「读之间日志又长了」 |
+| `tests/contract/api.test.ts:563` | `GET /api/usage answers a zeroed window on a fresh ledger` | 机器繁忙/并行时「空账本」不再是空的：实际拿到 `calls: 1, promptTokens: 1, completionTokens: 1` | **1/63**（`c1.log` 13:10）；同一分钟后的 `c2.log`（13:11）和 `v-c.log`（13:35）都 53/53 全绿 | **未修** |
+| `tests/e2e/agent.test.ts`、`tests/e2e/settings-ui.test.ts` | **未定位到具体用例** | 负载（`npm test` 在跑 + 2 个 worker 在编译） | **1 次**：单次 **27 pass / 1 fail**；空闲复跑 28/28 | **未定位**：当时只留了计数、没留失败用例名，事后无法反推 |
+
+判定方法：先看 `uptime`，load average 接近 10 时任何红都先按可疑处理；然后在**一个空闲
+窗口重跑同一条命令 4 次以上**——全绿判 flake，仍红判真故障，正常修，别当成「又一次飘」。
+重跑的是同一条命令（比如只跑 `npm run test:contract`），不是整套 `test:all`：整套负载更高，
+只会把信号搅浑。跑红的命令把完整输出落盘（`2>&1 | tee /tmp/xxx.log`），`grep "^not ok"`
+那一行就是登记原料。
+
+维护约定：新增一条要四件事——文件（带行号）+ 测试名 + 触发条件 + 实测频率，频率写
+「N 次 / 共 M 次运行」，不写「偶尔」（那种词三个月后等于没写）。**修好后不删记录**，改成
+「已修 + 修复方式 + 复测次数」：`GET /api/events/stats …` 是在断言从绝对值改成「单次读取
+种类」之后才稳的，下次谁再动计数器语义，它第一个红。
+
+处理顺序（结论先说：**让验证在安静环境跑，比让测试容忍噪音简单得多**）：跑前看负载 →
+给 script 加 `--test-concurrency=1`（要改 `package.json` 的 `scripts`，属保护路径，需人工
+合并）→ 修掉断言里的共享状态。测试里加 sleep、加重试、放宽断言，等于把噪声换成假绿。
+
 ## 三条规矩
 
 1. **代码是唯一的事实**。文档只在施工期存在，实现完成即删除；设计决定留在
