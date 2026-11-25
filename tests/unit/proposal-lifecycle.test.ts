@@ -143,7 +143,7 @@ test("a worker that changes nothing records a failed proposal instead of an open
   assert.equal(proposal.status, "failed")
   assert.equal(proposal.error, NO_CHANGES_ERROR)
   assert.equal(proposal.diffstat, undefined)
-  assert.deepEqual(proposal.tests, { typecheck: { ok: true } })
+  assert.deepEqual(proposal.tests, { typecheck: { ok: true, attempts: 1, waitedMs: 0, waitedForJobs: 0 } })
   assert.equal(getProposal(db, proposal.id)?.status, "failed")
   assert.deepEqual(listProposals(db, { status: "open" }), [])
 
@@ -174,6 +174,8 @@ test("a suite that fails once and passes on the retry is green", async () => {
   assert.ok(proposal)
   assert.equal(proposal.status, "open")
   assert.equal(proposal.tests?.unit?.ok, true, "the retry turns the suite green")
+  assert.equal(proposal.tests?.unit?.attempts, 2, "the flaked first attempt is on the record")
+  assert.equal(proposal.tests?.typecheck?.attempts, 1, "typecheck is never retried")
   assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 2, "the failing suite ran exactly twice")
 })
 
