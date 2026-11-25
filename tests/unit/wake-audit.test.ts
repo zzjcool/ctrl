@@ -116,7 +116,6 @@ test("a queued job is not a finished job for the wake sweep", async () => {
     cwd: "/tmp",
     model: "fake-model",
     thinking: "max",
-    startedAt: minutesAgo(now, 5).toISOString(),
     pid: 0,
     queuedAt: minutesAgo(now, 5).getTime(),
   })

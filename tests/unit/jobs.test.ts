@@ -174,7 +174,7 @@ async function seedJobIn(
     cwd: home,
     model: "test-model",
     thinking: "max",
-    startedAt,
+    startedAt: meta.queuedAt === undefined ? startedAt : undefined,
     pid: deadPid(),
     ...meta,
   })

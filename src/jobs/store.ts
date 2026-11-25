@@ -197,8 +197,8 @@ export function jobStart(meta: JobMeta): string {
 }
 
 export function isQueuedJob(meta: JobMeta): boolean {
+  if (typeof meta.startedAt === "string" && meta.startedAt !== "") return false
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return false
-  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return true
   if (meta.pid !== 0) return false
   return typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)
 }

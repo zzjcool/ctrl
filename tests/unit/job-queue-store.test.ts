@@ -5,10 +5,12 @@ import path from "node:path"
 import { after, test } from "node:test"
 import { attachLiveJobs } from "../../src/jobs/attach.ts"
 import { ORPHAN_REASON, reconcileOrphanedJobs } from "../../src/jobs/reconcile.ts"
-import { deriveState, isProcessAlive, isQueuedJob, jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import { deriveState, isProcessAlive, isQueuedJob, jobPaths, readJob, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta } from "../../src/jobs/store.ts"
 
 const QUEUED_AT = Date.parse("2026-11-24T09:00:00.000Z")
+const STARTED_AT = "2026-11-24T09:00:00.000Z"
+const SPAWNED_AT = "2026-11-24T09:00:02.000Z"
 
 const QUEUED_ID = "20261124T090000Z-queue1"
 const RUNNING_ID = "20261124T090001Z-run001"
@@ -41,7 +43,6 @@ async function seedJob(home: string, id: string, meta: Partial<JobMeta> = {}): P
     cwd: home,
     model: "test-model",
     thinking: "max",
-    startedAt: "2026-11-24T09:00:00.000Z",
     pid: 0,
     ...meta,
   })
@@ -64,7 +65,7 @@ test("writeJobMeta persists queuedAt and readJobMeta reads it back", async () =>
 
 test("a job without queuedAt never grows the field", async () => {
   const home = await makeAgentHome("queue-store")
-  const id = await seedJob(home, RUNNING_ID, { pid: process.pid })
+  const id = await seedJob(home, RUNNING_ID, { pid: process.pid, startedAt: STARTED_AT })
   const meta = readJobMeta(home, id)
   assert.ok(meta !== undefined)
   assert.equal("queuedAt" in meta, false)
@@ -79,6 +80,57 @@ test("deriveState reports queued for a queued pid-0 job with no exit record", as
   assert.ok(meta !== undefined)
   assert.equal(deriveState(meta), "queued")
   assert.equal(isQueuedJob(meta), true)
+})
+
+test("a job that already started is never queued, whatever its pid says", async () => {
+  const home = await makeAgentHome("queue-store-spawned")
+  const id = await seedJob(home, QUEUED_ID, { queuedAt: QUEUED_AT, startedAt: SPAWNED_AT, pid: 0 })
+  const meta = readJobMeta(home, id)
+  assert.ok(meta !== undefined)
+  assert.equal(meta.startedAt, SPAWNED_AT)
+  assert.equal(meta.exitedAt, undefined)
+  assert.equal(isQueuedJob(meta), false, "a started job is not waiting in line")
+  assert.equal(deriveState(meta), "lost", "spawned without a pid is a lost job, not a queued one")
+  assert.equal(readJob(home, id)?.state, "lost")
+  assert.deepEqual(reconcileOrphanedJobs({ agentHome: home, warn: () => {} }), [id])
+  const orphaned = readJobMeta(home, id)
+  assert.ok(orphaned !== undefined)
+  assert.equal(orphaned.orphaned, true)
+  assert.equal(orphaned.orphanReason, ORPHAN_REASON)
+  assert.equal(isQueuedJob(orphaned), false, "an orphaned job never returns to the queue")
+  assert.equal(deriveState(orphaned), "exited")
+})
+
+test("a queued job keeps its place and a started job is never picked up by the pump shape", () => {
+  const queued: JobMeta = {
+    id: QUEUED_ID,
+    task: "t",
+    cwd: "/tmp",
+    model: "m",
+    thinking: "max",
+    pid: 0,
+    queuedAt: QUEUED_AT,
+  }
+  assert.equal(isQueuedJob(queued), true, "a job with no start stamp is still waiting")
+  assert.equal(deriveState(queued), "queued")
+
+  const started: JobMeta = { ...queued, startedAt: SPAWNED_AT }
+  assert.equal(isQueuedJob(started), false)
+  assert.equal(deriveState(started), "lost")
+
+  const running: JobMeta = { ...started, pid: process.pid }
+  assert.equal(isQueuedJob(running), false)
+  assert.equal(deriveState(running), "running", "a started job with a live pid runs")
+
+  const finished: JobMeta = {
+    ...running,
+    pid: 0,
+    exitedAt: "2026-11-24T09:05:00.000Z",
+    code: 0,
+    signal: null,
+  }
+  assert.equal(isQueuedJob(finished), false)
+  assert.equal(deriveState(finished), "exited", "a finished job keeps its exit record")
 })
 
 test("deriveState prefers the exit record when a job has both queuedAt and exitedAt", async () => {
@@ -110,12 +162,13 @@ test("deriveState prefers the exit record when a job has both queuedAt and exite
 
 test("deriveState of a job with no queuedAt is unchanged", async () => {
   const home = await makeAgentHome("queue-store")
-  const liveId = await seedJob(home, RUNNING_ID, { pid: process.pid })
+  const liveId = await seedJob(home, RUNNING_ID, { pid: process.pid, startedAt: STARTED_AT })
   const live = readJobMeta(home, liveId)
   assert.ok(live !== undefined)
+  assert.equal(isQueuedJob(live), false)
   assert.equal(deriveState(live), "running")
 
-  const lostId = await seedJob(home, FINISHED_ID, { pid: deadPid() })
+  const lostId = await seedJob(home, FINISHED_ID, { pid: deadPid(), startedAt: STARTED_AT })
   const lost = readJobMeta(home, lostId)
   assert.ok(lost !== undefined)
   assert.equal(deriveState(lost), "lost")
@@ -164,7 +217,7 @@ test("reconcile leaves a queued job alone instead of marking it orphaned", async
 test("reconcile still orphans a dead running job next to a queued one", async () => {
   const home = await makeAgentHome("job-queue-reconcile")
   const queuedId = await seedJob(home, QUEUED_ID, { queuedAt: QUEUED_AT, pid: 0 })
-  const deadId = await seedJob(home, RUNNING_ID, { pid: deadPid() })
+  const deadId = await seedJob(home, RUNNING_ID, { pid: deadPid(), startedAt: STARTED_AT })
   const marked = reconcileOrphanedJobs({ agentHome: home, warn: () => {} })
   assert.deepEqual(marked, [deadId])
   assert.equal(readJobMeta(home, deadId)?.orphanReason, ORPHAN_REASON)
