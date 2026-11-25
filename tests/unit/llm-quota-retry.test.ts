@@ -151,6 +151,73 @@ test("a real throttle that merely talks about quotas stays retryable", () => {
   }
 })
 
+test("a plain-text throttle that only mentions the daily quota stays retryable", async () => {
+  const body = "请求过于频繁，请稍后重试；今日额度刷新后即可继续"
+  assert.equal(isQuotaBody(body), false, `a throttle was misread as a spent quota: ${body}`)
+  assert.equal(failureKind(429, body), "rate-limit")
+  const fake = fakeClient(() => new Response(body, { status: 429 }))
+  await assert.rejects(
+    () => fake.client.complete(REQUEST),
+    (error: unknown) => {
+      const cause = (error as Error & { cause?: unknown }).cause
+      assert.ok(cause instanceof LlmHttpError)
+      assert.equal(cause.kind, "rate-limit")
+      assert.equal(cause.retryable, true)
+      return true
+    },
+  )
+  assert.equal(fake.calls(), 5, "a plain-text throttle keeps its five tries")
+})
+
+test("a plain-text throttle that names the quota group stays retryable", async () => {
+  const body = "配额组限流，请稍后重试"
+  assert.equal(isQuotaBody(body), false, `a throttle was misread as a spent quota: ${body}`)
+  assert.equal(failureKind(429, body), "rate-limit")
+  const fake = fakeClient(() => new Response(body, { status: 429 }))
+  await assert.rejects(
+    () => fake.client.complete(REQUEST),
+    (error: unknown) => {
+      const cause = (error as Error & { cause?: unknown }).cause
+      assert.ok(cause instanceof LlmHttpError)
+      assert.equal(cause.kind, "rate-limit")
+      assert.equal(cause.retryable, true)
+      return true
+    },
+  )
+  assert.equal(fake.calls(), 5, "a plain-text throttle keeps its five tries")
+})
+
+test("a plain-text body that states the quota is gone is still a spent quota", () => {
+  const bodies = ["额度已用尽，请明天再试", "配额已用尽", "额度已耗尽", "配额已耗尽"]
+  for (const body of bodies) {
+    assert.equal(isQuotaBody(body), true, `a spent quota was missed: ${body}`)
+    assert.equal(failureKind(429, body), "quota", `a spent quota was missed: ${body}`)
+    assert.equal(isRetryableStatus(429, failureKind(429, body)), false)
+  }
+})
+
+test("the structured fields alone still decide a spent quota", () => {
+  const byType = JSON.stringify({ error: { type: "insufficient_quota" } })
+  assert.equal(isQuotaBody(byType), true)
+  assert.equal(failureKind(429, byType), "quota")
+  const byCode = JSON.stringify({ error: { code: 14018 } })
+  assert.equal(isQuotaBody(byCode), true)
+  assert.equal(failureKind(429, byCode), "quota")
+  const byTopLevelCode = JSON.stringify({ code: "14018", message: "daily quota exhausted" })
+  assert.equal(isQuotaBody(byTopLevelCode), true)
+  assert.equal(failureKind(429, byTopLevelCode), "quota")
+  const chineseJson = JSON.stringify({
+    error: { message: "今日额度已用尽", type: "insufficient_quota" },
+  })
+  assert.equal(isQuotaBody(chineseJson), true)
+  assert.equal(failureKind(429, chineseJson), "quota")
+  const chineseJsonWithoutStructuredField = JSON.stringify({
+    error: { message: "今日额度已用尽", type: "quota_exceeded" },
+  })
+  assert.equal(isQuotaBody(chineseJsonWithoutStructuredField), false)
+  assert.equal(failureKind(429, chineseJsonWithoutStructuredField), "rate-limit")
+})
+
 test("an empty, null or unparsable body is never a spent quota", () => {
   const bodies = ["", "null", "gateway timeout", "<html>502 Bad Gateway</html>", "{}", "[]"]
   for (const body of bodies) {
