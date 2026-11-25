@@ -137,6 +137,7 @@ export interface ServerConfig {
   stallMinutes?: number
 
   sweepIntervalMs?: number
+  closeTimeoutMs?: number
   publicDir?: string
   selfEdit?: SelfEditConfig
   env?: NodeJS.ProcessEnv
@@ -203,6 +204,46 @@ export async function shutdownTurnsWithin(
   try {
     const outcome = await Promise.race([closing, deadline])
     if (outcome === "timeout") warn(`turn shutdown did not finish within ${wait}ms — closing anyway`)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export interface CloseStep {
+  label: string
+  run: () => Promise<void>
+}
+
+export async function closeStepWithin(
+  step: CloseStep,
+  timeoutMs: number,
+  warn: (message: string) => void,
+): Promise<void> {
+  const wait = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 0
+  if (wait === 0) {
+    try {
+      await step.run()
+    } catch (error) {
+      warn(`${step.label} failed: ${errorMessage(error)} — closing anyway`)
+    }
+    return
+  }
+  let timer: NodeJS.Timeout | undefined
+  const work = (async () => {
+    try {
+      await step.run()
+      return "done" as const
+    } catch (error) {
+      warn(`${step.label} failed: ${errorMessage(error)} — closing anyway`)
+      return "failed" as const
+    }
+  })()
+  const deadline = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), wait)
+  })
+  try {
+    const outcome = await Promise.race([work, deadline])
+    if (outcome === "timeout") warn(`${step.label} did not finish within ${wait}ms — closing anyway`)
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
@@ -847,6 +888,11 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     port,
     url: `http://${host}:${port}`,
     close: async () => {
+      const warn = (message: string) => process.stderr.write(`ctrl: ${message}\n`)
+      const closeTimeoutMs =
+        Number.isFinite(config.closeTimeoutMs) && (config.closeTimeoutMs ?? 0) > 0
+          ? Math.floor(config.closeTimeoutMs as number)
+          : DEFAULT_CLOSE_TIMEOUT_MS
 
       ctx.liveJobs?.stop()
       ctx.wake.stop()
@@ -863,15 +909,21 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       }
 
       ctx.dreams.stopTimer()
-      await ctx.dreams.settle()
+      await closeStepWithin({ label: "dream settle", run: () => ctx.dreams.settle() }, closeTimeoutMs, warn)
 
-      await shutdownTurnsWithin(ctx.turns, DEFAULT_CLOSE_TIMEOUT_MS, (message) =>
-        process.stderr.write(`ctrl: ${message}\n`),
+      await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)
+      await closeStepWithin(
+        {
+          label: "http server close",
+          run: () =>
+            new Promise<void>((resolve) => {
+              server.closeAllConnections()
+              server.close(() => resolve())
+            }),
+        },
+        closeTimeoutMs,
+        warn,
       )
-      await new Promise<void>((resolve) => {
-        server.closeAllConnections()
-        server.close(() => resolve())
-      })
 
       ctx.memory.close()
     },
