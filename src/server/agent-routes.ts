@@ -29,13 +29,20 @@ import { HttpError, readBody, readJson, sendJson } from "./http.ts"
 import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./routes.ts"
 import type { AppContext, EventPage, EventQuery } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
+import type { TurnAbortReason } from "./turns.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
-import { dropPendingTurn, enqueuePendingTurn, noteAbortedTurn } from "./pending-turns.ts"
+import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "./slow-op.ts"
 
 const processStartedAt = Date.now()
+
+const ABORT_NOTES: Record<TurnAbortReason, string> = {
+  user: "turn aborted by the user",
+  shutdown: "turn interrupted by shutdown",
+  timeout: "turn timed out",
+}
 
 export const CACHED_SESSIONS_MAX = 8
 
@@ -386,10 +393,24 @@ function noteSettledTurn(
   aborted: boolean,
 ): void {
   if (aborted) {
-    noteAbortedTurn(ctx.agentHome, text)
+    noteInterruptedTurn(ctx, text, origin)
     return
   }
   noteFailedTurn(ctx, log, text, origin, before)
+}
+
+function noteInterruptedTurn(ctx: AppContext, text: string, origin: UsageKind): void {
+  switch (ctx.turns.abortReason(LOG_ID)) {
+    case "shutdown": {
+      const queued = enqueueInterruptedTurn(ctx.agentHome, { text, origin, error: SHUTDOWN_TURN_ERROR })
+      if (queued === undefined) return
+      process.stderr.write(`ctrl: turn interrupted by shutdown (${origin}) — queued for retry\n`)
+      return
+    }
+    case "timeout":
+    case "user":
+      noteAbortedTurn(ctx.agentHome, text)
+  }
 }
 
 function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: UsageKind, before: number): void {
@@ -507,7 +528,7 @@ async function runTurnBody(
     })
   } catch (error) {
     if (signal.aborted) {
-      log.appendError({ message: "turn aborted by the user", fatal: false })
+      log.appendError({ message: ABORT_NOTES[ctx.turns.abortReason(LOG_ID)], fatal: false })
       return
     }
     const alreadyLogged = log

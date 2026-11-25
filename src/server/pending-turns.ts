@@ -13,6 +13,8 @@ export const PENDING_RETRY_MS = 30_000
 
 export const ABORTED_TURN_ERROR = "turn aborted before it finished"
 
+export const SHUTDOWN_TURN_ERROR = "turn interrupted by shutdown"
+
 export interface PendingTurn {
   text: string
   origin: string
@@ -121,6 +123,13 @@ export function listPendingTurns(agentHome: string): PendingTurn[] {
   return readAll(agentHome)
 }
 
+function noteAttempt(existing: PendingTurn, error: string, now: Date, maxAttempts: number): PendingTurn | undefined {
+  countAttempt(existing, error, now)
+  if (!isSpent(existing, maxAttempts)) return existing
+  warnDrop(existing)
+  return undefined
+}
+
 export function enqueuePendingTurn(
   agentHome: string,
   input: { text: string; origin: string; error: string },
@@ -131,15 +140,10 @@ export function enqueuePendingTurn(
   const turns = readAll(agentHome)
   const existing = turns.find((turn) => turn.text === input.text)
   if (existing !== undefined) {
-    countAttempt(existing, input.error, now)
-    if (isSpent(existing, maxAttempts)) {
-      removeTurn(turns, existing)
-      warnDrop(existing)
-      writeAll(agentHome, turns)
-      return undefined
-    }
+    const kept = noteAttempt(existing, input.error, now, maxAttempts)
+    if (kept === undefined) removeTurn(turns, existing)
     writeAll(agentHome, turns)
-    return existing
+    return kept
   }
   const created: PendingTurn = {
     text: input.text,
@@ -153,6 +157,41 @@ export function enqueuePendingTurn(
     return undefined
   }
   if (turns.length >= MAX_PENDING_TURNS) evictTurn(turns, maxAttempts)
+  turns.push(created)
+  writeAll(agentHome, turns)
+  return created
+}
+
+export function enqueueInterruptedTurn(
+  agentHome: string,
+  input: { text: string; origin: string; error: string },
+  now = new Date(),
+): PendingTurn | undefined {
+  if (input.text.trim() === "") return undefined
+  const maxAttempts = attemptsLimit()
+  const turns = readAll(agentHome)
+  const existing = turns.find((turn) => turn.text === input.text)
+  if (existing !== undefined) {
+    const kept = noteAttempt(existing, input.error, now, maxAttempts)
+    if (kept === undefined) removeTurn(turns, existing)
+    writeAll(agentHome, turns)
+    return kept
+  }
+  if (turns.length >= MAX_PENDING_TURNS) {
+    warn(`the queue already holds ${turns.length} turns, so this one is not queued for retry: ${input.text}`)
+    return undefined
+  }
+  const created: PendingTurn = {
+    text: input.text,
+    origin: input.origin,
+    attempts: 1,
+    at: now.toISOString(),
+    lastError: input.error,
+  }
+  if (isSpent(created, maxAttempts)) {
+    warnDrop(created)
+    return undefined
+  }
   turns.push(created)
   writeAll(agentHome, turns)
   return created
