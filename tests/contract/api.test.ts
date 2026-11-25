@@ -486,7 +486,17 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   const reply = await api("GET", "/api/agent")
   assert.equal(reply.status, 200, reply.text)
   const scheduler = reply.json.scheduler
-  assert.deepEqual(Object.keys(scheduler).sort(), ["budget", "paused", "reason", "todayBillableTokens", "todayTokens"])
+  assert.deepEqual(Object.keys(scheduler).sort(), [
+    "budget",
+    "lastSkipAt",
+    "lastSkipReason",
+    "paused",
+    "reason",
+    "skipped",
+    "suppressed",
+    "todayBillableTokens",
+    "todayTokens",
+  ])
   assert.equal(typeof scheduler.paused, "boolean")
   assert.equal(scheduler.paused, false, "a fresh fixture has no scheduler usage at all")
   assert.equal(scheduler.reason, null, "an unpaused scheduler must report a null reason")
@@ -496,7 +506,30 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   assert.equal(scheduler.todayBillableTokens, 0)
   assert.equal(typeof scheduler.budget, "number")
   assert.equal(scheduler.budget, 1_000_000, "the scheduler reads its own default, not the heartbeat budget")
+  assert.deepEqual(Object.keys(scheduler.skipped).sort(), [
+    "cooldown",
+    "jobRunning",
+    "other",
+    "overBudget",
+    "turnRunning",
+  ])
+  for (const [reason, count] of Object.entries(scheduler.skipped as Record<string, unknown>)) {
+    assert.equal(typeof count, "number", `skipped.${reason} must be a number`)
+    assert.ok(Number.isInteger(count) && (count as number) >= 0, `skipped.${reason} is a counter`)
+  }
+  assert.equal(typeof scheduler.suppressed, "number")
+  assert.ok(Number.isInteger(scheduler.suppressed) && scheduler.suppressed >= 0, "suppressed counts lines")
+  assert.ok(
+    scheduler.lastSkipReason === null ||
+      ["turnRunning", "jobRunning", "overBudget", "cooldown", "other"].includes(scheduler.lastSkipReason),
+    `unexpected lastSkipReason: ${String(scheduler.lastSkipReason)}`,
+  )
+  assert.ok(
+    scheduler.lastSkipAt === null || typeof scheduler.lastSkipAt === "number",
+    "lastSkipAt is a stamp or null",
+  )
 })
+
 
 test("focus, memories and dreams answer with an empty shape instead of 404", async () => {
   const focus = await api("GET", "/api/focus")
@@ -1240,4 +1273,28 @@ test("the scheduler budget follows the live override and bills only the uncached
   const restored = await api("GET", "/api/agent")
   assert.equal(restored.json.scheduler.budget, 1_000_000, "clearing the override falls back to the code default")
   assert.equal(restored.json.scheduler.paused, false, "the measured spend is well under the default budget")
+})
+
+test("GET /api/agent counts every held tick under its reason", async () => {
+  const scheduler = fixture.running.ctx.scheduler
+  assert.ok(scheduler !== undefined, "the fixture runs with the scheduler on")
+  fixture.fake.reset()
+  fixture.fake.push({ content: "still holding", delayMs: 3_000 })
+  const accepted = await send("hold the dispatcher")
+  assert.equal(accepted.status, 202, accepted.text)
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 2_100))
+    const before = scheduler.activity().skipped.turnRunning
+    for (let i = 0; i < 5; i += 1) assert.equal(scheduler.tick(), false, "a running turn still blocks")
+    const delta = scheduler.activity().skipped.turnRunning - before
+    assert.equal(delta, 5, "five held ticks are five counted skips even though they log once")
+
+    const reply = await api("GET", "/api/agent")
+    assert.equal(reply.status, 200, reply.text)
+    assert.equal(reply.json.scheduler.skipped.turnRunning, before + 5)
+    assert.equal(reply.json.scheduler.lastSkipReason, "turnRunning")
+    assert.equal(typeof reply.json.scheduler.lastSkipAt, "number")
+  } finally {
+    await settle()
+  }
 })

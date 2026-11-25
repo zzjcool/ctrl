@@ -30,6 +30,7 @@ import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, n
 import type { AppContext, EventPage, EventQuery } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
+import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueuePendingTurn, noteAbortedTurn } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "./slow-op.ts"
@@ -249,13 +250,25 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
     jobs: { running: runningWorkers(ctx), max: ctx.jobs.maxWorkers },
-    scheduler: ctx.scheduler?.budget(),
+    scheduler: describeScheduler(ctx.scheduler),
     heartbeat: readHeartbeatStatus(ctx.heartbeat),
     context: state.context,
   }
 }
 
 const OPEN_PROPOSAL_SQL = "SELECT count(*) AS n FROM proposals WHERE status = 'open'"
+
+function describeScheduler(scheduler: Scheduler | undefined): Record<string, unknown> | undefined {
+  if (scheduler === undefined) return undefined
+  const activity = scheduler.activity()
+  return {
+    ...scheduler.budget(),
+    skipped: activity.skipped,
+    suppressed: activity.suppressed,
+    lastSkipReason: activity.lastSkipReason,
+    lastSkipAt: activity.lastSkipAt,
+  }
+}
 
 interface SelfEditStatus {
   busy: boolean

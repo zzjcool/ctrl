@@ -17,9 +17,15 @@ export const SCHEDULER_SKIP_LOG_MS = 600_000
 
 export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
 
+export const SCHEDULER_SKIP_JOB_LINE = "scheduler skipped: job running"
+
 export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
 
 export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
+
+export const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
+
+export const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budget is available"
 
 export const SCHEDULER_UNLOCK_LINES = 3
 
@@ -52,6 +58,25 @@ export interface SchedulerStats {
   lastDispatchAt: number | null
 }
 
+export type SchedulerHeldReason = "turnRunning" | "jobRunning"
+
+export type SchedulerSkipReason = SchedulerHeldReason | "overBudget" | "cooldown" | "other"
+
+export interface SchedulerSkipCounts {
+  turnRunning: number
+  jobRunning: number
+  overBudget: number
+  cooldown: number
+  other: number
+}
+
+export interface SchedulerActivity {
+  skipped: SchedulerSkipCounts
+  suppressed: number
+  lastSkipReason: SchedulerSkipReason | null
+  lastSkipAt: number | null
+}
+
 export interface SchedulerBudgetState {
   paused: boolean
   reason: string | null
@@ -66,6 +91,7 @@ export interface Scheduler {
   stop(): void
   stats(): SchedulerStats
   budget(): SchedulerBudgetState
+  activity(): SchedulerActivity
 }
 
 export function schedulerBudgetState(
@@ -209,6 +235,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastDispatchAt: number | null = null
   let lastSkipLogAt: number | null = null
   let lastSource: SchedulerSource = "focus"
+  const logGate: SchedulerLogGate = { states: new Map([[SCHEDULER_LOG_BUDGET, "open"]]), suppressed: 0 }
+  const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
+  let lastSkipReason: SchedulerSkipReason | null = null
+  let lastSkipAt: number | null = null
 
   function fire(): void {
     timer = undefined
@@ -225,13 +255,18 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
     try {
       const now = currentMs()
-      if (deps.turnRunning() || deps.jobRunning()) {
-        noteSkip(now)
+      const held = heldReason()
+      if (held !== undefined) {
+        noteHeld(now, held)
         return false
       }
+      logGate.states.delete(SCHEDULER_LOG_SKIP)
       const cooldownMs = currentCooldownMs()
       const maxAttemptsPerDay = currentMaxAttempts()
-      if (lastDispatchAt !== null && now - lastDispatchAt < cooldownMs) return false
+      if (lastDispatchAt !== null && now - lastDispatchAt < cooldownMs) {
+        noteSkip(now, "cooldown")
+        return false
+      }
       const day = schedulerDay(now)
       const attemptsOf = (id: string) => deps.readAttempts(id, day)
       const items = deps.listFocus()
@@ -241,11 +276,16 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         return false
       }
       if (deps.budget().paused) {
-        deps.log(`scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`)
+        noteSkip(now, "overBudget")
+        noteBudget(true)
         return false
       }
+      noteBudget(false)
       const used = deps.readAttempts(next.id, day)
-      if (used >= maxAttemptsPerDay) return false
+      if (used >= maxAttemptsPerDay) {
+        noteSkip(now, "other")
+        return false
+      }
       const refs = (next.blockedBy ?? []).map((ref) => deps.resolveRef(ref))
       const text = schedulerMessage(next, unlockedBy(items, next.id), schedulerReasons(refs))
       let recorded = false
@@ -285,10 +325,30 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
   }
 
-  function noteSkip(now: number): void {
-    if (lastSkipLogAt !== null && now - lastSkipLogAt < SCHEDULER_SKIP_LOG_MS) return
+  function noteSkip(now: number, reason: SchedulerSkipReason): void {
+    skipped[reason] += 1
+    lastSkipReason = reason
+    lastSkipAt = now
+  }
+
+  function heldReason(): SchedulerHeldReason | undefined {
+    if (deps.turnRunning()) return "turnRunning"
+    if (deps.jobRunning()) return "jobRunning"
+    return undefined
+  }
+
+  function noteHeld(now: number, reason: SchedulerHeldReason): void {
+    noteSkip(now, reason)
+    const changed = logStateChange(logGate, SCHEDULER_LOG_SKIP, reason)
+    const overdue = lastSkipLogAt === null || now - lastSkipLogAt >= SCHEDULER_SKIP_LOG_MS
+    if (!changed && !overdue) return
     lastSkipLogAt = now
-    deps.log(SCHEDULER_SKIP_LINE)
+    deps.log(reason === "turnRunning" ? SCHEDULER_SKIP_LINE : SCHEDULER_SKIP_JOB_LINE)
+  }
+
+  function noteBudget(paused: boolean): void {
+    if (!logStateChange(logGate, SCHEDULER_LOG_BUDGET, paused ? "paused" : "open")) return
+    deps.log(paused ? SCHEDULER_PAUSE_LINE : SCHEDULER_RESUME_LINE)
   }
 
   function idle(items: FocusItem[], attemptsOf: (id: string) => number, maxAttemptsPerDay: number): void {
@@ -301,9 +361,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       }
     }
     const dispatchable = dispatchableToday(readiness.ready, attemptsOf, maxAttemptsPerDay)
-    deps.log(
-      schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts), dispatchable),
+    const line = schedulerIdleLine(
+      readiness.ready.length,
+      readiness.waiting.length,
+      topKind(counts),
+      dispatchable,
     )
+    if (!logStateChange(logGate, SCHEDULER_LOG_IDLE, line)) return
+    deps.log(line)
   }
 
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
@@ -343,6 +408,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     budget() {
       return deps.budget()
     },
+    activity() {
+      return { skipped: { ...skipped }, suppressed: logGate.suppressed, lastSkipReason, lastSkipAt }
+    },
   }
 }
 
@@ -353,6 +421,24 @@ function isReady(item: FocusItem, resolve: (ref: BlockedRef) => ResolvedRef): bo
 
 function idleCount(value: number): number {
   return Math.max(0, Math.trunc(value))
+}
+
+const SCHEDULER_LOG_SKIP = "skip"
+const SCHEDULER_LOG_IDLE = "idle"
+const SCHEDULER_LOG_BUDGET = "budget"
+
+interface SchedulerLogGate {
+  states: Map<string, string>
+  suppressed: number
+}
+
+function logStateChange(gate: SchedulerLogGate, key: string, state: string): boolean {
+  if (gate.states.get(key) === state) {
+    gate.suppressed += 1
+    return false
+  }
+  gate.states.set(key, state)
+  return true
 }
 
 function topKind(counts: Map<string, number>): { kind: string; count: number } | undefined {

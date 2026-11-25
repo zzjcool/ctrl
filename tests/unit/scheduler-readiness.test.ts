@@ -23,6 +23,9 @@ const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const SKIP_LINE = "scheduler skipped: turn or job running"
+const JOB_SKIP_LINE = "scheduler skipped: job running"
+const PAUSE_LINE = "scheduler paused — the daily token budget is spent"
+const RESUME_LINE = "scheduler resumed — the daily token budget is available"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -112,12 +115,20 @@ function attemptsOn(p: Probe, id: string): number {
   return 0
 }
 
-function idleLine(p: Probe): string | undefined {
-  return p.logs.find((line) => line.startsWith("scheduler idle —"))
+function idleLines(p: Probe): string[] {
+  return p.logs.filter((line) => line.startsWith("scheduler idle —"))
 }
 
-function skips(p: Probe): string[] {
-  return p.logs.filter((line) => line === SKIP_LINE)
+function idleLine(p: Probe): string | undefined {
+  return idleLines(p)[0]
+}
+
+function heldLines(p: Probe): string[] {
+  return p.logs.filter((line) => line.startsWith("scheduler skipped"))
+}
+
+function budgetLines(p: Probe): string[] {
+  return p.logs.filter((line) => line.startsWith("scheduler paused") || line.startsWith("scheduler resumed"))
 }
 
 test("a focus in review is never dispatched and it unlocks the item that waits on it", () => {
@@ -226,7 +237,7 @@ test("a failed turn gives the attempt back", () => {
   }
 })
 
-test("a held dispatcher says so, once every ten minutes", () => {
+test("a held dispatcher speaks on a new reason and again after ten quiet minutes", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-held")
@@ -236,29 +247,207 @@ test("a held dispatcher says so, once every ten minutes", () => {
       p.clock.turn = true
       assert.equal(scheduler.tick(), false)
       assert.deepEqual(p.starts, [])
-      assert.deepEqual(skips(p), [SKIP_LINE], "the first skip must leave a trace")
+      assert.deepEqual(heldLines(p), [SKIP_LINE], "the first skip must leave a trace")
 
       for (let i = 1; i <= 5; i += 1) {
         p.clock.now = NOW + i * MINUTE
         assert.equal(scheduler.tick(), false)
       }
-      assert.deepEqual(skips(p), [SKIP_LINE], "five more skipped ticks must not repeat the line")
+      assert.deepEqual(heldLines(p), [SKIP_LINE], "five more skipped ticks must not repeat the line")
 
       p.clock.now = NOW + 10 * MINUTE
       assert.equal(scheduler.tick(), false)
-      assert.deepEqual(skips(p), [SKIP_LINE, SKIP_LINE], "ten minutes is the throttle window")
+      assert.deepEqual(heldLines(p), [SKIP_LINE, SKIP_LINE], "ten quiet minutes still leave one heartbeat")
 
       p.clock.turn = false
       p.clock.job = true
-      p.clock.now = NOW + 20 * MINUTE
+      p.clock.now = NOW + 10 * MINUTE + 1
       assert.equal(scheduler.tick(), false)
-      assert.equal(skips(p).length, 3, "a running job is the same reason")
+      assert.deepEqual(
+        heldLines(p),
+        [SKIP_LINE, SKIP_LINE, JOB_SKIP_LINE],
+        "a changed reason is logged even inside the throttle window",
+      )
 
       p.clock.job = false
       assert.equal(scheduler.tick(), true)
       assert.equal(p.starts.length, 1)
     } finally {
       scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("five identical holds write one line while the counter keeps all five", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-quiet")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      p.clock.turn = true
+      for (let i = 0; i < 5; i += 1) {
+        p.clock.now = NOW + i * MINUTE
+        assert.equal(scheduler.tick(), false)
+      }
+      assert.deepEqual(p.starts, [])
+      assert.deepEqual(heldLines(p), [SKIP_LINE], "one state is one line however often it is redrawn")
+      assert.deepEqual(scheduler.activity().skipped, {
+        turnRunning: 5,
+        jobRunning: 0,
+        overBudget: 0,
+        cooldown: 0,
+        other: 0,
+      })
+      assert.equal(scheduler.activity().suppressed, 4)
+      assert.equal(scheduler.activity().lastSkipReason, "turnRunning")
+      assert.equal(scheduler.activity().lastSkipAt, NOW + 4 * MINUTE)
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("a changed hold reason earns its own line and its own counter", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-shift")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      p.clock.turn = true
+      assert.equal(scheduler.tick(), false)
+      p.clock.turn = false
+      p.clock.job = true
+      p.clock.now = NOW + MINUTE
+      assert.equal(scheduler.tick(), false)
+      assert.deepEqual(heldLines(p), [SKIP_LINE, JOB_SKIP_LINE], "the second line must name the new reason")
+      assert.deepEqual(scheduler.activity().skipped, {
+        turnRunning: 1,
+        jobRunning: 1,
+        overBudget: 0,
+        cooldown: 0,
+        other: 0,
+      })
+      assert.equal(scheduler.activity().suppressed, 0)
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("a spent budget speaks once on the way in and once on the way out", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-budget")
+    const p = probe(db)
+    let spent = true
+    const deps: SchedulerDeps = {
+      ...p.deps,
+      budget: () => schedulerBudgetState(spent ? 10 : 9, spent ? 10 : 9, 10),
+    }
+    const scheduler = createScheduler(deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      for (let i = 0; i < 5; i += 1) {
+        p.clock.now = NOW + i * MINUTE
+        assert.equal(scheduler.tick(), false)
+      }
+      assert.deepEqual(p.starts, [])
+      assert.deepEqual(budgetLines(p), [PAUSE_LINE], "a paused budget is one line, not five")
+      assert.equal(scheduler.activity().skipped.overBudget, 5)
+
+      spent = false
+      p.clock.now = NOW + 6 * MINUTE
+      assert.equal(scheduler.tick(), true, "the freed budget lets the item through")
+      assert.deepEqual(budgetLines(p), [PAUSE_LINE, RESUME_LINE])
+      assert.equal(p.starts.length, 1)
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("a redrawn idle line needs a changed count to be written again", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-wait", { blockedBy: [{ kind: "user", note: "等用户拍板" }] })
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0 })
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        p.clock.now = NOW + i * MINUTE
+        assert.equal(scheduler.tick(), false)
+      }
+      assert.deepEqual(
+        idleLines(p),
+        ["scheduler idle — 0 ready (0 dispatchable today), 1 waiting (top: user × 1)"],
+        "four identical idle ticks are one line",
+      )
+
+      seed(db, "foc-wait-2", { blockedBy: [{ kind: "user", note: "等用户验收" }] })
+      p.clock.now = NOW + 5 * MINUTE
+      assert.equal(scheduler.tick(), false)
+      assert.deepEqual(idleLines(p), [
+        "scheduler idle — 0 ready (0 dispatchable today), 1 waiting (top: user × 1)",
+        "scheduler idle — 0 ready (0 dispatchable today), 2 waiting (top: user × 2)",
+      ])
+      assert.equal(scheduler.activity().suppressed, 3)
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("every brake still holds after the logs learned to stay quiet", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-brake")
+    const held = probe(db)
+    const heldScheduler = createScheduler(held.deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      held.clock.turn = true
+      assert.equal(heldScheduler.tick(), false, "a running turn still blocks")
+      held.clock.turn = false
+      held.clock.job = true
+      assert.equal(heldScheduler.tick(), false, "a running job still blocks")
+      assert.deepEqual(held.starts, [])
+    } finally {
+      heldScheduler.stop()
+    }
+
+    const cooled = probe(db)
+    const cooledScheduler = createScheduler(cooled.deps, { debounceMs: 0, cooldownMs: MINUTE })
+    try {
+      assert.equal(cooledScheduler.tick(), true)
+      cooled.clock.now = NOW + MINUTE - 1
+      assert.equal(cooledScheduler.tick(), false, "the cooldown still blocks")
+      assert.equal(cooled.starts.length, 1)
+      assert.equal(cooledScheduler.activity().skipped.cooldown, 1)
+      cooled.clock.now = NOW + MINUTE + 1
+      assert.equal(cooledScheduler.tick(), true)
+      assert.equal(cooled.starts.length, 2)
+    } finally {
+      cooledScheduler.stop()
+    }
+
+    const capped = probe(db)
+    const cappedScheduler = createScheduler(capped.deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 1 })
+    try {
+      assert.equal(cappedScheduler.tick(), true)
+      assert.equal(cappedScheduler.tick(), false, "a spent daily quota still blocks")
+      assert.equal(capped.starts.length, 1)
+    } finally {
+      cappedScheduler.stop()
     }
   } finally {
     db.close()
