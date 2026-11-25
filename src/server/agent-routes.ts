@@ -10,6 +10,7 @@ import {
   storeIdentity,
 } from "../engine/durable.ts"
 import type { LlmClient, LlmDelta, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
+import type { EventsReadKind } from "../engine/durable.ts"
 import { readJobMeta } from "../jobs/store.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
@@ -143,13 +144,14 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     methodNotAllowed(response, method)
     return
   }
-  const { page, events } = agentEvents(ctx.agentHome, url)
-  sendJson(response, 200, { ...page, events, turn: ctx.turns.state(LOG_ID) })
+  const { page, events, read } = agentEvents(ctx.agentHome, url)
+  sendJson(response, 200, { ...page, events, turn: ctx.turns.state(LOG_ID), read })
 }
 
 export interface AgentEventsResult {
   page: EventPage
   events: SessionEvent[]
+  read: EventsReadKind
 }
 
 export function agentEvents(home: string, url: URL): AgentEventsResult {
@@ -159,17 +161,23 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
     tail: url.searchParams.get("tail"),
     before: url.searchParams.get("before"),
   }
-  const page = agentEventPage(log, query)
+  const { page, read } = agentEventPage(log, query)
   const events = url.searchParams.get("view") === "conversation" ? conversationEvents(page.events) : page.events
-  return { page, events }
+  return { page, events, read }
 }
 
-function agentEventPage(log: Session, query: EventQuery): EventPage {
+function agentEventPage(log: Session, query: EventQuery): { page: EventPage; read: EventsReadKind } {
   const window = sinceWindow(query)
-  if (window === undefined) return pageEvents(log.events(), query)
-  const read = log.eventsPage(window.from, window.limit)
-  if (read === undefined) return pageEvents(log.events(), query)
-  return pageEventsAt(read.events, read.total, window.from)
+  if (window === undefined) {
+    const read = log.eventsRead()
+    return { page: pageEvents(read.events, query), read: read.read }
+  }
+  const paged = log.eventsPage(window.from, window.limit)
+  if (paged === undefined) {
+    const read = log.eventsRead()
+    return { page: pageEvents(read.events, query), read: read.read }
+  }
+  return { page: pageEventsAt(paged.events, paged.total, window.from), read: paged.read }
 }
 
 async function acceptMessage(

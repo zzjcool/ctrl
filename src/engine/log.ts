@@ -666,6 +666,12 @@ export interface SessionEventsRead {
 export interface SessionEventWindow {
   events: SessionEvent[]
   total: number
+  read: EventsReadKind
+}
+
+export interface SessionEventsReadNamed {
+  events: SessionEvent[]
+  read: EventsReadKind
 }
 
 export type EventsReadKind = "hit" | "full" | "incr" | "window"
@@ -827,6 +833,7 @@ export function readSessionEventsWindow(
     return {
       events: parsed.map((row, index) => toSessionEvent(row, from + index)),
       total: Number.isFinite(total) ? total : parsed.length,
+      read: "window",
     }
   } catch {
     return undefined
@@ -1221,12 +1228,15 @@ export class Session {
   }
 
   events(): SessionEvent[] {
+    return this.eventsRead().events
+  }
+
+  eventsRead(): SessionEventsReadNamed {
     const cached = this.liveEventsCache()
-    if (cached !== undefined) return cached.slice()
+    if (cached !== undefined) return { events: cached.slice(), read: "hit" }
     const grown = this.growEventsCache()
-    if (grown !== undefined) return grown.slice()
-    const events = this.refillEventsCache()
-    return events.slice()
+    if (grown !== undefined) return { events: grown.slice(), read: "incr" }
+    return { events: this.refillEventsCache().slice(), read: "full" }
   }
 
   eventsPage(from: number, limit: number): SessionEventWindow | undefined {
@@ -1237,12 +1247,12 @@ export class Session {
     if (cached !== undefined) {
       const events = cached.slice(from, from + limit)
       countRead("hit", events.length, 0, 0)
-      return { events, total: cached.length }
+      return { events, total: cached.length, read: "hit" }
     }
     const grown = this.growEventsCache()
-    if (grown !== undefined) return { events: grown.slice(from, from + limit), total: grown.length }
+    if (grown !== undefined) return { events: grown.slice(from, from + limit), total: grown.length, read: "incr" }
     const repaired = this.repairEventsCache()
-    if (repaired !== undefined) return { events: repaired.slice(from, from + limit), total: repaired.length }
+    if (repaired !== undefined) return { events: repaired.slice(from, from + limit), total: repaired.length, read: "full" }
     return readSessionEventsWindow(this.paths, this.sessionId, from, limit)
   }
 
