@@ -237,3 +237,53 @@ test("budget, day cap and the missing event still refuse a beat exactly as befor
   assert.equal(broken.ok, true, "a dead ledger still lets the first beat out, as before")
   assert.equal(broken.status.blocked, true)
 })
+
+test("when the idle gate is the later bound the beat lands on it, never on the sum", () => {
+  const t = NOW
+  const at = (offsetMs: number): Harness =>
+    harness({
+      now: () => t + offsetMs,
+      schedulerLastDispatchAt: () => t,
+      lastEventAt: () => new Date(t).toISOString(),
+    })
+  const gates: HeartbeatOptions = { idleMinutes: 60, safetyWindowMs: 5 * MINUTE }
+
+  const due = at(60 * MINUTE)
+  const landed = run(due, gates)
+  assert.equal(landed.ok, true, "the idle bound alone decides once it is the later of the two")
+  assert.equal(due.starts.length, 1, "one tick dispatches exactly one beat")
+
+  const early = at(59 * MINUTE)
+  const held = run(early, gates)
+  assert.equal(held.ok, false, "one minute before the idle bound the beat is still held")
+  assert.equal(held.status.lastSkipReason, "idle-below-threshold")
+  assert.equal(early.starts.length, 0, "a skipped tick dispatches nothing")
+})
+
+test("when the safety gate is the later bound the beat lands on it, never on the sum", () => {
+  const t = NOW
+  const at = (offsetMs: number): Harness =>
+    harness({
+      now: () => t + offsetMs,
+      schedulerLastDispatchAt: () => t,
+      lastEventAt: () => new Date(t).toISOString(),
+    })
+  const gates: HeartbeatOptions = { idleMinutes: 60, safetyWindowMs: 90 * MINUTE }
+
+  const due = at(90 * MINUTE)
+  const landed = run(due, gates)
+  assert.equal(landed.ok, true, "the safety bound alone decides once it is the later of the two")
+  assert.equal(due.starts.length, 1, "one tick dispatches exactly one beat")
+
+  const nearMiss = at(89 * MINUTE)
+  const held = run(nearMiss, gates)
+  assert.equal(held.ok, false, "one minute before the safety bound the beat is still held")
+  assert.equal(held.status.lastSkipReason, "scheduler-recent")
+  assert.equal(nearMiss.starts.length, 0)
+
+  const idleDone = at(60 * MINUTE)
+  const stillHeld = run(idleDone, gates)
+  assert.equal(stillHeld.ok, false, "a satisfied idle gate cannot outvote a safety gate that is still closed")
+  assert.equal(stillHeld.status.lastSkipReason, "scheduler-recent")
+  assert.equal(idleDone.starts.length, 0)
+})
