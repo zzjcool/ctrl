@@ -9,6 +9,8 @@ import {
   type HeartbeatStatus,
 } from "../../src/server/heartbeat.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
+import { clearSettingsCache, getIntSetting } from "../../src/settings/settings.ts"
+import { seedSettings } from "./settings-harness.ts"
 
 const NOW = Date.parse("2026-11-24T09:00:00.000Z")
 const MINUTE = 60_000
@@ -64,8 +66,29 @@ test("the heartbeat checks once a minute by default and the setting agrees", () 
   assert.equal(tick?.fallback(), DEFAULT_HEARTBEAT_TICK_MS, "the setting fallback is the code default, not a second number")
   assert.equal(tick?.fallback(), 60_000)
   assert.equal(tick?.min, 1_000)
-  assert.equal(tick?.max, 300_000)
+  assert.equal(tick?.max, 60 * MINUTE, "the ceiling is a physical limit, not a recommendation")
   assert.equal(tick?.restartRequired, true, "a period registered once at boot cannot pretend to hot reload")
+})
+
+test("the tick ceiling stays reachable: an operator can brake the tick back to an hour without a revert", () => {
+  const tick = settingSpec("heartbeatTickMs")
+  assert.equal(tick?.max, 3_600_000, "an hourly tick has to stay writable through a setting")
+  assert.equal(tick?.min, 1_000)
+  assert.equal(tick?.restartRequired, true)
+  assert.equal(tick?.fallback(), 60_000, "widening the ceiling must not move the default")
+  assert.equal(DEFAULT_HEARTBEAT_TICK_MS, 60_000)
+  try {
+    seedSettings({ heartbeatTickMs: 3_600_000 })
+    assert.equal(
+      getIntSetting("heartbeatTickMs"),
+      3_600_000,
+      "the settings write path must not clamp an hourly tick back down to the default",
+    )
+    seedSettings({ heartbeatTickMs: 1 })
+    assert.equal(getIntSetting("heartbeatTickMs"), 1_000, "the floor still catches a request below one second")
+  } finally {
+    clearSettingsCache()
+  }
 })
 
 test("a tick that dispatches nothing still stamps the check, never the dispatch", () => {
@@ -134,6 +157,25 @@ test("the scheduler safety window defaults to five minutes and the setting can w
 
   const off = harness({ schedulerLastDispatchAt: () => NOW - 1 })
   assert.equal(run(off, { safetyWindowMs: 0 }).ok, true, "zero disables the window without touching anything else")
+})
+
+test("the dispatch stamp comes from the injected clock, like the check stamp", () => {
+  const past = Date.parse("2020-03-04T05:06:07.000Z")
+  assert.ok(
+    Date.now() - past > 60 * MINUTE,
+    "the injected instant has to sit far from the wall clock for this to prove anything",
+  )
+  const h = harness({ now: () => past, lastEventAt: () => new Date(past - 90 * MINUTE).toISOString() })
+  const landed = run(h)
+  assert.equal(landed.ok, true)
+  assert.equal(
+    landed.status.lastDispatchAt,
+    new Date(past).toISOString(),
+    "the dispatch stamp is the injected instant, not the wall clock",
+  )
+  assert.equal(landed.status.lastCheckAt, new Date(past).toISOString())
+  assert.equal(landed.status.lastTickAt, landed.status.lastDispatchAt)
+  assert.equal(typeof landed.status.lastDispatchAt, "string", "the outward field stays an ISO string")
 })
 
 test("the idle minutes still gate the beat at exactly that many minutes", () => {

@@ -300,15 +300,17 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     group: "core",
     kind: "int",
     min: 1_000,
-    max: 300_000,
+    max: 3_600_000,
     fallback: () => DEFAULT_HEARTBEAT_TICK_MS,
     label: "heartbeat 巡检周期",
     unit: "毫秒",
     notes:
       "heartbeat 多久醒一次看该不该自发开一轮，单位毫秒，默认 60000（1 分钟）。" +
-      "实际反应时间约等于 max(tickMs, idleMinutes × 60000)：默认配置下就等于 heartbeatIdleMinutes，想更快反应就把它和 idleMinutes 一起调小。" +
-      "和它配合的是 heartbeatSafetyMs：tick 是「多久看一次」，safety 是「scheduler 刚派发过多久内不介入」，两个窗口叠加才是最早能派发的时刻。" +
+      "实际派发时刻由三个参数共同决定、取最严的那个（不是相加）：heartbeatTickMs 是多久看一次，heartbeatIdleMinutes 要求空闲够久（最后一次事件 + idleMinutes × 60000），heartbeatSafetyMs 要求 scheduler 上次派发已过去够久（上次派发 + safetyMs）；三个条件里最晚满足的那个才是最早能派发的时刻。" +
+      "判断只在 tick 上发生，所以真正动手是「三个条件都满足之后的第一个 tick」，最坏再多等一个 tick 周期（把 tick 调大也就把这三个下界的兑现粒度调粗了）。" +
+      "默认配置（tick 1 分钟、safety 5 分钟、idle 60 分钟）下通常由 idleMinutes 决定，想更快反应就把它和 idleMinutes 一起调小。" +
       "调大：更少唤醒、更省，但决定得更晚；调小：反应更快，代价是更频繁地查用量、计数器、焦点和提案（单次巡检实测0.5～2 毫秒，不包含跑起来的那个回合，1 分钟一次约 1～3 秒/天）。" +
+      "上限 3600000（1 小时）是物理上限，不是推荐值：想把它刹车回每小时一次就直接写这个值（要重启），不用回退代码。" +
       "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
       "0 不生效（最小值 1000）；只想改「空闲多久才动手」用 heartbeatIdleMinutes，那个是立刻生效的。",
     restartRequired: true,
