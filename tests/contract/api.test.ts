@@ -492,6 +492,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     "budget",
     "lastSkipAt",
     "lastSkipReason",
+    "lastTickAt",
     "paused",
     "reason",
     "skipped",
@@ -529,6 +530,10 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   assert.ok(
     scheduler.lastSkipAt === null || typeof scheduler.lastSkipAt === "number",
     "lastSkipAt is a stamp or null",
+  )
+  assert.ok(
+    scheduler.lastTickAt === null || typeof scheduler.lastTickAt === "number",
+    "lastTickAt is a stamp or null, and unlike the heartbeat's lastTickAt it moves on every tick entry, not on every dispatch",
   )
 })
 
@@ -1327,6 +1332,11 @@ test("GET /api/agent counts every held tick under its reason", async () => {
     assert.equal(reply.json.scheduler.skipped.turnRunning, before + 5)
     assert.equal(reply.json.scheduler.lastSkipReason, "turnRunning")
     assert.equal(typeof reply.json.scheduler.lastSkipAt, "number")
+    assert.equal(
+      typeof reply.json.scheduler.lastTickAt,
+      "number",
+      "a scheduler held by a running turn still stamps its tick clock, which is not the dispatch clock",
+    )
   } finally {
     await settle()
   }
