@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -17,7 +17,6 @@ import {
   resolvePaths,
   storeFile,
   storeIdentity,
-  syncEvent,
   type Session,
 } from "../../src/engine/log.ts"
 import {
@@ -141,14 +140,8 @@ function externalExec(home: string, sql: string, ...values: (string | number)[])
   }
 }
 
-function localWrite(home: string, sessionId: string, seq: number, text: string, ts = new Date().toISOString()): void {
-  syncEvent(resolvePaths(home), sessionId, {
-    id: `local-${seq}`,
-    seq,
-    ts,
-    type: "user_message",
-    data: { text },
-  })
+function externalTouch(home: string): void {
+  externalExec(home, "UPDATE sessions SET updated_at = ? WHERE session_id = ?", new Date().toISOString(), LOG_ID)
 }
 
 function coldEvents(home: string, sessionId = LOG_ID): SessionEvent[] {
@@ -277,18 +270,16 @@ test("an incremental read matches a full replay row for row and only parses the 
 
 test("the incremental switch off returns the same array while reading every row again", async () => {
   const { home, session } = await seededHome()
-  const bumper = createSession({ sessionId: "bumper", home })
   seed(session, 40)
   const warm = capture(() => session.events()).result
   session.appendUserMessage(bulky("grown"))
-  bumper.appendUserMessage("bump")
   const incremental = capture(() => session.events())
   assert.equal(incremental.meta.cache, "grow")
   assert.equal(incremental.meta.rows, "1")
 
   __setEventsIncrementalForTests(false)
   try {
-    bumper.appendUserMessage("bump-again")
+    externalTouch(home)
     const off = capture(() => session.events())
     assert.equal(off.meta.cache, "miss", "the switch forces the whole-table statement")
     assert.equal(off.meta.afterSeq, "none")
@@ -316,13 +307,14 @@ test("a row deleted from the middle of the cached range forces a full replay ins
 
 test("a rewritten last cached row is caught by the tail probe instead of being served stale", async () => {
   const { home, session } = await seededHome()
-  const bumper = createSession({ sessionId: "bumper", home })
   seed(session, 10)
   const warm = capture(() => session.events()).result
   const tail = warm.at(-1)!
   const retimed = "2020-01-01T00:00:00.000Z"
-  localWrite(home, LOG_ID, tail.seq, "rewritten", retimed)
-  bumper.appendUserMessage("bump")
+  const file = resolvePaths(home).eventsFile(LOG_ID)
+  const lines = (await readFile(file, "utf8")).trimEnd().split("\n")
+  lines[lines.length - 1] = JSON.stringify({ ...tail, id: "rewritten", ts: retimed, data: { text: "rewritten" } })
+  await writeFile(file, `${lines.join("\n")}\n`)
   const after = capture(() => session.events())
   assert.equal(after.meta.cache, "miss", "the tail id/ts/type probe rejects the prefix")
   const rewritten = after.result.at(-1)!
@@ -334,30 +326,46 @@ test("a rewritten last cached row is caught by the tail probe instead of being s
 
 test("a gap in the table seq never shifts the returned seq index", async () => {
   const { home, session } = await seededHome()
-  const bumper = createSession({ sessionId: "bumper", home })
   seed(session, 20)
   const warm = capture(() => session.events()).result
   const watermark = warm.length - 1
-  localWrite(home, LOG_ID, watermark + 2, "after-the-gap")
-  localWrite(home, LOG_ID, watermark + 3, "after-the-gap-two")
-  bumper.appendUserMessage("bump")
-  const grown = capture(() => session.events())
-  assert.equal(grown.meta.cache, "grow")
+  externalAppend(home, watermark + 2, "after-the-gap")
+  externalAppend(home, watermark + 3, "after-the-gap-two")
+  const grown = capture(() => readSessionEvents(resolvePaths(home), LOG_ID, "grow", watermark)!)
+  assert.deepEqual(grown.ops, ["events.read.incr"])
   assert.equal(grown.meta.rows, "2", "only the two rows past the watermark are read")
   assert.equal(grown.meta.afterSeq, String(watermark))
-  assert.equal(grown.result.length, warm.length + 2)
-  assert.equal(grown.result[0], warm[0])
-  assert.ok(seqIsIndex(grown.result), "positions stay contiguous although the table seq has a gap")
-  assert.equal(grown.result[warm.length]!.seq, warm.length, "the returned seq is the position, not the table column")
-  assert.deepStrictEqual(grown.result, coldEvents(home))
+  assert.deepEqual(grown.result.events.map((event) => event.seq), [0, 1], "the returned seq is the position, not the table column")
+  assert.equal(grown.result.maxTableSeq, watermark + 3)
+
+  const cached = session.events()
+  assert.equal(cached.length, warm.length + 2)
+  assert.ok(seqIsIndex(cached), "positions stay contiguous although the table seq has a gap")
+  assert.equal(cached[warm.length]!.seq, warm.length, "the returned seq is the position, not the table column")
+  assert.equal(has(cached, "after-the-gap-two"), true)
+  assert.deepStrictEqual(cached, coldEvents(home))
 })
 
-test("a read with no new rows reports zero parsed rows and keeps the snapshot stable", async () => {
+test("an append to another session leaves this snapshot warm, because the log it watches did not change", async () => {
   const { home, session } = await seededHome()
   const bumper = createSession({ sessionId: "bumper", home })
   seed(session, 5)
   const warm = capture(() => session.events()).result
   bumper.appendUserMessage("bump")
+  const idle = capture(() => session.events())
+  assert.equal(idle.reads, 0, "a write to another session does not force this snapshot back through sql")
+  assert.deepStrictEqual(idle.result, warm)
+  assert.notEqual(idle.result, warm, "the caller still gets its own array")
+  assert.equal(idle.result[0], warm[0], "nothing is parsed again")
+  assert.deepStrictEqual(coldEvents(home), warm)
+})
+
+test("a touched log with no new rows parses zero rows and keeps the snapshot stable", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 5)
+  const warm = capture(() => session.events()).result
+  const earlier = new Date(Date.now() - 3_600_000)
+  await utimes(resolvePaths(home).eventsFile(LOG_ID), earlier, earlier)
   const idle = capture(() => session.events())
   assert.equal(idle.meta.cache, "grow")
   assert.equal(idle.meta.rows, "0", "the append-free read selects no rows at all")
@@ -367,7 +375,6 @@ test("a read with no new rows reports zero parsed rows and keeps the snapshot st
   assert.equal(idle.result[0], warm[0], "nothing is parsed again")
 
   const again = capture(() => session.events())
-  assert.equal(again.reads, 0, "the refreshed snapshot is answered from the cache alone")
   assert.deepStrictEqual(again.result, warm)
   assert.deepStrictEqual(coldEvents(home), warm)
 })

@@ -562,13 +562,8 @@ interface StoreHandle {
 
 const handles = new Map<string, StoreHandle>()
 
-let writeEpoch = 0
 let storeEpoch = 0
 let rebuildEpoch = 0
-
-function bumpWriteEpoch(): void {
-  writeEpoch += 1
-}
 
 function bumpRebuildEpoch(): void {
   rebuildEpoch += 1
@@ -1008,7 +1003,6 @@ function openForSync(paths: DurablePaths): StoreHandle | undefined {
 }
 
 function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number; memories: number } {
-  bumpWriteEpoch()
   bumpRebuildEpoch()
   const source = readSource(paths)
   const db = handle.db
@@ -1147,7 +1141,6 @@ export interface CreateSessionOptions extends SessionOptions {
 
 interface EventsCache {
   events: readonly SessionEvent[]
-  epoch: number
   store: number
   rebuild: number
   source: string
@@ -1185,7 +1178,6 @@ export class Session {
     const keep = this.eventsCache
     const watermark = keep?.maxTableSeq
     this.eventsCache = keep !== undefined && watermark !== undefined && record.seq > watermark ? keep : undefined
-    bumpWriteEpoch()
     this.meta()
     return record
   }
@@ -1251,7 +1243,7 @@ export class Session {
   private liveEventsCache(): readonly SessionEvent[] | undefined {
     const cache = this.eventsCache
     if (cache === undefined) return undefined
-    if (cache.epoch !== writeEpoch || cache.store !== storeEpoch) return undefined
+    if (cache.store !== storeEpoch) return undefined
     if (cache.rebuild !== rebuildEpoch) return undefined
     if (cache.source !== sourceSignature(this.eventsFile)) return undefined
     if (cache.dataVersion !== storeDataVersion(this.paths)) return undefined
@@ -1259,14 +1251,13 @@ export class Session {
   }
 
   private refillEventsCache(): readonly SessionEvent[] {
-    const epoch = writeEpoch
     const store = storeEpoch
     const rebuild = rebuildEpoch
     const source = sourceSignature(this.eventsFile)
     const dataVersion = storeDataVersion(this.paths)
     const read = this.replayWithMaxSeq("miss")
     const events = Object.freeze(read.events)
-    this.eventsCache = { events, epoch, store, rebuild, source, dataVersion, maxTableSeq: read.maxTableSeq }
+    this.eventsCache = { events, store, rebuild, source, dataVersion, maxTableSeq: read.maxTableSeq }
     return events
   }
 
@@ -1278,7 +1269,6 @@ export class Session {
     if (cache.events.length === 0) return undefined
     if (cache.store !== storeEpoch) return undefined
     if (cache.rebuild !== rebuildEpoch) return undefined
-    const epoch = writeEpoch
     const store = storeEpoch
     const rebuild = rebuildEpoch
     const dataVersion = storeDataVersion(this.paths)
@@ -1292,11 +1282,11 @@ export class Session {
     const fresh = read.events.filter(isSessionEvent)
       .map((event, index) => ({ ...event, seq: cache.events.length + index }))
     if (fresh.length === 0) {
-      this.eventsCache = { ...cache, epoch, store, rebuild, source, dataVersion }
+      this.eventsCache = { ...cache, store, rebuild, source, dataVersion }
       return cache.events
     }
     const events = Object.freeze([...cache.events, ...fresh])
-    this.eventsCache = { events, epoch, store, rebuild, source, dataVersion, maxTableSeq }
+    this.eventsCache = { events, store, rebuild, source, dataVersion, maxTableSeq }
     return events
   }
 
