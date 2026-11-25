@@ -265,6 +265,11 @@ test("an incremental read matches a full replay row for row and only parses the 
 
   assert.ok(seqIsIndex(incremental))
   assert.deepStrictEqual(incremental.slice(0, full.length), full)
+
+  const reread = capture(() => session.events())
+  assert.equal(reread.reads, 0, "the refreshed snapshot is answered from the cache alone")
+  assert.deepStrictEqual(reread.result, incremental)
+
   assert.deepStrictEqual(incremental, coldEvents(home))
 })
 
