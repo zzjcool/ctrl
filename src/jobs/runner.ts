@@ -276,7 +276,6 @@ export class JobRunner {
         cwd: input.cwd,
         model: input.model,
         thinking: input.thinking,
-        startedAt: new Date(queuedAt).toISOString(),
         pid: 0,
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
@@ -302,7 +301,7 @@ export class JobRunner {
         exitedAt: new Date().toISOString(),
         code: null,
         signal: null,
-        queuedAt: undefined,
+        startedAt: undefined,
       })
     } catch (error) {
       process.stderr.write(`ctrl: could not mark queued job ${id} as failed: ${errorMessage(error)}\n`)
@@ -317,6 +316,7 @@ export class JobRunner {
 
     const paths = jobPaths(this.agentHome, input.id)
     const args = this.workerArgv(input)
+    const waiting = readJobMeta(this.agentHome, input.id)?.queuedAt
 
     let child: ChildProcess
     let logFd: number
@@ -358,6 +358,7 @@ export class JobRunner {
       thinking: input.thinking,
       startedAt: input.startedAt,
       pid,
+      ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
     }
     try {
@@ -410,7 +411,7 @@ export class JobRunner {
         exitedAt: new Date().toISOString(),
         code: null,
         signal: "SIGTERM",
-        queuedAt: undefined,
+        startedAt: undefined,
       })
     } catch (error) {
       return { ok: false, output: `could not cancel queued job ${job.id}: ${errorMessage(error)}` }

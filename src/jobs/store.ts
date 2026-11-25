@@ -26,7 +26,7 @@ export interface JobMeta {
   cwd: string
   model: string
   thinking: string
-  startedAt: string
+  startedAt?: string
   pid: number
 
   queuedAt?: number
@@ -46,9 +46,12 @@ export interface JobMeta {
   recovered?: boolean
 }
 
-export interface JobView extends JobMeta {
+export interface JobView extends Omit<JobMeta, "startedAt"> {
+  startedAt: string
   state: JobState
   elapsedMs: number
+
+  queuedMs?: number
 }
 
 export interface JobPaths {
@@ -122,9 +125,9 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
     cwd: meta.cwd,
     model: meta.model,
     thinking: meta.thinking,
-    startedAt: meta.startedAt,
     pid: meta.pid,
   }
+  if (typeof meta.startedAt === "string" && meta.startedAt !== "") record.startedAt = meta.startedAt
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
@@ -153,17 +156,19 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== "object" || parsed === null) return undefined
     const candidate = parsed as Partial<JobMeta>
-    if (typeof candidate.startedAt !== "string" || candidate.startedAt === "") return undefined
+    const startedAt = typeof candidate.startedAt === "string" && candidate.startedAt !== "" ? candidate.startedAt : undefined
+    const queuedAt = typeof candidate.queuedAt === "number" && Number.isFinite(candidate.queuedAt) ? candidate.queuedAt : undefined
+    if (startedAt === undefined && queuedAt === undefined) return undefined
     const meta: JobMeta = {
       id,
       task: typeof candidate.task === "string" ? candidate.task : "",
       cwd: typeof candidate.cwd === "string" ? candidate.cwd : "",
       model: typeof candidate.model === "string" ? candidate.model : "",
       thinking: typeof candidate.thinking === "string" ? candidate.thinking : "",
-      startedAt: candidate.startedAt,
       pid: typeof candidate.pid === "number" && Number.isInteger(candidate.pid) ? candidate.pid : 0,
     }
-    if (typeof candidate.queuedAt === "number" && Number.isFinite(candidate.queuedAt)) meta.queuedAt = candidate.queuedAt
+    if (startedAt !== undefined) meta.startedAt = startedAt
+    if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
@@ -184,8 +189,27 @@ export function updateJobMeta(agentHome: string, id: string, patch: Partial<Omit
   return writeJobMeta(agentHome, { ...meta, ...patch })
 }
 
+export function jobStart(meta: JobMeta): string {
+  if (typeof meta.startedAt === "string" && meta.startedAt !== "") return meta.startedAt
+  if (typeof meta.queuedAt !== "number" || !Number.isFinite(meta.queuedAt)) return ""
+  const date = new Date(meta.queuedAt)
+  return Number.isFinite(date.getTime()) ? date.toISOString() : ""
+}
+
 export function isQueuedJob(meta: JobMeta): boolean {
+  if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return false
+  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return true
+  if (meta.pid !== 0) return false
   return typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)
+}
+
+export function queueWaitMs(meta: JobMeta): number | undefined {
+  if (isQueuedJob(meta)) return undefined
+  if (typeof meta.queuedAt !== "number" || !Number.isFinite(meta.queuedAt)) return undefined
+  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return undefined
+  const started = Date.parse(meta.startedAt)
+  if (!Number.isFinite(started)) return undefined
+  return Math.max(0, started - meta.queuedAt)
 }
 
 export function isProcessAlive(pid: number): boolean {
@@ -214,7 +238,7 @@ export function deriveState(meta: JobMeta): JobState {
 }
 
 export function elapsedMs(meta: JobMeta, now: number = Date.now()): number {
-  const started = Date.parse(meta.startedAt)
+  const started = Date.parse(jobStart(meta))
   if (!Number.isFinite(started)) return 0
   const end = typeof meta.exitedAt === "string" && meta.exitedAt !== "" ? Date.parse(meta.exitedAt) : now
   const span = (Number.isFinite(end) ? end : now) - started
@@ -238,7 +262,15 @@ export async function waitForJob(
 export function readJob(agentHome: string, id: string, now: number = Date.now()): JobView | undefined {
   const meta = readJobMeta(agentHome, id)
   if (meta === undefined) return undefined
-  return { ...meta, state: deriveState(meta), elapsedMs: elapsedMs(meta, now) }
+  const view: JobView = {
+    ...meta,
+    startedAt: jobStart(meta),
+    state: deriveState(meta),
+    elapsedMs: elapsedMs(meta, now),
+  }
+  const queuedMs = queueWaitMs(meta)
+  if (queuedMs !== undefined) view.queuedMs = queuedMs
+  return view
 }
 
 export function listJobIds(agentHome: string): string[] {
@@ -271,7 +303,7 @@ export function jobsByFocus(agentHome: string, now: number = Date.now()): Map<st
       id: meta.id,
       state: deriveState(meta),
       task: meta.task,
-      startedAt: meta.startedAt,
+      startedAt: jobStart(meta),
       elapsedMs: elapsedMs(meta, now),
     }
     const bucket = index.get(focusId)
