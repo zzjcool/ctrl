@@ -470,6 +470,119 @@ test("an unlimited quota makes every ready item dispatchable", () => {
   }
 })
 
+test("a zero daily quota makes all five ready items dispatchable in the idle line", () => {
+  const ready = [item("f1"), item("f2"), item("f3"), item("f4"), item("f5")]
+  const huge = (): number => 1_000_000_000
+  const h = harness(ready)
+  const day = schedulerDay(NOW)
+  for (const entry of ready) h.deps.writeAttempts(entry.id, day, 1_000_000_000)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, maxAttemptsPerDay: 0 })
+  try {
+    assert.equal(scheduler.tick(), true, "zero means no cap, so even a huge attempt count still dispatches")
+    assert.equal(h.starts.length, 1)
+  } finally {
+    scheduler.stop()
+  }
+  const k = dispatchableToday(ready, huge, Number.POSITIVE_INFINITY)
+  assert.equal(k, 5, "the unlimited cap is infinite, so every ready item is still dispatchable")
+  assert.equal(
+    schedulerIdleLine(ready.length, 0, undefined, k),
+    "scheduler idle — 5 ready (5 dispatchable today), 0 waiting",
+  )
+})
+
+test("an unreadable attempt count never turns the dispatchable count into NaN", () => {
+  const ready = [item("f1"), item("f2"), item("f3")]
+  const k = dispatchableToday(ready, () => Number.NaN, 3)
+  assert.equal(k, 0)
+  const line = schedulerIdleLine(ready.length, ready.length, undefined, k)
+  assert.equal(line, "scheduler idle — 3 ready (0 dispatchable today), 3 waiting")
+  assert.doesNotMatch(line, /NaN/)
+  const h = harness(ready)
+  const nanDeps: SchedulerDeps = { ...h.deps, readAttempts: () => Number.NaN }
+  const scheduler = createScheduler(nanDeps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+    const logged = h.logs.find((entry) => entry.startsWith("scheduler idle —"))
+    assert.equal(logged, "scheduler idle — 3 ready (0 dispatchable today), 0 waiting")
+    assert.doesNotMatch(logged ?? "", /NaN/)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("an infinite cap keeps every ready item dispatchable and never prints Infinity", () => {
+  const ready = [item("f1"), item("f2"), item("f3")]
+  const k = dispatchableToday(ready, () => 40, Number.POSITIVE_INFINITY)
+  assert.equal(k, 3)
+  const line = schedulerIdleLine(ready.length, 0, undefined, k)
+  assert.equal(line, "scheduler idle — 3 ready (3 dispatchable today), 0 waiting")
+  assert.doesNotMatch(line, /Infinity/)
+})
+
+test("an empty ready set reports zero dispatchable for every quota", () => {
+  for (const cap of [0, 1, 3, Number.POSITIVE_INFINITY, Number.NaN]) {
+    assert.equal(dispatchableToday([], () => 0, cap), 0)
+  }
+  assert.equal(
+    schedulerIdleLine(0, 4, undefined, dispatchableToday([], () => 0, Number.POSITIVE_INFINITY)),
+    "scheduler idle — 0 ready (0 dispatchable today), 4 waiting",
+  )
+  const h = harness([
+    item("f1", { blockedBy: [{ kind: "user", note: "等用户拍板" }] }),
+    item("f2", { blockedBy: [{ kind: "user", note: "等用户验收" }] }),
+  ])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 0 ready (0 dispatchable today), 2 waiting (top: user × 2)")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the dispatchable count stays inside the ready range for every input", () => {
+  const ready = [item("f1"), item("f2"), item("f3"), item("f4")]
+  const cases: Array<[string, (id: string) => number, number]> = [
+    ["every quota spent", () => 3, 3],
+    ["partly spent", (id) => (id === "f2" ? 0 : 3), 3],
+    ["no attempts at all", () => 0, 3],
+    ["unreadable attempts", () => Number.NaN, 3],
+    ["negative attempts", () => -7, 3],
+    ["fractional attempts", () => 2.5, 3],
+    ["infinite quota", () => 10, Number.POSITIVE_INFINITY],
+    ["unreadable quota", () => 0, Number.NaN],
+  ]
+  for (const [label, attemptsOf, cap] of cases) {
+    const k = dispatchableToday(ready, attemptsOf, cap)
+    assert.equal(Number.isInteger(k), true, label)
+    assert.ok(k >= 0, label)
+    assert.ok(k <= ready.length, label)
+  }
+  assert.equal(dispatchableToday([], () => -1, Number.POSITIVE_INFINITY), 0)
+  assert.equal(dispatchableToday(ready, () => Number.NaN, Number.POSITIVE_INFINITY), 0)
+  assert.equal(dispatchableToday(ready, () => 0, 0), 0, "a literal zero cap admits nothing")
+  assert.equal(
+    dispatchableToday(ready, () => -1, 0),
+    ready.length,
+    "a negative attempt count is below any cap, and cannot exceed the ready set",
+  )
+})
+
+test("the idle line without a dispatch count keeps its pre-change wording", () => {
+  assert.equal(schedulerIdleLine(0, 0, undefined), "scheduler idle — 0 ready, 0 waiting")
+  assert.equal(schedulerIdleLine(5, 0, undefined), "scheduler idle — 5 ready, 0 waiting")
+  assert.equal(schedulerIdleLine(2, 7, undefined), "scheduler idle — 2 ready, 7 waiting")
+  assert.equal(
+    schedulerIdleLine(2, 7, { kind: "job", count: 3 }),
+    "scheduler idle — 2 ready, 7 waiting (top: job × 3)",
+  )
+  assert.doesNotMatch(schedulerIdleLine(5, 4, undefined), /dispatchable today/)
+})
+
 test("nothing ready keeps both idle numbers at zero", () => {
   const h = harness([item("f1", { blockedBy: [{ kind: "user", note: "等用户拍板" }] })])
   const scheduler = createScheduler(h.deps, { debounceMs: 0 })
