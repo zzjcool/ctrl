@@ -463,13 +463,13 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     key: "recallBlockMaxChars",
     group: "tuning",
     kind: "int",
-    min: 200,
+    min: 400,
     max: 8_000,
     fallback: () => RECALL_BLOCK_MAX_CHARS,
     label: "召回块字符预算",
     unit: "字符",
     notes:
-      "召回块（带 Recalled memory: 标题的那一段）的总字符预算，包含标题和“…还有 N 条未展示”的尾巴，默认 1000 字符。调大：一次能塞进更多记忆原文，但每轮 prompt 更长、更费 token；调小：记忆被截断得更早，长条目会被裁成“…(entry truncated)”。0 不生效（最小值 200），预算至少要放得下一条条目。",
+      "召回块（带 Recalled memory: 标题的那一段）的总字符预算，包含标题和“…还有 N 条未展示”的尾巴，默认 1000 字符。调大：一次能塞进更多记忆原文，但每轮 prompt 更长、更费 token；调小：记忆被截断得更早，长条目会被裁成“…(entry truncated)”。结构地板算式：标题 16 + 换行 1 + 尾巴 53（“…(NN more withheld; use search_context for the rest)”里 N 有两位时最长）+ 一条截断条目 139（room ≥ 120 的截断门槛 + 18 的截断记号 + 1 的分隔）= 209 字符，所以最小值定在 400，留出装下标题、尾巴和至少一条截断条目的余量。0 或低于 400 都不生效（最小值 400），因为再小就一条也装不下，等于把这项设置调到保证坏掉的值。",
   },
   {
     key: "maxSearchChars",

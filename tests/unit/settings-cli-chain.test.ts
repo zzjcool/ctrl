@@ -1,16 +1,25 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
 import type { TestContext } from "node:test"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "../../src/cli/index.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS } from "../../src/jobs/runner.ts"
 import { countRunning, listJobs } from "../../src/jobs/store.ts"
 import { readMetaPrefix } from "../../src/memory/db.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
-import { SETTING_PREFIX, getIntSetting, isOverridden, setSettings } from "../../src/settings/settings.ts"
+import { settingSpec } from "../../src/settings/registry.ts"
+import { SETTING_PREFIX, SettingsError, getIntSetting, isOverridden, setSettings } from "../../src/settings/settings.ts"
 import { resetSettings } from "./settings-harness.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const CLI_SCRIPT = path.join(repoRoot, "src/cli/index.ts")
+const CLI_DEADLINE_MS = 30_000
 
 const FAKE_PI = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -87,6 +96,163 @@ function storedSettings(running: RunningServer): Record<string, string> {
   if (db === undefined) throw new Error("the agent has no memory database")
   return readMetaPrefix(db, SETTING_PREFIX)
 }
+
+interface CliRun {
+  code: number | null
+  stdout: string
+  stderr: string
+}
+
+function runCli(args: string[]): Promise<CliRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", CLI_SCRIPT, ...args], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    const deadline = setTimeout(() => {
+      child.kill("SIGKILL")
+      reject(new Error(`ctrl did not exit within ${CLI_DEADLINE_MS}ms for ${args.join(" ")}`))
+    }, CLI_DEADLINE_MS)
+    let stdout = ""
+    let stderr = ""
+    child.stdout.setEncoding("utf8")
+    child.stderr.setEncoding("utf8")
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk
+    })
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk
+    })
+    child.on("close", (code) => {
+      clearTimeout(deadline)
+      resolve({ code, stdout, stderr })
+    })
+  })
+}
+
+function refused(error: unknown, pattern: RegExp): boolean {
+  return error instanceof SettingsError && pattern.test(error.message)
+}
+
+const SEEDED_FLAGS: Array<[string, string, (flags: ReturnType<typeof parseArgs>) => number | undefined]> = [
+  ["--max-workers", "maxWorkers", (flags) => flags.maxWorkers],
+  ["--job-timeout", "jobTimeoutMinutes", (flags) => flags.jobTimeoutMinutes],
+  ["--stall-minutes", "stallMinutes", (flags) => flags.stallMinutes],
+  ["--heartbeat", "heartbeatIdleMinutes", (flags) => flags.heartbeatMinutes],
+  ["--heartbeat-budget", "heartbeatTokenBudget", (flags) => flags.heartbeatBudget],
+  ["--heartbeat-max", "heartbeatMaxPerDay", (flags) => flags.heartbeatMax],
+]
+
+test("every seeded flag accepts exactly the range the settings registry allows", () => {
+  for (const [flag, key, read] of SEEDED_FLAGS) {
+    const spec = settingSpec(key)
+    assert.ok(spec?.min !== undefined && spec.max !== undefined, `${key} needs a registry range`)
+    const min = spec.min
+    const max = spec.max
+    assert.equal(read(parseArgs([flag, String(min)])), min, `${flag} must accept the ${key} min ${min}`)
+    assert.equal(read(parseArgs([flag, String(max)])), max, `${flag} must accept the ${key} max ${max}`)
+    assert.throws(
+      () => parseArgs([flag, String(max + 1)]),
+      new RegExp(`${flag} must be between ${min} and ${max}`),
+      `${flag} ${max + 1} is above the ${key} max and must be refused, not clamped to ${max}`,
+    )
+    if (min > 0) {
+      assert.throws(
+        () => parseArgs([flag, String(min - 1)]),
+        new RegExp(`${flag} must be between ${min} and ${max}`),
+        `${flag} ${min - 1} is below the ${key} min and must be refused, not clamped to ${min}`,
+      )
+    }
+  }
+})
+
+test("ctrl refuses a flag above the registry max instead of booting with a clamped value", async () => {
+  const root = await scratchDir("ctrl-cli-refuse-max-")
+  const run = await runCli(["--stall-minutes", "10080", "--root", root, "--port", "0", "--workspace", root])
+  assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
+  assert.match(run.stderr, /--stall-minutes must be between 0 and 120/, run.stderr)
+  assert.match(run.stderr, /setting stallMinutes/, "the error must name the setting behind the flag")
+  assert.match(run.stderr, /got 10080/, "the error must echo the value that was passed")
+  assert.doesNotMatch(run.stdout, /listening on/, "a refused flag must not reach the listening server")
+  assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
+})
+
+test("ctrl refuses a flag below the registry min instead of booting with a clamped value", async () => {
+  const root = await scratchDir("ctrl-cli-refuse-min-")
+  const run = await runCli(["--max-workers", "0", "--root", root, "--port", "0", "--workspace", root])
+  assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
+  assert.match(run.stderr, /--max-workers must be between 1 and 12/, run.stderr)
+  assert.match(run.stderr, /got 0/, "the error must echo the value that was passed")
+  assert.doesNotMatch(run.stdout, /listening on/, "a refused flag must not reach the listening server")
+  assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
+})
+
+test("startServer refuses an out-of-range seed and never writes a clamped row", async () => {
+  const root = await scratchDir("ctrl-cli-seed-max-root-")
+  const work = await scratchDir("ctrl-cli-seed-max-work-")
+  const piBin = await makePi()
+  await assert.rejects(
+    boot({ root, work, piBin, stallMinutes: 10_080 }),
+    (error: unknown) => refused(error, /stallMinutes=10080 \(allowed 0\.\.120\)/),
+    "10080 used to be clamped to 120 and stored behind the user's back",
+  )
+  assert.equal(existsSync(path.join(root, "agents")), false, "a refused seed must not boot far enough to write")
+  await assert.rejects(
+    boot({ root, work, piBin, maxWorkers: 13 }),
+    (error: unknown) => refused(error, /maxWorkers=13 \(allowed 1\.\.12\)/),
+    "13 used to be clamped to 12 and stored behind the user's back",
+  )
+  const running = await boot({ root, work, piBin, stallMinutes: 120, maxWorkers: 12 })
+  try {
+    assert.equal(getIntSetting("stallMinutes"), 120, "the legal value at the max is stored as passed")
+    assert.equal(getIntSetting("maxWorkers"), 12)
+    assert.equal(storedSettings(running)["setting.stallMinutes"], "120")
+    assert.deepEqual(
+      Object.keys(storedSettings(running)).sort(),
+      ["setting.maxWorkers", "setting.stallMinutes"],
+      "the refused boots left no row of their own behind",
+    )
+  } finally {
+    await shutdown(running)
+  }
+})
+
+test("startServer refuses a seed below the registry min", async () => {
+  const root = await scratchDir("ctrl-cli-seed-min-root-")
+  const work = await scratchDir("ctrl-cli-seed-min-work-")
+  const piBin = await makePi()
+  await assert.rejects(
+    boot({ root, work, piBin, maxWorkers: 0 }),
+    (error: unknown) => refused(error, /maxWorkers=0 \(allowed 1\.\.12\)/),
+    "0 used to be clamped to 1 and stored behind the user's back",
+  )
+  await assert.rejects(
+    boot({ root, work, piBin, jobTimeoutMinutes: -5 }),
+    (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.240\)/),
+  )
+  assert.equal(existsSync(path.join(root, "agents")), false)
+})
+
+test("a seed inside the registry range is still written exactly as passed", async () => {
+  const root = await scratchDir("ctrl-cli-seed-legal-root-")
+  const work = await scratchDir("ctrl-cli-seed-legal-work-")
+  const running = await boot({ root, work, piBin: await makePi(), maxWorkers: 8, jobTimeoutMinutes: 240, stallMinutes: 120 })
+  try {
+    assert.equal(getIntSetting("maxWorkers"), 8)
+    assert.equal(getIntSetting("jobTimeoutMinutes"), 240)
+    assert.equal(getIntSetting("stallMinutes"), 120)
+    assert.equal(running.ctx.jobs.maxWorkers, 8, "the runner follows the seeded setting")
+    assert.equal(running.ctx.jobTimeoutMinutes, 240)
+    assert.equal(running.ctx.jobs.stallMinutes, 120)
+    assert.deepEqual(storedSettings(running), {
+      "setting.jobTimeoutMinutes": "240",
+      "setting.maxWorkers": "8",
+      "setting.stallMinutes": "120",
+    })
+  } finally {
+    await shutdown(running)
+  }
+})
 
 test("startServer with maxWorkers 8 lets the fourth worker start", async () => {
   const root = await scratchDir("ctrl-cli-chain-root-")
