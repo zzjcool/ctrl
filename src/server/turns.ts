@@ -12,6 +12,10 @@ export interface TurnState {
 
 export type TurnRun = (signal: AbortSignal, onDelta: LlmDelta) => Promise<void>
 
+export type TurnAbortReason = "user" | "shutdown" | "timeout"
+
+const DEFAULT_ABORT_REASON: TurnAbortReason = "user"
+
 interface TurnEntry {
   controller: AbortController
   startedAt: string
@@ -20,6 +24,7 @@ interface TurnEntry {
   thinking: string
   error?: string
   aborted: boolean
+  abortReason: TurnAbortReason
   done: Promise<void>
 }
 
@@ -44,6 +49,7 @@ export class TurnRegistry {
       partial: "",
       thinking: "",
       aborted: false,
+      abortReason: DEFAULT_ABORT_REASON,
       done: Promise.resolve(),
     }
     this.entries.set(sessionId, entry)
@@ -79,12 +85,17 @@ export class TurnRegistry {
     return true
   }
 
-  abort(sessionId: string): boolean {
+  abort(sessionId: string, reason: TurnAbortReason = DEFAULT_ABORT_REASON): boolean {
     const entry = this.entries.get(sessionId)
     if (!entry?.running) return false
     entry.aborted = true
+    entry.abortReason = reason
     entry.controller.abort()
     return true
+  }
+
+  abortReason(sessionId: string): TurnAbortReason {
+    return this.entries.get(sessionId)?.abortReason ?? DEFAULT_ABORT_REASON
   }
 
   isRunning(sessionId: string): boolean {
@@ -118,6 +129,7 @@ export class TurnRegistry {
     const running = [...this.entries.values()].filter((entry) => entry.running)
     for (const entry of running) {
       entry.aborted = true
+      entry.abortReason = "shutdown"
       entry.controller.abort()
     }
     await Promise.allSettled(running.map((entry) => entry.done))

@@ -81,6 +81,36 @@ test("shutdown aborts everything that is still running", async () => {
   await turns.shutdown()
   assert.deepEqual(aborted.sort(), ["a", "b"])
   assert.equal(turns.isRunning("a"), false)
+  assert.equal(turns.abortReason("a"), "shutdown", "the shutdown is the author of this abort, not the user")
+})
+
+test("every abort names its author and a session with no abort on record is credited to the user", async () => {
+  const turns = new TurnRegistry()
+  assert.equal(turns.abortReason("never-started"), "user", "an unknown session must not be read as a shutdown")
+
+  turns.start("s1", async (signal) => {
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve())
+    })
+  })
+  assert.equal(turns.abortReason("s1"), "user")
+  assert.equal(turns.abort("s1"), true)
+  assert.equal(turns.abortReason("s1"), "user", "a plain abort is the user pressing stop")
+  await turns.settled("s1")
+  assert.equal(turns.abortReason("s1"), "user", "the reason outlives the turn it explains")
+
+  turns.start("s2", async (signal) => {
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve())
+    })
+  })
+  assert.equal(turns.abort("s2", "timeout"), true)
+  assert.equal(turns.abortReason("s2"), "timeout")
+  await turns.settled("s2")
+
+  turns.start("s1", async () => undefined)
+  assert.equal(turns.abortReason("s1"), "user", "a new turn starts with a clean reason")
+  await turns.settled("s1")
 })
 
 test("the turn state carries the text of the running turn and drops it on both ends", async () => {
