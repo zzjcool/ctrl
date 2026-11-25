@@ -41,7 +41,7 @@ export type LlmFailureKind = "quota" | "rate-limit"
 
 export const QUOTA_ERROR_CODES = ["14018"] as const
 
-export const QUOTA_BODY_MARKERS = ["insufficient_quota", "额度", "配额"] as const
+export const QUOTA_BODY_MARKERS = ["insufficient_quota", "额度已用尽", "额度已耗尽", "配额已用尽", "配额已耗尽"] as const
 
 export interface ResolveApiKeyOptions {
   env?: NodeJS.ProcessEnv
