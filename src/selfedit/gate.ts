@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
-import { readJobLog, readJobMeta } from "../jobs/store.ts"
+import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
 import {
@@ -67,6 +67,10 @@ export const DEFAULT_VERIFY_COMMANDS = ["npm run typecheck", "npm test", "npm ru
 
 export const DEFAULT_VERIFY_TIMEOUT_MS = 600_000
 
+export const DEFAULT_VERIFY_WAIT_MS = 60_000
+
+export const DEFAULT_VERIFY_WAIT_POLL_MS = 1_000
+
 export const MAX_DIFF_CHARS = 200_000
 
 export const MAX_TEST_OUTPUT_CHARS = 20_000
@@ -126,6 +130,9 @@ export interface SelfEditGateOptions {
   agentHome?: string
   verifyCommands?: string[]
   verifyTimeoutMs?: number
+  verifyWaitMs?: number
+  verifyWaitPollMs?: number
+  runningJobs?: (agentHome: string) => number
   baseBranch?: string
   restart?: () => void
   restartBusy?: () => boolean
@@ -134,6 +141,13 @@ export interface SelfEditGateOptions {
   experience?: ExperienceRunner
   worktree?: boolean
 }
+
+export interface GateWait {
+  waitedMs: number
+  waitedForJobs: number
+}
+
+const NO_WAIT: GateWait = { waitedMs: 0, waitedForJobs: 0 }
 
 export interface SelfEditStart {
   ok: boolean
@@ -214,12 +228,15 @@ export class SelfEditGate {
   readonly repoRoot: string
   readonly verifyCommands: string[]
   readonly verifyTimeoutMs: number
+  readonly verifyWaitMs: number
+  readonly verifyWaitPollMs: number
   readonly baseBranch: string
   readonly restart: () => void
   readonly restartBusy: (() => boolean) | undefined
   private readonly runner: SelfEditRunner
   private readonly db: DatabaseSync | undefined
   private readonly agentHome: string | undefined
+  private readonly runningJobs: (agentHome: string) => number
   private readonly useWorktree: boolean
   private readonly warn: (message: string) => void
   private readonly now: () => Date
@@ -237,6 +254,15 @@ export class SelfEditGate {
       opts.verifyTimeoutMs !== undefined && Number.isFinite(opts.verifyTimeoutMs) && opts.verifyTimeoutMs > 0
         ? Math.floor(opts.verifyTimeoutMs)
         : DEFAULT_VERIFY_TIMEOUT_MS
+    this.verifyWaitMs =
+      opts.verifyWaitMs !== undefined && Number.isFinite(opts.verifyWaitMs) && opts.verifyWaitMs >= 0
+        ? Math.floor(opts.verifyWaitMs)
+        : DEFAULT_VERIFY_WAIT_MS
+    this.verifyWaitPollMs =
+      opts.verifyWaitPollMs !== undefined && Number.isFinite(opts.verifyWaitPollMs) && opts.verifyWaitPollMs >= 1
+        ? Math.floor(opts.verifyWaitPollMs)
+        : DEFAULT_VERIFY_WAIT_POLL_MS
+    this.runningJobs = opts.runningJobs ?? countRunning
     this.baseBranch = opts.baseBranch?.trim() || DEFAULT_BASE_BRANCH
     this.restart = opts.restart ?? (() => process.exit(0))
     this.restartBusy = opts.restartBusy
@@ -770,18 +796,59 @@ export class SelfEditGate {
 
   private async verify(cwd: string = this.repoRoot): Promise<ProposalTests> {
     const tests: ProposalTests = {}
+    const waited = await this.waitForRunningJobs()
     for (let index = 0; index < this.verifyCommands.length; index += 1) {
       const command = this.verifyCommands[index] as string
       const name = VERIFY_SLOTS[index] ?? `step${index}`
-      tests[name] = await this.verifyOne(command, name !== "typecheck", cwd)
+      tests[name] = await this.verifyOne(command, name !== "typecheck", cwd, waited)
     }
     return tests
   }
 
-  private async verifyOne(command: string, retry: boolean, cwd: string): Promise<ProposalTestResult> {
+  private async waitForRunningJobs(): Promise<GateWait> {
+    const agentHome = this.agentHome
+    if (agentHome === undefined) return NO_WAIT
+    const startedAt = Date.now()
+    let running: number
+    try {
+      running = this.runningJobs(agentHome)
+    } catch (error) {
+      this.warn(`gate could not count the running jobs, so it verified without waiting: ${errorMessage(error)}`)
+      return NO_WAIT
+    }
+    const waitedForJobs = Math.floor(running)
+    if (!Number.isFinite(running) || waitedForJobs <= 0) return NO_WAIT
+    while (true) {
+      const remaining = this.verifyWaitMs - (Date.now() - startedAt)
+      if (remaining <= 0) break
+      await sleep(Math.min(this.verifyWaitPollMs, remaining))
+      try {
+        running = this.runningJobs(agentHome)
+      } catch (error) {
+        this.warn(
+          `gate could not count the running jobs after waiting ${waitedSeconds(Date.now() - startedAt)}s, so it verified anyway: ${errorMessage(error)}`,
+        )
+        return { waitedMs: Date.now() - startedAt, waitedForJobs }
+      }
+      if (!Number.isFinite(running) || Math.floor(running) <= 0) break
+    }
+    const waitedMs = Date.now() - startedAt
+    const stillRunning = Number.isFinite(running) ? Math.floor(running) : 0
+    const note = stillRunning > 0 ? `, ${stillRunning} still running — verifying anyway` : ""
+    this.warn(`gate waited ${waitedSeconds(waitedMs)}s for ${waitedForJobs} running jobs${note}`)
+    return { waitedMs, waitedForJobs }
+  }
+
+  private async verifyOne(
+    command: string,
+    retry: boolean,
+    cwd: string,
+    waited: GateWait,
+  ): Promise<ProposalTestResult> {
     const first = await this.runVerify(command, cwd)
-    if (first.ok || !retry) return first
-    return await this.runVerify(command, cwd)
+    if (first.ok || !retry) return { ...first, ...waited, attempts: 1 }
+    const second = await this.runVerify(command, cwd)
+    return { ...second, ...waited, attempts: 2 }
   }
 
   private async runVerify(command: string, cwd: string = this.repoRoot): Promise<ProposalTestResult> {
@@ -922,6 +989,14 @@ function sameDirectory(a: string, b: string): boolean {
   } catch {
     return a === b
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function waitedSeconds(ms: number): string {
+  return (Math.round(ms / 100) / 10).toFixed(1)
 }
 
 function stoppedByTimeout(agentHome: string | undefined, jobId: string, exit: SelfEditExit): boolean {

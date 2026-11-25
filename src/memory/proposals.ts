@@ -44,6 +44,9 @@ export interface ProposalTestResult {
   ok: boolean
   output?: string
   durationMs?: number
+  attempts?: 1 | 2
+  waitedMs?: number
+  waitedForJobs?: number
 }
 
 export type ProposalTests = Record<string, ProposalTestResult>
@@ -234,12 +237,22 @@ export function parseProposalTests(raw: unknown): ProposalTests | undefined {
     if (typeof value !== "object" || value === null) continue
     const record = value as Record<string, unknown>
     if (typeof record.ok !== "boolean") continue
+    const attempts = record.attempts
+    const waitedMs = finiteNumber(record.waitedMs)
+    const waitedForJobs = finiteNumber(record.waitedForJobs)
     tests[name] = {
       ok: record.ok,
       ...(typeof record.output === "string" ? { output: record.output } : {}),
+      ...(waitedMs !== undefined ? { waitedMs } : {}),
+      ...(waitedForJobs !== undefined ? { waitedForJobs } : {}),
+      ...(attempts === 1 || attempts === 2 ? { attempts } : {}),
     }
   }
   return Object.keys(tests).length > 0 ? tests : undefined
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
 function clampLimit(requested: number | undefined): number {

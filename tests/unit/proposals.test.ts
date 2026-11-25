@@ -214,7 +214,7 @@ test("a green verification run records the proposal, the diffstat and the commit
 
   const proposal = await gate.handleExit({ id: started.jobId ?? "", code: 0 })
   assert.ok(proposal)
-  assert.deepEqual(proposal.tests, { typecheck: { ok: true } })
+  assert.deepEqual(proposal.tests, { typecheck: { ok: true, attempts: 1, waitedMs: 0, waitedForJobs: 0 } })
   assert.equal(proposal.status, "open")
   assert.equal(proposal.task, task)
   assert.match(String(proposal.diffstat), /answer\.txt/)
