@@ -653,6 +653,41 @@ test("the read counters separate zero-SQL hits from whole-table reads so the imp
   assert.equal(stats.incremental, true)
 })
 
+test("each read names the statement that answered it, so a fresh store reads a window where a warm one reads a hit", async () => {
+  const { home, session } = await seededHome()
+  seed(session, 20)
+  __resetAgentSessionCacheForTests()
+  __resetEventsReadStatsForTests()
+
+  const cold = poll(home, "?since=5")
+  assert.equal(cold.read, "window", "a store with no snapshot yet answers the page from the window statement, not the whole table")
+  assert.equal(cold.page.events.length, 16)
+
+  const repaired = poll(home, "?since=5")
+  assert.equal(repaired.read, "full", "the second miss repairs the snapshot with one whole-table read")
+  assert.deepStrictEqual(repaired.page, cold.page, "the repair serves the same page the window did")
+
+  const warm = poll(home, "?since=5")
+  assert.equal(warm.read, "hit", "the repaired snapshot answers the next poll without sql")
+  assert.deepStrictEqual(warm.page, cold.page)
+
+  openSession(LOG_ID, { home }).appendUserMessage(bulky("named read"))
+  const grown = poll(home, "?since=5")
+  assert.equal(grown.read, "incr", "a row appended elsewhere is caught up by the incremental statement")
+  assert.equal(grown.page.total, cold.page.total + 1)
+  assert.equal(poll(home, "?since=5").read, "hit", "and the poll after the catch-up is a plain snapshot read again")
+
+  __resetAgentSessionCacheForTests()
+  assert.equal(poll(home, "?since=0").read, "full", "an unpaged poll on a cold instance names its whole-table read")
+  assert.equal(poll(home, "?since=0").read, "hit", "and the next unpaged poll costs no sql")
+
+  const stats = eventsReadStats()
+  assert.equal(stats.window.reads, 1, "only the fresh page read went through the window statement")
+  assert.equal(stats.hit.reads, 2, "two paged hits, since the counter only bills paged snapshot reads while the field names every one")
+  assert.equal(stats.incr.reads, 1)
+  assert.equal(stats.full.reads, 2, "the repair and the cold unpaged fill")
+})
+
 test("a page read that found no snapshot repairs one instead of falling back to the window statement forever", async () => {
   const { home, session } = await seededHome()
   seed(session, 40)

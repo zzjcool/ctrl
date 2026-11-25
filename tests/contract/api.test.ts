@@ -381,6 +381,7 @@ interface Stream {
   events: SessionEvent[]
   total: number
   since: number
+  read: string
   turn: { running: boolean; error?: string; aborted?: boolean; startedAt?: string; partial?: string }
 }
 
@@ -905,24 +906,16 @@ test("GET /api/events/stats reports the read counters and refuses a write, so th
   assert.equal(body.eventsReads.hit.ms, 0, "a hit does no sql, so it costs no sql time")
 
   await eventsStream("?since=0")
-  const before = (await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }
-  await eventsStream("?since=1")
-  await eventsStream("?since=1")
-  const after = (await api("GET", "/api/events/stats")).json as { eventsReads: Record<string, any> }
-  assert.equal(
-    after.eventsReads.full.reads,
-    before.eventsReads.full.reads,
-    "repeat polls must never re-run the whole-table read",
-  )
-  assert.ok(
-    after.eventsReads.hit.reads >= before.eventsReads.hit.reads + 1,
-    "a background write may evict the cache between the polls, so only the floor is guaranteed",
-  )
-  assert.equal(
-    (after.eventsReads.hit.reads + after.eventsReads.incr.reads) - (before.eventsReads.hit.reads + before.eventsReads.incr.reads),
-    2,
-    "each poll is either a hit or one incremental catch-up, never a window re-read",
-  )
+  const first = await eventsStream("?since=1")
+  const second = await eventsStream("?since=1")
+  for (const [label, poll] of [["first", first], ["second", second]] as const) {
+    assert.equal(
+      poll.read === "hit" || poll.read === "incr",
+      true,
+      `the ${label} poll is answered from the snapshot or caught up incrementally, never by a whole-table read, got ${String(poll.read)}`,
+    )
+  }
+  assert.equal(first.read === "hit" || second.read === "hit", true, `the two polls re-read nothing, got ${first.read} then ${second.read}`)
 
   const wrote = await api("POST", "/api/events/stats", {})
   assert.equal(wrote.status, 405)
