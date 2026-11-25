@@ -1,12 +1,17 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { isQuotaBody } from "../engine/llm.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
 export const PENDING_TURNS_FILE = "pending-turns.json"
 
 export const MAX_PENDING_ATTEMPTS = 3
 
+export const MAX_PENDING_TURNS = 5
+
 export const PENDING_RETRY_MS = 30_000
+
+export const ABORTED_TURN_ERROR = "turn aborted before it finished"
 
 export interface PendingTurn {
   text: string
@@ -50,21 +55,92 @@ function writeAll(agentHome: string, turns: PendingTurn[]): void {
   }
 }
 
+function attemptsLimit(): number {
+  return getIntSetting("maxPendingAttempts")
+}
+
+function httpBody(message: string): string {
+  const match = /HTTP \d{3} from \S+: ([\s\S]*)$/.exec(message)
+  return match?.[1] ?? message
+}
+
+function isPermanentFailure(message: string | undefined): boolean {
+  if (message === undefined || message === "") return false
+  return isQuotaBody(message) || isQuotaBody(httpBody(message))
+}
+
+function isSpent(turn: PendingTurn, maxAttempts: number): boolean {
+  return turn.attempts >= maxAttempts || isPermanentFailure(turn.lastError)
+}
+
+function attemptsLabel(count: number): string {
+  return count === 1 ? "1 attempt" : `${count} attempts`
+}
+
+function warn(line: string): void {
+  process.stderr.write(`ctrl: ${line}\n`)
+}
+
+function warnDrop(turn: PendingTurn): void {
+  const reason = isPermanentFailure(turn.lastError) ? "a permanent error" : attemptsLabel(turn.attempts)
+  warn(`dropping pending turn after ${reason}: ${turn.lastError}`)
+}
+
+function removeTurn(turns: PendingTurn[], target: PendingTurn): void {
+  const index = turns.indexOf(target)
+  if (index >= 0) turns.splice(index, 1)
+}
+
+function countAttempt(target: PendingTurn, error: string, now: Date): void {
+  target.attempts += 1
+  target.at = now.toISOString()
+  target.lastError = error
+}
+
+function evictTurn(turns: PendingTurn[], maxAttempts: number): void {
+  const spent = turns.findIndex((turn) => isSpent(turn, maxAttempts))
+  const index = spent >= 0 ? spent : 0
+  const dropped = turns[index]
+  if (dropped === undefined) return
+  turns.splice(index, 1)
+  if (spent >= 0) warn(`evicting an exhausted pending turn to make room: ${dropped.text}`)
+  else warn(`evicting the oldest retryable pending turn: ${dropped.text}`)
+}
+
+function pruneSpent(agentHome: string): PendingTurn[] {
+  const maxAttempts = attemptsLimit()
+  const turns = readAll(agentHome)
+  const kept = turns.filter((turn) => !isSpent(turn, maxAttempts))
+  if (kept.length === turns.length) return turns
+  for (const turn of turns) if (isSpent(turn, maxAttempts)) warnDrop(turn)
+  writeAll(agentHome, kept)
+  return kept
+}
+
 export function listPendingTurns(agentHome: string): PendingTurn[] {
   return readAll(agentHome)
 }
 
-export function enqueuePendingTurn(agentHome: string, input: { text: string; origin: string; error: string }, now = new Date()): PendingTurn | undefined {
+export function enqueuePendingTurn(
+  agentHome: string,
+  input: { text: string; origin: string; error: string },
+  now = new Date(),
+): PendingTurn | undefined {
   if (input.text.trim() === "") return undefined
+  const maxAttempts = attemptsLimit()
   const turns = readAll(agentHome)
   const existing = turns.find((turn) => turn.text === input.text)
   if (existing !== undefined) {
-    existing.attempts += 1
-    existing.lastError = input.error
+    countAttempt(existing, input.error, now)
+    if (isSpent(existing, maxAttempts)) {
+      removeTurn(turns, existing)
+      warnDrop(existing)
+      writeAll(agentHome, turns)
+      return undefined
+    }
     writeAll(agentHome, turns)
     return existing
   }
-  if (turns.length >= 5) turns.shift()
   const created: PendingTurn = {
     text: input.text,
     origin: input.origin,
@@ -72,19 +148,34 @@ export function enqueuePendingTurn(agentHome: string, input: { text: string; ori
     at: now.toISOString(),
     lastError: input.error,
   }
+  if (isSpent(created, maxAttempts)) {
+    warnDrop(created)
+    return undefined
+  }
+  if (turns.length >= MAX_PENDING_TURNS) evictTurn(turns, maxAttempts)
   turns.push(created)
   writeAll(agentHome, turns)
   return created
 }
 
-export function takeRetryableTurn(agentHome: string): PendingTurn | undefined {
-  const maxAttempts = getIntSetting("maxPendingAttempts")
-  return readAll(agentHome).find((turn) => turn.attempts < maxAttempts)
+export function noteAbortedTurn(agentHome: string, text: string, now = new Date()): void {
+  const maxAttempts = attemptsLimit()
+  const turns = readAll(agentHome)
+  const existing = turns.find((turn) => turn.text === text)
+  if (existing === undefined) return
+  countAttempt(existing, ABORTED_TURN_ERROR, now)
+  if (isSpent(existing, maxAttempts)) {
+    removeTurn(turns, existing)
+    warnDrop(existing)
+    writeAll(agentHome, turns)
+    return
+  }
+  writeAll(agentHome, turns)
 }
 
-export function exhaustedTurns(agentHome: string): PendingTurn[] {
-  const maxAttempts = getIntSetting("maxPendingAttempts")
-  return readAll(agentHome).filter((turn) => turn.attempts >= maxAttempts)
+export function takeRetryableTurn(agentHome: string): PendingTurn | undefined {
+  const maxAttempts = attemptsLimit()
+  return pruneSpent(agentHome).find((turn) => turn.attempts < maxAttempts)
 }
 
 export function dropPendingTurn(agentHome: string, text: string): void {

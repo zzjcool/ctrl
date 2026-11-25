@@ -9,6 +9,7 @@ import { createChatCompletionsClient } from "../../src/engine/llm.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { runTurn } from "../../src/server/agent-routes.ts"
+import { enqueuePendingTurn, listPendingTurns } from "../../src/server/pending-turns.ts"
 import {
   __resetSlowOpForTests,
   __setSlowThresholdForTests,
@@ -240,6 +241,49 @@ test("turn.sse counts chunks and the largest gap between them", async () => {
   const chunks = Number(/chunks=(\d+)/.exec(line)?.[1])
   assert.equal(chunks, 4, "every sse chunk is counted once")
   assert.match(lineFor("turn.ttfb"), /^slow: turn\.ttfb [\d.]+ms$/)
+})
+
+test("an aborted turn counts as an attempt so the retry loop cannot spin forever", async () => {
+  const session = await newSession()
+  const home = session.dir.split("/sessions/")[0] ?? session.dir
+  enqueuePendingTurn(home, { text: "被中断的一轮", origin: "heartbeat", error: "HTTP 429" })
+  const controller = new AbortController()
+  controller.abort()
+  const fake = fetchQueue([streamOf([{ text: textChunk("never", "stop") }, { text: DONE }])])
+  const client = createChatCompletionsClient({
+    baseUrl: "http://fake.local/v1",
+    model: "fake-model",
+    apiKey: "test-key",
+    fetch: fake.fetch,
+    sleep: async () => {},
+    attempts: 1,
+  })
+  const ctx = fakeContext(home, client, [])
+
+  await runTurn(ctx, session, "被中断的一轮", controller.signal, "heartbeat")
+  const turns = listPendingTurns(home)
+  assert.equal(turns.length, 1, "an aborted retry must not silently vanish")
+  assert.equal(turns[0]?.attempts, 2, "an abort has to count as one more attempt")
+})
+
+test("a successful turn clears its pending entry without anyone calling dropPendingTurn", async () => {
+  const session = await newSession()
+  const home = session.dir.split("/sessions/")[0] ?? session.dir
+  enqueuePendingTurn(home, { text: "会成功", origin: "turn", error: "HTTP 429" })
+  assert.equal(listPendingTurns(home).length, 1)
+  const fake = fetchQueue([streamOf([{ text: textChunk("ok", "stop") }, { text: DONE }])])
+  const client = createChatCompletionsClient({
+    baseUrl: "http://fake.local/v1",
+    model: "fake-model",
+    apiKey: "test-key",
+    fetch: fake.fetch,
+    sleep: async () => {},
+    attempts: 1,
+  })
+  const ctx = fakeContext(home, client, [])
+
+  await runTurn(ctx, session, "会成功", new AbortController().signal, "turn")
+  assert.deepEqual(listPendingTurns(home), [], "a finished turn is cleared by the turn path itself")
 })
 
 test("no stage is recorded when the switch is off", async () => {
