@@ -127,8 +127,8 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 
 **「重跑一次就绿」不是答案，是症状。** 闸门确实有重跑兜底，但兜底是静默的：
 `src/selfedit/gate.ts` 的 `verifyOne` 第一次红就原样再跑一次，返回**第二次**的结果；
-而 `ProposalTestResult` 只有 `ok / output / durationMs` 三个字段，没有任何地方记下
-「第一次红过」。于是一次 flake 在 commit、在数据库、在任何报表里都不留痕——只有这张表记着它。
+而测试结果的记录结构里没有「第一次红过」这个概念，重跑后失败痕迹不落盘。于是一次 flake
+在 commit、在数据库、在任何报表里都不留痕——只有这张表记着它。
 
 环境事实：Node `--test` 默认并发 = `availableParallelism() - 1`（本机 10 核 → **9 路并行**），
 全仓没有一处传 `--test-concurrency`。机器一忙，9 个测试文件就在互相拉长对方的等待时间，
@@ -147,9 +147,10 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 
 | 文件 | 测试名 | 触发条件 | 实测频率 | 状态 |
 | --- | --- | --- | --- | --- |
-| `tests/contract/api.test.ts:923` | `GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible` | 断言全局计数器的**绝对值**（模块级共享状态），同进程里别的轮询先读了一次就 `2 !== 3` | 修前 2 次（`nocache.log`、`reverse-contract.log`，各是单文件 28 条里红 1 条）；修后 **76 连跑 0 次** | **已修**：改断言单次请求的读取种类（响应新增 `read` 字段），不再比绝对值；复测 10 次串行 + 3 进程并行全绿 |
-| `tests/contract/api.test.ts:879` | `event paging caps at 200, since returns the first seq and before outranks tail` | 断言「两次读之间 total 不变」（906 行 `assert.equal(fromSeq.total, total)`）；后台还在追加事件时就红 | **4/63**（`c-after-full-5.log` `213 !== 210`、`v-c-3.log` `212 !== 210`、`pre-c-8.log` `214 !== 213`、`pre-c-10.log` deep-equal 200 条长度不符）；本轮 8 次复跑 0 次 | **未修**，断言仍在。最值得先处理：四次都是「读之间日志又长了」 |
-| `tests/contract/api.test.ts:563` | `GET /api/usage answers a zeroed window on a fresh ledger` | 机器繁忙/并行时「空账本」不再是空的：实际拿到 `calls: 1, promptTokens: 1, completionTokens: 1` | **1/63**（`c1.log` 13:10）；同一分钟后的 `c2.log`（13:11）和 `v-c.log`（13:35）都 53/53 全绿 | **未修** |
+| `tests/contract/api.test.ts:923` | `GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible` | `got full`——同进程里另一次轮询把整表重放了一遍，这次请求没能走快照或增量读 | **2 次 / 共 63 次 contract 运行**（`nocache.log` 的 `sessionCache === true`、`reverse-contract.log` 的 `got full`；各自是单文件跑 `api.test.ts` 29 条里红 1 条） | **会红，原因已查清但未修死**：`got full` 仍在，不算进「已修」的绿账。这 2 次也不是「修前证据」——`nocache.log` 是一次故意的 `CTRL_AGENT_SESSION_CACHE=0` 跑，**不是 flake**；`reverse-contract.log` 是修后反向验证时人为改坏实现造成的。**这条测试从未红在「计数器绝对值」上**：那个「期望 2、实际 3」的绝对值不等串属于 `tests/unit/scheduler-readiness.test.ts` 的「a held dispatcher speaks on a new reason and again after ten quiet minutes」，两回事，不要混。`a609d96` 把断言改成单次请求的读取种类（响应新增 `read` 字段），但没堵死 `got full` 这条路；修后 6 份落盘日志里 5 绿 1 红（红的就是 `got full`） |
+| `tests/contract/api.test.ts:879` | `event paging caps at 200, since returns the first seq and before outranks tail` | 断言「两次读之间 total 不变」（`tests/contract/api.test.ts:906` 的 `assert.equal(fromSeq.total, total)`）；后台还在追加事件时就红 | **4/63**（`c-after-full-5.log` `213 !== 210`、`v-c-3.log` `212 !== 210`、`pre-c-8.log` `214 !== 213`、`pre-c-10.log` seq 数组整体偏移：期望 `[207,208,209]` vs 实际 `[210,211,212]`，这是 `?tail=3` 的三元数组）；本轮 8 次复跑 0 次 | **未修**，断言仍在。最值得先处理：四次都是「读之间日志又长了」 |
+| `tests/contract/api.test.ts:563` | `GET /api/usage answers a zeroed window on a fresh ledger` | 机器繁忙/并行时「空账本」不再是空的：实际拿到 `calls: 1, promptTokens: 1, completionTokens: 1` | **1/63**（`c1.log` 13:10）；同一分钟后的 `c2.log`（13:11）和 `v-c.log`（13:42，908 行）都 53/53 全绿 | **未修** |
+| `tests/unit/proposal-lifecycle.test.ts` | `a worker that changes nothing records a failed proposal instead of an open one` | 机器有负载时（闸门验证与其它 worker job 抢 CPU） | **2 次失败 / 该轮 unit 运行 1 次**：某轮 unit 跑出 `# pass 1275 # fail 2`，随后重跑全绿 | **未修** |
 | `tests/e2e/agent.test.ts`、`tests/e2e/settings-ui.test.ts` | **未定位到具体用例** | 负载（`npm test` 在跑 + 2 个 worker 在编译） | **1 次**：单次 **27 pass / 1 fail**；空闲复跑 28/28 | **未定位**：当时只留了计数、没留失败用例名，事后无法反推 |
 
 判定方法：先看 `uptime`，load average 接近 10 时任何红都先按可疑处理；然后在**一个空闲
@@ -160,8 +161,9 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 
 维护约定：新增一条要四件事——文件（带行号）+ 测试名 + 触发条件 + 实测频率，频率写
 「N 次 / 共 M 次运行」，不写「偶尔」（那种词三个月后等于没写）。**修好后不删记录**，改成
-「已修 + 修复方式 + 复测次数」：`GET /api/events/stats …` 是在断言从绝对值改成「单次读取
-种类」之后才稳的，下次谁再动计数器语义，它第一个红。
+「已修 + 修复方式 + 复测次数」，另外写清还剩哪些情况会红：`GET /api/events/stats …` 现在断言的是
+单次请求的读取种类（响应新增 `read` 字段），但 `got full` 那条路没堵死——下次谁再动计数器语义或分页
+语义，它第一个红。
 
 处理顺序（结论先说：**让验证在安静环境跑，比让测试容忍噪音简单得多**）：跑前看负载 →
 给 script 加 `--test-concurrency=1`（要改 `package.json` 的 `scripts`，属保护路径，需人工
