@@ -35,12 +35,13 @@ import {
   DEFAULT_SWEEP_INTERVAL_MS,
   startServer,
 } from "../server/server.ts"
+import type { ServerConfig } from "../server/server.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
 import { settingSpec } from "../settings/registry.ts"
 
 export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "help" | "version"
 
-interface Flags {
+export interface Flags {
   mode: Mode
 
   name?: string
@@ -508,6 +509,65 @@ async function dreamCommand(flags: Flags): Promise<number> {
   }
 }
 
+export const DEFAULT_RESTART_TIMEOUT_MS = 10_000
+
+export interface RestartOptions {
+  exit?: (code: number) => void
+  log?: (line: string) => void
+  timeoutMs?: number
+}
+
+export function createGracefulRestart(close: () => Promise<void>, opts: RestartOptions = {}): () => void {
+  const exit = opts.exit ?? ((code: number) => process.exit(code))
+  const log = opts.log ?? ((line: string) => process.stdout.write(line))
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RESTART_TIMEOUT_MS
+  let started = false
+  return () => {
+    if (started) return
+    started = true
+    log("\nctrl: self-edit restart — closing\n")
+    let timer: NodeJS.Timeout | undefined
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs)
+    })
+    const closing = close().then(
+      () => "closed" as const,
+      (error: unknown) => {
+        log(`ctrl: close failed during restart: ${errorMessage(error)} — exiting anyway\n`)
+        return "closed" as const
+      },
+    )
+    void Promise.race([closing, deadline]).then((outcome) => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (outcome === "timeout") log(`ctrl: close did not finish within ${timeoutMs}ms — exiting anyway\n`)
+      exit(0)
+    })
+  }
+}
+
+export function serveServerConfig(flags: Flags, root: string, workspace: string, restart: () => void): ServerConfig {
+  return {
+    root,
+    agent: flags.agent,
+    port: flags.port,
+    ...(flags.host !== undefined ? { host: flags.host } : {}),
+    workspace,
+    piBin: flags.piBin,
+    piProvider: flags.piProvider,
+    ...(flags.piExtension !== "" ? { piExtension: flags.piExtension } : {}),
+    ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
+    ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
+    ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
+    maxSteps: flags.maxSteps,
+    ...(flags.heartbeatMinutes !== undefined ? { heartbeatIdleMinutes: flags.heartbeatMinutes } : {}),
+    ...(flags.heartbeatBudget !== undefined ? { heartbeatBudget: flags.heartbeatBudget } : {}),
+    ...(flags.heartbeatMax !== undefined ? { heartbeatMaxPerDay: flags.heartbeatMax } : {}),
+    ...(flags.model !== undefined ? { model: flags.model } : {}),
+    ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
+    selfEdit: { restart },
+  }
+}
+
 async function serveCommand(flags: Flags): Promise<number> {
   let root: string
   try {
@@ -521,26 +581,10 @@ async function serveCommand(flags: Flags): Promise<number> {
   const workspace = flags.workspace ?? process.cwd()
 
   let running
+  const restartClose: { close?: () => Promise<void> } = {}
+  const restart = createGracefulRestart(() => restartClose.close?.() ?? Promise.resolve())
   try {
-    running = await startServer({
-      root,
-      agent: flags.agent,
-      port: flags.port,
-      ...(flags.host !== undefined ? { host: flags.host } : {}),
-      workspace,
-      piBin: flags.piBin,
-      piProvider: flags.piProvider,
-      ...(flags.piExtension !== "" ? { piExtension: flags.piExtension } : {}),
-      ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
-      ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
-      ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
-      maxSteps: flags.maxSteps,
-      ...(flags.heartbeatMinutes !== undefined ? { heartbeatIdleMinutes: flags.heartbeatMinutes } : {}),
-      ...(flags.heartbeatBudget !== undefined ? { heartbeatBudget: flags.heartbeatBudget } : {}),
-      ...(flags.heartbeatMax !== undefined ? { heartbeatMaxPerDay: flags.heartbeatMax } : {}),
-      ...(flags.model !== undefined ? { model: flags.model } : {}),
-      ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
-    })
+    running = await startServer(serveServerConfig(flags, root, workspace, restart))
   } catch (error) {
     if (error instanceof AgentError) return report(error)
     if (isPortInUse(error)) {
@@ -552,6 +596,8 @@ async function serveCommand(flags: Flags): Promise<number> {
     process.stderr.write(`ctrl: failed to start: ${errorMessage(error)}\n`)
     return 1
   }
+
+  restartClose.close = () => running.close()
 
   if (process.env.CTRL_LOOP_LAG === "1") startLoopLagMonitor({ tasks: () => describeRunningTasks(running.ctx, LOG_ID) })
 
