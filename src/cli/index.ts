@@ -545,6 +545,31 @@ export function createGracefulRestart(close: () => Promise<void>, opts: RestartO
   }
 }
 
+export interface SignalShutdownOptions {
+  exit?: (code: number) => void
+  log?: (line: string) => void
+  fail?: (line: string) => void
+}
+
+export function createSignalShutdown(
+  close: () => Promise<void>,
+  opts: SignalShutdownOptions = {},
+): (signal: string) => void {
+  const exit = opts.exit ?? ((code: number) => process.exit(code))
+  const log = opts.log ?? ((line: string) => process.stdout.write(line))
+  const fail = opts.fail ?? ((line: string) => process.stderr.write(line))
+  return (signal: string) => {
+    log(`\nctrl: ${signal} — closing\n`)
+    void close().then(
+      () => exit(0),
+      (error: unknown) => {
+        fail(`ctrl: close failed during ${signal}: ${errorMessage(error)} — exiting anyway\n`)
+        exit(0)
+      },
+    )
+  }
+}
+
 export function serveServerConfig(flags: Flags, root: string, workspace: string, restart: () => void): ServerConfig {
   return {
     root,
@@ -616,10 +641,7 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  directory: ${running.ctx.agentHome}\n`,
   )
 
-  const shutdown = (signal: string) => {
-    process.stdout.write(`\nctrl: ${signal} — closing\n`)
-    void running.close().then(() => process.exit(0))
-  }
+  const shutdown = createSignalShutdown(() => running.close())
   process.once("SIGINT", () => shutdown("SIGINT"))
   process.once("SIGTERM", () => shutdown("SIGTERM"))
 
