@@ -201,7 +201,7 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
     }
     const idle = captured.find((line) => line.includes("scheduler idle —"))
     assert.ok(idle !== undefined, JSON.stringify(captured))
-    assert.ok(idle.startsWith("ctrl: scheduler idle — 0 ready, 1 waiting"), idle)
+    assert.ok(idle.startsWith("ctrl: scheduler idle — 0 ready (0 dispatchable today), 1 waiting"), idle)
     assert.ok(idle.includes("(top: user × 1)"), idle)
     assert.equal(llm.calls.length, 0, "an idle scheduler never starts a turn")
   } finally {

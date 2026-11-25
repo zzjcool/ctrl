@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import {
   createScheduler,
+  dispatchableToday,
   pickNext,
   schedulerAttemptKey,
   schedulerBudgetState,
@@ -130,7 +131,7 @@ test("no ready item means no turn, and the idle log counts what is waiting", () 
     assert.equal(scheduler.stats().dispatched, 0)
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
     assert.ok(idle !== undefined, JSON.stringify(h.logs))
-    assert.ok(idle.includes("scheduler idle — 0 ready, 3 waiting"), idle)
+    assert.ok(idle.includes("scheduler idle — 0 ready (0 dispatchable today), 3 waiting"), idle)
     assert.ok(idle.includes("(top: user × 3)"), idle)
   } finally {
     scheduler.stop()
@@ -404,7 +405,7 @@ test("an idle line names the kind that blocks the most waiting items", () => {
   try {
     assert.equal(scheduler.tick(), false)
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
-    assert.equal(idle, "scheduler idle — 0 ready, 2 waiting (top: job × 2)")
+    assert.equal(idle, "scheduler idle — 0 ready (0 dispatchable today), 2 waiting (top: job × 2)")
   } finally {
     scheduler.stop()
   }
@@ -420,10 +421,74 @@ test("the idle line counts the ready candidates instead of a fixed zero", () => 
     assert.equal(scheduler.tick(), false, "both items already spent today's attempts")
     assert.deepEqual(h.starts, [])
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
-    assert.equal(idle, "scheduler idle — 2 ready, 0 waiting")
+    assert.equal(idle, "scheduler idle — 2 ready (0 dispatchable today), 0 waiting")
   } finally {
     scheduler.stop()
   }
+})
+
+test("the idle line says how many ready items can still be dispatched today", () => {
+  const items = [item("f1"), item("f2"), item("f3"), item("f4"), item("f5")]
+  const h = harness(items)
+  const day = schedulerDay(NOW)
+  for (const entry of items) h.deps.writeAttempts(entry.id, day, 3)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false, "every ready item spent today's quota")
+    assert.deepEqual(h.starts, [])
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 5 ready (0 dispatchable today), 0 waiting")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a partly spent quota counts per ready item", () => {
+  const ready = [item("f1"), item("f2"), item("f3")]
+  const spent = (id: string): number => (id === "f3" ? 0 : 3)
+  assert.equal(dispatchableToday(ready, spent, 3), 1)
+  assert.equal(dispatchableToday(ready, spent, 4), 3)
+  assert.equal(dispatchableToday(ready, noAttempts, 3), 3)
+  assert.equal(
+    schedulerIdleLine(ready.length, 0, undefined, 1),
+    "scheduler idle — 3 ready (1 dispatchable today), 0 waiting",
+  )
+})
+
+test("an unlimited quota makes every ready item dispatchable", () => {
+  const ready = [item("f1"), item("f2"), item("f3")]
+  assert.equal(dispatchableToday(ready, () => 40, Number.POSITIVE_INFINITY), 3)
+  const h = harness(ready)
+  const day = schedulerDay(NOW)
+  for (const entry of ready) h.deps.writeAttempts(entry.id, day, 40)
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 0 })
+  try {
+    assert.equal(scheduler.tick(), true, "zero attempts per day means no cap at all")
+    assert.equal(h.starts.length, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("nothing ready keeps both idle numbers at zero", () => {
+  const h = harness([item("f1", { blockedBy: [{ kind: "user", note: "等用户拍板" }] })])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.starts, [])
+    const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
+    assert.equal(idle, "scheduler idle — 0 ready (0 dispatchable today), 1 waiting (top: user × 1)")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the idle line keeps its old wording when no dispatch count is passed", () => {
+  assert.equal(schedulerIdleLine(3, 2, undefined), "scheduler idle — 3 ready, 2 waiting")
+  assert.equal(
+    schedulerIdleLine(0, 4, { kind: "job", count: 3 }),
+    "scheduler idle — 0 ready, 4 waiting (top: job × 3)",
+  )
 })
 
 test("an idle line with nothing ready keeps a true zero", () => {
@@ -443,7 +508,7 @@ test("an idle line with nothing ready keeps a true zero", () => {
   try {
     assert.equal(scheduler.tick(), false)
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
-    assert.equal(idle, "scheduler idle — 0 ready, 2 waiting (top: signal × 2)")
+    assert.equal(idle, "scheduler idle — 0 ready (0 dispatchable today), 2 waiting (top: signal × 2)")
   } finally {
     scheduler.stop()
   }
@@ -470,7 +535,7 @@ test("the idle line splits one ready item from three blocked ones", () => {
   try {
     assert.equal(scheduler.tick(), false)
     const idle = h.logs.find((line) => line.startsWith("scheduler idle —"))
-    assert.equal(idle, "scheduler idle — 1 ready, 3 waiting (top: user × 2)")
+    assert.equal(idle, "scheduler idle — 1 ready (0 dispatchable today), 3 waiting (top: user × 2)")
   } finally {
     scheduler.stop()
   }
