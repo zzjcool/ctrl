@@ -9,8 +9,8 @@ export const HEARTBEAT_FOCUS_LINES = 5
 export const DEFAULT_HEARTBEAT_IDLE_MINUTES = 60
 export const DEFAULT_HEARTBEAT_TOKEN_BUDGET = 2_500_000
 export const DEFAULT_HEARTBEAT_MAX_PER_DAY = 4
-export const DEFAULT_HEARTBEAT_TICK_MS = 3_600_000
-export const DEFAULT_HEARTBEAT_SAFETY_MS = 60 * 60_000
+export const DEFAULT_HEARTBEAT_TICK_MS = 60_000
+export const DEFAULT_HEARTBEAT_SAFETY_MS = 5 * 60_000
 
 export const HEARTBEAT_INSTRUCTION =
   "Decide whether to move one of these forward right now. If none of it is worth doing, say so in one sentence and end the turn — do not spin."
@@ -78,11 +78,27 @@ export interface HeartbeatOptions {
   safetyWindowMs?: number
 }
 
+export type HeartbeatSkipReason =
+  | "quota-blocked"
+  | "turn-running"
+  | "idle-disabled"
+  | "scheduler-recent"
+  | "no-event"
+  | "idle-below-threshold"
+  | "no-work"
+  | "over-budget"
+  | "over-daily-cap"
+  | "start-failed"
+  | "error"
+
 export interface HeartbeatStatus {
   blocked: boolean
   lastError: string | null
+  lastCheckAt: string | null
+  lastDispatchAt: string | null
   lastTickAt: string | null
   lastSettleAt: string | null
+  lastSkipReason: HeartbeatSkipReason | null
 }
 
 export interface Heartbeat {
@@ -97,8 +113,11 @@ export interface Heartbeat {
 export const IDLE_HEARTBEAT_STATUS: HeartbeatStatus = {
   blocked: false,
   lastError: null,
+  lastCheckAt: null,
+  lastDispatchAt: null,
   lastTickAt: null,
   lastSettleAt: null,
+  lastSkipReason: null,
 }
 
 export function readHeartbeatStatus(heartbeat: Heartbeat | undefined): HeartbeatStatus {
@@ -108,8 +127,11 @@ export function readHeartbeatStatus(heartbeat: Heartbeat | undefined): Heartbeat
     return {
       blocked: status.blocked === true,
       lastError: status.lastError ?? null,
+      lastCheckAt: status.lastCheckAt ?? null,
+      lastDispatchAt: status.lastDispatchAt ?? null,
       lastTickAt: status.lastTickAt ?? null,
       lastSettleAt: status.lastSettleAt ?? null,
+      lastSkipReason: status.lastSkipReason ?? null,
     }
   } catch (error) {
     return { ...IDLE_HEARTBEAT_STATUS, lastError: errorMessage(error) }
@@ -182,8 +204,10 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   let stopped = false
   let owed: { date: string; count: number } | undefined
   let lastQuotaError: string | null = null
-  let lastTickAt: number | null = null
+  let lastCheckAt: number | null = null
+  let lastDispatchAt: number | null = null
   let lastSettleAt: number | null = null
+  let lastSkipReason: HeartbeatSkipReason | null = null
 
   const ledgerBlocked = (): boolean => {
     if (owed === undefined) return false
@@ -197,9 +221,17 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   const status = (): HeartbeatStatus => ({
     blocked: ledgerBlocked(),
     lastError: lastQuotaError,
-    lastTickAt: isoAt(lastTickAt),
+    lastCheckAt: isoAt(lastCheckAt),
+    lastDispatchAt: isoAt(lastDispatchAt),
+    lastTickAt: isoAt(lastDispatchAt),
     lastSettleAt: isoAt(lastSettleAt),
+    lastSkipReason,
   })
+
+  const skip = (reason: HeartbeatSkipReason): false => {
+    lastSkipReason = reason
+    return false
+  }
 
   const quotaFailed = (message: string): false => {
     warn(message)
@@ -236,23 +268,24 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   const tick = (): boolean => {
     if (stopped) return false
     try {
+      lastCheckAt = deps.now()
       const limits = currentLimits()
-      if (!flush() && limits.maxPerDay > 0) return false
-      if (deps.turnRunning()) return false
-      if (!(limits.idleMinutes > 0)) return false
+      if (!flush() && limits.maxPerDay > 0) return skip("quota-blocked")
+      if (deps.turnRunning()) return skip("turn-running")
+      if (!(limits.idleMinutes > 0)) return skip("idle-disabled")
       const now = deps.now()
-      if (schedulerRanRecently(deps, now, safetyWindowMs)) return false
+      if (schedulerRanRecently(deps, now, safetyWindowMs)) return skip("scheduler-recent")
       const last = lastEventMs(deps)
-      if (last === undefined) return false
+      if (last === undefined) return skip("no-event")
       const idleMs = now - last
-      if (idleMs < limits.idleMinutes * 60_000) return false
+      if (idleMs < limits.idleMinutes * 60_000) return skip("idle-below-threshold")
       const openFocus = deps.openFocus()
       const proposals = deps.openProposals()
-      if (openFocus <= 0 && proposals.length === 0) return false
-      if (limits.dailyTokenBudget > 0 && deps.usageToday().tokens >= limits.dailyTokenBudget) return false
+      if (openFocus <= 0 && proposals.length === 0) return skip("no-work")
+      if (limits.dailyTokenBudget > 0 && deps.usageToday().tokens >= limits.dailyTokenBudget) return skip("over-budget")
       const date = heartbeatDate(now)
       const used = deps.readCounter(date)
-      if (limits.maxPerDay > 0 && used >= limits.maxPerDay) return false
+      if (limits.maxPerDay > 0 && used >= limits.maxPerDay) return skip("over-daily-cap")
       const text = heartbeatText({
         idleMs,
         openFocus,
@@ -280,13 +313,14 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
       } catch (error) {
         warn(`heartbeat turn did not start: ${errorMessage(error)}`)
         settle(false)
-        return false
+        return skip("start-failed")
       }
-      lastTickAt = Date.now()
+      lastDispatchAt = Date.now()
+      lastSkipReason = null
       return true
     } catch (error) {
       warn(`heartbeat skipped: ${errorMessage(error)}`)
-      return false
+      return skip("error")
     }
   }
 

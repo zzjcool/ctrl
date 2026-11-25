@@ -327,3 +327,32 @@ test("/api/agent reports the heartbeat block and /api/health only speaks when it
     await running.close()
   }
 })
+
+test("/api/agent carries the check clock, the dispatch clock and the skip reason", async () => {
+  const agent = `heartbeat-shape-${Math.random().toString(36).slice(2, 8)}`
+  const running = await boot(agent)
+  const quiet = createHeartbeat(harness({ turnRunning: () => true }).deps, { tickMs: 0 })
+  const original = running.ctx.heartbeat
+  try {
+    assert.equal(quiet.tick(), false)
+    running.ctx.heartbeat = quiet
+    const detail = await getJson<{ heartbeat: Record<string, unknown> }>(`${running.url}/api/agent`)
+    assert.deepEqual(Object.keys(detail.heartbeat).sort(), [
+      "blocked",
+      "lastCheckAt",
+      "lastDispatchAt",
+      "lastError",
+      "lastSettleAt",
+      "lastSkipReason",
+      "lastTickAt",
+    ])
+    assert.equal(typeof detail.heartbeat.lastCheckAt, "string", "a check that dispatched nothing is still on the wire")
+    assert.equal(detail.heartbeat.lastDispatchAt, null, "no beat means no dispatch stamp")
+    assert.equal(detail.heartbeat.lastTickAt, null, "the legacy alias never invents a dispatch")
+    assert.equal(detail.heartbeat.lastSkipReason, "turn-running", "the wire names why the beat stayed quiet")
+  } finally {
+    running.ctx.heartbeat = original
+    quiet.stop()
+    await running.close()
+  }
+})

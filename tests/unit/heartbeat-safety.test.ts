@@ -49,20 +49,20 @@ function tickOnce(h: Harness, opts: { safetyWindowMs?: number } = {}): boolean {
   }
 }
 
-test("the safety net falls back to an hourly tick", () => {
-  assert.equal(DEFAULT_HEARTBEAT_TICK_MS, 60 * MINUTE)
-  assert.equal(DEFAULT_HEARTBEAT_SAFETY_MS, 60 * MINUTE)
+test("the safety net falls back to a one minute tick and a five minute window", () => {
+  assert.equal(DEFAULT_HEARTBEAT_TICK_MS, MINUTE)
+  assert.equal(DEFAULT_HEARTBEAT_SAFETY_MS, 5 * MINUTE)
 })
 
 test("a scheduler dispatch inside the safety window keeps the heartbeat quiet", () => {
-  const h = harness({ schedulerLastDispatchAt: () => NOW - 5 * MINUTE })
+  const h = harness({ schedulerLastDispatchAt: () => NOW - 4 * MINUTE })
   assert.equal(tickOnce(h), false)
   assert.deepEqual(h.starts, [])
   assert.equal(h.counters.size, 0)
 })
 
 test("the heartbeat wakes up again once the scheduler went quiet", () => {
-  const fresh = harness({ schedulerLastDispatchAt: () => NOW - 5 * MINUTE })
+  const fresh = harness({ schedulerLastDispatchAt: () => NOW - 4 * MINUTE })
   assert.equal(tickOnce(fresh), false)
 
   const stale = harness({ schedulerLastDispatchAt: () => NOW - DEFAULT_HEARTBEAT_SAFETY_MS })

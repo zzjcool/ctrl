@@ -354,7 +354,15 @@ test("one agent, named on disk, with one log and no machine", async () => {
   assert.equal(detail.json.turn.running, false)
   assert.deepEqual(
     detail.json.heartbeat,
-    { blocked: false, lastError: null, lastTickAt: null, lastSettleAt: null },
+    {
+      blocked: false,
+      lastError: null,
+      lastCheckAt: null,
+      lastDispatchAt: null,
+      lastTickAt: null,
+      lastSettleAt: null,
+      lastSkipReason: null,
+    },
     "a heartbeat that never beat says so instead of going missing",
   )
   assert.equal(detail.json.machine, undefined, "there is no machine to report")

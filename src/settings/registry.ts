@@ -16,6 +16,7 @@ import { DEFAULT_DREAM_REASONING_EFFORT, DREAM_IDLE_MS, DREAM_TICK_MS } from "..
 import {
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
+  DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../server/heartbeat.ts"
@@ -299,15 +300,35 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     group: "core",
     kind: "int",
     min: 1_000,
-    max: 3_600_000,
+    max: 300_000,
     fallback: () => DEFAULT_HEARTBEAT_TICK_MS,
     label: "heartbeat 巡检周期",
     unit: "毫秒",
     notes:
-      "heartbeat 多久醒一次看该不该自发开一轮，单位毫秒，默认 3600000（1 小时）。" +
-      "调大：一小时内更少唤醒、更省，但决定得更晚；调小：反应更快，代价是更频繁地查用量、计数器、焦点和提案。" +
+      "heartbeat 多久醒一次看该不该自发开一轮，单位毫秒，默认 60000（1 分钟）。" +
+      "实际反应时间约等于 max(tickMs, idleMinutes × 60000)：默认配置下就等于 heartbeatIdleMinutes，想更快反应就把它和 idleMinutes 一起调小。" +
+      "和它配合的是 heartbeatSafetyMs：tick 是「多久看一次」，safety 是「scheduler 刚派发过多久内不介入」，两个窗口叠加才是最早能派发的时刻。" +
+      "调大：更少唤醒、更省，但决定得更晚；调小：反应更快，代价是更频繁地查用量、计数器、焦点和提案（单次巡检实测0.5～2 毫秒，不包含跑起来的那个回合，1 分钟一次约 1～3 秒/天）。" +
       "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
       "0 不生效（最小值 1000）；只想改「空闲多久才动手」用 heartbeatIdleMinutes，那个是立刻生效的。",
+    restartRequired: true,
+  },
+  {
+    key: "heartbeatSafetyMs",
+    group: "core",
+    kind: "int",
+    min: 0,
+    max: 3_600_000,
+    fallback: () => DEFAULT_HEARTBEAT_SAFETY_MS,
+    label: "heartbeat 让位窗口",
+    unit: "毫秒",
+    notes:
+      "scheduler 刚派发过以后，这段时间内 heartbeat 不介入，单位毫秒，默认 300000（5 分钟）。" +
+      "它在这段时间里把空闲窗口让给 scheduler（避免两个自动回合抢同一段空闲、重复做同一件事），窗口过了才轮到 heartbeat 判断。" +
+      "调大：scheduler 活跃时 heartbeat 更少插话，但空闲窗口被让出去更久，反应更慢；调小：heartbeat 更容易在 scheduler 之后接手，代价是可能和 scheduler 抢同一段空闲。" +
+      "实际反应时间由三个参数一起决定：heartbeatTickMs 决定多久看一次、heartbeatSafetyMs 决定 scheduler 派发后挡多久、heartbeatIdleMinutes 决定要求空闲多久；三者叠加才是真正派发的时刻。" +
+      "0 表示不限制（scheduler 派发过也不挡 heartbeat，只受 tick 和 idleMinutes 约束），回退成旧行为不用改代码。" +
+      "它和 tick 周期一样只在启动时读一次，改完要重启才生效。",
     restartRequired: true,
   },
   {
