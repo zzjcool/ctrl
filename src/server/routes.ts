@@ -20,7 +20,7 @@ import {
 import { createTools } from "../tools/index.ts"
 import { LOG_ID } from "./agents.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
-import type { Heartbeat } from "./heartbeat.ts"
+import { healthPayload, readHeartbeatStatus, type Heartbeat } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
@@ -183,7 +183,7 @@ export async function handleApiRequest(
 
   try {
     if (method === "GET" && url.pathname === "/api/health") {
-      sendJson(response, 200, { status: "ok", agent: ctx.agent })
+      sendJson(response, 200, healthPayload(ctx.agent, readHeartbeatStatus(ctx.heartbeat)))
       return true
     }
 

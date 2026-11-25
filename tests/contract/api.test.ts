@@ -433,12 +433,13 @@ const ALLOWED_EVENT_TYPES = [
   "user_message",
 ]
 
-test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, context, selfEdit, proposals, jobs and scheduler", async () => {
+test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, context, selfEdit, proposals, jobs, scheduler and heartbeat", async () => {
   const reply = await api("GET", "/api/agent")
   assert.equal(reply.status, 200, reply.text)
   assert.deepEqual(Object.keys(reply.json).sort(), [
     "agent",
     "context",
+    "heartbeat",
     "jobs",
     "memory",
     "proposals",

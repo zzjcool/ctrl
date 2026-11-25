@@ -78,12 +78,47 @@ export interface HeartbeatOptions {
   safetyWindowMs?: number
 }
 
+export interface HeartbeatStatus {
+  blocked: boolean
+  lastError: string | null
+  lastTickAt: string | null
+  lastSettleAt: string | null
+}
+
 export interface Heartbeat {
   readonly idleMinutes: number
   readonly dailyTokenBudget: number
   readonly maxPerDay: number
+  status(): HeartbeatStatus
   tick(): boolean
   stop(): void
+}
+
+export const IDLE_HEARTBEAT_STATUS: HeartbeatStatus = {
+  blocked: false,
+  lastError: null,
+  lastTickAt: null,
+  lastSettleAt: null,
+}
+
+export function readHeartbeatStatus(heartbeat: Heartbeat | undefined): HeartbeatStatus {
+  if (heartbeat === undefined) return { ...IDLE_HEARTBEAT_STATUS }
+  try {
+    const status = heartbeat.status()
+    return {
+      blocked: status.blocked === true,
+      lastError: status.lastError ?? null,
+      lastTickAt: status.lastTickAt ?? null,
+      lastSettleAt: status.lastSettleAt ?? null,
+    }
+  } catch (error) {
+    return { ...IDLE_HEARTBEAT_STATUS, lastError: errorMessage(error) }
+  }
+}
+
+export function healthPayload(agent: string, status: HeartbeatStatus): Record<string, unknown> {
+  if (!status.blocked) return { status: "ok", agent }
+  return { status: "ok", agent, heartbeat: "blocked" }
 }
 
 export function heartbeatCounterKey(date: string): string {
@@ -146,24 +181,49 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
   let timer: ReturnType<typeof setInterval> | undefined
   let stopped = false
   let owed: { date: string; count: number } | undefined
+  let lastQuotaError: string | null = null
+  let lastTickAt: number | null = null
+  let lastSettleAt: number | null = null
+
+  const ledgerBlocked = (): boolean => {
+    if (owed === undefined) return false
+    try {
+      return currentLimits().maxPerDay > 0
+    } catch {
+      return maxPerDay > 0
+    }
+  }
+
+  const status = (): HeartbeatStatus => ({
+    blocked: ledgerBlocked(),
+    lastError: lastQuotaError,
+    lastTickAt: isoAt(lastTickAt),
+    lastSettleAt: isoAt(lastSettleAt),
+  })
+
+  const quotaFailed = (message: string): false => {
+    warn(message)
+    lastQuotaError = message
+    return false
+  }
 
   const store = (date: string, count: number): boolean => {
     try {
       deps.writeCounter(date, count)
     } catch (error) {
-      warn(`heartbeat quota write failed: ${errorMessage(error)} (${date} needs ${count})`)
-      return false
+      return quotaFailed(`heartbeat quota write failed: ${errorMessage(error)} (${date} needs ${count})`)
     }
     let stored: number
     try {
       stored = deps.readCounter(date)
     } catch (error) {
-      warn(`heartbeat quota unverified: ${errorMessage(error)} (${date} needs ${count})`)
-      return false
+      return quotaFailed(`heartbeat quota unverified: ${errorMessage(error)} (${date} needs ${count})`)
     }
-    if (stored >= count) return true
-    warn(`heartbeat quota lost: ${date} still reads ${stored} after writing ${count}`)
-    return false
+    if (stored >= count) {
+      lastQuotaError = null
+      return true
+    }
+    return quotaFailed(`heartbeat quota lost: ${date} still reads ${stored} after writing ${count}`)
   }
 
   const flush = (): boolean => {
@@ -206,10 +266,13 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         landed = true
         try {
           const count = deps.readCounter(date) + 1
-          if (store(date, count)) return
+          if (store(date, count)) {
+            lastSettleAt = Date.now()
+            return
+          }
           if (owed === undefined) owed = { date, count }
         } catch (error) {
-          warn(`heartbeat quota not counted: ${errorMessage(error)} (${date})`)
+          quotaFailed(`heartbeat quota not counted: ${errorMessage(error)} (${date})`)
         }
       }
       try {
@@ -219,6 +282,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
         settle(false)
         return false
       }
+      lastTickAt = Date.now()
       return true
     } catch (error) {
       warn(`heartbeat skipped: ${errorMessage(error)}`)
@@ -243,6 +307,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
     get maxPerDay() {
       return currentLimits().maxPerDay
     },
+    status,
     tick,
     stop() {
       stopped = true
@@ -266,6 +331,10 @@ function lastEventMs(deps: HeartbeatDeps): number | undefined {
   if (raw === undefined) return undefined
   const at = Date.parse(raw)
   return Number.isFinite(at) ? at : undefined
+}
+
+function isoAt(at: number | null): string | null {
+  return at === null ? null : new Date(at).toISOString()
 }
 
 function number(value: number | undefined, fallback: number): number {
