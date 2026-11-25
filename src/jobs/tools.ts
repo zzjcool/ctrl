@@ -92,8 +92,9 @@ export function formatExit(job: JobView): string | undefined {
 }
 
 function waitMs(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return getIntSetting("jobStatusWaitMs")
-  return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), Math.floor(value)))
+  const requested =
+    typeof value !== "number" || !Number.isFinite(value) ? getIntSetting("jobStatusWaitMs") : Math.floor(value)
+  return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), requested))
 }
 
 function oneLine(text: string, max: number): string {
