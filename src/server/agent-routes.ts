@@ -29,7 +29,7 @@ import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, n
 import type { AppContext, EventPage, EventQuery } from "./routes.ts"
 import { createAbortableLlm } from "./turns.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
-import { dropPendingTurn, enqueuePendingTurn } from "./pending-turns.ts"
+import { dropPendingTurn, enqueuePendingTurn, noteAbortedTurn } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "./slow-op.ts"
 
@@ -347,11 +347,26 @@ export async function runTurn(
   try {
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
-    if (!signal.aborted) noteFailedTurn(ctx, log, text, origin, before)
+    noteSettledTurn(ctx, log, text, origin, before, signal.aborted)
     importAfterTurn(ctx)
     ctx.wake?.drain()
     notifyScheduler(ctx, "turn")
   }
+}
+
+function noteSettledTurn(
+  ctx: AppContext,
+  log: Session,
+  text: string,
+  origin: UsageKind,
+  before: number,
+  aborted: boolean,
+): void {
+  if (aborted) {
+    noteAbortedTurn(ctx.agentHome, text)
+    return
+  }
+  noteFailedTurn(ctx, log, text, origin, before)
 }
 
 function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: UsageKind, before: number): void {
@@ -364,7 +379,8 @@ function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: Usa
     return
   }
   const message = fatal.type === "error" ? fatal.data.message : "turn failed"
-  enqueuePendingTurn(ctx.agentHome, { text, origin, error: message })
+  const queued = enqueuePendingTurn(ctx.agentHome, { text, origin, error: message })
+  if (queued === undefined) return
   process.stderr.write(`ctrl: turn failed (${origin}) — queued for retry: ${message}\n`)
 }
 
