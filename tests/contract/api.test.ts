@@ -490,6 +490,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   const scheduler = reply.json.scheduler
   assert.deepEqual(Object.keys(scheduler).sort(), [
     "budget",
+    "countersSince",
     "lastSkipAt",
     "lastSkipReason",
     "lastTickAt",
@@ -509,6 +510,12 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   assert.equal(scheduler.todayBillableTokens, 0)
   assert.equal(typeof scheduler.budget, "number")
   assert.equal(scheduler.budget, 1_000_000, "the scheduler reads its own default, not the heartbeat budget")
+  assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
+  assert.ok(Number.isFinite(scheduler.countersSince), `countersSince must be a real stamp: ${String(scheduler.countersSince)}`)
+  assert.ok(
+    scheduler.countersSince <= Date.now(),
+    `countersSince cannot be in the future: ${String(scheduler.countersSince)}`,
+  )
   assert.deepEqual(Object.keys(scheduler.skipped).sort(), [
     "cooldown",
     "jobRunning",
