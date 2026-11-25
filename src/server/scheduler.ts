@@ -75,6 +75,7 @@ export interface SchedulerActivity {
   suppressed: number
   lastSkipReason: SchedulerSkipReason | null
   lastSkipAt: number | null
+  lastTickAt: number | null
 }
 
 export interface SchedulerBudgetState {
@@ -239,6 +240,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
   let lastSkipReason: SchedulerSkipReason | null = null
   let lastSkipAt: number | null = null
+  let lastTickAt: number | null = null
 
   function fire(): void {
     timer = undefined
@@ -255,6 +257,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
     try {
       const now = currentMs()
+      lastTickAt = now
       const held = heldReason()
       if (held !== undefined) {
         noteHeld(now, held)
@@ -409,7 +412,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       return deps.budget()
     },
     activity() {
-      return { skipped: { ...skipped }, suppressed: logGate.suppressed, lastSkipReason, lastSkipAt }
+      return { skipped: { ...skipped }, suppressed: logGate.suppressed, lastSkipReason, lastSkipAt, lastTickAt }
     },
   }
 }

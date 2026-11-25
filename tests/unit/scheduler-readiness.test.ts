@@ -505,3 +505,177 @@ test("open and doing items that are ready are still picked", () => {
     db.close()
   }
 })
+
+test("a held scheduler still moves its tick clock, which is not the dispatch clock", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-tick-held")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      p.clock.turn = true
+      assert.equal(scheduler.tick(), false)
+      assert.equal(scheduler.activity().lastTickAt, NOW, "the held tick still records the moment it entered")
+
+      p.clock.now = NOW + 3 * MINUTE
+      assert.equal(scheduler.tick(), false)
+      assert.equal(
+        scheduler.activity().lastTickAt,
+        NOW + 3 * MINUTE,
+        "a blocked tick keeps the tick clock moving, so a stuck clock means the tick never ran at all",
+      )
+      assert.equal(scheduler.activity().lastSkipAt, NOW + 3 * MINUTE, "the skip clock moves with the hold")
+      assert.equal(
+        scheduler.stats().lastDispatchAt,
+        null,
+        "the dispatch clock never moved because nothing was ever dispatched",
+      )
+      assert.deepEqual(p.starts, [])
+    } finally {
+      scheduler.stop()
+    }
+
+    const paused = probe(db)
+    const pausedScheduler = createScheduler(
+      { ...paused.deps, budget: () => schedulerBudgetState(10, 10, 10) },
+      { debounceMs: 0, cooldownMs: 0 },
+    )
+    try {
+      paused.clock.now = NOW + 20 * MINUTE
+      assert.equal(pausedScheduler.tick(), false, "a spent budget still blocks the tick")
+      assert.equal(
+        pausedScheduler.activity().lastTickAt,
+        NOW + 20 * MINUTE,
+        "the budget brake is downstream of the tick clock, so it cannot freeze it",
+      )
+      assert.equal(pausedScheduler.activity().lastSkipReason, "overBudget")
+    } finally {
+      pausedScheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("the scheduler tick clock advances even when nothing is dispatchable", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-tick-idle", { blockedBy: [{ kind: "user", note: "等用户拍板" }] })
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0 })
+    try {
+      assert.equal(scheduler.tick(), false)
+      assert.equal(scheduler.activity().lastTickAt, NOW, "an idle tick is still a tick")
+      p.clock.now = NOW + 2 * MINUTE
+      assert.equal(scheduler.tick(), false)
+      assert.equal(scheduler.activity().lastTickAt, NOW + 2 * MINUTE, "and it keeps advancing while idle")
+      assert.deepEqual(p.starts, [])
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("the skip clock keeps its old behaviour: a blocked tick moves it and an idle tick does not", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-tick-skip")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: MINUTE })
+    try {
+      assert.equal(scheduler.tick(), true)
+      assert.equal(scheduler.activity().lastSkipAt, null, "a dispatch is not a skip")
+      p.clock.now = NOW + 30_000
+      assert.equal(scheduler.tick(), false, "the cooldown still blocks")
+      assert.equal(scheduler.activity().lastSkipAt, NOW + 30_000, "a blocked tick still stamps the skip clock")
+      assert.equal(scheduler.activity().lastTickAt, NOW + 30_000, "the tick clock agrees on that same blocked tick")
+      assert.equal(scheduler.stats().lastDispatchAt, NOW, "the dispatch clock stays where the dispatch left it")
+    } finally {
+      scheduler.stop()
+    }
+
+    const quietDb = openMemoryDb(":memory:")
+    try {
+      seed(quietDb, "foc-tick-quiet", { blockedBy: [{ kind: "user", note: "等用户验收" }] })
+      const q = probe(quietDb)
+      const quiet = createScheduler(q.deps, { debounceMs: 0 })
+      try {
+        q.clock.now = NOW + 10 * MINUTE
+        assert.equal(quiet.tick(), false)
+        q.clock.now = NOW + 12 * MINUTE
+        assert.equal(quiet.tick(), false)
+        assert.equal(quiet.activity().lastSkipAt, null, "two idle ticks leave the skip clock null, exactly as before")
+        assert.equal(
+          quiet.activity().lastTickAt,
+          NOW + 12 * MINUTE,
+          "the tick clock is the one that moves while the skip clock stays null",
+        )
+      } finally {
+        quiet.stop()
+      }
+    } finally {
+      quietDb.close()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("a scheduler that never ticked reports a null tick clock rather than zero or undefined", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0 })
+    try {
+      assert.equal(scheduler.activity().lastTickAt, null)
+      assert.notEqual(scheduler.activity().lastTickAt, 0, "zero would read as the epoch, a tick that never happened")
+      assert.equal(scheduler.activity().lastTickAt === undefined, false, "the key exists and holds null")
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("the dispatch stats keep their three keys and gain no tick clock", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-tick-stats")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    try {
+      assert.equal(scheduler.tick(), true)
+      assert.deepEqual(Object.keys(scheduler.stats()).sort(), ["dispatched", "lastDispatchAt", "notified"])
+      assert.equal(scheduler.stats().dispatched, 1)
+      assert.equal(scheduler.activity().lastTickAt, NOW, "the tick clock lives on activity(), not on stats()")
+    } finally {
+      scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("a stopped scheduler leaves the tick clock where the last live tick put it", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seed(db, "foc-tick-stop")
+    const p = probe(db)
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.activity().lastTickAt, NOW)
+    scheduler.stop()
+    p.clock.now = NOW + MINUTE
+    assert.equal(scheduler.tick(), false, "a stopped scheduler refuses the tick")
+    assert.equal(
+      scheduler.activity().lastTickAt,
+      NOW,
+      "stop does not refresh the tick clock, so a frozen clock plus a stopped scheduler is explainable",
+    )
+  } finally {
+    db.close()
+  }
+})
