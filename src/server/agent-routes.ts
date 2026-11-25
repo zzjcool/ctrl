@@ -23,6 +23,7 @@ import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-ta
 import { recordCompactionSummary } from "../memory/window.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
+import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readBody, readJson, sendJson } from "./http.ts"
 import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./routes.ts"
 import type { AppContext, EventPage, EventQuery } from "./routes.ts"
@@ -241,6 +242,7 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
     jobs: { running: runningWorkers(ctx), max: ctx.jobs.maxWorkers },
     scheduler: ctx.scheduler?.budget(),
+    heartbeat: readHeartbeatStatus(ctx.heartbeat),
     context: state.context,
   }
 }

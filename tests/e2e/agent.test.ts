@@ -337,6 +337,11 @@ test("one agent, named on disk, with one log and no machine", async () => {
   const health = await api("GET", "/api/health")
   assert.equal(health.status, 200)
   assert.deepEqual(health.json, { status: "ok", agent: AGENT }, "no machine and no kind: ctrl has no hands")
+  assert.equal(
+    health.text,
+    JSON.stringify({ status: "ok", agent: AGENT }),
+    "a healthy heartbeat leaves the known-good health body byte for byte alone",
+  )
 
   const detail = await api("GET", "/api/agent")
   assert.equal(detail.status, 200, detail.text)
@@ -347,6 +352,11 @@ test("one agent, named on disk, with one log and no machine", async () => {
   assert.equal(detail.json.session.eventCount, 1, "a fresh agent has exactly session_created")
   assert.deepEqual(detail.json.resumePoint, { kind: "clean" })
   assert.equal(detail.json.turn.running, false)
+  assert.deepEqual(
+    detail.json.heartbeat,
+    { blocked: false, lastError: null, lastTickAt: null, lastSettleAt: null },
+    "a heartbeat that never beat says so instead of going missing",
+  )
   assert.equal(detail.json.machine, undefined, "there is no machine to report")
   assert.equal(detail.json.session.machine, undefined)
 
