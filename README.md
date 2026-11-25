@@ -147,23 +147,27 @@ launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服
 
 | 文件 | 测试名 | 触发条件 | 实测频率 | 状态 |
 | --- | --- | --- | --- | --- |
-| `tests/contract/api.test.ts:923` | `GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible` | `got full`——同进程里另一次轮询把整表重放了一遍，这次请求没能走快照或增量读 | **2 次 / 共 63 次 contract 运行**（`nocache.log` 的 `sessionCache === true`、`reverse-contract.log` 的 `got full`；各自是单文件跑 `api.test.ts` 29 条里红 1 条） | **会红，原因已查清但未修死**：`got full` 仍在，不算进「已修」的绿账。这 2 次也不是「修前证据」——`nocache.log` 是一次故意的 `CTRL_AGENT_SESSION_CACHE=0` 跑，**不是 flake**；`reverse-contract.log` 是修后反向验证时人为改坏实现造成的。**这条测试从未红在「计数器绝对值」上**：那个「期望 2、实际 3」的绝对值不等串属于 `tests/unit/scheduler-readiness.test.ts` 的「a held dispatcher speaks on a new reason and again after ten quiet minutes」，两回事，不要混。`a609d96` 把断言改成单次请求的读取种类（响应新增 `read` 字段），但没堵死 `got full` 这条路；修后 6 份落盘日志里 5 绿 1 红（红的就是 `got full`） |
-| `tests/contract/api.test.ts:879` | `event paging caps at 200, since returns the first seq and before outranks tail` | 断言「两次读之间 total 不变」（`tests/contract/api.test.ts:906` 的 `assert.equal(fromSeq.total, total)`）；后台还在追加事件时就红 | **4/63**（`c-after-full-5.log` `213 !== 210`、`v-c-3.log` `212 !== 210`、`pre-c-8.log` `214 !== 213`、`pre-c-10.log` seq 数组整体偏移：期望 `[207,208,209]` vs 实际 `[210,211,212]`，这是 `?tail=3` 的三元数组）；本轮 8 次复跑 0 次 | **未修**，断言仍在。最值得先处理：四次都是「读之间日志又长了」 |
-| `tests/contract/api.test.ts:563` | `GET /api/usage answers a zeroed window on a fresh ledger` | 机器繁忙/并行时「空账本」不再是空的：实际拿到 `calls: 1, promptTokens: 1, completionTokens: 1` | **1/63**（`c1.log` 13:10）；同一分钟后的 `c2.log`（13:11）和 `v-c.log`（13:42，908 行）都 53/53 全绿 | **未修** |
+| `tests/contract/api.test.ts:925` | `GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible` | 旧写法下：`got full`——同进程里别的会话开新 store 把模块级 store epoch 推了一下，这次请求没能走快照或增量读，于是整表重放 | 历史 **2 次 / 共 63 次 contract 运行**（都不是 flake：`nocache.log` 是一次故意的 `CTRL_AGENT_SESSION_CACHE=0` 跑，`reverse-contract.log` 是上一轮反向验证时人为改坏实现造成的） | **已修（2026-11-25）**。判定标准（用户原话）：「一个断言如果只能靠『运气好没有并发写者』成立，那它测的不是系统行为，是测试环境的安静程度。」修法：测试自己 `mkdtemp` 出独立 home，建自己的 `events.jsonl` + 自己的 db，只由自己写入，结束时 `rm -rf`；事件轮询不再走 HTTP，直接调 `agentEvents()`（`sendAgentEvents` 就是包了它）；冷读允许一次 `full`/`window`，之后两次轮询必须 `hit`/`incr`，自己追加一行后也必须 `incr`（不然就是整表重放），再轮询必须 `hit`（零 sql）。**`got full` 现在只可能由实现退化引起**：把 `liveEventsCache`/`growEventsCache` 堵死后（等于退化成整表重放）这条立刻红在 `got full`。复测：单文件 5/5 绿 + `test:contract` 53/53。剩余风险：`readStats` 计数器本身仍是**模块级**（`src/engine/log.ts`），所以这条只断言**单次请求的 `read` 种类**，不断言计数器绝对值。**这条测试从未红在「计数器绝对值」上**：那个「期望 2、实际 3」属于 `tests/unit/scheduler-readiness.test.ts` 的「a held dispatcher speaks on a new reason and again after ten quiet minutes」，两回事 |
+| `tests/contract/api.test.ts:881` | `event paging caps at 200, since returns the first seq and before outranks tail` | 断言「两次读之间 total 不变」（`tests/contract/api.test.ts:908` 的 `assert.equal(fromSeq.total, total)`）；后台还在追加事件时就红 | **4/63**（`c-after-full-5.log` `213 !== 210`、`v-c-3.log` `212 !== 210`、`pre-c-8.log` `214 !== 213`、`pre-c-10.log` seq 数组整体偏移：期望 `[207,208,209]` vs 实际 `[210,211,212]`，这是 `?tail=3` 的三元数组）；本轮 8 次复跑 0 次 | **未修**，断言仍在。最值得先处理：四次都是「读之间日志又长了」 |
+| `tests/contract/api.test.ts:565` | `GET /api/usage answers a zeroed window on a fresh ledger` | 机器繁忙/并行时「空账本」不再是空的：实际拿到 `calls: 1, promptTokens: 1, completionTokens: 1` | **1/63**（`c1.log` 13:10）；同一分钟后的 `c2.log`（13:11）和 `v-c.log`（13:42，908 行）都 53/53 全绿 | **未修** |
 | `tests/unit/proposal-lifecycle.test.ts` | `a worker that changes nothing records a failed proposal instead of an open one` | 机器有负载时（闸门验证与其它 worker job 抢 CPU） | **2 次失败 / 该轮 unit 运行 1 次**：某轮 unit 跑出 `# pass 1275 # fail 2`，随后重跑全绿 | **未修** |
 | `tests/e2e/agent.test.ts`、`tests/e2e/settings-ui.test.ts` | **未定位到具体用例** | 负载（`npm test` 在跑 + 2 个 worker 在编译） | **1 次**：单次 **27 pass / 1 fail**；空闲复跑 28/28 | **未定位**：当时只留了计数、没留失败用例名，事后无法反推 |
 
 判定方法：先看 `uptime`，load average 接近 10 时任何红都先按可疑处理；然后在**一个空闲
 窗口重跑同一条命令 4 次以上**——全绿判 flake，仍红判真故障，正常修，别当成「又一次飘」。
+（`GET /api/events/stats …` 不适用这条：它已改为独立 store，红了就是实现红了，不要重跑抹掉。）
 重跑的是同一条命令（比如只跑 `npm run test:contract`），不是整套 `test:all`：整套负载更高，
 只会把信号搅浑。跑红的命令把完整输出落盘（`2>&1 | tee /tmp/xxx.log`），`grep "^not ok"`
 那一行就是登记原料。
 
 维护约定：新增一条要四件事——文件（带行号）+ 测试名 + 触发条件 + 实测频率，频率写
 「N 次 / 共 M 次运行」，不写「偶尔」（那种词三个月后等于没写）。**修好后不删记录**，改成
-「已修 + 修复方式 + 复测次数」，另外写清还剩哪些情况会红：`GET /api/events/stats …` 现在断言的是
-单次请求的读取种类（响应新增 `read` 字段），但 `got full` 那条路没堵死——下次谁再动计数器语义或分页
-语义，它第一个红。
+「已修 + 修复方式 + 复测次数」，另外写清还剩哪些情况会红。
+
+`GET /api/events/stats …` 那条已按这个规矩改成「已修」：它断言的是单次请求的读取种类（响应里的
+`read` 字段），且改用**独立 store 实例**、不再受外部写者影响——**它不再是 flake**，别再拿「先看
+uptime 再重跑」把它抹过去。下次谁再动计数器语义或分页语义，它**仍然第一个红**，但那是「测试在
+正常工作」，不是「已知会红」；若这里出现 `full`，说明实现退化成了整表重放。
 
 处理顺序（结论先说：**让验证在安静环境跑，比让测试容忍噪音简单得多**）：跑前看负载 →
 给 script 加 `--test-concurrency=1`（要改 `package.json` 的 `scripts`，属保护路径，需人工

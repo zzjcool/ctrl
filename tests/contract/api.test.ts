@@ -6,12 +6,14 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
-import type { SessionEvent } from "../../src/engine/durable.ts"
+import { closeStore, createSession, resolvePaths, type SessionEvent } from "../../src/engine/durable.ts"
 import { MODEL_CHOICES } from "../../src/engine/llm.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import type { ProposalStatus, ProposalTests } from "../../src/memory/proposals.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { agentEvents } from "../../src/server/agent-routes.ts"
+import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
 interface FakeToolCall {
@@ -938,17 +940,48 @@ test("GET /api/events/stats reports the read counters and refuses a write, so th
   }
   assert.equal(body.eventsReads.hit.ms, 0, "a hit does no sql, so it costs no sql time")
 
-  await eventsStream("?since=0")
-  const first = await eventsStream("?since=1")
-  const second = await eventsStream("?since=1")
-  for (const [label, poll] of [["first", first], ["second", second]] as const) {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-contract-stats-"))
+  try {
+    const log = createSession({ sessionId: LOG_ID, home, cwd: home, model: "fake-model" })
+    for (let index = 0; index < 12; index += 1) log.appendUserMessage(`contract poll ${index}`)
+    const poll = (query: string) => agentEvents(home, new URL(`http://127.0.0.1/api/agent/events${query}`))
+
+    const cold = poll("?since=0")
     assert.equal(
-      poll.read === "hit" || poll.read === "incr",
+      cold.read === "full" || cold.read === "window",
       true,
-      `the ${label} poll is answered from the snapshot or caught up incrementally, never by a whole-table read, got ${String(poll.read)}`,
+      `a store nobody has read yet is replayed once, got ${String(cold.read)}`,
     )
+    assert.equal(cold.page.events.length > 0, true, "the cold poll answers with the rows it read")
+    const base = cold.page.total
+
+    const first = poll("?since=1")
+    const second = poll("?since=1")
+    for (const [label, settled] of [["first", first], ["second", second]] as const) {
+      assert.equal(
+        settled.read === "hit" || settled.read === "incr",
+        true,
+        `the ${label} poll after the cold one is answered from the snapshot or caught up incrementally, never by a whole-table read, got ${String(settled.read)}`,
+      )
+      assert.equal(settled.page.total, base)
+    }
+
+    log.appendUserMessage("contract poll appended")
+    const grown = poll("?since=1")
+    assert.equal(
+      grown.read === "hit" || grown.read === "incr",
+      true,
+      `a poll that missed a single appended row catches up on that row instead of replaying the whole table, got ${String(grown.read)}`,
+    )
+    assert.equal(grown.page.total, base + 1)
+
+    const tailPoll = poll("?tail=1")
+    assert.equal(tailPoll.read, "hit", `a poll of an unchanged log runs no sql at all, got ${String(tailPoll.read)}`)
+    assert.equal(tailPoll.page.total, base + 1)
+  } finally {
+    closeStore(resolvePaths(home))
+    await rm(home, { recursive: true, force: true })
   }
-  assert.equal(first.read === "hit" || second.read === "hit", true, `the two polls re-read nothing, got ${first.read} then ${second.read}`)
 
   const wrote = await api("POST", "/api/events/stats", {})
   assert.equal(wrote.status, 405)
