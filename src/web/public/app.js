@@ -361,6 +361,20 @@ function formatDuration(ms) {
   return `${minutes}m${pad2(seconds)}s`
 }
 
+function formatQueueWait(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return ""
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${Math.max(1, seconds)} 秒`
+  return `${Math.round(ms / 60_000)} 分钟`
+}
+
+function queueWaitLabel(job) {
+  if (String(job.state || "") === "queued") return "排队中"
+  if (typeof job.queuedMs !== "number" || !Number.isFinite(job.queuedMs)) return "—"
+  const label = formatQueueWait(job.queuedMs)
+  return label === "" ? "—" : `排队 ${label}`
+}
+
 async function request(fullPath, options) {
   const init = {
     method: (options && options.method) || "GET",
@@ -3753,6 +3767,7 @@ function fillJobDrawer(els, detail) {
   els.meta.textContent = ""
   const rows = [
     ["状态", state],
+    ["排队", queueWaitLabel(job)],
     ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
     ["开始", job.startedAt ? new Date(job.startedAt).toLocaleString() : "—"],
     ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],

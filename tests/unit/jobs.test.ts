@@ -468,7 +468,8 @@ test("a fresh runner starts the jobs it finds queued, and leaves none behind", a
     assert.equal(countQueuedJobs(home), 0)
     const resumed = readJobMeta(home, older)
     assert.ok((resumed?.pid ?? 0) > 0, "the queued job has a pid once it starts")
-    assert.equal(resumed?.queuedAt, undefined, "starting clears queuedAt")
+    assert.equal(resumed?.queuedAt, queuedAt - 2_000, "starting keeps the queue wait on disk")
+    assert.equal(readJob(home, older)?.queuedMs, Math.max(0, Date.parse(String(resumed?.startedAt)) - (queuedAt - 2_000)))
     assert.equal(readJob(home, newer)?.state, "running")
   } finally {
     await drainJobs(runner, home)
@@ -492,7 +493,8 @@ test("stopping a queued job cancels it without signalling anything", async () =>
 
     const job = readJob(agentHome, waiting.id as string)
     assert.equal(job?.state, "killed")
-    assert.equal(job?.queuedAt, undefined)
+    assert.equal(typeof job?.queuedAt, "number", "cancelling keeps the queue history")
+    assert.equal(job?.queuedMs, undefined, "a job that never ran has no queue wait")
     assert.equal(typeof job?.exitedAt, "string")
     assert.equal(countQueuedJobs(agentHome), 0)
     assert.equal(countRunning(agentHome), 1, "the running job is untouched")
@@ -530,7 +532,8 @@ test("a queued job that cannot start is marked failed and the queue keeps moving
 
     const failed = readJob(home, broken)
     assert.equal(failed?.state, "failed")
-    assert.equal(failed?.queuedAt, undefined)
+    assert.equal(typeof failed?.queuedAt, "number", "the failed job keeps the queue history")
+    assert.equal(failed?.queuedMs, undefined, "a job that never ran has no queue wait")
     assert.equal(readJob(home, healthy)?.state, "running")
     assert.equal(countRunning(home), 1)
     assert.equal(countQueuedJobs(home), 0)

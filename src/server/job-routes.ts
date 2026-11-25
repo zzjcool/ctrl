@@ -75,6 +75,7 @@ export function jobSummary(job: JobView, agentHome?: string): Record<string, unk
     task: job.task,
     startedAt: job.startedAt,
     elapsedMs: job.elapsedMs,
+    ...(typeof job.queuedMs === "number" ? { queuedMs: job.queuedMs } : {}),
     ...(typeof job.code === "number" ? { code: job.code } : {}),
   }
 
