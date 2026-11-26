@@ -473,11 +473,18 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   assert.equal(results[0]?.data.callId, calls[0]?.data.callId)
 
   const delegateOutput = results[0]?.data.output ?? ""
-  const match = /job (\d{8}T\d{6}Z-[a-z0-9]{6})/.exec(delegateOutput)
-  assert.ok(match, `unexpected delegate output: ${delegateOutput}`)
-  assert.match(delegateOutput, /state: (running|exited)/)
-  const id = match[1] as string
+  const started = /^started job (\d{8}T\d{6}Z-[a-z0-9]{6}) — it runs in the background; you will be woken when it exits\. Do not poll\.$/.exec(
+    delegateOutput,
+  )
+  assert.ok(started, `a delegate hands the job id back at once, not a finished job: ${delegateOutput}`)
+  const id = started[1] as string
+  assert.doesNotMatch(delegateOutput, /state: |exit: /, "the turn did not block until the job ended")
   delegatedJob = id
+
+  const listed = await api("GET", "/api/jobs")
+  assert.equal(listed.status, 200, listed.text)
+  const spawned = (listed.json.jobs as Record<string, any>[]).find((candidate) => candidate.id === id)
+  assert.ok(spawned, `the id the turn was handed is a job the panel lists: ${delegatedJob}`)
 
   const final = events.filter((event) => event.type === "assistant_message").at(-1) as
     | Extract<SessionEvent, { type: "assistant_message" }>
