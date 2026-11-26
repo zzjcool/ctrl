@@ -8,8 +8,11 @@ import { renderMarkdown } from "../../src/web/public/markdown.js"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const timeoutDecl = appJs.match(/const MERMAID_TIMEOUT_MS = \d+/)?.[0] ?? ""
+const timeoutMs = Number(timeoutDecl.match(/\d+/)?.[0] ?? 0)
 
-const CDN = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs"
+const MERMAID_PATH = "/vendor/mermaid/";
+const MERMAID_URL = `${MERMAID_PATH}mermaid.esm.min.mjs`
 
 const voidTags = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
 
@@ -250,7 +253,7 @@ interface Sandbox {
 function sandbox(options: { timeoutMs?: number } = {}): Sandbox {
   let block = sliceBetween("const MERMAID_CDN", "function renderProse(")
   if (options.timeoutMs !== undefined) {
-    const marker = "const MERMAID_TIMEOUT_MS = 10000"
+    const marker = timeoutDecl
     assert.ok(block.includes(marker), "app.js must cap the library load with its own deadline")
     block = block.replace(marker, `const MERMAID_TIMEOUT_MS = ${options.timeoutMs}`)
   }
@@ -294,13 +297,13 @@ function library(options: { render: (id: string, source: string) => Promise<{ sv
 
 test("the classifier sends module and network failures to unavailable, and parse failures to invalid", () => {
   const box = sandbox()
-  const deadline = new Error("mermaid library did not arrive within 10000 ms")
+  const deadline = new Error(`mermaid library did not arrive within ${timeoutMs} ms`)
   ;(deadline as Error & { code?: string }).code = "mermaid-load-timeout"
   const shape = new Error("the mermaid module arrived without a usable render function")
   ;(shape as Error & { code?: string }).code = "mermaid-module-shape"
 
   const unavailable: unknown[] = [
-    new TypeError(`Failed to fetch dynamically imported module: ${CDN}`),
+    new TypeError(`Failed to fetch dynamically imported module: ${MERMAID_URL}`),
     new TypeError("Importing a module script failed."),
     new TypeError("Failed to fetch"),
     new TypeError("Load failed"),
@@ -345,7 +348,7 @@ test("a diagram whose own text names fetch or a timeout is still a diagram error
 test("a library that never arrives is marked unavailable, says so and keeps the source", async () => {
   const box = sandbox()
   box.setDownload(async () => {
-    throw new TypeError(`Failed to fetch dynamically imported module: ${CDN}`)
+    throw new TypeError(`Failed to fetch dynamically imported module: ${MERMAID_URL}`)
   })
   const host = fenceHost("graph TD;\nA-->B")
   box.mermaidPaint(host)
@@ -355,7 +358,7 @@ test("a library that never arrives is marked unavailable, says so and keeps the 
   const note = host.querySelector(".fence-note")
   assert.ok(note, "an unavailable diagram must explain itself")
   assert.match(note.textContent, /加载/)
-  assert.match(note.textContent, /网络/)
+  assert.doesNotMatch(note.textContent, /网络/)
   assert.ok(host.querySelector("pre"), "the source has to stay visible")
   assert.equal(host.hasAttribute("data-mermaid-src"), false)
 })
@@ -401,7 +404,7 @@ test("a chunk that fails to load is network trouble even though it surfaces insi
   box.setDownload(async () =>
     library({
       render: async () => {
-        throw new TypeError(`Importing a module script failed: ${CDN.replace("mermaid.esm.min.mjs", "chunks/x.mjs")}`)
+        throw new TypeError(`Importing a module script failed: ${MERMAID_URL.replace("mermaid.esm.min.mjs", "chunks/x.mjs")}`)
       },
     }),
   )
@@ -447,7 +450,7 @@ test("every failure state keeps the original pre and code on screen", async () =
     [
       "the entry never loads",
       async () => {
-        throw new TypeError("Failed to fetch dynamically imported module: " + CDN)
+        throw new TypeError("Failed to fetch dynamically imported module: " + MERMAID_URL)
       },
       "unavailable",
     ],
@@ -524,7 +527,7 @@ test("the timeout is a load failure, and the block says it timed out", async () 
   const note = host.querySelector(".fence-note")
   assert.ok(note)
   assert.match(note.textContent, /超时/)
-  assert.match(note.textContent, /网络/)
+  assert.doesNotMatch(note.textContent, /网络/)
   assert.ok(host.querySelector("pre"))
 })
 
@@ -606,15 +609,17 @@ test("the stylesheet tells the four states apart", () => {
   }
 })
 
-test("app.js paints after render, pins the cdn and keeps one import seam", () => {
-  assert.ok(appJs.includes(`const MERMAID_CDN = "${CDN}"`), "the cdn version stays pinned at 12.3.0")
+test("app.js paints after render, ships the library from this machine and keeps one import seam", () => {
+  assert.ok(appJs.includes(`const MERMAID_CDN = "${MERMAID_PATH}`), "the library comes off this machine under /vendor/")
+  assert.ok(!appJs.includes("jsdelivr"), "nothing the page loads reaches for a cdn")
+  assert.ok(timeoutMs >= 3000 && timeoutMs <= 10000, `the deadline stays in a sane band, saw ${timeoutMs}`)
   assert.ok(appJs.includes("mermaidDownload(MERMAID_CDN)"), "the module comes in through the one seam")
   assert.ok(appJs.includes("let mermaidDownload = (url) => import(url)"), "the seam is a dynamic import")
   assert.ok(!appJs.includes("<script"), "no script tag injection")
   assert.equal((appJs.match(/mermaidLoad \?\?=/g) ?? []).length, 1, "one shared module level promise")
   assert.ok(appJs.includes('securityLevel: "strict"'), "model output is parsed at the strict security level")
   assert.ok(appJs.includes("startOnLoad: false"), "mermaid must not walk the document on its own")
-  assert.ok(appJs.includes("MERMAID_TIMEOUT_MS = 10000"), "the load needs a ten second deadline")
+  assert.ok(appJs.includes("MERMAID_TIMEOUT_MS"), "the load keeps a deadline of its own")
   assert.ok(appJs.includes('container.querySelectorAll("[data-mermaid-src]")'), "renderProse post processes its own blocks")
   assert.equal((appJs.match(/container\.innerHTML = renderMarkdown/g) ?? []).length, 1, "renderProse keeps a single assignment")
 })
