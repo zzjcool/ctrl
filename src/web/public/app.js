@@ -3,6 +3,8 @@ import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } 
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
 
+const API_ROOT = "/api"
+
 const API = "/api/agent"
 
 const JOBS_API = "/api/jobs"
@@ -98,8 +100,6 @@ const state = {
   lastActivity: "",
 
   workerCount: 0,
-
-  runningJobId: null,
 
   jobs: new Map(),
 
@@ -442,6 +442,10 @@ function api(path, options) {
   return request(API + path, options)
 }
 
+function apiRoot(path, options) {
+  return request(API_ROOT + path, options)
+}
+
 function setConnected(ok) {
   state.connected = ok
   els.connDot.className = ok ? "dot dot-ok" : "dot dot-fail"
@@ -745,10 +749,7 @@ function applyJobs(data) {
     if (!cards) continue
     for (const card of cards) applyJobToCard(card, job)
   }
-  const previousStopId = state.runningJobId
   state.workerCount = running
-  state.runningJobId = alive.length > 0 ? alive[0].id : null
-  if (state.runningJobId !== previousStopId) updateComposer()
 
   renderWorkers(alive)
   updateHead()
@@ -2573,7 +2574,10 @@ function workerItemEl(job) {
   idEl.title = job.id
   const taskEl = el("span", "worker-task", shortTask(job.task))
   if (job.task) taskEl.title = oneLine(job.task)
-  row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)))
+  const stop = el("button", "worker-stop", "停止")
+  stop.type = "button"
+  stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
+  row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
   return row
 }
 
@@ -3485,25 +3489,19 @@ narrowViewport.addEventListener("change", () => {
 
 function updateComposer() {
   const running = Boolean(state.turn && state.turn.running)
-  const jobId = state.runningJobId || ""
-  const stoppable = running || Boolean(jobId)
   const narrow = narrowViewport.matches
-  els.send.textContent = stoppable ? "停止" : "发送"
-  els.send.classList.toggle("is-stop", stoppable)
-  els.send.disabled = stoppable ? state.aborting : state.sending
-  els.send.title = running ? "停止这一轮" : stoppable ? "停掉还在跑的 worker" : "发送（Enter）"
+  els.send.textContent = running ? "停止" : "发送"
+  els.send.classList.toggle("is-stop", running)
+  els.send.disabled = running ? state.aborting : state.sending
+  els.send.title = running ? "停止这一轮" : "发送（Shift+Enter）"
   els.input.placeholder = running
     ? narrow
       ? "它在跑…"
-      : "它在跑…（先点停止，Enter 不会开新的一轮）"
-    : narrow
-      ? "说点什么…"
-      : "说点什么…"
+      : "它在跑…（先点停止，Shift+Enter 不会开新的一轮）"
+    : "说点什么…"
   els.hint.textContent = running
     ? "运行中 · 停止会中断这一轮和它起的工具"
-    : stoppable
-      ? "worker 还在跑 · 点停止会把它杀掉"
-      : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
+    : "Shift+Enter 发送 · Enter 换行 · 粘图/拖图/选图"
 }
 
 function insertSnippet(snippet) {
@@ -3638,28 +3636,38 @@ async function abortTurn() {
   return Boolean(data && data.aborted)
 }
 
+function jobStopPath(id) {
+  return `/jobs/${encodeURIComponent(id)}/stop`
+}
+
 async function stopRunningJob(id) {
-  const target = id || state.runningJobId
-  if (!target) return false
-  const data = await api(`/jobs/${encodeURIComponent(target)}/stop`, { method: "POST", body: {} })
-  if (data && data.stopped) toast(`已停掉 worker ${target}`)
+  if (!id) return false
+  const data = await apiRoot(jobStopPath(id), { method: "POST", body: {} })
+  if (data && data.stopped) toast(`已停掉 worker ${id}`)
   return Boolean(data && data.stopped)
+}
+
+async function stopWorker(id) {
+  if (!id) return
+  try {
+    await stopRunningJob(id)
+    schedulePoll(0)
+  } catch (error) {
+    toast(`停止失败：${messageOf(error)}`)
+  }
 }
 
 async function stopWork() {
   if (state.aborting) return
-  const hadTurn = Boolean(state.turn && state.turn.running)
-  const jobId = state.runningJobId
-  if (!hadTurn && !jobId) {
+  if (!(state.turn && state.turn.running)) {
     toast("现在没有正在跑的一轮")
     return
   }
   state.aborting = true
   updateComposer()
   try {
-    const stoppedTurn = hadTurn ? await abortTurn() : false
-    const stoppedJob = jobId ? await stopRunningJob(jobId) : false
-    if (!stoppedTurn && !stoppedJob) toast("现在没有正在跑的一轮")
+    const stoppedTurn = await abortTurn()
+    if (!stoppedTurn) toast("现在没有正在跑的一轮")
     schedulePoll(0)
   } catch (error) {
     toast(`停止失败：${messageOf(error)}`)
@@ -3821,6 +3829,23 @@ async function tryLoadAgent() {
   }
 }
 
+function submitComposer(event) {
+  event.preventDefault()
+  if (state.turn && state.turn.running) void stopWork()
+  else void sendMessage()
+}
+
+function composerKey(event) {
+  if (event.key !== "Enter" || !event.shiftKey || event.isComposing) return
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  event.preventDefault()
+  if (state.turn && state.turn.running) {
+    if (!state.sending) toast("还在跑，等它结束或先点停止。")
+    return
+  }
+  void sendMessage()
+}
+
 function bind() {
   watchTimelineGrowth()
 
@@ -3830,11 +3855,7 @@ function bind() {
     void toggleDevMode()
   })
 
-  els.composer.addEventListener("submit", (event) => {
-    event.preventDefault()
-    if ((state.turn && state.turn.running) || state.runningJobId) void stopWork()
-    else void sendMessage()
-  })
+  els.composer.addEventListener("submit", submitComposer)
 
   els.input.addEventListener("input", autosize)
 
@@ -3876,16 +3897,7 @@ function bind() {
     }
     void attachFiles(images)
   })
-  els.input.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
-    if (event.metaKey || event.ctrlKey || event.altKey) return
-    event.preventDefault()
-    if (state.turn && state.turn.running) {
-      if (!state.sending) toast("还在跑，等它结束或先点停止。")
-      return
-    }
-    void sendMessage()
-  })
+  els.input.addEventListener("keydown", composerKey)
 
   els.loadBtn.addEventListener("click", () => {
     void loadEarlier()
@@ -3934,6 +3946,15 @@ function bind() {
     if (!(event.target instanceof Element)) return
     event.preventDefault()
     activateFocus(event.target)
+  })
+
+  els.workerList.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target) return
+    if (!target.closest("button.worker-stop")) return
+    const row = target.closest("li.worker-item")
+    if (!row || !row.dataset.id) return
+    void stopWorker(row.dataset.id)
   })
 
   els.memoryBtn.addEventListener("click", () => {
