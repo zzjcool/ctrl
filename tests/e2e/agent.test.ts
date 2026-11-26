@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, before, test } from "node:test"
+import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { SessionEvent } from "../../src/engine/durable.ts"
 import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
@@ -22,21 +22,42 @@ interface FakeReply {
   delayMs?: number
 }
 
+interface FakeBody {
+  messages: Array<{ role: string; content: string }>
+}
+
+const FAKE_DRAINED =
+  "fake LLM queue drained — a reply was consumed by something other than the test that pushed it"
+
+const AUTONOMOUS_FRAME = "[ctrl]"
+
 interface FakeLlm {
   url: string
   requests: number
+  pending(): number
+  wake(reply: FakeReply): void
+  drains: FakeBody[]
   push(reply: FakeReply): void
   reset(): void
 
-  bodies: Array<{ messages: Array<{ role: string; content: string }> }>
+  bodies: FakeBody[]
   close(): Promise<void>
 }
 
 async function startFakeLlm(): Promise<FakeLlm> {
   const queue: FakeReply[] = []
+  const wakes: FakeReply[] = []
   const timers = new Set<ReturnType<typeof setTimeout>>()
-  const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = []
+  const bodies: FakeBody[] = []
+  const drains: FakeBody[] = []
   let requests = 0
+
+  const autonomous = (body: FakeBody | undefined): boolean => {
+    const users = (body?.messages ?? []).filter((message) => message.role === "user")
+    const content = users.at(-1)?.content as unknown
+    const text = typeof content === "string" ? content.trimStart() : ""
+    return text.startsWith(AUTONOMOUS_FRAME)
+  }
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -47,12 +68,20 @@ async function startFakeLlm(): Promise<FakeLlm> {
     request.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
     request.on("end", () => {
       requests += 1
+      let body: FakeBody | undefined
       try {
-        bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")))
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
       } catch {
-
+        body = undefined
       }
-      const reply = queue.shift() ?? { content: "(no further script)" }
+      if (body !== undefined) bodies.push(body)
+      const reply = autonomous(body) ? (wakes.shift() ?? { content: "(autonomous turn, no script)" }) : queue.shift()
+      if (reply === undefined) {
+        drains.push({ messages: body?.messages ?? [] })
+        response.writeHead(500, { "content-type": "application/json" })
+        response.end(JSON.stringify({ error: { message: FAKE_DRAINED, type: "fake_llm_drained" } }))
+        return
+      }
       const send = () => {
         if (response.destroyed || response.writableEnded) return
         const toolCalls = reply.toolCalls?.map((call, index) => ({
@@ -100,12 +129,19 @@ async function startFakeLlm(): Promise<FakeLlm> {
     get requests() {
       return requests
     },
+    pending: () => queue.length,
+    wake: (reply) => {
+      wakes.push(reply)
+    },
+    drains,
     push: (reply) => {
       queue.push(reply)
     },
     reset: () => {
       queue.length = 0
+      wakes.length = 0
       bodies.length = 0
+      drains.length = 0
     },
     bodies,
     close: async () => {
@@ -208,6 +244,7 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
     piProvider: "any-endpoint",
     piExtension: "",
     maxWorkers: 3,
+    scheduler: { enabled: false },
     env: {
       ...process.env,
       PI_DURABLE_API_KEY: "test-key",
@@ -244,6 +281,18 @@ after(async () => {
   await rm(fixture.root, { recursive: true, force: true })
   await rm(fixture.workspace, { recursive: true, force: true })
   await rm(fixture.binDir, { recursive: true, force: true })
+})
+
+beforeEach(() => {
+  fixture.fake.reset()
+})
+
+afterEach(() => {
+  assert.deepEqual(
+    fixture.fake.drains.map((drain) => drain.messages.at(-1)),
+    [],
+    FAKE_DRAINED,
+  )
 })
 
 function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
@@ -809,6 +858,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     profileRewrite: "# Profile\n\n- 用户说中文",
   }
   fixture.fake.push({ content: `好的：\n\`\`\`json\n${JSON.stringify(dreamPayload)}\n\`\`\`` })
+  fixture.fake.push({ content: `{"lessons":[]}` })
 
   const started = await api("POST", "/api/dream")
   assert.equal(started.status, 202, started.text)
@@ -1025,7 +1075,7 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
 
     fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "count slowly", wait: 0 } }] })
     fixture.fake.push({ content: "the worker is counting" })
-    fixture.fake.push({ content: "the worker finished counting" })
+    fixture.fake.wake({ content: "the worker finished counting" })
 
     const sent = await request(isolated.port, "POST", "/api/agent/messages", { text: "count the files, slowly" })
     assert.equal(sent.status, 202, sent.text)
@@ -1260,4 +1310,42 @@ test("view_image attaches a file to the log, and refuses a path outside its reac
     second.events.filter((event) => event.type === "user_message" && event.data.text === "[image:/etc/passwd]").length,
     0,
   )
+})
+
+test("a reply left in the fake queue never reaches the next test", async () => {
+  fixture.fake.push({ content: "left over from the previous test" })
+  assert.equal(fixture.fake.pending(), 1, "the leftover really is sitting in the queue the next test would read")
+})
+
+test("a fake reply pushed by one test cannot be eaten by another", async () => {
+  fixture.fake.push({ content: "only this test may eat it" })
+  assert.equal((await send("which reply is this?")).status, 202)
+  const snapshot = await settle()
+  const replies = snapshot.events.filter(
+    (event): event is Extract<SessionEvent, { type: "assistant_message" }> => event.type === "assistant_message",
+  )
+  assert.equal(
+    replies.at(-1)?.data.text,
+    "only this test may eat it",
+    "this turn answers with its own reply, never with the one the previous test left behind",
+  )
+  assert.equal(fixture.fake.pending(), 0, "exactly one reply was consumed")
+})
+
+test("the test server never schedules a turn on its own", async () => {
+  const detail = await api("GET", "/api/agent")
+  assert.equal(detail.status, 200, detail.text)
+  assert.equal(
+    detail.json.scheduler,
+    undefined,
+    "nothing inside the test server may start a turn behind a test's back",
+  )
+
+  const created = await api("POST", "/api/focus", { text: "测试进程里不该有自动调度", accept: "scheduler 不存在" })
+  assert.equal(created.status, 200, created.text)
+  assert.equal(fixture.fake.pending(), 0, "a focus change alone never calls the model")
+
+  const closed = await api("DELETE", `/api/focus/${created.json.item.id}`)
+  assert.equal(closed.status, 200, closed.text)
+  assert.equal(fixture.fake.pending(), 0, "closing a focus item never calls the model either")
 })
