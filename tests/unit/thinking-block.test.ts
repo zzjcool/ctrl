@@ -153,6 +153,10 @@ class FakeNode {
     return this.attributes.get(name) ?? ""
   }
 
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
   addEventListener(event: string, handler: () => void): void {
     const existing = this.listeners.get(event) ?? []
     existing.push(handler)
@@ -606,6 +610,35 @@ test("the block stays open when the reader opened it themselves", () => {
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "max-height"), ["none"])
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "overflow"), ["visible"])
   assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
+})
+
+test("folding the block hands the height cap back", () => {
+  const ui = harness()
+  ui.think("想一想")
+  ui.sync()
+  ui.pump()
+  const toggle = ui.node()?.toggle
+  assert.ok(toggle)
+  toggle.click()
+  toggle.click()
+  assert.equal(ui.open(), true, "the second click is the reader opening it")
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true")
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-uncapped"), "true")
+  toggle.click()
+  assert.equal(ui.open(), false)
+  assert.equal(
+    ui.node()?.block.getAttribute("data-reader-open"),
+    "",
+    "folding must hand the thought budget back, or the next open stays uncapped for good",
+  )
+  assert.equal(
+    ui.node()?.block.getAttribute("data-disclosure-uncapped"),
+    "",
+    "the shared escape hatch closes with the block that borrowed it",
+  )
+  assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
+  toggle.click()
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "a reader who opens it again uncaps it again")
 })
 
 test("two reasoning segments become one block", () => {

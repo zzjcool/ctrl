@@ -64,7 +64,7 @@
   --stroke-control: #6f6f78;
   --stroke-control-disabled: #8f8f97;
   --ok: #4a4a4f;
-  --fail: #0071e3;
+  --fail: #000000;
   --warn: #6a6a6a;
   --code-bg: #f5f5f7;
   --accent: #0071e3;
@@ -106,7 +106,7 @@
     --stroke-control-disabled: #6e6e73;
     --ok: #a1a1a6;
     --ok-line: #3a3a3f;
-    --fail: #0a84ff;
+    --fail: #ffffff;
     --fail-line: #3a3a3f;
     --warn: #86868b;
     --code-bg: #141416;
@@ -138,7 +138,7 @@
   --stroke-control-disabled: #6e6e73;
   --ok: #a1a1a6;
   --ok-line: #3a3a3f;
-  --fail: #0a84ff;
+  --fail: #ffffff;
   --fail-line: #3a3a3f;
   --warn: #86868b;
   --code-bg: #141416;
@@ -1377,31 +1377,6 @@ body {
   color: var(--fg-mute);
   cursor: default;
   list-style: none;
-}
-
-details > .side-title {
-  cursor: pointer;
-}
-
-details > .side-title::-webkit-details-marker {
-  display: none;
-}
-
-details > .side-title::after {
-  content: "▾";
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--fg-mute);
-  font-size: var(--text-micro);
-}
-
-details:not([open]) > .side-title::after {
-  content: "▸";
-}
-
-details > .side-title:hover {
-  background: var(--panel);
-  color: var(--fg-dim);
 }
 
 .side-count {
@@ -3586,15 +3561,6 @@ body {
   display: none;
 }
 
-.side-chevron {
-  margin-left: auto;
-  transition: transform var(--motion-fast) ease;
-}
-
-details[open] > .side-title .side-chevron {
-  transform: rotate(180deg);
-}
-
 .side-menu {
   min-width: 0;
 }
@@ -3606,6 +3572,10 @@ details[open] > .side-title .side-chevron {
   font-family: var(--font-sans);
   text-align: left;
   cursor: pointer;
+}
+
+.side-menu-trigger .icon {
+  transition: transform var(--motion-fast) ease;
 }
 
 .side-menu.is-open .side-menu-trigger .icon {
@@ -3664,10 +3634,6 @@ details[open] > .side-title .side-chevron {
   color: var(--fg);
 }
 
-details > .side-title::after {
-  content: none;
-}
-
 .side-row {
   border: 0;
   border-radius: var(--radius-xs);
@@ -3698,13 +3664,6 @@ details > .side-title::after {
 
 .composer {
   background: transparent;
-}
-
-details > .side-title::after,
-details:not([open]) > .side-title::after,
-details > .side-title::before {
-  content: none;
-  display: none;
 }
 
 .aside-foot .side-row {
