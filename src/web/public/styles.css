@@ -533,6 +533,65 @@ body {
   font-family: inherit;
 }
 
+.fence-mermaid {
+  background: var(--panel);
+}
+
+.mermaid-diagram {
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.fence-note {
+  margin: 0;
+  padding: 6px 11px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+}
+
+.fence-mermaid[data-mermaid-state="pending"] {
+  border-color: var(--line-strong);
+}
+
+.fence-mermaid[data-mermaid-state="pending"] .fence-note {
+  color: var(--fg-dim);
+}
+
+.fence-mermaid[data-mermaid-state="unavailable"] {
+  border-color: var(--warn);
+}
+
+.fence-mermaid[data-mermaid-state="unavailable"] .fence-note {
+  border-bottom-color: var(--line-strong);
+  color: var(--warn);
+}
+
+.fence-mermaid[data-mermaid-state="invalid"] {
+  border-color: var(--fail-line);
+}
+
+.fence-mermaid[data-mermaid-state="invalid"] .fence-note {
+  border-bottom-color: var(--line-strong);
+  color: var(--fail);
+}
+
+.fence-mermaid[data-mermaid-state="done"] {
+  background: var(--panel-2);
+}
+
+.fence-mermaid[data-mermaid-state="done"] .fence-note {
+  display: none;
+}
+
 .tool {
   border: 1px solid var(--line);
   border-radius: var(--radius);
