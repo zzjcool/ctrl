@@ -117,6 +117,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   maxRecall?: number
   onDelta?: LlmDelta
   onCompaction?: (record: CompactionRecord) => void
+  signal?: AbortSignal
 }
 
 const DEFAULT_MAX_STEPS = 12
@@ -269,9 +270,15 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
       try {
         result = await completeTurn(context, signal, stream)
       } catch (error) {
-        const failed = recordFailure(error, session, inCompaction, (value) => {
-          failure = value
-        })
+        const failed = recordFailure(
+          error,
+          session,
+          inCompaction,
+          (value) => {
+            failure = value
+          },
+          opts.signal?.aborted === true || signal?.aborted === true,
+        )
         stream.push({ type: "error", reason: "error", error: failed })
         stream.end(failed)
         return
@@ -402,11 +409,12 @@ function recordFailure(
   session: SessionSink,
   inCompaction: boolean,
   save: (error: Error) => void,
+  aborted: boolean,
 ): AssistantMessage {
   const detail = error instanceof Error ? error.message : String(error)
   const message = detail.startsWith("LLM request failed") ? detail : `LLM request failed: ${detail}`
   if (!inCompaction) {
-    session.appendError({ message, fatal: true })
+    if (!aborted) session.appendError({ message, fatal: true })
     save(new Error(message))
   }
   return {
@@ -584,6 +592,30 @@ function toAssistantMessage(response: LlmResponse, limited: boolean): { text: st
   return { text, calls: keepCalls ? calls : [], message }
 }
 
+export const STOPPED_TOOL_OUTPUT = "stopped by the user before the tool finished"
+
+function untilAborted(work: Promise<ToolResult>, signal: AbortSignal | undefined): Promise<ToolResult> {
+  const stopped = (): ToolResult => ({ ok: false, output: STOPPED_TOOL_OUTPUT })
+  if (signal === undefined) return work
+  if (signal.aborted) return Promise.resolve(stopped())
+  return new Promise<ToolResult>((resolve) => {
+    const onAbort = (): void => {
+      resolve(stopped())
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+    void work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(stopped())
+      },
+    )
+  })
+}
+
 function buildSdkTools(
   opts: DurableAgentRunOptions,
   toolContext: ToolContext,
@@ -608,7 +640,7 @@ function buildSdkTools(
         let result: ToolResult
         const span = beginSlow("turn.tool")
         try {
-          result = await executeTool(tool, args, toolContext)
+          result = await untilAborted(executeTool(tool, args, toolContext), opts.signal)
         } catch (error) {
           result = { ok: false, output: error instanceof Error ? error.message : String(error) }
         } finally {

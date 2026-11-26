@@ -94,6 +94,8 @@ const state = {
 
   workerCount: 0,
 
+  runningJobId: null,
+
   jobs: new Map(),
 
   jobCards: [],
@@ -717,7 +719,10 @@ function applyJobs(data) {
     if (!cards) continue
     for (const card of cards) applyJobToCard(card, job)
   }
+  const previousStopId = state.runningJobId
   state.workerCount = running
+  state.runningJobId = alive.length > 0 ? alive[0].id : null
+  if (state.runningJobId !== previousStopId) updateComposer()
 
   renderWorkers(alive)
   updateHead()
@@ -3368,11 +3373,13 @@ narrowViewport.addEventListener("change", () => {
 
 function updateComposer() {
   const running = Boolean(state.turn && state.turn.running)
+  const jobId = state.runningJobId || ""
+  const stoppable = running || Boolean(jobId)
   const narrow = narrowViewport.matches
-  els.send.textContent = running ? "停止" : "发送"
-  els.send.classList.toggle("is-stop", running)
-  els.send.disabled = running ? state.aborting : state.sending
-  els.send.title = running ? "停止这一轮" : "发送（Enter）"
+  els.send.textContent = stoppable ? "停止" : "发送"
+  els.send.classList.toggle("is-stop", stoppable)
+  els.send.disabled = stoppable ? state.aborting : state.sending
+  els.send.title = running ? "停止这一轮" : stoppable ? "停掉还在跑的 worker" : "发送（Enter）"
   els.input.placeholder = running
     ? narrow
       ? "它在跑…"
@@ -3381,8 +3388,10 @@ function updateComposer() {
       ? "说点什么…"
       : "说点什么…"
   els.hint.textContent = running
-    ? "运行中 · 停止不会中断已经在跑的工具"
-    : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
+    ? "运行中 · 停止会中断这一轮和它起的工具"
+    : stoppable
+      ? "worker 还在跑 · 点停止会把它杀掉"
+      : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
 }
 
 function insertSnippet(snippet) {
@@ -3513,12 +3522,32 @@ async function sendMessage() {
 }
 
 async function abortTurn() {
+  const data = await api("/abort", { method: "POST", body: {} })
+  return Boolean(data && data.aborted)
+}
+
+async function stopRunningJob(id) {
+  const target = id || state.runningJobId
+  if (!target) return false
+  const data = await api(`/jobs/${encodeURIComponent(target)}/stop`, { method: "POST", body: {} })
+  if (data && data.stopped) toast(`已停掉 worker ${target}`)
+  return Boolean(data && data.stopped)
+}
+
+async function stopWork() {
   if (state.aborting) return
+  const hadTurn = Boolean(state.turn && state.turn.running)
+  const jobId = state.runningJobId
+  if (!hadTurn && !jobId) {
+    toast("现在没有正在跑的一轮")
+    return
+  }
   state.aborting = true
   updateComposer()
   try {
-    const data = await api("/abort", { method: "POST", body: {} })
-    if (data && data.aborted === false) toast("现在没有正在跑的一轮")
+    const stoppedTurn = hadTurn ? await abortTurn() : false
+    const stoppedJob = jobId ? await stopRunningJob(jobId) : false
+    if (!stoppedTurn && !stoppedJob) toast("现在没有正在跑的一轮")
     schedulePoll(0)
   } catch (error) {
     toast(`停止失败：${messageOf(error)}`)
@@ -3691,7 +3720,7 @@ function bind() {
 
   els.composer.addEventListener("submit", (event) => {
     event.preventDefault()
-    if (state.turn && state.turn.running) void abortTurn()
+    if ((state.turn && state.turn.running) || state.runningJobId) void stopWork()
     else void sendMessage()
   })
 
