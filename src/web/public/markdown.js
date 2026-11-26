@@ -112,10 +112,163 @@ function unescapeHtml(text) {
   })
 }
 
+const CARD_KIND = "card"
+const CARD_TYPES = ["table", "list", "callout"]
+const CARD_VARIANTS = ["info", "warn", "danger", "success"]
+const CARD_SOURCE_LIMIT = 50 * 1024
+const CARD_TEXT_LIMIT = 2000
+const CARD_TITLE_LIMIT = 200
+const CARD_ITEM_LIMIT = 100
+const CARD_HEADER_LIMIT = 20
+const CARD_DEPTH_LIMIT = 3
+const CARD_CACHE_LIMIT = 200
+const CARD_INVALID_NOTE = "这张卡片的数据不完整，已按原文显示"
+const CARD_NONFINITE = "card-nonfinite-number"
+
+const cardCache = new Map()
+
+function cardFail(reason) {
+  return { ok: false, note: `${CARD_INVALID_NOTE}；${reason}` }
+}
+
+function cardPlain(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function cardString(value, limit) {
+  const ceiling = limit ?? CARD_TEXT_LIMIT
+  return typeof value === "string" && value.length <= ceiling ? value : null
+}
+
+function cardReviver(_key, value) {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new Error(CARD_NONFINITE)
+  return value
+}
+
+function cardTable(value) {
+  const headers = value.headers
+  if (!Array.isArray(headers) || headers.length < 1 || headers.length > CARD_HEADER_LIMIT) {
+    return cardFail(`headers 必须是 1-${CARD_HEADER_LIMIT} 列的字符串数组`)
+  }
+  for (const header of headers) {
+    if (cardString(header) === null) return cardFail("headers 的每一项都必须是不超过 2000 字的字符串")
+  }
+  const rows = value.rows
+  if (!Array.isArray(rows) || rows.length > CARD_ITEM_LIMIT) {
+    return cardFail(`rows 必须是不超过 ${CARD_ITEM_LIMIT} 行的二维字符串数组`)
+  }
+  const built = []
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== headers.length) {
+      return cardFail("rows 的每一行都必须和 headers 一样宽")
+    }
+    const cells = []
+    for (const cell of row) {
+      const text = cardString(cell)
+      if (text === null) return cardFail("rows 的每一格都必须是不超过 2000 字的字符串")
+      cells.push(text)
+    }
+    built.push(cells)
+  }
+  return { ok: true, card: { type: "table", headers: [...headers], rows: built } }
+}
+
+function cardItems(items, depth) {
+  if (depth > CARD_DEPTH_LIMIT) return null
+  if (!Array.isArray(items) || items.length < 1 || items.length > CARD_ITEM_LIMIT) return null
+  const built = []
+  for (const item of items) {
+    if (typeof item === "string") {
+      const text = cardString(item)
+      if (text === null) return null
+      built.push({ text })
+      continue
+    }
+    if (!cardPlain(item)) return null
+    const text = cardString(item.text)
+    if (text === null) return null
+    if (item.items === undefined) {
+      built.push({ text })
+      continue
+    }
+    const children = cardItems(item.items, depth + 1)
+    if (children === null) return null
+    built.push({ text, items: children })
+  }
+  return built
+}
+
+function cardList(value) {
+  const items = cardItems(value.items, 1)
+  if (items === null) {
+    return cardFail(`items 必须是字符串或 {text, items} 组成的数组，最多 ${CARD_ITEM_LIMIT} 项、嵌套最多 ${CARD_DEPTH_LIMIT} 层`)
+  }
+  return { ok: true, card: { type: "list", items } }
+}
+
+function cardCallout(value) {
+  const variant = value.variant
+  if (typeof variant !== "string" || !CARD_VARIANTS.includes(variant)) {
+    return cardFail(`variant 必须是 ${CARD_VARIANTS.join(" / ")} 之一`)
+  }
+  let title = null
+  if (value.title !== undefined) {
+    title = cardString(value.title, CARD_TITLE_LIMIT)
+    if (title === null) return cardFail(`title 必须是不超过 ${CARD_TITLE_LIMIT} 字的字符串`)
+  }
+  const body = cardString(value.body)
+  if (body === null) return cardFail("body 必须是不超过 2000 字的字符串")
+  return { ok: true, card: { type: "callout", variant, title, body } }
+}
+
+function cardCheck(value) {
+  if (!cardPlain(value)) return cardFail("顶层必须是一个对象")
+  const type = value.type
+  if (typeof type !== "string" || !CARD_TYPES.includes(type)) {
+    return cardFail(`type 必须是 ${CARD_TYPES.join(" / ")} 之一`)
+  }
+  if (type === "table") return cardTable(value)
+  if (type === "list") return cardList(value)
+  return cardCallout(value)
+}
+
+function cardCheckSource(text) {
+  if (!text.trim()) return cardFail("卡片内容是空的")
+  if (text.length > CARD_SOURCE_LIMIT) return cardFail(`卡片原文超过 ${CARD_SOURCE_LIMIT} 字符`)
+  let value
+  try {
+    value = JSON.parse(text, cardReviver)
+  } catch (error) {
+    const code = error instanceof Error ? error.message : ""
+    return cardFail(code === CARD_NONFINITE ? "数字必须是有限数" : "JSON 解析失败")
+  }
+  return cardCheck(value)
+}
+
+export function cardParse(source) {
+  const text = String(source ?? "")
+  const cached = cardCache.get(text)
+  if (cached !== undefined) return cached
+  const checked = cardCheckSource(text)
+  if (cardCache.size >= CARD_CACHE_LIMIT) cardCache.clear()
+  cardCache.set(text, checked)
+  return checked
+}
+
+function cardFenceHtml(raw, label, code) {
+  const checked = cardParse(raw)
+  const note = checked.ok ? "" : `<p class="fence-note disclosure-label">${escapeHtml(checked.note)}</p>`
+  const state = checked.ok ? "pending" : "invalid"
+  const source = checked.ok ? ` data-card-src="${escapeHtml(raw)}"` : ""
+  return `<div class="fence fence-card" data-card-state="${state}"${source}>${label}${note}${code}</div>`
+}
+
 function fenceHtml(lang, body, closed) {
   const label = lang ? `<div class="fence-lang">${lang}</div>` : ""
   const code = `<pre><code class="fence-code">${body}</code></pre>`
-  if (!closed || lang.toLowerCase() !== "mermaid") return `<div class="fence">${label}${code}</div>`
+  const kind = lang.toLowerCase()
+  if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
+  if (!closed || kind !== "mermaid") return `<div class="fence">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`
 }

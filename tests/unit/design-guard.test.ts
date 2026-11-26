@@ -934,9 +934,26 @@ test("inline styles written from javascript obey the same rules", () => {
   )
 })
 
+const MARKUP_SINK_RULE = "DESIGN.md §9: a web renderer builds nodes, never markup"
+const MARKUP_SINKS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"]
+
+export function markupSinkViolations(source: string, file: string): Violation[] {
+  const starts = lineStarts(source)
+  const violations: Violation[] = []
+  for (const sink of MARKUP_SINKS) {
+    let at = source.indexOf(sink)
+    while (at >= 0) {
+      violations.push({ file, line: lineOf(starts, at), rule: MARKUP_SINK_RULE, value: sink })
+      at = source.indexOf(sink, at + sink.length)
+    }
+  }
+  return violations.sort((left, right) => left.line - right.line)
+}
+
 function publicFiles(extension: string): { file: string; source: string }[] {
-  const names = readdirSync(publicDir)
-    .filter((name) => name.endsWith(extension))
+  const names = readdirSync(publicDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
+    .map((entry) => entry.name)
     .sort()
   assert.ok(names.length > 0, `src/web/public carries no ${extension} file`)
   return names.map((name) => ({
@@ -1159,4 +1176,43 @@ test("the sidebar's open mark is the vendored chevron, never a generated glyph",
 test("src/web/public/icons.js frames every icon as an 18x18 body inside 24x24", () => {
   const violations = iconViolations(readPublic("icons.js"), "src/web/public/icons.js")
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("the scan covers every top level stylesheet and script, never a vendor directory", () => {
+  const scripts = publicFiles(".js").map((file) => file.file)
+  const sheets = publicFiles(".css").map((file) => file.file)
+  assert.ok(scripts.includes("src/web/public/card.js"), `card.js must be scanned, got ${scripts.join(", ")}`)
+  assert.ok(scripts.includes("src/web/public/app.js"))
+  assert.ok(sheets.includes("src/web/public/styles.css"))
+  assert.deepEqual(
+    [...scripts, ...sheets].filter((file) => file.includes("/vendor/")),
+    [],
+    "vendored libraries are third party code, not a file this contract governs",
+  )
+})
+
+test("the card renderer builds nodes instead of markup", () => {
+  const violations = markupSinkViolations(requirePublic("card.js"), "src/web/public/card.js")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("a markup sink is reported wherever it appears in a renderer", () => {
+  const source = fixtureSource(
+    "sink.js",
+    [
+      "const a = 1",
+      'box.innerHTML = "<b>x</b>"',
+      "host.insertAdjacentHTML('beforeend', value)",
+      "const copy = node.outerHTML",
+      'document.write(text)',
+      "node.textContent = value",
+    ].join("\n"),
+  )
+  const violations = markupSinkViolations(source, "sink.js")
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    ["2:innerHTML", "3:insertAdjacentHTML", "4:outerHTML", "5:document.write"],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §9/)
+  assert.deepEqual(markupSinkViolations("node.textContent = value\nnode.appendChild(child)", "clean.js"), [])
 })

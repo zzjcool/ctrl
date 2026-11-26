@@ -1,4 +1,5 @@
 import { NARROW_BREAKPOINT_PX, createHoverController, hoverWiringEnabled, nearEdgeEndpoints, nextEscapeTarget } from "./hover-menu.js"
+import { cardPaint } from "./card.js"
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
@@ -1137,6 +1138,7 @@ function mermaidRetheme() {
 
 function renderProse(container, rawText) {
   container.innerHTML = renderMarkdown(String(rawText ?? ""))
+  for (const host of container.querySelectorAll("[data-card-src]")) cardPaint(host)
   for (const host of container.querySelectorAll("[data-mermaid-src]")) mermaidPaint(host)
 }
 
