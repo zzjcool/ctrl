@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
+import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
 import {
@@ -120,7 +121,7 @@ export const TIMEOUT_EXIT_CODES = [143, 137]
 export const TIMEOUT_SIGNALS = ["SIGTERM", "SIGKILL"]
 
 export interface SelfEditRunner {
-  delegate(input: { task: string; cwd?: string }, fallbackCwd: string): { ok: boolean; output: string; id?: string }
+  delegate(input: { task: string; cwd?: string; focusId?: string }, fallbackCwd: string): { ok: boolean; output: string; id?: string }
 }
 
 export interface SelfEditGateOptions {
@@ -352,7 +353,14 @@ export class SelfEditGate {
       this.linkSupport(worktree)
     }
 
-    const reply = this.runner.delegate({ task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd }, workerCwd)
+    const attribution = resolveDelegateFocus(this.db, "")
+    if (attribution.error !== undefined) this.warn(`self-edit focus attribution skipped: ${attribution.error}`)
+    if (attribution.note !== undefined) this.warn(attribution.note)
+    const focusId = attribution.error === undefined ? attribution.focusId : undefined
+    const reply = this.runner.delegate(
+      { task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd, ...(focusId === undefined ? {} : { focusId }) },
+      workerCwd,
+    )
     if (!reply.ok || reply.id === undefined) {
       if (workerCwd !== this.repoRoot && worktree !== undefined) await gitWorktreeRemove(this.repoRoot, worktree)
       else await gitCheckout(this.repoRoot, current)
