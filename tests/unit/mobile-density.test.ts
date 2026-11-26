@@ -303,18 +303,19 @@ test("the send button never wraps and the long hint is hidden on narrow screens"
   )
 })
 
-test("the narrow placeholder drops the keyboard hint and follows the media query", () => {
+test("the placeholder stays bare and the keyboard hint lives on the hint line only", () => {
   assert.match(
     appJs,
     /matchMedia\(\s*["']\(max-width:\s*620px\)["']\s*\)/,
     "app.js must branch on a (max-width: 620px) media query",
   )
-  assert.match(appJs, /["'`]说点什么…["'`]/, "narrow placeholder must be the bare 说点什么…")
-  assert.match(
+  assert.match(appJs, /["'`]说点什么…["'`]/, "the placeholder must be the bare 说点什么…")
+  assert.doesNotMatch(
     appJs,
-    /说点什么…（Enter 发送，Shift\+Enter 换行）/,
-    "the wide placeholder must keep the full keyboard hint",
+    /说点什么…（Enter/,
+    "the placeholder must not repeat the keyboard hint that the hint line already shows",
   )
+  assert.match(html, /composer-hint[^>]*>[^<]*Enter 发送/, "the hint line keeps the keyboard hint")
   assert.match(appJs, /["']change["']/, "app.js must listen for media query changes")
 })
 
