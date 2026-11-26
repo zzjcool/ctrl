@@ -755,6 +755,62 @@ body {
   display: none;
 }
 
+.fence-card[data-card-state="invalid"] {
+  border-color: var(--fail-line);
+}
+
+.fence-card[data-card-state="invalid"] .fence-note {
+  border-bottom-color: var(--line-strong);
+  color: var(--fail);
+}
+
+.card-callout {
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border-left-width: 2px;
+  border-left-style: solid;
+  border-left-color: var(--line-strong);
+}
+
+.card-callout-title {
+  margin: 0 0 var(--space-1);
+  color: var(--fg-dim);
+  font-weight: var(--weight-regular);
+}
+
+.card-callout-body {
+  margin: 0;
+}
+
+.card-callout[data-card-variant="success"] {
+  border-left-width: 3px;
+  border-left-color: var(--fg-faint);
+}
+
+.card-callout[data-card-variant="success"] .card-callout-title {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.card-callout[data-card-variant="warn"] {
+  border-left-width: 4px;
+  border-left-color: var(--fg-dim);
+}
+
+.card-callout[data-card-variant="warn"] .card-callout-title {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.card-callout[data-card-variant="danger"] {
+  border-left-width: 6px;
+  border-left-color: var(--fail);
+}
+
+.card-callout[data-card-variant="danger"] .card-callout-title {
+  color: var(--fail);
+  font-weight: var(--weight-bold);
+}
+
 .tool {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
