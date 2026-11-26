@@ -235,13 +235,14 @@ test("the collapse animates at the drawer's 170ms and stands still under reduced
   const desktop = blockWith("(min-width: 901px)")
   const page = declarationsFor(".page", desktop.body)
   assert.ok(
-    hasDeclaration(page, "transition", "grid-template-columns 170ms ease"),
+    hasDeclaration(page, "transition", "grid-template-columns var\\(--motion-base\\) ease"),
     `the stage must take the space at the drawer's speed, got: ${page.join(" | ")}`,
   )
   const aside = declarationsFor(".aside", desktop.body)
-  assert.match(aside.join(" "), /transform 170ms/, `the rail slides at the same speed, got: ${aside.join(" | ")}`)
-  const drawerTransition = /transition:\s*transform\s+170ms/.test(styles)
-  assert.equal(drawerTransition, true, "the mobile drawer still moves in 170ms")
+  assert.match(aside.join(" "), /transform var\(--motion-base\)/, `the rail slides at the same speed, got: ${aside.join(" | ")}`)
+  const drawerTransition = /transition:\s*transform\s+var\(--motion-base\)/.test(styles)
+  assert.equal(drawerTransition, true, "the mobile drawer still moves at the drawer's speed")
+  assert.match(styles, /--motion-base: 170ms/, "the drawer's 170ms is the base tier, not a rule-local literal")
 
   const reduced = mediaBlocks(styles).filter((block) => block.query.startsWith("(prefers-reduced-motion"))
   assert.ok(reduced.length > 0, "the reduced motion block is missing")
@@ -266,7 +267,7 @@ test("the phone drawer behaviour is untouched by the desktop collapse", () => {
   assert.ok(aside.length > 0, "the narrow .aside rule is gone")
   assert.ok(hasDeclaration(aside, "visibility", "hidden"), `the closed drawer stays hidden, got: ${aside.join(" | ")}`)
   assert.ok(hasDeclaration(aside, "transform", "translateX\\(-101%\\)"), `the closed drawer stays off screen, got: ${aside.join(" | ")}`)
-  assert.match(aside.join(" "), /transition: transform 170ms/, "the drawer keeps its own motion")
+  assert.match(aside.join(" "), /transition: transform var\(--motion-base\)/, "the drawer keeps its own motion")
 
   const open = declarationsFor("body.panel-open .aside", mobile.body)
   assert.ok(open.length > 0, "body.panel-open .aside is gone")

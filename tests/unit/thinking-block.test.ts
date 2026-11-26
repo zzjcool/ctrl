@@ -470,7 +470,7 @@ test("the disclosure triangle is an icon, never a text glyph", () => {
   assert.deepEqual(declared(styles, '.thinking-title[aria-expanded="true"] .thinking-mark', "transform"), [
     "rotate(180deg)",
   ])
-  assert.deepEqual(declared(styles, ".thinking-mark", "transition"), ["transform 140ms ease"])
+  assert.deepEqual(declared(styles, ".thinking-mark", "transition"), ["transform var(--motion-fast) ease"])
 })
 
 test("a thinking block opens as a placeholder and grows, never appears whole", () => {
@@ -557,7 +557,7 @@ test("the block stays open when the reader opened it themselves", () => {
   assert.equal(ui.open(), true, "a reader who opened the block keeps it open")
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "max-height"), ["none"])
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "overflow"), ["visible"])
-  assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["260px"])
+  assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
 })
 
 test("two reasoning segments become one block", () => {

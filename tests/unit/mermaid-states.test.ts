@@ -303,6 +303,11 @@ const realEl = new Function("document", `${functionSource("el")}\nreturn el`)(fa
   text?: string,
 ) => FakeEl
 
+const realNoteSkeleton = new Function(
+  "el",
+  `${functionSource("skeletonLine")}\n${functionSource("noteSkeleton")}\nreturn noteSkeleton`,
+)(realEl) as (label: string) => FakeEl
+
 interface Sandbox {
   classifyMermaidError: (error: unknown) => "unavailable" | "invalid"
   mermaidOfflineNote: (error: unknown) => string
@@ -328,9 +333,10 @@ function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox
     "document",
     "window",
     "el",
+    "noteSkeleton",
     `${block}\nreturn { classifyMermaidError, mermaidOfflineNote, mermaidPaint, setDownload: (fn) => { mermaidDownload = fn }, loadFailed: () => mermaidLoadFailed, theme: () => mermaidTheme() }`,
   )
-  const made = factory(fakeDocument, fakeWindow, realEl) as Omit<Sandbox, "setLight" | "fireColorScheme" | "themeListeners">
+  const made = factory(fakeDocument, fakeWindow, realEl, realNoteSkeleton) as Omit<Sandbox, "setLight" | "fireColorScheme" | "themeListeners">
   return {
     ...made,
     setLight: colorScheme.setLight,

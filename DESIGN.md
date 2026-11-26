@@ -91,7 +91,8 @@ three blocks may declare them: `:root`, the system dark block (`:root:not([data-
 under `prefers-color-scheme`), and the pin `:root[data-theme="dark"]`, which repeats the system
 dark palette verbatim. A guard test (`tests/unit/design-guard.test.ts`) fails the build when a rule
 outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
-off-scale radius, or a gradient.
+off-scale radius, a gradient, a duration that is not a `--motion-*` token, or a `max-height` that is
+not a `--clamp-*` token or `none`.
 
 | Token | Value |
 | --- | --- |
@@ -99,6 +100,8 @@ off-scale radius, or a gradient.
 | `--radius-xs/sm/md/lg/xl` | `8 12 16 24 40` px |
 | `--text-title/body/small/micro` | `18 16 14 12` px |
 | `--weight-regular/medium/semibold/bold` | `400 500 600 700` |
+| `--motion-fast` / `--motion-base` | `120ms` / `170ms` |
+| `--motion-pulse` | `1.5s` |
 | `--font-sans` | `Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | `--font-mono` | `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace` |
 | light `--bg` / `--fg` / `--fg-muted` | `#FFFFFF` / `#181818` / `#6A6A6A` |
@@ -110,6 +113,31 @@ off-scale radius, or a gradient.
 
 `--text-micro` (12px) is for counters, ids and log text only. It is never used for a label or a
 sentence.
+
+Motion and clamp are not theme decisions, so they are declared once in `:root` and never repeated
+in the two dark blocks.
+
+`--clamp-*` is the one ceiling each capped or scrolling box may reach. A `max-height` that is
+neither one of these tokens nor `none` fails the guard:
+
+| Token | Value | Box |
+| --- | --- | --- |
+| `--clamp-media` | `240px` | an image in the transcript |
+| `--clamp-tool` | `340px` | tool output |
+| `--clamp-thought` | `260px` | the thinking body |
+| `--clamp-composer` | `200px` | the composer as it grows |
+| `--clamp-focus` | `min(240px, 36vh)` | the focus list |
+| `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
+| `--clamp-drawer-mobile` | `86vh` | the drawer on a phone |
+| `--clamp-proposal` | `min(84vh, 880px)` | the proposal drawer |
+| `--clamp-proposal-pre` | `240px` | the raw diff in a proposal |
+| `--clamp-diff` | `min(46vh, 520px)` | the parsed diff |
+| `--clamp-settings` | `min(86vh, 900px)` | the settings drawer |
+| `--clamp-lines-2` / `--clamp-lines-3` | `3.2em` / `4.8em` | two and three lines at line-height 1.6 |
+
+The em pair is the only derived one — `lines × 1.6` against the consuming element's own size, which
+is why it is em and not px. The others carry the value they already had; they are written down once
+so that a new ceiling has to be argued for instead of typed into a rule.
 
 ## 8. Interaction
 
@@ -131,6 +159,32 @@ sentence.
 4. The appearance switch lives in the sidebar footer as one 36px row (`外观` + the current mode).
    Clicking cycles `跟随系统 → 浅色 → 深色`; the row shows the active mode, and a pinned mode is
    marked with the accent so "not following the system" is visible at a glance.
+5. Motion has two registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
+   changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
+   `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a
+   disclosure growing its row track. A panel that arrives in 120ms reads as a glitch and a hover
+   fade that takes 170ms reads as lag, so choosing the wrong register is a defect, not a taste.
+   The numbers are the two the client already used: 120 is the small-change constant behind the
+   hover open delay (§8.3) and the three hover-revealed control fades, and 170 is what the drawer
+   and the rail move at. The 140ms and 160ms that sat between them had no basis of their own and
+   were folded into the nearer register — the two chevrons and the toast onto fast, the thinking
+   disclosure onto base. Every duration outside the `prefers-reduced-motion` block is one of these
+   tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms`, and a
+   bare `120ms` anywhere else inside a rule fails `tests/unit/design-guard.test.ts`.
+6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot and a
+   loading skeleton breathe at it. It is a period, not a third one-shot register — nothing is
+   revealed at that speed.
+7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
+   `--line-strong`, breathing at `--motion-pulse`. Three rules:
+   - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that
+     replaces a line of text sits inside that line's box and is shorter than its strut, so the
+     strut still sets the height; a bar inside a box whose height comes from layout (the job
+     drawer's log is `flex: 1`) must not contribute to that height.
+   - Under `prefers-reduced-motion: reduce` the bar stops breathing and stands still. A static bar is
+     still a loading state; a moving one is not allowed.
+   - The sentence a skeleton replaces stays in the DOM for assistive tech in `.skeleton-label`,
+     clipped out of view. A bare grey bar tells a screen reader nothing.
+   There is no spinner: a rotating box is not a line, and the client has no `.spin` rule to revive.
 
 ## 9. Acceptance
 
