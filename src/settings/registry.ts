@@ -47,11 +47,17 @@ export type SettingKind = "int" | "enum" | "string"
 
 export type SettingGroup = "core" | "tuning" | "advanced"
 
+export type SettingBlock = "model" | "memory" | "jobs" | "automation"
+
+export type SettingTier = "basic" | "advanced"
+
 export type SettingValue = number | string
 
 export interface SettingSpec {
   key: string
   group: SettingGroup
+  block: SettingBlock
+  tier: SettingTier
   kind: SettingKind
   min?: number
   max?: number
@@ -69,6 +75,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxWorkers",
     group: "core",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 1,
     max: 12,
@@ -81,6 +89,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxQueuedJobs",
     group: "core",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 50,
@@ -93,6 +103,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "jobTimeoutMinutes",
     group: "core",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 240,
@@ -105,6 +117,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "stallMinutes",
     group: "core",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 120,
@@ -117,6 +131,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "stallGraceMs",
     group: "core",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 600_000,
@@ -129,6 +145,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "turnModel",
     group: "core",
+    block: "model",
+    tier: "basic",
     kind: "enum",
     optionsOf: () => knownModels(),
     allowUnknownValue: true,
@@ -148,6 +166,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "dreamModel",
     group: "core",
+    block: "model",
+    tier: "advanced",
     kind: "enum",
     optionsOf: () => knownModels(),
     allowUnknownValue: true,
@@ -165,6 +185,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerModel",
     group: "core",
+    block: "model",
+    tier: "advanced",
     kind: "enum",
     optionsOf: () => knownModels(),
     allowUnknownValue: true,
@@ -182,6 +204,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "turnEffort",
     group: "core",
+    block: "model",
+    tier: "basic",
     kind: "enum",
     options: REASONING_EFFORT_VALUES,
     fallback: () => DEFAULT_REASONING_EFFORT,
@@ -195,6 +219,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "dreamEffort",
     group: "core",
+    block: "model",
+    tier: "advanced",
     kind: "enum",
     options: REASONING_EFFORT_VALUES,
     fallback: () => DEFAULT_DREAM_REASONING_EFFORT,
@@ -208,6 +234,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerEffort",
     group: "core",
+    block: "model",
+    tier: "advanced",
     kind: "enum",
     options: REASONING_EFFORT_VALUES,
     fallback: () => DEFAULT_REASONING_EFFORT,
@@ -222,6 +250,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "heartbeatIdleMinutes",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 1440,
@@ -238,6 +268,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "heartbeatMaxPerDay",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 48,
@@ -254,6 +286,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "heartbeatTokenBudget",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 5_000_000,
@@ -277,6 +311,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerTokenBudget",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 20_000_000,
@@ -298,6 +334,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "heartbeatTickMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 1_000,
     max: 3_600_000,
@@ -318,6 +356,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "heartbeatSafetyMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 3_600_000,
@@ -337,6 +377,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "dreamIdleMinutes",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 1440,
@@ -352,6 +394,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "dreamTickMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 1_000,
     max: 3_600_000,
@@ -368,6 +412,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerCooldownMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 3_600_000,
@@ -382,6 +428,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerDebounceMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 600_000,
@@ -396,6 +444,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerMaxAttemptsPerDay",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 200,
@@ -410,6 +460,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "schedulerTickMs",
     group: "core",
+    block: "automation",
+    tier: "advanced",
     kind: "int",
     min: 1_000,
     max: 3_600_000,
@@ -426,6 +478,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "jobStatusWaitMs",
     group: "tuning",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 60_000,
@@ -438,6 +492,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "jobStatusMaxWaitMs",
     group: "tuning",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 1_000,
     max: 600_000,
@@ -450,6 +506,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxRecall",
     group: "tuning",
+    block: "memory",
+    tier: "basic",
     kind: "int",
     min: 0,
     max: 50,
@@ -462,6 +520,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "recallBlockMaxChars",
     group: "tuning",
+    block: "memory",
+    tier: "advanced",
     kind: "int",
     min: 400,
     max: 8_000,
@@ -474,6 +534,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxSearchChars",
     group: "tuning",
+    block: "memory",
+    tier: "advanced",
     kind: "int",
     min: 200,
     max: 20_000,
@@ -486,6 +548,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxSearchQueries",
     group: "tuning",
+    block: "memory",
+    tier: "advanced",
     kind: "int",
     min: 1,
     max: 10,
@@ -498,6 +562,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "replayToolChars",
     group: "tuning",
+    block: "memory",
+    tier: "advanced",
     kind: "int",
     min: 100,
     max: 20_000,
@@ -510,6 +576,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "wakeTailLines",
     group: "tuning",
+    block: "memory",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 200,
@@ -522,6 +590,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "maxPendingAttempts",
     group: "tuning",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 0,
     max: 10,
@@ -534,6 +604,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "pendingRetryMs",
     group: "tuning",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 1_000,
     max: 300_000,
@@ -547,6 +619,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "jobsListLimit",
     group: "tuning",
+    block: "jobs",
+    tier: "basic",
     kind: "int",
     min: 1,
     max: 200,
@@ -559,6 +633,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "jobsListLimitMax",
     group: "tuning",
+    block: "jobs",
+    tier: "advanced",
     kind: "int",
     min: 1,
     max: 1_000,
@@ -571,6 +647,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "compactionReserveTokens",
     group: "advanced",
+    block: "model",
+    tier: "advanced",
     kind: "int",
     min: 100_000,
     max: 900_000,
@@ -583,6 +661,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
   {
     key: "sdkMaxTokens",
     group: "advanced",
+    block: "model",
+    tier: "advanced",
     kind: "int",
     min: 256,
     max: 65_536,

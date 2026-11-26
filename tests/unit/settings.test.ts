@@ -76,6 +76,12 @@ const EXPECTED_KEYS = [
 
 const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort"])
 
+const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation"]
+
+const SETTING_TIERS = ["basic", "advanced"]
+
+const BASIC_SETTING_KEYS = ["turnModel", "turnEffort", "maxRecall", "jobsListLimit"]
+
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
   return openMemoryDb(":memory:")
@@ -150,6 +156,40 @@ async function callSettingsUrl(
 async function callSettings(db: DatabaseSync | undefined, method: string, body?: unknown): Promise<Reply> {
   return callSettingsUrl(db, method, "/api/settings", body)
 }
+
+test("every setting belongs to exactly one block and one tier", async () => {
+  const db = scratchDb()
+  try {
+    const reply = await callSettings(db, "GET")
+    assert.equal(reply.status, 200)
+    const settings = reply.json.settings as Array<Record<string, unknown>>
+    assert.deepEqual(settings.map((entry) => entry.key), EXPECTED_KEYS)
+
+    const blocks = new Map<string, string[]>()
+    for (const entry of settings) {
+      const block = String(entry.block)
+      assert.equal(SETTING_BLOCK_IDS.includes(block), true, `${String(entry.key)} has an unknown block ${block}`)
+      assert.equal(SETTING_TIERS.includes(String(entry.tier)), true, `${String(entry.key)} has an unknown tier`)
+      const seen = blocks.get(block) ?? []
+      seen.push(String(entry.key))
+      blocks.set(block, seen)
+    }
+    assert.deepEqual([...blocks.keys()].sort(), [...SETTING_BLOCK_IDS].sort(), "every block must own at least one setting")
+    const assigned = [...blocks.values()].flat()
+    assert.equal(assigned.length, EXPECTED_KEYS.length)
+    assert.equal(new Set(assigned).size, EXPECTED_KEYS.length, "a setting may live in one block only")
+
+    const basic = settings.filter((entry) => entry.tier === "basic").map((entry) => String(entry.key))
+    assert.deepEqual(basic, BASIC_SETTING_KEYS, "the basic tier must stay exactly these keys")
+    for (const entry of settings) {
+      if (entry.tier === "basic") continue
+      assert.equal(entry.tier, "advanced", `${String(entry.key)} must be either basic or advanced`)
+    }
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
 
 test("a written setting takes effect in the same process without rebuilding anything", () => {
   const db = scratchDb()
@@ -285,6 +325,8 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     for (const entry of settings) {
       const key = String(entry.key)
       assert.equal(typeof entry.group, "string")
+      assert.equal(SETTING_BLOCK_IDS.includes(String(entry.block)), true, `${key} has an unknown block ${String(entry.block)}`)
+      assert.equal(SETTING_TIERS.includes(String(entry.tier)), true, `${key} has an unknown tier ${String(entry.tier)}`)
       assert.equal(typeof entry.label, "string")
       assert.equal((entry.label as string).length > 0, true, `${key} needs a label`)
       assert.equal(typeof entry.notes, "string")
