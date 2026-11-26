@@ -1931,6 +1931,9 @@ function buildThinking() {
     if (open) {
       block.setAttribute("data-reader-open", "true")
       block.setAttribute("data-disclosure-uncapped", "true")
+    } else {
+      block.removeAttribute("data-reader-open")
+      block.removeAttribute("data-disclosure-uncapped")
     }
     setThinkingOpen(node, open)
   })

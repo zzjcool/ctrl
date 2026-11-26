@@ -474,6 +474,12 @@ const ICON_GLYPHS = [
   { code: 0xff0b, char: "\uff0b", name: "U+FF0B FULLWIDTH PLUS SIGN" },
   { code: 0x2299, char: "\u2299", name: "U+2299 CIRCLED DOT OPERATOR" },
   { code: 0x2304, char: "\u2304", name: "U+2304 DOWN ARROWHEAD" },
+  { code: 0x25b2, char: "\u25b2", name: "U+25B2 BLACK UP-POINTING TRIANGLE" },
+  { code: 0x25b6, char: "\u25b6", name: "U+25B6 BLACK RIGHT-POINTING TRIANGLE" },
+  { code: 0x25b8, char: "\u25b8", name: "U+25B8 BLACK RIGHT-POINTING SMALL TRIANGLE" },
+  { code: 0x25bc, char: "\u25bc", name: "U+25BC BLACK DOWN-POINTING TRIANGLE" },
+  { code: 0x25be, char: "\u25be", name: "U+25BE BLACK DOWN-POINTING SMALL TRIANGLE" },
+  { code: 0x25c0, char: "\u25c0", name: "U+25C0 BLACK LEFT-POINTING TRIANGLE" },
 ]
 
 export function glyphViolations(source: string, file: string): Violation[] {
@@ -948,6 +954,25 @@ test("every src/web/public stylesheet paints no gradient", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
+function channelsOf(hex: string): number[] {
+  return [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16))
+}
+
+test("--fail is the strongest neutral ink of a theme, never a second accent", () => {
+  const palettes = declaredTokens(requirePublic("styles.css"))
+  const ink: Record<Palette, string> = { light: "#000000", "system dark": "#ffffff", "pinned dark": "#ffffff" }
+  for (const palette of PALETTES) {
+    const fail = palettes[palette].get("--fail")
+    assert.equal(fail, ink[palette], `the ${palette} --fail is ${fail}`)
+    assert.notEqual(fail, palettes[palette].get("--accent"), `the ${palette} --fail must not fall back to the accent`)
+    const channels = channelsOf(String(fail))
+    assert.ok(
+      Math.max(...channels) - Math.min(...channels) <= 2,
+      `§2.2: the ${palette} --fail introduces a second hue (${fail}); state is weight and opacity, not a new hue`,
+    )
+  }
+})
+
 test("every src/web/public stylesheet keeps its raw colors inside the token block", () => {
   const violations = violationsAcross(publicFiles(".css"), colorViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
@@ -1091,6 +1116,44 @@ test("no src/web/public sheet or script draws a text glyph as an icon", () => {
     ...violationsAcross(publicFiles(".js"), glyphViolations),
   ]
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("the sidebar's open mark is the vendored chevron, never a generated glyph", () => {
+  const styles = requirePublic("styles.css")
+  const generated = scanCssDeclarations(styles).filter(
+    (declaration) =>
+      declaration.property === "content" &&
+      declaration.value !== '""' &&
+      declaration.value !== "none" &&
+      (declaration.ancestors[declaration.ancestors.length - 1] ?? "").includes(".side-title"),
+  )
+  assert.deepEqual(
+    generated.map((declaration) => `${declaration.line}: content: ${declaration.value}`),
+    [],
+    "§6.3: the rail's open mark is an icon, not a character the sheet writes for itself",
+  )
+  assert.equal(styles.includes("details > .side-title"), false, "the rail sections are buttons, so no <details> rail rule survives")
+  assert.equal(styles.includes("details[open] > .side-title"), false, "the dead <details> chevron turn is gone with it")
+  assert.equal(styles.includes(".side-chevron"), false, "boot replaces a data-icon host with .icon, so a class kept only on the host is dead")
+  const html = requirePublic("index.html")
+  assert.equal(html.includes("side-chevron"), false, "index.html must not carry a class the hydration throws away")
+  assert.equal(
+    (html.match(/class="icon" data-icon="chevron-down"/g) ?? []).length,
+    3,
+    "worker, 变更 and memory each carry the vendored chevron",
+  )
+  const shared = (declarations: Declaration[], selector: string, property: string) =>
+    declarations
+      .filter((declaration) => declaration.property === property)
+      .filter((declaration) => (declaration.ancestors[declaration.ancestors.length - 1] ?? "") === selector)
+      .map((declaration) => declaration.value)
+  const scan = scanCssDeclarations(styles)
+  assert.deepEqual(
+    shared(scan, ".side-menu-trigger .icon", "transition"),
+    ["transform var(--motion-fast) ease"],
+    "§8.5: a chevron turning is the fast register, declared where the icon survives",
+  )
+  assert.deepEqual(shared(scan, ".side-menu.is-open .side-menu-trigger .icon", "transform"), ["rotate(180deg)"])
 })
 
 test("src/web/public/icons.js frames every icon as an 18x18 body inside 24x24", () => {

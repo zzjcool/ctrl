@@ -118,9 +118,16 @@ reference and the declaration move in the same commit, or the guard is red.
 | light `--bg` / `--fg` / `--fg-muted` | `#FFFFFF` / `#181818` / `#6A6A6A` |
 | light `--line` / `--surface-soft` | `#E6E6E6` / `#F5F5F7` |
 | light `--accent` | `#0071E3` |
+| light `--fail` | `#000000` |
 | dark `--bg` / `--fg` / `--fg-muted` | `#000000` / `#F5F5F7` / `#86868B` |
 | dark `--line` / `--surface-soft` | `#2A2A2E` / `#141416` |
 | dark `--accent` | `#0A84FF` |
+| dark `--fail` | `#FFFFFF` |
+
+`--fail` is the strongest ink of its theme, not a second hue. §2.2 carries state on weight, so a
+failure reads as the darkest mark in the light palette and the brightest in the dark one, while the
+accent stays the only colour on the page. `tests/unit/design-guard.test.ts` fails if `--fail` drifts
+back onto the accent value or picks up a hue of its own.
 
 `--text-micro` (12px) is for counters, ids and log text only. It is never used for a label or a
 sentence.
