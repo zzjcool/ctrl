@@ -54,7 +54,7 @@
   --on-accent: #0b1017;
   --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.1);
 
-  --bg-soft: var(--surface-soft);
+  --bg-soft: #f5f5f7;
   --ok-line: var(--line-strong);
   --fail-line: var(--line-strong);
   --radius: var(--radius-sm);
@@ -73,7 +73,7 @@
     --panel: #0a0a0b;
     --panel-2: #141416;
     --surface-soft: #141416;
-    --bg-soft: #0a0a0b;
+    --bg-soft: #141416;
     --fg: #f5f5f7;
     --fg-body: #e6e6ea;
     --fg-dim: #a1a1a6;
@@ -104,7 +104,7 @@
   --panel: #0a0a0b;
   --panel-2: #141416;
   --surface-soft: #141416;
-  --bg-soft: #0a0a0b;
+  --bg-soft: #141416;
   --fg: #f5f5f7;
   --fg-body: #e6e6ea;
   --fg-dim: #a1a1a6;
@@ -3158,9 +3158,9 @@ body {
 }
 
 .aside {
-  border-right: 0;
-  background: var(--bg);
-  padding: var(--space-5) var(--space-4);
+  border-right: 1px solid var(--line);
+  background: var(--surface-soft);
+  padding: var(--space-4) var(--space-3);
 }
 
 .side-head {
@@ -3206,7 +3206,7 @@ body {
 .focus-input {
   border-radius: var(--radius-sm);
   border-color: var(--line);
-  background: var(--surface-soft);
+  background: var(--panel);
   padding: var(--space-2) var(--space-3);
 }
 
@@ -3440,7 +3440,7 @@ details > .side-title::after {
 
 .focus-input {
   border: 0;
-  background: var(--surface-soft);
+  background: var(--panel);
 }
 
 .focus-input:focus {

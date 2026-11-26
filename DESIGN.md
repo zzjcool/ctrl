@@ -31,7 +31,12 @@ in the commit message — do not quietly break it.
 3. No gradients (linear, radial, conic, text, mask). No neon. No saturated fills. Shadows are at
    most one soft ambient layer for real overlays; no layered card shadows.
 4. Depth without color: borders are neutral hairlines; surfaces differ by a few percent of
-   lightness, and in the light theme most surfaces are the page background.
+   lightness. There are exactly two base surfaces and they must be tellable apart at a glance:
+   the page (content, `--bg`) and the rail (chrome, `--surface-soft`). The rail is a few percent
+   away from the page — darker in the light theme, lighter in the dark theme — and its edge
+   carries one hairline. Never paint the rail with the page colour: a sidebar that melts into the
+   content is a defect, not minimalism. `tests/unit/rail-surface.test.ts` fails if the step
+   disappears or grows into a card.
 5. Theme is a user choice with a system default, and the choice always wins. Three modes:
    `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The mode is stored under
    `ctrl-theme` in `localStorage`, applied to `<html>` as `data-theme-mode`, and pinned as
