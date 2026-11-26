@@ -315,7 +315,7 @@ function logSkeleton(label) {
 }
 
 function noteSkeleton(label) {
-  const box = el("p", "fence-note")
+  const box = el("p", "fence-note disclosure-label")
   box.appendChild(skeletonLine())
   box.appendChild(el("span", "skeleton-label", label))
   return box
@@ -976,7 +976,7 @@ function mermaidNote(host, text) {
     shown.textContent = text
     return
   }
-  host.insertBefore(el("p", "fence-note", text), host.firstChild)
+  host.insertBefore(el("p", "fence-note disclosure-label", text), host.firstChild)
 }
 
 function mermaidSkeleton(host) {
@@ -1131,6 +1131,29 @@ function argsLine(args) {
   return parts.join("  ·  ")
 }
 
+const ARG_PAIRS = 3
+
+function argPairs(args) {
+  if (args === null || args === undefined) return []
+  if (typeof args !== "object") return [["", oneLine(valueText(args)).slice(0, 220)]]
+  const keys = Object.keys(args)
+  const ordered = keys.slice().sort((a, b) => rankKey(a) - rankKey(b) || a.localeCompare(b))
+  const pairs = ordered.slice(0, ARG_PAIRS).map((key) => [key, oneLine(valueText(args[key])).slice(0, 220)])
+  if (ordered.length > ARG_PAIRS) pairs.push(["", `+${ordered.length - ARG_PAIRS}`])
+  return pairs
+}
+
+function fillArgs(host, args, line) {
+  const pairs = []
+  for (const [key, value] of argPairs(args)) {
+    const pair = el("span", "tool-arg")
+    pair.append(el("span", "tool-arg-key", key), el("span", "tool-arg-val", value))
+    pairs.push(pair)
+  }
+  host.title = line
+  host.replaceChildren(...pairs)
+}
+
 function createCard(name) {
   const root = el("div", "tool")
   root.dataset.state = "running"
@@ -1147,11 +1170,13 @@ function createCard(name) {
   argsEl.hidden = true
 
   const details = document.createElement("details")
-  details.className = "tool-out"
+  details.className = "tool-out disclosure"
   details.hidden = true
   const summary = document.createElement("summary")
-  summary.textContent = "输出"
-  const pre = el("pre", "tool-pre", "")
+  summary.className = "disclosure-label disclosure-head"
+  summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
+  summary.append("输出")
+  const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
   details.append(summary, pre)
 
   root.append(head, argsEl, details)
@@ -1212,14 +1237,16 @@ function createJobCard(name) {
   body.append(taskEl, toggle, metaEl)
 
   const details = document.createElement("details")
-  details.className = "tool-out"
+  details.className = "tool-out disclosure"
   details.hidden = true
   const summary = document.createElement("summary")
+  summary.className = "disclosure-label disclosure-head"
+  summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
   const truncatedEl = el("span", "job-truncated", "· 已截断")
   truncatedEl.title = "只显示了输出的末尾，完整内容请查看 job 日志"
   truncatedEl.hidden = true
   summary.append("输出", truncatedEl)
-  const pre = el("pre", "tool-pre", "")
+  const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
   details.append(summary, pre)
 
   root.append(head, body, details)
@@ -1375,10 +1402,10 @@ function updateDuration(card) {
 
 function fillCall(card, data, ts) {
   if (data && typeof data.name === "string" && data.name) card.nameEl.textContent = data.name
-  const line = argsLine(data ? data.args : null)
+  const args = data ? data.args : null
+  const line = argsLine(args)
   if (line) {
-    card.argsEl.textContent = line
-    card.argsEl.title = line
+    fillArgs(card.argsEl, args, line)
     card.argsEl.hidden = false
   }
   const callDate = toDate(ts)
@@ -1840,16 +1867,16 @@ function buildThinking() {
   time.className = "row-time"
   time.textContent = timeLabel(new Date())
   const body = el("div", "row-body")
-  const block = el("div", "thinking")
-  const toggle = el("button", "thinking-title")
+  const block = el("div", "thinking disclosure")
+  const toggle = el("button", "thinking-title disclosure-head")
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
   toggle.innerHTML = iconMarkup("chevron-down", "thinking-mark")
   const label = el("span", "thinking-label", THINKING_LABEL_LIVE)
   toggle.appendChild(label)
-  const content = el("div", "thinking-content")
-  const clip = el("div", "thinking-clip")
-  const text = el("p", "thinking-text")
+  const content = el("div", "disclosure-track")
+  const clip = el("div", "disclosure-clip")
+  const text = el("p", "thinking-text disclosure-body")
   clip.appendChild(text)
   content.appendChild(clip)
   block.append(toggle, content)
@@ -1860,7 +1887,10 @@ function buildThinking() {
     node.manual = true
     stopThinkingFold(node)
     const open = toggle.getAttribute("aria-expanded") !== "true"
-    if (open) block.setAttribute("data-reader-open", "true")
+    if (open) {
+      block.setAttribute("data-reader-open", "true")
+      block.setAttribute("data-disclosure-uncapped", "true")
+    }
     setThinkingOpen(node, open)
   })
   return node
@@ -1868,6 +1898,7 @@ function buildThinking() {
 
 function setThinkingOpen(node, open) {
   node.toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  node.block.setAttribute("data-disclosure-open", open ? "true" : "false")
 }
 
 function thinkingOpen(node) {
