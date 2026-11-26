@@ -6,21 +6,26 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="referrer" content="no-referrer" />
     <title>ctrl</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
+    />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <div class="page">
       <aside class="aside" id="aside" aria-label="导航和 focus">
         <div class="side-head">
-          <button class="side-close" id="side-close" type="button" aria-label="关闭导航" title="关闭导航">✕</button>
-          <p class="side-brand">
-            <span class="side-mark" aria-hidden="true">^</span>
-            <span class="side-word">ctrl</span>
-          </p>
+          <p class="side-brand"><span class="side-word">ctrl</span></p>
           <p class="side-conn">
             <span class="dot" id="conn-dot" aria-hidden="true"></span>
             <span class="status-value" id="conn-text">连接中</span>
           </p>
+          <button class="side-close" id="side-close" type="button" aria-label="关闭导航" title="关闭导航">
+            <span class="icon" data-icon="x" aria-hidden="true"></span>
+          </button>
         </div>
 
         <div class="aside-scroll">
@@ -42,7 +47,7 @@
             </form>
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
-            <p class="panel-note" id="focus-empty" hidden>没有 focus。等它自己想起来，或者在上面写一条。</p>
+            <p class="panel-note" id="focus-empty" hidden>没有 focus</p>
             <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
           </section>
 
@@ -50,24 +55,29 @@
             <summary class="side-title">
               <span>worker</span>
               <span class="side-count is-mono" id="worker-count">0</span>
+              <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
             </summary>
             <ul class="worker-list" id="worker-list"></ul>
-            <p class="panel-note" id="worker-empty" hidden>没有正在跑的 worker。</p>
+            <p class="panel-note" id="worker-empty" hidden>没有 worker</p>
           </details>
 
           <details class="side-block" id="proposal-block" hidden>
             <summary class="side-title">
               <span>变更</span>
               <span class="side-count is-mono" id="proposal-count">0</span>
+              <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
             </summary>
             <ul class="proposal-list" id="proposal-list"></ul>
-            <p class="panel-note" id="proposal-empty" hidden>还没有提案。让它改点什么，提案会出现在这里。</p>
+            <p class="panel-note" id="proposal-empty" hidden>没有提案</p>
             <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
           </details>
 
           <details class="side-block" aria-label="memory">
-            <summary class="side-title"><span>memory</span></summary>
-            <p class="panel-note" id="dream-line">还没做过梦</p>
+            <summary class="side-title">
+              <span>memory</span>
+              <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+            </summary>
+            <p class="panel-note" id="dream-line"></p>
           </details>
         </div>
 
@@ -101,7 +111,7 @@
       <div class="stage">
         <header class="bar">
           <button
-            class="icon-btn panel-toggle"
+            class="panel-toggle"
             id="panel-toggle"
             type="button"
             aria-controls="aside"
@@ -109,11 +119,9 @@
             aria-label="导航"
             title="导航"
           >
-            <span aria-hidden="true">☰</span>
+            <span class="icon" data-icon="menu" aria-hidden="true"></span>
           </button>
-          <h1 class="agent-name">
-            <span class="agent-mark" aria-hidden="true">^</span><span id="agent-name">…</span>
-          </h1>
+          <h1 class="agent-name"><span id="agent-name">…</span></h1>
           <p class="bar-items">
             <span class="status-item" title="这条日志里的事件总数">
               <span class="status-key">events</span>
@@ -132,14 +140,12 @@
               <span class="status-value is-mono is-cut" id="status-selfedit">—</span>
             </span>
             <span class="status-item" hidden id="status-proposals-item">
-              <span class="status-key">提案</span>
+              <span class="status-key">待处理</span>
               <span class="status-value is-mono" id="status-proposals">0</span>
-              <span class="status-unit">待处理</span>
             </span>
             <span class="status-item" hidden id="status-memory-item">
               <span class="status-key">记忆</span>
               <span class="status-value is-mono" id="status-memory">0</span>
-              <span class="status-unit">条</span>
             </span>
             <span class="status-item" hidden id="status-window-item">
               <span class="status-key">窗口</span>
@@ -160,7 +166,6 @@
 
           <section class="empty" id="empty" hidden aria-label="空状态">
             <p class="empty-line" id="empty-line"></p>
-            <p class="empty-hint">日志就是它的一生：说过的话、派出去的活，都在下面按时间排着。</p>
             <div class="prompts" aria-label="示例">
               <button
                 class="prompt"
@@ -206,8 +211,8 @@
               autocomplete="off"
             ></textarea>
             <div class="composer-row">
-              <button class="btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图">
-                <span aria-hidden="true">＋</span><span>图片</span>
+              <button class="icon-btn btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图" aria-label="添加图片">
+                <span class="icon" data-icon="image" aria-hidden="true"></span>
               </button>
               <input
                 class="attach-input"
@@ -232,7 +237,9 @@
           <div class="drawer-head">
             <span class="drawer-title">记忆</span>
             <span class="drawer-sum is-mono" id="drawer-sum"></span>
-            <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">✕</button>
+            <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">
+              <span class="icon" data-icon="x" aria-hidden="true"></span>
+            </button>
           </div>
           <form class="drawer-search" id="drawer-search" autocomplete="off">
             <input
@@ -259,7 +266,9 @@
           <div class="drawer-head">
             <span class="drawer-title" id="proposal-title">提案</span>
             <span class="proposal-badge is-mono" id="proposal-badge"></span>
-            <button class="drawer-close" id="proposal-close" type="button" aria-label="关闭">✕</button>
+            <button class="drawer-close" id="proposal-close" type="button" aria-label="关闭">
+              <span class="icon" data-icon="x" aria-hidden="true"></span>
+            </button>
           </div>
           <div class="proposal-body" id="proposal-body"></div>
           <div class="proposal-foot">
@@ -282,7 +291,9 @@
           <div class="drawer-head">
             <span class="drawer-title">设置</span>
             <span class="drawer-sum is-mono" id="settings-sum"></span>
-            <button class="drawer-close" id="settings-close" type="button" aria-label="关闭">×</button>
+            <button class="drawer-close" id="settings-close" type="button" aria-label="关闭">
+              <span class="icon" data-icon="x" aria-hidden="true"></span>
+            </button>
           </div>
           <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
           <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
@@ -296,7 +307,9 @@
         <header class="job-drawer-head">
           <h2 class="job-drawer-title is-mono" id="job-drawer-title">job</h2>
           <span class="job-drawer-badge" id="job-drawer-badge"></span>
-          <button class="job-drawer-close" id="job-drawer-close" type="button" aria-label="关闭">×</button>
+          <button class="icon-btn job-drawer-close" id="job-drawer-close" type="button" aria-label="关闭">
+            <span class="icon" data-icon="x" aria-hidden="true"></span>
+          </button>
         </header>
         <p class="job-drawer-task" id="job-drawer-task"></p>
         <button class="job-drawer-focus" id="job-drawer-focus" type="button" hidden></button>

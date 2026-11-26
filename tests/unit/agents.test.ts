@@ -233,7 +233,8 @@ test("the system prompt names the agent and says it has no hands", () => {
       "then report what it did. The log is your memory; there is no conversation. " +
 
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
-      "Your workspace is /srv/proj.",
+      "Your workspace is /srv/proj." +
+      " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there.",
   )
   assert.notEqual(
     prompt,

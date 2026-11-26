@@ -9,7 +9,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const policy = "文档会过时，用测试和代码表达。"
 
-const allowed = new Set(["README.md"])
+const allowed = new Set(["README.md", "DESIGN.md"])
 
 const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist"])
 
@@ -40,7 +40,7 @@ function report(violations: string[]): string {
   return [policy, ...violations].join("\n")
 }
 
-test("only the readme is allowed at the repository root and elsewhere", () => {
+test("only the readme and the enforced design contract are allowed as markdown", () => {
   const violations = collectMarkdown(repoRoot).filter((file) => !allowed.has(file))
   assert.deepEqual(violations, [], report(violations))
 })

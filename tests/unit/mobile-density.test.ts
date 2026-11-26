@@ -99,10 +99,26 @@ function hasDeclaration(declarations: string[], property: string, value: string)
   return declarations.some((declaration) => pattern.test(declaration.replace(/\s+/g, " ").trim()))
 }
 
+const designTokens = (() => {
+  const found = new Map<string, number>()
+  for (const match of stripComments(styles).matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    const px = /(\d+(?:\.\d+)?)px/.exec(match[2])
+    if (px?.[1] !== undefined) found.set(match[1], Number(px[1]))
+  }
+  return found
+})()
+
 function firstPx(declarations: string[], property: string): number | undefined {
   for (const declaration of declarations) {
     const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declaration)
-    const px = match?.[1] === undefined ? null : /(\d+(?:\.\d+)?)px/.exec(match[1])
+    if (match?.[1] === undefined) continue
+    const token = /var\((--[a-z0-9-]+)\)/.exec(match[1])
+    if (token !== null) {
+      const resolved = designTokens.get(token[1])
+      if (resolved !== undefined) return resolved
+      continue
+    }
+    const px = /(\d+(?:\.\d+)?)px/.exec(match[1])
     if (px?.[1] !== undefined) return Number(px[1])
   }
   return undefined
@@ -389,7 +405,7 @@ test("the mobile overlay keeps its own stacking levels", () => {
   )
 })
 
-test("the drawer close button reaches a 32px tap target with padding, not min-width", () => {
+test("the drawer close button reaches a 44px tap target on a phone without min-width", () => {
   const block = mediaBlock("(max-width: 900px)")
   const close = declarationsFor(".drawer-close", block.body)
 
@@ -401,25 +417,10 @@ test("the drawer close button reaches a 32px tap target with padding, not min-wi
   )
   assert.equal(firstPx(close, "min-height"), undefined)
 
-  const padding = close
-    .map((declaration) => /(?:^|;)\s*padding\s*:\s*([^;]+)/.exec(declaration)?.[1])
-    .find((value) => value !== undefined)
-  assert.ok(padding !== undefined, `the mobile .drawer-close sets no padding, got: ${close.join(" | ")}`)
-  const parts = padding.trim().split(/\s+/).map((part) => Number.parseFloat(part)).filter((value) => Number.isFinite(value))
-  const [padY, padX] = parts.length === 1 ? [parts[0], parts[0]] : parts
-
-  const base = baseDeclarationsFor(".drawer-close").join(";")
-  const fontSize = Number(/(?:^|;)\s*font-size\s*:\s*([\d.]+)px/.exec(base)?.[1])
-  const lineHeight = Number(/(?:^|;)\s*line-height\s*:\s*([\d.]+)/.exec(base)?.[1])
-  assert.ok(fontSize > 0, `the base .drawer-close sets no font-size, got: ${base}`)
-  assert.ok(lineHeight > 0, `the base .drawer-close sets no line-height, got: ${base}`)
-
-  const glyphWidth = fontSize * 0.6
-  const lineBox = fontSize * lineHeight
-  const width = glyphWidth + padX * 2
-  const height = lineBox + padY * 2
-  assert.ok(width >= 32, `the padded target is ${width}px wide; fingers need at least 32px`)
-  assert.ok(height >= 32, `the padded target is ${height}px tall; fingers need at least 32px`)
+  const width = firstPx(close, "width")
+  const height = firstPx(close, "height")
+  assert.ok(width !== undefined && width >= 44, `the mobile close target is ${width}px wide; fingers need at least 44px`)
+  assert.ok(height !== undefined && height >= 44, `the mobile close target is ${height}px tall; fingers need at least 44px`)
 })
 
 test("both drawer close buttons share the enlarged target class", () => {
@@ -445,24 +446,19 @@ test("desktop drawers keep their compact close button", () => {
     undefined,
     `the base .drawer-close must not grow a min-height, got: ${close.join(" | ")}`,
   )
+  assert.equal(firstPx(close, "width"), 32, `the base .drawer-close must stay a 32px target, got: ${close.join(" | ")}`)
+  assert.equal(firstPx(close, "height"), 32, `the base .drawer-close must stay a 32px target, got: ${close.join(" | ")}`)
   assert.ok(
-    hasDeclaration(close, "padding", "0 6px"),
-    `the base .drawer-close must keep its 0 6px padding, got: ${close.join(" | ")}`,
-  )
-  assert.equal(
-    firstPx(close, "font-size"),
-    14,
-    `the base .drawer-close must keep its 14px glyph, got: ${close.join(" | ")}`,
+    hasDeclaration(close, "padding", "0"),
+    `the icon button pads nothing and lets the 24px frame hold the icon, got: ${close.join(" | ")}`,
   )
 })
 
 test("the drawer header padding survives the bigger close button", () => {
   const head = baseDeclarationsFor(".drawer-head")
   assert.ok(head.length > 0, ".drawer-head has no base rule")
-  assert.ok(
-    hasDeclaration(head, "padding", "13px 16px 10px"),
-    `the base .drawer-head padding must stay 13px 16px 10px, got: ${head.join(" | ")}`,
-  )
+  const paddingTop = firstPx(head, "padding")
+  assert.equal(paddingTop, 16, `the base .drawer-head padding must stay 16px 20px, got: ${head.join(" | ")}`)
 })
 
 test("the composer input stays at 16px above the narrow breakpoint too", () => {

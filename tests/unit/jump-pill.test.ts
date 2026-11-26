@@ -212,7 +212,7 @@ function timelineHarness(
   } = {},
 ) {
   const count: TextNode = { textContent: "" }
-  const label: TextNode = { textContent: "回到最新 ↓" }
+  const label: TextNode = { textContent: "回到最新" }
   const pill: Pill = {
     hidden: true,
     get textContent() {
@@ -525,7 +525,7 @@ test("the jump pill ships hidden and stays hidden while the timeline is stuck to
   assert.match(markup, /type="button"/)
   assert.match(markup, /hidden/)
   assert.match(markup, /aria-live="polite"/)
-  assert.match(markup, /回到最新 ↓/)
+  assert.match(markup, /回到最新/)
 
   const harness = timelineHarness()
   harness.api.updateJumpPill()
@@ -534,7 +534,7 @@ test("the jump pill ships hidden and stays hidden while the timeline is stuck to
   harness.api.appendEvents([{}, {}])
   assert.equal(harness.pill.hidden, true, "appending while stuck to the bottom must not reveal the pill")
   assert.equal(harness.state.pendingNewCount, 0, "following the newest row leaves nothing pending")
-  assert.equal(harness.pill.textContent, "回到最新 ↓")
+  assert.equal(harness.pill.textContent, "回到最新")
 })
 
 test("a manual upward swipe reveals the pill once the newest message is gone", () => {
@@ -549,7 +549,7 @@ test("a manual upward swipe reveals the pill once the newest message is gone", (
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false)
   assert.equal(harness.pill.hidden, false, "reading above the newest message must surface the jump pill")
-  assert.equal(harness.pill.textContent, "回到最新 ↓")
+  assert.equal(harness.pill.textContent, "回到最新")
   assert.equal(harness.state.pillAnchorTop, 4800, "the anchor is the newest row's top edge in content coordinates")
 })
 
@@ -558,11 +558,11 @@ test("new rows that land while reading history stack up in the pill", () => {
   harness.api.noteTimelineScroll()
   harness.api.appendEvents([{}, {}, {}])
   assert.equal(harness.state.pendingNewCount, 3)
-  assert.equal(harness.pill.textContent, "3 条新消息 · 回到最新 ↓")
+  assert.equal(harness.pill.textContent, "3 条新消息 · 回到最新")
 
   harness.api.appendEvents([{}, {}])
   assert.equal(harness.state.pendingNewCount, 5)
-  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓")
+  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新")
 
   harness.api.appendEvents([])
   assert.equal(harness.state.pendingNewCount, 5, "an empty poll must not bump the counter")
@@ -592,7 +592,7 @@ test("scrolling back to the bottom by hand clears the pill without a jump", () =
   const harness = timelineHarness({ timeline: { scrollTop: 4000 }, state: { lastTimelineScrollTop: 4000 } })
   harness.api.stopStickToBottom()
   harness.api.appendEvents([{}, {}])
-  assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新 ↓")
+  assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新")
 
   harness.els.timeline.scrollTop = 8400
   harness.api.noteTimelineScroll()
@@ -613,7 +613,7 @@ test("a slight scroll that breaks the stick does not surface the pill", () => {
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false, "the swipe still breaks the stick")
   assert.equal(harness.pill.hidden, true, "40px up still shows the newest message, so the pill stays down")
-  assert.equal(harness.pill.textContent, "回到最新 ↓", "a hidden pill must not print a count")
+  assert.equal(harness.pill.textContent, "回到最新", "a hidden pill must not print a count")
 })
 
 test("the pill waits until the newest message has left the viewport", () => {
@@ -628,12 +628,12 @@ test("the pill waits until the newest message has left the viewport", () => {
   harness.api.noteTimelineScroll()
   assert.equal(harness.state.stickToBottom, false)
   assert.equal(harness.pill.hidden, true, "400 + 641 still reaches into the newest message")
-  assert.equal(harness.pill.textContent, "回到最新 ↓", "the pill must not print a count while it is down")
+  assert.equal(harness.pill.textContent, "回到最新", "the pill must not print a count while it is down")
 
   harness.els.timeline.scrollTop = 359
   harness.api.noteTimelineScroll()
   assert.equal(harness.pill.hidden, false, "the newest message's top edge now sits on the viewport edge")
-  assert.equal(harness.pill.textContent, "回到最新 ↓")
+  assert.equal(harness.pill.textContent, "回到最新")
 })
 
 test("the threshold sits on the newest row's top edge, one pixel either way", () => {
@@ -691,7 +691,7 @@ test("the pill closes on the same scroll event that lands back on the bottom", (
   })
   harness.api.updateJumpPill()
   assert.equal(harness.pill.hidden, false, "the newest message is far below this viewport")
-  assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新 ↓")
+  assert.equal(harness.pill.textContent, "2 条新消息 · 回到最新")
 
   harness.els.timeline.scrollTop = 9000 - 641
   harness.api.noteTimelineScroll()
@@ -746,12 +746,12 @@ test("rows that land while the pill is down are counted, then handed over once t
   harness.api.appendEvents([{}, {}])
   assert.equal(harness.state.pendingNewCount, 5, "the counter keeps growing while the pill is hidden")
   assert.equal(harness.pill.hidden, true, "five rows below the viewport still leave the newest one on screen")
-  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓")
+  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新")
 
   harness.els.timeline.scrollTop = 1359
   harness.api.noteTimelineScroll()
   assert.equal(harness.pill.hidden, false, "the newest row's top edge is on the viewport edge here")
-  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新 ↓", "the pill must inherit the rows counted while hidden")
+  assert.equal(harness.pill.textContent, "5 条新消息 · 回到最新", "the pill must inherit the rows counted while hidden")
 })
 
 test("a timeline shorter than the viewport never offers the jump", () => {

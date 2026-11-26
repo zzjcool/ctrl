@@ -550,6 +550,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "You do not edit files or run commands yourself: delegate work to a pi worker with the delegate tool, " +
     "then report what it did. The log is your memory; there is no conversation. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
-    `Your workspace is ${opts.cwd}.`
+    `Your workspace is ${opts.cwd}.` +
+    " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there."
   )
 }

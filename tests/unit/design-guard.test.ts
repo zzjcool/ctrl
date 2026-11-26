@@ -1,0 +1,756 @@
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const publicDir = path.join(repoRoot, "src/web/public")
+
+export interface Violation {
+  file: string
+  line: number
+  rule: string
+  value: string
+}
+
+const GRADIENT_RULE = "DESIGN.md §2.3: no gradients (linear, radial, conic, text, mask)"
+const COLOR_RULE = "DESIGN.md §7: a raw color literal belongs only in the :root token block"
+const FONT_RULE = "DESIGN.md §7: font-size must use a --text-* token"
+const RADIUS_RULE = "DESIGN.md §4: border-radius must be var(--radius-*) or one of 8/12/16/24/40px"
+const SPACING_RULE = "DESIGN.md §5: every spacing value is a 4px multiple or a --space-* token"
+const GLYPH_RULE = "DESIGN.md §6.3: a text glyph is not an icon"
+const ICON_RULE = "DESIGN.md §6.2: an icon is an 18x18 body in a transparent 24x24 frame, stroke-width 1.5, currentColor"
+
+function lineStarts(text: string): number[] {
+  const starts = [0]
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === "\n") starts.push(index + 1)
+  }
+  return starts
+}
+
+function lineOf(starts: number[], offset: number): number {
+  let low = 0
+  let high = starts.length - 1
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (starts[middle] <= offset) low = middle
+    else high = middle - 1
+  }
+  return low + 1
+}
+
+export function violationText(violation: Violation): string {
+  return `${violation.rule} — ${violation.file}:${violation.line}: ${violation.value}`
+}
+
+function reportOf(violations: Violation[]): string {
+  return ["DESIGN.md violations:", ...violations.map(violationText)].join("\n")
+}
+
+export function stripCssComments(source: string): string {
+  let out = ""
+  let index = 0
+  while (index < source.length) {
+    if (source[index] === "/" && source[index + 1] === "*") {
+      let end = index + 2
+      while (end < source.length && !(source[end] === "*" && source[end + 1] === "/")) end += 1
+      const stop = Math.min(end + 2, source.length)
+      out += source.slice(index, stop).replace(/[^\n]/g, " ")
+      index = stop
+      continue
+    }
+    out += source[index]
+    index += 1
+  }
+  return out
+}
+
+function skipString(text: string, start: number): number {
+  const quote = text[start]
+  let index = start + 1
+  while (index < text.length) {
+    if (text[index] === "\\") {
+      index += 2
+      continue
+    }
+    if (text[index] === quote) return index + 1
+    index += 1
+  }
+  return text.length
+}
+
+function skipParens(text: string, start: number): number {
+  let depth = 0
+  let index = start
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"' || char === "'") {
+      index = skipString(text, index)
+      continue
+    }
+    if (char === "(") depth += 1
+    if (char === ")") {
+      depth -= 1
+      if (depth === 0) return index + 1
+    }
+    index += 1
+  }
+  return text.length
+}
+
+export interface Declaration {
+  property: string
+  value: string
+  line: number
+  ancestors: string[]
+}
+
+export function scanCssDeclarations(css: string): Declaration[] {
+  const text = stripCssComments(css)
+  const starts = lineStarts(text)
+  const declarations: Declaration[] = []
+  const ancestors: string[] = []
+  let statementStart = 0
+  let index = 0
+
+  const settle = (end: number): void => {
+    const from = statementStart
+    statementStart = end + 1
+    const raw = text.slice(from, end)
+    const colon = raw.indexOf(":")
+    if (colon <= 0) return
+    const lead = raw.length - raw.trimStart().length
+    const property = raw.slice(lead, colon).trim()
+    const value = raw.slice(colon + 1).trim()
+    if (property === "" || value === "") return
+    if (property.startsWith("@") || /\s/.test(property)) return
+    declarations.push({ property, value, line: lineOf(starts, from + lead), ancestors: [...ancestors] })
+  }
+
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"' || char === "'") {
+      index = skipString(text, index)
+      continue
+    }
+    if (char === "(") {
+      index = skipParens(text, index)
+      continue
+    }
+    if (char === "{") {
+      ancestors.push(text.slice(statementStart, index).trim())
+      statementStart = index + 1
+      index += 1
+      continue
+    }
+    if (char === ";") {
+      settle(index)
+      index += 1
+      continue
+    }
+    if (char === "}") {
+      settle(index)
+      ancestors.pop()
+      index += 1
+      continue
+    }
+    index += 1
+  }
+  return declarations
+}
+
+function isTokenBlock(declaration: Declaration): boolean {
+  return declaration.ancestors.some((selector) => selector.split(",").some((part) => part.trim() === ":root"))
+}
+
+const GRADIENT_PATTERN = /(?:repeating-)?(?:linear|radial|conic)-gradient/gi
+
+export function gradientViolations(source: string, file: string): Violation[] {
+  const text = stripCssComments(source)
+  const starts = lineStarts(text)
+  const violations: Violation[] = []
+  for (const match of text.matchAll(GRADIENT_PATTERN)) {
+    violations.push({ file, line: lineOf(starts, match.index ?? 0), rule: GRADIENT_RULE, value: match[0] })
+  }
+  return violations
+}
+
+const HEX_COLOR = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_-])/g
+const FUNCTION_COLOR = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/gi
+
+export function colorLiterals(value: string): string[] {
+  const found: string[] = []
+  for (const match of value.matchAll(HEX_COLOR)) found.push(match[0])
+  for (const match of value.matchAll(FUNCTION_COLOR)) found.push(match[0])
+  return found
+}
+
+export function colorViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (isTokenBlock(declaration)) continue
+    if (colorLiterals(declaration.value).length === 0) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: COLOR_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
+export function textColorViolations(source: string, file: string): Violation[] {
+  const starts = lineStarts(source)
+  const violations: Violation[] = []
+  const seen = new Set<number>()
+  const patterns = [HEX_COLOR, FUNCTION_COLOR]
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      const offset = match.index ?? 0
+      if (seen.has(offset)) continue
+      seen.add(offset)
+      violations.push({ file, line: lineOf(starts, offset), rule: COLOR_RULE, value: match[0] })
+    }
+  }
+  return violations.sort((left, right) => left.line - right.line)
+}
+
+export function fontValueOk(value: string): boolean {
+  const text = value.trim()
+  return /^var\(--text-[a-z0-9-]+\)$/.test(text) || text === "inherit"
+}
+
+export function fontSizeViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (declaration.property !== "font-size") continue
+    if (isTokenBlock(declaration)) continue
+    if (fontValueOk(declaration.value)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: FONT_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
+const RADIUS_STEPS = [8, 12, 16, 24, 40]
+const RADIUS_PROPERTY = /^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/
+const PX_VALUE = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i
+const SCALED_VALUE = /^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]+)$/i
+
+export function splitValues(value: string): string[] {
+  const parts: string[] = []
+  let current = ""
+  let depth = 0
+  for (const char of value) {
+    if (char === "(") depth += 1
+    if (char === ")") depth = Math.max(0, depth - 1)
+    if (/\s/.test(char) && depth === 0) {
+      if (current !== "") parts.push(current)
+      current = ""
+      continue
+    }
+    current += char
+  }
+  if (current !== "") parts.push(current.trim())
+  return parts.filter((part) => part !== "")
+}
+
+export function radiusPartOk(part: string): boolean {
+  if (part === "0" || part === "inherit") return true
+  if (/^var\(--radius-[a-z0-9-]+\)$/.test(part)) return true
+  const pixels = PX_VALUE.exec(part)
+  if (pixels === null) return false
+  return RADIUS_STEPS.includes(Number(pixels[1]))
+}
+
+export function radiusValueOk(value: string): boolean {
+  const parts = splitValues(value.trim())
+  if (parts.length === 0) return false
+  return parts.every(radiusPartOk)
+}
+
+export function radiusViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!RADIUS_PROPERTY.test(declaration.property)) continue
+    if (radiusValueOk(declaration.value)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: RADIUS_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
+const SPACING_PROPERTY =
+  /^(?:padding|margin)(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?$|^(?:row-gap|column-gap|gap)$/
+
+function onGrid(value: number): boolean {
+  if (!Number.isFinite(value)) return false
+  return Number.isInteger(value / 4)
+}
+
+function calcOk(part: string): boolean {
+  const inner = part.slice("calc(".length, -1).replace(/var\(--space-[a-z0-9-]+\)/g, "8px")
+  for (const match of inner.matchAll(/([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)/gi)) {
+    const amount = Number(match[1])
+    const unit = (match[2] ?? "").toLowerCase()
+    if (unit === "") continue
+    if (unit === "px") {
+      if (!onGrid(amount)) return false
+      continue
+    }
+    if (amount !== 0) return false
+  }
+  return true
+}
+
+export function spacingPartOk(part: string): boolean {
+  if (part === "0" || part === "auto" || part === "inherit") return true
+  if (/^var\(--space-[a-z0-9-]+\)$/.test(part)) return true
+  if (part.startsWith("calc(") && part.endsWith(")")) return calcOk(part)
+  const pixels = PX_VALUE.exec(part)
+  if (pixels !== null) return onGrid(Number(pixels[1]))
+  const scaled = SCALED_VALUE.exec(part)
+  if (scaled !== null) return Number(scaled[1]) === 0
+  return /^[+-]?0+(?:\.0+)?$/.test(part)
+}
+
+export function spacingValueOk(value: string): boolean {
+  const parts = splitValues(value.trim())
+  if (parts.length === 0) return false
+  return parts.every(spacingPartOk)
+}
+
+export function spacingViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!SPACING_PROPERTY.test(declaration.property)) continue
+    if (isTokenBlock(declaration)) continue
+    if (spacingValueOk(declaration.value)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: SPACING_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
+const ICON_GLYPHS = [
+  { code: 0x2630, char: "\u2630", name: "U+2630 TRIGRAM FOR HEAVEN" },
+  { code: 0x2715, char: "\u2715", name: "U+2715 MULTIPLICATION X" },
+  { code: 0x00d7, char: "\u00d7", name: "U+00D7 MULTIPLICATION SIGN" },
+  { code: 0xff0b, char: "\uff0b", name: "U+FF0B FULLWIDTH PLUS SIGN" },
+  { code: 0x2299, char: "\u2299", name: "U+2299 CIRCLED DOT OPERATOR" },
+  { code: 0x2304, char: "\u2304", name: "U+2304 DOWN ARROWHEAD" },
+]
+
+export function glyphViolations(source: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  source.split("\n").forEach((line, index) => {
+    for (const glyph of ICON_GLYPHS) {
+      if (!line.includes(glyph.char)) continue
+      violations.push({ file, line: index + 1, rule: GLYPH_RULE, value: `${glyph.name}: ${line.trim()}` })
+    }
+  })
+  return violations
+}
+
+function clip(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length <= 80 ? flat : `${flat.slice(0, 77)}...`
+}
+
+const MARKUP_LITERAL = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g
+const GEOMETRY = /<(?:path|circle|rect|line|polyline|polygon)\b/
+const PAINT = /\b(?:fill|stroke)="([^"\\]*)"/g
+
+export function markupLiterals(source: string): { body: string; offset: number }[] {
+  const found: { body: string; offset: number }[] = []
+  for (const match of source.matchAll(MARKUP_LITERAL)) {
+    const raw = match[1] ?? match[2] ?? match[3] ?? ""
+    if (!raw.includes("<")) continue
+    found.push({ body: raw.replace(/\\(.)/g, "$1"), offset: match.index ?? 0 })
+  }
+  return found
+}
+
+function bodyIsFramedAt18(body: string): boolean {
+  if (/\bwidth="18"/.test(body) && /\bheight="18"/.test(body)) return true
+  return /translate\(\s*3(?:px)?[\s,]+3(?:px)?\s*\)/.test(body)
+}
+
+function paintViolations(body: string): string[] {
+  const bad: string[] = []
+  for (const match of body.matchAll(PAINT)) {
+    const paint = match[1] ?? ""
+    if (paint === "currentColor" || paint === "none" || paint === "") continue
+    bad.push(match[0])
+  }
+  return bad
+}
+
+export function iconViolations(source: string | undefined, file: string): Violation[] {
+  if (source === undefined) {
+    return [{ file, line: 1, rule: ICON_RULE, value: "icons.js is missing; DESIGN.md §6.1 vendors the Reicon path data there" }]
+  }
+  const starts = lineStarts(source)
+  const violations: Violation[] = []
+  const literals = markupLiterals(source)
+  const frames = literals.filter((literal) => literal.body.includes("<svg"))
+  const entries = literals.filter((literal) => !literal.body.includes("<svg") && GEOMETRY.test(literal.body))
+  if (frames.length === 0 && entries.length === 0) {
+    return [
+      {
+        file,
+        line: 1,
+        rule: ICON_RULE,
+        value: "no icon markup found; every icon is a 24x24 frame, viewBox=\"0 0 24 24\", carrying an 18x18 body",
+      },
+    ]
+  }
+  if (frames.length === 0) {
+    violations.push({
+      file,
+      line: 1,
+      rule: ICON_RULE,
+      value: "no <svg> frame found; every icon is a 24x24 frame, viewBox=\"0 0 24 24\", carrying an 18x18 body",
+    })
+  }
+  for (const frame of frames) {
+    const line = lineOf(starts, frame.offset)
+    if (!/\bviewBox="0 0 24 24"/.test(frame.body)) {
+      violations.push({ file, line, rule: ICON_RULE, value: `frame without viewBox="0 0 24 24": ${clip(frame.body)}` })
+    }
+    if (!bodyIsFramedAt18(frame.body)) {
+      violations.push({
+        file,
+        line,
+        rule: ICON_RULE,
+        value: `frame does not declare the 18x18 body, add width="18" height="18" or transform="translate(3 3)": ${clip(frame.body)}`,
+      })
+    }
+  }
+  if (entries.length === 0) {
+    violations.push({ file, line: 1, rule: ICON_RULE, value: "no icon markup found; every entry carries its own path data" })
+  }
+  for (const entry of entries) {
+    const line = lineOf(starts, entry.offset)
+    const stroked = /\bstroke-width="1\.5"/.test(entry.body)
+    const filled = /\bfill="currentColor"/.test(entry.body)
+    if (!stroked && !filled) {
+      violations.push({
+        file,
+        line,
+        rule: ICON_RULE,
+        value: `entry with neither stroke-width="1.5" nor fill="currentColor": ${clip(entry.body)}`,
+      })
+    }
+    for (const paint of paintViolations(entry.body)) {
+      violations.push({ file, line, rule: ICON_RULE, value: `entry paints a color that is not currentColor: ${paint}` })
+    }
+  }
+  return violations
+}
+
+export function inlineStyleViolations(source: string, file: string): Violation[] {
+  const starts = lineStarts(source)
+  const violations: Violation[] = []
+  const check = (pattern: RegExp, rule: string, accept: (value: string) => boolean): void => {
+    for (const match of source.matchAll(pattern)) {
+      const value = (match[match.length - 1] ?? "").trim()
+      if (accept(value)) continue
+      const offset = (match.index ?? 0) + match[0].indexOf(match[match.length - 1] ?? "")
+      violations.push({ file, line: lineOf(starts, offset), rule, value })
+    }
+  }
+  check(/\bfont-size\s*:\s*([^;'"`}\n]+)/g, FONT_RULE, fontValueOk)
+  check(/\bfontSize\s*(?:=|:)\s*["'`]([^"'`\n]*)["'`]/g, FONT_RULE, fontValueOk)
+  check(/\bborder-radius\s*:\s*([^;'"`}\n]+)/g, RADIUS_RULE, radiusValueOk)
+  check(/\bborderRadius\s*(?:=|:)\s*["'`]([^"'`\n]*)["'`]/g, RADIUS_RULE, radiusValueOk)
+  check(/\b(?:padding|margin)(?:-[a-z-]+)?\s*:\s*([^;'"`}\n]+)/g, SPACING_RULE, spacingValueOk)
+  check(/\b(?:row-gap|column-gap|gap)\s*:\s*([^;'"`}\n]+)/g, SPACING_RULE, spacingValueOk)
+  check(/\b(?:padding|margin)(?:[A-Z][A-Za-z]*)?\s*(?:=|:)\s*["'`]([^"'`\n]*)["'`]/g, SPACING_RULE, spacingValueOk)
+  check(/\b(?:gap|rowGap|columnGap)\s*(?:=|:)\s*["'`]([^"'`\n]*)["'`]/g, SPACING_RULE, spacingValueOk)
+  return violations.sort((left, right) => left.line - right.line)
+}
+
+function readPublic(name: string): string | undefined {
+  const full = path.join(publicDir, name)
+  return existsSync(full) ? readFileSync(full, "utf8") : undefined
+}
+
+function requirePublic(name: string): string {
+  const source = readPublic(name)
+  assert.ok(source !== undefined, `src/web/public/${name} is missing`)
+  return source
+}
+
+function fixture(name: string, content: string): string {
+  const directory = mkdtempSync(path.join(tmpdir(), "design-guard-"))
+  const full = path.join(directory, name)
+  writeFileSync(full, content, "utf8")
+  return full
+}
+
+function fixtureSource(name: string, content: string): string {
+  return readFileSync(fixture(name, content), "utf8")
+}
+
+test("the token block is the only place a raw color may live", () => {
+  const sheet = fixtureSource(
+    "bad.css",
+    [
+      ":root { --bg: #FFFFFF; --line: rgba(0, 0, 0, 0.4); }",
+      ".card { background: #ffffff; }",
+      ".row { border-color: rgb(10, 10, 10); }",
+      ".shadow { box-shadow: 0 1px 2px hsl(0, 0%, 0%); }",
+    ].join("\n"),
+  )
+  const violations = colorViolations(sheet, "bad.css")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [2, 3, 4],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §7/)
+  assert.match(violationText(violations[0]), /#ffffff/)
+  const clean = fixtureSource("clean.css", ":root { --bg: #FFFFFF } .card { background: var(--bg) }")
+  assert.deepEqual(colorViolations(clean, "clean.css"), [])
+  const dark = fixtureSource(
+    "dark.css",
+    [
+      ":root { --bg: #FFFFFF; }",
+      "@media (prefers-color-scheme: dark) {",
+      "  :root { --bg: #000000; --line: rgba(255, 255, 255, 0.1); }",
+      "}",
+      "@media (max-width: 900px) {",
+      "  .a { color: #ffffff; }",
+      "}",
+    ].join("\n"),
+  )
+  assert.deepEqual(
+    colorViolations(dark, "dark.css").map((violation) => violation.line),
+    [6],
+  )
+})
+
+test("an id selector that looks like a short hex is not a color", () => {
+  const sheet = fixtureSource("ids.css", "#abc { color: var(--fg) }\n#fff { color: var(--fg) }")
+  assert.deepEqual(colorViolations(sheet, "ids.css"), [])
+})
+
+test("a commented-out rule is not read as a rule", () => {
+  const sheet = fixtureSource("commented.css", "a { /* border-radius: 50%; */ color: var(--fg) }")
+  assert.deepEqual(radiusViolations(sheet, "commented.css"), [])
+  assert.deepEqual(spacingViolations(sheet, "commented.css"), [])
+})
+
+test("a gradient is reported wherever it is written", () => {
+  const sheet = fixtureSource(
+    "gradient.css",
+    [".a { background: linear-gradient(#fff, #000); }", ".b { background: radial-gradient(circle, var(--fg), var(--bg)); }", ".c { background: repeating-linear-gradient(90deg, var(--line) 0 1px); }", ".d { background: conic-gradient(var(--bg), var(--fg)); }"].join("\n"),
+  )
+  const violations = gradientViolations(sheet, "gradient.css")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [1, 2, 3, 4],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §2\.3/)
+  assert.equal(violations[0].value, "linear-gradient")
+  assert.deepEqual(gradientViolations(fixtureSource("plain.css", ".a { background: var(--bg) }"), "plain.css"), [])
+})
+
+test("a font size off the token table is reported", () => {
+  const sheet = fixtureSource(
+    "font.css",
+    [":root { --text-body: 16px; }", ".a { font-size: 16px; }", ".b { font-size: var(--text-micro); }", ".c { font-size: 1.2em; }"].join("\n"),
+  )
+  const violations = fontSizeViolations(sheet, "font.css")
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    ["2:font-size: 16px", "4:font-size: 1.2em"],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §7/)
+})
+
+test("a radius off the 8/12/16/24/40 scale is reported, a pill is reported", () => {
+  const sheet = fixtureSource(
+    "radius.css",
+    [
+      ".a { border-radius: 8px }",
+      ".b { border-radius: var(--radius-md) }",
+      ".c { border-radius: 50% }",
+      ".d { border-radius: 10px }",
+      ".e { border-radius: 8px 12px 16px 24px }",
+      ".f { border-radius: 8px 2px 0 0 }",
+      ".g { border-radius: 0 }",
+    ].join("\n"),
+  )
+  const violations = radiusViolations(sheet, "radius.css")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [3, 4, 6],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §4/)
+  assert.match(violationText(violations[1]), /10px/)
+})
+
+test("a spacing value off the 4px grid is reported, a token and a negative multiple are not", () => {
+  const sheet = fixtureSource(
+    "space.css",
+    [
+      ":root { --space-2: 8px; }",
+      ".a { padding: 12px 16px }",
+      ".b { gap: 10px }",
+      ".c { margin-top: -8px }",
+      ".d { padding: 0 auto }",
+      ".e { margin: 0 0 var(--space-2) 0 }",
+      ".f { padding: calc(var(--space-2) + 4px) }",
+      ".g { padding: 1.5em }",
+      ".h { padding: calc(50% - 8px) }",
+      ".i { padding: 0em 0% }",
+    ].join("\n"),
+  )
+  const violations = spacingViolations(sheet, "space.css")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [3, 8, 9],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §5/)
+})
+
+test("a text glyph standing in for an icon is reported with its line", () => {
+  const markup = fixtureSource(
+    "icons.html",
+    ["<button>save</button>", '<button aria-label="close">\u2715</button>', "<span>\u2630</span>", "<span>\u00d7</span>", "<span>\uff0b</span>", "<span>\u2299</span>", "<span>\u2304</span>"].join("\n"),
+  )
+  const violations = glyphViolations(markup, "icons.html")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [2, 3, 4, 5, 6, 7],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §6\.3/)
+  assert.match(violationText(violations[0]), /U\+2715/)
+  assert.deepEqual(glyphViolations("<p>\u4e2d\u6587</p>\n<svg></svg>", "icons.html"), [])
+})
+
+test("an icon sheet is read frame by frame and entry by entry", () => {
+  const sheet = fixtureSource(
+    "icons.js",
+    [
+      "const ICONS = {",
+      '  ok: \'<path d="M1 1h2" fill="currentColor"/>\',',
+      '  stroked: \'<polyline points="1 1 2 2" stroke="currentColor" stroke-width="1.5"></polyline>\',',
+      '  plain: \'<path d="M1 1h2"/>\',',
+      '  hued: \'<path d="M1 1h2" fill="#123456" stroke-width="1.5"/>\',',
+      "}",
+      "export function markup(body) {",
+      '  return `<span class="icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none">${body}</svg></span>`',
+      "}",
+    ].join("\n"),
+  )
+  const violations = iconViolations(sheet, "icons.js")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [4, 5],
+  )
+  assert.match(violationText(violations[0]), /stroke-width/)
+  assert.match(violationText(violations[1]), /currentColor/)
+  const wrongFrame = fixtureSource(
+    "frame.js",
+    ["const a = '<path d=\"M1 1h2\" fill=\"currentColor\"/>'", 'const frame = `<svg viewBox="0 0 16 16"><path d="M0 0h1"/></svg>`'].join("\n"),
+  )
+  const frameViolations = iconViolations(wrongFrame, "frame.js")
+  assert.deepEqual(
+    frameViolations.map((violation) => violation.line),
+    [2, 2],
+  )
+  assert.match(violationText(frameViolations[0]), /viewBox/)
+  assert.match(violationText(frameViolations[1]), /18x18/)
+  const empty = iconViolations(fixtureSource("empty-icons.js", "export const ICONS = {}\n"), "empty-icons.js")
+  assert.equal(empty.length, 1)
+  assert.match(violationText(empty[0]), /no icon markup/)
+  const missingFile = iconViolations(undefined, "src/web/public/icons.js")
+  assert.equal(missingFile.length, 1)
+  assert.match(violationText(missingFile[0]), /icons\.js is missing/)
+})
+
+test("inline styles written from javascript obey the same rules", () => {
+  const source = fixtureSource(
+    "inline.js",
+    [
+      'const a = "padding: 10px"',
+      'const b = "padding: 12px"',
+      'element.style.fontSize = "13px"',
+      'element.style.fontSize = "var(--text-body)"',
+      'element.style.borderRadius = "50%"',
+      "const d = `gap: 4px`",
+    ].join("\n"),
+  )
+  const violations = inlineStyleViolations(source, "inline.js")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [1, 3, 5],
+  )
+})
+
+test("src/web/public/styles.css paints no gradient", () => {
+  const violations = gradientViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/styles.css keeps every raw color inside the token block", () => {
+  const violations = colorViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/styles.css types with the --text-* tokens", () => {
+  const violations = fontSizeViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/styles.css rounds to the radius scale", () => {
+  const violations = radiusViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/styles.css spaces on the 4px grid", () => {
+  const violations = spacingViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/index.html draws no text glyph as an icon", () => {
+  const violations = glyphViolations(requirePublic("index.html"), "src/web/public/index.html")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/app.js writes no gradient and no raw color", () => {
+  const source = requirePublic("app.js")
+  const violations = [
+    ...gradientViolations(source, "src/web/public/app.js"),
+    ...textColorViolations(source, "src/web/public/app.js"),
+  ]
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/app.js keeps inline typography, radius and spacing on the tokens", () => {
+  const violations = inlineStyleViolations(requirePublic("app.js"), "src/web/public/app.js")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("src/web/public/icons.js frames every icon as an 18x18 body inside 24x24", () => {
+  const violations = iconViolations(readPublic("icons.js"), "src/web/public/icons.js")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})

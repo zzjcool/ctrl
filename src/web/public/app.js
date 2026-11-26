@@ -1,4 +1,5 @@
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
+import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
 
 const API = "/api/agent"
@@ -1353,7 +1354,7 @@ function buildRow(event) {
       if (text.startsWith("[ctrl]")) {
         row.classList.add("row-system")
         const line = el("p", "system-text")
-        line.appendChild(el("span", "system-mark", "^"))
+        line.appendChild(el("span", "system-mark"))
         appendTextWithJobLinks(line, text.slice(6).trim())
         body.appendChild(line)
         break
@@ -3934,6 +3935,15 @@ function revealTimeline() {
 }
 
 async function boot() {
+  const iconHosts =
+    typeof document !== "undefined" && typeof document.querySelectorAll === "function"
+      ? document.querySelectorAll("[data-icon]")
+      : []
+  for (const host of iconHosts) {
+    const iconName = host.getAttribute("data-icon")
+    if (!iconName) continue
+    host.outerHTML = iconMarkup(iconName)
+  }
   bind()
   window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)
   autosize()

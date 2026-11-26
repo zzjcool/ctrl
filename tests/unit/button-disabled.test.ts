@@ -200,8 +200,8 @@ test("the muted ink clears AA on the drawer in both themes and stays dimmer than
 test("the enabled apply pill keeps its accent fill and dark ink", () => {
   const props = soleDecls(".btn-apply")
   assert.equal(props.get("background"), "var(--accent)")
-  assert.equal(props.get("color"), "#0b1017")
-  assert.equal(props.get("font-weight"), "560")
+  assert.equal(props.get("color"), "var(--on-accent)")
+  assert.equal(props.get("font-weight"), "var(--weight-semibold)")
   assert.equal(backgroundOf(props), "var(--accent)", "the filled accent pill is the enabled state")
   assert.deepEqual(soleBlock(".btn-apply").selectors, [".btn-apply"], "the accent fill stays on the bare selector")
 })

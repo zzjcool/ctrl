@@ -159,9 +159,9 @@ function statusItem(id: string): string {
   assert.fail(`index.html has no closing tag for #${id}`)
 }
 
-function unitOf(id: string): string {
-  const found = /class="status-unit">([^<]*)</.exec(statusItem(id))
-  assert.ok(found, `index.html has no .status-unit inside #${id}`)
+function keyOf(id: string): string {
+  const found = /class="status-key">([^<]*)</.exec(statusItem(id))
+  assert.ok(found, `index.html has no .status-key inside #${id}`)
   return found[1]
 }
 
@@ -250,7 +250,7 @@ test("open proposals render as a count with its unit", () => {
   head.updateHead()
   assert.equal(head.els.proposalsItem.hidden, false)
   assert.equal(head.els.proposalsValue.textContent, "2")
-  assert.equal(`${head.els.proposalsValue.textContent} ${unitOf("status-proposals-item")}`, "2 待处理")
+  assert.equal(`${keyOf("status-proposals-item")} ${head.els.proposalsValue.textContent}`, "待处理 2")
 })
 
 test("a malformed payload never throws and never clears a healthy lock", () => {

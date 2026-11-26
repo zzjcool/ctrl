@@ -221,7 +221,8 @@ export function workerTask(task: string, repoRoot: string, branch: string): stri
     `${task}\n\n` +
     `你在 ${repoRoot} 的 ${branch} 分支上工作；只改源码和测试；` +
     `不要动 .git、不要改 package.json 的 scripts、不要碰仓库外的文件；` +
-    `改了测试必须在 commit message 里说明理由。`
+    `改了测试必须在 commit message 里说明理由。` +
+    `\n改前端（src/web/public）必须遵循仓库根目录的 DESIGN.md。`
   )
 }
 

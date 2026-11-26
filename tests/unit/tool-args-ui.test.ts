@@ -145,6 +145,6 @@ test("the desktop tool argument rule still wraps without a line clamp", () => {
   assert.ok(has(desktopArgs, "word-break", "break-word"), `desktop .tool-args got ${declarations(desktopArgs)}`)
   assert.doesNotMatch(declarations(desktopArgs), /-webkit-line-clamp/)
   assert.doesNotMatch(declarations(desktopArgs), /text-overflow:\s*ellipsis/)
-  assert.ok(has(desktopArgs, "padding", "0 11px 8px"), `desktop .tool-args got ${declarations(desktopArgs)}`)
-  assert.ok(has(desktopArgs, "font-size", "11px"), `desktop .tool-args got ${declarations(desktopArgs)}`)
+  assert.ok(has(desktopArgs, "padding", "0 12px 8px"), `desktop .tool-args got ${declarations(desktopArgs)}`)
+  assert.match(declarations(desktopArgs), /font-size:\s*var\(--text-micro\)/, `desktop .tool-args got ${declarations(desktopArgs)}`)
 })

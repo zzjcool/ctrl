@@ -287,7 +287,25 @@ function isTextControl(selector: string): boolean {
   return TEXT_CONTROL_CLASSES.some((name) => positive.includes(name))
 }
 
+let tokenPx: Map<string, number> | null = null
+
+function tokenPxOf(name: string): number | undefined {
+  if (tokenPx === null) {
+    tokenPx = new Map()
+    for (const rule of rules) {
+      for (const declaration of rule.declarations) {
+        if (!declaration.property.startsWith("--text-")) continue
+        const parsed = /(-?\d+(?:\.\d+)?)px/.exec(declaration.value)
+        if (parsed !== null) tokenPx.set(declaration.property, Number(parsed[1]))
+      }
+    }
+  }
+  return tokenPx.get(name)
+}
+
 function fontSizePx(value: string): number | null {
+  const token = /^var\((--[a-z-]+)\)$/.exec(value.trim())
+  if (token !== null) return tokenPxOf(token[1]) ?? null
   const px = /(-?\d+(?:\.\d+)?)px/.exec(value)
   if (px !== null) return Number(px[1])
   const rem = /(-?\d+(?:\.\d+)?)rem/.exec(value)

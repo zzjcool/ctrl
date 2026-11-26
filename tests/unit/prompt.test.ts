@@ -32,6 +32,7 @@ test("the prompt keeps the profile and the focus out of it", async () => {
   const prompt = buildSystemPrompt({ name: "scout", cwd: "/tmp/work" })
   assert.match(prompt, /You are scout, a persistent agent/)
   assert.match(prompt, /Your workspace is \/tmp\/work/)
+  assert.match(prompt, /src\/web\/public follows DESIGN\.md/, "the web client's contract is named in the prompt")
   assert.doesNotMatch(prompt, /# What you know about this person/, "a dream rewrite must not move the cached prefix")
   assert.doesNotMatch(prompt, /只说中文/)
   assert.doesNotMatch(prompt, /# Focus/)
