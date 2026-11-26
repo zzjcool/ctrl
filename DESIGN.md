@@ -186,7 +186,7 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    loading skeleton breathe at it. It is a period, not a third one-shot register — nothing is
    revealed at that speed.
 7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
-   `--line-strong`, breathing at `--motion-pulse`. Three rules:
+   `--line-strong`, breathing at `--motion-pulse`. Four rules:
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that
      replaces a line of text sits inside that line's box and is shorter than its strut, so the
      strut still sets the height; a bar inside a box whose height comes from layout (the job
@@ -195,6 +195,20 @@ so that a new ceiling has to be argued for instead of typed into a rule.
      still a loading state; a moving one is not allowed.
    - The sentence a skeleton replaces stays in the DOM for assistive tech in `.skeleton-label`,
      clipped out of view. A bare grey bar tells a screen reader nothing.
+   - The first paint has no content to stand in for. That is the one moment every visit waits on, so
+     the boot skeleton stands in for the timeline while `is-booting` is on it: a column of rows laid
+     out on the timeline row's own grid (`--time-col` plus a body, `--space-2` above and below,
+     `--space-3` between columns), its bars the same `.skeleton-line`s, its row count taken from the
+     timeline's measured height and capped rather than fixed. It is a sibling of the timeline that
+     the stage places over row 2 — outside the scroll container, not merely out of the flow inside
+     it. That is what makes it safe: it is never part of `scrollHeight`, so the pin that runs before
+     the reveal measures the real rows and nothing else, and it does not travel with the timeline, so
+     the pin cannot carry it out of view. `revealTimeline()` removes it in the same task that clears
+     `is-booting`, so no frame is painted with the placeholder and the content at once and `scrollTop`
+     does not move.
+   A skeleton never shifts layout: the placeholder is gone before the content it stood in for is
+   visible, and it contributes no height to the box it covers. This is §8.1's `must never shift
+   layout` carrying over from a hover-revealed control to a list that fills in behind a load.
    There is no spinner: a rotating box is not a line, and the client has no `.spin` rule to revive.
 
 ## 9. Acceptance
