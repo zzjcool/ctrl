@@ -300,7 +300,15 @@ function request(port: number, method: string, requestPath: string, body?: unkno
 before(async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-work-"))
-  const running = await startServer({ root, agent: "settings-ui", workspace, port: 0, host: "127.0.0.1", dream: false })
+  const running = await startServer({
+    root,
+    agent: "settings-ui",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+  })
   fixture = { running, root, workspace }
   const reply = await request(running.port, "GET", "/api/settings")
   assert.equal(reply.status, 200)
