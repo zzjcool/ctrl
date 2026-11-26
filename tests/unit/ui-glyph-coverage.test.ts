@@ -45,6 +45,7 @@ const accepted: Acceptance[] = [
 const glyphNames: Record<number, string> = {
   0x2303: "UP ARROWHEAD",
   0x2304: "DOWN ARROWHEAD",
+  0x230b: "RIGHT FLOOR",
   0x2318: "PLACE OF INTEREST SIGN",
   0x2325: "OPTION KEY",
   0x2326: "ERASE TO THE RIGHT",
@@ -65,6 +66,12 @@ interface Finding {
   code: number
   char: string
   why: string
+  written?: string
+}
+
+interface Escape {
+  raw: string
+  code: number
 }
 
 function within(code: number, span: Span): boolean {
@@ -98,6 +105,62 @@ function scan(file: string, text: string): Finding[] {
   return findings
 }
 
+const hexDigits = "0123456789abcdefABCDEF"
+
+function isHexDigit(char: string): boolean {
+  return hexDigits.includes(char)
+}
+
+function hexRun(chars: string[], from: number, most: number): number {
+  let length = 0
+  while (length < most && from + length < chars.length && isHexDigit(chars[from + length])) length += 1
+  return length
+}
+
+function afterAnOddNumber(chars: string[], at: number): boolean {
+  let run = 0
+  for (let index = at - 1; index >= 0 && chars[index] === "\\"; index -= 1) run += 1
+  return run % 2 === 1
+}
+
+function readEscape(chars: string[], at: number): Escape | undefined {
+  if (chars[at] !== "\\") return undefined
+  if (chars[at + 1] === "u" && chars[at + 2] === "{") {
+    const run = hexRun(chars, at + 3, 6)
+    if (run > 0 && chars[at + 3 + run] === "}") {
+      const digits = chars.slice(at + 3, at + 3 + run).join("")
+      return { raw: chars.slice(at, at + 4 + run).join(""), code: Number.parseInt(digits, 16) }
+    }
+    return undefined
+  }
+  if (chars[at + 1] === "u" && hexRun(chars, at + 2, 4) === 4) {
+    const digits = chars.slice(at + 2, at + 6).join("")
+    return { raw: chars.slice(at, at + 6).join(""), code: Number.parseInt(digits, 16) }
+  }
+  const run = hexRun(chars, at + 1, 6)
+  if (run === 0) return undefined
+  const digits = chars.slice(at + 1, at + 1 + run).join("")
+  return { raw: chars.slice(at, at + 1 + run).join(""), code: Number.parseInt(digits, 16) }
+}
+
+function scanEscapes(file: string, text: string): Finding[] {
+  const findings: Finding[] = []
+  text.split("\n").forEach((line, index) => {
+    const chars = Array.from(line)
+    chars.forEach((char, at) => {
+      if (char !== "\\") return
+      if (afterAnOddNumber(chars, at)) return
+      const escape = readEscape(chars, at)
+      if (!escape) return
+      if (escape.code > 0x10ffff) return
+      const why = rejectGlyph(file, escape.code)
+      if (!why) return
+      findings.push({ file, line: index + 1, column: at + 1, code: escape.code, char: String.fromCodePoint(escape.code), why, written: escape.raw })
+    })
+  })
+  return findings
+}
+
 function publicFiles(): string[] {
   const entries = readdirSync(path.join(repoRoot, publicDir), { recursive: true, encoding: "utf8" })
   return entries
@@ -112,7 +175,8 @@ function glyphName(code: number): string {
 
 function describe(finding: Finding): string {
   const hex = `U+${finding.code.toString(16).toUpperCase().padStart(4, "0")}`
-  return `${finding.file}:${finding.line}:${finding.column}: ${hex} ${glyphName(finding.code)} ${JSON.stringify(finding.char)}, ${finding.why}`
+  const spelling = finding.written === undefined ? ` ${JSON.stringify(finding.char)}` : `, written as the escape ${JSON.stringify(finding.written)}`
+  return `${finding.file}:${finding.line}:${finding.column}: ${hex} ${glyphName(finding.code)}${spelling}, ${finding.why}`
 }
 
 test("the public web tree is scanned end to end", () => {
@@ -125,6 +189,46 @@ test("the public web tree is scanned end to end", () => {
 test("every glyph shipped in the public web files is covered by the fonts we can rely on", () => {
   const findings = publicFiles().flatMap((file) => scan(file, readFileSync(path.join(repoRoot, file), "utf8")))
   assert.deepEqual(findings.map(describe), [])
+})
+
+test("no glyph sneaks in through an escape spelled out of ascii", () => {
+  const findings = publicFiles().flatMap((file) => scanEscapes(file, readFileSync(path.join(repoRoot, file), "utf8")))
+  assert.deepEqual(findings.map(describe), [])
+})
+
+test("an escape is read back into the code point it stands for", () => {
+  const findings = scanEscapes(
+    "src/web/public/sample.css",
+    ['<p>', '.a::before { content: "\\2303" }', '.b::before { content: "\\002303" }', '.c::before { content: "\\230B" }', 'const plain = "\\u2303"', 'const braced = "\\u{2303}"', 'const mixed = "\\u230b"'].join("\n"),
+  )
+  assert.deepEqual(findings.map(describe), [
+    'src/web/public/sample.css:2:24: U+2303 UP ARROWHEAD, written as the escape "\\\\2303", miscellaneous technical, the block the square-box ctrl mark came from',
+    'src/web/public/sample.css:3:24: U+2303 UP ARROWHEAD, written as the escape "\\\\002303", miscellaneous technical, the block the square-box ctrl mark came from',
+    'src/web/public/sample.css:4:24: U+230B RIGHT FLOOR, written as the escape "\\\\230B", miscellaneous technical, the block the square-box ctrl mark came from',
+    'src/web/public/sample.css:5:16: U+2303 UP ARROWHEAD, written as the escape "\\\\u2303", miscellaneous technical, the block the square-box ctrl mark came from',
+    'src/web/public/sample.css:6:17: U+2303 UP ARROWHEAD, written as the escape "\\\\u{2303}", miscellaneous technical, the block the square-box ctrl mark came from',
+    'src/web/public/sample.css:7:16: U+230B RIGHT FLOOR, written as the escape "\\\\u230b", miscellaneous technical, the block the square-box ctrl mark came from',
+  ])
+})
+
+test("a doubled backslash and an allowed escape stay quiet", () => {
+  assert.deepEqual(
+    scanEscapes(
+      "src/web/public/sample.js",
+      ['const shown = "\\\\u2303"', 'const pattern = /\\\\2303/', 'const allowed = "\\u005E"', 'const css = ".x::before { content: \\"\\\\2303\\" }"', 'const caret = "\\u{5E}"'].join("\n"),
+    ),
+    [],
+  )
+})
+
+test("an escaped glyph obeys the same rules and the same per file acceptance", () => {
+  assert.equal(scanEscapes("src/web/public/app.js", 'const lock = "\\u{1f512}"').length, 0)
+  assert.equal(scanEscapes("src/web/public/app.js", 'const lock = "\\1f512"').length, 0)
+  const blocked = scanEscapes("src/web/public/index.html", '.a::before { content: "\\2303" }')
+  assert.equal(blocked.length, 1)
+  assert.equal(blocked[0]?.written, "\\2303")
+  assert.equal(blocked[0]?.code, 0x2303)
+  assert.equal(blocked[0]?.why, rejectGlyph("src/web/public/index.html", 0x2303))
 })
 
 test("the guard sends ascii and the allowed blocks through untouched", () => {
