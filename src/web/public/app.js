@@ -1534,7 +1534,6 @@ function appendEvents(events) {
   if (!records.length) return
   if (records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
     clearPartial()
-    clearThinking()
   }
   const fragment = document.createDocumentFragment()
   let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
@@ -1825,7 +1824,7 @@ function buildThinking() {
   block.append(toggle, content)
   body.appendChild(block)
   row.append(time, body)
-  const node = { row, block, toggle, label, content, text, manual: false, live: true, timer: 0 }
+  const node = { row, block, toggle, label, content, text, manual: false, live: true, timer: 0, turnKey: "" }
   toggle.addEventListener("click", () => {
     node.manual = true
     stopThinkingFold(node)
@@ -1850,6 +1849,15 @@ function stopThinkingFold(node) {
   node.timer = 0
 }
 
+function rowFollows(row, other) {
+  let cursor = row.previousElementSibling
+  while (cursor) {
+    if (cursor === other) return true
+    cursor = cursor.previousElementSibling
+  }
+  return false
+}
+
 function growThinking(node) {
   window.requestAnimationFrame(() => {
     if (node.manual) return
@@ -1867,11 +1875,29 @@ function foldThinkingSoon(node) {
   }, THINKING_FOLD_MS)
 }
 
-function clearThinking() {
-  if (!state.thinkingEl) return
-  stopThinkingFold(state.thinkingEl)
-  state.thinkingEl.row.remove()
+const settledThinking = []
+
+function settleThinking() {
+  const node = state.thinkingEl
+  if (!node) return
   state.thinkingEl = null
+  if (settledThinking.indexOf(node) < 0) settledThinking.push(node)
+  if (node.live) {
+    node.live = false
+    node.label.textContent = THINKING_LABEL_SETTLED
+  }
+  if (!node.manual) foldThinkingSoon(node)
+}
+
+function clearThinking() {
+  const nodes = settledThinking.splice(0, settledThinking.length)
+  if (state.thinkingEl) nodes.push(state.thinkingEl)
+  state.thinkingEl = null
+  if (!nodes.length) return
+  for (const node of nodes) {
+    stopThinkingFold(node)
+    node.row.remove()
+  }
   invalidatePillAnchor()
 }
 
@@ -1883,13 +1909,15 @@ function thinkingText() {
 
 function syncThinking() {
   const text = thinkingText()
-  if (!text) {
-    clearThinking()
-    return
-  }
+  const turn = state.turn
+  const running = Boolean(turn && turn.running === true)
+  const key = running && typeof turn.startedAt === "string" ? turn.startedAt : ""
+  if (state.thinkingEl && (state.thinkingEl.turnKey !== key || (text === "" && !running))) settleThinking()
+  if (text === "") return
   let fresh = false
   if (!state.thinkingEl) {
     state.thinkingEl = buildThinking()
+    state.thinkingEl.turnKey = key
     invalidatePillAnchor()
     fresh = true
   }
@@ -1908,9 +1936,12 @@ function syncThinking() {
       : state.pendingEl && state.pendingEl.parentNode === els.rows
         ? state.pendingEl
         : null
+  const placed = node.row.parentNode === els.rows
   if (anchor !== null) {
-    if (anchor.previousElementSibling !== node.row) els.rows.insertBefore(node.row, anchor)
-  } else if (els.rows.lastElementChild !== node.row) {
+    if (!placed || (node.row.nextElementSibling !== anchor && rowFollows(node.row, anchor))) {
+      els.rows.insertBefore(node.row, anchor)
+    }
+  } else if (!placed || node.row.nextElementSibling === null) {
     els.rows.appendChild(node.row)
   }
   if (fresh) growThinking(node)
