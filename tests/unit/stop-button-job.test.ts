@@ -25,6 +25,12 @@ function functionSource(name: string): string {
   assert.fail(`function ${name} never closes`)
 }
 
+function stringConstant(name: string): string {
+  const match = new RegExp(`^const ${name} = "([^"]+)"`, "m").exec(appJs)
+  assert.ok(match, `app.js is missing the string constant ${name}`)
+  return match[1]
+}
+
 class FakeEl {
   textContent = ""
   title = ""
@@ -52,12 +58,8 @@ function composerSandbox(): {
   state: ComposerState
   els: { send: FakeEl; input: FakeEl; hint: FakeEl }
 } {
-  const build = new Function(
-    "state",
-    "els",
-    "narrowViewport",
-    [functionSource("updateComposer"), "return { updateComposer }"].join("\n\n"),
-  ) as (
+  const source = [functionSource("updateComposer"), "return { updateComposer }"].join("\n\n")
+  const build = new Function("state", "els", "narrowViewport", source) as (
     state: ComposerState,
     els: { send: FakeEl; input: FakeEl; hint: FakeEl },
     viewport: { matches: boolean },
@@ -70,95 +72,201 @@ function composerSandbox(): {
 
 interface StopSandbox {
   stopWork: () => Promise<void>
+  stopRunningJob: (id: string) => Promise<boolean>
+  stopWorker: (id: string) => Promise<void>
+  urls: string[]
   calls: string[]
   toasts: string[]
   state: ComposerState
 }
 
-function stopSandbox(opts: { turnRunning: boolean; runningJobId: string | null }): StopSandbox {
+function stopSandbox(opts: { turnRunning: boolean }): StopSandbox {
+  const urls: string[] = []
   const calls: string[] = []
   const toasts: string[] = []
   const source = [
+    functionSource("api"),
+    functionSource("apiRoot"),
+    functionSource("jobStopPath"),
     functionSource("abortTurn"),
     functionSource("stopRunningJob"),
+    functionSource("stopWorker"),
     functionSource("stopWork"),
-    "return { stopWork }",
+    "return { stopWork, stopRunningJob, stopWorker }",
   ].join("\n\n")
   const build = new Function(
-    "state",
-    "api",
+    "request",
+    "API",
+    "API_ROOT",
     "toast",
     "schedulePoll",
-    "updateComposer",
     "messageOf",
+    "updateComposer",
     "POLL_RUNNING_MS",
+    "state",
     source,
-  ) as (...args: unknown[]) => { stopWork: () => Promise<void> }
+  ) as (...args: unknown[]) => {
+    stopWork: () => Promise<void>
+    stopRunningJob: (id: string) => Promise<boolean>
+    stopWorker: (id: string) => Promise<void>
+  }
+  const state: ComposerState = {
+    turn: { running: opts.turnRunning },
+    runningJobId: JOB_ID,
+    aborting: false,
+    sending: false,
+  }
+  const request = async (url: string, options: { method: string }) => {
+    urls.push(url)
+    calls.push(`${options.method} ${url}`)
+    return url.endsWith("/abort") ? { aborted: true } : { stopped: true, id: JOB_ID }
+  }
+  const built = build(
+    request,
+    stringConstant("API"),
+    stringConstant("API_ROOT"),
+    (message: string) => {
+      toasts.push(message)
+    },
+    () => undefined,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    () => undefined,
+    700,
+    state,
+  )
+  return { ...built, urls, calls, toasts, state }
+}
+
+function submitSandbox(opts: { turnRunning: boolean; runningJobId: string | null }): {
+  submit: (event: { prevented: boolean; preventDefault: () => void }) => void
+  log: string[]
+} {
+  const log: string[] = []
+  const source = [functionSource("submitComposer"), "return { submitComposer }"].join("\n\n")
+  const build = new Function("state", "stopWork", "sendMessage", source) as (
+    state: ComposerState,
+    stopWork: () => void,
+    sendMessage: () => void,
+  ) => { submitComposer: (event: { prevented: boolean; preventDefault: () => void }) => void }
   const state: ComposerState = {
     turn: { running: opts.turnRunning },
     runningJobId: opts.runningJobId,
     aborting: false,
     sending: false,
   }
-  const api = async (pathname: string, options: { method: string }) => {
-    calls.push(`${options.method} ${pathname}`)
-    return pathname === "/abort" ? { aborted: true } : { stopped: true, id: opts.runningJobId }
-  }
   const built = build(
     state,
-    api,
-    (message: string) => {
-      toasts.push(message)
+    () => {
+      log.push("stop")
     },
-    () => undefined,
-    () => undefined,
-    (error: unknown) => (error instanceof Error ? error.message : String(error)),
-    700,
+    () => {
+      log.push("send")
+    },
   )
-  return { stopWork: built.stopWork, calls, toasts, state }
+  return { submit: built.submitComposer, log }
 }
 
-test("the stop button stays visible while a job is still running", () => {
+function pressSubmit(submit: (event: { prevented: boolean; preventDefault: () => void }) => void): {
+  prevented: boolean
+} {
+  const event = {
+    prevented: false,
+    preventDefault: () => {
+      event.prevented = true
+    },
+  }
+  submit(event)
+  return event
+}
+
+test("a worker stop posts to /api/jobs/<id>/stop, not under the agent prefix", async () => {
+  const sandbox = stopSandbox({ turnRunning: false })
+  const stopped = await sandbox.stopRunningJob(JOB_ID)
+  assert.equal(stopped, true, "the stop reply was { stopped: true }, so the call reports success")
+  assert.deepEqual(sandbox.urls, [`/api/jobs/${JOB_ID}/stop`], "the job kill route is POST /api/jobs/<id>/stop")
+  assert.equal(sandbox.urls[0].startsWith("/api/agent/"), false, "the agent prefix has no job routes and answered 404")
+})
+
+test("the worker row's stop button kills the job it belongs to", async () => {
+  const sandbox = stopSandbox({ turnRunning: false })
+  await sandbox.stopWorker(JOB_ID)
+  assert.deepEqual(sandbox.urls, [`/api/jobs/${JOB_ID}/stop`])
+  assert.equal(sandbox.toasts.length, 1, "the user is told which worker stopped")
+})
+
+test("no api() call in app.js targets the job routes", () => {
+  const calls = [...appJs.matchAll(/\bapi\(([^)]*)/g)].map((match) => match[1])
+  assert.ok(calls.length > 0, "app.js should still call api() for the agent routes")
+  for (const argument of calls) {
+    assert.equal(argument.includes("/jobs"), false, `api() keeps the /api/agent prefix, so this 404s: ${argument}`)
+  }
+})
+
+test("the job stop request is built from the /api root constant", () => {
+  assert.equal(stringConstant("API_ROOT"), "/api")
+  assert.equal(stringConstant("API"), "/api/agent")
+  assert.match(functionSource("apiRoot"), /request\(API_ROOT \+ path/, "apiRoot() must keep the caller's explicit root")
+  assert.match(functionSource("stopRunningJob"), /apiRoot\(jobStopPath\(/, "the job stop must go through apiRoot")
+})
+
+test("stopping a turn aborts that turn and touches no job", async () => {
+  const sandbox = stopSandbox({ turnRunning: true })
+  await sandbox.stopWork()
+  assert.deepEqual(sandbox.calls, ["POST /api/agent/abort"], "the composer's stop is the turn's stop, nothing else")
+  assert.equal(sandbox.state.aborting, false, "the button unlocks once the abort came back")
+})
+
+test("a stop with no running turn says so and sends nothing", async () => {
+  const sandbox = stopSandbox({ turnRunning: false })
+  await sandbox.stopWork()
+  assert.deepEqual(sandbox.urls, [], "there is nothing to abort, and a job is not the composer's business")
+  assert.deepEqual(sandbox.toasts, ["现在没有正在跑的一轮"])
+})
+
+test("a running worker leaves the composer in send shape", () => {
   const sandbox = composerSandbox()
   sandbox.state.turn = { running: false }
   sandbox.state.runningJobId = JOB_ID
   sandbox.updateComposer()
-  assert.equal(sandbox.els.send.textContent, "停止", "a running worker keeps the button in stop shape")
-  assert.deepEqual(sandbox.els.send.classes, ["is-stop"])
-  assert.equal(sandbox.els.send.disabled, false, "the button must be pressable while the worker runs")
-  assert.equal(sandbox.els.send.title, "停掉还在跑的 worker")
-  assert.match(sandbox.els.hint.textContent, /worker 还在跑/)
-})
-
-test("the stop button goes back to send when nothing runs at all", () => {
-  const sandbox = composerSandbox()
-  sandbox.state.turn = { running: false }
-  sandbox.state.runningJobId = null
-  sandbox.updateComposer()
-  assert.equal(sandbox.els.send.textContent, "发送")
+  assert.equal(sandbox.els.send.textContent, "发送", "a background job must not turn the send button into stop")
   assert.deepEqual(sandbox.els.send.classes, [])
-  assert.equal(sandbox.els.send.title, "发送（Enter）")
+  assert.equal(sandbox.els.send.disabled, false)
+  assert.equal(sandbox.els.send.title, "发送（Shift+Enter）")
+  assert.doesNotMatch(sandbox.els.hint.textContent, /worker/, "the hint must not talk about the background worker")
+  assert.doesNotMatch(sandbox.els.hint.textContent, /杀掉/)
+  assert.match(sandbox.els.hint.textContent, /Shift\+Enter 发送/)
 })
 
-test("the submit handler stops the job when no turn is running", async () => {
-  const sandbox = stopSandbox({ turnRunning: false, runningJobId: JOB_ID })
-  await sandbox.stopWork()
-  assert.deepEqual(sandbox.calls, [`POST /jobs/${JOB_ID}/stop`], "the click must reach the kill route, not the abort route")
+test("a running turn turns the send button into the turn's stop", () => {
+  const sandbox = composerSandbox()
+  sandbox.state.turn = { running: true }
+  sandbox.updateComposer()
+  assert.equal(sandbox.els.send.textContent, "停止")
+  assert.deepEqual(sandbox.els.send.classes, ["is-stop"])
+  assert.equal(sandbox.els.send.title, "停止这一轮")
+  assert.match(sandbox.els.hint.textContent, /停止会中断这一轮/)
 })
 
-test("a click with both running stops the turn first and the job after", async () => {
-  const sandbox = stopSandbox({ turnRunning: true, runningJobId: JOB_ID })
-  await sandbox.stopWork()
-  assert.deepEqual(sandbox.calls, ["POST /abort", `POST /jobs/${JOB_ID}/stop`])
-  assert.equal(sandbox.state.aborting, false, "the button unlocks once both stops have been sent")
+test("updateComposer reads no job state at all", () => {
+  assert.doesNotMatch(functionSource("updateComposer"), /runningJobId/, "job state must not reach the composer")
+  assert.doesNotMatch(functionSource("updateComposer"), /worker/)
 })
 
-test("the composer submits into the stop path while a worker runs", () => {
-  const start = appJs.indexOf('els.composer.addEventListener("submit"')
-  assert.ok(start >= 0, "app.js has no composer submit handler")
-  const block = appJs.slice(start, appJs.indexOf("\n  })", start))
-  assert.match(block, /state\.turn\.running/, "a running turn still wins the click")
-  assert.match(block, /state\.runningJobId/, "a running worker must keep the click on the stop path")
-  assert.match(block, /stopWork\(\)/)
-  assert.doesNotMatch(block, /abortTurn\(\)/, "the handler must not bypass the worker stop")
+test("submit sends while only a worker runs, and stops while a turn runs", () => {
+  const idle = submitSandbox({ turnRunning: false, runningJobId: JOB_ID })
+  const sentEvent = pressSubmit(idle.submit)
+  assert.deepEqual(idle.log, ["send"], "a background worker must not take over the composer's submit")
+  assert.equal(sentEvent.prevented, true, "the form still must not navigate")
+
+  const busy = submitSandbox({ turnRunning: true, runningJobId: null })
+  pressSubmit(busy.submit)
+  assert.deepEqual(busy.log, ["stop"])
+})
+
+test("the worker row carries its own stop button", () => {
+  const item = functionSource("workerItemEl")
+  assert.match(item, /"worker-stop", "停止"/, "each worker row needs its own stop control")
+  assert.match(item, /row\.dataset\.id = job\.id/)
+  assert.match(appJs, /closest\("button\.worker-stop"\)/, "the click has to find the worker row's button")
+  assert.match(appJs, /void stopWorker\(row\.dataset\.id\)/, "that click must go to the job stop, not the turn abort")
 })
