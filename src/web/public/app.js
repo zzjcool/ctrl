@@ -750,17 +750,17 @@ function separator(date, day) {
   return box
 }
 
-const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs"
-const MERMAID_TIMEOUT_MS = 10000
+const MERMAID_CDN = "/vendor/mermaid/mermaid.esm.min.mjs"
+const MERMAID_TIMEOUT_MS = 5000
 const MERMAID_CACHE_MAX = 64
 const MERMAID_SRC = "data-mermaid-src"
 const MERMAID_STATE = "data-mermaid-state"
 const MERMAID_TIMEOUT_CODE = "mermaid-load-timeout"
 const MERMAID_SHAPE_CODE = "mermaid-module-shape"
 const MERMAID_PENDING_NOTE = "mermaid 正在加载渲染库，下面先按源码显示"
-const MERMAID_UNAVAILABLE_NOTE = "mermaid 渲染库加载失败，下面按源码显示；请检查网络后刷新"
-const MERMAID_PARTIAL_NOTE = "mermaid 渲染库没有加载完整，下面按源码显示；请检查网络后刷新"
-const MERMAID_TIMEOUT_NOTE = "mermaid 渲染库加载超时，下面按源码显示；请检查网络后刷新"
+const MERMAID_UNAVAILABLE_NOTE = "mermaid 渲染库加载失败，下面按源码显示"
+const MERMAID_PARTIAL_NOTE = "mermaid 渲染库没有加载完整，下面按源码显示"
+const MERMAID_TIMEOUT_NOTE = "mermaid 渲染库加载超时，下面按源码显示"
 const MERMAID_INVALID_NOTE = "这张 mermaid 图的语法有问题，下面按源码显示；请检查图本身"
 const MERMAID_EMPTY_NOTE = "这张 mermaid 图没有画出内容，下面按源码显示；请检查图本身"
 
