@@ -24,6 +24,7 @@ const GLYPH_RULE = "DESIGN.md §6.3: a text glyph is not an icon"
 const ICON_RULE = "DESIGN.md §6.2: an icon is an 18x18 body in a transparent 24x24 frame, stroke-width 1.5, currentColor"
 const MOTION_RULE = "DESIGN.md §8.5: a transition or animation duration is a var(--motion-*) token"
 const CLAMP_RULE = "DESIGN.md §7: max-height is var(--clamp-*) or none"
+const VARIABLE_RULE = "DESIGN.md §7: a var(--x) reference must be declared in :root or a theme block"
 
 function lineStarts(text: string): number[] {
   const starts = [0]
@@ -405,6 +406,65 @@ export function clampViolations(css: string, file: string): Violation[] {
     })
   }
   return violations
+}
+
+const VARIABLE_USE = /var\(\s*(--[a-z0-9-]+)/g
+const RUNTIME_TOKEN_LIMIT = 5
+const SYSTEM_DARK_ANCESTOR = /^@media \(prefers-color-scheme: dark\)/
+const DARK_ATTRIBUTE = /\[data-theme=(?:"dark"|dark)\]/
+
+export type Palette = "light" | "system dark" | "pinned dark"
+
+const PALETTES: Palette[] = ["light", "system dark", "pinned dark"]
+
+const RUNTIME_TOKENS: { name: string; reason: string }[] = []
+
+export function declaredTokens(css: string): Record<Palette, Map<string, string>> {
+  const base = new Map<string, string>()
+  const systemDark = new Map<string, string>()
+  const pinnedDark = new Map<string, string>()
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!declaration.property.startsWith("--")) continue
+    if (!isTokenBlock(declaration)) continue
+    const own = declaration.ancestors[declaration.ancestors.length - 1] ?? ""
+    const block = declaration.ancestors.some((ancestor) => SYSTEM_DARK_ANCESTOR.test(ancestor))
+      ? systemDark
+      : DARK_ATTRIBUTE.test(own)
+        ? pinnedDark
+        : base
+    block.set(declaration.property, declaration.value)
+  }
+  return {
+    light: new Map(base),
+    "system dark": new Map([...base, ...systemDark]),
+    "pinned dark": new Map([...base, ...pinnedDark]),
+  }
+}
+
+export function undeclaredVariableViolations(css: string, file: string): Violation[] {
+  const palettes = declaredTokens(css)
+  const runtime = new Set(RUNTIME_TOKENS.map((token) => token.name))
+  const text = stripCssComments(css)
+  const starts = lineStarts(text)
+  const found = new Map<string, { line: number; count: number; missing: Palette[] }>()
+  for (const match of text.matchAll(VARIABLE_USE)) {
+    const name = match[1]
+    if (runtime.has(name)) continue
+    const missing = PALETTES.filter((palette) => !palettes[palette].has(name))
+    if (missing.length === 0) continue
+    const hit = found.get(name)
+    if (hit === undefined) {
+      found.set(name, { line: lineOf(starts, match.index ?? 0), count: 1, missing })
+      continue
+    }
+    hit.count += 1
+  }
+  return [...found.entries()].map(([name, hit]) => ({
+    file,
+    line: hit.line,
+    rule: VARIABLE_RULE,
+    value: `var(${name}) referenced ${hit.count === 1 ? "once" : `${hit.count} times`}, declared in no ${hit.missing.join(" / ")} palette`,
+  }))
 }
 
 const ICON_GLYPHS = [
@@ -924,6 +984,95 @@ test("every src/web/public stylesheet moves on the --motion-* tokens", () => {
 test("every src/web/public stylesheet caps with --clamp-* or none", () => {
   const violations = violationsAcross(publicFiles(".css"), clampViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("styles.css declares every variable it references, in all three palettes", () => {
+  const violations = undeclaredVariableViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("the accent token DESIGN.md names carries its documented value in all three palettes", () => {
+  const palettes = declaredTokens(requirePublic("styles.css"))
+  assert.equal(palettes.light.get("--accent"), "#0071e3", "the light accent is DESIGN.md §7's #0071E3")
+  assert.equal(palettes["system dark"].get("--accent"), "#0a84ff", "the system dark accent is DESIGN.md §7's #0A84FF")
+  assert.equal(palettes["pinned dark"].get("--accent"), "#0a84ff", "the pinned dark accent is DESIGN.md §7's #0A84FF")
+})
+
+test("a var() no palette declares is reported once, with its use count and its first line", () => {
+  const sheet = fixtureSource(
+    "vars.css",
+    [
+      ":root { --bg: #ffffff; --accent: #0071e3; }",
+      "@media (prefers-color-scheme: dark) {",
+      '  :root:not([data-theme="light"]) { --bg: #000000; --accent: #0a84ff; }',
+      "}",
+      ':root[data-theme="dark"] { --bg: #000000; --accent: #0a84ff; }',
+      ".a { color: var(--accent); background: var(--bg); }",
+      ".b { color: var(--ghost); }",
+      ".c { border-color: var(--ghost); }",
+      ".d { fill: var( --accent-soft ); }",
+      ".e { color: var(--ghost, #ffffff); }",
+    ].join("\n"),
+  )
+  const violations = undeclaredVariableViolations(sheet, "vars.css")
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    [
+      "7:var(--ghost) referenced 3 times, declared in no light / system dark / pinned dark palette",
+      "9:var(--accent-soft) referenced once, declared in no light / system dark / pinned dark palette",
+    ],
+    "a fallback in var() hides a missing token at exactly the call site this guard exists to catch",
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §7/)
+})
+
+test("a token missing from only one palette is still a hole", () => {
+  const lightOnly = fixtureSource(
+    "light-hole.css",
+    [
+      ":root { --bg: #ffffff; }",
+      "@media (prefers-color-scheme: dark) {",
+      '  :root:not([data-theme="light"]) { --accent: #0a84ff; }',
+      "}",
+      ':root[data-theme="dark"] { --accent: #0a84ff; }',
+      ".a { color: var(--accent); }",
+    ].join("\n"),
+  )
+  assert.deepEqual(
+    undeclaredVariableViolations(lightOnly, "light-hole.css").map((violation) => violation.value),
+    ["var(--accent) referenced once, declared in no light palette"],
+    "both dark blocks agreeing is not enough; the light palette has to resolve the reference too",
+  )
+  const pinnedOnly = fixtureSource(
+    "pinned-only.css",
+    [
+      ":root { --bg: #ffffff; }",
+      "@media (prefers-color-scheme: dark) {",
+      '  :root:not([data-theme="light"]) { --bg: #000000; }',
+      "}",
+      ':root[data-theme="dark"] { --accent: #0a84ff; }',
+      ".card { color: var(--accent); }",
+    ].join("\n"),
+  )
+  assert.deepEqual(
+    undeclaredVariableViolations(pinnedOnly, "pinned-only.css").map((violation) => violation.value),
+    ["var(--accent) referenced once, declared in no light / system dark palette"],
+    "a token that only the pinned dark block declares leaves the other two palettes without it",
+  )
+})
+
+test("a runtime token is whitelisted by literal name with a stated reason, never by wildcard", () => {
+  assert.ok(
+    RUNTIME_TOKENS.length <= RUNTIME_TOKEN_LIMIT,
+    `the runtime whitelist holds ${RUNTIME_TOKENS.length} names, past the ${RUNTIME_TOKEN_LIMIT}-name ceiling; the sheet is not supposed to depend on JavaScript for its palette`,
+  )
+  const names = new Set<string>()
+  for (const token of RUNTIME_TOKENS) {
+    assert.match(token.name, /^--[a-z0-9-]+$/, `${token.name} is not one literal custom property name`)
+    assert.ok(!names.has(token.name), `${token.name} is whitelisted twice`)
+    names.add(token.name)
+    assert.ok(token.reason.trim().length >= 24, `${token.name} is whitelisted without a usable reason: ${JSON.stringify(token.reason)}`)
+  }
 })
 
 test("every src/web/public script keeps inline typography, radius and spacing on the tokens", () => {
