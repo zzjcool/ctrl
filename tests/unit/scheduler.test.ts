@@ -288,6 +288,34 @@ test("a refused start writes no attempt and moves no dispatch stamp", () => {
   }
 })
 
+test("a refused start moves the other bucket and says why", () => {
+  const h = harness([item("f1")], { startOk: false })
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, cooldownMs: MINUTE })
+  try {
+    assert.equal(scheduler.tick(), false)
+    const activity = scheduler.activity()
+    assert.equal(activity.skipped.other, 1, "the refused start has to land in the existing other bucket")
+    assert.equal(activity.lastSkipReason, "other")
+    assert.equal(activity.lastSkipAt, NOW)
+    assert.deepEqual(Object.keys(activity.skipped).sort(), [
+      "cooldown",
+      "jobRunning",
+      "other",
+      "overBudget",
+      "turnRunning",
+    ])
+    const line = h.logs.find((entry) => entry.includes("could not start a turn"))
+    assert.ok(line !== undefined, JSON.stringify(h.logs))
+    assert.ok(line.includes("f1"), line)
+
+    h.clock.now = NOW + MINUTE
+    assert.equal(scheduler.tick(), false)
+    assert.equal(scheduler.activity().skipped.other, 2, "every refused start is counted, not only the first")
+  } finally {
+    scheduler.stop()
+  }
+})
+
 test("a spent daily budget sends nothing", () => {
   const h = harness([item("f1")])
   const scheduler = createScheduler(h.deps, { debounceMs: 0 })

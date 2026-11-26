@@ -310,7 +310,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         outcome = ok
         if (!ok) giveBack()
       }
-      if (!deps.start(text, settle)) return false
+      if (!deps.start(text, settle)) {
+        noteSkip(now, "other")
+        deps.log(`scheduler could not start a turn for ${next.id} — another turn is already running`)
+        return false
+      }
       dispatched += 1
       lastDispatchAt = now
       const cap = Number.isFinite(maxAttemptsPerDay) ? String(maxAttemptsPerDay) : "∞"
