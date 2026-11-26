@@ -83,6 +83,18 @@ function declared(source: string, selector: string, property: string): string[] 
   return values
 }
 
+function declaredIn(source: string, selector: string, property: string): string[] {
+  const values: string[] = []
+  for (const rule of cssRules(source)) {
+    const parts = rule.selector.split(",").map((part) => part.trim())
+    if (!parts.includes(selector)) continue
+    for (const declaration of declarations(rule.declarations)) {
+      if (declaration.property === property) values.push(declaration.value)
+    }
+  }
+  return values
+}
+
 const PAINTED_BORDER = /^(?:border|border-(?:top|right|bottom|left|block|inline)(?:-[a-z]+)?|border-(?:width|style|color))$/
 
 const PAINTED_BACKGROUND = /^background(?:-color|-image)?$/
@@ -474,11 +486,19 @@ test("the disclosure triangle is an icon, never a text glyph", () => {
 })
 
 test("a thinking block opens as a placeholder and grows, never appears whole", () => {
-  assert.deepEqual(declared(styles, ".thinking-content", "grid-template-rows"), ["0fr"])
-  assert.deepEqual(declared(styles, '.thinking-title[aria-expanded="true"] + .thinking-content', "grid-template-rows"), [
+  assert.deepEqual(declared(styles, ".disclosure-track", "grid-template-rows"), ["0fr"])
+  assert.deepEqual(declaredIn(styles, '.disclosure[data-disclosure-open="true"] .disclosure-track', "grid-template-rows"), [
     "1fr",
   ])
-  assert.deepEqual(declared(styles, ".thinking-content", "max-height"), [])
+  assert.deepEqual(declared(styles, ".disclosure-track", "max-height"), [])
+  assert.deepEqual(declared(styles, ".disclosure-track", "transition"), [
+    "grid-template-rows var(--motion-base) ease",
+  ])
+  assert.match(thinkingSource, /el\("div", "thinking disclosure"\)/)
+  assert.match(thinkingSource, /el\("button", "thinking-title disclosure-head"\)/)
+  assert.match(thinkingSource, /el\("div", "disclosure-track"\)/)
+  assert.match(thinkingSource, /el\("div", "disclosure-clip"\)/)
+  assert.match(thinkingSource, /el\("p", "thinking-text disclosure-body"\)/)
   assert.equal(/details\.open\s*=\s*true/.test(appJs), false)
   assert.equal(/scrollHeight/.test(thinkingSource), false)
 
@@ -515,6 +535,29 @@ test("streaming text never collapses the open block", () => {
   assert.equal(ui.open(), true, "a quarter second of quiet does not fold it either")
 })
 
+test("the shared open attribute follows the button's expanded state", () => {
+  const ui = harness()
+  ui.think("想一想")
+  ui.sync()
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "", "a fresh block is closed")
+  ui.pump()
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "true")
+  ui.node()?.toggle.click()
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "false")
+  assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "false")
+})
+
+test("opening the shared disclosure schedules nothing of its own", () => {
+  const setOpen = sliceFrom("function setThinkingOpen(node, open) {", "function thinkingOpen(node) {")
+  assert.doesNotMatch(setOpen, /setTimeout/)
+  assert.doesNotMatch(setOpen, /requestAnimationFrame/)
+  assert.doesNotMatch(setOpen, /THINKING_FOLD_MS/)
+  assert.deepEqual(declared(styles, ".disclosure", "animation"), [])
+  assert.deepEqual(declared(styles, ".disclosure-track", "animation"), [])
+  assert.deepEqual(declared(styles, ".disclosure-clip", "animation"), [])
+  assert.deepEqual(declared(styles, ".disclosure-body", "animation"), [])
+})
+
 test("the block folds itself one second after thinking ends", () => {
   const ui = harness()
   ui.think("想一想")
@@ -549,6 +592,11 @@ test("the block stays open when the reader opened it themselves", () => {
   toggle.click()
   assert.equal(ui.open(), true, "a second click opens it again")
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader opened it, so the text is uncapped")
+  assert.equal(
+    ui.node()?.block.getAttribute("data-disclosure-uncapped"),
+    "true",
+    "the shared escape hatch is on for the same reader",
+  )
 
   ui.answer("答案")
   ui.sync()

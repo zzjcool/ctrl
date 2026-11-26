@@ -74,54 +74,106 @@ const narrowStyles = stripComments(styles)
 const narrowArgs = ruleBody(mediaBody(narrowStyles, "max-width: 620px"), ".tool-args")
 const desktopArgs = ruleBody(withoutMedia(narrowStyles), ".tool-args")
 
+const argsSource = sliceFrom("const ARG_PRIORITY = [", "\nfunction createCard(")
 const fillCallSource = sliceFrom("function fillCall(card, data, ts) {", "function finishCard(card, data, ts) {")
 
+class FakeNode {
+  tagName: string
+  className = ""
+  textContent = ""
+  title = ""
+  hidden = false
+  children: FakeNode[] = []
+
+  constructor(tag: string) {
+    this.tagName = tag
+  }
+
+  append(...nodes: FakeNode[]): void {
+    for (const node of nodes) this.children.push(node)
+  }
+
+  replaceChildren(...nodes: FakeNode[]): void {
+    this.children = nodes
+  }
+}
+
+function fakeEl(tag: string, className?: string, text?: string): FakeNode {
+  const node = new FakeNode(tag)
+  if (className) node.className = className
+  if (text !== undefined && text !== null) node.textContent = String(text)
+  return node
+}
+
 const makeFillCall = new Function(
-  "argsLine",
+  "el",
+  "oneLine",
   "toDate",
   "updateDuration",
-  `${fillCallSource}\nreturn fillCall`,
+  `${argsSource}\n${fillCallSource}\nreturn fillCall`,
 ) as (
-  argsLine: (args: unknown) => string,
+  el: (tag: string, className?: string, text?: string) => FakeNode,
+  oneLine: (text: unknown) => string,
   toDate: (value: unknown) => Date | null,
   updateDuration: (card: unknown) => void,
 ) => (card: unknown, data: unknown, ts: unknown) => void
 
 type FakeCard = {
   nameEl: { textContent: string }
-  argsEl: { textContent: string; title: string; hidden: boolean }
+  argsEl: FakeNode
   callTs: number | null
   resultTs: number | null
 }
 
 function fakeCard(): FakeCard {
-  return {
-    nameEl: { textContent: "" },
-    argsEl: { textContent: "", title: "", hidden: true },
-    callTs: null,
-    resultTs: null,
-  }
+  const card: FakeCard = { nameEl: { textContent: "" }, argsEl: new FakeNode("div"), callTs: null, resultTs: null }
+  card.argsEl.hidden = true
+  return card
 }
 
-test("fillCall assigns the argument line to the title so the full text survives a clamp", () => {
-  assert.match(fillCallSource, /argsEl\.title\s*=/)
-  assert.match(fillCallSource, /card\.argsEl\.textContent = line\n\s+card\.argsEl\.title = line\n/)
+const fillCall = makeFillCall(fakeEl, (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim(), () => null, () => {})
+
+test("fillCall fills the arguments node with key and value pairs", () => {
+  const card = fakeCard()
+  fillCall(card, { name: "bash", args: { cmd: "ls -la", path: "/tmp", id: "abc", extra: "z" } }, 1_700_000_000_000)
+
+  assert.equal(card.nameEl.textContent, "bash")
+  assert.equal(card.argsEl.hidden, false)
+  assert.equal(card.argsEl.title, "cmd: ls -la  ·  path: /tmp  ·  id: abc  ·  extra: z")
+  assert.equal(card.argsEl.children.length, 4, "three keys and a counter")
+
+  const first = card.argsEl.children[0]
+  assert.equal(first?.className, "tool-arg")
+  assert.equal(first?.children[0]?.className, "tool-arg-key")
+  assert.equal(first?.children[0]?.textContent, "cmd")
+  assert.equal(first?.children[1]?.className, "tool-arg-val")
+  assert.equal(first?.children[1]?.textContent, "ls -la")
 })
 
-test("fillCall sets the same long line on textContent, title and unhides the node", () => {
-  const long = "task: 实现两个功能：A) UI-only 自动合并（开关默认关）B) timeout_green（被杀但全绿不判失败）".repeat(4)
-  const fillCall = makeFillCall(
-    () => long,
-    () => null,
-    () => {},
-  )
+test("the title carries every key even though the grid shows three", () => {
   const card = fakeCard()
-  fillCall(card, { name: "write", args: { path: "x" } }, 1_700_000_000_000)
+  const long = "x".repeat(400)
+  fillCall(card, { name: "bash", args: { cmd: long, path: "/a", id: "b", extra: "c", url: "d" } }, 1_700_000_000_000)
 
-  assert.equal(card.nameEl.textContent, "write")
-  assert.equal(card.argsEl.textContent, long)
-  assert.equal(card.argsEl.title, long)
-  assert.equal(card.argsEl.hidden, false)
+  assert.equal(card.argsEl.children.length, 4, "three keys and a counter")
+  assert.match(card.argsEl.title, /url: d/, "the clamped keys still survive on the title")
+  assert.match(card.argsEl.title, new RegExp(`cmd: ${"x".repeat(220)}`))
+  assert.doesNotMatch(card.argsEl.title, /x{221}/)
+
+  const value = card.argsEl.children[0]?.children[1]?.textContent ?? ""
+  assert.equal(value.length, 220, "the value column keeps the same character budget")
+
+  const counter = card.argsEl.children[3]
+  assert.equal(counter?.children[0]?.textContent, "", "the counter leaves the key column empty so values stay aligned")
+  assert.equal(counter?.children[1]?.textContent, "+2")
+})
+
+test("a call without arguments leaves the arguments node hidden", () => {
+  const card = fakeCard()
+  fillCall(card, { name: "bash", args: {} }, 1_700_000_000_000)
+
+  assert.equal(card.argsEl.hidden, true)
+  assert.equal(card.argsEl.children.length, 0)
 })
 
 test("the narrow tool argument rule wraps instead of ellipsizing on a single line", () => {

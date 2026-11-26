@@ -127,8 +127,15 @@ const makeCard = new Function(
   "document",
   "cardOf",
   "state",
+  "iconMarkup",
   `${cardSource}\nreturn createJobCard`,
-)(fakeNode, { createElement: (tag: string) => fakeNode(tag) }, { set: () => {} }, { jobCards: [] })
+)(
+  fakeNode,
+  { createElement: (tag: string) => fakeNode(tag) },
+  { set: () => {} },
+  { jobCards: [] },
+  (name: string, className?: string) => `<span class="icon ${className ?? ""}" data-icon-name="${name}"></span>`,
+)
 
 const applyCard = new Function(
   "badgeText",
