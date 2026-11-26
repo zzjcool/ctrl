@@ -1100,7 +1100,7 @@ function buildRow(event) {
       if (text.startsWith("[ctrl]")) {
         row.classList.add("row-system")
         const line = el("p", "system-text")
-        line.appendChild(el("span", "system-mark", "⌃"))
+        line.appendChild(el("span", "system-mark", "^"))
         appendTextWithJobLinks(line, text.slice(6).trim())
         body.appendChild(line)
         break
