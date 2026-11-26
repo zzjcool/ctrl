@@ -51,34 +51,58 @@
             <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
           </section>
 
-          <details class="side-block" aria-label="worker">
-            <summary class="side-title">
+          <section class="side-block side-menu" data-menu="worker" aria-label="worker">
+            <button
+              class="side-title side-menu-trigger"
+              type="button"
+              data-menu-trigger="worker"
+              aria-expanded="false"
+              aria-controls="worker-panel"
+            >
               <span>worker</span>
               <span class="side-count is-mono" id="worker-count">0</span>
               <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-            </summary>
-            <ul class="worker-list" id="worker-list"></ul>
-            <p class="panel-note" id="worker-empty" hidden>没有 worker</p>
-          </details>
+            </button>
+            <div class="side-menu-panel" id="worker-panel" data-menu-panel="worker" tabindex="-1" hidden>
+              <ul class="worker-list" id="worker-list"></ul>
+              <p class="panel-note" id="worker-empty" hidden>没有 worker</p>
+            </div>
+          </section>
 
-          <details class="side-block" id="proposal-block" hidden>
-            <summary class="side-title">
+          <section class="side-block side-menu" id="proposal-block" data-menu="proposal" hidden>
+            <button
+              class="side-title side-menu-trigger"
+              type="button"
+              data-menu-trigger="proposal"
+              aria-expanded="false"
+              aria-controls="proposal-panel"
+            >
               <span>变更</span>
               <span class="side-count is-mono" id="proposal-count">0</span>
               <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-            </summary>
-            <ul class="proposal-list" id="proposal-list"></ul>
-            <p class="panel-note" id="proposal-empty" hidden>没有提案</p>
-            <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
-          </details>
+            </button>
+            <div class="side-menu-panel" id="proposal-panel" data-menu-panel="proposal" tabindex="-1" hidden>
+              <ul class="proposal-list" id="proposal-list"></ul>
+              <p class="panel-note" id="proposal-empty" hidden>没有提案</p>
+              <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
+            </div>
+          </section>
 
-          <details class="side-block" aria-label="memory">
-            <summary class="side-title">
+          <section class="side-block side-menu" data-menu="memory" aria-label="memory">
+            <button
+              class="side-title side-menu-trigger"
+              type="button"
+              data-menu-trigger="memory"
+              aria-expanded="false"
+              aria-controls="memory-panel"
+            >
               <span>memory</span>
               <span class="icon side-chevron" data-icon="chevron-down" aria-hidden="true"></span>
-            </summary>
-            <p class="panel-note" id="dream-line"></p>
-          </details>
+            </button>
+            <div class="side-menu-panel" id="memory-panel" data-menu-panel="memory" tabindex="-1" hidden>
+              <p class="panel-note" id="dream-line"></p>
+            </div>
+          </section>
         </div>
 
         <div class="aside-foot">

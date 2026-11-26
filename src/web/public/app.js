@@ -1,3 +1,4 @@
+import { createHoverController, hoverWiringEnabled, nearEdgeEndpoints, nextEscapeTarget } from "./hover-menu.js"
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
@@ -3089,6 +3090,211 @@ function setPanelOpen(open) {
   if (!open && state.drawerOpen) closeDrawer()
 }
 
+const OFF_SCREEN_POINT = { x: -1, y: -1 }
+
+const sideMenu = {
+  containers: [],
+  anchor: new Map(),
+  controller: null,
+  hoverAttached: false,
+}
+
+function sideMenuNode(id) {
+  for (const container of sideMenu.containers) {
+    if (container.dataset.menu === id) return container
+  }
+  return null
+}
+
+function sideMenuParts(container) {
+  return {
+    trigger: container.querySelector("[data-menu-trigger]"),
+    panel: container.querySelector("[data-menu-panel]"),
+  }
+}
+
+function boxOf(node) {
+  const rect = node.getBoundingClientRect()
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+}
+
+function sideMenuGeometry(id) {
+  const container = sideMenuNode(id)
+  if (!container) return null
+  const parts = sideMenuParts(container)
+  if (!parts.trigger || !parts.panel) return null
+  const trigger = boxOf(parts.trigger)
+  const menu = boxOf(parts.panel)
+  const edges = nearEdgeEndpoints(trigger, menu)
+  if (!edges) return null
+  const anchor = sideMenu.anchor.get(id) || { x: (trigger.left + trigger.right) / 2, y: (trigger.top + trigger.bottom) / 2 }
+  return { anchor, nearEdgeA: edges[0], nearEdgeB: edges[1], trigger, menu }
+}
+
+function setSideMenuOpen(id, open) {
+  const container = sideMenuNode(id)
+  if (!container) return
+  const parts = sideMenuParts(container)
+  if (!parts.trigger || !parts.panel) return
+  const hadFocus = parts.panel.contains(document.activeElement)
+  parts.panel.hidden = !open
+  parts.trigger.setAttribute("aria-expanded", open ? "true" : "false")
+  container.classList.toggle("is-open", open)
+  if (!open && hadFocus) parts.trigger.focus()
+}
+
+function sideMenuController() {
+  if (sideMenu.controller) return sideMenu.controller
+  sideMenu.controller = createHoverController({
+    geometryFor: sideMenuGeometry,
+    onOpen: (id) => setSideMenuOpen(id, true),
+    onClose: (id) => setSideMenuOpen(id, false),
+  })
+  return sideMenu.controller
+}
+
+function sideMenuFocusPanel(id) {
+  const container = sideMenuNode(id)
+  if (!container) return
+  const parts = sideMenuParts(container)
+  if (!parts.panel || parts.panel.hidden) return
+  const target = parts.panel.querySelector("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")
+  if (target) target.focus()
+  else parts.panel.focus()
+}
+
+function sideMenuPointerMove(event) {
+  const point = { x: event.clientX, y: event.clientY }
+  const controller = sideMenuController()
+  const target = event.target instanceof Element ? event.target : null
+  const trigger = target ? target.closest("[data-menu-trigger]") : null
+  const triggerId = trigger ? String(trigger.getAttribute("data-menu-trigger") || "") : ""
+  if (triggerId && sideMenuNode(triggerId)) {
+    sideMenu.anchor.set(triggerId, point)
+    controller.pointerAt(point, triggerId)
+    return
+  }
+  const panel = target ? target.closest("[data-menu-panel]") : null
+  const panelId = panel ? String(panel.getAttribute("data-menu-panel") || "") : ""
+  if (panelId && panelId === controller.openId()) {
+    controller.pointerAt(point, panelId)
+    return
+  }
+  controller.pointerAt(point, null)
+}
+
+function sideMenuPointerLeave() {
+  if (!sideMenu.controller) return
+  sideMenu.controller.pointerAt(OFF_SCREEN_POINT, null)
+}
+
+function attachSideMenuHover() {
+  if (sideMenu.hoverAttached) return
+  sideMenu.hoverAttached = true
+  document.addEventListener("pointermove", sideMenuPointerMove, { passive: true })
+  document.addEventListener("pointerleave", sideMenuPointerLeave, { passive: true })
+}
+
+function detachSideMenuHover() {
+  if (!sideMenu.hoverAttached) return
+  sideMenu.hoverAttached = false
+  document.removeEventListener("pointermove", sideMenuPointerMove)
+  document.removeEventListener("pointerleave", sideMenuPointerLeave)
+  if (sideMenu.controller) sideMenu.controller.closeNow()
+}
+
+function sideMenuHoverSignals() {
+  const media = typeof window.matchMedia === "function" ? window.matchMedia("(hover: hover) and (pointer: fine)") : null
+  return { canHover: Boolean(media && media.matches), width: window.innerWidth }
+}
+
+function syncSideMenuHover() {
+  if (hoverWiringEnabled(sideMenuHoverSignals())) attachSideMenuHover()
+  else detachSideMenuHover()
+}
+
+function wireSideMenus() {
+  sideMenu.containers = Array.from(document.querySelectorAll("[data-menu]"))
+  for (const container of sideMenu.containers) {
+    const id = String(container.dataset.menu || "")
+    const parts = sideMenuParts(container)
+    if (!id || !parts.trigger || !parts.panel) continue
+    parts.trigger.addEventListener("click", () => {
+      if (sideMenuController().openId() === id) sideMenuController().closeNow()
+      else sideMenuController().open(id)
+    })
+    parts.trigger.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault()
+        sideMenuController().open(id)
+        sideMenuFocusPanel(id)
+        return
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowUp") return
+      if (sideMenuController().openId() !== id) return
+      event.preventDefault()
+      sideMenuController().closeNow()
+    })
+    parts.panel.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowUp") return
+      event.preventDefault()
+      sideMenuController().closeNow()
+      parts.trigger.focus()
+    })
+  }
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (target && target.closest("[data-menu]")) return
+    if (sideMenu.controller) sideMenu.controller.closeNow()
+  })
+  window.addEventListener("resize", syncSideMenuHover)
+  syncSideMenuHover()
+}
+
+function isJobDrawerOpen() {
+  const drawer = drawerEls()
+  return Boolean(drawer.root && !drawer.root.hidden)
+}
+
+let escapedEvent = null
+
+function closeInnermostLayer(event) {
+  if (escapedEvent === event) return
+  const controller = sideMenu.controller
+  const layer = nextEscapeTarget({
+    hoverMenu: Boolean(controller && controller.openId() !== null),
+    jobDrawer: isJobDrawerOpen(),
+    drawer: state.drawerOpen,
+    proposalDrawer: state.proposalDrawerOpen,
+    settingsDrawer: state.settingsOpen,
+    panel: document.body.classList.contains("panel-open"),
+  })
+  if (layer === null) return
+  escapedEvent = event
+  if (event.cancelable) event.preventDefault()
+  if (layer === "hoverMenu") {
+    controller.closeNow()
+    return
+  }
+  if (layer === "jobDrawer") {
+    closeJobDrawer()
+    return
+  }
+  if (layer === "drawer") {
+    closeDrawer()
+    return
+  }
+  if (layer === "proposalDrawer") {
+    closeProposalDrawer()
+    return
+  }
+  if (layer === "settingsDrawer") {
+    closeSettingsDrawer()
+    return
+  }
+  setPanelOpen(false)
+}
+
 function togglePanel() {
   setPanelOpen(!document.body.classList.contains("panel-open"))
 }
@@ -3424,6 +3630,8 @@ async function tryLoadAgent() {
 function bind() {
   watchTimelineGrowth()
 
+  wireSideMenus()
+
   els.devModeToggle.addEventListener("click", () => {
     void toggleDevMode()
   })
@@ -3612,22 +3820,7 @@ function bind() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return
-    if (state.drawerOpen) {
-      event.preventDefault()
-      closeDrawer()
-      return
-    }
-    if (state.proposalDrawerOpen) {
-      event.preventDefault()
-      closeProposalDrawer()
-      return
-    }
-    if (state.settingsOpen) {
-      event.preventDefault()
-      closeSettingsDrawer()
-      return
-    }
-    if (document.body.classList.contains("panel-open")) setPanelOpen(false)
+    closeInnermostLayer(event)
   })
 
   document.addEventListener("keydown", (event) => {
@@ -4143,11 +4336,7 @@ function openJobDrawer(id, returnTo) {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return
-  const els = drawerEls()
-  if (els.root && !els.root.hidden) {
-    event.preventDefault()
-    closeJobDrawer()
-  }
+  closeInnermostLayer(event)
 })
 
 for (const [name, handler] of [
