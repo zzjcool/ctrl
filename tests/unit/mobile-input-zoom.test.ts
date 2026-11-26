@@ -5,88 +5,380 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const stylesPath = "src/web/public/styles.css"
+const styles = readFileSync(path.join(repoRoot, stylesPath), "utf8")
 
-const INPUT_SELECTORS = [".composer-input", ".drawer-input", ".focus-input", ".drawer-all input"]
+const MIN_FONT_PX = 16
 
-type Block = { query: string; body: string }
-type Rule = { selectors: string[]; declarations: string }
+const TEXT_CONTROL_CLASSES = [
+  ".composer-input",
+  ".drawer-input",
+  ".focus-input",
+  ".setting-input",
+  ".setting-select",
+]
 
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "")
+const TEXT_CONTROL_ELEMENTS = ["textarea", "select", "[contenteditable]"]
+
+const NON_TEXT_INPUT_TYPES = [
+  "checkbox",
+  "radio",
+  "range",
+  "file",
+  "color",
+  "submit",
+  "button",
+  "reset",
+  "image",
+  "hidden",
+]
+
+interface Declaration {
+  property: string
+  value: string
+  line: number
 }
 
-function normalize(selector: string): string {
-  return selector.replace(/\s+/g, " ").trim()
+interface Rule {
+  selector: string
+  line: number
+  media: string | null
+  declarations: Declaration[]
 }
 
-function mediaBlocks(source: string): Block[] {
-  const blocks: Block[] = []
-  const opener = /@media\s*([^{]+)\{/g
-  for (let match = opener.exec(source); match; match = opener.exec(source)) {
-    let depth = 1
-    let index = opener.lastIndex
-    while (index < source.length && depth > 0) {
-      if (source[index] === "{") depth += 1
-      else if (source[index] === "}") depth -= 1
-      index += 1
+interface Finding {
+  selector: string
+  rule: string
+  line: number
+  media: string | null
+  value: string
+  px: number | null
+}
+
+function lineIndex(source: string): (offset: number) => number {
+  const starts = [0]
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === "\n") starts.push(index + 1)
+  }
+  return (offset: number): number => {
+    let low = 0
+    let high = starts.length - 1
+    let answer = 0
+    while (low <= high) {
+      const mid = (low + high) >> 1
+      if ((starts[mid] ?? 0) <= offset) {
+        answer = mid
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
     }
-    blocks.push({ query: match[1].trim(), body: source.slice(opener.lastIndex, index - 1) })
-    opener.lastIndex = index
+    return answer + 1
   }
-  return blocks
 }
 
-function narrowBlocks(source: string): Block[] {
-  return mediaBlocks(stripComments(source)).filter((block) => {
-    const width = /max-width\s*:\s*(\d+(?:\.\d+)?)px/.exec(block.query)
-    return width !== null && Number(width[1]) <= 640
-  })
-}
+function parseStyles(source: string): Rule[] {
+  const lineAt = lineIndex(source)
+  const rules: Rule[] = []
 
-function rules(body: string): Rule[] {
-  const parsed: Rule[] = []
-  const rule = /([^{}]+)\{([^{}]*)\}/g
-  for (let match = rule.exec(body); match; match = rule.exec(body)) {
-    const declarations = match[2]
-    if (declarations === undefined) continue
-    parsed.push({
-      selectors: match[1].split(",").map(normalize).filter((selector) => selector.length > 0),
-      declarations,
-    })
+  const skipBlanks = (from: number, stop: number): number => {
+    let cursor = from
+    while (cursor < stop) {
+      if (source[cursor] === "/" && source[cursor + 1] === "*") {
+        const end = source.indexOf("*/", cursor + 2)
+        cursor = end === -1 || end > stop ? stop : end + 2
+        continue
+      }
+      const char = source[cursor]
+      if (char === " " || char === "\t" || char === "\n" || char === "\r") {
+        cursor += 1
+        continue
+      }
+      return cursor
+    }
+    return cursor
   }
-  return parsed
-}
 
-function narrowFontSize(selector: string): number | undefined {
-  let fontSize: number | undefined
-  for (const block of narrowBlocks(styles)) {
-    for (const rule of rules(block.body)) {
-      if (!rule.selectors.includes(selector)) continue
-      const declared = /(?:^|;)\s*font-size\s*:\s*([^;]+)/.exec(rule.declarations)
-      if (declared?.[1] === undefined) continue
-      const px = /(\d+(?:\.\d+)?)px/.exec(declared[1])
-      if (px?.[1] !== undefined) fontSize = Number(px[1])
+  const closingBrace = (open: number, stop: number): number => {
+    let depth = 0
+    for (let cursor = open; cursor < stop; cursor += 1) {
+      if (source[cursor] === "{") depth += 1
+      else if (source[cursor] === "}") {
+        depth -= 1
+        if (depth === 0) return cursor
+      }
+    }
+    return stop
+  }
+
+  const declarationsIn = (from: number, stop: number): Declaration[] => {
+    const found: Declaration[] = []
+    let depth = 0
+    let quote = ""
+    let segment = from
+    for (let cursor = from; cursor <= stop; cursor += 1) {
+      const char = source[cursor]
+      if (quote !== "") {
+        if (char === quote) quote = ""
+        continue
+      }
+      if (char === '"' || char === "'") {
+        quote = char
+        continue
+      }
+      if (char === "(") {
+        depth += 1
+        continue
+      }
+      if (char === ")") {
+        depth = Math.max(0, depth - 1)
+        continue
+      }
+      if (char !== ";" && cursor !== stop) continue
+      if (depth !== 0) continue
+      const raw = source.slice(segment, cursor)
+      segment = cursor + 1
+      const colon = raw.indexOf(":")
+      if (colon === -1) continue
+      const property = raw.slice(0, colon).trim()
+      if (property === "") continue
+      const rest = raw.slice(colon + 1)
+      const value = rest.trim()
+      if (value === "") continue
+      found.push({ property, value, line: lineAt(segment + colon + 1 + (rest.length - rest.trimStart().length)) })
+    }
+    return found
+  }
+
+  const walk = (from: number, stop: number, media: string | null): void => {
+    let index = from
+    while (index < stop) {
+      index = skipBlanks(index, stop)
+      if (index >= stop) return
+      if (source[index] === "}") {
+        index += 1
+        continue
+      }
+      const brace = source.indexOf("{", index)
+      if (brace === -1 || brace >= stop) return
+      const prelude = source.slice(index, brace).trim()
+      const close = closingBrace(brace, stop)
+      if (prelude.startsWith("@")) {
+        if (/^@media\b/.test(prelude)) walk(brace + 1, close, prelude.replace(/\s+/g, " "))
+        index = close + 1
+        continue
+      }
+      rules.push({
+        selector: prelude,
+        line: lineAt(index),
+        media,
+        declarations: declarationsIn(brace + 1, close),
+      })
+      index = close + 1
     }
   }
-  return fontSize
+
+  walk(0, source.length, null)
+  return rules
 }
 
-test("narrow screens keep input font-size at 16px so iOS Safari does not zoom on focus", () => {
-  assert.ok(
-    narrowBlocks(styles).length > 0,
-    "styles.css needs a narrow (max-width <= 640px) media query to scope the fix",
+function splitTopLevel(text: string, separator: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let quote = ""
+  let start = 0
+  for (let index = 0; index <= text.length; index += 1) {
+    const char = text[index]
+    if (quote !== "") {
+      if (char === quote) quote = ""
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === "(" || char === "[") {
+      depth += 1
+      continue
+    }
+    if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1)
+      continue
+    }
+    const atEnd = index === text.length
+    if (!atEnd && char !== separator) continue
+    if (depth !== 0) {
+      if (atEnd) break
+      continue
+    }
+    const part = text.slice(start, index).trim()
+    if (part !== "") parts.push(part)
+    start = index + 1
+    if (atEnd) break
+  }
+  return parts
+}
+
+function subjectOf(selector: string): string {
+  let depth = 0
+  let quote = ""
+  let cut = 0
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index]
+    if (quote !== "") {
+      if (char === quote) quote = ""
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === "(" || char === "[") {
+      depth += 1
+      continue
+    }
+    if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1)
+      continue
+    }
+    if (depth === 0 && (char === " " || char === "\t" || char === "\n" || char === ">" || char === "+" || char === "~")) {
+      cut = index + 1
+    }
+  }
+  return selector.slice(cut).trim()
+}
+
+function withoutNegations(text: string): string {
+  let out = ""
+  let index = 0
+  while (index < text.length) {
+    const at = text.indexOf(":not(", index)
+    if (at === -1) {
+      out += text.slice(index)
+      break
+    }
+    out += text.slice(index, at)
+    let depth = 0
+    let cursor = at + 4
+    while (cursor < text.length) {
+      const char = text[cursor]
+      if (char === "(") depth += 1
+      else if (char === ")") {
+        depth -= 1
+        if (depth === 0) {
+          cursor += 1
+          break
+        }
+      }
+      cursor += 1
+    }
+    index = cursor
+  }
+  return out
+}
+
+function isTextControl(selector: string): boolean {
+  const subject = subjectOf(selector)
+  const positive = withoutNegations(subject)
+  const typed = /\[\s*type\s*=\s*["']?([a-zA-Z]+)["']?\s*\]/.exec(positive)
+  if (typed !== null && NON_TEXT_INPUT_TYPES.includes(String(typed[1]).toLowerCase())) return false
+  if (positive.includes("contenteditable")) return true
+  if (/(?:^|[^\w-])(?:input|textarea|select)(?![\w-])/.test(positive)) return true
+  return TEXT_CONTROL_CLASSES.some((name) => positive.includes(name))
+}
+
+function fontSizePx(value: string): number | null {
+  const px = /(-?\d+(?:\.\d+)?)px/.exec(value)
+  if (px !== null) return Number(px[1])
+  const rem = /(-?\d+(?:\.\d+)?)rem/.exec(value)
+  if (rem !== null) return Number(rem[1]) * 16
+  const em = /(-?\d+(?:\.\d+)?)em/.exec(value)
+  if (em !== null) return Number(em[1]) * 16
+  return null
+}
+
+function fontSizeFindings(rules: Rule[]): Finding[] {
+  const findings: Finding[] = []
+  for (const rule of rules) {
+    for (const declaration of rule.declarations) {
+      if (declaration.property !== "font-size") continue
+      for (const selector of splitTopLevel(rule.selector, ",")) {
+        if (!isTextControl(selector)) continue
+        findings.push({
+          selector,
+          rule: rule.selector.replace(/\s+/g, " "),
+          line: declaration.line,
+          media: rule.media,
+          value: declaration.value,
+          px: fontSizePx(declaration.value),
+        })
+      }
+    }
+  }
+  return findings
+}
+
+function describe(finding: Finding): string {
+  const where = finding.media === null ? "top level" : `inside ${finding.media}`
+  return `  ${finding.selector} -> font-size: ${finding.value} at ${stylesPath}:${finding.line} (${where}, rule "${finding.rule}")`
+}
+
+const rules = parseStyles(styles)
+const findings = fontSizeFindings(rules)
+
+test("styles.css gives every text input at least 16px at every width", () => {
+  assert.ok(findings.length > 0, `${stylesPath} declares no font-size for any text input`)
+  const small = findings.filter((finding) => finding.px === null || finding.px < MIN_FONT_PX)
+  assert.equal(
+    small.length,
+    0,
+    `iOS Safari zooms the whole page when a focused control is under ${MIN_FONT_PX}px, ` +
+      `which reads as "the page is wider than the screen, drag sideways":\n${small.map(describe).join("\n")}`,
   )
-
-  for (const selector of INPUT_SELECTORS) {
-    const fontSize = narrowFontSize(selector)
-    assert.ok(fontSize !== undefined, `${selector} has no font-size inside a narrow media query`)
-    assert.ok(fontSize >= 16, `${selector} is ${fontSize}px on narrow screens; iOS zooms below 16px`)
-  }
 })
 
-test("the fix does not disable page zoom", () => {
-  const rulesOnly = stripComments(styles)
-  assert.doesNotMatch(rulesOnly, /user-scalable\s*=\s*no/i, "user-scalable=no breaks accessibility")
-  assert.doesNotMatch(rulesOnly, /maximum-scale/i, "maximum-scale breaks accessibility")
+test("the 16px floor is declared outside every media query, so no width falls back to a smaller size", () => {
+  const global = findings.filter((finding) => finding.media === null && finding.px !== null && finding.px >= MIN_FONT_PX)
+  for (const name of [...TEXT_CONTROL_CLASSES, ...TEXT_CONTROL_ELEMENTS]) {
+    const hit = global.filter((finding) => finding.selector === name)
+    assert.ok(
+      hit.length > 0,
+      `${name} has no top-level font-size of ${MIN_FONT_PX}px or more; above the narrow media query it ` +
+        `would fall back to a smaller size or to the browser default, and iOS Safari would zoom on focus`,
+    )
+  }
+  const bareInput = global.filter((finding) => /^input\b/.test(finding.selector))
+  assert.ok(
+    bareInput.length > 0,
+    `a bare input with no class falls back to the browser default (about 13.3px) and makes iOS Safari zoom on focus`,
+  )
+})
+
+test("non-text inputs are out of scope and are not forced to 16px", () => {
+  const excluded = findings.filter((finding) =>
+    /\[\s*type\s*=\s*["']?(checkbox|radio|range|file|color|submit|button|reset|image|hidden)/i.test(withoutNegations(finding.selector)),
+  )
+  assert.deepEqual(
+    excluded.map(describe),
+    [],
+    "checkbox, radio, range, file, color and button-like inputs are not text entry, so they are not the zoom trigger",
+  )
+})
+
+test("the page never trades away pinch zoom to hide the symptom", () => {
+  const source = `${styles}\n${readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")}`
+  assert.doesNotMatch(source, /user-scalable\s*=\s*no/i, "user-scalable=no stops the user from zooming in to read")
+  assert.doesNotMatch(source, /maximum-scale/i, "maximum-scale stops the user from zooming in to read")
+  assert.doesNotMatch(source, /-webkit-text-size-adjust\s*:\s*none/i, "text-size-adjust does not address focus zoom")
+})
+
+test("the viewport meta keeps the literal default that trusts device-width", () => {
+  const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+  const metas = html.match(/<meta[^>]*name="viewport"[^>]*>/gi) ?? []
+  assert.equal(metas.length, 1, `index.html must carry exactly one viewport meta, found ${metas.length}`)
+  assert.match(
+    String(metas[0]),
+    /content="width=device-width, initial-scale=1"/,
+    `the viewport meta must stay width=device-width, initial-scale=1, got: ${String(metas[0])}`,
+  )
 })

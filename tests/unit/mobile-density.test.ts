@@ -465,8 +465,11 @@ test("the drawer header padding survives the bigger close button", () => {
   )
 })
 
-test("narrow screens keep their 16px inputs", () => {
-  const fontSize = firstPx(narrowDeclarationsFor(".composer-input"), "font-size")
-  assert.ok(fontSize !== undefined, ".composer-input has no narrow-screen font-size")
-  assert.ok(fontSize >= 16, `.composer-input is ${fontSize}px on narrow screens; iOS zooms below 16px`)
+test("the composer input stays at 16px above the narrow breakpoint too", () => {
+  const fontSize = firstPx(baseDeclarationsFor(".composer-input"), "font-size")
+  assert.ok(fontSize !== undefined, ".composer-input has no font-size outside the narrow media query")
+  assert.ok(
+    fontSize >= 16,
+    `.composer-input is ${fontSize}px outside the narrow media query; iPhone landscape is wider than the breakpoint, so iOS zooms below 16px`,
+  )
 })

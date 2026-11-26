@@ -1283,7 +1283,7 @@ details > .side-title:hover {
   background: transparent;
   color: var(--fg);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 16px;
   line-height: 1.5;
   outline: none;
 }
@@ -1571,7 +1571,7 @@ details > .side-title:hover {
   background: var(--panel);
   color: var(--fg);
   font-family: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   line-height: 1.6;
   resize: none;
   outline: none;
@@ -1762,7 +1762,7 @@ details > .side-title:hover {
   background: var(--bg-soft);
   color: var(--fg);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.5;
   outline: none;
 }
@@ -2432,7 +2432,7 @@ details > .side-title:hover {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.5;
   outline: none;
 }
@@ -2521,6 +2521,18 @@ details > .side-title:hover {
 :where(button, textarea, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+textarea,
+select,
+[contenteditable],
+.composer-input,
+.drawer-input,
+.focus-input,
+.setting-input,
+.setting-select,
+input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])) {
+  font-size: 16px;
 }
 
 @media (max-width: 900px) {
@@ -2646,13 +2658,6 @@ details > .side-title:hover {
     max-height: 86vh;
   }
 
-  .composer-input,
-  .drawer-input,
-  .focus-input,
-  .drawer-all input {
-    font-size: 16px;
-  }
-
   .settings-body {
     padding: 10px 12px 14px;
   }
@@ -2670,7 +2675,6 @@ details > .side-title:hover {
 
   .setting-input,
   .setting-select {
-    font-size: 16px;
     min-height: 44px;
     max-width: none;
   }
