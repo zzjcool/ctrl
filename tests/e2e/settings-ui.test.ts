@@ -130,6 +130,8 @@ function textOf(node: FakeNode): string {
 type SettingView = {
   key: string
   group: string
+  block: string
+  tier: string
   kind: string
   value: unknown
   fallback: unknown
@@ -155,7 +157,7 @@ type SettingsApi = {
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
 const constantsSource = [
   slice('const SETTINGS_API = "/api/settings"', "const HEALTH_API"),
-  slice("const SETTING_GROUPS = [", "const state = {"),
+  slice("const SETTING_BLOCKS = [", "const state = {"),
 ].join("\n")
 const settingsSource = slice("function readSetting(raw)", "const BOOT_REVEAL_FALLBACK_MS")
 const helperSource = [
@@ -173,15 +175,36 @@ type Panel = {
   state: Record<string, unknown>
   calls: Call[]
   queue: Reply[]
+  storage: FakeStorage
   api: SettingsApi
 }
 
-function panel(): Panel {
+type FakeStorage = {
+  getItem: (key: string) => string | null
+  setItem: (key: string, value: string) => void
+  removeItem: (key: string) => void
+}
+
+function fakeStorage(): FakeStorage {
+  const data = new Map<string, string>()
+  return {
+    getItem: (key) => (data.has(key) ? (data.get(key) as string) : null),
+    setItem: (key, value) => {
+      data.set(key, String(value))
+    },
+    removeItem: (key) => {
+      data.delete(key)
+    },
+  }
+}
+
+function panel(storage: FakeStorage = fakeStorage()): Panel {
   const els: Record<string, FakeNode> = {
     settingsToggle: makeNode("button"),
     settingsDrawer: makeNode("div"),
     settingsClose: makeNode("button"),
     settingsSum: makeNode("span"),
+    settingsTools: makeNode("div"),
     settingsError: makeNode("p"),
     settingsClamped: makeNode("p"),
     settingsBody: makeNode("div"),
@@ -192,6 +215,7 @@ function panel(): Panel {
     settingsOpen: false,
     settings: [],
     settingsLoaded: false,
+    settingsAdvanced: false,
     settingsDrafts: {},
     settingsNotesOpen: {},
     settingsError: "",
@@ -217,13 +241,14 @@ function panel(): Panel {
     settingsSource,
     "return { openSettingsDrawer, closeSettingsDrawer, renderSettings, saveSetting, resetSetting }",
   ].join("\n")
-  const factory = new Function("els", "state", "document", "fetch", body) as (
+  const factory = new Function("els", "state", "document", "fetch", "window", body) as (
     els: Record<string, FakeNode>,
     state: Record<string, unknown>,
     document: unknown,
     fetch: unknown,
+    window: unknown,
   ) => SettingsApi
-  return { els, state, calls, queue, api: factory(els, state, fakeDocument, fetchStub) }
+  return { els, state, calls, queue, storage, api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }) }
 }
 
 async function settle(): Promise<void> {
@@ -233,6 +258,37 @@ async function settle(): Promise<void> {
 
 function rows(body: FakeNode): FakeNode[] {
   return walk(body, (node) => hasClass(node, "setting-row"))
+}
+
+function shownNode(node: FakeNode): boolean {
+  let current: FakeNode | null = node
+  while (current !== null) {
+    if (current.hidden) return false
+    current = current.parent
+  }
+  return true
+}
+
+function shownRows(body: FakeNode): FakeNode[] {
+  return rows(body).filter(shownNode)
+}
+
+function blocksOf(body: FakeNode): FakeNode[] {
+  return walk(body, (node) => hasClass(node, "settings-group") && shownNode(node))
+}
+
+function advancedToggleOf(view: Panel): FakeNode {
+  const found = walk(view.els.settingsTools, (node) => hasClass(node, "settings-advanced"))
+  assert.equal(found.length, 1, "the drawer needs exactly one advanced switch")
+  return found[0]
+}
+
+function blockCounts(body: FakeNode): Array<[string, string]> {
+  return blocksOf(body).map((section) => {
+    const count = walk(section, (node) => hasClass(node, "settings-group-count"))
+    assert.equal(count.length, 1, `block ${section.dataset.block} needs one count`)
+    return [String(section.dataset.block), count[0].textContent]
+  })
 }
 
 function rowFor(body: FakeNode, key: string): FakeNode {
@@ -321,30 +377,44 @@ after(async () => {
   await rm(fixture.workspace, { recursive: true, force: true })
 })
 
-test("the drawer renders every setting the API describes, in core, tuning and advanced sections", async () => {
+test("the drawer renders every setting the API describes, in fixed functional blocks", async () => {
   assert.equal(payload.settings.length, 37, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
+  advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
   assert.equal(rendered.length, 37, `drawer rendered ${rendered.length} rows`)
   assert.deepEqual(
-    rendered.map((row) => row.dataset.key),
-    payload.settings.map((setting) => setting.key),
-    "rows must follow the API order",
+    rendered.map((row) => row.dataset.key).sort(),
+    payload.settings.map((setting) => setting.key).slice().sort(),
+    "every setting must render exactly once",
   )
 
   const sections = walk(view.els.settingsBody, (node) => hasClass(node, "settings-group"))
   assert.deepEqual(
-    sections.map((section) => section.dataset.group),
-    ["core", "tuning", "advanced"],
-    "the three groups must render in a fixed order",
+    sections.map((section) => section.dataset.block),
+    ["model", "memory", "jobs", "automation"],
+    "the blocks must render in a fixed order",
   )
-  for (const section of sections) {
-    assert.ok(rows(section).length > 0, `group ${section.dataset.group} rendered no rows`)
+
+  const byBlock = new Map<string, string[]>()
+  for (const row of rendered) {
+    const block = String(row.dataset.block)
+    const list = byBlock.get(block) ?? []
+    list.push(row.dataset.key)
+    byBlock.set(block, list)
   }
+  for (const section of sections) {
+    const block = String(section.dataset.block)
+    const expected = payload.settings.filter((setting) => setting.block === block).map((setting) => setting.key)
+    assert.ok(expected.length > 0, `block ${block} owns no setting`)
+    assert.deepEqual(byBlock.get(block), expected, `block ${block} must own its rows in API order`)
+    assert.equal(rows(section).length, expected.length, `block ${block} rendered the wrong row count`)
+  }
+  assert.equal(byBlock.size, sections.length, "no row may escape its block")
 
   for (const setting of payload.settings) {
     const row = rowFor(view.els.settingsBody, setting.key)
@@ -363,6 +433,72 @@ test("the drawer renders every setting the API describes, in core, tuning and ad
   view.api.closeSettingsDrawer()
   assert.equal(view.els.settingsDrawer.hidden, true)
   assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "false")
+})
+
+test("advanced settings stay hidden until the switch is on", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const basic = payload.settings.filter((setting) => setting.tier === "basic").map((setting) => setting.key)
+  const advanced = payload.settings.filter((setting) => setting.tier === "advanced").map((setting) => setting.key)
+  assert.ok(basic.length > 0, "the basic tier must not be empty")
+  assert.ok(advanced.length > 0, "the advanced tier must not be empty")
+
+  const toggle = advancedToggleOf(view)
+  assert.equal(toggle.getAttribute("aria-pressed"), "false")
+  assert.match(textOf(toggle), /显示高级配置/)
+  assert.equal(toggle.getAttribute("aria-controls"), "settings-body")
+  assert.equal(html.includes('id="settings-tools"'), true, "the drawer needs a slot for the switch outside the scrolling list")
+
+  assert.deepEqual(
+    shownRows(view.els.settingsBody).map((row) => row.dataset.key).sort(),
+    basic.slice().sort(),
+    "only the basic tier is visible by default",
+  )
+  for (const key of advanced) assert.equal(rowFor(view.els.settingsBody, key).hidden, true, `${key} must start hidden`)
+  assert.deepEqual(
+    blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
+    ["model", "memory", "jobs"],
+    "a block with only advanced rows stays collapsed",
+  )
+  assert.deepEqual(
+    blockCounts(view.els.settingsBody),
+    ["model", "memory", "jobs"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block && setting.tier === "basic").length)]),
+    "a block must count only the rows it shows",
+  )
+
+  toggle.dispatch("click")
+  assert.equal(toggle.getAttribute("aria-pressed"), "true")
+  assert.match(textOf(toggle), /隐藏高级配置/)
+  assert.equal(shownRows(view.els.settingsBody).length, 37, "the switch must reveal every advanced row")
+  assert.deepEqual(
+    blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
+    ["model", "memory", "jobs", "automation"],
+  )
+  assert.deepEqual(
+    blockCounts(view.els.settingsBody),
+    ["model", "memory", "jobs", "automation"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block).length)]),
+    "an open block must count every row it owns",
+  )
+})
+
+test("the advanced switch survives a reload", async () => {
+  const storage = fakeStorage()
+  const first = panel(storage)
+  first.queue.push({ status: 200, body: payload })
+  first.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(first).dispatch("click")
+  assert.equal(storage.getItem("ctrl-settings-advanced"), "1", "the switch must be stored")
+
+  const second = panel(storage)
+  second.queue.push({ status: 200, body: payload })
+  second.api.openSettingsDrawer()
+  await settle()
+  assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
+  assert.equal(shownRows(second.els.settingsBody).length, 37)
 })
 
 test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
@@ -406,6 +542,7 @@ test("editing an int and saving posts the exact values body", async () => {
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
+  advancedToggleOf(view).dispatch("click")
 
   const row = rowFor(view.els.settingsBody, target)
   const input = controlOf(row)
@@ -435,6 +572,7 @@ test("a 400 shows the server error at the top of the panel", async () => {
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
+  advancedToggleOf(view).dispatch("click")
 
   const row = rowFor(view.els.settingsBody, target)
   controlOf(row).value = "99"
@@ -453,6 +591,7 @@ test("a network failure says retry instead of staying silent", async () => {
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
+  advancedToggleOf(view).dispatch("click")
 
   const row = rowFor(view.els.settingsBody, "maxWorkers")
   controlOf(row).value = "4"
@@ -471,6 +610,7 @@ test("reset to default asks the API for one key and shows the fallback value", a
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
   await settle()
+  advancedToggleOf(view).dispatch("click")
 
   const overridden = payload.settings.map((setting) => (setting.key === target ? { ...setting, value: 7 } : setting))
   view.queue.push({ status: 200, body: { settings: overridden, clamped: [] } })

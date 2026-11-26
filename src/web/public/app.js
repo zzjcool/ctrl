@@ -79,11 +79,16 @@ const PROPOSAL_REASON_TEXT = {
 
 const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓库外自己合并"
 
-const SETTING_GROUPS = [
-  { id: "core", label: "核心" },
-  { id: "tuning", label: "调优" },
-  { id: "advanced", label: "高级" },
+const SETTING_BLOCKS = [
+  { id: "model", label: "模型与推理" },
+  { id: "memory", label: "记忆与召回" },
+  { id: "jobs", label: "并发与任务" },
+  { id: "automation", label: "自动调度" },
 ]
+
+const SETTING_BLOCK_OTHER = { id: "other", label: "其他" }
+
+const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
 
 const state = {
   name: "",
@@ -185,6 +190,8 @@ const state = {
 
   settingsLoaded: false,
 
+  settingsAdvanced: false,
+
   settingsDrafts: {},
 
   settingsNotesOpen: {},
@@ -279,6 +286,7 @@ const els = {
   settingsDrawer: document.getElementById("settings-drawer"),
   settingsClose: document.getElementById("settings-close"),
   settingsSum: document.getElementById("settings-sum"),
+  settingsTools: document.getElementById("settings-tools"),
   settingsError: document.getElementById("settings-error"),
   settingsClamped: document.getElementById("settings-clamped"),
   settingsBody: document.getElementById("settings-body"),
@@ -4059,6 +4067,8 @@ function readSetting(raw) {
   const setting = {
     key: String(raw && raw.key !== undefined ? raw.key : ""),
     group: String(raw && raw.group !== undefined ? raw.group : ""),
+    block: String(raw && raw.block !== undefined ? raw.block : ""),
+    tier: String(raw && raw.tier !== undefined ? raw.tier : "basic"),
     kind: String(raw && raw.kind !== undefined ? raw.kind : "string"),
     value: raw ? raw.value : undefined,
     fallback: raw ? raw.fallback : undefined,
@@ -4127,7 +4137,6 @@ function renderSettingsFeedback() {
   els.settingsError.textContent = state.settingsError
   els.settingsClamped.hidden = state.settingsClamped.length === 0
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
-  els.settingsSum.textContent = state.settings.length > 0 ? `${state.settings.length} 项` : ""
 }
 
 function settingNotesEl(setting) {
@@ -4193,6 +4202,8 @@ function settingControlEl(setting, onChange) {
 function settingRowEl(setting) {
   const row = el("div", "setting-row")
   row.dataset.key = setting.key
+  row.dataset.block = setting.block
+  row.dataset.tier = setting.tier
 
   const head = el("div", "setting-head")
   head.append(el("span", "setting-label", setting.label))
@@ -4237,23 +4248,106 @@ function settingRowEl(setting) {
   return row
 }
 
+let settingsAdvancedControl = null
+
+function settingsAdvancedStored() {
+  try {
+    return window.localStorage.getItem(SETTINGS_ADVANCED_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
+function settingsAdvancedSave(open) {
+  try {
+    if (open) window.localStorage.setItem(SETTINGS_ADVANCED_KEY, "1")
+    else window.localStorage.removeItem(SETTINGS_ADVANCED_KEY)
+  } catch {}
+}
+
+function settingsTierShown(tier) {
+  return tier !== "advanced" || state.settingsAdvanced === true
+}
+
+function settingsBlockOf(setting) {
+  for (const block of SETTING_BLOCKS) {
+    if (block.id === setting.block) return block
+  }
+  return SETTING_BLOCK_OTHER
+}
+
+function settingsAdvancedSync() {
+  const button = settingsAdvancedControl
+  if (button === null) return
+  const open = state.settingsAdvanced === true
+  button.textContent = open ? "隐藏高级配置" : "显示高级配置"
+  button.setAttribute("aria-pressed", open ? "true" : "false")
+}
+
+function settingsAdvancedEl() {
+  if (settingsAdvancedControl === null) {
+    const button = el("button", "settings-advanced")
+    button.type = "button"
+    button.setAttribute("aria-controls", "settings-body")
+    button.addEventListener("click", () => {
+      state.settingsAdvanced = state.settingsAdvanced !== true
+      settingsAdvancedSave(state.settingsAdvanced)
+      settingsApplyTier()
+    })
+    settingsAdvancedControl = button
+  }
+  settingsAdvancedSync()
+  return settingsAdvancedControl
+}
+
+function settingsApplyTier() {
+  settingsAdvancedSync()
+  const body = els.settingsBody
+  if (!body) return
+  let shown = 0
+  for (const section of body.children) {
+    if (section.dataset.block === undefined) continue
+    let visible = 0
+    for (const row of section.children) {
+      const tier = row.dataset.tier
+      if (tier === undefined) continue
+      row.hidden = !settingsTierShown(tier)
+      if (!row.hidden) visible += 1
+    }
+    const title = section.children[0]
+    const count = title === undefined ? undefined : [...title.children].find((node) => node.dataset.count === "1")
+    if (count !== undefined) count.textContent = String(visible)
+    section.hidden = visible === 0
+    shown += visible
+  }
+  const total = state.settings.length
+  if (els.settingsSum) {
+    els.settingsSum.textContent = total > 0 ? (shown === total ? `${total} 项` : `${shown} / ${total} 项`) : ""
+  }
+}
+
 function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
   if (!body) return
+  const tools = els.settingsTools ?? body
   body.replaceChildren()
-  for (const group of SETTING_GROUPS) {
-    const items = state.settings.filter((setting) => setting.group === group.id)
+  tools.replaceChildren(settingsAdvancedEl())
+  for (const block of [...SETTING_BLOCKS, SETTING_BLOCK_OTHER]) {
+    const items = state.settings.filter((setting) => settingsBlockOf(setting).id === block.id)
     if (items.length === 0) continue
     const section = el("section", "settings-group")
-    section.dataset.group = group.id
-    const title = el("h3", "settings-group-title", group.label)
-    title.append(el("span", "settings-group-count", String(items.length)))
+    section.dataset.block = block.id
+    const title = el("h3", "settings-group-title", block.label)
+    const count = el("span", "settings-group-count", String(items.length))
+    count.dataset.count = "1"
+    title.append(count)
     section.append(title)
     for (const setting of items) section.append(settingRowEl(setting))
     body.append(section)
   }
   if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-note", "没有可调的设置。"))
+  settingsApplyTier()
 }
 
 async function loadSettings() {
@@ -4319,6 +4413,7 @@ function openSettingsDrawer() {
   state.settingsDrafts = {}
   state.settingsError = ""
   state.settingsClamped = []
+  state.settingsAdvanced = settingsAdvancedStored()
   els.settingsDrawer.hidden = false
   els.settingsToggle.setAttribute("aria-expanded", "true")
   renderSettings()

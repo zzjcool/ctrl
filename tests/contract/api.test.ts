@@ -373,7 +373,11 @@ const SETTING_KINDS = ["int", "enum", "string"]
 
 const SETTING_GROUPS = ["core", "tuning", "advanced"]
 
-const SETTING_REQUIRED_KEYS = ["key", "group", "kind", "value", "fallback", "label", "notes"]
+const SETTING_BLOCKS = ["model", "memory", "jobs", "automation"]
+
+const SETTING_TIERS = ["basic", "advanced"]
+
+const SETTING_REQUIRED_KEYS = ["key", "group", "block", "tier", "kind", "value", "fallback", "label", "notes"]
 
 const SETTING_OPTIONAL_KEYS = ["overridden", "min", "max", "options", "unit", "restartRequired", "valueUnknown"]
 
@@ -1017,6 +1021,8 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
     }
     assert.equal(SETTING_KINDS.includes(entry.kind), true, `${key} has an unknown kind ${String(entry.kind)}`)
     assert.equal(SETTING_GROUPS.includes(entry.group), true, `${key} has an unknown group ${String(entry.group)}`)
+    assert.equal(SETTING_BLOCKS.includes(entry.block), true, `${key} has an unknown block ${String(entry.block)}`)
+    assert.equal(SETTING_TIERS.includes(entry.tier), true, `${key} has an unknown tier ${String(entry.tier)}`)
     assert.equal(typeof entry.label, "string")
     assert.equal(entry.label.length > 0, true, `${key} needs a label`)
     assert.equal(typeof entry.notes, "string")
@@ -1055,6 +1061,14 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   }
   assert.equal(byKey.get("maxRecall")?.kind, "int")
   assert.equal(byKey.get("maxRecall")?.group, "tuning")
+  assert.equal(byKey.get("maxRecall")?.block, "memory")
+  assert.equal(byKey.get("maxRecall")?.tier, "basic")
+  assert.equal(byKey.get("schedulerTickMs")?.block, "automation")
+  assert.equal(byKey.get("schedulerTickMs")?.tier, "advanced")
+  assert.equal(byKey.get("turnModel")?.block, "model")
+  assert.equal(byKey.get("turnModel")?.tier, "basic")
+  assert.equal(byKey.get("maxWorkers")?.block, "jobs")
+  assert.equal(byKey.get("maxWorkers")?.tier, "advanced")
   const schedulerBudget = byKey.get("schedulerTokenBudget") as Record<string, any>
   assert.equal(schedulerBudget.kind, "int")
   assert.equal(schedulerBudget.group, "core")

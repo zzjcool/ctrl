@@ -1,7 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { deleteMeta, deleteMetaPrefix, readMetaPrefix, writeMetaMany } from "../memory/db.ts"
 import { SETTING_SPECS, settingSpec } from "./registry.ts"
-import type { SettingGroup, SettingKind, SettingSpec, SettingValue } from "./registry.ts"
+import type {
+  SettingBlock,
+  SettingGroup,
+  SettingKind,
+  SettingSpec,
+  SettingTier,
+  SettingValue,
+} from "./registry.ts"
 
 export const SETTINGS_PATH = "/api/settings"
 
@@ -20,6 +27,8 @@ export class SettingsError extends Error {
 export interface SettingView {
   key: string
   group: SettingGroup
+  block: SettingBlock
+  tier: SettingTier
   kind: SettingKind
   value: SettingValue
   fallback: SettingValue
@@ -156,6 +165,8 @@ export function describeSetting(spec: SettingSpec): SettingView {
   const view: SettingView = {
     key: spec.key,
     group: spec.group,
+    block: spec.block,
+    tier: spec.tier,
     kind: spec.kind,
     value,
     fallback: spec.fallback(),
