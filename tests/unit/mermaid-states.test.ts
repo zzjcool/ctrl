@@ -197,21 +197,82 @@ function parseMarkup(html: string): Array<FakeEl | FakeText> {
 }
 
 const fakeDocument = {
+  roots: [] as FakeEl[],
   createElement(tag: string): FakeEl {
     return new FakeEl(tag)
   },
   getElementById(): null {
     return null
   },
+  querySelectorAll(selector: string): FakeEl[] {
+    const found: FakeEl[] = []
+    for (const root of fakeDocument.roots) {
+      if (matches(root, selector)) found.push(root)
+      for (const node of root.querySelectorAll(selector)) found.push(node)
+    }
+    return found
+  },
 }
 
-const fakeWindow = {
+const fakeTimers = {
   setTimeout(handler: () => void, ms: number): unknown {
     return setTimeout(handler, ms)
   },
   clearTimeout(handle: unknown): void {
     clearTimeout(handle as ReturnType<typeof setTimeout>)
   },
+}
+
+interface ColorScheme {
+  matchMedia: (query: string) => {
+    matches: boolean
+    media: string
+    addEventListener: (type: string, handler: () => void) => void
+    removeEventListener: (type: string, handler: () => void) => void
+  }
+  setLight: (light: boolean) => void
+  fire: () => void
+  listeners: () => number
+}
+
+function fakeColorScheme(light: boolean): ColorScheme {
+  const lists = new Map<string, Array<() => void>>()
+  const state = { light }
+  const handlersFor = (query: string): Array<() => void> => {
+    const seen = lists.get(query)
+    if (seen) return seen
+    const fresh: Array<() => void> = []
+    lists.set(query, fresh)
+    return fresh
+  }
+  const all = (): Array<() => void> => [...lists.values()].flat()
+  return {
+    matchMedia(query: string) {
+      const handlers = handlersFor(query)
+      return {
+        get matches(): boolean {
+          return state.light
+        },
+        media: query,
+        addEventListener(_type: string, handler: () => void): void {
+          handlers.push(handler)
+        },
+        removeEventListener(_type: string, handler: () => void): void {
+          const at = handlers.indexOf(handler)
+          if (at >= 0) handlers.splice(at, 1)
+        },
+      }
+    },
+    setLight(next: boolean): void {
+      state.light = next
+    },
+    fire(): void {
+      for (const handler of all()) handler()
+    },
+    listeners(): number {
+      return all().length
+    },
+  }
 }
 
 function functionSource(name: string): string {
@@ -248,22 +309,34 @@ interface Sandbox {
   mermaidPaint: (host: FakeEl) => void
   setDownload: (fn: (url: string) => Promise<unknown>) => void
   loadFailed: () => string
+  theme: () => string
+  setLight: (light: boolean) => void
+  fireColorScheme: () => void
+  themeListeners: () => number
 }
 
-function sandbox(options: { timeoutMs?: number } = {}): Sandbox {
+function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox {
   let block = sliceBetween("const MERMAID_CDN", "function renderProse(")
   if (options.timeoutMs !== undefined) {
     const marker = timeoutDecl
     assert.ok(block.includes(marker), "app.js must cap the library load with its own deadline")
     block = block.replace(marker, `const MERMAID_TIMEOUT_MS = ${options.timeoutMs}`)
   }
+  const colorScheme = fakeColorScheme(options.light === true)
+  const fakeWindow = { ...fakeTimers, matchMedia: colorScheme.matchMedia }
   const factory = new Function(
     "document",
     "window",
     "el",
-    `${block}\nreturn { classifyMermaidError, mermaidOfflineNote, mermaidPaint, setDownload: (fn) => { mermaidDownload = fn }, loadFailed: () => mermaidLoadFailed }`,
+    `${block}\nreturn { classifyMermaidError, mermaidOfflineNote, mermaidPaint, setDownload: (fn) => { mermaidDownload = fn }, loadFailed: () => mermaidLoadFailed, theme: () => mermaidTheme() }`,
   )
-  return factory(fakeDocument, fakeWindow, realEl) as Sandbox
+  const made = factory(fakeDocument, fakeWindow, realEl) as Omit<Sandbox, "setLight" | "fireColorScheme" | "themeListeners">
+  return {
+    ...made,
+    setLight: colorScheme.setLight,
+    fireColorScheme: colorScheme.fire,
+    themeListeners: colorScheme.listeners,
+  }
 }
 
 function fenceHost(source: string): FakeEl {
@@ -271,6 +344,7 @@ function fenceHost(source: string): FakeEl {
   container.innerHTML = renderMarkdown("```mermaid\n" + source + "\n```")
   const host = container.querySelector("[data-mermaid-src]")
   assert.ok(host, "a closed mermaid fence must carry data-mermaid-src")
+  fakeDocument.roots.push(container)
   return host
 }
 
@@ -282,6 +356,14 @@ async function waitForSettled(host: FakeEl, why: string): Promise<void> {
   const deadline = Date.now() + 2000
   while (stateOf(host) === "pending" || stateOf(host) === null) {
     if (Date.now() > deadline) assert.fail(`${why}: still ${String(stateOf(host))}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+async function waitUntil(ready: () => boolean, why: string): Promise<void> {
+  const deadline = Date.now() + 2000
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(why)
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
@@ -622,4 +704,149 @@ test("app.js paints after render, ships the library from this machine and keeps 
   assert.ok(appJs.includes("MERMAID_TIMEOUT_MS"), "the load keeps a deadline of its own")
   assert.ok(appJs.includes('container.querySelectorAll("[data-mermaid-src]")'), "renderProse post processes its own blocks")
   assert.equal((appJs.match(/container\.innerHTML = renderMarkdown/g) ?? []).length, 1, "renderProse keeps a single assignment")
+})
+
+interface Recorded {
+  initialize: (config: Record<string, unknown>) => void
+  render: (id: string, source: string) => Promise<{ svg: string }>
+}
+
+function recordingLibrary(options: {
+  initialize?: (config: Record<string, unknown>) => void
+  render?: (id: string, source: string) => Promise<{ svg: string }>
+}): unknown {
+  return {
+    default: {
+      initialize: options.initialize ?? (() => {}),
+      render: options.render ?? (async () => ({ svg: '<svg data-theme="x"><text>A</text></svg>' })),
+    },
+  }
+}
+
+function configsOf(): { list: Array<Record<string, unknown>>; initialize: (config: Record<string, unknown>) => void } {
+  const list: Array<Record<string, unknown>> = []
+  return {
+    list,
+    initialize(config: Record<string, unknown>): void {
+      list.push(config)
+    },
+  }
+}
+
+test("a light system gets a light mermaid theme", async () => {
+  const box = sandbox({ light: true })
+  const spy = configsOf()
+  box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  assert.equal(stateOf(host), "done")
+  assert.equal(spy.list.length, 1, "the library is initialized exactly once on load")
+  assert.equal(spy.list[0]?.theme, "default")
+  assert.equal(box.theme(), "default")
+})
+
+test("a dark system gets a dark mermaid theme", async () => {
+  const box = sandbox({ light: false })
+  const spy = configsOf()
+  box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  assert.equal(stateOf(host), "done")
+  assert.equal(spy.list[0]?.theme, "dark")
+  assert.equal(box.theme(), "dark")
+})
+
+test("the theme choice never loosens the strict security level", async () => {
+  for (const light of [true, false]) {
+    const box = sandbox({ light })
+    const spy = configsOf()
+    box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+    const host = fenceHost("graph TD;\nA-->B")
+    box.mermaidPaint(host)
+    await waitForSettled(host, "the draw never settled")
+
+    const config = spy.list[0] ?? {}
+    assert.equal(config.securityLevel, "strict", `light=${String(light)}`)
+    assert.equal(config.startOnLoad, false, `light=${String(light)}`)
+    assert.equal(config.fontFamily, "inherit", `light=${String(light)}`)
+    assert.equal(Object.keys(config).sort().join(","), "fontFamily,securityLevel,startOnLoad,theme")
+  }
+})
+
+test("switching the color scheme draws the diagrams already on screen again", async () => {
+  const box = sandbox({ light: false })
+  const drawn: string[] = []
+  let theme = ""
+  box.setDownload(async () =>
+    recordingLibrary({
+      initialize(config: Record<string, unknown>): void {
+        theme = String(config.theme ?? "")
+      },
+      render: async () => {
+        drawn.push(theme)
+        return { svg: `<svg data-theme="${theme}"><text>A</text></svg>` }
+      },
+    }),
+  )
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the first draw never settled")
+  assert.deepEqual(drawn, ["dark"])
+  const before = host.querySelector("svg")
+  assert.ok(before)
+
+  box.setLight(true)
+  box.fireColorScheme()
+  await waitUntil(() => drawn.length >= 2, "a color scheme change has to redraw what is already on screen")
+
+  assert.deepEqual(drawn, ["dark", "default"])
+  assert.equal(stateOf(host), "done")
+  const after = host.querySelector("svg")
+  assert.ok(after)
+  assert.equal(after.getAttribute("data-theme"), "default")
+})
+
+test("a color scheme change leaves a diagram the parser rejected marked invalid", async () => {
+  const box = sandbox({ light: false })
+  let draws = 0
+  box.setDownload(async () =>
+    recordingLibrary({
+      render: async () => {
+        draws += 1
+        throw new Error("Parse error on line 1:\nA-->\n-----^\nExpecting 'SEMI'")
+      },
+    }),
+  )
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the failed parse never settled")
+  assert.equal(stateOf(host), "invalid")
+
+  box.setLight(true)
+  box.fireColorScheme()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+
+  assert.equal(draws, 1, "an invalid diagram must not be drawn again for a color scheme change")
+  assert.equal(stateOf(host), "invalid")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /语法/)
+  assert.equal(host.querySelector("svg"), null)
+  assert.ok(host.querySelector("pre"))
+})
+
+test("the color scheme listener is wired once however many diagrams render", async () => {
+  const box = sandbox({ light: false })
+  box.setDownload(async () => recordingLibrary({}))
+  for (const source of ["A-->B", "C-->D", "E-->F"]) {
+    const host = fenceHost(source)
+    box.mermaidPaint(host)
+    await waitForSettled(host, "the draw never settled")
+    assert.equal(stateOf(host), "done")
+  }
+  assert.equal(box.themeListeners(), 1, "a listener per diagram would leak")
 })
