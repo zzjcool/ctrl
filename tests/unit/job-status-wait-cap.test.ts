@@ -36,7 +36,6 @@ function makeRunner(): JobRunner {
     piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
 }
 

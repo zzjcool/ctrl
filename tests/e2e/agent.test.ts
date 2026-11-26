@@ -242,7 +242,6 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
 
     piBin: opts.piBin,
     piProvider: "any-endpoint",
-    piExtension: "",
     maxWorkers: 3,
     scheduler: { enabled: false },
     env: {
@@ -490,7 +489,7 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   assert.equal(meta.id, id)
   assert.equal(meta.task, "count the .ts files under src")
   assert.equal(meta.cwd, fixture.workspace, "the worker runs in the agent's workspace")
-  assert.equal(meta.model, "fake-model", "the worker inherits ctrl's model unless delegate overrides it")
+  assert.equal(meta.model, "", "a worker takes the model from the user's own pi, not from ctrl")
   assert.equal(typeof meta.pid, "number")
   assert.ok((await stat(path.join(jobDir, "pi"))).isDirectory())
   assert.ok((await stat(path.join(jobDir, "out.log"))).isFile())
@@ -525,7 +524,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.match(String(job.output ?? ""), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
-  assert.match(log, /args: -p count the \.ts files under src --provider any-endpoint --model fake-model --thinking max/)
+  assert.match(log, /args: -p count the \.ts files under src --provider any-endpoint --mode json --session-dir/)
 
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id: delegatedJob, lines: 10 } }] })

@@ -55,8 +55,6 @@ export interface Flags {
 
   piProvider: string
 
-  piExtension: string
-
   maxWorkers?: number
 
   jobTimeoutMinutes?: number
@@ -95,7 +93,8 @@ Serve options:
   --root <dir>       where agents live (default $CTRL_ROOT or ~/.ctrl)
   --workspace <dir>  directory the agent works in (default: current directory)
   --pi-bin <path>    the pi binary a worker is spawned as (default ${DEFAULT_PI_BIN})
-  --pi-provider <p>  provider a worker passes to pi (default ${DEFAULT_PI_PROVIDER})
+  --pi-provider <p>  provider a worker passes to pi (default: whatever pi is
+                     configured to use)
   --max-workers <n>  how many workers may run at once when the settings page
                      has no value yet (default ${DEFAULT_MAX_WORKERS}; settings win)
   --job-timeout <m>  kill a worker that has run longer than m minutes, and report it
@@ -142,7 +141,6 @@ export function parseArgs(argv: string[]): Flags {
     agent: DEFAULT_AGENT,
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
-    piExtension: "",
     maxSteps: DEFAULT_MAX_STEPS,
     json: false,
     purge: false,
@@ -214,10 +212,6 @@ export function parseArgs(argv: string[]): Flags {
       case "--pi-provider":
 
         flags.piProvider = inline !== undefined ? inline.trim() : value().trim()
-        break
-      case "--pi-extension":
-
-        flags.piExtension = inline !== undefined ? inline.trim() : value().trim()
         break
       case "--max-workers":
         flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
@@ -579,7 +573,6 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
     workspace,
     piBin: flags.piBin,
     piProvider: flags.piProvider,
-    ...(flags.piExtension !== "" ? { piExtension: flags.piExtension } : {}),
     ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
     ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
     ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),

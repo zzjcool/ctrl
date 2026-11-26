@@ -97,7 +97,6 @@ function makeRunner(home: string, maxWorkers: number): JobRunner {
     agentHome: home,
     piBin: fakePi,
     piProvider: "any-endpoint",
-    piExtension: "",
     model: "test-model",
     thinking: "max",
   })
