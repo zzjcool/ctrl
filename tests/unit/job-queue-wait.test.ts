@@ -259,7 +259,7 @@ test("a clock that runs backwards never reports a negative queue wait", async ()
   assert.equal(jobSummary(view as JobView).queuedMs, 0)
 })
 
-test("a job that never queued carries no queuedMs key in the api payload", async () => {
+test("a job that never queued reports a null queuedMs in the api payload", async () => {
   const agentHome = await scratchDir("ctrl-queue-wait-nokey-")
   const id = await seedMeta(
     agentHome,
@@ -270,8 +270,60 @@ test("a job that never queued carries no queuedMs key in the api payload", async
   assert.ok(view !== undefined)
   assert.equal("queuedMs" in (view as object), false)
   const summary = jobSummary(view)
-  assert.deepEqual(Object.keys(summary).sort(), ["elapsedMs", "id", "output", "startedAt", "state", "task"])
+  assert.deepEqual(Object.keys(summary).sort(), [
+    "code",
+    "elapsedMs",
+    "id",
+    "output",
+    "queuedMs",
+    "startedAt",
+    "state",
+    "task",
+  ])
+  assert.equal(summary.queuedMs, null, "no measured wait is a null, never a missing key")
   assert.equal(summary.output, "")
+})
+
+test("a running job and an exited job answer with exactly the same keys", async () => {
+  const agentHome = await scratchDir("ctrl-queue-wait-shape-")
+  const startedAt = "2026-11-25T10:00:00.000Z"
+  const runningId = await seedMeta(
+    agentHome,
+    baseMeta(agentHome, "20261125T100001Z-run001", { startedAt, pid: process.pid }),
+  )
+  const exitedId = await seedMeta(
+    agentHome,
+    baseMeta(agentHome, "20261125T100002Z-exit01", {
+      startedAt,
+      pid: deadPid(),
+      queuedAt: Date.parse("2026-11-25T09:58:00.000Z"),
+      exitedAt: "2026-11-25T10:05:00.000Z",
+      code: 0,
+      signal: null,
+    }),
+  )
+
+  const running = readJob(agentHome, runningId)
+  const exited = readJob(agentHome, exitedId)
+  assert.ok(running !== undefined)
+  assert.ok(exited !== undefined)
+  assert.equal(running.state, "running")
+  assert.equal(exited.state, "exited")
+
+  const runningSummary = jobSummary(running)
+  const exitedSummary = jobSummary(exited)
+  const jobKeys = ["code", "elapsedMs", "id", "output", "queuedMs", "startedAt", "state", "task"]
+  assert.deepEqual(Object.keys(runningSummary).sort(), jobKeys)
+  assert.deepEqual(Object.keys(exitedSummary).sort(), jobKeys)
+  assert.deepEqual(
+    Object.keys(runningSummary).sort(),
+    Object.keys(exitedSummary).sort(),
+    "the payload shape cannot depend on the job state",
+  )
+  assert.equal(runningSummary.code, null, "a job that has not exited has no exit code")
+  assert.equal(runningSummary.queuedMs, null, "a job that never queued has no wait number")
+  assert.equal(exitedSummary.code, 0)
+  assert.equal(exitedSummary.queuedMs, 120_000)
 })
 
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
@@ -288,7 +340,7 @@ const waitFormat = new Function(
   `${sliceFrom("function formatQueueWait(ms) {", "async function request")}\nreturn { formatQueueWait, queueWaitLabel }`,
 )() as {
   formatQueueWait: (ms: number) => string
-  queueWaitLabel: (job: { state?: string; queuedMs?: number }) => string
+  queueWaitLabel: (job: { state?: string; queuedMs?: number | null }) => string
 }
 
 test("the drawer says how long the job waited, in seconds under a minute and in minutes after", () => {
@@ -306,6 +358,7 @@ test("the drawer says how long the job waited, in seconds under a minute and in 
   assert.equal(waitFormat.queueWaitLabel({ state: "exited", queuedMs: 720_000 }), "排队 12 分钟")
   assert.equal(waitFormat.queueWaitLabel({ state: "exited", queuedMs: 0 }), "排队 1 秒")
   assert.equal(waitFormat.queueWaitLabel({ state: "exited" }), "—")
+  assert.equal(waitFormat.queueWaitLabel({ state: "running", queuedMs: null }), "—", "a null wait renders nothing")
   assert.ok(appJs.includes('["排队", queueWaitLabel(job)]'), "the drawer rows carry the queue wait")
 })
 

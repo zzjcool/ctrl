@@ -128,8 +128,8 @@ export function jobSummary(job: JobView, agentHome?: string): Record<string, unk
     task: job.task,
     startedAt: job.startedAt,
     elapsedMs: job.elapsedMs,
-    ...(typeof job.queuedMs === "number" ? { queuedMs: job.queuedMs } : {}),
-    ...(typeof job.code === "number" ? { code: job.code } : {}),
+    queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
+    code: typeof job.code === "number" ? job.code : null,
   }
 
   const full =

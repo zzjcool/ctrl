@@ -830,13 +830,22 @@ test("a delegated turn logs only the durable pi event types", async () => {
   whole.events.forEach((event, index) => assert.equal(event.seq, index))
 })
 
-test("GET /api/jobs reports exactly id, state, task, startedAt, elapsedMs and the optional code and output", async () => {
+test("GET /api/jobs reports exactly the eight job keys with a null code and a null queuedMs when unset", async () => {
   const jobs = await settledJobs()
   assert.equal(jobs.length, 1)
   const job = jobs[0] as Record<string, any>
-  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "code", "output"]
+  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output"]
   for (const key of Object.keys(job)) assert.ok(allowedKeys.includes(key), `unexpected job key ${key}`)
-  assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+  assert.deepEqual(Object.keys(job).sort(), [
+    "code",
+    "elapsedMs",
+    "id",
+    "output",
+    "queuedMs",
+    "startedAt",
+    "state",
+    "task",
+  ])
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
   assert.equal(job.task, "say hello")
@@ -878,7 +887,16 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   const job = jobs.find((entry) => entry.task === "link me")
   assert.ok(job, `the linked job must exist: ${JSON.stringify(jobs)}`)
   assert.equal("focusId" in job, false, "/api/jobs must not leak focusId")
-  assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+  assert.deepEqual(Object.keys(job).sort(), [
+    "code",
+    "elapsedMs",
+    "id",
+    "output",
+    "queuedMs",
+    "startedAt",
+    "state",
+    "task",
+  ])
 
   const panel = await api("GET", "/api/focus")
   assert.equal(panel.status, 200, panel.text)
@@ -895,7 +913,7 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   assert.deepEqual(item.proposals, [])
 })
 
-test("a job with no renderable output still answers with all seven keys and an empty output", async () => {
+test("a job with no renderable output still answers with all eight keys and an empty output", async () => {
   const home = fixture.running.ctx.agentHome
   const noLogTask = "a job that never wrote a log"
   const blankLogTask = "a job whose log holds only whitespace"
@@ -931,7 +949,16 @@ test("a job with no renderable output still answers with all seven keys and an e
       assert.equal(job.state, "exited")
       assert.equal(job.code, 0)
       assert.equal(job.task, task)
-      assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+      assert.deepEqual(Object.keys(job).sort(), [
+        "code",
+        "elapsedMs",
+        "id",
+        "output",
+        "queuedMs",
+        "startedAt",
+        "state",
+        "task",
+      ])
       assert.equal(job.output, "")
     }
   } finally {
