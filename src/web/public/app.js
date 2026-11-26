@@ -1795,31 +1795,76 @@ function syncPending() {
   syncThinking()
 }
 
+const THINKING_LABEL_LIVE = "正在思考"
+const THINKING_LABEL_SETTLED = "思考"
+const THINKING_FOLD_MS = 1000
+
 function buildThinking() {
   const row = el("div", "row row-agent row-thinking")
   const time = document.createElement("time")
   time.className = "row-time"
   time.textContent = timeLabel(new Date())
   const body = el("div", "row-body")
-  const details = document.createElement("details")
-  details.className = "thinking"
-  details.open = true
-  const summary = document.createElement("summary")
-  summary.className = "thinking-title"
-  summary.textContent = "思考"
-  const pre = el("pre", "thinking-body")
-  details.append(summary, pre)
-  body.appendChild(details)
+  const block = el("div", "thinking")
+  const toggle = el("button", "thinking-title")
+  toggle.type = "button"
+  toggle.setAttribute("aria-expanded", "false")
+  toggle.innerHTML = iconMarkup("chevron-down", "thinking-mark")
+  const label = el("span", "thinking-label", THINKING_LABEL_LIVE)
+  toggle.appendChild(label)
+  const content = el("div", "thinking-content")
+  const clip = el("div", "thinking-clip")
+  const text = el("p", "thinking-text")
+  clip.appendChild(text)
+  content.appendChild(clip)
+  block.append(toggle, content)
+  body.appendChild(block)
   row.append(time, body)
-  const node = { row, details, pre, manual: false }
-  summary.addEventListener("click", () => {
+  const node = { row, block, toggle, label, content, text, manual: false, live: true, timer: 0 }
+  toggle.addEventListener("click", () => {
     node.manual = true
+    stopThinkingFold(node)
+    const open = toggle.getAttribute("aria-expanded") !== "true"
+    if (open) block.setAttribute("data-reader-open", "true")
+    setThinkingOpen(node, open)
   })
   return node
 }
 
+function setThinkingOpen(node, open) {
+  node.toggle.setAttribute("aria-expanded", open ? "true" : "false")
+}
+
+function thinkingOpen(node) {
+  return node.toggle.getAttribute("aria-expanded") === "true"
+}
+
+function stopThinkingFold(node) {
+  if (!node.timer) return
+  window.clearTimeout(node.timer)
+  node.timer = 0
+}
+
+function growThinking(node) {
+  window.requestAnimationFrame(() => {
+    if (node.manual) return
+    node.content.getBoundingClientRect()
+    setThinkingOpen(node, true)
+  })
+}
+
+function foldThinkingSoon(node) {
+  if (node.manual || node.timer || !thinkingOpen(node)) return
+  node.timer = window.setTimeout(() => {
+    node.timer = 0
+    if (node.manual) return
+    setThinkingOpen(node, false)
+  }, THINKING_FOLD_MS)
+}
+
 function clearThinking() {
   if (!state.thinkingEl) return
+  stopThinkingFold(state.thinkingEl)
   state.thinkingEl.row.remove()
   state.thinkingEl = null
   invalidatePillAnchor()
@@ -1837,16 +1882,21 @@ function syncThinking() {
     clearThinking()
     return
   }
+  let fresh = false
   if (!state.thinkingEl) {
     state.thinkingEl = buildThinking()
     invalidatePillAnchor()
+    fresh = true
   }
   const node = state.thinkingEl
-  if (node.pre.textContent !== text) node.pre.textContent = text
-  if (!node.manual) {
-    const open = partialText() === ""
-    if (node.details.open !== open) node.details.open = open
+  if (node.text.textContent !== text) node.text.textContent = text
+  const answering = partialText() !== ""
+  if (answering === node.live) {
+    node.live = !answering
+    node.label.textContent = answering ? THINKING_LABEL_SETTLED : THINKING_LABEL_LIVE
   }
+  if (answering) foldThinkingSoon(node)
+  else stopThinkingFold(node)
   const anchor =
     state.partialEl && state.partialEl.row.parentNode === els.rows
       ? state.partialEl.row
@@ -1858,6 +1908,7 @@ function syncThinking() {
   } else if (els.rows.lastElementChild !== node.row) {
     els.rows.appendChild(node.row)
   }
+  if (fresh) growThinking(node)
   scheduleStickToBottom()
 }
 
