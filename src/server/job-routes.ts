@@ -1,9 +1,10 @@
 import type { ServerResponse } from "node:http"
 import { listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
-import type { JobView } from "../jobs/store.ts"
+import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
+import { noteUserStop } from "./agent-routes.ts"
 import { intParam, methodNotAllowed } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
 
@@ -26,13 +27,22 @@ export function clampListOffset(raw: string | null): number {
   return parsed === undefined || parsed <= 0 ? 0 : parsed
 }
 
-export function handleJobsRoute(
+export function isStoppableState(state: JobState): boolean {
+  return state === "running" || state === "queued"
+}
+
+export async function handleJobsRoute(
   response: ServerResponse,
   ctx: AppContext,
   method: string,
   id = "",
   url?: URL,
-): void {
+  action = "",
+): Promise<void> {
+  if (id !== "" && action !== "") {
+    await handleJobAction(response, ctx, method, id, action)
+    return
+  }
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
@@ -46,6 +56,49 @@ export function handleJobsRoute(
   sendJson(response, 200, {
     jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome)),
   })
+}
+
+async function handleJobAction(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  id: string,
+  action: string,
+): Promise<void> {
+  if (action !== "stop") {
+    sendJson(response, 404, { error: `no such job action: ${action}` })
+    return
+  }
+  const job = readJob(ctx.agentHome, id)
+  if (job === undefined) {
+    sendJson(response, 404, { error: `no such job: ${id}` })
+    return
+  }
+  if (method === "GET") {
+    sendJson(response, 200, { id: job.id, state: job.state, stoppable: isStoppableState(job.state) })
+    return
+  }
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  await stopJob(response, ctx, id)
+}
+
+async function stopJob(response: ServerResponse, ctx: AppContext, id: string): Promise<void> {
+  noteUserStop(ctx)
+  const reply = await ctx.jobs.stop(id)
+  if (reply.ok) {
+    sendJson(response, 200, { stopped: true, id })
+    return
+  }
+  const after = readJob(ctx.agentHome, id)
+  const state = after?.state ?? "lost"
+  if (!isStoppableState(state)) {
+    sendJson(response, 200, { stopped: false, id, state })
+    return
+  }
+  sendJson(response, 409, { stopped: false, id, state, error: reply.output })
 }
 
 function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string): void {

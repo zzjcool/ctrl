@@ -46,6 +46,19 @@ const ABORT_NOTES: Record<TurnAbortReason, string> = {
 
 export const CACHED_SESSIONS_MAX = 8
 
+export const USER_STOP_QUIET_MS = 30_000
+
+const quietUntil = new WeakMap<AppContext, number>()
+
+export function noteUserStop(ctx: AppContext, now: number = Date.now()): void {
+  quietUntil.set(ctx, now + USER_STOP_QUIET_MS)
+}
+
+export function stopQuietActive(ctx: AppContext, now: number = Date.now()): boolean {
+  const until = quietUntil.get(ctx)
+  return until !== undefined && now < until
+}
+
 export const SESSION_CACHE_ENV = "CTRL_AGENT_SESSION_CACHE"
 
 let sessionCacheEnabled = process.env[SESSION_CACHE_ENV] !== "0"
@@ -232,7 +245,9 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
     methodNotAllowed(response, method)
     return
   }
-  sendJson(response, 200, { aborted: ctx.turns.abort(LOG_ID) })
+  const aborted = ctx.turns.abort(LOG_ID)
+  if (aborted) noteUserStop(ctx)
+  sendJson(response, 200, { aborted })
 }
 
 function describeAgent(ctx: AppContext): Record<string, unknown> {
@@ -373,13 +388,14 @@ export async function runTurn(
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
 ): Promise<void> {
+  if (origin === "wake" && stopQuietActive(ctx)) return
   const before = log.events().length
   try {
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
     noteSettledTurn(ctx, log, text, origin, before, signal.aborted)
     importAfterTurn(ctx)
-    ctx.wake?.drain()
+    if (!stopQuietActive(ctx)) ctx.wake?.drain()
     notifyScheduler(ctx, "turn")
   }
 }
@@ -513,6 +529,7 @@ async function runTurnBody(
       input: text,
       session,
       llm: createAbortableLlm(base, signal),
+      signal,
       memory: ctx.agentMemory,
       tools,
       cwd,

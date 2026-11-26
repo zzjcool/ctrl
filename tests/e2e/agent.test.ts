@@ -637,6 +637,26 @@ test("abort stops the turn and says so in the log", async () => {
   assert.equal(after.turn.error, undefined)
 })
 
+test("an aborted turn does not leave a fatal error behind", async () => {
+  fixture.fake.reset()
+
+  fixture.fake.push({ content: "never arrives", delayMs: 10_000 })
+  assert.equal((await send("hang again")).status, 202)
+
+  const before = await mark()
+  assert.equal((await api("POST", "/api/agent/abort")).json.aborted, true)
+  const snapshot = await settle(4000)
+
+  const fresh = eventsAfter(snapshot, before)
+  const fatal = fresh.filter((event) => event.type === "error" && event.data.fatal === true)
+  assert.deepEqual(
+    fatal,
+    [],
+    `a stopped turn must not look like a failure: ${JSON.stringify(fresh.filter((event) => event.type === "error"))}`,
+  )
+  assert.equal(snapshot.turn.error, undefined, "the snapshot carries no error for an abort")
+})
+
 test("memory is the agent's own, with tombstone semantics", async () => {
   const created = await api("POST", "/api/memory", { kind: "fact", text: "Go lives on the build box", tags: ["build"] })
   assert.equal(created.status, 201, created.text)
