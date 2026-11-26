@@ -64,6 +64,24 @@
 （`node --experimental-strip-types` 直接跑 `.ts`）、相对 import 带 `.ts` 后缀、
 测试用 `node:test`、运行时依赖只有官方 pi SDK。
 
+### 响应头安全基线
+
+所有响应——`/`、静态资源、`/media/*`、`/api/*`、404/500——都走 `handleRequest` 这一个出口，
+它第一行调 `applySecurityHeaders`（`src/server/http.ts`），所以三个头没有漏网的路径：
+
+| 头 | 值 | 防什么 |
+| --- | --- | --- |
+| `X-Content-Type-Options` | `nosniff` | 内容嗅探把资源当别的类型执行。MIME 表对 `js`/`mjs`/`css`/`svg`/`woff2` 全映射，mermaid 的分片不受影响 |
+| `X-Frame-Options` | `DENY` | 点击劫持。仓内没有 iframe 用法 |
+| `Referrer-Policy` | `no-referrer` | 外链与外部图片取不到来源页 |
+
+暂不加 CSP：障碍是 mermaid 往页面注入内联 `<style>`，收紧 `style-src` 就渲染不出来。
+下一步是 Report-Only 先观测。`frame-ancestors` 在 Report-Only 下不生效，所以防点击劫持
+只能靠 `X-Frame-Options`。
+
+判据在 `tests/unit/security-headers.test.ts`：四条路径都必须带这三个头，且
+`vendor/mermaid` 的 `.mjs` 必须是 JS 类型。
+
 ## 运行
 
 ```bash
