@@ -1,4 +1,4 @@
-import { createHoverController, hoverWiringEnabled, nearEdgeEndpoints, nextEscapeTarget } from "./hover-menu.js"
+import { NARROW_BREAKPOINT_PX, createHoverController, hoverWiringEnabled, nearEdgeEndpoints, nextEscapeTarget } from "./hover-menu.js"
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
@@ -2334,7 +2334,9 @@ function focusItemEl(item, depth) {
   if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
-  row.append(dot, el("span", "focus-text", item.text), el("span", "focus-state", item.state))
+  const text = el("span", "focus-text", item.text)
+  text.title = item.text
+  row.append(dot, text, el("span", "focus-state", item.state))
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
   if (refs.length > 0) {
     const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")
@@ -3144,7 +3146,7 @@ function closeDrawer() {
 
 function setPanelOpen(open) {
   document.body.classList.toggle("panel-open", Boolean(open))
-  els.panelToggle.setAttribute("aria-expanded", open ? "true" : "false")
+  syncRailToggle()
   if (!open && state.drawerOpen) closeDrawer()
 }
 
@@ -3356,6 +3358,55 @@ function closeInnermostLayer(event) {
 function togglePanel() {
   setPanelOpen(!document.body.classList.contains("panel-open"))
 }
+
+const RAIL_KEY = "ctrl-rail"
+const RAIL_HIDDEN = "hidden"
+
+const railBreakpoint = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
+
+function railHidden() {
+  return document.documentElement.getAttribute("data-rail") === RAIL_HIDDEN
+}
+
+function railExpanded() {
+  if (railBreakpoint.matches) return document.body.classList.contains("panel-open")
+  return !railHidden()
+}
+
+function syncRailToggle() {
+  const expanded = railExpanded()
+  els.panelToggle.setAttribute("aria-expanded", expanded ? "true" : "false")
+  els.panelToggle.title = railBreakpoint.matches ? "导航" : expanded ? "收起侧栏" : "展开侧栏"
+}
+
+function setRailHidden(hidden) {
+  const root = document.documentElement
+  if (hidden) root.setAttribute("data-rail", RAIL_HIDDEN)
+  else root.removeAttribute("data-rail")
+  try {
+    if (hidden) window.localStorage.setItem(RAIL_KEY, RAIL_HIDDEN)
+    else window.localStorage.removeItem(RAIL_KEY)
+  } catch {}
+  syncRailToggle()
+}
+
+function toggleRail() {
+  setRailHidden(!railHidden())
+}
+
+railBreakpoint.addEventListener("change", () => {
+  syncRailToggle()
+})
+
+document.addEventListener("keydown", (event) => {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+  if (event.key !== "b" && event.key !== "B") return
+  if (railBreakpoint.matches) return
+  event.preventDefault()
+  toggleRail()
+})
+
+syncRailToggle()
 
 function autosize() {
   const input = els.input
@@ -3784,7 +3835,8 @@ function bind() {
   })
 
   els.panelToggle.addEventListener("click", () => {
-    togglePanel()
+    if (railBreakpoint.matches) togglePanel()
+    else toggleRail()
   })
 
   els.panelBackdrop.addEventListener("click", () => {

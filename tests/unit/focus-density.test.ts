@@ -1,0 +1,271 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "")
+}
+
+function withoutMediaBlocks(source: string): string {
+  let out = ""
+  let cursor = 0
+  const opener = /@media\s*[^{]+\{/g
+  for (let match = opener.exec(source); match; match = opener.exec(source)) {
+    const start = match.index
+    let depth = 1
+    let index = opener.lastIndex
+    while (index < source.length && depth > 0) {
+      if (source[index] === "{") depth += 1
+      else if (source[index] === "}") depth -= 1
+      index += 1
+    }
+    out += source.slice(cursor, start)
+    cursor = index
+    opener.lastIndex = index
+  }
+  return out + source.slice(cursor)
+}
+
+interface Rule {
+  selectors: string[]
+  declarations: string
+}
+
+function rules(body: string): Rule[] {
+  const parsed: Rule[] = []
+  const rule = /([^{}]+)\{([^{}]*)\}/g
+  for (let match = rule.exec(body); match; match = rule.exec(body)) {
+    const declarations = match[2]
+    if (declarations === undefined) continue
+    parsed.push({
+      selectors: match[1]
+        .split(",")
+        .map((selector) => selector.replace(/\s+/g, " ").trim())
+        .filter((selector) => selector.length > 0),
+      declarations,
+    })
+  }
+  return parsed
+}
+
+function baseDeclarationsFor(selector: string): string[] {
+  return rules(withoutMediaBlocks(stripComments(styles)))
+    .filter((rule) => rule.selectors.includes(selector))
+    .map((rule) => rule.declarations.replace(/\s+/g, " ").trim())
+}
+
+function hasDeclaration(declarations: string[], property: string, value: string): boolean {
+  const pattern = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*${value}(?:\\s*;|\\s*$)`)
+  return declarations.some((declaration) => pattern.test(declaration))
+}
+
+function pxOf(declarations: string[], property: string): number | undefined {
+  for (const declaration of declarations) {
+    const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declaration)
+    if (match?.[1] === undefined) continue
+    const px = /(\d+(?:\.\d+)?)px/.exec(match[1])
+    if (px?.[1] !== undefined) return Number(px[1])
+  }
+  return undefined
+}
+
+function functionSource(name: string): string {
+  const start = appJs.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `app.js is missing function ${name}`)
+  const open = appJs.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(start, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+class FakeEl {
+  readonly tagName: string
+  className = ""
+  title = ""
+  hidden = false
+  tabIndex = -1
+  textContent = ""
+  readonly children: FakeEl[] = []
+  readonly dataset: Record<string, string> = {}
+  readonly attributes: Record<string, string> = {}
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  append(...nodes: FakeEl[]): void {
+    this.children.push(...nodes)
+  }
+
+  appendChild(node: FakeEl): FakeEl {
+    this.children.push(node)
+    return node
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null
+  }
+
+  addEventListener(name: string, handler: (event: unknown) => void): void {
+    const list = this.listeners.get(name) ?? []
+    list.push(handler)
+    this.listeners.set(name, list)
+  }
+
+  find(predicate: (node: FakeEl) => boolean): FakeEl | undefined {
+    if (predicate(this)) return this
+    for (const child of this.children) {
+      const hit = child.find(predicate)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+}
+
+const fakeDocument = {
+  createElement(tag: string) {
+    return new FakeEl(tag)
+  },
+}
+
+function sandbox() {
+  const source = [
+    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }',
+    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }',
+    'const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }',
+    "const WORKER_TASK_CHARS = 40",
+    "const expandedFocusJobs = new Set()",
+    functionSource("el"),
+    functionSource("oneLine"),
+    functionSource("numberOf"),
+    functionSource("toDate"),
+    functionSource("isFocusFinished"),
+    functionSource("normalizeFocusState"),
+    functionSource("focusTime"),
+    functionSource("compareFocus"),
+    functionSource("readFocusJobs"),
+    functionSource("readFocusParent"),
+    functionSource("readFocusIds"),
+    functionSource("readFocusBlocked"),
+    functionSource("readFocus"),
+    functionSource("shortJobId"),
+    functionSource("shortTask"),
+    functionSource("focusJobsEl"),
+    functionSource("focusItemEl"),
+    "return { readFocus, focusItemEl }",
+  ].join("\n\n")
+  const build = new Function("document", source) as (document: unknown) => {
+    readFocus: (data: unknown) => Array<Record<string, unknown>> | null
+    focusItemEl: (item: unknown) => FakeEl
+  }
+  return build(fakeDocument)
+}
+
+function textOf(node: FakeEl): string {
+  return [node.textContent, ...node.children.map(textOf)].join(" ")
+}
+
+const LONG_TEXT = `${"很长的 focus 正文，".repeat(40)}结尾`
+const EVIDENCE_LINE = "job d4607c：零安全头，grep 零命中；点击劫持今天就可利用"
+
+function focusItem(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "foc-long",
+    text: LONG_TEXT,
+    state: "open",
+    updatedAt: "2026-11-24T10:00:00.000Z",
+    seq: 4,
+    parent: null,
+    children: [],
+    evidence: [EVIDENCE_LINE, EVIDENCE_LINE],
+    ready: true,
+    blockedBy: [],
+    jobs: [{ id: "20261124T100000Z-aaaaaa", state: "running", task: "still going" }],
+    ...fields,
+  }
+}
+
+test("the focus card keeps the whole text and hands it to the browser, not to a js slice", () => {
+  const built = sandbox()
+  const items = built.readFocus({ items: [focusItem()] })
+  assert.ok(items !== null)
+  const item = items[0]
+  assert.ok(item !== undefined)
+  assert.equal(item.text, LONG_TEXT, "readFocus must not shorten the text it reads")
+  const card = built.focusItemEl(item)
+  const text = card.find((node) => node.className === "focus-text")
+  assert.ok(text !== undefined, "the card needs its text element")
+  assert.equal(text.textContent, LONG_TEXT, "the full text stays in the dom so it can be found, read and copied")
+  assert.equal(text.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
+})
+
+test("evidence never reaches the panel, because it is the agent's context and not progress", () => {
+  const built = sandbox()
+  const items = built.readFocus({ items: [focusItem()] })
+  assert.ok(items !== null)
+  const item = items[0]
+  assert.ok(item !== undefined)
+  assert.equal("evidence" in item, false, "readFocus must drop evidence before it reaches the renderer")
+  assert.equal("accept" in item, false)
+  assert.equal("why" in item, false)
+  const card = built.focusItemEl(item)
+  assert.equal(textOf(card).includes(EVIDENCE_LINE), false, "no evidence string may be rendered inside a focus card")
+})
+
+test("the focus text clamps to two lines in css", () => {
+  const declarations = baseDeclarationsFor(".focus-text")
+  assert.ok(declarations.length > 0, ".focus-text has no rule")
+  assert.ok(
+    hasDeclaration(declarations, "-webkit-line-clamp", "2"),
+    `the focus text must clamp to two lines, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    hasDeclaration(declarations, "-webkit-box-orient", "vertical"),
+    `the clamp needs the vertical box orientation, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    declarations.some((declaration) => hasDeclaration([declaration], "display", "-webkit-box")),
+    `the clamp needs display: -webkit-box, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    hasDeclaration(declarations, "overflow", "hidden"),
+    `the clamp must clip the overflow it creates, got: ${declarations.join(" | ")}`,
+  )
+})
+
+test("the focus panel is capped and scrolls inside itself", () => {
+  const declarations = baseDeclarationsFor(".focus-list")
+  assert.ok(declarations.length > 0, ".focus-list has no rule")
+  assert.ok(
+    hasDeclaration(declarations, "overflow-y", "auto"),
+    `the focus list must scroll inside its own box, got: ${declarations.join(" | ")}`,
+  )
+  const height = pxOf(declarations, "max-height")
+  assert.ok(height !== undefined, `the focus list needs a max-height, got: ${declarations.join(" | ")}`)
+  assert.ok(height >= 160, `a ${height}px cap shows less than a card and a half`)
+  assert.ok(height <= 280, `a ${height}px focus panel is tall enough to push the worker list off the first screen`)
+})
+
+test("the focus list stays a grid so its rows keep the 4px rhythm", () => {
+  const declarations = baseDeclarationsFor(".focus-list")
+  assert.ok(
+    declarations.some((declaration) => hasDeclaration([declaration], "display", "grid")),
+    `the list must stay a grid, got: ${declarations.join(" | ")}`,
+  )
+})
