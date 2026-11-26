@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process"
-import { providerExtensionPath } from "./pi-extensions.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import type { ChildProcess } from "node:child_process"
@@ -39,8 +38,6 @@ export interface RunnerConfig {
   agentHome: string
   piBin?: string
   piProvider?: string
-
-  piExtension?: string
 
   model: string
 
@@ -92,8 +89,6 @@ export class JobRunner {
   readonly piBin: string
   readonly piProvider: string
 
-  readonly piExtension: string | undefined
-
   get maxWorkers(): number {
     return getIntSetting("maxWorkers")
   }
@@ -120,7 +115,6 @@ export class JobRunner {
     this.agentHome = config.agentHome
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
     this.piProvider = nonEmpty(config.piProvider) ?? DEFAULT_PI_PROVIDER
-    this.piExtension = config.piExtension === undefined ? providerExtensionPath() : nonEmpty(config.piExtension)
     this.onExit = config.onExit
     this.model = config.model
     this.thinking = config.thinking
@@ -148,12 +142,12 @@ export class JobRunner {
       this.piProvider,
       "--model",
       nonEmpty(input.model) ?? this.model,
-      ...(this.piExtension !== undefined ? ["-ne", "-e", this.piExtension] : []),
       "--thinking",
       nonEmpty(input.thinking) ?? this.thinking,
-      "--no-session",
       "--mode",
       "json",
+      "--session-dir",
+      jobPaths(this.agentHome, input.id).piDir,
     ]
   }
 

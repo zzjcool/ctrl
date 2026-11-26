@@ -242,7 +242,6 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
 
     piBin: opts.piBin,
     piProvider: "any-endpoint",
-    piExtension: "",
     maxWorkers: 3,
     scheduler: { enabled: false },
     env: {

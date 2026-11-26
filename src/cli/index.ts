@@ -55,8 +55,6 @@ export interface Flags {
 
   piProvider: string
 
-  piExtension: string
-
   maxWorkers?: number
 
   jobTimeoutMinutes?: number
@@ -142,7 +140,6 @@ export function parseArgs(argv: string[]): Flags {
     agent: DEFAULT_AGENT,
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
-    piExtension: "",
     maxSteps: DEFAULT_MAX_STEPS,
     json: false,
     purge: false,
@@ -214,10 +211,6 @@ export function parseArgs(argv: string[]): Flags {
       case "--pi-provider":
 
         flags.piProvider = inline !== undefined ? inline.trim() : value().trim()
-        break
-      case "--pi-extension":
-
-        flags.piExtension = inline !== undefined ? inline.trim() : value().trim()
         break
       case "--max-workers":
         flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
@@ -579,7 +572,6 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
     workspace,
     piBin: flags.piBin,
     piProvider: flags.piProvider,
-    ...(flags.piExtension !== "" ? { piExtension: flags.piExtension } : {}),
     ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
     ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
     ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),

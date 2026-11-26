@@ -90,7 +90,6 @@ function makeRunner(opts: Partial<RunnerConfig> = {}): JobRunner {
     piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
-    piExtension: "",
     ...opts,
   })
 }
@@ -210,18 +209,20 @@ test("a job id is 20261120T080102Z-a1b2c3 shaped and sortable", () => {
   assert.notEqual(newJobId(), newJobId(), "the suffix keeps two jobs in one second apart")
 })
 
-test("a worker loads only the provider extension, so the user's packages stay out of it", () => {
-  const runner = makeRunner({ piExtension: "/x/any-endpoint.ts" })
-  const argv = runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t" })
-  const at = argv.indexOf("-ne")
-  assert.ok(at > 0, "workers run with the user's packages off")
-  assert.equal(argv[at + 1], "-e")
-  assert.equal(argv[at + 2], "/x/any-endpoint.ts")
+test("a worker runs the user's own pi: no extension lockdown, and its session lives in the job dir", () => {
+  const runner = makeRunner()
+  const id = "20261120T080102Z-a1b2c3"
+  const argv = runner.workerArgv({ id, task: "t" })
+  assert.ok(!argv.includes("-ne"), "workers do not blank out the user's packages")
+  assert.ok(!argv.includes("--no-extensions"), "workers do not blank out the user's packages")
+  assert.ok(!argv.includes("--no-session"), "a worker keeps a real session")
+  assert.equal(argv[argv.indexOf("--session-dir") + 1], jobPaths(agentHome, id).piDir)
 })
 
 test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
   const runner = makeRunner({ piProvider: "any-endpoint" })
-  assert.deepEqual(runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "count the .ts files" }), [
+  const id = "20261120T080102Z-a1b2c3"
+  assert.deepEqual(runner.workerArgv({ id, task: "count the .ts files" }), [
     "-p",
     "count the .ts files",
     "--provider",
@@ -230,9 +231,10 @@ test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
     "test-model",
     "--thinking",
     "max",
-    "--no-session",
     "--mode",
     "json",
+    "--session-dir",
+    jobPaths(agentHome, id).piDir,
   ])
   assert.ok(
     runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t" }).join(" ").includes("--mode json"),
@@ -276,7 +278,7 @@ test("delegate starts a detached pi worker, writes the job dir, and returns at o
     assert.equal(readJob(agentHome, id)?.state, "running")
 
     const log = await waitForLog(id, "args: -p say hi --provider any-endpoint")
-    assert.match(log, /--no-session/)
+    assert.match(log, /--session-dir/)
 
     assert.equal(readJob(agentHome, id)?.state, "running")
     assert.equal(countRunning(agentHome), 1)
@@ -457,7 +459,6 @@ test("a fresh runner starts the jobs it finds queued, and leaves none behind", a
     piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
   try {
     const deadline = Date.now() + 10_000
@@ -524,7 +525,6 @@ test("a queued job that cannot start is marked failed and the queue keeps moving
     piBin: fakePi,
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
   try {
     const started = runner.pumpQueue()
@@ -557,7 +557,6 @@ test("a queued job that spawned but could not be recorded is killed before it is
     piBin: fakePi,
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
   try {
     const started = runner.pumpQueue()
@@ -599,7 +598,6 @@ test("a queued job that never spawned sends no signal at all", async (t) => {
     piBin: fakePi,
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
   try {
     assert.deepEqual(runner.pumpQueue(), [])
@@ -626,7 +624,6 @@ test("pumpQueue is public, so the boot path starts the queue itself", async () =
     piBin: fakePi,
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
   try {
     await new Promise((resolve) => setImmediate(resolve))

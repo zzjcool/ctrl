@@ -78,7 +78,6 @@ function makeRunner(agentHome: string): JobRunner {
     piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
-    piExtension: "",
   })
 }
 

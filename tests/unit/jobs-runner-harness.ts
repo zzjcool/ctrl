@@ -24,7 +24,6 @@ export function makeRunner(home: string): JobRunner {
     agentHome: home,
     piBin: process.execPath,
     piProvider: "any-endpoint",
-    piExtension: "",
     model: "test-model",
     thinking: "max",
   })

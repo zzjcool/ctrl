@@ -71,7 +71,6 @@ async function boot(opts: BootOptions): Promise<RunningServer> {
     model: "test-model",
     piBin: opts.piBin,
     piProvider: "any-endpoint",
-    piExtension: "",
     dream: false,
     ...(opts.maxWorkers !== undefined ? { maxWorkers: opts.maxWorkers } : {}),
     ...(opts.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: opts.jobTimeoutMinutes } : {}),

@@ -79,7 +79,6 @@ async function harness(): Promise<Harness> {
     agentHome: home,
     piBin: fakePi,
     piProvider: "any-endpoint",
-    piExtension: "",
     model: "test-model",
     thinking: "max",
   })
