@@ -4,6 +4,16 @@ import path from "node:path"
 
 export const MAX_BODY_BYTES = 1_048_576
 
+const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ["x-content-type-options", "nosniff"],
+  ["x-frame-options", "DENY"],
+  ["referrer-policy", "no-referrer"],
+]
+
+export function applySecurityHeaders(response: ServerResponse): void {
+  for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value)
+}
+
 export class HttpError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
