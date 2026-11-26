@@ -131,6 +131,13 @@ function glyphFindings(source: string, file: string): string[] {
 class FakeNode {
   tagName: string
   className = ""
+  classList = {
+    add: (name: string): void => {
+      const parts = this.className.split(" ").filter((part) => part !== "")
+      if (!parts.includes(name)) parts.push(name)
+      this.className = parts.join(" ")
+    },
+  }
   type = ""
   textContent = ""
   innerHTML = ""
@@ -252,7 +259,6 @@ interface Harness {
   begin: (startedAt: string, thinking: string) => void
   endTurn: () => void
   assistant: () => void
-  clear: () => void
   pump: () => number
   advance: (ms: number) => void
   open: () => boolean
@@ -328,7 +334,7 @@ function harness(): Harness {
     "separator",
     "noteCursors",
     "updateJumpPill",
-    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, clearThinking, appendEvents, syncPending }`,
+    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncPending }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -349,7 +355,6 @@ function harness(): Harness {
     updateJumpPill: () => void,
   ) => {
     syncThinking: () => void
-    clearThinking: () => void
     appendEvents: (events: unknown[]) => void
     syncPending: () => void
   }
@@ -403,7 +408,6 @@ function harness(): Harness {
       seq += 1
       api.appendEvents([{ seq: seq - 1, ts: "2026-11-27T09:41:00.000Z" }])
     },
-    clear: () => api.clearThinking(),
     pump: () => {
       const queued = frames.splice(0, frames.length)
       for (const handler of queued) handler()
@@ -742,27 +746,91 @@ test("a new turn appends its own block instead of refilling the settled one", ()
   assert.equal(second.text.textContent, "第二轮想法")
 })
 
-test("only an explicit clear takes the blocks out of the timeline", () => {
-  const ui = harness()
-  ui.think("第一轮想法")
-  ui.sync()
-  ui.pump()
-  ui.answer("答案")
-  ui.sync()
-  ui.advance(1000)
-  ui.assistant()
-  ui.endTurn()
-  ui.sync()
-  assert.equal(ui.blocks().length, 1, "nothing but an explicit clear may drop the settled block")
+interface RebuildProbe {
+  rows: FakeNode[]
+  recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null
+}
 
-  ui.think("第二轮想法")
-  ui.sync()
-  assert.equal(ui.blocks().length, 2)
+function rebuildTimeline(events: Array<Record<string, unknown>>): RebuildProbe {
+  const state = { seen: new Set<number>(), tools: new Map<string, unknown>() }
+  const factory = new Function(
+    "state",
+    "document",
+    "el",
+    "numberOf",
+    "toDate",
+    "timeLabel",
+    "dayKey",
+    "renderProse",
+    `${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
+  ) as (
+    state: unknown,
+    document: unknown,
+    el: (tag: string, className: string, text?: string) => FakeNode,
+    numberOf: (value: unknown) => number | null,
+    toDate: (value: unknown) => Date | null,
+    timeLabel: (date: Date) => string,
+    dayKey: (date: Date) => string,
+    renderProse: (body: FakeNode, text: string) => void,
+  ) => { recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null }
+  const api = factory(
+    state,
+    { createElement: (tag: string) => new FakeNode(tag) },
+    (tag, className, text) => {
+      const node = new FakeNode(tag)
+      if (className) node.className = className
+      if (text !== undefined) node.textContent = text
+      return node
+    },
+    (value) => (typeof value === "number" && Number.isFinite(value) ? value : null),
+    (value) => {
+      const ms = typeof value === "number" ? value : Date.parse(String(value ?? ""))
+      return Number.isFinite(ms) ? new Date(ms) : null
+    },
+    () => "09:41",
+    () => "2026-11-27",
+    () => {},
+  )
+  const rows: FakeNode[] = []
+  for (const event of events) {
+    const record = api.recordOf(event)
+    if (record !== null) rows.push(record.el)
+  }
+  return { rows, recordOf: api.recordOf }
+}
 
-  ui.clear()
-  assert.equal(ui.blocks().length, 0)
-  assert.equal(ui.node(), null)
-  assert.deepEqual(ui.order(), ["row row-agent"], "the answer itself is untouched")
+test("a thinking record paints no row, so a rebuilt timeline carries no thinking block", () => {
+  const probe = rebuildTimeline([
+    { seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "thinking", data: { text: "想法" } },
+    { seq: 2, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案" } },
+  ])
+  assert.equal(
+    probe.recordOf({ seq: 3, ts: "2026-11-27T09:41:00.000Z", type: "thinking", data: { text: "x" } }),
+    null,
+    "the event stream carries no thinking record, so nothing can rebuild a block from the log",
+  )
+  assert.deepEqual(
+    probe.rows.filter((row) => row.className.includes("thinking")),
+    [],
+    "a rebuilt timeline has 0 thinking blocks",
+  )
+  assert.equal(probe.rows.length, 1, "the assistant message still paints, so the zero above is not vacuous")
+})
+
+const TIMELINE_WIPES = [
+  { pattern: /clearThinking/, name: "clearThinking" },
+  { pattern: /els\.rows\.innerHTML/, name: "els.rows.innerHTML" },
+  { pattern: /els\.rows\.replaceChildren/, name: "els.rows.replaceChildren" },
+  { pattern: /state\.rows\s*=\s*\[\s*\]/, name: "state.rows = []" },
+]
+
+test("there is no reset: nothing wipes the timeline, and a reset must solve every state it owns before it may clear a block", () => {
+  const found = TIMELINE_WIPES.filter(({ pattern }) => pattern.test(appJs)).map(({ name }) => name)
+  assert.deepEqual(
+    found,
+    [],
+    `app.js wipes the timeline (${found.join(", ")}); a reset also has to rebuild state.tools, state.pendingEl, state.partialEl, state.oldest and state.since, so it is a feature, not a one-line clear`,
+  )
 })
 
 test("the assistant message path never removes the block", () => {

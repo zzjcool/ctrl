@@ -1222,7 +1222,6 @@ test("every structural change to the rows drops the cached anchor", () => {
   assert.match(sliceFrom("function prependEvents", "let stickObserver"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function clearPartial", "function partialText"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS"), /invalidatePillAnchor\(\)/)
-  assert.match(sliceFrom("function clearThinking", "function thinkingText"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function syncThinking", "function buildPartial"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function applyJobToCard", "function fillJobCall"), /invalidatePillAnchor\(\)/, "job output resizes a row above the newest one")
   assert.match(sliceFrom("function setJobTask", "function outputIsTruncated"), /invalidatePillAnchor\(\)/, "job task text resizes a card")

@@ -110,6 +110,11 @@ export const RESTART_RETRY_MS = 5_000
 
 export const MAX_RESTART_DEFERRALS = 60
 
+export interface RestartState {
+  pending: boolean
+  deferred?: { count: number; max: number }
+}
+
 export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
 
 export const EXPERIENCE_SCRIPT = "scripts/experience.mjs"
@@ -244,6 +249,8 @@ export class SelfEditGate {
   private readonly now: () => Date
   private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
+  private restartQueued = false
+  private restartDeferrals = 0
 
   constructor(opts: SelfEditGateOptions) {
     this.repoRoot = opts.repoRoot
@@ -585,6 +592,8 @@ export class SelfEditGate {
 
   scheduleRestart(attempt = 0): void {
     const delay = attempt === 0 ? RESTART_DELAY_MS : RESTART_RETRY_MS
+    this.restartQueued = true
+    this.restartDeferrals = attempt
     const timer = setTimeout(() => {
       try {
         if (attempt < MAX_RESTART_DEFERRALS && this.restartBusy?.() === true) {
@@ -592,12 +601,20 @@ export class SelfEditGate {
           this.scheduleRestart(attempt + 1)
           return
         }
+        this.restartQueued = false
+        this.restartDeferrals = 0
         this.restart()
       } catch (error) {
         this.warn(`restart failed: ${errorMessage(error)}`)
       }
     }, delay)
     timer.unref()
+  }
+
+  restartState(): RestartState {
+    if (!this.restartQueued) return { pending: false }
+    if (this.restartDeferrals <= 0) return { pending: true }
+    return { pending: true, deferred: { count: this.restartDeferrals, max: MAX_RESTART_DEFERRALS } }
   }
 
   private async dropWorktree(root: string): Promise<void> {

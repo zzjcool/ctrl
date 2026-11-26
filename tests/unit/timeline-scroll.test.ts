@@ -255,7 +255,6 @@ function appendHarness(options: { timeline?: Partial<Timeline>; state?: Partial<
     "noteCursors",
     "scheduleTaskMeasure",
     "clearPartial",
-    "clearThinking",
     body,
   ) as (
     els: Observed["els"],
@@ -268,7 +267,6 @@ function appendHarness(options: { timeline?: Partial<Timeline>; state?: Partial<
     noteCursors: (events: unknown[]) => void,
     scheduleTaskMeasure: () => void,
     clearPartial: () => void,
-    clearThinking: () => void,
   ) => { appendEvents: (events: unknown[]) => void; noteTimelineScroll: () => void }
 
   const api = factory(
@@ -279,7 +277,6 @@ function appendHarness(options: { timeline?: Partial<Timeline>; state?: Partial<
     { createDocumentFragment: () => ({ appendChild: (_node: unknown) => {} }) },
     () => ({ day: null, date: "2026-11-23", el: {} }),
     () => ({}),
-    () => {},
     () => {},
     () => {},
     () => {},
