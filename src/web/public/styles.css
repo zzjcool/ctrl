@@ -113,6 +113,7 @@ body {
   min-width: 0;
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--bg);
 }
@@ -121,6 +122,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   padding: 12px max(20px, calc((100vw - var(--rail) - var(--content-max)) / 2)) 12px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
@@ -144,6 +146,15 @@ body {
   font-weight: 600;
   letter-spacing: 0.01em;
   line-height: 1.25;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-name > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -235,6 +246,8 @@ body {
   color: var(--fg-faint);
   font-size: 11px;
   letter-spacing: 0.04em;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .status-self-edit .status-value {
@@ -1086,8 +1099,10 @@ body {
 
 .bar-items {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 14px;
+  row-gap: 2px;
   margin: 0;
   min-width: 0;
   overflow: hidden;
@@ -1104,6 +1119,18 @@ body {
   flex: 0 1 auto;
   overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bar-items .status-key,
+.bar-items .status-unit {
+  flex: 0 0 auto;
+}
+
+.bar-items .status-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -2618,6 +2645,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .bar-items {
     gap: 10px;
+    row-gap: 2px;
     font-size: 11.5px;
   }
 
