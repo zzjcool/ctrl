@@ -321,6 +321,47 @@ function noteSkeleton(label) {
   return box
 }
 
+const BOOT_ROW_MIN = 3
+
+const BOOT_ROW_MAX = 16
+
+function bootRow(index) {
+  const row = el("div", "boot-row")
+  row.appendChild(el("span", "skeleton-line"))
+  const body = el("div", "skeleton-lines")
+  const bars = 3 + (index % 3)
+  for (let count = 0; count < bars; count += 1) body.appendChild(skeletonLine())
+  row.appendChild(body)
+  return row
+}
+
+function fillBootRows(rows, height) {
+  const total = rows.getBoundingClientRect().height
+  const count = rows.childElementCount
+  const height0 = total / count
+  if (!(height0 > 0) || !(height > 0)) return
+  const wanted = Math.min(BOOT_ROW_MAX, Math.max(BOOT_ROW_MIN, Math.ceil(height / height0)))
+  while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
+}
+
+function mountBootSkeleton() {
+  const host = els.timeline ? els.timeline.parentElement : null
+  if (!host || host.querySelector(".boot-skeleton")) return
+  const box = el("div", "boot-skeleton")
+  const rows = el("div", "boot-skeleton-rows")
+  for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
+  box.appendChild(rows)
+  box.appendChild(el("span", "skeleton-label", "正在读取会话"))
+  host.insertBefore(box, els.timeline.nextSibling)
+  fillBootRows(rows, els.timeline.clientHeight)
+}
+
+function clearBootSkeleton() {
+  const host = els.timeline ? els.timeline.parentElement : null
+  const box = host ? host.querySelector(".boot-skeleton") : null
+  if (box) box.remove()
+}
+
 function oneLine(text) {
   return String(text ?? "").replace(/\s+/g, " ").trim()
 }
@@ -4511,7 +4552,9 @@ function toggleSettingsDrawer() {
 const BOOT_REVEAL_FALLBACK_MS = 3000
 
 function revealTimeline() {
-  if (els.timeline) els.timeline.classList.remove("is-booting")
+  if (!els.timeline) return
+  clearBootSkeleton()
+  els.timeline.classList.remove("is-booting")
 }
 
 async function boot() {
@@ -4525,6 +4568,7 @@ async function boot() {
     host.outerHTML = iconMarkup(iconName)
   }
   bind()
+  mountBootSkeleton()
   window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)
   autosize()
   renderFocus()

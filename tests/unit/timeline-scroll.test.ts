@@ -355,6 +355,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
 
   const stubbed = [
     "bind",
+    "mountBootSkeleton",
     "autosize",
     "renderFocus",
     "renderWorkers",
@@ -381,6 +382,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
 
   const stubs = [
     () => calls.push("bind"),
+    () => calls.push("mountBootSkeleton"),
     () => calls.push("autosize"),
     () => calls.push("renderFocus"),
     () => calls.push("renderWorkers"),
