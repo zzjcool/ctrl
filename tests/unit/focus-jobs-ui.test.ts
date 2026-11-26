@@ -58,6 +58,11 @@ class FakeEl {
     return node
   }
 
+  replaceChildren(...nodes: FakeEl[]): void {
+    this.children.length = 0
+    this.children.push(...nodes)
+  }
+
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value
   }
@@ -195,6 +200,9 @@ function drawerSandbox(): {
     getElementById(id: string) {
       return byId.get(id) ?? null
     },
+    createElement(tag: string) {
+      return new FakeEl(tag)
+    },
   }
   const calls = { panels: [] as boolean[], refreshes: 0 }
   const els = { focusList }
@@ -202,6 +210,9 @@ function drawerSandbox(): {
     'let drawerJobId = ""',
     "let drawerTimer = 0",
     "let drawerReturn = null",
+    functionSource("el"),
+    functionSource("skeletonLine"),
+    functionSource("logSkeleton"),
     functionSource("drawerEls"),
     functionSource("showDrawerFocus"),
     functionSource("closeJobDrawer"),

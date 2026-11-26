@@ -65,11 +65,20 @@ function hasDeclaration(declarations: string[], property: string, value: string)
   return declarations.some((declaration) => pattern.test(declaration))
 }
 
+function tokenValue(name: string): string | undefined {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`${escaped}\\s*:\\s*([^;]+)`).exec(styles)?.[1]?.trim()
+}
+
+function resolveTokens(value: string): string {
+  return value.replace(/var\((--[a-z0-9-]+)\)/g, (whole, name: string) => tokenValue(name) ?? whole)
+}
+
 function pxOf(declarations: string[], property: string): number | undefined {
   for (const declaration of declarations) {
     const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declaration)
     if (match?.[1] === undefined) continue
-    const px = /(\d+(?:\.\d+)?)px/.exec(match[1])
+    const px = /(\d+(?:\.\d+)?)px/.exec(resolveTokens(match[1]))
     if (px?.[1] !== undefined) return Number(px[1])
   }
   return undefined

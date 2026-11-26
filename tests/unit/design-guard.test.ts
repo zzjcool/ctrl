@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -22,6 +22,8 @@ const RADIUS_RULE = "DESIGN.md §4: border-radius must be var(--radius-*) or one
 const SPACING_RULE = "DESIGN.md §5: every spacing value is a 4px multiple or a --space-* token"
 const GLYPH_RULE = "DESIGN.md §6.3: a text glyph is not an icon"
 const ICON_RULE = "DESIGN.md §6.2: an icon is an 18x18 body in a transparent 24x24 frame, stroke-width 1.5, currentColor"
+const MOTION_RULE = "DESIGN.md §8.5: a transition or animation duration is a var(--motion-*) token"
+const CLAMP_RULE = "DESIGN.md §7: max-height is var(--clamp-*) or none"
 
 function lineStarts(text: string): number[] {
   const starts = [0]
@@ -352,6 +354,59 @@ export function spacingViolations(css: string, file: string): Violation[] {
   return violations
 }
 
+const MOTION_PROPERTY = /^(?:-webkit-)?(?:transition|animation)(?:-duration)?$/
+const MOTION_OFF_SWITCH = "@media (prefers-reduced-motion"
+const DURATION_LITERAL = /(\d*\.?\d+)(ms|s)(?![a-z0-9-])/gi
+
+export function motionValueOk(value: string): boolean {
+  for (const match of value.matchAll(DURATION_LITERAL)) {
+    if (Number(match[1]) !== 0) return false
+  }
+  return true
+}
+
+function isMotionOffSwitch(declaration: Declaration): boolean {
+  return declaration.ancestors.some((ancestor) => ancestor.startsWith(MOTION_OFF_SWITCH))
+}
+
+export function motionViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!MOTION_PROPERTY.test(declaration.property)) continue
+    if (isMotionOffSwitch(declaration)) continue
+    if (motionValueOk(declaration.value)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: MOTION_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
+const CLAMP_PROPERTY = /^(?:max-height|max-block-size)$/
+const CLAMP_VALUE = /^(?:none|var\(--clamp-[a-z0-9-]+\))$/
+
+export function clampValueOk(value: string): boolean {
+  return CLAMP_VALUE.test(value.trim())
+}
+
+export function clampViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!CLAMP_PROPERTY.test(declaration.property)) continue
+    if (clampValueOk(declaration.value)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: CLAMP_RULE,
+      value: `${declaration.property}: ${declaration.value}`,
+    })
+  }
+  return violations
+}
+
 const ICON_GLYPHS = [
   { code: 0x2630, char: "\u2630", name: "U+2630 TRIGRAM FOR HEAVEN" },
   { code: 0x2715, char: "\u2715", name: "U+2715 MULTIPLICATION X" },
@@ -676,6 +731,68 @@ test("a spacing value off the 4px grid is reported, a token and a negative multi
   assert.match(violationText(violations[0]), /DESIGN\.md §5/)
 })
 
+test("a motion duration that is not a --motion-* token is reported, zero is not", () => {
+  const sheet = fixtureSource(
+    "motion.css",
+    [
+      ":root { --motion-fast: 120ms; --motion-pulse: 1.5s; }",
+      ".a { transition: transform 120ms ease; }",
+      ".b { transition: opacity var(--motion-fast) ease, visibility var(--motion-fast); }",
+      ".c { transition: none; }",
+      ".d { transition: transform 0s; }",
+      ".e { animation: job-pulse 1.5s ease-in-out infinite; }",
+      ".f { animation: job-pulse var(--motion-pulse) ease-in-out infinite; }",
+      ".g { transition-duration: 200ms; }",
+      "@media (prefers-reduced-motion: reduce) {",
+      "  * { transition-duration: 0s !important; }",
+      "  .page { transition: none; }",
+      "}",
+    ].join("\n"),
+  )
+  const violations = motionViolations(sheet, "motion.css")
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    ["2:transition: transform 120ms ease", "6:animation: job-pulse 1.5s ease-in-out infinite", "8:transition-duration: 200ms"],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §8\.5/)
+})
+
+test("a max-height that is not a --clamp-* token or none is reported", () => {
+  const sheet = fixtureSource(
+    "clamp.css",
+    [
+      ":root { --clamp-tool: 340px; }",
+      ".a { max-height: 240px; }",
+      ".b { max-height: var(--clamp-tool); }",
+      ".c { max-height: none; }",
+      ".d { max-height: min(80vh, 760px); }",
+      ".e { max-height: 3.2em; }",
+      ".f { min-height: 46px; }",
+    ].join("\n"),
+  )
+  const violations = clampViolations(sheet, "clamp.css")
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    ["2:max-height: 240px", "5:max-height: min(80vh, 760px)", "6:max-height: 3.2em"],
+  )
+  assert.match(violationText(violations[0]), /DESIGN\.md §7/)
+})
+
+test("the skeleton line stands still under prefers-reduced-motion", () => {
+  const declarations = scanCssDeclarations(requirePublic("styles.css"))
+  const still = declarations.filter(
+    (declaration) =>
+      declaration.property === "animation" &&
+      declaration.ancestors.includes("@media (prefers-reduced-motion: reduce)") &&
+      declaration.ancestors[declaration.ancestors.length - 1] === ".skeleton-line",
+  )
+  assert.deepEqual(
+    still.map((declaration) => declaration.value),
+    ["none"],
+    "the loading skeleton must stop breathing when the user asks for less motion",
+  )
+})
+
 test("a text glyph standing in for an icon is reported with its line", () => {
   const markup = fixtureSource(
     "icons.html",
@@ -751,28 +868,66 @@ test("inline styles written from javascript obey the same rules", () => {
   )
 })
 
-test("src/web/public/styles.css paints no gradient", () => {
-  const violations = gradientViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+function publicFiles(extension: string): { file: string; source: string }[] {
+  const names = readdirSync(publicDir)
+    .filter((name) => name.endsWith(extension))
+    .sort()
+  assert.ok(names.length > 0, `src/web/public carries no ${extension} file`)
+  return names.map((name) => ({
+    file: `src/web/public/${name}`,
+    source: readFileSync(path.join(publicDir, name), "utf8"),
+  }))
+}
+
+function violationsAcross(files: { file: string; source: string }[], find: (source: string, file: string) => Violation[]): Violation[] {
+  return files.flatMap((file) => find(file.source, file.file))
+}
+
+test("every src/web/public stylesheet paints no gradient", () => {
+  const violations = violationsAcross(publicFiles(".css"), gradientViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("src/web/public/styles.css keeps every raw color inside the token block", () => {
-  const violations = colorViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+test("every src/web/public stylesheet keeps its raw colors inside the token block", () => {
+  const violations = violationsAcross(publicFiles(".css"), colorViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("src/web/public/styles.css types with the --text-* tokens", () => {
-  const violations = fontSizeViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+test("every src/web/public script paints no gradient and no raw color", () => {
+  const violations = violationsAcross(publicFiles(".js"), (source, file) => [
+    ...gradientViolations(source, file),
+    ...textColorViolations(source, file),
+  ])
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("src/web/public/styles.css rounds to the radius scale", () => {
-  const violations = radiusViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+test("every src/web/public stylesheet types with the --text-* tokens", () => {
+  const violations = violationsAcross(publicFiles(".css"), fontSizeViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("src/web/public/styles.css spaces on the 4px grid", () => {
-  const violations = spacingViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+test("every src/web/public stylesheet rounds to the radius scale", () => {
+  const violations = violationsAcross(publicFiles(".css"), radiusViolations)
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("every src/web/public stylesheet spaces on the 4px grid", () => {
+  const violations = violationsAcross(publicFiles(".css"), spacingViolations)
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("every src/web/public stylesheet moves on the --motion-* tokens", () => {
+  const violations = violationsAcross(publicFiles(".css"), motionViolations)
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("every src/web/public stylesheet caps with --clamp-* or none", () => {
+  const violations = violationsAcross(publicFiles(".css"), clampViolations)
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("every src/web/public script keeps inline typography, radius and spacing on the tokens", () => {
+  const violations = violationsAcross(publicFiles(".js"), inlineStyleViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
@@ -781,17 +936,11 @@ test("src/web/public/index.html draws no text glyph as an icon", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("src/web/public/app.js writes no gradient and no raw color", () => {
-  const source = requirePublic("app.js")
+test("no src/web/public sheet or script draws a text glyph as an icon", () => {
   const violations = [
-    ...gradientViolations(source, "src/web/public/app.js"),
-    ...textColorViolations(source, "src/web/public/app.js"),
+    ...violationsAcross(publicFiles(".css"), glyphViolations),
+    ...violationsAcross(publicFiles(".js"), glyphViolations),
   ]
-  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
-})
-
-test("src/web/public/app.js keeps inline typography, radius and spacing on the tokens", () => {
-  const violations = inlineStyleViolations(requirePublic("app.js"), "src/web/public/app.js")
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 

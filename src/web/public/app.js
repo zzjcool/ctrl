@@ -303,6 +303,24 @@ function sleep(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+function skeletonLine() {
+  return el("span", "skeleton-line")
+}
+
+function logSkeleton(label) {
+  const box = el("span", "skeleton-lines")
+  for (let index = 0; index < 4; index += 1) box.appendChild(skeletonLine())
+  box.appendChild(el("span", "skeleton-label", label))
+  return box
+}
+
+function noteSkeleton(label) {
+  const box = el("p", "fence-note")
+  box.appendChild(skeletonLine())
+  box.appendChild(el("span", "skeleton-label", label))
+  return box
+}
+
 function oneLine(text) {
   return String(text ?? "").replace(/\s+/g, " ").trim()
 }
@@ -960,6 +978,10 @@ function mermaidNote(host, text) {
   host.insertBefore(el("p", "fence-note", text), host.firstChild)
 }
 
+function mermaidSkeleton(host) {
+  host.insertBefore(noteSkeleton(MERMAID_PENDING_NOTE), host.firstChild)
+}
+
 function mermaidSettle(host, source, state, note) {
   mermaidRemember(mermaidBroken, source, { state, note })
   mermaidMark(host, state)
@@ -1031,7 +1053,7 @@ function mermaidPaint(host) {
     return
   }
   mermaidMark(host, "pending")
-  mermaidNote(host, MERMAID_PENDING_NOTE)
+  mermaidSkeleton(host)
   void mermaidRun(host, source)
 }
 
@@ -4589,7 +4611,7 @@ function openJobDrawer(id, returnTo) {
   const els = drawerEls()
   if (!els.root) return
   els.root.hidden = false
-  els.log.textContent = "读取中…"
+  els.log.replaceChildren(logSkeleton("读取中…"))
   showDrawerFocus(els, drawerReturn)
   void refreshJobDrawer()
 }
