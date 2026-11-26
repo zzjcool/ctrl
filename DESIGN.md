@@ -94,6 +94,17 @@ outside those blocks writes a raw color, an off-scale font size, an off-grid spa
 off-scale radius, a gradient, a duration that is not a `--motion-*` token, or a `max-height` that is
 not a `--clamp-*` token or `none`.
 
+A `var(--x)` reference is a claim on one of those three blocks, and a claim nobody honours is a
+defect: an undeclared custom property makes its declaration invalid at computed-value time, so the
+property silently drops to `initial` instead of failing loudly (`--accent` was once consumed by the
+composer's send button but never declared, which painted the button transparent and left dark text
+on a dark canvas). Every `var()` in `styles.css` must therefore resolve in all three palettes —
+light, system dark, and pinned dark — and the guard test fails on a name that is missing from any
+one of them. The only exemption is a name the client sets from JavaScript, and that exemption is a
+literal name carrying a written reason in the guard's `RUNTIME_TOKENS` list; a wildcard, a prefix
+match or an unnamed allowance is not an exemption. Renaming a variable is a two-sided change: the
+reference and the declaration move in the same commit, or the guard is red.
+
 | Token | Value |
 | --- | --- |
 | `--space-1` … `--space-8` | `4 8 12 16 24 32 48 64` px |

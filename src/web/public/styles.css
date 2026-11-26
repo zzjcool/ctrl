@@ -67,6 +67,7 @@
   --fail: #0071e3;
   --warn: #6a6a6a;
   --code-bg: #f5f5f7;
+  --accent: #0071e3;
   --accent-soft: rgba(0, 113, 227, 0.12);
   --scrim: rgba(0, 0, 0, 0.42);
   --on-accent: #0b1017;
@@ -109,6 +110,7 @@
     --fail-line: #3a3a3f;
     --warn: #86868b;
     --code-bg: #141416;
+    --accent: #0a84ff;
     --accent-soft: rgba(10, 132, 255, 0.16);
     --scrim: rgba(0, 0, 0, 0.6);
     --on-accent: #0b1017;
@@ -140,6 +142,7 @@
   --fail-line: #3a3a3f;
   --warn: #86868b;
   --code-bg: #141416;
+  --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, 0.16);
   --scrim: rgba(0, 0, 0, 0.6);
   --on-accent: #0b1017;
@@ -3102,7 +3105,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .job-drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--text) 32%, transparent);
+  background: color-mix(in srgb, var(--fg) 32%, transparent);
 }
 
 .job-drawer-panel {
@@ -3115,7 +3118,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
   background: var(--surface);
   border-left: 1px solid var(--line);
-  box-shadow: -12px 0 32px color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: -12px 0 32px color-mix(in srgb, var(--fg) 12%, transparent);
   overflow: hidden;
 }
 
@@ -3140,7 +3143,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
   font-size: var(--text-micro);
-  color: var(--text-muted);
+  color: var(--fg-muted);
 }
 
 .job-drawer-badge[data-state="running"] {
@@ -3150,8 +3153,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 .job-drawer-badge[data-state="failed"],
 .job-drawer-badge[data-state="lost"] {
-  border-color: color-mix(in srgb, var(--danger) 60%, var(--line-strong));
-  color: var(--danger);
+  border-color: color-mix(in srgb, var(--fail) 60%, var(--line-strong));
+  color: var(--fail);
 }
 
 .job-drawer-close {
@@ -3161,22 +3164,22 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--fg-muted);
   font-size: var(--text-title);
   line-height: 1;
   cursor: pointer;
 }
 
 .job-drawer-close:hover {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--panel-2);
+  color: var(--fg);
 }
 
 .job-drawer-task {
   margin: 0;
   font-size: var(--text-micro);
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--fg-muted);
   max-height: var(--clamp-lines-3);
   overflow: auto;
 }
@@ -3187,11 +3190,11 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   grid-template-columns: auto 1fr;
   gap: 4px 12px;
   font-size: var(--text-micro);
-  color: var(--text-muted);
+  color: var(--fg-muted);
 }
 
 .job-drawer-meta dt {
-  color: var(--text-faint);
+  color: var(--fg-faint);
 }
 
 .job-drawer-meta dd {
@@ -3206,13 +3209,13 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   gap: 8px;
   align-items: baseline;
   font-size: var(--text-micro);
-  color: var(--text-muted);
+  color: var(--fg-muted);
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
 
 .job-drawer-hint {
-  color: var(--text-faint);
+  color: var(--fg-faint);
 }
 
 .job-drawer-log {
@@ -3223,7 +3226,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   padding: 12px 12px;
   border-radius: var(--radius-sm);
   background: var(--code-bg);
-  color: var(--text);
+  color: var(--fg);
   font-size: var(--text-micro);
   line-height: 1.6;
   white-space: pre-wrap;
