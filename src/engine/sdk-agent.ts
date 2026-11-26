@@ -177,9 +177,9 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   )
   const history = prepared.history
   const windowStart = prepared.windowStart
-  session.appendUserMessage(opts.input)
+  const userEvent = session.appendUserMessage(opts.input)
 
-  const recallBlock = recallInto(opts, session, memoriesRecalled)
+  const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
   const settingsManager = SettingsManager.inMemory({
@@ -883,13 +883,18 @@ function toParts(content: readonly { type: string; text?: string; data?: string;
   return parts
 }
 
-function recallInto(opts: DurableAgentRunOptions, session: SessionSink, recalled: string[]): string {
+function recallInto(
+  opts: DurableAgentRunOptions,
+  session: SessionSink,
+  recalled: string[],
+  currentSeq?: number,
+): string {
   const memory = opts.memory
   if (memory === undefined) return ""
   const maxRecall = opts.maxRecall ?? getIntSetting("maxRecall")
   if (maxRecall <= 0) return ""
   try {
-    const hits = memory.recall({ text: opts.input, limit: maxRecall })
+    const hits = withoutCurrentTurn(memory.recall({ text: opts.input, limit: maxRecall }), currentSeq)
     const selected = capMemories(hits, maxRecall)
     const rendered = renderRecall(selected)
     const block = rendered.text
@@ -993,6 +998,11 @@ export function sdkUsage(usage: LlmUsage): Usage {
     cacheWrite: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   }
+}
+
+export function withoutCurrentTurn(hits: MemoryHit[], currentSeq?: number): MemoryHit[] {
+  if (currentSeq === undefined) return hits
+  return hits.filter((hit) => hit.source !== "event" || hit.entry.seq < currentSeq)
 }
 
 export function capMemories(hits: MemoryHit[], maxRecall: number, _maxChars?: number): MemoryHit[] {

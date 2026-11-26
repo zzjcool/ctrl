@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import type { SessionEvent, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/durable.ts"
+import type { SessionEvent, LlmCompleteRequest, LlmResponse, MemoryHit, ToolSpec } from "../../src/engine/durable.ts"
 import { createSession, executeTool, runAgent, type Session } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { recordCompactionSummary } from "../../src/memory/window.ts"
@@ -368,4 +368,79 @@ test("an assistant message that carries tool calls keeps them in the log", async
     .flatMap((event) => (event.type === "assistant_message" && event.data.toolCalls ? event.data.toolCalls : []))
   assert.deepEqual(calls, [{ callId: "c9", name: "unknown_tool", args: { a: 1 } }])
   assert.equal(session.events().filter((event) => event.type === "tool_result").length, 0)
+})
+
+test("a turn never recalls the message it is answering", async () => {
+  const { session } = await newSession()
+  const { llm, requests } = scriptedLlm([reply("answered")])
+  const stamped = "这是什么图？[image:/tmp/shot.png]"
+  const hits = (): MemoryHit[] => [
+    {
+      entry: {
+        id: "event:0",
+        seq: 0,
+        ts: "2026-11-26T00:00:00.000Z",
+        kind: "event",
+        text: "昨天问过同一件事",
+        tags: [],
+        salience: 0,
+      },
+      score: 8,
+      source: "event",
+    },
+    {
+      entry: {
+        id: "event:1",
+        seq: 1,
+        ts: "2026-11-27T00:00:00.000Z",
+        kind: "event",
+        text: stamped,
+        tags: [],
+        salience: 0,
+      },
+      score: 9,
+      source: "event",
+    },
+    {
+      entry: {
+        id: "mem-1",
+        seq: 0,
+        ts: "2026-11-25T00:00:00.000Z",
+        kind: "fact",
+        text: "用户住在杭州",
+        tags: [],
+        salience: 0,
+      },
+      score: 4,
+      source: "memory",
+    },
+  ]
+
+  await runAgent({
+    sessionId: "main",
+    input: stamped,
+    session,
+    llm,
+    tools: [],
+    cwd: "/w",
+    memory: {
+      remember: () => {
+        throw new Error("this turn writes no memory")
+      },
+      recall: () => hits(),
+    },
+  })
+
+  const prompt = requests[0]?.messages.filter((message) => message.role === "user").at(-1)
+  const text = typeof prompt?.content === "string" ? prompt.content : JSON.stringify(prompt?.content)
+  assert.doesNotMatch(text, /event:1/, "the turn must not quote the message it is answering")
+  assert.match(text, /昨天问过同一件事/, "an earlier event still rides along")
+  assert.match(text, /用户住在杭州/, "a stored memory still rides along")
+  assert.equal(
+    session.events().find((event) => event.type === "user_message")?.seq,
+    1,
+    "the recalled event really is this turn's own message",
+  )
+  const recall = session.events().find((event) => event.type === "memory_recall")
+  assert.deepEqual(recall?.data.memoryIds, ["event:0", "mem-1"])
 })
