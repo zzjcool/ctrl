@@ -1068,7 +1068,9 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("turnModel")?.block, "model")
   assert.equal(byKey.get("turnModel")?.tier, "basic")
   assert.equal(byKey.get("maxWorkers")?.block, "jobs")
-  assert.equal(byKey.get("maxWorkers")?.tier, "advanced")
+  assert.equal(byKey.get("maxWorkers")?.tier, "basic")
+  assert.equal(byKey.get("jobsListLimit")?.block, "jobs")
+  assert.equal(byKey.get("jobsListLimit")?.tier, "advanced")
   const schedulerBudget = byKey.get("schedulerTokenBudget") as Record<string, any>
   assert.equal(schedulerBudget.kind, "int")
   assert.equal(schedulerBudget.group, "core")

@@ -80,7 +80,7 @@ const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation"]
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["turnModel", "turnEffort", "maxRecall", "jobsListLimit"]
+const BASIC_SETTING_KEYS = ["maxWorkers", "turnModel", "turnEffort", "maxRecall"]
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
