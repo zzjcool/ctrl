@@ -468,6 +468,16 @@ test("advanced settings stay hidden until the switch is on", async () => {
     ["model", "memory", "jobs"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block && setting.tier === "basic").length)]),
     "a block must count only the rows it shows",
   )
+  assert.equal(
+    view.els.settingsSum.textContent,
+    `${basic.length} 项`,
+    "the collapsed drawer reports the count it shows instead of the unseen remainder",
+  )
+  assert.equal(
+    view.els.settingsSum.textContent.includes("/"),
+    false,
+    "the collapsed drawer must not print a total denominator",
+  )
 
   toggle.dispatch("click")
   assert.equal(toggle.getAttribute("aria-pressed"), "true")
@@ -481,6 +491,11 @@ test("advanced settings stay hidden until the switch is on", async () => {
     blockCounts(view.els.settingsBody),
     ["model", "memory", "jobs", "automation"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block).length)]),
     "an open block must count every row it owns",
+  )
+  assert.equal(
+    view.els.settingsSum.textContent,
+    `${payload.settings.length} 项`,
+    "the open drawer keeps the whole count",
   )
 })
 

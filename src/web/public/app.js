@@ -4452,7 +4452,8 @@ function settingsApplyTier() {
   }
   const total = state.settings.length
   if (els.settingsSum) {
-    els.settingsSum.textContent = total > 0 ? (shown === total ? `${total} 项` : `${shown} / ${total} 项`) : ""
+    const count = state.settingsAdvanced === true ? total : shown
+    els.settingsSum.textContent = total > 0 ? `${count} 项` : ""
   }
 }
 
