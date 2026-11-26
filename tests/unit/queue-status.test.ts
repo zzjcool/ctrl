@@ -140,9 +140,23 @@ function statusItem(id: string): string {
   const anchor = html.indexOf(`id="${id}"`)
   assert.ok(anchor > 0, `index.html is missing #${id}`)
   const open = html.lastIndexOf("<span", anchor)
-  const close = html.indexOf("\n          </span>", anchor)
-  assert.ok(open >= 0 && close > anchor, `index.html has no closing tag for #${id}`)
-  return html.slice(open, close)
+  assert.ok(open >= 0, `index.html has no opening span for #${id}`)
+  let depth = 0
+  let cursor = open
+  while (cursor < html.length) {
+    const nextOpen = html.indexOf("<span", cursor)
+    const nextClose = html.indexOf("</span>", cursor)
+    assert.ok(nextClose > 0, `index.html has no closing tag for #${id}`)
+    if (nextOpen >= 0 && nextOpen < nextClose) {
+      depth += 1
+      cursor = nextOpen + 5
+      continue
+    }
+    depth -= 1
+    cursor = nextClose + 7
+    if (depth === 0) return html.slice(open, cursor)
+  }
+  assert.fail(`index.html has no closing tag for #${id}`)
 }
 
 function unitOf(id: string): string {

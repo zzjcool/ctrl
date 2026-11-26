@@ -10,133 +10,23 @@
   </head>
   <body>
     <div class="page">
-      <header class="head">
-        <h1 class="agent-name">
-          <span class="agent-mark" aria-hidden="true">⌃</span><span id="agent-name">…</span>
-        </h1>
-        <div class="status" aria-label="状态">
-          <span class="status-item" title="这条日志里的事件总数">
-            <span class="status-key">events</span>
-            <span class="status-value is-mono" id="status-events">—</span>
-          </span>
-          <span class="status-item">
-            <span class="status-key">最后活动</span>
-            <span class="status-value" id="status-last">—</span>
-          </span>
-          <span class="status-item" title="正在跑的 pi worker 数量 / 上限（/api/jobs + /api/agent 的 jobs）">
-            <span class="status-key">workers</span>
-            <span class="status-value is-mono" id="status-workers">0</span>
-          </span>
-          <button
-            class="status-item status-switch"
-            id="dev-mode-toggle"
-            type="button"
-            title="开发模式：关（打开后 self_edit / apply_proposal 从下一轮起装配）"
-          >
-            <span class="status-key">dev</span>
-            <span class="status-value is-mono" id="dev-mode-value">关</span>
-          </button>
-          <span
-            class="status-item status-self-edit"
-            id="status-selfedit-item"
-            hidden
-            title="self_edit 互斥锁（/api/agent 的 selfEdit）"
-          >
-            <span class="status-key">self_edit</span>
-            <span class="status-value is-mono is-cut" id="status-selfedit">—</span>
-          </span>
-          <span class="status-item" id="status-proposals-item" hidden title="待处理提案（/api/agent 的 proposals.open）">
-            <span class="status-key">提案</span>
-            <span class="status-value is-mono" id="status-proposals">0</span>
-            <span class="status-unit">待处理</span>
-          </span>
-          <span class="status-item" id="status-memory-item" hidden title="它记住的条数（/api/agent 的 memory.memories）">
-            <span class="status-key">记忆</span>
-            <span class="status-value is-mono" id="status-memory">0</span>
-            <span class="status-unit">条</span>
-          </span>
-          <span class="status-item" id="status-window-item" hidden title="这个窗口里的事件字符数（/api/agent 的 context.chars）">
-            <span class="status-key">窗口</span>
-            <span class="status-value is-mono" id="status-window">0</span>
-            <span class="status-unit">字</span>
-          </span>
-          <span class="status-item" id="status-scheduler-item" hidden title="scheduler 暂停原因（/api/agent 的 scheduler）">
-            <span class="status-value is-mono" id="status-scheduler">—</span>
-          </span>
-          <span class="status-item status-resume" id="status-resume" hidden>已恢复</span>
-          <span class="status-spacer"></span>
-          <button
-            class="panel-toggle settings-toggle"
-            id="settings-toggle"
-            type="button"
-            aria-label="设置"
-            aria-controls="settings-drawer"
-            aria-expanded="false"
-            title="设置"
-          >⚙</button>
-          <button
-            class="panel-toggle"
-            id="panel-toggle"
-            type="button"
-            aria-controls="aside"
-            aria-expanded="false"
-            title="focus 面板"
-          >focus</button>
-          <span class="status-item status-conn">
+      <aside class="aside" id="aside" aria-label="导航和 focus">
+        <div class="side-head">
+          <p class="side-brand">
+            <span class="side-mark" aria-hidden="true">⌃</span>
+            <span class="side-word">ctrl</span>
+          </p>
+          <p class="side-conn">
             <span class="dot" id="conn-dot" aria-hidden="true"></span>
             <span class="status-value" id="conn-text">连接中</span>
-          </span>
-        </div>
-      </header>
-
-      <main class="timeline is-booting" id="timeline" role="log" aria-live="polite" aria-label="时间线">
-        <div class="load-earlier" id="load-earlier-wrap" hidden>
-          <button class="btn-load" id="load-earlier" type="button">加载更早</button>
+          </p>
         </div>
 
-        <section class="empty" id="empty" hidden aria-label="空状态">
-          <p class="empty-line" id="empty-line"></p>
-          <p class="empty-hint">日志就是它的一生：说过的话、派出去的活，都在下面按时间排着。</p>
-          <div class="prompts" aria-label="示例">
-            <button
-              class="prompt"
-              type="button"
-              data-prompt="先看看当前工作目录里有什么，然后告诉我这个项目是干什么的"
-            >先看看当前工作目录里有什么，然后告诉我这个项目是干什么的</button>
-            <button
-              class="prompt"
-              type="button"
-              data-prompt="把测试跑一遍，失败的地方逐个说清楚"
-            >把测试跑一遍，失败的地方逐个说清楚</button>
-            <button
-              class="prompt"
-              type="button"
-              data-prompt="让 pi worker 统计一下这个仓库里有多少个 .ts 文件"
-            >让 pi worker 统计一下这个仓库里有多少个 .ts 文件</button>
-            <button
-              class="prompt"
-              type="button"
-              data-prompt="记住：这个项目的测试用 node:test，不要引入别的测试框架"
-            >记住：这个项目的测试用 node:test，不要引入别的测试框架</button>
-          </div>
-        </section>
-
-        <div class="rows" id="rows"></div>
-
-        <div class="jump-dock">
-          <button class="jump-pill" id="jump-pill" type="button" hidden title="跳到最新一条">
-            <span class="jump-pill-count" id="jump-pill-count" aria-live="polite"></span>
-            <span class="jump-pill-label">回到最新 ↓</span>
-          </button>
-        </div>
-      </main>
-
-      <aside class="aside" id="aside" aria-label="focus 面板">
         <div class="aside-scroll">
-          <section class="panel-block">
-            <h2 class="panel-title">
+          <section class="side-block" aria-label="focus">
+            <h2 class="side-title">
               <span>focus</span>
-              <span class="panel-count is-mono" id="focus-count">0</span>
+              <span class="side-count is-mono" id="focus-count">0</span>
             </h2>
             <form class="focus-add" id="focus-add" autocomplete="off">
               <input
@@ -144,7 +34,7 @@
                 id="focus-input"
                 type="text"
                 maxlength="200"
-                placeholder="加一条 focus，Enter 保存"
+                placeholder="加一条，Enter 保存"
                 aria-label="新建 focus"
                 autocomplete="off"
               />
@@ -155,64 +45,184 @@
             <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
           </section>
 
-          <section class="panel-block">
-            <h2 class="panel-title">
+          <details class="side-block" aria-label="worker">
+            <summary class="side-title">
               <span>worker</span>
-              <span class="panel-count is-mono" id="worker-count">0</span>
-            </h2>
+              <span class="side-count is-mono" id="worker-count">0</span>
+            </summary>
             <ul class="worker-list" id="worker-list"></ul>
             <p class="panel-note" id="worker-empty" hidden>没有正在跑的 worker。</p>
-          </section>
+          </details>
 
-          <section class="panel-block" id="proposal-block" hidden>
-            <h2 class="panel-title">
+          <details class="side-block" id="proposal-block" hidden>
+            <summary class="side-title">
               <span>变更</span>
-              <span class="panel-count is-mono" id="proposal-count">0</span>
-            </h2>
+              <span class="side-count is-mono" id="proposal-count">0</span>
+            </summary>
             <ul class="proposal-list" id="proposal-list"></ul>
             <p class="panel-note" id="proposal-empty" hidden>还没有提案。让它改点什么，提案会出现在这里。</p>
             <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
-          </section>
+          </details>
 
-          <section class="panel-block">
-            <h2 class="panel-title"><span>memory</span></h2>
+          <details class="side-block" aria-label="memory">
+            <summary class="side-title"><span>memory</span></summary>
             <p class="panel-note" id="dream-line">还没做过梦</p>
-          </section>
+          </details>
         </div>
+
         <div class="aside-foot">
-          <button class="btn-memory" id="open-memory" type="button" title="看看它记住了什么">
+          <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
             <span>记忆</span>
-            <span class="btn-memory-count is-mono" id="memory-btn-count"></span>
+            <span class="side-count is-mono" id="memory-btn-count"></span>
+          </button>
+          <button
+            class="side-row"
+            id="settings-toggle"
+            type="button"
+            aria-controls="settings-drawer"
+            aria-expanded="false"
+            title="设置"
+          >
+            <span>设置</span>
+          </button>
+          <button
+            class="side-row side-dev"
+            id="dev-mode-toggle"
+            type="button"
+            title="开发模式：关（打开后 self_edit / apply_proposal 从下一轮起装配）"
+          >
+            <span>dev</span>
+            <span class="side-count is-mono" id="dev-mode-value">关</span>
           </button>
         </div>
       </aside>
 
-      <form class="composer" id="composer" autocomplete="off">
-        <div class="composer-box">
-          <textarea
-            class="composer-input"
-            id="input"
-            rows="1"
-            placeholder="说点什么…"
-            spellcheck="false"
-            autocomplete="off"
-          ></textarea>
-          <div class="composer-row">
-            <button class="btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图">图片</button>
-            <input
-              class="attach-input"
-              id="file"
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-              hidden
-            />
-            <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘图</span>
-            <button class="btn-send" id="send" type="submit">发送</button>
+      <div class="stage">
+        <header class="bar">
+          <button
+            class="icon-btn panel-toggle"
+            id="panel-toggle"
+            type="button"
+            aria-controls="aside"
+            aria-expanded="false"
+            aria-label="导航"
+            title="导航"
+          >
+            <span aria-hidden="true">☰</span>
+          </button>
+          <h1 class="agent-name">
+            <span class="agent-mark" aria-hidden="true">⌃</span><span id="agent-name">…</span>
+          </h1>
+          <p class="bar-items">
+            <span class="status-item" title="这条日志里的事件总数">
+              <span class="status-key">events</span>
+              <span class="status-value is-mono" id="status-events">—</span>
+            </span>
+            <span class="status-item">
+              <span class="status-key">最后活动</span>
+              <span class="status-value" id="status-last">—</span>
+            </span>
+            <span class="status-item" title="正在跑的 pi worker 数量 / 上限">
+              <span class="status-key">workers</span>
+              <span class="status-value is-mono" id="status-workers">0</span>
+            </span>
+            <span class="status-item" hidden id="status-selfedit-item">
+              <span class="status-key">self_edit</span>
+              <span class="status-value is-mono is-cut" id="status-selfedit">—</span>
+            </span>
+            <span class="status-item" hidden id="status-proposals-item">
+              <span class="status-key">提案</span>
+              <span class="status-value is-mono" id="status-proposals">0</span>
+              <span class="status-unit">待处理</span>
+            </span>
+            <span class="status-item" hidden id="status-memory-item">
+              <span class="status-key">记忆</span>
+              <span class="status-value is-mono" id="status-memory">0</span>
+              <span class="status-unit">条</span>
+            </span>
+            <span class="status-item" hidden id="status-window-item">
+              <span class="status-key">窗口</span>
+              <span class="status-value is-mono" id="status-window">0</span>
+            </span>
+            <span class="status-item" hidden id="status-scheduler-item">
+              <span class="status-value is-mono" id="status-scheduler">—</span>
+            </span>
+          </p>
+          <span class="bar-spacer"></span>
+          <span class="status-resume" id="status-resume" hidden>已恢复</span>
+        </header>
+
+        <main class="timeline is-booting" id="timeline" role="log" aria-live="polite" aria-label="时间线">
+          <div class="load-earlier" id="load-earlier-wrap" hidden>
+            <button class="btn-load" id="load-earlier" type="button">加载更早</button>
           </div>
-        </div>
-        <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-      </form>
+
+          <section class="empty" id="empty" hidden aria-label="空状态">
+            <p class="empty-line" id="empty-line"></p>
+            <p class="empty-hint">日志就是它的一生：说过的话、派出去的活，都在下面按时间排着。</p>
+            <div class="prompts" aria-label="示例">
+              <button
+                class="prompt"
+                type="button"
+                data-prompt="先看看当前工作目录里有什么，然后告诉我这个项目是干什么的"
+              >先看看当前工作目录里有什么，然后告诉我这个项目是干什么的</button>
+              <button
+                class="prompt"
+                type="button"
+                data-prompt="把测试跑一遍，失败的地方逐个说清楚"
+              >把测试跑一遍，失败的地方逐个说清楚</button>
+              <button
+                class="prompt"
+                type="button"
+                data-prompt="让 pi worker 统计一下这个仓库里有多少个 .ts 文件"
+              >让 pi worker 统计一下这个仓库里有多少个 .ts 文件</button>
+              <button
+                class="prompt"
+                type="button"
+                data-prompt="记住：这个项目的测试用 node:test，不要引入别的测试框架"
+              >记住：这个项目的测试用 node:test，不要引入别的测试框架</button>
+            </div>
+          </section>
+
+          <div class="rows" id="rows"></div>
+
+          <div class="jump-dock">
+            <button class="jump-pill" id="jump-pill" type="button" hidden title="跳到最新一条">
+              <span class="jump-pill-count" id="jump-pill-count" aria-live="polite"></span>
+              <span class="jump-pill-label">回到最新 ↓</span>
+            </button>
+          </div>
+        </main>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-box">
+            <textarea
+              class="composer-input"
+              id="input"
+              rows="1"
+              placeholder="说点什么…"
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-row">
+              <button class="btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图">
+                <span aria-hidden="true">＋</span><span>图片</span>
+              </button>
+              <input
+                class="attach-input"
+                id="file"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                hidden
+              />
+              <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘图</span>
+              <button class="btn-send" id="send" type="submit">发送</button>
+            </div>
+          </div>
+          <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+        </form>
+      </div>
 
       <div class="panel-backdrop" id="panel-backdrop"></div>
 

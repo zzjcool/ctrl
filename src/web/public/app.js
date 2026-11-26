@@ -1922,10 +1922,7 @@ function readFocus(data) {
 function focusJobsEl(item) {
   const wrap = el("div", "focus-jobs")
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
-  if (jobs.length === 0) {
-    wrap.append(el("span", "focus-jobs-count is-empty", "未关联"))
-    return wrap
-  }
+  if (jobs.length === 0) return wrap
   const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
@@ -2805,7 +2802,7 @@ function updateComposer() {
       : "它在跑…（先点停止，Enter 不会开新的一轮）"
     : narrow
       ? "说点什么…"
-      : "说点什么…（Enter 发送，Shift+Enter 换行）"
+      : "说点什么…"
   els.hint.textContent = running
     ? "运行中 · 停止不会中断已经在跑的工具"
     : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"

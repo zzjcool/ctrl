@@ -149,12 +149,9 @@ test("a focus card with a job says 1 个 job and expands into a clickable job ro
   assert.equal(row.children[2]?.textContent, "did the work")
 })
 
-test("a focus card without jobs says 未关联 and has no clickable rows", () => {
+test("a focus card without jobs renders no counter and no clickable rows", () => {
   const card = focusCardSandbox().focusItemEl({ id: "foc-alone", text: "还没有 job", state: "open", jobs: [] })
-  const count = card.find((node) => node.className.startsWith("focus-jobs-count"))
-  assert.ok(count !== undefined)
-  assert.equal(count.className, "focus-jobs-count is-empty")
-  assert.equal(count.textContent, "未关联")
+  assert.equal(card.find((node) => node.className.startsWith("focus-jobs-count")), undefined)
   assert.equal(card.find((node) => node.className === "focus-job-row"), undefined)
 })
 
