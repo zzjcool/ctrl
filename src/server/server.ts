@@ -9,6 +9,7 @@ import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.t
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import { countRunning } from "../jobs/store.ts"
+import type { JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
@@ -27,6 +28,7 @@ import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
+import type { Proposal } from "../memory/proposals.ts"
 import { setProposalFocusListener } from "../memory/proposal-focus.ts"
 import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
@@ -316,6 +318,32 @@ export function pumpQueueOnSettingsChange(runner: JobRunner): void {
   onSettingsChange(() => {
     runner.pumpQueue()
   })
+}
+
+export interface JobExitWiring {
+  handleExit: (job: JobView) => Promise<Proposal | undefined>
+  notifyScheduler: () => void
+  wake: (job: JobView) => void
+  warn: (line: string) => void
+}
+
+export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
+  return async (job) => {
+    try {
+      return await wiring.handleExit(job)
+    } finally {
+      try {
+        wiring.notifyScheduler()
+      } catch (error) {
+        wiring.warn(`ctrl: could not notify the scheduler about job ${job.id}: ${errorMessage(error)}`)
+      }
+      try {
+        wiring.wake(job)
+      } catch (error) {
+        wiring.warn(`ctrl: could not deliver the wake for job ${job.id}: ${errorMessage(error)}`)
+      }
+    }
+  }
 }
 
 export function buildContext(config: ServerConfig = {}): AppContext {
@@ -734,12 +762,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     process.stderr.write(`ctrl: retrying a failed turn (attempt ${turn.attempts + 1}/${getIntSetting("maxPendingAttempts")})\n`)
   }
 
-  runner.onExit = async (job) => {
-    const proposal = await ctx.selfEdit.handleExit(job)
-    ctx.wake.notify(job)
-    notifyScheduler(ctx, "job")
-    return proposal
-  }
+  runner.onExit = jobExitHandler({
+    handleExit: (job) => ctx.selfEdit.handleExit(job),
+    notifyScheduler: () => notifyScheduler(ctx, "job"),
+    wake: (job) => ctx.wake.notify(job),
+    warn: (line) => process.stderr.write(`${line}\n`),
+  })
   return ctx
 }
 
