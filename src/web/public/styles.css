@@ -2574,7 +2574,8 @@ details > .side-title:hover {
   cursor: pointer;
 }
 
-:where(button, textarea, summary):focus-visible {
+:where(button, textarea, summary):focus-visible,
+.side-menu-panel:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -3315,6 +3316,28 @@ body {
 
 details[open] > .side-title .side-chevron {
   transform: rotate(180deg);
+}
+
+.side-menu {
+  min-width: 0;
+}
+
+.side-menu-trigger {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-menu.is-open .side-menu-trigger .icon {
+  transform: rotate(180deg);
+}
+
+.side-menu-panel {
+  min-width: 0;
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
 }
 
 .status-resume {
