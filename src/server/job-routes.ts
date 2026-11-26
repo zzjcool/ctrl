@@ -132,15 +132,14 @@ export function jobSummary(job: JobView, agentHome?: string): Record<string, unk
     ...(typeof job.code === "number" ? { code: job.code } : {}),
   }
 
-  if (agentHome !== undefined) {
-    const full = renderStream(readJobLogRaw(agentHome, job.id, 64 * 1024), { maxLines: 0 }).trimEnd()
-    if (full !== "") {
-      const lines = full.split("\n")
-      const byLines = lines.length > SUMMARY_MAX_LINES ? lines.slice(-SUMMARY_MAX_LINES).join("\n") : full
-      const byChars = byLines.length > SUMMARY_MAX_CHARS ? byLines.slice(-SUMMARY_MAX_CHARS) : byLines
-      const truncated = lines.length > SUMMARY_MAX_LINES || byChars.length < byLines.length
-      summary.output = truncated && !byChars.startsWith(TRUNCATION_MARK) ? `${TRUNCATION_MARK}${byChars}` : byChars
-    }
-  }
+  const full =
+    agentHome === undefined
+      ? ""
+      : renderStream(readJobLogRaw(agentHome, job.id, 64 * 1024), { maxLines: 0 }).trimEnd()
+  const lines = full === "" ? [] : full.split("\n")
+  const byLines = lines.length > SUMMARY_MAX_LINES ? lines.slice(-SUMMARY_MAX_LINES).join("\n") : full
+  const byChars = byLines.length > SUMMARY_MAX_CHARS ? byLines.slice(-SUMMARY_MAX_CHARS) : byLines
+  const truncated = lines.length > SUMMARY_MAX_LINES || byChars.length < byLines.length
+  summary.output = truncated && !byChars.startsWith(TRUNCATION_MARK) ? `${TRUNCATION_MARK}${byChars}` : byChars
   return summary
 }

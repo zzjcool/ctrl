@@ -524,11 +524,8 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.equal(typeof job.startedAt, "string")
   assert.ok(job.elapsedMs >= 250, `the worker's runtime is measured (got ${job.elapsedMs})`)
 
-  assert.deepEqual(
-    Object.keys(job).filter((key) => key !== "output").sort(),
-    ["code", "elapsedMs", "id", "startedAt", "state", "task"],
-  )
-  assert.match(String(job.output ?? ""), /found 42 files/, "the summary carries the tail of the worker's log")
+  assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+  assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
   assert.match(log, /args: -p count the \.ts files under src --provider any-endpoint --mode json --session-dir/)

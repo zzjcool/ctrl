@@ -12,6 +12,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import type { ProposalStatus, ProposalTests } from "../../src/memory/proposals.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
@@ -892,6 +893,51 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
     "task",
   ])
   assert.deepEqual(item.proposals, [])
+})
+
+test("a job with no renderable output still answers with all seven keys and an empty output", async () => {
+  const home = fixture.running.ctx.agentHome
+  const noLogTask = "a job that never wrote a log"
+  const blankLogTask = "a job whose log holds only whitespace"
+  const noLog = "20260101T000000Z-nolog1"
+  const blankLog = "20260101T000000Z-blank1"
+  for (const [id, task] of [
+    [noLog, noLogTask],
+    [blankLog, blankLogTask],
+  ] as const) {
+    writeJobMeta(home, {
+      id,
+      task,
+      cwd: fixture.workspace,
+      model: "",
+      thinking: "low",
+      pid: 0,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      exitedAt: "2026-01-01T00:00:01.000Z",
+      code: 0,
+    })
+  }
+  await writeFile(path.join(jobPaths(home, blankLog).dir, "out.log"), "\n   \n\t\n")
+  try {
+    const reply = await api("GET", "/api/jobs")
+    assert.equal(reply.status, 200, reply.text)
+    const jobs = reply.json.jobs as Array<Record<string, any>>
+    for (const [id, task] of [
+      [noLog, noLogTask],
+      [blankLog, blankLogTask],
+    ] as const) {
+      const job = jobs.find((entry) => entry.id === id)
+      assert.ok(job !== undefined, `${id} must be listed: ${JSON.stringify(jobs)}`)
+      assert.equal(job.state, "exited")
+      assert.equal(job.code, 0)
+      assert.equal(job.task, task)
+      assert.deepEqual(Object.keys(job).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])
+      assert.equal(job.output, "")
+    }
+  } finally {
+    await rm(jobPaths(home, noLog).dir, { recursive: true, force: true })
+    await rm(jobPaths(home, blankLog).dir, { recursive: true, force: true })
+  }
 })
 
 test("event paging caps at 200, since returns the first seq and before outranks tail", async () => {

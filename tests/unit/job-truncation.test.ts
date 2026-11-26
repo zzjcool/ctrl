@@ -75,6 +75,16 @@ test("a short log is left exactly as rendered", () => {
   assert.ok(!output.startsWith("…"))
 })
 
+test("a job with nothing to render still carries an empty output key", () => {
+  const sevenKeys = ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"]
+  const empty = withLog([], (home) => jobSummary(fakeJob(), home))
+  assert.deepEqual(Object.keys(empty).sort(), sevenKeys)
+  assert.equal(empty.output, "")
+  const blank = withLog(["   ", "\t"], (home) => jobSummary(fakeJob(), home))
+  assert.deepEqual(Object.keys(blank).sort(), sevenKeys)
+  assert.equal(blank.output, "")
+})
+
 test("the job summary keeps the documented key set and nothing more", () => {
   const summary = withLog(["assistant: hello"], (home) => jobSummary(fakeJob(), home))
   assert.deepEqual(Object.keys(summary).sort(), ["code", "elapsedMs", "id", "output", "startedAt", "state", "task"])

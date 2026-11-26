@@ -270,7 +270,8 @@ test("a job that never queued carries no queuedMs key in the api payload", async
   assert.ok(view !== undefined)
   assert.equal("queuedMs" in (view as object), false)
   const summary = jobSummary(view)
-  assert.deepEqual(Object.keys(summary).sort(), ["elapsedMs", "id", "startedAt", "state", "task"])
+  assert.deepEqual(Object.keys(summary).sort(), ["elapsedMs", "id", "output", "startedAt", "state", "task"])
+  assert.equal(summary.output, "")
 })
 
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
