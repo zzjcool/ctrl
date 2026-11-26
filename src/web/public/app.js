@@ -751,17 +751,18 @@ function separator(date, day) {
   return box
 }
 
-const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs"
-const MERMAID_TIMEOUT_MS = 10000
+const MERMAID_CDN = "/vendor/mermaid/mermaid.esm.min.mjs"
+const MERMAID_TIMEOUT_MS = 5000
 const MERMAID_CACHE_MAX = 64
+const MERMAID_THEME_QUERY = "(prefers-color-scheme: light)"
 const MERMAID_SRC = "data-mermaid-src"
 const MERMAID_STATE = "data-mermaid-state"
 const MERMAID_TIMEOUT_CODE = "mermaid-load-timeout"
 const MERMAID_SHAPE_CODE = "mermaid-module-shape"
 const MERMAID_PENDING_NOTE = "mermaid 正在加载渲染库，下面先按源码显示"
-const MERMAID_UNAVAILABLE_NOTE = "mermaid 渲染库加载失败，下面按源码显示；请检查网络后刷新"
-const MERMAID_PARTIAL_NOTE = "mermaid 渲染库没有加载完整，下面按源码显示；请检查网络后刷新"
-const MERMAID_TIMEOUT_NOTE = "mermaid 渲染库加载超时，下面按源码显示；请检查网络后刷新"
+const MERMAID_UNAVAILABLE_NOTE = "mermaid 渲染库加载失败，下面按源码显示"
+const MERMAID_PARTIAL_NOTE = "mermaid 渲染库没有加载完整，下面按源码显示"
+const MERMAID_TIMEOUT_NOTE = "mermaid 渲染库加载超时，下面按源码显示"
 const MERMAID_INVALID_NOTE = "这张 mermaid 图的语法有问题，下面按源码显示；请检查图本身"
 const MERMAID_EMPTY_NOTE = "这张 mermaid 图没有画出内容，下面按源码显示；请检查图本身"
 
@@ -801,6 +802,21 @@ let mermaidSeq = 0
 
 const mermaidSvg = new Map()
 const mermaidBroken = new Map()
+const mermaidDrawn = new WeakMap()
+
+const mermaidColorScheme = window.matchMedia?.(MERMAID_THEME_QUERY) ?? null
+
+mermaidColorScheme?.addEventListener("change", () => {
+  mermaidRetheme()
+})
+
+function mermaidTheme() {
+  return window.matchMedia?.(MERMAID_THEME_QUERY)?.matches ? "default" : "dark"
+}
+
+function mermaidConfig() {
+  return { startOnLoad: false, securityLevel: "strict", theme: mermaidTheme(), fontFamily: "inherit" }
+}
 
 function mermaidRemember(cache, key, value) {
   cache.set(key, value)
@@ -880,7 +896,7 @@ async function mermaidImportLibrary() {
     if (!library || typeof library.render !== "function" || typeof library.initialize !== "function") {
       throw mermaidShapeError()
     }
-    library.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", fontFamily: "inherit" })
+    library.initialize(mermaidConfig())
     return library
   } catch (error) {
     if (classifyMermaidError(error) === "unavailable") mermaidLoadFailed = mermaidOfflineNote(error)
@@ -950,6 +966,7 @@ function mermaidShow(host, source, svg) {
   host.replaceChildren(box)
   host.removeAttribute(MERMAID_SRC)
   mermaidMark(host, "done")
+  mermaidDrawn.set(host, source)
 }
 
 async function mermaidRun(host, source) {
@@ -1000,6 +1017,42 @@ function mermaidPaint(host) {
   mermaidMark(host, "pending")
   mermaidNote(host, MERMAID_PENDING_NOTE)
   void mermaidRun(host, source)
+}
+
+function mermaidDrawnHosts() {
+  if (typeof document.querySelectorAll !== "function") return []
+  const found = []
+  for (const host of document.querySelectorAll(`[${MERMAID_STATE}]`)) {
+    if (host.getAttribute(MERMAID_STATE) === "done" && mermaidDrawn.has(host)) found.push(host)
+  }
+  return found
+}
+
+async function mermaidRepaint(library, host, source) {
+  let svg = ""
+  try {
+    svg = await mermaidDraw(library, source)
+  } catch {
+    return
+  }
+  if (!String(svg ?? "").trim()) return
+  mermaidRemember(mermaidSvg, source, svg)
+  if (host.isConnected) mermaidShow(host, source, svg)
+}
+
+function mermaidRepaintAll(library) {
+  library.initialize(mermaidConfig())
+  for (const host of mermaidDrawnHosts()) {
+    const source = mermaidDrawn.get(host)
+    if (typeof source === "string") void mermaidRepaint(library, host, source)
+  }
+}
+
+function mermaidRetheme() {
+  mermaidSvg.clear()
+  const loaded = mermaidLoad
+  if (!loaded) return
+  void loaded.then(mermaidRepaintAll, () => {})
 }
 
 function renderProse(container, rawText) {
