@@ -22,6 +22,7 @@ import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
 import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
+import type { RestartState } from "../selfedit/gate.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
@@ -275,7 +276,21 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     scheduler: describeScheduler(ctx.scheduler),
     heartbeat: readHeartbeatStatus(ctx.heartbeat),
     context: state.context,
+    ...restartStatus(ctx),
   }
+}
+
+function restartStatus(ctx: AppContext): Record<string, unknown> {
+  let restart: RestartState
+  try {
+    restart = ctx.selfEdit.restartState()
+  } catch {
+    return {}
+  }
+  if (!restart.pending) return {}
+  return restart.deferred === undefined
+    ? { restartPending: true }
+    : { restartPending: true, restartDeferred: restart.deferred }
 }
 
 const OPEN_PROPOSAL_SQL = "SELECT count(*) AS n FROM proposals WHERE status = 'open'"

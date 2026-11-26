@@ -1983,30 +1983,15 @@ function foldThinkingSoon(node) {
   }, THINKING_FOLD_MS)
 }
 
-const settledThinking = []
-
 function settleThinking() {
   const node = state.thinkingEl
   if (!node) return
   state.thinkingEl = null
-  if (settledThinking.indexOf(node) < 0) settledThinking.push(node)
   if (node.live) {
     node.live = false
     node.label.textContent = THINKING_LABEL_SETTLED
   }
   if (!node.manual) foldThinkingSoon(node)
-}
-
-function clearThinking() {
-  const nodes = settledThinking.splice(0, settledThinking.length)
-  if (state.thinkingEl) nodes.push(state.thinkingEl)
-  state.thinkingEl = null
-  if (!nodes.length) return
-  for (const node of nodes) {
-    stopThinkingFold(node)
-    node.row.remove()
-  }
-  invalidatePillAnchor()
 }
 
 function thinkingText() {
@@ -3199,8 +3184,14 @@ async function checkHealth(attempt) {
   } catch {
     reachable = false
   }
+  const wait = reachable ? await readRestartWait() : IDLE_RESTART_WAIT
   if (!id || state.proposalApplyState !== "restarting") return
-  if (reachable && attempt > 1) {
+  const tries = wait.pending ? 1 : attempt
+  if (wait.note) {
+    state.proposalNote = wait.note
+    syncProposalFoot()
+  }
+  if (reachable && tries > 1) {
     state.proposalApplyState = "applied"
     state.proposalNote = "已应用"
     stopHealthWatch()
@@ -3209,14 +3200,33 @@ async function checkHealth(attempt) {
     if (state.proposalDrawerOpen && state.proposalDetailId === id) void loadProposalDetail(id)
     return
   }
-  if (attempt >= PROPOSAL_HEALTH_MAX_TRIES) {
+  if (tries >= PROPOSAL_HEALTH_MAX_TRIES) {
     state.proposalApplyState = ""
     state.proposalNote = "重启后一直没等到健康检查，刷新页面试试"
     stopHealthWatch()
     syncProposalFoot()
     return
   }
-  scheduleHealthWatch(attempt + 1)
+  scheduleHealthWatch(tries + 1)
+}
+
+const IDLE_RESTART_WAIT = { pending: false, note: "" }
+
+async function readRestartWait() {
+  try {
+    return restartWaitOf(await request(API))
+  } catch {
+    return IDLE_RESTART_WAIT
+  }
+}
+
+function restartWaitOf(data) {
+  if (!data || data.restartPending !== true) return IDLE_RESTART_WAIT
+  const deferred = data.restartDeferred
+  const count = numberOf(deferred && deferred.count)
+  const max = numberOf(deferred && deferred.max)
+  if (count === null || max === null) return { pending: true, note: "" }
+  return { pending: true, note: `重启推迟 ${count}/${max} · 等正在跑的任务结束` }
 }
 
 async function applyProposal(id) {
