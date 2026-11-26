@@ -1057,7 +1057,7 @@ body {
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.09em;
-  color: var(--fg-faint);
+  color: var(--fg-mute);
   cursor: default;
   list-style: none;
 }
@@ -1074,7 +1074,7 @@ details > .side-title::after {
   content: "▾";
   margin-left: auto;
   padding-left: 6px;
-  color: var(--fg-faint);
+  color: var(--fg-mute);
   font-size: 9px;
 }
 
