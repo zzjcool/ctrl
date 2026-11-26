@@ -1,0 +1,620 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { renderMarkdown } from "../../src/web/public/markdown.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+
+const CDN = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs"
+
+const voidTags = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
+
+class FakeText {
+  readonly nodeType = 3
+  parent: FakeEl | null = null
+  data: string
+
+  constructor(data: string) {
+    this.data = data
+  }
+
+  get textContent(): string {
+    return this.data
+  }
+
+  set textContent(value: string) {
+    this.data = value
+  }
+
+  remove(): void {
+    if (this.parent) this.parent.drop(this)
+    this.parent = null
+  }
+}
+
+class FakeEl {
+  readonly nodeType = 1
+  readonly tagName: string
+  className = ""
+  parent: FakeEl | null = null
+  readonly attributes = new Map<string, string>()
+  readonly children: Array<FakeEl | FakeText> = []
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  get isConnected(): boolean {
+    return this.parent !== null || this.tagName === "DIV"
+  }
+
+  get classList(): string[] {
+    return this.className.split(/\s+/).filter((part) => part.length > 0)
+  }
+
+  get firstChild(): FakeEl | FakeText | null {
+    return this.children[0] ?? null
+  }
+
+  get firstElementChild(): FakeEl | null {
+    for (const child of this.children) if (child.nodeType === 1) return child as FakeEl
+    return null
+  }
+
+  get dataset(): { mermaidSrc?: string } {
+    return { mermaidSrc: this.getAttribute("data-mermaid-src") ?? undefined }
+  }
+
+  get textContent(): string {
+    return this.children.map((child) => child.textContent).join("")
+  }
+
+  set textContent(value: string) {
+    this.children.length = 0
+    this.attach(new FakeText(value))
+  }
+
+  set innerHTML(html: string) {
+    this.children.length = 0
+    for (const node of parseMarkup(html)) this.attach(node)
+  }
+
+  attach(node: FakeEl | FakeText): void {
+    node.parent = this
+    this.children.push(node)
+  }
+
+  drop(node: FakeEl | FakeText): void {
+    const at = this.children.indexOf(node)
+    if (at >= 0) this.children.splice(at, 1)
+  }
+
+  appendChild(node: FakeEl | FakeText): FakeEl | FakeText {
+    this.attach(node)
+    return node
+  }
+
+  insertBefore(node: FakeEl | FakeText, reference: FakeEl | FakeText | null): void {
+    const at = reference ? this.children.indexOf(reference) : -1
+    node.parent = this
+    if (at < 0) {
+      this.children.push(node)
+      return
+    }
+    this.children.splice(at, 0, node)
+  }
+
+  replaceChildren(...nodes: Array<FakeEl | FakeText>): void {
+    this.children.length = 0
+    for (const node of nodes) this.attach(node)
+  }
+
+  remove(): void {
+    if (this.parent) this.parent.drop(this)
+    this.parent = null
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, String(value))
+    if (name === "class") this.className = String(value)
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelectorAll(selector: string): FakeEl[] {
+    const wanted = selector.split(",").map((part) => part.trim()).filter((part) => part.length > 0)
+    const found: FakeEl[] = []
+    const walk = (node: FakeEl): void => {
+      for (const child of node.children) {
+        if (child.nodeType !== 1) continue
+        const element = child as FakeEl
+        if (wanted.some((part) => matches(element, part))) found.push(element)
+        walk(element)
+      }
+    }
+    walk(this)
+    return found
+  }
+
+  querySelector(selector: string): FakeEl | null {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+}
+
+function matches(node: FakeEl, selector: string): boolean {
+  if (selector.startsWith("[") && selector.endsWith("]")) return node.hasAttribute(selector.slice(1, -1))
+  if (selector.startsWith(".")) return node.classList.includes(selector.slice(1))
+  return node.tagName.toLowerCase() === selector.toLowerCase()
+}
+
+function parseMarkup(html: string): Array<FakeEl | FakeText> {
+  const roots: Array<FakeEl | FakeText> = []
+  const stack: FakeEl[] = []
+  const put = (node: FakeEl | FakeText): void => {
+    const top = stack[stack.length - 1]
+    if (top) top.attach(node)
+    else roots.push(node)
+  }
+  const tags = /<\/?[A-Za-z][^>]*>/g
+  let at = 0
+  let match: RegExpExecArray | null = tags.exec(html)
+  while (match) {
+    if (match.index > at) put(new FakeText(html.slice(at, match.index)))
+    const tag = match[0]
+    at = match.index + tag.length
+    if (tag.startsWith("</")) {
+      stack.pop()
+    } else {
+      const name = /^<([A-Za-z][-A-Za-z0-9]*)/.exec(tag)?.[1] ?? "div"
+      const node = new FakeEl(name)
+      for (const attribute of tag.matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]*)="([^"]*)"/g)) {
+        node.setAttribute(attribute[1] ?? "", attribute[2] ?? "")
+      }
+      put(node)
+      if (!tag.endsWith("/>") && !voidTags.has(name.toLowerCase())) stack.push(node)
+    }
+    match = tags.exec(html)
+  }
+  if (at < html.length) put(new FakeText(html.slice(at)))
+  return roots
+}
+
+const fakeDocument = {
+  createElement(tag: string): FakeEl {
+    return new FakeEl(tag)
+  },
+  getElementById(): null {
+    return null
+  },
+}
+
+const fakeWindow = {
+  setTimeout(handler: () => void, ms: number): unknown {
+    return setTimeout(handler, ms)
+  },
+  clearTimeout(handle: unknown): void {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  },
+}
+
+function functionSource(name: string): string {
+  const start = appJs.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `app.js is missing function ${name}`)
+  const open = appJs.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(start, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+function sliceBetween(from: string, until: string): string {
+  const start = appJs.indexOf(from)
+  assert.ok(start >= 0, `app.js is missing ${from}`)
+  const end = appJs.indexOf(until, start)
+  assert.ok(end > start, `app.js is missing ${until} after ${from}`)
+  return appJs.slice(start, end)
+}
+
+const realEl = new Function("document", `${functionSource("el")}\nreturn el`)(fakeDocument) as (
+  tag: string,
+  className?: string,
+  text?: string,
+) => FakeEl
+
+interface Sandbox {
+  classifyMermaidError: (error: unknown) => "unavailable" | "invalid"
+  mermaidOfflineNote: (error: unknown) => string
+  mermaidPaint: (host: FakeEl) => void
+  setDownload: (fn: (url: string) => Promise<unknown>) => void
+  loadFailed: () => string
+}
+
+function sandbox(options: { timeoutMs?: number } = {}): Sandbox {
+  let block = sliceBetween("const MERMAID_CDN", "function renderProse(")
+  if (options.timeoutMs !== undefined) {
+    const marker = "const MERMAID_TIMEOUT_MS = 10000"
+    assert.ok(block.includes(marker), "app.js must cap the library load with its own deadline")
+    block = block.replace(marker, `const MERMAID_TIMEOUT_MS = ${options.timeoutMs}`)
+  }
+  const factory = new Function(
+    "document",
+    "window",
+    "el",
+    `${block}\nreturn { classifyMermaidError, mermaidOfflineNote, mermaidPaint, setDownload: (fn) => { mermaidDownload = fn }, loadFailed: () => mermaidLoadFailed }`,
+  )
+  return factory(fakeDocument, fakeWindow, realEl) as Sandbox
+}
+
+function fenceHost(source: string): FakeEl {
+  const container = new FakeEl("div")
+  container.innerHTML = renderMarkdown("```mermaid\n" + source + "\n```")
+  const host = container.querySelector("[data-mermaid-src]")
+  assert.ok(host, "a closed mermaid fence must carry data-mermaid-src")
+  return host
+}
+
+function stateOf(host: FakeEl): string | null {
+  return host.getAttribute("data-mermaid-state")
+}
+
+async function waitForSettled(host: FakeEl, why: string): Promise<void> {
+  const deadline = Date.now() + 2000
+  while (stateOf(host) === "pending" || stateOf(host) === null) {
+    if (Date.now() > deadline) assert.fail(`${why}: still ${String(stateOf(host))}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function library(options: { render: (id: string, source: string) => Promise<{ svg: string }> }): unknown {
+  return {
+    default: {
+      initialize(): void {},
+      render: options.render,
+    },
+  }
+}
+
+test("the classifier sends module and network failures to unavailable, and parse failures to invalid", () => {
+  const box = sandbox()
+  const deadline = new Error("mermaid library did not arrive within 10000 ms")
+  ;(deadline as Error & { code?: string }).code = "mermaid-load-timeout"
+  const shape = new Error("the mermaid module arrived without a usable render function")
+  ;(shape as Error & { code?: string }).code = "mermaid-module-shape"
+
+  const unavailable: unknown[] = [
+    new TypeError(`Failed to fetch dynamically imported module: ${CDN}`),
+    new TypeError("Importing a module script failed."),
+    new TypeError("Failed to fetch"),
+    new TypeError("Load failed"),
+    new TypeError("error loading dynamically imported module"),
+    new Error("net::ERR_INTERNET_DISCONNECTED"),
+    new Error("net::ERR_NAME_NOT_RESOLVED"),
+    new Error("NetworkError when attempting to fetch resource."),
+    new Error("a network error occurred while loading the module"),
+    new Error("ChunkLoadError: Loading chunk 412 failed."),
+    new Error("The network connection was lost."),
+    deadline,
+    shape,
+  ]
+  for (const error of unavailable) {
+    assert.equal(box.classifyMermaidError(error), "unavailable", String(error))
+  }
+
+  const invalid: unknown[] = [
+    new Error("Parse error on line 2:\ngraph TD;\nA-->B\n-----^\nExpecting 'SEMI', got 'EOF'"),
+    new Error("Parse error"),
+    new Error("Lexical error on line 1. Unrecognized text.\nA-->"),
+    new Error("Syntax error in text"),
+    new Error("No diagram type detected matching given configuration"),
+  ]
+  for (const error of invalid) {
+    assert.equal(box.classifyMermaidError(error), "invalid", String(error))
+  }
+  assert.equal(box.classifyMermaidError("Parse error"), "invalid")
+  assert.equal(box.classifyMermaidError(undefined), "invalid")
+  assert.equal(box.classifyMermaidError(null), "invalid")
+  assert.equal(box.classifyMermaidError({}), "invalid")
+})
+
+test("a diagram whose own text names fetch or a timeout is still a diagram error", () => {
+  const box = sandbox()
+  const echo = new Error("Parse error on line 2:\nA-->fetch\ntimeout --> B\n-----^\nExpecting 'SEMI'")
+  assert.equal(box.classifyMermaidError(echo), "invalid")
+  const echoed = new Error("Parse error on line 1:\nnetwork error --> C\nExpecting 'NEWLINE'")
+  assert.equal(box.classifyMermaidError(echoed), "invalid")
+})
+
+test("a library that never arrives is marked unavailable, says so and keeps the source", async () => {
+  const box = sandbox()
+  box.setDownload(async () => {
+    throw new TypeError(`Failed to fetch dynamically imported module: ${CDN}`)
+  })
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the failed load never settled")
+
+  assert.equal(stateOf(host), "unavailable")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note, "an unavailable diagram must explain itself")
+  assert.match(note.textContent, /加载/)
+  assert.match(note.textContent, /网络/)
+  assert.ok(host.querySelector("pre"), "the source has to stay visible")
+  assert.equal(host.hasAttribute("data-mermaid-src"), false)
+})
+
+test("a main entry that fails for a plain network reason reads as a load failure, not a diagram failure", async () => {
+  const box = sandbox()
+  box.setDownload(async () => {
+    throw new TypeError("Load failed")
+  })
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the failed load never settled")
+  assert.equal(stateOf(host), "unavailable")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /渲染库加载失败/)
+  assert.doesNotMatch(note.textContent, /语法/)
+})
+
+test("a diagram the parser rejects is marked invalid and points at the diagram, not the network", async () => {
+  const box = sandbox()
+  box.setDownload(async () =>
+    library({
+      render: async () => {
+        throw new Error("Parse error on line 2:\ngraph TD;\nA-->B\n-----^\nExpecting 'SEMI'")
+      },
+    }),
+  )
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the failed parse never settled")
+
+  assert.equal(stateOf(host), "invalid")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /语法/)
+  assert.doesNotMatch(note.textContent, /网络/)
+  assert.ok(host.querySelector("pre"))
+})
+
+test("a chunk that fails to load is network trouble even though it surfaces inside render", async () => {
+  const box = sandbox()
+  box.setDownload(async () =>
+    library({
+      render: async () => {
+        throw new TypeError(`Importing a module script failed: ${CDN.replace("mermaid.esm.min.mjs", "chunks/x.mjs")}`)
+      },
+    }),
+  )
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the failed chunk never settled")
+  assert.equal(stateOf(host), "unavailable")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /加载/)
+  assert.doesNotMatch(note.textContent, /语法/)
+})
+
+test("a diagram that draws is marked done and shows the svg instead of the code", async () => {
+  const box = sandbox()
+  box.setDownload(async () =>
+    library({ render: async () => ({ svg: '<svg viewBox="0 0 10 10"><text>A</text></svg>' }) }),
+  )
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  assert.equal(stateOf(host), "done")
+  const drawn = host.querySelector("svg")
+  assert.ok(drawn, "a finished diagram shows an svg")
+  assert.equal(drawn.tagName, "SVG")
+  assert.equal(host.querySelector(".fence-note"), null)
+  assert.equal(host.querySelector("pre"), null)
+})
+
+test("an empty drawing is reported as a diagram problem rather than a finished diagram", async () => {
+  const box = sandbox()
+  box.setDownload(async () => library({ render: async () => ({ svg: "   " }) }))
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the empty draw never settled")
+  assert.equal(stateOf(host), "invalid")
+  assert.ok(host.querySelector("pre"))
+})
+
+test("every failure state keeps the original pre and code on screen", async () => {
+  const failures: Array<[string, (url: string) => Promise<unknown>, string]> = [
+    [
+      "the entry never loads",
+      async () => {
+        throw new TypeError("Failed to fetch dynamically imported module: " + CDN)
+      },
+      "unavailable",
+    ],
+    [
+      "a chunk never loads",
+      async () =>
+        library({
+          render: async () => {
+            throw new TypeError("Importing a module script failed.")
+          },
+        }),
+      "unavailable",
+    ],
+    [
+      "the diagram does not parse",
+      async () =>
+        library({
+          render: async () => {
+            throw new Error("Parse error on line 1: A-->")
+          },
+        }),
+      "invalid",
+    ],
+  ]
+  for (const [why, download, expected] of failures) {
+    const box = sandbox()
+    box.setDownload(download)
+    const host = fenceHost("graph TD;\nA-->B")
+    box.mermaidPaint(host)
+    await waitForSettled(host, why)
+    assert.equal(stateOf(host), expected, why)
+    const pre = host.querySelector("pre")
+    assert.ok(pre, `${why}: the pre has to survive`)
+    const code = host.querySelector("code")
+    assert.ok(code, `${why}: the code has to survive`)
+    assert.match(code.textContent, /graph TD;/, why)
+    assert.match(code.textContent, /A--&gt;B/, why)
+    assert.ok(host.querySelector(".fence-note"), `${why}: the state has to be explained`)
+  }
+})
+
+test("a page that already failed to load the library never asks the cdn twice", async () => {
+  const box = sandbox()
+  let calls = 0
+  box.setDownload(async () => {
+    calls += 1
+    throw new TypeError("Load failed")
+  })
+  const first = fenceHost("A-->B")
+  box.mermaidPaint(first)
+  await waitForSettled(first, "the first load never settled")
+  assert.equal(calls, 1)
+  assert.equal(stateOf(first), "unavailable")
+  assert.ok(box.loadFailed().length > 0, "the module level flag has to remember the failure")
+
+  const second = fenceHost("C-->D")
+  box.mermaidPaint(second)
+  await waitForSettled(second, "the second block never settled")
+  assert.equal(calls, 1, "556 chunks must never turn into a request storm")
+  assert.equal(stateOf(second), "unavailable")
+  assert.ok(second.querySelector("pre"))
+
+  box.mermaidPaint(second)
+  assert.equal(calls, 1)
+})
+
+test("the timeout is a load failure, and the block says it timed out", async () => {
+  const box = sandbox({ timeoutMs: 25 })
+  box.setDownload(() => new Promise(() => {}))
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the timeout never fired")
+  assert.equal(stateOf(host), "unavailable")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /超时/)
+  assert.match(note.textContent, /网络/)
+  assert.ok(host.querySelector("pre"))
+})
+
+test("a block shows pending while the library is still on its way", async () => {
+  const box = sandbox()
+  let release: (value: unknown) => void = () => {}
+  box.setDownload(() => new Promise((resolve) => (release = resolve)))
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  assert.equal(stateOf(host), "pending")
+  const note = host.querySelector(".fence-note")
+  assert.ok(note)
+  assert.match(note.textContent, /加载/)
+
+  release(library({ render: async () => ({ svg: "<svg><text>A</text></svg>" }) }))
+  await waitForSettled(host, "the released load never settled")
+  assert.equal(stateOf(host), "done")
+})
+
+test("a mermaid fence arrives as a pending block with its source and its code", () => {
+  const html = renderMarkdown("```mermaid\ngraph TD;\nA-->B\n```")
+  assert.ok(html.includes('class="fence fence-mermaid"'), html)
+  assert.ok(html.includes('data-mermaid-state="pending"'), html)
+  assert.ok(html.includes("data-mermaid-src="), html)
+  assert.ok(html.includes('<pre><code class="fence-code">graph TD;\nA--&gt;B</code></pre>'), html)
+  assert.ok(html.endsWith("</code></pre></div>"), html)
+})
+
+test("the mermaid tag is matched without regard to case or padding", () => {
+  for (const tag of ["Mermaid", "MERMAID", "mErMaiD", "mermaid ", " mermaid"]) {
+    const html = renderMarkdown("```" + tag + "\nA-->B\n```")
+    assert.ok(html.includes('class="fence fence-mermaid"'), tag)
+    assert.ok(html.includes('data-mermaid-state="pending"'), tag)
+    assert.ok(html.includes('data-mermaid-src="A--&gt;B"'), tag)
+  }
+})
+
+test("a fence the model is still writing stays a plain code block", () => {
+  const open = renderMarkdown("```mermaid\ngraph TD;\nA-->")
+  assert.ok(!open.includes("data-mermaid-src"), open)
+  assert.ok(!open.includes("data-mermaid-state"), open)
+  assert.equal(
+    open,
+    '<div class="fence"><div class="fence-lang">mermaid</div><pre><code class="fence-code">graph TD;\nA--&gt;</code></pre></div>',
+  )
+})
+
+test("every other language renders the exact bytes it rendered before mermaid was known", () => {
+  const unchanged: Array<[string, string]> = [
+    ["```js\nconst a = 1 < 2 && 3 > 2\n```", '<div class="fence"><div class="fence-lang">js</div><pre><code class="fence-code">const a = 1 &lt; 2 &amp;&amp; 3 &gt; 2</code></pre></div>'],
+    ["```ts\nconst x: number = 1\n```", '<div class="fence"><div class="fence-lang">ts</div><pre><code class="fence-code">const x: number = 1</code></pre></div>'],
+    ["```\nplain body\n```", '<div class="fence"><pre><code class="fence-code">plain body</code></pre></div>'],
+    ["``` \nspace body\n```", '<div class="fence"><pre><code class="fence-code">space body</code></pre></div>'],
+    ["```python\nprint('a')\n```", '<div class="fence"><div class="fence-lang">python</div><pre><code class="fence-code">print(&#39;a&#39;)</code></pre></div>'],
+    ['```js\nA["x"] --> B & C\n```', '<div class="fence"><div class="fence-lang">js</div><pre><code class="fence-code">A[&quot;x&quot;] --&gt; B &amp; C</code></pre></div>'],
+    ["```mermaid-free\ntext\n```", '<div class="fence"><div class="fence-lang">mermaid-free</div><pre><code class="fence-code">text</code></pre></div>'],
+    ["```js\nconst a = 1", '<div class="fence"><div class="fence-lang">js</div><pre><code class="fence-code">const a = 1</code></pre></div>'],
+  ]
+  for (const [input, expected] of unchanged) assert.equal(renderMarkdown(input), expected, input)
+})
+
+test("the escaped source comes back character for character and never breaks the attribute", () => {
+  const source = 'A["x"] & <script>alert(1)</script>'
+  const html = renderMarkdown("```mermaid\n" + source + "\n```")
+  const raw = / data-mermaid-src="([^"]*)"/.exec(html)?.[1] ?? ""
+  assert.ok(!raw.includes('"'), raw)
+  assert.ok(!raw.includes("<"), raw)
+  assert.ok(!raw.includes(">"), raw)
+  assert.equal((html.match(/<script/g) ?? []).length, 0)
+  assert.equal((html.match(/data-mermaid-src="/g) ?? []).length, 1)
+})
+
+test("the stylesheet tells the four states apart", () => {
+  for (const state of ["pending", "done", "unavailable", "invalid"]) {
+    assert.ok(stylesCss.includes(`.fence-mermaid[data-mermaid-state="${state}"]`), state)
+  }
+  for (const selector of [".fence-mermaid {", ".mermaid-diagram {", ".fence-note {"]) {
+    assert.ok(stylesCss.includes(selector), selector)
+  }
+})
+
+test("app.js paints after render, pins the cdn and keeps one import seam", () => {
+  assert.ok(appJs.includes(`const MERMAID_CDN = "${CDN}"`), "the cdn version stays pinned at 12.3.0")
+  assert.ok(appJs.includes("mermaidDownload(MERMAID_CDN)"), "the module comes in through the one seam")
+  assert.ok(appJs.includes("let mermaidDownload = (url) => import(url)"), "the seam is a dynamic import")
+  assert.ok(!appJs.includes("<script"), "no script tag injection")
+  assert.equal((appJs.match(/mermaidLoad \?\?=/g) ?? []).length, 1, "one shared module level promise")
+  assert.ok(appJs.includes('securityLevel: "strict"'), "model output is parsed at the strict security level")
+  assert.ok(appJs.includes("startOnLoad: false"), "mermaid must not walk the document on its own")
+  assert.ok(appJs.includes("MERMAID_TIMEOUT_MS = 10000"), "the load needs a ten second deadline")
+  assert.ok(appJs.includes('container.querySelectorAll("[data-mermaid-src]")'), "renderProse post processes its own blocks")
+  assert.equal((appJs.match(/container\.innerHTML = renderMarkdown/g) ?? []).length, 1, "renderProse keeps a single assignment")
+})

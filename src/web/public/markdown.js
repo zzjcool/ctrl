@@ -102,9 +102,22 @@ function quoteHtml(lines) {
   return parts.join("")
 }
 
-function fenceHtml(lang, body) {
+function unescapeHtml(text) {
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => {
+    if (entity === "&amp;") return "&"
+    if (entity === "&lt;") return "<"
+    if (entity === "&gt;") return ">"
+    if (entity === "&quot;") return '"'
+    return "'"
+  })
+}
+
+function fenceHtml(lang, body, closed) {
   const label = lang ? `<div class="fence-lang">${lang}</div>` : ""
-  return `<div class="fence">${label}<pre><code class="fence-code">${body}</code></pre></div>`
+  const code = `<pre><code class="fence-code">${body}</code></pre>`
+  if (!closed || lang.toLowerCase() !== "mermaid") return `<div class="fence">${label}${code}</div>`
+  const source = escapeHtml(unescapeHtml(body))
+  return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`
 }
 
 function tableRowFrom(line) {
@@ -189,16 +202,18 @@ function renderBlocks(source) {
       flushParagraph()
       const lang = open[1].trim().replace(/[^A-Za-z0-9+#._-]/g, "")
       const body = []
+      let closed = false
       index += 1
       while (index < lines.length) {
         if (/^\s*```\s*$/.test(lines[index])) {
           index += 1
+          closed = true
           break
         }
         body.push(lines[index])
         index += 1
       }
-      out.push(fenceHtml(lang, body.join("\n")))
+      out.push(fenceHtml(lang, body.join("\n"), closed))
       continue
     }
     if (!line.trim()) {
