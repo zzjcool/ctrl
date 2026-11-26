@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />
     <title>ctrl</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -12,6 +12,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
     />
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -119,6 +120,15 @@
             title="设置"
           >
             <span>设置</span>
+          </button>
+          <button
+            class="side-row"
+            id="theme-toggle"
+            type="button"
+            title="外观：跟随系统（点击切换 跟随系统 / 浅色 / 深色）"
+          >
+            <span>外观</span>
+            <span class="side-count is-mono" id="theme-value">跟随系统</span>
           </button>
           <button
             class="side-row side-dev"

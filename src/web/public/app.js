@@ -205,6 +205,8 @@ const els = {
   workers: document.getElementById("status-workers"),
   devModeToggle: document.getElementById("dev-mode-toggle"),
   devModeValue: document.getElementById("dev-mode-value"),
+  themeToggle: document.getElementById("theme-toggle"),
+  themeValue: document.getElementById("theme-value"),
   proposalBlock: document.getElementById("proposal-block"),
   memoryItem: document.getElementById("status-memory-item"),
   memoryValue: document.getElementById("status-memory"),
@@ -4347,6 +4349,49 @@ for (const [name, handler] of [
   const node = document.getElementById(name)
   if (node) node.addEventListener("click", handler)
 }
+
+const THEME_KEY = "ctrl-theme"
+const THEME_MODES = ["auto", "light", "dark"]
+const THEME_LABELS = { auto: "跟随系统", light: "浅色", dark: "深色" }
+
+function themeMode() {
+  const mode = document.documentElement.getAttribute("data-theme-mode")
+  return THEME_MODES.includes(mode) ? mode : "auto"
+}
+
+function syncThemeRow() {
+  const mode = themeMode()
+  if (els.themeValue) els.themeValue.textContent = THEME_LABELS[mode]
+  if (els.themeToggle) {
+    els.themeToggle.title = `外观：${THEME_LABELS[mode]}（点击切换 跟随系统 / 浅色 / 深色）`
+    els.themeToggle.dataset.mode = mode
+  }
+}
+
+function applyThemeMode(mode) {
+  const next = THEME_MODES.includes(mode) ? mode : "auto"
+  const root = document.documentElement
+  if (next === "auto") root.removeAttribute("data-theme")
+  else root.setAttribute("data-theme", next)
+  root.setAttribute("data-theme-mode", next)
+  try {
+    if (next === "auto") window.localStorage.removeItem(THEME_KEY)
+    else window.localStorage.setItem(THEME_KEY, next)
+  } catch {
+    syncThemeRow()
+    return next
+  }
+  syncThemeRow()
+  return next
+}
+
+function cycleThemeMode() {
+  const index = THEME_MODES.indexOf(themeMode())
+  return applyThemeMode(THEME_MODES[(index + 1) % THEME_MODES.length])
+}
+
+syncThemeRow()
+if (els.themeToggle) els.themeToggle.addEventListener("click", () => cycleThemeMode())
 
 document.addEventListener("click", (event) => {
   const target = event.target

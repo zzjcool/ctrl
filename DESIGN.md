@@ -32,6 +32,14 @@ in the commit message — do not quietly break it.
    most one soft ambient layer for real overlays; no layered card shadows.
 4. Depth without color: borders are neutral hairlines; surfaces differ by a few percent of
    lightness, and in the light theme most surfaces are the page background.
+5. Theme is a user choice with a system default, and the choice always wins. Three modes:
+   `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The mode is stored under
+   `ctrl-theme` in `localStorage`, applied to `<html>` as `data-theme-mode`, and pinned as
+   `data-theme="light|dark"`; `auto` removes `data-theme` so the media query decides.
+   `theme.js` runs in `<head>` before the stylesheet so the first frame is already correct — no
+   flash of the wrong palette. The two dark palettes (the media block and
+   `:root[data-theme="dark"]`) must stay byte-identical in their token values;
+   `tests/unit/theme-toggle.test.ts` fails when they drift. Never hardcode a palette in JS.
 
 ## 3. Type
 
@@ -55,6 +63,12 @@ avatars, no `50%` pills, no value outside the scale.
 Base unit 4px. Every padding, margin, gap, offset and size that is a spacing decision is a
 multiple of 4 (`0 4 8 12 16 20 24 32 40 48 64 80 96`). 1px hairlines, 1.5px icon strokes and
 optical offsets inside icons are the only exceptions.
+
+Vertical rhythm of the sidebar rail: a collapsed section is 36px tall (8px padding above and below
+a 20px title line), sections stack with a 4px gap, and footer rows are 36px. Nothing in the rail
+may stretch to fill leftover height — empty space collects at the bottom of the scroll area, not
+between the rows. A section that is collapsed shows its title and nothing else; opening it adds its
+content below without moving its neighbours' rhythm.
 
 ## 6. Icons
 
@@ -107,6 +121,9 @@ sentence.
      the submenu's near edge endpoints; while the pointer is inside that triangle the submenu stays
      open and the parent does not switch. Leaving the triangle starts the close delay.
    Keyboard equivalents: arrow keys move through levels, Escape closes the open level.
+4. The appearance switch lives in the sidebar footer as one 36px row (`外观` + the current mode).
+   Clicking cycles `跟随系统 → 浅色 → 深色`; the row shows the active mode, and a pinned mode is
+   marked with the accent so "not following the system" is visible at a glance.
 
 ## 9. Acceptance
 

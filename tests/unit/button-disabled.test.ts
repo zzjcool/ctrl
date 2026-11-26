@@ -171,7 +171,11 @@ test("the disabled state only changes paint, never geometry", () => {
 
 test("the muted ink clears AA on the drawer in both themes and stays dimmer than the secondary label", () => {
   const roots = blocks
-    .filter((block) => block.selectors.length === 1 && block.selectors[0] === ":root")
+    .filter(
+      (block) =>
+        block.selectors.length === 1 &&
+        (block.selectors[0] === ":root" || block.selectors[0] === ':root:not([data-theme="light"])'),
+    )
     .map((block) => declarations(block.body))
     .filter((tokens) => tokens.has("--panel") && tokens.has("--fg-mute"))
   assert.equal(roots.length, 2, "one palette :root per theme")

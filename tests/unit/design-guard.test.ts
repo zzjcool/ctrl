@@ -162,8 +162,12 @@ export function scanCssDeclarations(css: string): Declaration[] {
   return declarations
 }
 
+const TOKEN_SELECTOR = /^:root(?:\[[^\]]*\]|:[a-z-]+(?:\([^)]*\))?)*$/
+
 function isTokenBlock(declaration: Declaration): boolean {
-  return declaration.ancestors.some((selector) => selector.split(",").some((part) => part.trim() === ":root"))
+  const own = declaration.ancestors[declaration.ancestors.length - 1]
+  if (own === undefined || own.startsWith("@")) return false
+  return own.split(",").every((part) => TOKEN_SELECTOR.test(part.trim()))
 }
 
 const GRADIENT_PATTERN = /(?:repeating-)?(?:linear|radial|conic)-gradient/gi
@@ -544,6 +548,29 @@ test("the token block is the only place a raw color may live", () => {
     colorViolations(dark, "dark.css").map((violation) => violation.line),
     [6],
   )
+})
+
+test("an attribute-scoped :root holds tokens, but its descendants do not", () => {
+  const pinned = fixtureSource(
+    "pinned.css",
+    [
+      ':root[data-theme="dark"] { --bg: #000000; }',
+      ':root:not([data-theme="light"]) { --bg: #000000; }',
+      ':root[data-theme="dark"] .card { color: #ffffff; }',
+      ':root[data-theme="dark"] .card .inner { border-color: rgba(255, 255, 255, 0.4); }',
+    ].join("\n"),
+  )
+  const violations = colorViolations(pinned, "pinned.css")
+  assert.deepEqual(
+    violations.map((violation) => violation.line),
+    [3, 4],
+    "only the :root blocks may carry raw colors; a descendant painted from them is still a violation",
+  )
+  const denied = fixtureSource(
+    "denied.css",
+    [':root[data-theme="dark"] .card, :root { color: #ffffff; }'].join("\n"),
+  )
+  assert.equal(colorViolations(denied, "denied.css").length, 1, "one offending selector in a list is still a violation")
 })
 
 test("an id selector that looks like a short hex is not a color", () => {
