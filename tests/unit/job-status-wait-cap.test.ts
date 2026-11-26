@@ -144,7 +144,7 @@ test("job_status keeps a zero or negative wait immediate under a tight cap", asy
   assert.ok(negative < 400, `a negative wait must return at once, waited ${negative}ms`)
 })
 
-test("delegate caps its default blocking wait with jobStatusMaxWaitMs", async () => {
+test("delegate ignores jobStatusWaitMs when wait is omitted", async () => {
   seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
   const runner = makeRunner()
   const delegate = jobTool(runner, "delegate")
@@ -154,8 +154,7 @@ test("delegate caps its default blocking wait with jobStatusMaxWaitMs", async ()
   })
   track(runner, jobIdOf(output))
   assert.match(output, /started job/)
-  assert.ok(wait < 3_000, `delegate with no wait must stop at the 1000ms cap, waited ${wait}ms`)
-  assert.ok(wait >= 600, `delegate with no wait must still block up to the cap, waited ${wait}ms`)
+  assert.ok(wait < 400, `delegate without a wait argument must return at once, waited ${wait}ms`)
 })
 
 test("delegate caps an explicit blocking wait with jobStatusMaxWaitMs", async () => {

@@ -1063,7 +1063,7 @@ test("the delegate tool waits out a fast worker and returns the finished job", a
   const work = await scratchDir("ctrl-jobs-work-")
   const delegate = createJobTools({ runner, agentHome }).find((tool) => tool.name === "delegate")
 
-  const reply = await delegate?.execute({ task: "quick" }, toolContext(work))
+  const reply = await delegate?.execute({ task: "quick", wait: 5_000 }, toolContext(work))
   assert.equal(reply?.ok, true, reply?.output)
   assert.match(reply?.output ?? "", /state: exited/)
   assert.match(reply?.output ?? "", /exit: 0/)
