@@ -219,6 +219,19 @@ test("a worker runs the user's own pi: no extension lockdown, and its session li
   assert.equal(argv[argv.indexOf("--session-dir") + 1], jobPaths(agentHome, id).piDir)
 })
 
+test("a worker is the user's own pi: no provider, model or thinking pins by default", () => {
+  const runner = makeRunner({ piProvider: undefined, model: undefined, thinking: undefined })
+  const id = "20261120T080102Z-a1b2c3"
+  assert.deepEqual(runner.workerArgv({ id, task: "count the .ts files" }), [
+    "-p",
+    "count the .ts files",
+    "--mode",
+    "json",
+    "--session-dir",
+    jobPaths(agentHome, id).piDir,
+  ])
+})
+
 test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
   const runner = makeRunner({ piProvider: "any-endpoint" })
   const id = "20261120T080102Z-a1b2c3"

@@ -122,7 +122,7 @@ export function renderJobStatus(
   const header = [
     `job ${job.id}`,
     `state: ${job.state}${exit !== undefined ? `  ${exit}` : ""}  elapsed: ${formatElapsed(job.elapsedMs)}`,
-    `cwd: ${job.cwd}  model: ${job.model}  thinking: ${job.thinking}`,
+    `cwd: ${job.cwd}  model: ${job.model || "inherit"}  thinking: ${job.thinking || "inherit"}`,
     `task: ${oneLine(job.task, 200)}`,
   ]
   const hint = STATE_HINTS[job.state]

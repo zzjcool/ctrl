@@ -93,7 +93,8 @@ Serve options:
   --root <dir>       where agents live (default $CTRL_ROOT or ~/.ctrl)
   --workspace <dir>  directory the agent works in (default: current directory)
   --pi-bin <path>    the pi binary a worker is spawned as (default ${DEFAULT_PI_BIN})
-  --pi-provider <p>  provider a worker passes to pi (default ${DEFAULT_PI_PROVIDER})
+  --pi-provider <p>  provider a worker passes to pi (default: whatever pi is
+                     configured to use)
   --max-workers <n>  how many workers may run at once when the settings page
                      has no value yet (default ${DEFAULT_MAX_WORKERS}; settings win)
   --job-timeout <m>  kill a worker that has run longer than m minutes, and report it

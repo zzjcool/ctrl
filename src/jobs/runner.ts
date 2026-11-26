@@ -20,7 +20,7 @@ import type { JobMeta, JobState, JobView } from "./store.ts"
 
 export const DEFAULT_PI_BIN = "pi"
 
-export const DEFAULT_PI_PROVIDER = "any-endpoint"
+export const DEFAULT_PI_PROVIDER = ""
 
 export {
   DEFAULT_JOB_TIMEOUT_MINUTES,
@@ -39,9 +39,9 @@ export interface RunnerConfig {
   piBin?: string
   piProvider?: string
 
-  model: string
+  model?: string
 
-  thinking: string
+  thinking?: string
 
   onExit?: (job: JobView) => void
 }
@@ -66,8 +66,8 @@ export interface RunnerReply {
 interface QueuedTask {
   task: string
   cwd: string
-  model: string
-  thinking: string
+  model?: string
+  thinking?: string
   focusId?: string
 }
 
@@ -106,8 +106,8 @@ export class JobRunner {
   }
 
   onExit?: (job: JobView) => void
-  private readonly model: string
-  private readonly thinking: string
+  private readonly model: string | undefined
+  private readonly thinking: string | undefined
 
   private readonly children = new Map<string, number>()
 
@@ -116,8 +116,8 @@ export class JobRunner {
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
     this.piProvider = nonEmpty(config.piProvider) ?? DEFAULT_PI_PROVIDER
     this.onExit = config.onExit
-    this.model = config.model
-    this.thinking = config.thinking
+    this.model = nonEmpty(config.model)
+    this.thinking = nonEmpty(config.thinking)
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
   }
@@ -135,20 +135,15 @@ export class JobRunner {
   }
 
   workerArgv(input: { id: string; task: string; model?: string; thinking?: string }): string[] {
-    return [
-      "-p",
-      input.task,
-      "--provider",
-      this.piProvider,
-      "--model",
-      nonEmpty(input.model) ?? this.model,
-      "--thinking",
-      nonEmpty(input.thinking) ?? this.thinking,
-      "--mode",
-      "json",
-      "--session-dir",
-      jobPaths(this.agentHome, input.id).piDir,
-    ]
+    const argv = ["-p", input.task]
+    const provider = nonEmpty(this.piProvider)
+    if (provider !== undefined) argv.push("--provider", provider)
+    const model = nonEmpty(input.model) ?? nonEmpty(this.model)
+    if (model !== undefined) argv.push("--model", model)
+    const thinking = nonEmpty(input.thinking) ?? nonEmpty(this.thinking)
+    if (thinking !== undefined) argv.push("--thinking", thinking)
+    argv.push("--mode", "json", "--session-dir", jobPaths(this.agentHome, input.id).piDir)
+    return argv
   }
 
   delegate(input: DelegateInput, fallbackCwd: string): RunnerReply {
@@ -268,8 +263,8 @@ export class JobRunner {
         id: paths.id,
         task: input.task,
         cwd: input.cwd,
-        model: input.model,
-        thinking: input.thinking,
+        model: input.model ?? "",
+        thinking: input.thinking ?? "",
         pid: 0,
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
@@ -348,8 +343,8 @@ export class JobRunner {
       id: input.id,
       task: input.task,
       cwd: input.cwd,
-      model: input.model,
-      thinking: input.thinking,
+      model: input.model ?? "",
+      thinking: input.thinking ?? "",
       startedAt: input.startedAt,
       pid,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),

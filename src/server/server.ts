@@ -359,8 +359,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     agentHome: ensured.home,
     piBin: config.piBin ?? DEFAULT_PI_BIN,
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
-    model: defaultModel,
-    thinking: reasoningEffort,
   })
 
   pumpQueueOnSettingsChange(runner)
