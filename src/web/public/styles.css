@@ -956,52 +956,75 @@ body {
 }
 
 .thinking {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  overflow: hidden;
+  padding-left: var(--space-3);
 }
 
 .thinking-title {
-  padding: 8px 12px;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  letter-spacing: 0.05em;
-  color: var(--fg-dim);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+  text-align: left;
   cursor: pointer;
-  list-style: none;
   user-select: none;
-}
-
-.thinking-title::-webkit-details-marker {
-  display: none;
-}
-
-.thinking-title::before {
-  content: "▸ ";
-}
-
-.thinking[open] .thinking-title::before {
-  content: "▾ ";
 }
 
 .thinking-title:hover {
   color: var(--fg);
 }
 
-.thinking-body {
-  margin: 0;
-  padding: 12px 12px 12px;
+.thinking-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.thinking-mark {
+  transition: transform 140ms ease;
+}
+
+.thinking-title[aria-expanded="true"] .thinking-mark {
+  transform: rotate(180deg);
+}
+
+.thinking-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 140ms ease;
+}
+
+.thinking-title[aria-expanded="true"] + .thinking-content {
+  grid-template-rows: 1fr;
+}
+
+.thinking-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.thinking-text {
   max-height: 260px;
+  margin: 0;
+  padding: var(--space-1) 0 0;
   overflow: auto;
-  border-top: 1px solid var(--line);
-  background: var(--code-bg);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 1.55;
-  color: var(--fg-dim);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.6;
+  color: var(--fg-muted);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.thinking[data-reader-open="true"] .thinking-text {
+  max-height: none;
+  overflow: visible;
 }
 
 .spin {

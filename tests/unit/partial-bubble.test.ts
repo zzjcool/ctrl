@@ -22,7 +22,12 @@ interface FakeNode {
   tag: string
   className: string
   textContent: string
+  innerHTML: string
   dataset: Record<string, string>
+  attributes: Record<string, string>
+  setAttribute(name: string, value: string): void
+  getAttribute(name: string): string
+  getBoundingClientRect(): { height: number }
   children: FakeNode[]
   parent: FakeNode | null
   rendered: string
@@ -45,13 +50,24 @@ function fakeNode(tag: string): FakeNode {
     tag,
     className: "",
     textContent: "",
+    innerHTML: "",
     dataset: {},
+    attributes: {} as Record<string, string>,
     children: [] as FakeNode[],
     parent: null as FakeNode | null,
     rendered: "",
     fragment: false,
     open: false,
     listeners: {} as Record<string, Array<() => void>>,
+    setAttribute(name: string, value: string): void {
+      node.attributes[name] = value
+    },
+    getAttribute(name: string): string {
+      return node.attributes[name] ?? ""
+    },
+    getBoundingClientRect(): { height: number } {
+      return { height: 0 }
+    },
     addEventListener(type: string, handler: () => void): void {
       const list = node.listeners[type] ?? []
       list.push(handler)
@@ -127,9 +143,14 @@ interface Turn {
 
 interface ThinkingNode {
   row: FakeNode
-  details: FakeNode
-  pre: FakeNode
+  block: FakeNode
+  toggle: FakeNode
+  label: FakeNode
+  content: FakeNode
+  text: FakeNode
   manual: boolean
+  live: boolean
+  timer: number
 }
 
 interface Harness {
@@ -149,6 +170,10 @@ interface Harness {
   partialRows: () => FakeNode[]
   partialText: () => string
   rowClasses: () => string[]
+  disclosed: () => boolean
+  pumpFrames: () => number
+  elapse: (ms: number) => void
+  clickTitle: () => void
 }
 
 function harness(): Harness {
@@ -175,11 +200,27 @@ function harness(): Harness {
       return fragment
     },
   }
+  const frames: Array<() => void> = []
+  const timers = new Map<number, { at: number; handler: () => void }>()
+  let clock = 0
+  let nextTimer = 1
   const fakeWindow = {
-    requestAnimationFrame: () => 1,
+    requestAnimationFrame: (handler: () => void) => {
+      frames.push(handler)
+      return frames.length
+    },
     cancelAnimationFrame: () => {},
     setInterval: () => 1,
     clearInterval: () => {},
+    setTimeout: (handler: () => void, ms: number) => {
+      const id = nextTimer
+      nextTimer += 1
+      timers.set(id, { at: clock + ms, handler })
+      return id
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id)
+    },
   }
   const el = (tag: string, className?: string, text?: string): FakeNode => {
     const node = fakeNode(tag)
@@ -206,6 +247,7 @@ function harness(): Harness {
     "scheduleTaskMeasure",
     "scheduleStickToBottom",
     "invalidatePillAnchor",
+    "iconMarkup",
     `${partialSource}\n${appendSource}\nreturn { syncPending, syncPartial, syncThinking, appendEvents, revealShowAll }`,
   ) as (
     els: unknown,
@@ -222,6 +264,7 @@ function harness(): Harness {
     scheduleTaskMeasure: unknown,
     scheduleStickToBottom: unknown,
     invalidatePillAnchor: unknown,
+    iconMarkup: unknown,
   ) => {
     syncPending: () => void
     syncPartial: () => void
@@ -254,6 +297,8 @@ function harness(): Harness {
     () => {},
     () => {},
     () => {},
+    (name: string, className?: string) =>
+      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`,
   )
 
   return {
@@ -270,6 +315,30 @@ function harness(): Harness {
       const rowsWithPartial = rows.children.filter((node) => node.className.includes("row-partial"))
       const body = rowsWithPartial[0]?.children.find((node) => node.className === "row-body")
       return body?.rendered ?? ""
+    },
+    disclosed: () => state.thinkingEl?.toggle.getAttribute("aria-expanded") === "true",
+    pumpFrames: () => {
+      const queued = frames.splice(0, frames.length)
+      for (const handler of queued) handler()
+      return queued.length
+    },
+    elapse: (ms: number) => {
+      const target = clock + ms
+      for (;;) {
+        let due: [number, { at: number; handler: () => void }] | null = null
+        for (const entry of timers) {
+          if (entry[1].at > target) continue
+          if (due === null || entry[1].at < due[1].at) due = entry
+        }
+        if (due === null) break
+        timers.delete(due[0])
+        clock = due[1].at
+        due[1].handler()
+      }
+      clock = target
+    },
+    clickTitle: () => {
+      for (const handler of state.thinkingEl?.toggle.listeners.click ?? []) handler()
     },
   }
 }
@@ -324,13 +393,16 @@ test("a turn without partial text and a settled turn both keep the timeline free
   assert.deepEqual(ui.rowClasses(), [], "a finished turn leaves neither bubble nor pending line")
 })
 
-test("a thinking block sits above the answer and collapses once the answer starts", () => {
+test("a thinking block sits above the answer and grows there instead of landing whole", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
   ui.syncPending()
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking", "row row-pending"])
-  assert.equal(ui.state.thinkingEl?.pre.textContent, "想一想")
-  assert.equal(ui.state.thinkingEl?.details.open, true)
+  assert.equal(ui.state.thinkingEl?.text.textContent, "想一想")
+  assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
+  assert.equal(ui.disclosed(), false, "the block arrives as a one line placeholder")
+  assert.equal(ui.pumpFrames(), 1, "the placeholder then grows on the next frame")
+  assert.equal(ui.disclosed(), true)
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案" }
   ui.syncPending()
@@ -339,16 +411,20 @@ test("a thinking block sits above the answer and collapses once the answer start
     "row row-agent row-partial",
     "row row-pending",
   ])
-  assert.equal(ui.state.thinkingEl?.details.open, false, "the answer starting collapses the thinking block")
+  assert.equal(ui.state.thinkingEl?.text.textContent, "想一想更多")
+  assert.equal(ui.state.thinkingEl?.label.textContent, "思考")
+  assert.equal(ui.disclosed(), true, "the answer starting must never collapse the block on the spot")
 
-  const listeners = ui.state.thinkingEl?.details.children.find((node) => node.tag === "summary")?.listeners.click ?? []
-  assert.equal(listeners.length, 1, "the title toggles with a click, so Enter and Space work too")
-  listeners[0]?.()
-  if (ui.state.thinkingEl) ui.state.thinkingEl.details.open = true
+  ui.elapse(1000)
+  assert.equal(ui.disclosed(), false, "the block folds itself one second after thinking ends")
+
+  ui.clickTitle()
+  assert.equal(ui.disclosed(), true, "the title toggles with a click, so Enter and Space work too")
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案更多" }
   ui.syncPending()
-  assert.equal(ui.state.thinkingEl?.details.open, true, "a manually opened block stays open for the rest of the turn")
+  ui.elapse(5000)
+  assert.equal(ui.disclosed(), true, "a block the reader opened stays open for the rest of the turn")
 })
 
 test("no thinking block is rendered when the turn has no thinking", () => {
