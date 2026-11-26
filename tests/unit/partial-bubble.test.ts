@@ -439,14 +439,28 @@ test("no thinking block is rendered when the turn has no thinking", () => {
   assert.equal(ui.rowClasses().some((name) => name.includes("row-thinking")), false)
 })
 
-test("a thinking block disappears when the turn ends", () => {
+test("a thinking block settles in place when the turn ends", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
   ui.syncPending()
+  ui.pumpFrames()
+  const node = ui.state.thinkingEl
+  assert.ok(node)
   assert.equal(ui.rowClasses().some((name) => name.includes("row-thinking")), true)
 
   ui.state.turn = { running: false }
   ui.syncPending()
-  assert.equal(ui.rowClasses().some((name) => name.includes("row-thinking")), false)
-  assert.equal(ui.state.thinkingEl, null)
+  assert.equal(
+    ui.rowClasses().some((name) => name.includes("row-thinking")),
+    true,
+    "the settled block stays in the timeline instead of being deleted",
+  )
+  assert.equal(ui.state.thinkingEl, null, "a settled block no longer belongs to the running turn")
+  assert.equal(node.label.textContent, "思考")
+
+  ui.elapse(1000)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block rests folded")
+  for (const handler of node.toggle.listeners.click ?? []) handler()
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "and opens again on click")
+  assert.equal(node.text.textContent, "想一想")
 })

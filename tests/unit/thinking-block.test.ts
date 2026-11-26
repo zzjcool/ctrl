@@ -122,6 +122,8 @@ class FakeNode {
   type = ""
   textContent = ""
   innerHTML = ""
+  dataset: Record<string, string> = {}
+  fragment = false
   parentNode: FakeNode | null = null
   children: FakeNode[] = []
   attributes = new Map<string, string>()
@@ -150,6 +152,14 @@ class FakeNode {
   }
 
   appendChild(child: FakeNode): FakeNode {
+    if (child.fragment) {
+      for (const item of child.children.splice(0, child.children.length)) {
+        item.parentNode = this
+        this.children.push(item)
+      }
+      return child
+    }
+    child.remove()
     child.parentNode = this
     this.children.push(child)
     return child
@@ -161,6 +171,7 @@ class FakeNode {
 
   insertBefore(child: FakeNode, reference: FakeNode): FakeNode {
     const at = this.children.indexOf(reference)
+    child.remove()
     child.parentNode = this
     this.children.splice(at < 0 ? this.children.length : at, 0, child)
     return child
@@ -198,7 +209,8 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const thinkingSource = sliceFrom("function syncPending()", "\nfunction buildPartial()")
+const thinkingSource = sliceFrom("function buildPending()", "\nfunction buildPartial()")
+const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 
 interface ThinkingNode {
   row: FakeNode
@@ -210,31 +222,56 @@ interface ThinkingNode {
   manual: boolean
   live: boolean
   timer: number
+  turnKey: string
 }
 
 interface Harness {
   rows: FakeNode
+  state: Record<string, unknown>
   node: () => ThinkingNode | null
   sync: () => void
+  syncPending: () => void
   answer: (text: string) => void
   think: (text: string) => void
+  begin: (startedAt: string, thinking: string) => void
+  endTurn: () => void
+  assistant: () => void
+  clear: () => void
   pump: () => number
   advance: (ms: number) => void
   open: () => boolean
   blocks: () => FakeNode[]
+  order: () => string[]
   text: () => string
   pendingTimers: () => number
 }
 
 function harness(): Harness {
   const rows = new FakeNode("div")
-  const state: Record<string, unknown> = { thinkingEl: null, turn: null, partialEl: null, pendingEl: null }
+  const state: Record<string, unknown> = {
+    thinkingEl: null,
+    turn: null,
+    partialEl: null,
+    pendingEl: null,
+    rows: [],
+    stickToBottom: true,
+    pendingNewCount: 0,
+  }
   const timers = new Map<number, { at: number; handler: () => void }>()
   const frames: Array<() => void> = []
   let nextTimer = 1
   let now = 0
   let partial = ""
-  const document = { createElement: (tag: string) => new FakeNode(tag) }
+  let assistantRow: FakeNode | null = null
+  let seq = 1
+  const document = {
+    createElement: (tag: string) => new FakeNode(tag),
+    createDocumentFragment: () => {
+      const fragment = new FakeNode("#fragment")
+      fragment.fragment = true
+      return fragment
+    },
+  }
   const window = {
     requestAnimationFrame: (handler: () => void) => {
       frames.push(handler)
@@ -267,8 +304,15 @@ function harness(): Harness {
     "iconMarkup",
     "partialText",
     "scheduleStickToBottom",
+    "scheduleTaskMeasure",
     "invalidatePillAnchor",
-    `${thinkingSource}\nreturn { syncThinking, buildThinking, clearThinking }`,
+    "syncPartial",
+    "clearPartial",
+    "recordOf",
+    "separator",
+    "noteCursors",
+    "updateJumpPill",
+    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, clearThinking, appendEvents, syncPending }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -279,8 +323,20 @@ function harness(): Harness {
     iconMarkup: (name: string, className?: string) => string,
     partialText: () => string,
     scheduleStickToBottom: () => void,
+    scheduleTaskMeasure: () => void,
     invalidatePillAnchor: () => void,
-  ) => { syncThinking: () => void }
+    syncPartial: () => void,
+    clearPartial: () => void,
+    recordOf: (event: unknown) => unknown,
+    separator: (date: string, day: string | null) => unknown,
+    noteCursors: (events: unknown[]) => void,
+    updateJumpPill: () => void,
+  ) => {
+    syncThinking: () => void
+    clearThinking: () => void
+    appendEvents: (events: unknown[]) => void
+    syncPending: () => void
+  }
   const api = factory(
     state,
     els,
@@ -289,21 +345,49 @@ function harness(): Harness {
     el,
     () => "09:41",
     iconMarkup,
-    () => partial,
+    () => (state.turn && (state.turn as { running?: boolean }).running === true ? partial : ""),
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => ({ day: "2026-11-27", date: "2026-11-27", el: assistantRow }),
+    () => {
+      const separatorRow = new FakeNode("div")
+      separatorRow.className = "sep"
+      return separatorRow
+    },
     () => {},
     () => {},
   )
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
   return {
     rows,
+    state,
     node,
     sync: () => api.syncThinking(),
+    syncPending: () => api.syncPending(),
     answer: (text: string) => {
       partial = text
     },
     think: (text: string) => {
       state.turn = text === "" ? { running: true } : { running: true, thinking: text }
     },
+    begin: (startedAt: string, thinking: string) => {
+      state.turn = { running: true, startedAt, thinking }
+    },
+    endTurn: () => {
+      state.turn = { running: false }
+    },
+    assistant: () => {
+      const row = new FakeNode("div")
+      row.className = "row row-agent"
+      row.dataset.type = "assistant_message"
+      assistantRow = row
+      seq += 1
+      api.appendEvents([{ seq: seq - 1, ts: "2026-11-27T09:41:00.000Z" }])
+    },
+    clear: () => api.clearThinking(),
     pump: () => {
       const queued = frames.splice(0, frames.length)
       for (const handler of queued) handler()
@@ -326,6 +410,7 @@ function harness(): Harness {
     },
     open: () => node()?.toggle?.getAttribute("aria-expanded") === "true",
     blocks: () => rows.children.filter((child) => child.className.includes("row-thinking")),
+    order: () => rows.children.filter((child) => child.className !== "sep").map((child) => child.className),
     text: () => {
       const body: FakeNode | undefined = node()?.text
       return body?.textContent ?? ""
@@ -491,4 +576,137 @@ test("two reasoning segments become one block", () => {
   assert.equal(ui.rows.children.length, 1)
   assert.equal(ui.text(), "第一段第二段第三段")
   assert.equal(ui.node()?.label.textContent, "思考")
+})
+
+test("the thinking block stays in the timeline after the answer lands", () => {
+  const ui = harness()
+  ui.think("先看看题目")
+  ui.syncPending()
+  ui.pump()
+  const node = ui.node()
+  assert.ok(node)
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-pending"])
+
+  ui.answer("答案是三")
+  ui.syncPending()
+  assert.equal(node.label.textContent, "思考")
+  ui.advance(1000)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the answer folds the block a second in")
+
+  ui.assistant()
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent", "row row-pending"])
+
+  ui.syncPending()
+  assert.deepEqual(
+    ui.order(),
+    ["row row-agent row-thinking", "row row-agent", "row row-pending"],
+    "the block keeps its place above the answer it belongs to",
+  )
+
+  ui.endTurn()
+  ui.syncPending()
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
+  assert.equal(ui.rows.children.includes(node.row), true, "the settled block is still in the timeline")
+  assert.equal(ui.blocks().length, 1)
+})
+
+test("a settled block reads 思考 and still opens to its reasoning", () => {
+  const ui = harness()
+  ui.begin("2026-11-27T09:40:00.000Z", "先数一数")
+  ui.sync()
+  ui.pump()
+  const node = ui.node()
+  assert.ok(node)
+  ui.answer("答案是三")
+  ui.sync()
+  ui.advance(1000)
+  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block rests folded")
+
+  ui.endTurn()
+  ui.sync()
+  assert.equal(ui.node(), null, "a settled block no longer belongs to the running turn")
+  assert.equal(ui.rows.children.includes(node.row), true)
+  assert.equal(node.label.textContent, "思考")
+
+  node.toggle.click()
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "a settled block opens on click")
+  assert.equal(node.block.getAttribute("data-reader-open"), "true")
+  assert.equal(node.text.textContent, "先数一数")
+  ui.advance(60_000)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "reading a settled block keeps it open")
+})
+
+test("a new turn appends its own block instead of refilling the settled one", () => {
+  const ui = harness()
+  ui.begin("2026-11-27T09:40:00.000Z", "第一轮想法")
+  ui.sync()
+  ui.pump()
+  const first = ui.node()
+  assert.ok(first)
+  ui.answer("第一轮答案")
+  ui.sync()
+  ui.advance(1000)
+
+  ui.answer("")
+  ui.begin("2026-11-27T09:50:00.000Z", "第二轮想法")
+  ui.sync()
+  ui.pump()
+  const second = ui.node()
+  assert.ok(second)
+  assert.equal(ui.blocks().length, 2)
+  assert.equal(first.label.textContent, "思考")
+  assert.equal(first.text.textContent, "第一轮想法", "the settled block keeps its own reasoning")
+  assert.equal(second.label.textContent, "正在思考")
+  assert.equal(second.text.textContent, "第二轮想法")
+})
+
+test("only an explicit clear takes the blocks out of the timeline", () => {
+  const ui = harness()
+  ui.think("第一轮想法")
+  ui.sync()
+  ui.pump()
+  ui.answer("答案")
+  ui.sync()
+  ui.advance(1000)
+  ui.assistant()
+  ui.endTurn()
+  ui.sync()
+  assert.equal(ui.blocks().length, 1, "nothing but an explicit clear may drop the settled block")
+
+  ui.think("第二轮想法")
+  ui.sync()
+  assert.equal(ui.blocks().length, 2)
+
+  ui.clear()
+  assert.equal(ui.blocks().length, 0)
+  assert.equal(ui.node(), null)
+  assert.deepEqual(ui.order(), ["row row-agent"], "the answer itself is untouched")
+})
+
+test("the assistant message path never removes the block", () => {
+  assert.equal(/clearThinking\(/.test(appendSource), false, "an assistant message may not delete the reasoning")
+  assert.equal(/\.row\.remove\(\)/.test(appendSource), false)
+  assert.match(appendSource, /clearPartial\(\)/)
+  assert.match(thinkingSource, /THINKING_LABEL_SETTLED/)
+})
+
+test("a mid-turn retry keeps one block instead of stacking a second", () => {
+  const ui = harness()
+  ui.begin("2026-11-27T09:40:00.000Z", "第一次尝试的想法")
+  ui.sync()
+  ui.pump()
+  const node = ui.node()
+  assert.ok(node)
+
+  ui.begin("2026-11-27T09:40:00.000Z", "")
+  ui.sync()
+  assert.equal(ui.blocks().length, 1, "a retry inside the same turn reuses the block")
+  assert.equal(ui.node(), node)
+
+  ui.begin("2026-11-27T09:40:00.000Z", "重试后的想法")
+  ui.sync()
+  assert.equal(ui.blocks().length, 1)
+  assert.equal(node.text.textContent, "重试后的想法")
+  assert.equal(ui.node()?.label.textContent, "正在思考")
 })
