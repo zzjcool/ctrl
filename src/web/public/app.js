@@ -2172,15 +2172,19 @@ function readFocus(data) {
   return items
 }
 
+const expandedFocusJobs = new Set()
+
 function focusJobsEl(item) {
   const wrap = el("div", "focus-jobs")
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
   if (jobs.length === 0) return wrap
+  const key = item.id === undefined || item.id === null ? "" : String(item.id)
+  const open = expandedFocusJobs.has(key)
   const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
   toggle.type = "button"
-  toggle.setAttribute("aria-expanded", "false")
+  toggle.setAttribute("aria-expanded", open ? "true" : "false")
   const list = el("ul", "focus-job-list")
-  list.hidden = true
+  list.hidden = !open
   for (const job of jobs) {
     const row = el("li", "focus-job-row")
     row.dataset.jobId = job.id
@@ -2191,9 +2195,12 @@ function focusJobsEl(item) {
   }
   toggle.addEventListener("click", (event) => {
     event.stopPropagation()
-    const open = list.hidden
-    list.hidden = !open
-    toggle.setAttribute("aria-expanded", open ? "true" : "false")
+    const next = list.hidden
+    list.hidden = !next
+    toggle.setAttribute("aria-expanded", next ? "true" : "false")
+    if (key === "") return
+    if (next) expandedFocusJobs.add(key)
+    else expandedFocusJobs.delete(key)
   })
   wrap.append(toggle, list)
   return wrap
@@ -2303,6 +2310,10 @@ function renderFocus() {
   els.focusError.hidden = !state.focusError
   const count = state.focusError && state.focusOpen !== null ? state.focusOpen : visible.length
   els.focusCount.textContent = String(Math.max(0, count))
+  const live = new Set(state.focus.map((entry) => String(entry.id)))
+  for (const id of expandedFocusJobs) {
+    if (!live.has(id)) expandedFocusJobs.delete(id)
+  }
 }
 
 let focusBusy = false

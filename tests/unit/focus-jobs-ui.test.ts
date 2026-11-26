@@ -25,10 +25,10 @@ function functionSource(name: string): string {
 class FakeEl {
   readonly tagName: string
   className = ""
-  textContent = ""
   type = ""
   title = ""
   hidden = false
+  private text = ""
   readonly children: FakeEl[] = []
   readonly dataset: Record<string, string> = {}
   readonly attributes: Record<string, string> = {}
@@ -38,6 +38,15 @@ class FakeEl {
 
   constructor(tag: string) {
     this.tagName = tag.toUpperCase()
+  }
+
+  get textContent(): string {
+    return this.text
+  }
+
+  set textContent(value: string) {
+    this.text = String(value)
+    this.children.length = 0
   }
 
   append(...nodes: FakeEl[]): void {
@@ -102,6 +111,7 @@ const fakeDocument = {
 
 function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
   const source = [
+    "const expandedFocusJobs = new Set()",
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),
@@ -263,4 +273,150 @@ test("the global job click delegation remembers the focus card that opened it", 
 test("the drawer markup carries the focus pill the code fills in", () => {
   assert.match(html, /id="job-drawer-focus"/)
   assert.match(html, /class="job-drawer-focus"/)
+})
+
+interface FocusPanel {
+  renderFocus: () => void
+  state: { focus: Array<Record<string, unknown>>; focusLoaded: boolean; focusError: boolean; focusOpen: number | null }
+  list: FakeEl
+  expanded: Set<string>
+}
+
+function focusPanelSandbox(): FocusPanel {
+  const list = new FakeEl("ul")
+  const els = {
+    focusList: list,
+    focusMore: new FakeEl("p"),
+    focusEmpty: new FakeEl("p"),
+    focusError: new FakeEl("p"),
+    focusCount: new FakeEl("span"),
+  }
+  const state = { focus: [] as Array<Record<string, unknown>>, focusLoaded: true, focusError: false, focusOpen: null as number | null }
+  const source = [
+    "const expandedFocusJobs = new Set()",
+    functionSource("el"),
+    functionSource("oneLine"),
+    functionSource("shortJobId"),
+    functionSource("shortTask"),
+    functionSource("isFocusFinished"),
+    functionSource("focusJobsEl"),
+    functionSource("focusItemEl"),
+    functionSource("focusChainMoreEl"),
+    functionSource("focusChainRows"),
+    functionSource("renderFocus"),
+    "return { renderFocus, expandedFocusJobs }",
+  ].join("\n\n")
+  const build = new Function(
+    "document",
+    "state",
+    "els",
+    "FOCUS_NEXT",
+    "FOCUS_FINISHED",
+    "FOCUS_CHAIN_DEPTH",
+    "FOCUS_MAX",
+    "WORKER_TASK_CHARS",
+    source,
+  ) as (
+    document: unknown,
+    state: unknown,
+    els: unknown,
+    next: Record<string, string>,
+    finished: Record<string, string>,
+    chainDepth: number,
+    max: number,
+    chars: number,
+  ) => { renderFocus: () => void; expandedFocusJobs: Set<string> }
+  const built = build(fakeDocument, state, els, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 3, 10, 60)
+  return { renderFocus: built.renderFocus, state, list, expanded: built.expandedFocusJobs }
+}
+
+const SECOND_JOB_ID = "20261124T100100Z-bbbbbb"
+
+function focusRow(list: FakeEl, id: string): FakeEl {
+  const row = list.find((node) => node.tagName === "LI" && node.dataset.id === id)
+  assert.ok(row !== undefined, `the focus panel renders ${id}`)
+  return row
+}
+
+function jobToggle(list: FakeEl, id: string): FakeEl {
+  const toggle = focusRow(list, id).find((node) => node.className === "focus-jobs-count")
+  assert.ok(toggle !== undefined, `the focus card ${id} needs the job count`)
+  return toggle
+}
+
+function jobList(list: FakeEl, id: string): FakeEl {
+  const found = focusRow(list, id).find((node) => node.className === "focus-job-list")
+  assert.ok(found !== undefined, `the focus card ${id} needs the job list`)
+  return found
+}
+
+function linkedFocus(id = "foc-linked"): Record<string, unknown> {
+  return {
+    id,
+    text: "把 job 挂上来",
+    state: "open",
+    jobs: [
+      { id: JOB_ID, state: "exited", task: "did the work" },
+      { id: SECOND_JOB_ID, state: "running", task: "still going" },
+    ],
+  }
+}
+
+test("an expanded job list survives a poll re-render", () => {
+  const panel = focusPanelSandbox()
+  panel.state.focus = [linkedFocus()]
+  panel.renderFocus()
+  jobToggle(panel.list, "foc-linked").click()
+  const before = jobList(panel.list, "foc-linked")
+  assert.equal(before.hidden, false, "clicking the count expands the job list")
+  assert.deepEqual(
+    before.children.map((child) => child.dataset.jobId),
+    [JOB_ID, SECOND_JOB_ID],
+    "the expanded list shows one row per job",
+  )
+  panel.renderFocus()
+  const after = jobList(panel.list, "foc-linked")
+  assert.notEqual(after, before, "the poll throws the old list away and builds a new one")
+  assert.equal(after.hidden, false, "an expanded job list stays expanded across a poll")
+  assert.deepEqual(
+    after.children.map((child) => child.dataset.jobId),
+    [JOB_ID, SECOND_JOB_ID],
+    "the rebuilt list shows the same jobs",
+  )
+  assert.equal(jobToggle(panel.list, "foc-linked").getAttribute("aria-expanded"), "true")
+})
+
+test("a collapsed job list stays collapsed after a poll re-render", () => {
+  const panel = focusPanelSandbox()
+  panel.state.focus = [linkedFocus()]
+  panel.renderFocus()
+  assert.equal(jobList(panel.list, "foc-linked").hidden, true, "the job list starts folded")
+  panel.renderFocus()
+  assert.equal(jobList(panel.list, "foc-linked").hidden, true, "polling never expands a folded list by itself")
+  assert.deepEqual([...panel.expanded], [], "a folded card is not remembered as expanded")
+})
+
+test("collapsing an expanded job list forgets it again", () => {
+  const panel = focusPanelSandbox()
+  panel.state.focus = [linkedFocus()]
+  panel.renderFocus()
+  jobToggle(panel.list, "foc-linked").click()
+  assert.deepEqual([...panel.expanded], ["foc-linked"])
+  jobToggle(panel.list, "foc-linked").click()
+  panel.renderFocus()
+  assert.deepEqual([...panel.expanded], [], "the second click folds the list and drops the id")
+  assert.equal(jobList(panel.list, "foc-linked").hidden, true, "the folded list stays folded across a poll")
+})
+
+test("a focus that disappears from the data is forgotten", () => {
+  const panel = focusPanelSandbox()
+  panel.state.focus = [linkedFocus(), linkedFocus("foc-gone")]
+  panel.renderFocus()
+  jobToggle(panel.list, "foc-linked").click()
+  jobToggle(panel.list, "foc-gone").click()
+  assert.deepEqual([...panel.expanded].sort(), ["foc-gone", "foc-linked"], "both ids are remembered while both focus rows exist")
+  panel.state.focus = [linkedFocus()]
+  panel.renderFocus()
+  assert.deepEqual([...panel.expanded], ["foc-linked"], "the id of a focus that left the data is dropped")
+  assert.equal(jobList(panel.list, "foc-linked").hidden, false, "the surviving focus is still expanded")
 })
