@@ -162,7 +162,7 @@ export function scanCssDeclarations(css: string): Declaration[] {
   return declarations
 }
 
-const TOKEN_SELECTOR = /^:root(?:\[[^\]]*\]|:[a-z-]+(?:\([^)]*\))?)*$/
+const TOKEN_SELECTOR = /^:root(?:\[data-theme=(?:"(?:light|dark)"|light|dark)\]|:not\(\[data-theme=(?:"light"|light)\]\))?$/
 
 function isTokenBlock(declaration: Declaration): boolean {
   const own = declaration.ancestors[declaration.ancestors.length - 1]
@@ -571,6 +571,24 @@ test("an attribute-scoped :root holds tokens, but its descendants do not", () =>
     [':root[data-theme="dark"] .card, :root { color: #ffffff; }'].join("\n"),
   )
   assert.equal(colorViolations(denied, "denied.css").length, 1, "one offending selector in a list is still a violation")
+})
+
+test("only the :root forms DESIGN.md names may open a token block", () => {
+  const unauthorized = fixtureSource(
+    "unauthorized.css",
+    [
+      ':root[data-anything="x"] { --bg: #000000; }',
+      ":root:hover { --bg: #000000; }",
+      ':root[data-theme="purple"] { --bg: #000000; }',
+      ':root[data-theme="dark"] { --bg: #000000; }',
+      ':root:not([data-theme="light"]) { --bg: #000000; }',
+    ].join("\n"),
+  )
+  assert.deepEqual(
+    colorViolations(unauthorized, "unauthorized.css").map((violation) => violation.line),
+    [1, 2, 3],
+    "an attribute or pseudo-class DESIGN.md does not name must not buy a token block",
+  )
 })
 
 test("an id selector that looks like a short hex is not a color", () => {

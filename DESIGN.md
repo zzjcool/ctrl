@@ -81,10 +81,12 @@ content below without moving its neighbours' rhythm.
 
 ## 7. Tokens (the enforced contract)
 
-Declared once in `src/web/public/styles.css`; every other rule consumes them. A guard test
-(`tests/unit/design-guard.test.ts`) fails the build when a rule outside the declaration block
-writes a raw color, an off-scale font size, an off-grid spacing value, an off-scale radius, or a
-gradient.
+Declared once per theme in `src/web/public/styles.css`; every other rule consumes them. Only
+three blocks may declare them: `:root`, the system dark block (`:root:not([data-theme="light"])`
+under `prefers-color-scheme`), and the pin `:root[data-theme="dark"]`, which repeats the system
+dark palette verbatim. A guard test (`tests/unit/design-guard.test.ts`) fails the build when a rule
+outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
+off-scale radius, or a gradient.
 
 | Token | Value |
 | --- | --- |
