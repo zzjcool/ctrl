@@ -85,6 +85,7 @@ function sandboxSource(): string {
     "const FOCUS_MAX = 10",
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
+    "const expandedFocusJobs = new Set()",
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("numberOf"),

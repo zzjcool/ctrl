@@ -120,6 +120,7 @@ const sandboxSource = [
   constSource("const FOCUS_CHAIN_DEPTH"),
   constSource("const FOCUS_FETCH_LIMIT"),
   constSource("const FOCUS_FINISHED"),
+  constSource("const expandedFocusJobs"),
   constSource("let focusBusy"),
   functionSource("el"),
   functionSource("oneLine"),
