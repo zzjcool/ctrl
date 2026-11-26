@@ -134,6 +134,10 @@ export class JobRunner {
     return new Set(this.children.values())
   }
 
+  liveJobIds(): Set<string> {
+    return new Set(this.children.keys())
+  }
+
   workerArgv(input: { id: string; task: string; model?: string; thinking?: string }): string[] {
     const argv = ["-p", input.task]
     const provider = nonEmpty(this.piProvider)

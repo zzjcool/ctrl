@@ -354,10 +354,18 @@ function safeSelfEdit(read: () => SelfEditStatus | undefined): SelfEditStatus | 
   }
 }
 
-function runningWorkers(ctx: AppContext): number {
-  const spawned = safeCount(() => ctx.jobs.livePids().size)
-  const attached = ctx.liveJobs === undefined ? 0 : safeCount(() => ctx.liveJobs?.jobs().length ?? 0)
-  return spawned + attached
+export function runningWorkers(ctx: AppContext): number {
+  const ids = new Set<string>(safeIds(() => ctx.jobs.liveJobIds()))
+  for (const id of safeIds(() => ctx.liveJobs?.jobs() ?? [])) ids.add(id)
+  return ids.size
+}
+
+function safeIds(read: () => Iterable<string>): string[] {
+  try {
+    return [...read()]
+  } catch {
+    return []
+  }
 }
 
 function uptimeSeconds(): number {

@@ -97,6 +97,18 @@ function waitMs(value: unknown): number {
   return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), requested))
 }
 
+function delegateWaitMs(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DELEGATE_WAIT_MS
+  return Math.min(waitMs(value), DELEGATE_MAX_WAIT_MS)
+}
+
+function workerLimitLine(maxWorkers: number): string {
+  return (
+    `At most ${maxWorkers} ${maxWorkers === 1 ? "worker runs" : "workers run"} at once; past that the task waits ` +
+    "in a queue and starts by itself when a slot frees up."
+  )
+}
+
 function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
@@ -141,6 +153,7 @@ export function renderJobStatus(
 
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   const { runner, agentHome, db } = opts
+  const maxWorkers = runner.maxWorkers
 
   return [
     {
@@ -151,8 +164,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         "You cannot edit files or run commands yourself: reading, searching, running tests and " +
         "editing all happen in the worker. The job runs in the background: you are woken with a " +
         "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
-        "tell the user it is running and end your turn. At most 3 workers run at once; past that the task waits " +
-        "in a queue and starts by itself when a slot frees up.",
+        `tell the user it is running and end your turn. ${workerLimitLine(maxWorkers)}`,
       parameters: schema(
         {
           task: {
@@ -172,7 +184,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             type: "integer",
             minimum: 0,
             maximum: DELEGATE_MAX_WAIT_MS,
-            description: `Block this many ms for a fast job to finish before returning (default ${DELEGATE_WAIT_MS}: return at once with the job id).`,
+            description:
+              `Block this many ms (max ${DELEGATE_MAX_WAIT_MS}) for a fast job to finish before returning. ` +
+              `Default ${DELEGATE_WAIT_MS}: return at once with the job id.`,
           },
         },
         ["task"],
@@ -203,7 +217,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             }
           }
 
-          const wait = Math.min(waitMs(args.wait), DELEGATE_MAX_WAIT_MS)
+          const wait = delegateWaitMs(args.wait)
           const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
           if (job === undefined || job.state === "running") {
             return {
