@@ -216,6 +216,7 @@ const els = {
   schedulerItem: document.getElementById("status-scheduler-item"),
   schedulerValue: document.getElementById("status-scheduler"),
   panelToggle: document.getElementById("panel-toggle"),
+  sideClose: document.getElementById("side-close"),
   panelBackdrop: document.getElementById("panel-backdrop"),
   connDot: document.getElementById("conn-dot"),
   connText: document.getElementById("conn-text"),
@@ -3169,6 +3170,10 @@ function bind() {
 
   els.loadBtn.addEventListener("click", () => {
     void loadEarlier()
+  })
+
+  els.sideClose.addEventListener("click", () => {
+    setPanelOpen(false)
   })
 
   els.panelToggle.addEventListener("click", () => {

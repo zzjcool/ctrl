@@ -319,7 +319,7 @@ test("the placeholder stays bare and the keyboard hint lives on the hint line on
   assert.match(appJs, /["']change["']/, "app.js must listen for media query changes")
 })
 
-test("the open focus panel keeps its toggle tappable on mobile", () => {
+test("an open sidebar hides the menu button that would otherwise sit on top of it", () => {
   const block = mediaBlock("(max-width: 900px)")
   const toggle = declarationsFor("body.panel-open .panel-toggle", block.body)
 
@@ -328,37 +328,48 @@ test("the open focus panel keeps its toggle tappable on mobile", () => {
     "body.panel-open .panel-toggle is missing from the (max-width: 900px) block",
   )
   assert.ok(
-    hasDeclaration(toggle, "position", "relative"),
-    `the open panel toggle must be positioned to escape the overlay, got: ${toggle.join(" | ")}`,
+    hasDeclaration(toggle, "visibility", "hidden"),
+    `the menu button must not float above the drawer it opens, got: ${toggle.join(" | ")}`,
   )
-  assert.ok(
-    firstNumber(toggle, "z-index") !== undefined,
-    `the open panel toggle must set a z-index, got: ${toggle.join(" | ")}`,
+  assert.equal(
+    firstNumber(toggle, "z-index"),
+    undefined,
+    "the open menu button must not be lifted above the drawer with a z-index",
   )
 })
 
-test("the open focus panel toggle stacks above the overlay but below the drawer", () => {
+test("the drawer carries its own close button so hiding the menu stays reversible", () => {
+  const head = html.slice(html.indexOf('class="side-head"'))
+  const close = head.slice(0, head.indexOf("</div>"))
+
+  assert.match(close, /id="side-close"/, "the sidebar head must carry a close button")
+  assert.match(close, /aria-label="关闭导航"/, "the close button needs an accessible name")
+  assert.match(appJs, /sideClose: document\.getElementById\("side-close"\)/, "app.js must hold the close button")
+  assert.match(
+    appJs,
+    /els\.sideClose\.addEventListener\("click", \(\) => \{\s*setPanelOpen\(false\)/,
+    "clicking the close button must close the drawer",
+  )
+})
+
+test("the drawer stacks above the scrim and the dialogs above the drawer", () => {
   const block = mediaBlock("(max-width: 900px)")
   const toggleZ = firstNumber(declarationsFor("body.panel-open .panel-toggle", block.body), "z-index")
   const asideZ = firstNumber(declarationsFor(".aside", block.body), "z-index")
   const backdropZ = firstNumber(declarationsFor("body.panel-open .panel-backdrop", block.body), "z-index")
   const drawerZ = firstNumber(baseDeclarationsFor(".drawer"), "z-index")
 
-  assert.ok(toggleZ !== undefined, "the open panel toggle has no z-index")
+  assert.equal(toggleZ, undefined, "the open menu button must not carry a z-index of its own")
   assert.ok(asideZ !== undefined, "the mobile .aside has no z-index")
   assert.ok(backdropZ !== undefined, "the mobile .panel-backdrop has no z-index")
   assert.ok(
-    toggleZ > asideZ,
-    `panel toggle z-index ${toggleZ} must beat the aside ${asideZ} it is buried under`,
-  )
-  assert.ok(
-    toggleZ > backdropZ,
-    `panel toggle z-index ${toggleZ} must beat the backdrop ${backdropZ}`,
+    asideZ > backdropZ,
+    `the sidebar z-index ${asideZ} must sit above its scrim ${backdropZ}`,
   )
   if (drawerZ !== undefined) {
     assert.ok(
-      toggleZ < drawerZ,
-      `panel toggle z-index ${toggleZ} must stay below the drawer ${drawerZ}`,
+      drawerZ > asideZ,
+      `a dialog z-index ${drawerZ} must sit above the sidebar ${asideZ}`,
     )
   }
 })

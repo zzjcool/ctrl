@@ -975,12 +975,38 @@ body {
 }
 
 .side-head {
+  position: relative;
   padding: 16px 14px 12px;
   border-bottom: 1px solid var(--line);
 }
 
+.side-close {
+  display: none;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.side-close:hover {
+  border-color: var(--fg-mute);
+  color: var(--fg);
+}
+
 .side-brand {
   display: flex;
+  padding-right: 34px;
   align-items: baseline;
   gap: 6px;
   margin: 0 0 10px;
@@ -2483,8 +2509,11 @@ details > .side-title:hover {
   }
 
   body.panel-open .panel-toggle {
-    position: relative;
-    z-index: 45;
+    visibility: hidden;
+  }
+
+  .side-close {
+    display: inline-flex;
   }
 
   .drawer-title {
