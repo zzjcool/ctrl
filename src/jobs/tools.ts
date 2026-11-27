@@ -15,7 +15,7 @@ import {
   waitForJob,
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
-import { checkReadOnlyDeclaration } from "./write-guard.ts"
+import { checkDelegateDeclaration } from "./write-guard.ts"
 
 export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
 
@@ -161,9 +161,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       name: "delegate",
       timeoutMs: DELEGATE_TIMEOUT_MS,
       description:
-        "Hand a read-only task to a background pi worker and return immediately with a job id. " +
-        "Reading, searching and running tests happen in the worker. The task text must declare read-only " +
-        "within its opening (「只读」 or 「不要修改任何文件」); writing code belongs to self_edit. " +
+        "Hand a background pi worker a declared task and return immediately with a job id. " +
+        "Reading, searching and running tests happen in the worker. The task text must open by declaring " +
+        "either read-only (「只读」 or 「不要修改任何文件」) or a manual merge (「手工合并」); " +
+        "writing code belongs to self_edit. " +
         "The job runs in the background: you are woken with a " +
         "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
         `tell the user it is running and end your turn. ${workerLimitLine(maxWorkers)}`,
@@ -196,9 +197,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       async execute(args, ctx) {
         return await guard(async () => {
           const task = typeof args.task === "string" ? args.task : ""
-          const declaration = checkReadOnlyDeclaration(task)
+          const declaration = checkDelegateDeclaration(task)
           if (!declaration.ok) {
-            return { ok: false, output: declaration.reason ?? "delegate requires a read-only declaration" }
+            return { ok: false, output: declaration.reason }
           }
           const requested = typeof args.focus === "string" ? args.focus.trim() : ""
           const attribution = resolveDelegateFocus(db, requested)
