@@ -1842,19 +1842,18 @@ body {
 }
 
 .composer-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  position: relative;
+  display: block;
   min-width: 0;
 }
 
 .composer-input {
-  flex: 1 1 auto;
+  display: block;
   width: 100%;
   min-width: 0;
-  min-height: 46px;
+  min-height: 60px;
   max-height: var(--clamp-composer);
-  padding: 12px 16px;
+  padding: 16px 116px 16px 16px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--panel);
@@ -1876,15 +1875,17 @@ body {
 }
 
 .composer-row {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
+  gap: 8px;
   min-width: 0;
-  gap: 12px;
 }
 
 .composer-hint {
-  flex: 0 1 auto;
+  justify-self: end;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
@@ -1925,8 +1926,13 @@ body {
 }
 
 .btn-send {
-  margin-left: auto;
-  padding: 8px 20px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--accent);
@@ -1935,6 +1941,31 @@ body {
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   cursor: pointer;
+}
+
+.send-mark {
+  display: inline-flex;
+}
+
+.stop-mark {
+  display: none;
+}
+
+.btn-send.is-stop .send-mark {
+  display: none;
+}
+
+.btn-send.is-stop .stop-mark {
+  display: inline-flex;
+}
+
+.btn-send-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .btn-send:hover:not(:disabled) {
@@ -3113,14 +3144,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     line-height: 1.3;
   }
 
-  .composer-line {
-    gap: 8px;
-  }
-
-  .composer-row {
-    gap: 8px;
-  }
-
   .btn-send {
     flex-shrink: 0;
     white-space: nowrap;
@@ -3577,7 +3600,7 @@ body {
 
 .btn-send {
   border-radius: var(--radius-xs);
-  padding: var(--space-2) var(--space-5);
+  padding: 0;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
 }
