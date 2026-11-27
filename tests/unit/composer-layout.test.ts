@@ -143,12 +143,13 @@ test("the composer input fills the row and its action buttons float inside the r
   )
 })
 
-test("the send control is an icon button that keeps its touch target and both state marks", () => {
+test("the send control is a fixed 40px icon button carrying both state marks", () => {
   const send = declared(".btn-send")
   const width = pixels(send, "width")
   const height = pixels(send, "height")
   assert.ok(width !== undefined && height !== undefined, `.btn-send has no fixed size, got: ${send.join(" | ")}`)
-  assert.ok(width >= 44 && height >= 44, `the send target is ${width}x${height}px; the narrow-screen controls are 44px`)
+  assert.equal(width, 40, `the send target is ${width}px wide; the composer's controls share one 40/32px scale`)
+  assert.equal(height, 40, `the send target is ${height}px tall; it is inset inside the 48px field`)
   assert.equal(valueOf(send, "padding"), "0", `an icon button carries no label padding, got: ${send.join(" | ")}`)
 
   assert.match(html, /id="send"[\s\S]*?class="send-mark"[\s\S]*?data-icon="arrow-up"/, "the send state needs the arrow mark")
