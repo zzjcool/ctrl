@@ -72,6 +72,7 @@ import {
   schedulerExhaustedWhy,
   schedulerFailureKey,
 } from "./scheduler.ts"
+import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
@@ -339,15 +340,45 @@ export interface SchedulerDispatchWiring {
   runner: JobRunner
   agentHome: string
   workspace: string
+  selfEdit?: SelfEditGate
   planWorktree?: WorktreePlanner
   warn?: (line: string) => void
 }
 
 export function createSchedulerDispatch(
   wiring: SchedulerDispatchWiring,
-): (focusId: string, task: string) => Promise<string | undefined> {
+): (focusId: string, task: string, path?: SchedulerDispatchPath) => Promise<string | undefined> {
   const warn = wiring.warn ?? ((line: string) => process.stderr.write(`ctrl: ${line}\n`))
-  return async (focusId, task) => {
+  const startSelfEdit = async (focusId: string, task: string): Promise<string | undefined> => {
+    const gate = wiring.selfEdit
+    if (gate === undefined) {
+      warn(
+        `scheduler refused ${focusId}: the focus changes code and no self-edit gate is wired — ` +
+          "no worker is started, falling back to agent wake",
+      )
+      return undefined
+    }
+    const started = await gate.start(task, { focusId })
+    if (!started.ok || started.jobId === undefined) {
+      warn(`scheduler could not start a self-edit for ${focusId}: ${started.output}`)
+      return undefined
+    }
+    warn(
+      `scheduler self-edit ${started.jobId} on ${focusId} runs in ${started.worktree ?? gate.repoRoot}` +
+        (started.branch === undefined ? "" : ` (branch ${started.branch})`) +
+        " and lands as a proposal, never straight on main",
+    )
+    return started.jobId
+  }
+  return async (focusId, task, path) => {
+    if (path === "self-edit") {
+      try {
+        return await startSelfEdit(focusId, task)
+      } catch (error) {
+        warn(`scheduler could not start a self-edit for ${focusId}: ${errorMessage(error)} — falling back to agent wake`)
+        return undefined
+      }
+    }
     try {
       const isolation = await delegateInWorktree({
         agentHome: wiring.agentHome,
@@ -828,7 +859,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler worker count not saved: ${errorMessage(error)}\n`)
           }
         },
-        dispatch: createSchedulerDispatch({ runner, agentHome: ensured.home, workspace }),
+        dispatch: createSchedulerDispatch({ runner, agentHome: ensured.home, workspace, selfEdit: ctx.selfEdit }),
+        selfEditBusy: () => ctx.selfEdit.busy,
         jobAlive: (jobId) => runner.liveJobIds().has(jobId),
       },
       {

@@ -277,7 +277,7 @@ test("the scheduler wakes the agent instead of dispatching into the live checkou
   probeFiles(home)
   const runner = makeRunner(home)
   const warnings: string[] = []
-  const h = pumpHarness([item("foc-1")])
+  const h = pumpHarness([{ ...item("foc-1"), text: "只读 where am i" }])
   const scheduler = createScheduler(
     {
       ...h.deps,

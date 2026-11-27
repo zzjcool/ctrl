@@ -162,6 +162,10 @@ export interface GateWait {
 
 const NO_WAIT: GateWait = { waitedMs: 0, waitedForJobs: 0 }
 
+export interface SelfEditStartOptions {
+  focusId?: string
+}
+
 export interface SelfEditStart {
   ok: boolean
   output: string
@@ -332,7 +336,7 @@ export class SelfEditGate {
     return { proposal, diff: diff.length > MAX_DIFF_CHARS ? diff.slice(0, MAX_DIFF_CHARS) : diff }
   }
 
-  async start(task: string): Promise<SelfEditStart> {
+  async start(task: string, opts: SelfEditStartOptions = {}): Promise<SelfEditStart> {
     const trimmed = task.trim()
     if (trimmed === "") return { ok: false, output: "self_edit requires a non-empty task" }
     if (this.busy) {
@@ -348,6 +352,11 @@ export class SelfEditGate {
     if (current.startsWith(SELF_BRANCH_PREFIX)) {
       return { ok: false, output: `already on ${current} — return to ${this.baseBranch} before self_edit` }
     }
+
+    const attribution = resolveDelegateFocus(this.db, opts.focusId?.trim() ?? "")
+    if (attribution.error !== undefined) return { ok: false, output: attribution.error }
+    if (attribution.note !== undefined) this.warn(attribution.note)
+    const focusId = attribution.focusId
 
     const timestamp = this.now()
     const proposalId = selfEditProposalId(timestamp)
@@ -370,10 +379,6 @@ export class SelfEditGate {
       this.linkSupport(worktree)
     }
 
-    const attribution = resolveDelegateFocus(this.db, "")
-    if (attribution.error !== undefined) this.warn(`self-edit focus attribution skipped: ${attribution.error}`)
-    if (attribution.note !== undefined) this.warn(attribution.note)
-    const focusId = attribution.error === undefined ? attribution.focusId : undefined
     const reply = this.runner.delegate(
       { task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd, ...(focusId === undefined ? {} : { focusId }) },
       workerCwd,
