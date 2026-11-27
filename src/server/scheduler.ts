@@ -436,8 +436,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       const now = currentMs()
       lastTickAt = now
       ticksBySource[source] += 1
-      if (dispatchOnce(now, source)) return true
-      return pumpOnce(now, source)
+      const pumped = pumpOnce(now, source)
+      if (pumped !== "none") return true
+      return dispatchOnce(now, source)
     } catch (error) {
       deps.log(`scheduler tick failed: ${errorMessage(error)}`)
       return false
@@ -516,18 +517,18 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return true
   }
 
-  function pumpOnce(now: number, source: SchedulerTickSource): boolean {
-    if (deps.slots === undefined) return false
+  function pumpOnce(now: number, source: SchedulerTickSource): PumpOutcome {
+    if (deps.slots === undefined) return "none"
     try {
       const plan = planPump(now)
       if (plan.item === undefined) {
         notePump(now, plan.reason, plan.ready, plan.pumpable)
-        return false
+        return "none"
       }
       return startPump(now, source, plan)
     } catch (error) {
       deps.log(`scheduler pump failed: ${errorMessage(error)}`)
-      return false
+      return "none"
     }
   }
 
@@ -571,7 +572,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     now: number,
     source: SchedulerTickSource,
     plan: { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number },
-  ): boolean {
+  ): PumpOutcome {
     const { item, items, slots, day, ready, free } = plan
     const used = deps.readAttempts(item.id, day)
     const unlocked = unlockedBy(items, item.id)
@@ -607,7 +608,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     slots: SchedulerSlots,
     used: number,
     ready: number,
-  ): boolean {
+  ): PumpOutcome {
     const maxAttempts = currentMaxAttempts()
     claims.set(item.id, { at: now, jobId })
     pumped += 1
@@ -629,7 +630,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(
       `scheduler pump started worker ${jobId} on ${item.id} from ${source} (slot ${slots.running}/${slots.max}, attempt ${used + 1}/${cap})`,
     )
-    return true
+    return "worker"
   }
 
   function wakeInstead(
@@ -643,10 +644,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     ready: number,
     free: number,
     why: SchedulerPumpReason,
-  ): boolean {
+  ): PumpOutcome {
     if (!wakeAllowed(day)) {
       notePump(now, "wake-cap", ready, free)
-      return false
+      return "none"
     }
     const maxAttempts = currentMaxAttempts()
     const text = schedulerPumpMessage(item, slots, unlocked)
@@ -687,7 +688,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       pumpStartedAt = null
       claims.delete(item.id)
       notePump(now, "turn-running", ready, 0)
-      return false
+      return "none"
     }
     try {
       deps.writeAttempts(item.id, day, used + 1)
@@ -709,7 +710,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(
       `scheduler pump woke the agent from ${source} instead of dispatching ${item.id}: ${why} (slot ${slots.running}/${slots.max}, attempt ${used + 1}/${cap})`,
     )
-    return true
+    return "wake"
   }
 
   function notePump(now: number, reason: SchedulerPumpReason, ready: number, free: number): void {
@@ -1015,6 +1016,8 @@ interface PumpClaim {
   jobId?: string
   wake?: boolean
 }
+
+type PumpOutcome = "worker" | "wake" | "none"
 
 function logStateChange(gate: SchedulerLogGate, key: string, state: string): boolean {
   if (gate.states.get(key) === state) {

@@ -60,6 +60,7 @@ async function startCtrl(root: string, workspace: string, llm: ScriptedLlm): Pro
     dream: false,
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,
+    piBin: path.join(root, "pi-not-installed"),
     createLlm: () => llm.client,
   })
   return { running, llm, root, workspace }

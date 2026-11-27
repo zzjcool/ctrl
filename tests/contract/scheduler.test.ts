@@ -6,7 +6,7 @@ import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
 import { heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
-import { SCHEDULER_PREFIX, schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
+import { SCHEDULER_PREFIX, SCHEDULER_PUMP_PREFIX, schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
 interface ScriptedLlm {
@@ -65,6 +65,7 @@ async function startCtrl(
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,
     scheduler: { debounceMs: 10, cooldownMs: 500, ...scheduler },
+    piBin: path.join(root, "pi-not-installed"),
     createLlm: () => llm.client,
   })
   return { running, llm }
@@ -128,7 +129,7 @@ function metaIn(agentHome: string, key: string): string | undefined {
   }
 }
 
-test("a ready focus item becomes one [ctrl] 下一步 turn, and the heartbeat keeps its budget", async () => {
+test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its budget", async () => {
   const llm = scriptedLlm(["先把这一条推完", "不该有第二个回合"])
   const fixture = await startCtrl(llm)
   try {
@@ -141,12 +142,14 @@ test("a ready focus item becomes one [ctrl] 下一步 turn, and the heartbeat ke
 
     const settled = await waitFor(
       () => events(fixture),
-      (snapshot) => !snapshot.turn.running && userMessages(snapshot).some((text) => text.startsWith(SCHEDULER_PREFIX)),
+      (snapshot) =>
+        !snapshot.turn.running && userMessages(snapshot).some((text) => text.startsWith(SCHEDULER_PUMP_PREFIX)),
       "no scheduler turn reached /api/agent/events",
     )
-    const text = userMessages(settled).find((candidate) => candidate.startsWith(SCHEDULER_PREFIX)) as string
-    assert.ok(text.startsWith(`${SCHEDULER_PREFIX}把 scheduler 接上`), text)
-    assert.ok(text.includes("为什么现在能做：没有依赖"), text)
+    const text = userMessages(settled).find((candidate) => candidate.startsWith(SCHEDULER_PUMP_PREFIX)) as string
+    assert.ok(text.startsWith(`${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 3/3，worker 起不来`), text)
+    assert.match(text, /任务：把 scheduler 接上/u)
+    assert.match(text, /验收标准：回合真的发出来了/u)
     assert.equal(text.includes("做完能解锁"), false, "nothing depends on it yet")
 
     const stats = fixture.running.ctx.scheduler?.stats()
@@ -155,6 +158,14 @@ test("a ready focus item becomes one [ctrl] 下一步 turn, and the heartbeat ke
     assert.ok((stats?.notified ?? 0) >= 1)
     assert.equal(llm.calls.length, 1)
 
+    const pump = fixture.running.ctx.scheduler?.activity().pump
+    assert.equal(pump?.workersStarted, 0, "the pump tried a worker before it fell back to the wake")
+    assert.equal(
+      pump?.lastReason,
+      "dispatch-failed",
+      "a missing worker binary is why this focus went to the agent instead of a worker",
+    )
+
     const today = schedulerDay(Date.now())
     assert.equal(metaIn(fixture.running.ctx.agentHome, schedulerAttemptKey(focusId, today)), "1")
 
@@ -162,13 +173,14 @@ test("a ready focus item becomes one [ctrl] 下一步 turn, and the heartbeat ke
     await new Promise((resolve) => setTimeout(resolve, 200))
     assert.equal(llm.calls.length, 1, "the cooldown swallowed the second event")
     assert.equal(fixture.running.ctx.scheduler?.stats().dispatched, 1)
+    assert.equal(fixture.running.ctx.scheduler?.activity().pump.workersStarted, 0)
 
     const date = heartbeatDate(Date.now())
     assert.equal(metaIn(fixture.running.ctx.agentHome, heartbeatCounterKey(date)), undefined)
     assert.equal(
       fixture.running.ctx.heartbeat.tick(),
       false,
-      "the scheduler just dispatched, so the safety net stays shut",
+      "the scheduler just reached a focus, so the safety net stays shut",
     )
     assert.equal(metaIn(fixture.running.ctx.agentHome, heartbeatCounterKey(date)), undefined)
     assert.equal(llm.calls.length, 1)
@@ -207,7 +219,12 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
   } finally {
     process.stderr.write = original
     const snapshot = await events(fixture)
-    assert.equal(userMessages(snapshot).some((text) => text.startsWith(SCHEDULER_PREFIX)), false)
+    assert.equal(
+      userMessages(snapshot).some(
+        (text) => text.startsWith(SCHEDULER_PREFIX) || text.startsWith(SCHEDULER_PUMP_PREFIX),
+      ),
+      false,
+    )
     if (fixture.running.server.listening) await fixture.running.close()
   }
 })

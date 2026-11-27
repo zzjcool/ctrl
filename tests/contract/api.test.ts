@@ -264,6 +264,7 @@ async function startCtrl(opts: {
     piBin: opts.piBin,
     piProvider: "any-endpoint",
     maxWorkers: 3,
+    scheduler: { debounceMs: 60_000 },
     selfEdit: {
       repoRoot: opts.repo,
       verifyCommands: ["true"],
