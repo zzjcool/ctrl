@@ -4,6 +4,7 @@ import { getIntSetting } from "../settings/settings.ts"
 import type { ChildProcess } from "node:child_process"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { logFilterArgv } from "./log-filter.ts"
 import {
   countRunning,
   createJobPaths,
@@ -319,7 +320,7 @@ export class JobRunner {
       return { ok: false, output: `could not open ${paths.logPath}: ${errorMessage(error)}` }
     }
     try {
-      child = spawn(binary, args, {
+      child = spawn(process.execPath, logFilterArgv(binary, args), {
         cwd: input.cwd,
         detached: true,
         stdio: ["ignore", logFd, logFd],
