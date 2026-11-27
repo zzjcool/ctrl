@@ -5,6 +5,8 @@ import type { ChildProcess } from "node:child_process"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { logFilterArgv } from "./log-filter.ts"
+import { RepoLedger } from "./repo-ledger.ts"
+import type { LedgerOptions } from "./repo-ledger.ts"
 import {
   countRunning,
   createJobPaths,
@@ -45,6 +47,8 @@ export interface RunnerConfig {
   thinking?: string
 
   onExit?: (job: JobView) => void
+
+  repoLedger?: LedgerOptions
 }
 
 export interface DelegateInput {
@@ -109,6 +113,7 @@ export class JobRunner {
   onExit?: (job: JobView) => void
   private readonly model: string | undefined
   private readonly thinking: string | undefined
+  private readonly repoLedger: RepoLedger
 
   private readonly children = new Map<string, number>()
 
@@ -119,6 +124,7 @@ export class JobRunner {
     this.onExit = config.onExit
     this.model = nonEmpty(config.model)
     this.thinking = nonEmpty(config.thinking)
+    this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
   }
@@ -311,6 +317,7 @@ export class JobRunner {
     const paths = jobPaths(this.agentHome, input.id)
     const args = this.workerArgv(input)
     const waiting = readJobMeta(this.agentHome, input.id)?.queuedAt
+    const repoStart = this.repoLedger.start(input.id, input.cwd)
 
     let child: ChildProcess
     let logFd: number
@@ -331,6 +338,8 @@ export class JobRunner {
     }
 
     closeSync(logFd)
+    if (repoStart.warning !== undefined) appendNote(paths.logPath, `ctrl: ${repoStart.warning}`)
+    if (repoStart.alert !== undefined) appendNote(paths.logPath, repoStart.alert)
 
     const pid = child.pid ?? 0
     if (pid > 0) this.children.set(input.id, pid)
@@ -354,6 +363,7 @@ export class JobRunner {
       pid,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
+      ...(repoStart.alert === undefined ? {} : { repoStartAlert: repoStart.alert }),
     }
     try {
       writeJobMeta(this.agentHome, meta)
@@ -420,10 +430,14 @@ export class JobRunner {
       const meta = readJobMeta(this.agentHome, id)
       if (meta === undefined) return
       if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return
+      const repoExit = this.repoLedger.finish(id, meta.cwd)
+      if (repoExit.warning !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: ${repoExit.warning}`)
+      if (repoExit.alert !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, repoExit.alert)
       updateJobMeta(this.agentHome, id, {
         exitedAt: new Date().toISOString(),
         code: exit.code,
         signal: exit.signal,
+        ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
 
       const job = readJob(this.agentHome, id)

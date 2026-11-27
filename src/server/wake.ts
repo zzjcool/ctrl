@@ -4,6 +4,7 @@ import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.
 import type { JobView } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
+import { repoAlertText, stripRepoAlertLines } from "../jobs/repo-ledger.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -54,8 +55,11 @@ export function wakeText(job: JobView, agentHome = ""): string {
   const noisy = (code !== undefined && code !== 0) || signal !== undefined
   const exit = noisy && code !== undefined ? `, exit ${code}` : noisy && signal !== undefined ? `, signal ${signal}` : ""
   const head = `${WAKE_PREFIX} ${job.id} finished (${job.state}${exit}, ${formatElapsed(job.elapsedMs)}) — report the result to the user.`
+  const alert = repoAlertText(job)
   const tail = jobTail(agentHome, job)
-  return tail === "" ? head : `${head}\n\n${tail}`
+  const parts = alert === "" ? [head, tail] : [head, alert, tail]
+  const text = parts.filter((part) => part !== "").join("\n\n")
+  return text
 }
 
 function jobTail(agentHome: string, job: JobView): string {
@@ -64,7 +68,7 @@ function jobTail(agentHome: string, job: JobView): string {
   try {
     const log = readJobLog(agentHome, job.id, { lines: 0 })
     const rendered = renderStream(log.text, { maxLines: lines }).trimEnd()
-    const flat = rendered.replace(/\n{3,}/gu, "\n\n")
+    const flat = stripRepoAlertLines(rendered.replace(/\n{3,}/gu, "\n\n"), job).trimEnd()
     if (flat === "") return ""
     const clipped = flat.length <= WAKE_TAIL_CHARS ? flat : `…${flat.slice(flat.length - WAKE_TAIL_CHARS)}`
     return `last ${lines} lines:\n${clipped}`
@@ -92,7 +96,9 @@ function oneLine(text: string): string {
 export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentHome = ""): string {
   if (proposal === undefined) return wakeText(job, agentHome)
   if (proposal.status !== "open" && proposal.status !== "failed") return wakeText(job, agentHome)
-  return proposalWakeText(job, proposal)
+  const alert = repoAlertText(job)
+  const text = proposalWakeText(job, proposal)
+  return alert === "" ? text : `${text}\n\n${alert}`
 }
 
 export interface Waker {

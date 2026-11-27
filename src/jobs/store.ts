@@ -44,6 +44,10 @@ export interface JobMeta {
   orphanReason?: string
 
   recovered?: boolean
+
+  repoAlert?: string
+
+  repoStartAlert?: string
 }
 
 export interface JobView extends Omit<JobMeta, "startedAt"> {
@@ -137,6 +141,8 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (meta.orphaned === true) record.orphaned = true
   if (typeof meta.orphanReason === "string" && meta.orphanReason !== "") record.orphanReason = meta.orphanReason
   if (meta.recovered === true) record.recovered = true
+  if (typeof meta.repoAlert === "string" && meta.repoAlert !== "") record.repoAlert = meta.repoAlert
+  if (typeof meta.repoStartAlert === "string" && meta.repoStartAlert !== "") record.repoStartAlert = meta.repoStartAlert
 
   const tmp = `${paths.metaPath}.tmp`
   writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8")
@@ -177,6 +183,8 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (candidate.orphaned === true) meta.orphaned = true
     if (typeof candidate.orphanReason === "string" && candidate.orphanReason !== "") meta.orphanReason = candidate.orphanReason
     if (candidate.recovered === true) meta.recovered = true
+    if (typeof candidate.repoAlert === "string" && candidate.repoAlert !== "") meta.repoAlert = candidate.repoAlert
+    if (typeof candidate.repoStartAlert === "string" && candidate.repoStartAlert !== "") meta.repoStartAlert = candidate.repoStartAlert
     return meta
   } catch {
     return undefined

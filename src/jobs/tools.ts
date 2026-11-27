@@ -16,6 +16,7 @@ import {
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
 import { checkReadOnlyDeclaration } from "./write-guard.ts"
+import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
 
 export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
 
@@ -140,16 +141,21 @@ export function renderJobStatus(
   ]
   const hint = STATE_HINTS[job.state]
   if (hint !== undefined) header.push(`note: ${hint}`)
+  const alert = repoAlertText(job)
+  const heading = alert === "" ? header.join("\n") : `${header.join("\n")}\n${alert}`
 
   const log = readJobLog(agentHome, job.id, { lines: 0 })
   const full = opts.full === true
-  const rendered = renderStream(log.text, { maxLines: full ? 0 : (opts.lines ?? DEFAULT_TAIL_LINES) }).trimEnd()
+  const rendered = stripRepoAlertLines(
+    renderStream(log.text, { maxLines: full ? 0 : (opts.lines ?? DEFAULT_TAIL_LINES) }).trimEnd(),
+    job,
+  ).trimEnd()
   const clipped = full ? clipChars(rendered, MAX_OUTPUT_CHARS) : rendered
   const body = clipped === "" ? "(no output yet)" : clipped
   const truncation = full && clipped.length < rendered.length
     ? `\n(truncated to the last ${MAX_OUTPUT_CHARS} characters — ask for lines=N to page the tail)`
     : ""
-  return `${header.join("\n")}\n\n${body}${truncation}`
+  return `${heading}\n\n${body}${truncation}`
 }
 
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
