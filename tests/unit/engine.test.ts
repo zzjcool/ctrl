@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { SessionEvent, LlmCompleteRequest, LlmResponse, MemoryHit, ToolSpec } from "../../src/engine/durable.ts"
-import { createSession, executeTool, runAgent, type Session } from "../../src/engine/durable.ts"
+import { createSession, executeTool, openSession, runAgent, type Session } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { recordCompactionSummary } from "../../src/memory/window.ts"
 
@@ -443,4 +443,79 @@ test("a turn never recalls the message it is answering", async () => {
   )
   const recall = session.events().find((event) => event.type === "memory_recall")
   assert.deepEqual(recall?.data.memoryIds, ["event:0", "mem-1"])
+})
+
+test("a turn stores the reasoning it answered with on that message", async () => {
+  const { home, session } = await newSession()
+  const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])
+
+  await runAgent({ sessionId: "main", input: "q", session, llm, tools: [], cwd: "/w" })
+
+  const stored = openSession("main", { home })
+    .events()
+    .filter((event) => event.type === "assistant_message")
+    .at(-1)
+  assert.deepEqual(stored?.data, { text: "答案", thinking: "先想一步" })
+})
+
+test("a turn that reasoned nothing writes no thinking key", async () => {
+  const silent = await newSession()
+  const blank = await newSession()
+  await runAgent({
+    sessionId: "main",
+    input: "q",
+    session: silent.session,
+    llm: scriptedLlm([reply("答案")]).llm,
+    tools: [],
+    cwd: "/w",
+  })
+  await runAgent({
+    sessionId: "main",
+    input: "q",
+    session: blank.session,
+    llm: scriptedLlm([{ ...reply("答案"), thinking: "" }]).llm,
+    tools: [],
+    cwd: "/w",
+  })
+
+  for (const { home } of [silent, blank]) {
+    const stored = openSession("main", { home })
+      .events()
+      .filter((event) => event.type === "assistant_message")
+      .at(-1)
+    assert.equal(Object.hasOwn(stored?.data ?? {}, "thinking"), false, "an empty reasoning is absent, never an empty string")
+    assert.deepEqual(stored?.data, { text: "答案" })
+  }
+})
+
+test("the reasoning never travels back to the model", async () => {
+  const { session } = await newSession()
+  const { llm, requests } = scriptedLlm([
+    { ...reply("", [{ callId: "c1", name: "recall", args: { text: "x" } }]), thinking: "先想一步" },
+    { ...reply("答案"), thinking: "再想一步" },
+  ])
+  const tools: ToolSpec[] = [
+    {
+      name: "recall",
+      description: "search memory",
+      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+      async execute() {
+        return { ok: true, output: "hit" }
+      },
+    },
+  ]
+
+  await runAgent({ sessionId: "main", input: "q", session, llm, tools, cwd: "/w" })
+
+  const wire = requests[1]?.messages ?? []
+  const assistant = wire.filter((message) => message.role === "assistant")
+  assert.equal(assistant.length, 1, "the replay carries the message the turn already answered with")
+  assert.equal(JSON.stringify(wire).includes("先想一步"), false, "the reasoning is not replayed into the prompt")
+  for (const message of wire) {
+    assert.deepEqual(
+      Object.keys(message).filter((key) => /thinking|reasoning/i.test(key)),
+      [],
+      "no wire message carries a reasoning field",
+    )
+  }
 })

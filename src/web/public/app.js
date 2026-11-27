@@ -1543,6 +1543,10 @@ function buildRow(event) {
       const text = String(data.text ?? "")
       if (!text.trim()) return null
       row.classList.add("row-agent")
+      const thinking = typeof data.thinking === "string" ? data.thinking : ""
+      if (thinking !== "" && state.thinkingEl === null) {
+        body.appendChild(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block)
+      }
       renderProse(body, text)
       break
     }
@@ -1906,32 +1910,25 @@ const THINKING_LABEL_LIVE = "正在思考"
 const THINKING_LABEL_SETTLED = "思考"
 const THINKING_FOLD_MS = 1000
 
-function buildThinking() {
-  const row = el("div", "row row-agent row-thinking")
-  const time = document.createElement("time")
-  time.className = "row-time"
-  time.textContent = timeLabel(new Date())
-  const body = el("div", "row-body")
+function thinkingBlock(text, label) {
   const block = el("div", "thinking disclosure")
   const toggle = el("button", "thinking-title disclosure-head")
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
   toggle.innerHTML = iconMarkup("chevron-down", "thinking-mark")
-  const label = el("span", "thinking-label", THINKING_LABEL_LIVE)
-  toggle.appendChild(label)
+  const name = el("span", "thinking-label", label)
+  toggle.appendChild(name)
   const content = el("div", "disclosure-track")
   const clip = el("div", "disclosure-clip")
-  const text = el("p", "thinking-text disclosure-body")
-  clip.appendChild(text)
+  const body = el("p", "thinking-text disclosure-body")
+  body.textContent = text
+  clip.appendChild(body)
   content.appendChild(clip)
   block.append(toggle, content)
-  body.appendChild(block)
-  row.append(time, body)
-  const node = { row, block, toggle, label, content, text, manual: false, live: true, timer: 0, turnKey: "" }
   toggle.addEventListener("click", () => {
-    node.manual = true
-    stopThinkingFold(node)
     const open = toggle.getAttribute("aria-expanded") !== "true"
+    toggle.setAttribute("aria-expanded", open ? "true" : "false")
+    block.setAttribute("data-disclosure-open", open ? "true" : "false")
     if (open) {
       block.setAttribute("data-reader-open", "true")
       block.setAttribute("data-disclosure-uncapped", "true")
@@ -1939,7 +1936,34 @@ function buildThinking() {
       block.removeAttribute("data-reader-open")
       block.removeAttribute("data-disclosure-uncapped")
     }
-    setThinkingOpen(node, open)
+  })
+  return { block, toggle, label: name, content, text: body }
+}
+
+function buildThinking() {
+  const row = el("div", "row row-agent row-thinking")
+  const time = document.createElement("time")
+  time.className = "row-time"
+  time.textContent = timeLabel(new Date())
+  const body = el("div", "row-body")
+  const parts = thinkingBlock("", THINKING_LABEL_LIVE)
+  body.appendChild(parts.block)
+  row.append(time, body)
+  const node = {
+    row,
+    block: parts.block,
+    toggle: parts.toggle,
+    label: parts.label,
+    content: parts.content,
+    text: parts.text,
+    manual: false,
+    live: true,
+    timer: 0,
+    turnKey: "",
+  }
+  node.toggle.addEventListener("click", () => {
+    node.manual = true
+    stopThinkingFold(node)
   })
   return node
 }
@@ -1989,16 +2013,14 @@ function settleThinking() {
   const node = state.thinkingEl
   if (!node) return
   state.thinkingEl = null
-  if (node.live) {
-    node.live = false
-    node.label.textContent = THINKING_LABEL_SETTLED
-  }
+  node.live = false
+  node.label.textContent = THINKING_LABEL_SETTLED
   if (!node.manual) foldThinkingSoon(node)
 }
 
 function thinkingText() {
   const turn = state.turn
-  if (!turn || turn.running !== true || typeof turn.thinking !== "string") return ""
+  if (!turn || typeof turn.thinking !== "string") return ""
   return turn.thinking
 }
 

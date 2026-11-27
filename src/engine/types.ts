@@ -107,7 +107,7 @@ export type SessionEvent = EventEnvelope &
   (
     | { type: "session_created"; data: { cwd: string; model: string } }
     | { type: "user_message"; data: { text: string } }
-    | { type: "assistant_message"; data: { text: string; toolCalls?: ToolCall[] } }
+    | { type: "assistant_message"; data: { text: string; toolCalls?: ToolCall[]; thinking?: string } }
 
     | { type: "assistant_pending"; data: { model: string; step: number } }
     | { type: "tool_call"; data: { callId: string; name: string; args: unknown } }

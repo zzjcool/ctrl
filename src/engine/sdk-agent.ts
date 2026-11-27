@@ -257,6 +257,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
       session.appendAssistantMessage({
         text: answered.text,
         ...(answered.calls.length > 0 ? { toolCalls: answered.calls } : {}),
+        ...(response.thinking !== undefined && response.thinking !== "" ? { thinking: response.thinking } : {}),
       })
       opts.onDelta?.("", { reset: true })
     }
