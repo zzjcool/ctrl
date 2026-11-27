@@ -159,6 +159,7 @@ export interface SchedulerPumpState {
   lastPumpAt: number | null
   lastReason: SchedulerPumpReason | null
   lastReasonAt: number | null
+  wakeFallbacks: Partial<Record<SchedulerPumpReason, number>>
   workersStarted: number
   backoffFailures: number
   wakesToday: number
@@ -463,6 +464,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastPumpAt: number | null = null
   let pumpReason: SchedulerPumpReason | null = null
   let pumpReasonAt: number | null = null
+  const wakeFallbacks: Partial<Record<SchedulerPumpReason, number>> = {}
   let pumpReady = 0
   let pumpable = 0
   let tidyWakeAt: number | null = null
@@ -867,6 +869,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     lastPumpAt = now
     lastDispatchAt = now
     dispatched += 1
+    wakeFallbacks[why] = (wakeFallbacks[why] ?? 0) + 1
     pumpReason = why
     pumpReasonAt = now
     pumpReady = ready
@@ -1150,6 +1153,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
           lastPumpAt,
           lastReason: pumpReason,
           lastReasonAt: pumpReasonAt,
+          wakeFallbacks: { ...wakeFallbacks },
           workersStarted,
           backoffFailures: currentBackoff(),
           wakesToday: pumpDay === schedulerDay(currentMs()) ? pumpWakes : 0,

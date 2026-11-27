@@ -577,6 +577,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     "pumped",
     "ready",
     "wakeCap",
+    "wakeFallbacks",
     "wakesToday",
     "workersStarted",
   ])
@@ -594,6 +595,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   )
   assert.equal(scheduler.pump.backoffFailures, 2, "two failed pushes back a focus off for the day")
   assert.equal(scheduler.pump.wakeCap, 12, "the pump keeps a hard daily wake cap next to the slot check")
+  assert.deepEqual(scheduler.pump.wakeFallbacks, {}, "a fresh fixture has not fallen back to a wake yet")
   assert.equal(scheduler.pump.wakesToday, 0)
   assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
   assert.ok(Number.isFinite(scheduler.countersSince), `countersSince must be a real stamp: ${String(scheduler.countersSince)}`)
