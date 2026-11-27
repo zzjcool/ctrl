@@ -59,7 +59,7 @@ in the commit message — do not quietly break it.
 1. Geist everywhere (`--font-sans`). The Geist family's monospace member (`Geist Mono`) is allowed
    for ids, counters, logs and code; that is still Geist.
 2. Sizes and weights come from the scale in §7. Titles are 18px at 600–700; body is 16px or 14px
-   at 400–500. Nothing else exists.
+   at 400–500, and reading text is `--text-read`: 16px, 15px below 620px. Nothing else exists.
 3. Primary text `#181818` (light) / `#F5F5F7` (dark); secondary text `#6A6A6A` (light) /
    `#86868B` (dark). Numerals use `font-variant-numeric: tabular-nums` so counts do not jitter.
 4. Titles are heavier and darker than body. Body is lighter in weight and in color. Never the
@@ -97,10 +97,15 @@ content below without moving its neighbours' rhythm.
 Declared once per theme in `src/web/public/styles.css`; every other rule consumes them. Only
 three blocks may declare them: `:root`, the system dark block (`:root:not([data-theme="light"])`
 under `prefers-color-scheme`), and the pin `:root[data-theme="dark"]`, which repeats the system
-dark palette verbatim. A guard test (`tests/unit/design-guard.test.ts`) fails the build when a rule
+dark palette verbatim. The one typographic width exception is `--text-read`, redeclared in the
+`:root` of the `@media (max-width: 620px)` block that also narrows `--time-col`: reading text steps
+down there and nowhere else, and no other `--text-*` token answers a media query. The layout
+tokens outside this table (`--rail`, `--time-col`, `--content-max`) are not type and may. A guard
+test (`tests/unit/design-guard.test.ts`) fails the build when a rule
 outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
 off-scale radius, a gradient, a duration that is not a `--motion-*` token, or a `max-height` that is
-not a `--clamp-*` token or `none`.
+not a `--clamp-*` token or `none`, and it fails when a media query touches a `--text-*` token other
+than `--text-read`, or when `--text-body` stops being 16px in any palette.
 
 A `var(--x)` reference is a claim on one of those three blocks, and a claim nobody honours is a
 defect: an undeclared custom property makes its declaration invalid at computed-value time, so the
@@ -118,6 +123,7 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--space-1` … `--space-8` | `4 8 12 16 24 32 48 64` px |
 | `--radius-xs/sm/md/lg/xl` | `8 12 16 24 40` px |
 | `--text-title/body/small/micro` | `18 16 14 12` px |
+| `--text-read` | `16px`, `15px` under `max-width: 620px` |
 | `--weight-regular/medium/semibold/bold` | `400 500 600 700` |
 | `--motion-fast` / `--motion-base` | `120ms` / `170ms` |
 | `--motion-pulse` | `1.5s` |
@@ -139,6 +145,12 @@ back onto the accent value or picks up a hue of its own.
 
 `--text-micro` (12px) is for counters, ids and log text only. It is never used for a label or a
 sentence.
+
+`--text-read` is the size of what the user reads: `.row-body`, which carries the user's own
+message, the markdown prose, the lists, the quotes and the tables inside it. It is 16px on a wide
+screen, so nothing changes there, and 15px below 620px, which is the only place it is redeclared.
+It is not a control size: a text input stays on `--text-body` (16px), because the 16px floor is
+what stops iOS Safari from zooming the page on focus (`tests/unit/mobile-input-zoom.test.ts`).
 
 Motion and clamp are not theme decisions, so they are declared once in `:root` and never repeated
 in the two dark blocks.

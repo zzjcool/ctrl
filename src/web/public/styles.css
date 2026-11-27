@@ -22,6 +22,7 @@
 
   --text-title: 18px;
   --text-body: 16px;
+  --text-read: 16px;
   --text-small: 14px;
   --text-micro: 12px;
 
@@ -479,6 +480,7 @@ body {
 
 .row-body {
   min-width: 0;
+  font-size: var(--text-read);
 }
 
 .sep {
@@ -2985,6 +2987,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 @media (max-width: 620px) {
   :root {
     --time-col: 58px;
+    --text-read: 15px;
   }
 
   .bar {
@@ -3216,6 +3219,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .row-agent .prose h2 { font-size: var(--text-body); }
 .row-agent .prose h3 { font-size: var(--text-body); }
 .row-agent .prose h4 { font-size: var(--text-small); color: var(--fg-dim); }
+.row-body h2 { font-size: var(--text-title); }
 
 .row-agent .prose strong {
   color: var(--fg);
@@ -3583,7 +3587,7 @@ body {
 }
 
 .row-body .prose {
-  font-size: var(--text-body);
+  font-size: var(--text-read);
   line-height: 1.7;
 }
 

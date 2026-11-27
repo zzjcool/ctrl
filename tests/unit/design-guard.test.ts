@@ -1008,6 +1008,38 @@ test("every src/web/public stylesheet types with the --text-* tokens", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
+test("the transcript reads on --text-read and its headings on --text-title", () => {
+  const styled = scanCssDeclarations(requirePublic("styles.css"))
+  const valuesOf = (selector: string): string[] =>
+    styled
+      .filter((declaration) => declaration.property === "font-size")
+      .filter((declaration) => declaration.ancestors[declaration.ancestors.length - 1] === selector)
+      .map((declaration) => declaration.value)
+  assert.deepEqual(valuesOf(".row-body"), ["var(--text-read)"], "§3.2: the row body reads on --text-read")
+  assert.deepEqual(valuesOf(".row-body .prose"), ["var(--text-read)"], "§3.2: markdown prose reads on --text-read")
+  assert.deepEqual(valuesOf(".row-body h2"), ["var(--text-title)"], "§3.2: a markdown h2 is a title, not a browser default")
+})
+
+test("only --text-read answers a media query, and --text-body keeps its 16px floor", () => {
+  const styled = scanCssDeclarations(requirePublic("styles.css"))
+  const stepDown = styled
+    .filter((declaration) => declaration.property.startsWith("--text-"))
+    .filter((declaration) => declaration.ancestors.some((ancestor) => ancestor.startsWith("@media")))
+  assert.deepEqual(
+    stepDown.map((declaration) => `${declaration.ancestors.join(" ")} | ${declaration.property}: ${declaration.value}`),
+    ["@media (max-width: 620px) :root | --text-read: 15px"],
+    "§7: reading text is the only type token a width query may redeclare",
+  )
+  const palettes = declaredTokens(requirePublic("styles.css"))
+  for (const palette of PALETTES) {
+    assert.equal(
+      palettes[palette].get("--text-body"),
+      "16px",
+      `the ${palette} --text-body is not 16px; that px is the floor iOS Safari needs before it zooms a focused input`,
+    )
+  }
+})
+
 test("every src/web/public stylesheet rounds to the radius scale", () => {
   const violations = violationsAcross(publicFiles(".css"), radiusViolations)
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
