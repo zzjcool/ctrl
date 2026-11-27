@@ -1842,6 +1842,7 @@ body {
 }
 
 .composer-line {
+  grid-area: 1 / 1;
   position: relative;
   display: block;
   min-width: 0;
@@ -1885,7 +1886,11 @@ body {
 }
 
 .composer-hint {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: center;
   justify-self: end;
+  margin-right: 116px;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
@@ -1893,6 +1898,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.composer-box:has(.composer-input:not(:placeholder-shown)) .composer-hint {
+  visibility: hidden;
 }
 
 .btn-attach {
