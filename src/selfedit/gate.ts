@@ -5,6 +5,8 @@ import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
+import { recordMerge } from "../memory/merge-audit.ts"
+import type { MergeAuditInput } from "../memory/merge-audit.ts"
 import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
 import {
   DEFAULT_PROPOSAL_LIMIT,
@@ -106,6 +108,8 @@ export const RESTART_DELAY_MS = 500
 
 export const SUPPORT_DIRS = ["node_modules"]
 
+export const APPLY_MERGED_BY = "apply_proposal"
+
 export const RESTART_RETRY_MS = 5_000
 
 export const MAX_RESTART_DEFERRALS = 60
@@ -129,6 +133,8 @@ export interface SelfEditRunner {
   delegate(input: { task: string; cwd?: string; focusId?: string }, fallbackCwd: string): { ok: boolean; output: string; id?: string }
 }
 
+export type MergeRecorder = (db: DatabaseSync, input: MergeAuditInput) => unknown
+
 export interface SelfEditGateOptions {
   repoRoot: string
   runner: SelfEditRunner
@@ -146,6 +152,7 @@ export interface SelfEditGateOptions {
   now?: () => Date
   experience?: ExperienceRunner
   worktree?: boolean
+  audit?: MergeRecorder
 }
 
 export interface GateWait {
@@ -247,6 +254,7 @@ export class SelfEditGate {
   private readonly useWorktree: boolean
   private readonly warn: (message: string) => void
   private readonly now: () => Date
+  private readonly audit: MergeRecorder
   private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
   private restartQueued = false
@@ -277,6 +285,7 @@ export class SelfEditGate {
     this.restartBusy = opts.restartBusy
     this.warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     this.now = opts.now ?? (() => new Date())
+    this.audit = opts.audit ?? recordMerge
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
   }
 
@@ -525,6 +534,17 @@ export class SelfEditGate {
 
     const mergedCommit = await gitRevParse(this.repoRoot, "HEAD")
     const at = this.now().toISOString()
+    if (mergedCommit !== undefined) {
+      this.recordAudit(db, {
+        mergedSha: mergedCommit,
+        proposalId: id,
+        branch: proposal.branch,
+        mergedBy: APPLY_MERGED_BY,
+        mergedAt: at,
+        reason: proposal.reason ?? null,
+        verifyResult: verifySummary(proposal.tests),
+      })
+    }
     const stored =
       updateProposal(db, id, {
         status: "applied",
@@ -538,6 +558,14 @@ export class SelfEditGate {
       this.warn(`could not queue the post-apply wake for ${id}: ${errorMessage(error)}`)
     }
     return stored
+  }
+
+  private recordAudit(db: DatabaseSync, input: MergeAuditInput): void {
+    try {
+      this.audit(db, input)
+    } catch (error) {
+      this.warn(`could not record the merge audit for ${input.proposalId}: ${errorMessage(error)}`)
+    }
   }
 
   private async protection(proposal: Proposal): Promise<string | undefined> {
@@ -1040,6 +1068,14 @@ function jobFailure(exit: SelfEditExit): string | undefined {
   if (typeof exit.signal === "string" && exit.signal !== "") return `worker exited on signal ${exit.signal}`
   if (typeof exit.code === "number" && exit.code !== 0) return `worker exited with code ${exit.code}`
   return undefined
+}
+
+export function verifySummary(tests: ProposalTests | undefined): string {
+  return VERIFY_SLOTS.map((slot) => {
+    const result = tests?.[slot]
+    if (result === undefined) return `${slot}=missing`
+    return `${slot}=${result.ok === true ? "ok" : "fail"}`
+  }).join(" ")
 }
 
 export function fourGreen(tests: ProposalTests | undefined): boolean {
