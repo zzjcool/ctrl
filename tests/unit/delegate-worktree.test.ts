@@ -5,10 +5,16 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
-import { delegateWorktreeRoot, planDelegateWorktree, readWorktreeMode } from "../../src/jobs/delegate-worktree.ts"
+import {
+  delegateInWorktree,
+  delegateWorktreeRoot,
+  isDelegateRefusal,
+  planDelegateWorktree,
+  readWorktreeMode,
+} from "../../src/jobs/delegate-worktree.ts"
 import type { WorktreeOptions } from "../../src/jobs/delegate-worktree.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { listJobIds, readJobMeta } from "../../src/jobs/store.ts"
+import { listJobIds, readJobMeta, recordDelegateWorktree } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import type { CommandResult, RunCommandFn } from "../../src/selfedit/git.ts"
 import { git } from "../../src/selfedit/git.ts"
@@ -320,4 +326,90 @@ test("the delegate schema exposes worktree auto|on|off and defaults to auto", as
   const refused = await tool.execute({ task: "只读 wrong value", worktree: "maybe" }, toolContext(home))
   assert.equal(refused.ok, false)
   assert.deepEqual(listJobIds(home), [])
+})
+
+test('off keeps the live checkout even when the caller demands isolation', async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const isolation = await delegateInWorktree({
+    cwd: repo,
+    task: "只读 stay put",
+    mode: "off",
+    agentHome: home,
+    requireIsolation: true,
+  })
+  if (isDelegateRefusal(isolation)) assert.fail(isolation.refused)
+  assert.equal(real(isolation.cwd), real(repo))
+  assert.equal(isolation.worktree, undefined)
+  assert.equal(isolation.task, "只读 stay put", "no boundary line is added without a worktree")
+  assert.equal(existsSync(path.join(home, "worktrees")), false)
+})
+
+test('isolation required refuses a git work tree whose worktree cannot be created', async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const isolation = await delegateInWorktree({
+    cwd: repo,
+    task: "只读 must be isolated",
+    agentHome: home,
+    requireIsolation: true,
+    planner: async (options) =>
+      await planDelegateWorktree({
+        ...options,
+        create: () => {
+          throw new Error("no branch today")
+        },
+      }),
+  })
+  if (!isDelegateRefusal(isolation)) assert.fail("the live checkout must be refused")
+  assert.match(isolation.refused, /no branch today/u)
+  assert.match(isolation.refused, /must not run there/u)
+})
+
+test('isolation required keeps a plain directory in place because it has no checkout to pollute', async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const work = await scratchDir("ctrl-delegate-wt-plain-")
+  const isolation = await delegateInWorktree({
+    cwd: work,
+    task: "只读 run here",
+    agentHome: home,
+    requireIsolation: true,
+  })
+  if (isDelegateRefusal(isolation)) assert.fail(isolation.refused)
+  assert.equal(real(isolation.cwd), real(work))
+  assert.equal(isolation.worktree, undefined)
+})
+
+test("on still refuses a plain directory when isolation is required", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const work = await scratchDir("ctrl-delegate-wt-plain-")
+  const isolation = await delegateInWorktree({
+    cwd: work,
+    task: "只读 must be isolated",
+    mode: "on",
+    agentHome: home,
+    requireIsolation: true,
+  })
+  if (!isDelegateRefusal(isolation)) assert.fail("on must not fall back to a plain directory")
+  assert.match(isolation.refused, /refusing to dispatch/u)
+})
+
+test("the shared path opens the task with the boundary and records the worktree in the job meta", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(true)
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const isolation = await delegateInWorktree({ cwd: repo, task: "只读 where am i", agentHome: home })
+  if (isDelegateRefusal(isolation)) assert.fail(isolation.refused)
+  assert.match(isolation.task, /^\[工作目录\] 你已在 /u)
+  assert.notEqual(real(isolation.cwd), real(repo))
+  const reply = runner.delegate({ task: isolation.task, cwd: isolation.cwd }, repo)
+  assert.equal(reply.ok, true, reply.output)
+  assert.equal(typeof reply.id, "string")
+  running.push({ runner, id: reply.id as string })
+  assert.deepEqual(recordDelegateWorktree(home, reply.id as string, isolation.worktree), [])
+  const { meta } = await collect(runner, home)
+  assert.equal(meta.task, isolation.task)
+  assert.equal(meta.worktree, isolation.worktree)
+  assert.equal(meta.worktree, meta.cwd)
 })

@@ -27,6 +27,7 @@ export interface WorktreePlan {
   branch?: string
   warnings: string[]
   refusal?: string
+  inGitWorkTree?: boolean
 }
 
 export type WorktreeCreator = (repo: string, worktree: string, branch: string) => Promise<CommandResult>
@@ -200,18 +201,20 @@ export async function planDelegateWorktree(opts: WorktreeOptions): Promise<Workt
         cwd: opts.cwd,
         mode,
         warnings,
+        inGitWorkTree: false,
         refusal:
           `delegate worktree is "on" but ${opts.cwd} is not a git work tree — ` +
           'refusing to dispatch without the isolation you asked for (use worktree:"auto" or "off" to run in place)',
       }
     }
-    return { ...inPlace, warnings }
+    return { ...inPlace, warnings, inGitWorkTree: false }
   }
 
   const root = await repoRootOf(opts.cwd, opts)
   if (root === undefined) {
     return {
       ...inPlace,
+      inGitWorkTree: true,
       warnings: [...warnings, `could not resolve the repository root of ${opts.cwd} — the worker runs in place`],
     }
   }
@@ -220,13 +223,76 @@ export async function planDelegateWorktree(opts: WorktreeOptions): Promise<Workt
   const branch = `${DELEGATE_BRANCH_PREFIX}${id}`
   const worktree = join(delegateWorktreeRoot(opts.agentHome, root), id)
   const created = await createWorktree(root, worktree, branch, opts)
-  if (!created.ok) return { ...inPlace, root, branch, warnings: [...warnings, created.warning] }
+  if (!created.ok) {
+    return { ...inPlace, inGitWorkTree: true, root, branch, warnings: [...warnings, created.warning] }
+  }
   return {
     cwd: worktree,
     mode,
     root,
     worktree,
     branch,
+    inGitWorkTree: true,
     warnings: [...warnings, ...created.warnings],
+  }
+}
+
+export type WorktreePlanner = (opts: WorktreeOptions) => Promise<WorktreePlan>
+
+export interface DelegateIsolationInput {
+  cwd: string
+  task: string
+  agentHome?: string
+  mode?: unknown
+  planner?: WorktreePlanner
+  requireIsolation?: boolean
+}
+
+export interface DelegateIsolation {
+  cwd: string
+  task: string
+  mode: WorktreeMode
+  root?: string
+  worktree?: string
+  branch?: string
+  warnings: string[]
+}
+
+export type DelegateIsolationResult = DelegateIsolation | { refused: string }
+
+export function isDelegateRefusal(value: DelegateIsolationResult): value is { refused: string } {
+  return "refused" in value
+}
+
+export async function delegateInWorktree(input: DelegateIsolationInput): Promise<DelegateIsolationResult> {
+  const reading = readWorktreeMode(input.mode)
+  if (reading.error !== undefined) return { refused: reading.error }
+  const mode = reading.mode ?? "auto"
+  const plan = await (input.planner ?? planDelegateWorktree)({
+    cwd: input.cwd,
+    mode,
+    ...(input.agentHome === undefined ? {} : { agentHome: input.agentHome }),
+  })
+  if (plan.refusal !== undefined) return { refused: plan.refusal }
+  if (input.requireIsolation === true && plan.worktree === undefined && plan.inGitWorkTree === true) {
+    const detail = plan.warnings.length === 0 ? "the worktree could not be created" : plan.warnings.join("; ")
+    return {
+      refused:
+        `${detail} — ${input.cwd} is the live checkout, and a scheduler worker must not run there ` +
+        "unattended (fix the worktree or run the focus by hand)",
+    }
+  }
+  const isolation =
+    plan.worktree === undefined || plan.branch === undefined || plan.root === undefined
+      ? ""
+      : `${delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)}\n\n`
+  return {
+    cwd: plan.cwd,
+    task: `${isolation}${input.task}`,
+    mode,
+    ...(plan.root === undefined ? {} : { root: plan.root }),
+    ...(plan.worktree === undefined ? {} : { worktree: plan.worktree }),
+    ...(plan.branch === undefined ? {} : { branch: plan.branch }),
+    warnings: plan.warnings,
   }
 }

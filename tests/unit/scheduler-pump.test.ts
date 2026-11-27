@@ -95,7 +95,7 @@ interface Harness {
 
 interface HarnessOptions {
   startOk?: boolean
-  dispatch?: (focusId: string, task: string) => string | undefined
+  dispatch?: (focusId: string, task: string) => string | undefined | Promise<string | undefined>
 }
 
 function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: HarnessOptions = {}): Harness {
@@ -109,7 +109,7 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
   const workerCounts = new Map<string, number>()
   const exhausted: Array<{ id: string; why: string }> = []
   const cleared: string[] = []
-  const dispatch = (focusId: string, task: string): string | undefined => {
+  const dispatch = (focusId: string, task: string): string | undefined | Promise<string | undefined> => {
     if (opts.dispatch !== undefined) return opts.dispatch(focusId, task)
     dispatches.push({ focusId, task })
     const jobId = `job-${dispatches.length}`
@@ -343,6 +343,77 @@ test("a refused dispatch falls back to waking the agent and says dispatch-failed
     assert.equal(h.starts.length, 1)
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.equal(scheduler.activity().pump.workersStarted, 0)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a slow dispatch claims the focus before the job id exists", async () => {
+  const calls: string[] = []
+  let release: (jobId: string | undefined) => void = () => undefined
+  const h = harness(
+    [item("f1")],
+    {},
+    {
+      dispatch: (focusId) => {
+        calls.push(focusId)
+        return new Promise<string | undefined>((resolve) => {
+          release = resolve
+        })
+      },
+    },
+  )
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true, "the tick does not wait for the worktree")
+    assert.deepEqual(
+      scheduler.activity().pump.claimed,
+      ["f1"],
+      "the claim is set while the job id is still missing",
+    )
+    assert.equal(scheduler.activity().pump.workersStarted, 0, "no worker is counted before the job id exists")
+    assert.equal(scheduler.tick(), false, "a tick during the worktree wait starts nothing")
+    assert.equal(calls.length, 1, "the same focus is never dispatched twice")
+    assert.equal(h.starts.length, 0, "no scheduler turn starts while the worker is being created")
+    release("job-1")
+    await new Promise((done) => setTimeout(done, 0))
+    assert.equal(scheduler.activity().pump.workersStarted, 1, "the settled job is counted once")
+    assert.deepEqual(scheduler.activity().pump.claimed, ["f1"], "the claim now holds the job id")
+    assert.match(
+      h.logs.join("\n"),
+      /scheduler pump started worker job-1 on f1 from ticker/u,
+      "the dispatch line names the worker",
+    )
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a dispatch that cannot isolate its cwd wakes the agent instead of running in place", async () => {
+  const h = harness([item("f1")], {}, { dispatch: () => Promise.resolve(undefined) })
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    await new Promise((done) => setTimeout(done, 0))
+    assert.equal(h.starts.length, 1, "the fallthrough wake still answers the tick")
+    assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
+    assert.equal(scheduler.activity().pump.workersStarted, 0)
+    assert.equal(attemptsFor(h, "f1"), 1, "the wake is charged like any other pump attempt")
+    assert.deepEqual(scheduler.activity().pump.claimed, ["f1"])
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a dispatch promise that rejects falls through to the wake", async () => {
+  const h = harness([item("f1")], {}, { dispatch: () => Promise.reject(new Error("no branch today")) })
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    await new Promise((done) => setTimeout(done, 0))
+    assert.equal(h.starts.length, 1, "a rejected worktree plan still wakes the agent")
+    assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
+    assert.match(h.logs.join("\n"), /could not start a worker for f1: no branch today/u)
   } finally {
     scheduler.stop()
   }
