@@ -228,28 +228,30 @@
 
         <form class="composer" id="composer" autocomplete="off">
           <div class="composer-box">
-            <textarea
-              class="composer-input"
-              id="input"
-              rows="1"
-              placeholder="说点什么…"
-              spellcheck="false"
-              autocomplete="off"
-            ></textarea>
-            <div class="composer-row">
-              <button class="icon-btn btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图" aria-label="添加图片">
-                <span class="icon" data-icon="image" aria-hidden="true"></span>
-              </button>
-              <input
-                class="attach-input"
-                id="file"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                hidden
-              />
+            <div class="composer-line">
+              <textarea
+                class="composer-input"
+                id="input"
+                rows="1"
+                placeholder="说点什么…"
+                spellcheck="false"
+                autocomplete="off"
+              ></textarea>
               <span class="composer-hint" id="composer-hint">Shift+Enter 发送 · Enter 换行 · 可粘图</span>
-              <button class="btn-send" id="send" type="submit">发送</button>
+              <div class="composer-row">
+                <button class="icon-btn btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图" aria-label="添加图片">
+                  <span class="icon" data-icon="image" aria-hidden="true"></span>
+                </button>
+                <input
+                  class="attach-input"
+                  id="file"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  hidden
+                />
+                <button class="btn-send" id="send" type="submit">发送</button>
+              </div>
             </div>
           </div>
           <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
