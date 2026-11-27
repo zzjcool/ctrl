@@ -3199,27 +3199,26 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   font-weight: 600;
 }
 
-.row-agent .prose h1,
-.row-agent .prose h2,
-.row-agent .prose h3,
-.row-agent .prose h4 {
+.row-body h1,
+.row-body h2,
+.row-body h3,
+.row-body h4 {
   margin: 16px 0 8px;
   color: var(--fg);
   font-weight: 620;
   line-height: 1.35;
 }
 
-.row-agent .prose h1:first-child,
-.row-agent .prose h2:first-child,
-.row-agent .prose h3:first-child {
+.row-body h1:first-child,
+.row-body h2:first-child,
+.row-body h3:first-child {
   margin-top: 0;
 }
 
-.row-agent .prose h1 { font-size: var(--text-title); }
-.row-agent .prose h2 { font-size: var(--text-body); }
-.row-agent .prose h3 { font-size: var(--text-body); }
-.row-agent .prose h4 { font-size: var(--text-small); color: var(--fg-dim); }
+.row-body h1 { font-size: var(--text-title); }
 .row-body h2 { font-size: var(--text-title); }
+.row-body h3 { font-size: var(--text-body); }
+.row-body h4 { font-size: var(--text-small); color: var(--fg-dim); }
 
 .row-agent .prose strong {
   color: var(--fg);
@@ -3230,22 +3229,22 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   font-style: italic;
 }
 
-.row-agent .prose ul,
-.row-agent .prose ol {
+.row-body ul,
+.row-body ol {
   margin: 0 0 8px;
   padding-left: var(--space-5);
 }
 
-.row-agent .prose li {
+.row-body li {
   margin: 4px 0;
 }
 
-.row-agent .prose li > ul,
-.row-agent .prose li > ol {
+.row-body li > ul,
+.row-body li > ol {
   margin: 4px 0;
 }
 
-.row-agent .prose blockquote {
+.row-body blockquote {
   margin: 0 0 8px;
   padding: 4px 0 4px 12px;
   border-left: 2px solid var(--line-strong);
@@ -3258,13 +3257,13 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   text-underline-offset: 2px;
 }
 
-.row-agent .prose hr {
+.row-body hr {
   margin: 12px 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
 
-.row-agent .prose :not(pre) > code {
+.row-body p > code {
   padding: 4px 8px;
   border-radius: var(--radius-xs);
   background: var(--panel-2);
