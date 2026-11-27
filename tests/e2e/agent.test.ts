@@ -767,8 +767,11 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   const focusId = created.json.item.id as string
   assert.deepEqual(Object.keys(created.json.item).sort(), [
     "accept",
+    "attempts",
+    "backedOff",
     "blockedBy",
     "children",
+    "dispatchedToday",
     "id",
     "jobs",
     "parent",
@@ -778,7 +781,11 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "state",
     "text",
     "updatedAt",
+    "whyNotDispatchable",
   ])
+  assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
+  assert.equal(created.json.item.dispatchedToday, 0)
+  assert.equal(created.json.item.backedOff, false)
   assert.deepEqual(created.json.item.jobs, [])
   assert.deepEqual(created.json.item.proposals, [])
   assert.equal(created.json.item.ready, true)
@@ -798,8 +805,11 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(moved.json.item.accept, "三块数据都从 /api 能读到")
   assert.deepEqual(Object.keys(moved.json.item).sort(), [
     "accept",
+    "attempts",
+    "backedOff",
     "blockedBy",
     "children",
+    "dispatchedToday",
     "evidence",
     "id",
     "jobs",
@@ -810,6 +820,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "state",
     "text",
     "updatedAt",
+    "whyNotDispatchable",
   ])
   assert.equal(moved.json.item.why, undefined, "moving to doing does not invent a why")
   assert.equal(moved.json.item.reason, undefined, "moving to doing does not invent a reason")

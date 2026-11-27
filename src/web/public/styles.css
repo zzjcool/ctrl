@@ -1670,7 +1670,8 @@ body {
   color: var(--fg-faint);
 }
 
-.focus-blocked {
+.focus-blocked,
+.focus-why {
   grid-column: 2 / -1;
   padding-top: 4px;
   font-size: var(--text-micro);

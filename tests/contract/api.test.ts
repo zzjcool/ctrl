@@ -575,9 +575,9 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     "pumpable",
     "pumped",
     "ready",
-    "tokenBudget",
     "wakeCap",
     "wakesToday",
+    "workersStarted",
   ])
   assert.equal(scheduler.pump.enabled, true, "the server wires the worker slots into the pump")
   assert.equal(scheduler.pump.ready, 0, "a fixture without focus has nothing to pump")
@@ -586,9 +586,13 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   assert.deepEqual(scheduler.pump.claimed, [])
   assert.equal(scheduler.pump.lastPumpAt, null)
   assert.equal(scheduler.pump.lastReason, "no-ready", "the pump reports why it stayed quiet")
-  assert.equal(scheduler.pump.tokenBudget, 250_000, "the pump keeps its own daily billable cap")
+  assert.equal(
+    scheduler.pump.workersStarted,
+    0,
+    "the pump counts the workers it starts instead of carrying a token budget",
+  )
   assert.equal(scheduler.pump.backoffFailures, 2, "two failed pushes back a focus off for the day")
-  assert.equal(scheduler.pump.wakeCap, 12, "the pump keeps a hard daily wake cap next to the token budget")
+  assert.equal(scheduler.pump.wakeCap, 12, "the pump keeps a hard daily wake cap next to the slot check")
   assert.equal(scheduler.pump.wakesToday, 0)
   assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
   assert.ok(Number.isFinite(scheduler.countersSince), `countersSince must be a real stamp: ${String(scheduler.countersSince)}`)
@@ -953,8 +957,11 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   assert.deepEqual(created.json.item.children, [], "nobody follows it up yet")
   assert.deepEqual(Object.keys(created.json.item).sort(), [
     "accept",
+    "attempts",
+    "backedOff",
     "blockedBy",
     "children",
+    "dispatchedToday",
     "id",
     "jobs",
     "parent",
@@ -964,7 +971,12 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
     "state",
     "text",
     "updatedAt",
+    "whyNotDispatchable",
   ])
+  assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
+  assert.equal(created.json.item.dispatchedToday, 0, "a fresh focus has started no worker today")
+  assert.equal(created.json.item.backedOff, false)
+  assert.equal(created.json.item.whyNotDispatchable, null, "a ready focus with a free slot is dispatchable")
 
   await quiesce()
   fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 link me", focus: focusId } }] })

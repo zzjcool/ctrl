@@ -60,12 +60,12 @@ import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
-  DEFAULT_SCHEDULER_PUMP_TOKEN_BUDGET,
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
   createScheduler,
   schedulerAttemptKey,
   schedulerBudgetState,
+  schedulerDispatchKey,
   schedulerExhaustedNote,
   schedulerExhaustedWhy,
   schedulerFailureKey,
@@ -154,7 +154,6 @@ export interface SchedulerConfig {
   debounceMs?: number
   cooldownMs?: number
   maxAttemptsPerDay?: number
-  pumpTokenBudget?: number
   tickMs?: number
 }
 
@@ -740,6 +739,35 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler failure count not saved: ${errorMessage(error)}\n`)
           }
         },
+        readDispatches: (focusId, day) =>
+          withDb(memory, 0, (db) => {
+            const raw = readMeta(db, schedulerDispatchKey(focusId, day))
+            const parsed = raw === undefined ? 0 : Number.parseInt(raw, 10)
+            return Number.isFinite(parsed) ? parsed : 0
+          }),
+        writeDispatches: (focusId, day, n) => {
+          const db = memory.handle()
+          if (db === undefined) return
+          try {
+            writeMeta(db, schedulerDispatchKey(focusId, day), String(n))
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler worker count not saved: ${errorMessage(error)}\n`)
+          }
+        },
+        dispatch: (focusId, task) => {
+          try {
+            const reply = runner.delegate({ task, focusId }, workspace)
+            if (!reply.ok || reply.id === undefined) {
+              process.stderr.write(`ctrl: scheduler could not dispatch ${focusId}: ${reply.output}\n`)
+              return undefined
+            }
+            return reply.id
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler could not dispatch ${focusId}: ${errorMessage(error)}\n`)
+            return undefined
+          }
+        },
+        jobAlive: (jobId) => runner.liveJobIds().has(jobId),
       },
       {
         debounceMs: () =>
@@ -751,8 +779,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         maxAttemptsPerDay: () =>
           settingOverride("schedulerMaxAttemptsPerDay") ??
           positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
-        pumpTokenBudget: () =>
-          positiveOr(schedulerConfig.pumpTokenBudget, DEFAULT_SCHEDULER_PUMP_TOKEN_BUDGET),
         tickMs:
           settingOverride("schedulerTickMs") ?? positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
       },

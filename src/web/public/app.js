@@ -2490,6 +2490,14 @@ function focusItemEl(item, depth) {
     const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")
     row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
   }
+  const auto = {
+    "in-flight": "worker 在跑",
+    "attempts-exhausted": "今日额度用完",
+    "backed-off": "连续失败退避中",
+    "no-worker": "没有空闲 worker 能力",
+    "no-slot": "worker 槽位满",
+  }[item.whyNotDispatchable]
+  if (typeof auto === "string") row.appendChild(el("div", "focus-why", auto))
   row.appendChild(focusJobsEl(item))
   return row
 }

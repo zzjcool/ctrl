@@ -323,6 +323,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "scheduler（自己找活干）当天累计花掉多少 token 以后就暂停自动派发，单位 token，默认 1000000。" +
       "调大：无人值守时能自己推进更多轮，但一天下来更贵；调小：额度一用完就停下来等你，余额留给人的对话。" +
       "它只算 scheduler 自己开出来的回合，和 heartbeatTokenBudget 无关，后者只管心跳。" +
+      "它也只卡 scheduler 自己的对话回合：pump 直接给 focus 派 worker 是干活的路径，不按这个预算拦。" +
       "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱；状态条上的今日总量含缓存，所以那个数字会比预算跑得快。" +
       "单回合成本按排除旧行后的实测：命中缓存的调度回合中位约 3.7 千 billable（实测 n=19），冷启动回合约 22.7 万 billable（实测 n=2）。" +
       "容量怎么估：(预算 - 已用) / 单回合成本；命中缓存的比例一变，同样的预算能换来几十倍的差额，所以这里不给固定的回合数。" +
@@ -454,7 +455,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "次",
     notes:
       "同一条 focus 一天最多被 scheduler 自动推进几次，到了就记一条 why 留在 open，第二天自动复活，默认 3 次。" +
-      "调大：难题能多试几次；调小：更快把当天的额度留给别的条目。" +
+      "调大：难题能多试几次；调小：更快放弃这一条、把接下来的机会让给别的 focus。" +
+      "每条 focus 各有自己的计数，不是所有条目共享一个额度。" +
       "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",
   },
   {
