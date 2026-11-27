@@ -30,6 +30,7 @@ import {
   type FocusItem,
   type ResolvedRef,
   type SchedulerDeps,
+  type SchedulerDispatchPath,
 } from "../../src/server/scheduler.ts"
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
@@ -77,6 +78,7 @@ interface Clock {
 interface Dispatched {
   focusId: string
   task: string
+  path?: SchedulerDispatchPath
 }
 
 interface Harness {
@@ -96,7 +98,12 @@ interface Harness {
 
 interface HarnessOptions {
   startOk?: boolean
-  dispatch?: (focusId: string, task: string) => string | undefined | Promise<string | undefined>
+  selfEditBusy?: () => boolean
+  dispatch?: (
+    focusId: string,
+    task: string,
+    path?: SchedulerDispatchPath,
+  ) => string | undefined | Promise<string | undefined>
 }
 
 function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: HarnessOptions = {}): Harness {
@@ -110,9 +117,13 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
   const workerCounts = new Map<string, number>()
   const exhausted: Array<{ id: string; why: string }> = []
   const cleared: string[] = []
-  const dispatch = (focusId: string, task: string): string | undefined | Promise<string | undefined> => {
-    if (opts.dispatch !== undefined) return opts.dispatch(focusId, task)
-    dispatches.push({ focusId, task })
+  const dispatch = (
+    focusId: string,
+    task: string,
+    path?: SchedulerDispatchPath,
+  ): string | undefined | Promise<string | undefined> => {
+    if (opts.dispatch !== undefined) return opts.dispatch(focusId, task, path)
+    dispatches.push({ focusId, task, path })
     const jobId = `job-${dispatches.length}`
     liveJobs.add(jobId)
     return jobId
@@ -129,6 +140,7 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
       return opts.startOk ?? true
     },
     dispatch,
+    selfEditBusy: () => opts.selfEditBusy?.() === true,
     jobAlive: (jobId) => liveJobs.has(jobId),
     log: (line) => {
       logs.push(line)
@@ -612,6 +624,79 @@ test("the worker task book carries the focus context and the check-first order",
     assert.match(task, /如果已经做完，直接报告「已完成」并给出证据/u, "finished work is reported, not redone")
     assert.match(task, /不要为了显得有产出而重做或加码/u)
     assert.match(task, /不要问人、不要等批准/u)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a focus that changes code goes out as a self-edit, not as an unprotected delegate", () => {
+  const h = harness([item("f1", { text: "把 pump 派单改成走 self_edit" })])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches.length, 1, "the focus still goes out to a worker")
+    assert.equal(
+      h.dispatches[0]?.path,
+      "self-edit",
+      "a focus with no read-only or manual-merge declaration changes code, so it goes through the gate",
+    )
+    assert.match(h.dispatches[0]?.task ?? "", /把 pump 派单改成走 self_edit/u, "the task book is unchanged")
+    assert.equal(h.starts.length, 0, "the agent is not woken")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a declared read-only focus still goes out as a delegate", () => {
+  const h = harness([item("f1", { text: "只读：量一下 390 宽度下正文的字号" })])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches[0]?.path, "delegate")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a declared manual merge focus still goes out as a delegate", () => {
+  const h = harness([item("f1", { text: "手工合并：核一遍 self/20261128-025053 再合进 main" })])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches[0]?.path, "delegate")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a busy self-edit holds a code focus back without waking the agent", () => {
+  const h = harness([item("f1", { text: "把 pump 派单改成走 self_edit" })], {}, { selfEditBusy: () => true })
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), false, "a second self-edit cannot start while one is running")
+    assert.deepEqual(h.dispatches, [], "no worker is started")
+    assert.equal(h.starts.length, 0, "the agent is not woken for work the running self-edit already covers")
+    assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a read-only focus still goes out while a self-edit is running", () => {
+  const h = harness(
+    [item("f1", { text: "把 pump 派单改成走 self_edit" }), item("f2", { text: "只读：核一下 focus 面板" })],
+    {},
+    { selfEditBusy: () => true },
+  )
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.deepEqual(
+      h.dispatches.map((entry) => entry.focusId),
+      ["f2"],
+      "the read-only focus does not wait for the self-edit slot",
+    )
+    assert.equal(h.dispatches[0]?.path, "delegate")
   } finally {
     scheduler.stop()
   }

@@ -151,3 +151,34 @@ test("a gate without a memory database still starts the worker", async () => {
   assert.equal(calls[0]?.focusId, undefined)
   assert.equal("focusId" in (calls[0] ?? {}), false)
 })
+
+test("an explicit focus is attributed without guessing from the doing list", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  upsertFocus(db, { id: "foc-open", text: "ship the focus panel", state: "open" })
+  upsertFocus(db, { id: "foc-doing", text: "polish the job list", state: "doing" })
+  const { gate, calls, warnings } = makeGate(repo, db)
+
+  const started = await gate.start("recolor the composer pill", { focusId: "foc-open" })
+  assert.equal(started.ok, true, started.output)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.focusId, "foc-open", "the caller's focus wins over the only doing focus")
+  assert.equal(
+    warnings.some((message) => message.includes("按唯一 doing 项归因")),
+    false,
+    `an explicit focus is not a guess: ${warnings.join(" | ")}`,
+  )
+})
+
+test("an explicit focus that does not exist is refused before any branch is made", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const { gate, calls } = makeGate(repo, db)
+
+  const started = await gate.start("recolor the composer pill", { focusId: "foc-missing" })
+  assert.equal(started.ok, false)
+  assert.match(started.output, /delegate focus does not exist: foc-missing/u)
+  assert.equal(calls.length, 0, "no worker is started for a focus nobody can settle")
+  const branches = await mustGit(repo, ["branch", "--list", "self/*"])
+  assert.equal(branches.trim(), "", "no self branch is left behind")
+})

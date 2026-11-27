@@ -24,6 +24,13 @@ export type DelegateDeclaration =
   | { ok: true; kind: "read-only" | "manual-merge" }
   | { ok: false; kind: "rejected"; reason: string }
 
+export type DelegateWorkKind = "read-only" | "manual-merge" | "code"
+
+export function delegateWorkKind(task: string): DelegateWorkKind {
+  const declaration = checkDelegateDeclaration(task)
+  return declaration.ok ? declaration.kind : "code"
+}
+
 export function checkDelegateDeclaration(task: string): DelegateDeclaration {
   const opening = task.slice(0, READ_ONLY_WINDOW_CHARS)
   if (READ_ONLY_DECLARATIONS.some((pattern) => pattern.test(opening))) {

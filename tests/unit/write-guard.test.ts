@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { READ_ONLY_WINDOW_CHARS, checkDelegateDeclaration } from "../../src/jobs/write-guard.ts"
+import { READ_ONLY_WINDOW_CHARS, checkDelegateDeclaration, delegateWorkKind } from "../../src/jobs/write-guard.ts"
 
 interface DelegateHistoryEntry {
   id: string
@@ -277,4 +277,28 @@ test("every historical task whose first line opens with 只读 is admitted", () 
   assert.equal(opening.length, 551)
   const blocked = opening.filter((entry) => !checkDelegateDeclaration(entry.head).ok)
   assert.deepEqual(blocked.map((entry) => entry.id), [])
+})
+
+test("a task with no declaration is code work, and code work is what needs the gate", () => {
+  assert.equal(delegateWorkKind("把 pump 派单改成走 self_edit"), "code")
+  assert.equal(delegateWorkKind(""), "code")
+  assert.deepEqual(checkDelegateDeclaration("把 pump 派单改成走 self_edit").ok, false)
+})
+
+test("a declared read-only or manual merge task is not code work", () => {
+  assert.equal(delegateWorkKind("只读：量一下 390 宽度下正文的字号"), "read-only")
+  assert.equal(delegateWorkKind("不要修改任何文件，只核一下日志"), "read-only")
+  assert.equal(delegateWorkKind("手工合并：核一遍 self/20261128-025053"), "manual-merge")
+  assert.equal(delegateWorkKind("manual merge review only"), "manual-merge")
+})
+
+test("the work kind of every historical task matches the gate decision", () => {
+  const mismatched = history.entries.filter((entry) => {
+    const declaration = checkDelegateDeclaration(entry.head)
+    const kind = delegateWorkKind(entry.head)
+    return declaration.ok ? kind !== declaration.kind : kind !== "code"
+  })
+  assert.deepEqual(mismatched.map((entry) => entry.id), [])
+  const code = history.entries.filter((entry) => delegateWorkKind(entry.head) === "code")
+  assert.equal(code.length, 108, "the 108 tasks the gate refuses are exactly the ones that change code")
 })

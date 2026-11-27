@@ -1,3 +1,4 @@
+import { delegateWorkKind } from "../jobs/write-guard.ts"
 import { evaluateBlocked } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
@@ -61,7 +62,13 @@ export interface SchedulerTickCounts {
   ticker: number
 }
 
-export type SchedulerDispatch = (focusId: string, task: string) => string | undefined | Promise<string | undefined>
+export type SchedulerDispatchPath = "delegate" | "self-edit"
+
+export type SchedulerDispatch = (
+  focusId: string,
+  task: string,
+  path?: SchedulerDispatchPath,
+) => string | undefined | Promise<string | undefined>
 
 export interface SchedulerDeps {
   now?: () => number
@@ -72,6 +79,7 @@ export interface SchedulerDeps {
   budget: () => SchedulerBudgetState
   start: (text: string, settled: (ok: boolean) => void) => boolean
   dispatch?: SchedulerDispatch
+  selfEditBusy?: () => boolean
   jobAlive?: (jobId: string) => boolean
   log: (line: string) => void
   readAttempts: (focusId: string, day: string) => number
@@ -277,6 +285,10 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [])
   )
   lines.push(...focusOutcomeTaskLines())
   return lines.join("\n")
+}
+
+export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
+  return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
 }
 
 export function schedulerPumpMessage(item: FocusItem, slots: SchedulerSlots, unlocked: FocusItem[] = []): string {
@@ -615,6 +627,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const maxAttempts = currentMaxAttempts()
     const limitFailures = currentBackoff()
     const ranked = rankCandidates(ready, items, (id) => deps.readAttempts(id, day))
+    const selfEditBusy = deps.selfEditBusy?.() === true
     const free: FocusItem[] = []
     let inFlight = 0
     let exhausted = 0
@@ -624,6 +637,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       if (claims.has(id)) inFlight += 1
       else if (candidate.attempts >= maxAttempts) exhausted += 1
       else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff += 1
+      else if (selfEditBusy && schedulerDispatchPath(candidate.item) === "self-edit") inFlight += 1
       else free.push(candidate.item)
     }
     if (free.length === 0) {
@@ -697,7 +711,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const blocked = slotBlocker(slots)
     if (blocked === undefined) {
       const task = schedulerWorkerTask(item, unlocked)
-      const attempt = tryDispatch(item.id, task)
+      const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
       if (typeof attempt === "string") {
         return startWorker(now, source, day, item, attempt, slots, used, ready)
       }
@@ -709,11 +723,15 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, blocked)
   }
 
-  function tryDispatch(focusId: string, task: string): string | undefined | Promise<string | undefined> {
+  function tryDispatch(
+    focusId: string,
+    task: string,
+    path: SchedulerDispatchPath,
+  ): string | undefined | Promise<string | undefined> {
     const dispatch = deps.dispatch
     if (dispatch === undefined) return undefined
     try {
-      const attempt = dispatch(focusId, task)
+      const attempt = dispatch(focusId, task, path)
       if (attempt === undefined) return undefined
       if (typeof attempt !== "string") return attempt
       return attempt.trim() === "" ? undefined : attempt
