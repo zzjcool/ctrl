@@ -2296,6 +2296,12 @@ body {
   font-weight: 600;
 }
 
+.proposal-reason[data-reason="manual_merged"] {
+  border-color: var(--warn);
+  color: var(--warn);
+  font-weight: 600;
+}
+
 .proposal-task {
   min-width: 0;
   font-size: var(--text-small);

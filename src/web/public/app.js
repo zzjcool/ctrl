@@ -64,6 +64,7 @@ const PROPOSAL_REASONS = [
   "timeout_green",
   "auto_applied",
   "manual",
+  "manual_merged",
 ]
 
 const PROPOSAL_REASON_TEXT = {
@@ -78,6 +79,7 @@ const PROPOSAL_REASON_TEXT = {
   timeout_green: "超时但全绿",
   auto_applied: "自动合入",
   manual: "需在仓库外合并",
+  manual_merged: "手工合入",
 }
 
 const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓库外自己合并"
