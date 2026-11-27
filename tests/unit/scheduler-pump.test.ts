@@ -356,6 +356,32 @@ test("a refused dispatch falls back to waking the agent and says dispatch-failed
     assert.equal(h.starts.length, 1)
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.equal(scheduler.activity().pump.workersStarted, 0)
+    assert.equal(scheduler.activity().pump.wakeFallbacks["dispatch-failed"], 1, "the fallback is counted by reason")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the fallback counter survives a later tick that only reports the cooldown", () => {
+  const h = harness([item("f1")], {}, { dispatch: () => undefined })
+  const scheduler = schedulerFor(h, { cooldownMs: MINUTE })
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+    assert.equal(scheduler.activity().pump.wakeFallbacks["dispatch-failed"], 1)
+    h.starts[0].settle?.(true)
+    h.clock.now += 10
+    assert.equal(scheduler.tick(), false, "the wake charged the cooldown")
+    assert.equal(
+      scheduler.activity().pump.lastReason,
+      "cooldown",
+      "this is exactly why a contract assertion on lastReason used to flake: the next tick rewrites it",
+    )
+    assert.equal(
+      scheduler.activity().pump.wakeFallbacks["dispatch-failed"],
+      1,
+      "the monotonic counter still says what actually happened to that focus",
+    )
   } finally {
     scheduler.stop()
   }

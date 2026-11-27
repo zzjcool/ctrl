@@ -161,8 +161,8 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
     const pump = fixture.running.ctx.scheduler?.activity().pump
     assert.equal(pump?.workersStarted, 0, "the pump tried a worker before it fell back to the wake")
     assert.equal(
-      pump?.lastReason,
-      "dispatch-failed",
+      pump?.wakeFallbacks["dispatch-failed"],
+      1,
       "a missing worker binary is why this focus went to the agent instead of a worker",
     )
 
