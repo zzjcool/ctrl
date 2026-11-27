@@ -465,8 +465,11 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
     assert.equal(open.status, 200, JSON.stringify(open.json))
     assert.deepEqual(Object.keys(open.json.item).sort(), [
       "accept",
+      "attempts",
+      "backedOff",
       "blockedBy",
       "children",
+      "dispatchedToday",
       "id",
       "jobs",
       "parent",
@@ -476,6 +479,7 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       "state",
       "text",
       "updatedAt",
+      "whyNotDispatchable",
     ])
     assert.deepEqual(open.json.item.jobs, [])
     assert.deepEqual(open.json.item.proposals, [])
@@ -489,8 +493,11 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       blocked_by: [{ kind: "job", id: RUNNING_JOB }],
     })
     assert.deepEqual(Object.keys(blocked.json.item).sort(), [
+      "attempts",
+      "backedOff",
       "blockedBy",
       "children",
+      "dispatchedToday",
       "id",
       "jobs",
       "parent",
@@ -501,13 +508,17 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       "text",
       "updatedAt",
       "why",
+      "whyNotDispatchable",
     ])
     assert.equal(blocked.json.item.ready, false)
 
     const dropped = await postFocus(h, { text: "放弃的也在", state: "dropped", reason: "不做了" })
     assert.deepEqual(Object.keys(dropped.json.item).sort(), [
+      "attempts",
+      "backedOff",
       "blockedBy",
       "children",
+      "dispatchedToday",
       "id",
       "jobs",
       "parent",
@@ -518,6 +529,7 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       "state",
       "text",
       "updatedAt",
+      "whyNotDispatchable",
     ])
     assert.deepEqual(dropped.json.item.blockedBy, [])
 
@@ -526,6 +538,13 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       assert.ok(Array.isArray(row.blockedBy), `${String(row.id)} carries blockedBy`)
       assert.ok(Array.isArray(row.jobs), `${String(row.id)} carries jobs`)
       assert.ok(Array.isArray(row.proposals), `${String(row.id)} carries proposals`)
+      assert.equal(typeof row.attempts, "number", `${String(row.id)} carries the automatic attempts spent today`)
+      assert.equal(typeof row.dispatchedToday, "number", `${String(row.id)} carries the workers started today`)
+      assert.equal(typeof row.backedOff, "boolean", `${String(row.id)} carries the backoff flag`)
+      assert.ok(
+        row.whyNotDispatchable === null || typeof row.whyNotDispatchable === "string",
+        `${String(row.id)} carries whyNotDispatchable`,
+      )
       assert.equal(typeof row.id, "string")
       assert.equal(typeof row.text, "string")
       assert.equal(typeof row.state, "string")

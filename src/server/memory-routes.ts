@@ -27,6 +27,7 @@ import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { intParam, methodNotAllowed, notFound } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
+import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage"])
@@ -112,7 +113,9 @@ async function handleFocus(
     const item = completeFocus(db, id)
     if (item === undefined) throw new HttpError(404, "focus item not found")
     notifyScheduler(ctx, "focus")
-    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db)) })
+    sendJson(response, 200, {
+      item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
+    })
     return
   }
   methodNotAllowed(response, method)
@@ -133,7 +136,10 @@ async function handleFocusRoot(
     })
     const jobs = jobsByFocus(ctx.agentHome)
     const children = focusChildren(db)
-    sendJson(response, 200, { items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children)) })
+    const auto = focusAuto(ctx)
+    sendJson(response, 200, {
+      items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
+    })
     return
   }
   if (method === "POST") {
@@ -176,7 +182,9 @@ async function handleFocusRoot(
       throw error
     }
     notifyScheduler(ctx, "focus")
-    sendJson(response, 200, { item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db)) })
+    sendJson(response, 200, {
+      item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
+    })
     return
   }
   methodNotAllowed(response, method)
@@ -309,15 +317,33 @@ function usageDays(raw: string): number {
   return parsed
 }
 
+const UNAVAILABLE: FocusDispatchability = {
+  attempts: 0,
+  dispatchedToday: 0,
+  backedOff: false,
+  inFlight: false,
+  whyNotDispatchable: "no-worker",
+}
+
+function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
+  try {
+    return ctx.scheduler?.dispatchability() ?? new Map()
+  } catch {
+    return new Map()
+  }
+}
+
 function focusView(
   item: FocusItem,
   db: DatabaseSync,
   agentHome: string,
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
   children: Map<string, string[]> = new Map(),
+  auto?: Map<string, FocusDispatchability>,
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const related = jobs.get(item.id) ?? []
+  const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   return {
     id: item.id,
     text: item.text,
@@ -332,6 +358,10 @@ function focusView(
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
     blockedBy: blocked.blockedBy,
+    attempts: dispatchable.attempts,
+    dispatchedToday: dispatchable.dispatchedToday,
+    backedOff: dispatchable.backedOff,
+    whyNotDispatchable: dispatchable.whyNotDispatchable,
     jobs: related.map((job) => ({
       id: job.id,
       state: job.state,
