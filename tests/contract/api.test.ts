@@ -873,7 +873,7 @@ test("the model is offered eight tools with dev mode off and ten once it is on",
 
 test("a delegated turn logs only the durable pi event types", async () => {
   fixture.fake.reset()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "say hello" } }] })
+  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 say hello" } }] })
   fixture.fake.push({ content: "the worker said hello" })
   assert.equal((await send("delegate the greeting")).status, 202)
   await settle()
@@ -910,7 +910,7 @@ test("GET /api/jobs reports exactly the eight job keys with a null code and a nu
   ])
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
-  assert.equal(job.task, "say hello")
+  assert.equal(job.task, "只读 say hello")
   assert.equal(typeof job.startedAt, "string")
   assert.equal(typeof job.elapsedMs, "number")
   assert.match(String(job.output), /contract worker reporting in/)
@@ -941,13 +941,13 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   ])
 
   await quiesce()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "link me", focus: focusId } }] })
+  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 link me", focus: focusId } }] })
   const reply = await send("delegate with a focus")
   assert.equal(reply.status, 202, reply.text)
   await settle()
 
   const jobs = await settledJobs()
-  const job = jobs.find((entry) => entry.task === "link me")
+  const job = jobs.find((entry) => entry.task === "只读 link me")
   assert.ok(job, `the linked job must exist: ${JSON.stringify(jobs)}`)
   assert.equal("focusId" in job, false, "/api/jobs must not leak focusId")
   assert.deepEqual(Object.keys(job).sort(), [

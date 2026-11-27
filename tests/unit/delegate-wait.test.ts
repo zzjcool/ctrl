@@ -86,7 +86,7 @@ test("an omitted wait is the documented default 0 and returns at once", async ()
   const delegate = delegateTool(runner)
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy" }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy" }, toolContext())).output
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job/)
@@ -98,7 +98,7 @@ test("wait: 0 still returns immediately with the started job id", async () => {
   const delegate = delegateTool(runner)
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy", wait: 0 }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy", wait: 0 }, toolContext())).output
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
@@ -110,7 +110,7 @@ test("a non-zero wait still awaits the job", async () => {
   const delegate = delegateTool(runner)
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy", wait: 1_200 }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy", wait: 1_200 }, toolContext())).output
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
@@ -124,7 +124,7 @@ test("a large explicit wait is clamped to the delegate budget instead of ignored
   const delegate = delegateTool(runner)
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy", wait: 60_000 }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy", wait: 60_000 }, toolContext())).output
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
