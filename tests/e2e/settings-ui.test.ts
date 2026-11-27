@@ -378,7 +378,7 @@ after(async () => {
 })
 
 test("the drawer renders every setting the API describes, in fixed functional blocks", async () => {
-  assert.equal(payload.settings.length, 37, `API returned ${payload.settings.length} settings`)
+  assert.equal(payload.settings.length, 38, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -386,7 +386,7 @@ test("the drawer renders every setting the API describes, in fixed functional bl
   advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 37, `drawer rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 38, `drawer rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key).sort(),
     payload.settings.map((setting) => setting.key).slice().sort(),
@@ -396,7 +396,7 @@ test("the drawer renders every setting the API describes, in fixed functional bl
   const sections = walk(view.els.settingsBody, (node) => hasClass(node, "settings-group"))
   assert.deepEqual(
     sections.map((section) => section.dataset.block),
-    ["model", "memory", "jobs", "automation"],
+    ["model", "memory", "jobs", "automation", "appearance"],
     "the blocks must render in a fixed order",
   )
 
@@ -482,14 +482,14 @@ test("advanced settings stay hidden until the switch is on", async () => {
   toggle.dispatch("click")
   assert.equal(toggle.getAttribute("aria-pressed"), "true")
   assert.match(textOf(toggle), /隐藏高级配置/)
-  assert.equal(shownRows(view.els.settingsBody).length, 37, "the switch must reveal every advanced row")
+  assert.equal(shownRows(view.els.settingsBody).length, 38, "the switch must reveal every advanced row")
   assert.deepEqual(
     blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
-    ["model", "memory", "jobs", "automation"],
+    ["model", "memory", "jobs", "automation", "appearance"],
   )
   assert.deepEqual(
     blockCounts(view.els.settingsBody),
-    ["model", "memory", "jobs", "automation"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block).length)]),
+    ["model", "memory", "jobs", "automation", "appearance"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block).length)]),
     "an open block must count every row it owns",
   )
   assert.equal(
@@ -513,7 +513,7 @@ test("the advanced switch survives a reload", async () => {
   second.api.openSettingsDrawer()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
-  assert.equal(shownRows(second.els.settingsBody).length, 37)
+  assert.equal(shownRows(second.els.settingsBody).length, 38)
 })
 
 test("a stored value the whitelist no longer offers stays visible and is called out", async () => {

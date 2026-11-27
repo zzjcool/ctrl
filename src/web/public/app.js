@@ -87,6 +87,7 @@ const SETTING_BLOCKS = [
   { id: "memory", label: "记忆与召回" },
   { id: "jobs", label: "并发与任务" },
   { id: "automation", label: "自动调度" },
+  { id: "appearance", label: "外观" },
 ]
 
 const SETTING_BLOCK_OTHER = { id: "other", label: "其他" }
@@ -215,8 +216,6 @@ const els = {
   workers: document.getElementById("status-workers"),
   devModeToggle: document.getElementById("dev-mode-toggle"),
   devModeValue: document.getElementById("dev-mode-value"),
-  themeToggle: document.getElementById("theme-toggle"),
-  themeValue: document.getElementById("theme-value"),
   proposalBlock: document.getElementById("proposal-block"),
   memoryItem: document.getElementById("status-memory-item"),
   memoryValue: document.getElementById("status-memory"),
@@ -4250,9 +4249,20 @@ function settingPatch(setting, raw) {
   return Math.trunc(parsed)
 }
 
+const settingsAppliedHooks = []
+
+function onSettingsApplied(hook) {
+  settingsAppliedHooks.push(hook)
+}
+
+function notifySettingsApplied() {
+  for (const hook of settingsAppliedHooks) hook(state.settings)
+}
+
 function applySettingsPayload(data) {
   if (data && Array.isArray(data.settings)) state.settings = data.settings.map(readSetting)
   if (data && Array.isArray(data.clamped)) state.settingsClamped = data.clamped
+  notifySettingsApplied()
 }
 
 function settingsClampText(clamp) {
@@ -4529,6 +4539,7 @@ async function resetSetting(key) {
     const replaced = new Map(list.map((item) => [item.key, item]))
     state.settings = state.settings.map((item) => replaced.get(item.key) || item)
     delete state.settingsDrafts[key]
+    notifySettingsApplied()
   } catch (error) {
     state.settingsError = error && error.status === 400 ? messageOf(error) : "恢复失败，请重试"
   } finally {
@@ -4595,6 +4606,8 @@ async function boot() {
   updateEmpty()
   updateLoadEarlier()
   updateComposer()
+
+  void loadSettings()
 
   let attempt = 0
   while (!state.loaded) {
@@ -4744,21 +4757,7 @@ for (const [name, handler] of [
 
 const THEME_KEY = "ctrl-theme"
 const THEME_MODES = ["auto", "light", "dark"]
-const THEME_LABELS = { auto: "跟随系统", light: "浅色", dark: "深色" }
-
-function themeMode() {
-  const mode = document.documentElement.getAttribute("data-theme-mode")
-  return THEME_MODES.includes(mode) ? mode : "auto"
-}
-
-function syncThemeRow() {
-  const mode = themeMode()
-  if (els.themeValue) els.themeValue.textContent = THEME_LABELS[mode]
-  if (els.themeToggle) {
-    els.themeToggle.title = `外观：${THEME_LABELS[mode]}（点击切换 跟随系统 / 浅色 / 深色）`
-    els.themeToggle.dataset.mode = mode
-  }
-}
+const THEME_SETTING_KEY = "theme"
 
 function applyThemeMode(mode) {
   const next = THEME_MODES.includes(mode) ? mode : "auto"
@@ -4769,21 +4768,15 @@ function applyThemeMode(mode) {
   try {
     if (next === "auto") window.localStorage.removeItem(THEME_KEY)
     else window.localStorage.setItem(THEME_KEY, next)
-  } catch {
-    syncThemeRow()
-    return next
-  }
-  syncThemeRow()
+  } catch {}
   return next
 }
 
-function cycleThemeMode() {
-  const index = THEME_MODES.indexOf(themeMode())
-  return applyThemeMode(THEME_MODES[(index + 1) % THEME_MODES.length])
-}
-
-syncThemeRow()
-if (els.themeToggle) els.themeToggle.addEventListener("click", () => cycleThemeMode())
+onSettingsApplied((settings) => {
+  const setting = settings.find((entry) => entry.key === THEME_SETTING_KEY)
+  if (setting === undefined) return
+  applyThemeMode(setting.value)
+})
 
 document.addEventListener("click", (event) => {
   const target = event.target

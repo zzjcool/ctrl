@@ -4,6 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
+import { SETTING_SPECS } from "../../src/settings/registry.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string) => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
@@ -115,7 +116,7 @@ test("the pinned dark palette is the same palette the system uses", () => {
   )
 })
 
-test("the toggle cycles auto, light, dark and persists under the same key", () => {
+test("the stored pin keeps one key in both scripts and auto clears it", () => {
   assert.match(appSource, /const THEME_MODES = \["auto", "light", "dark"\]/)
   assert.match(appSource, new RegExp(`const THEME_KEY = "${THEME_KEY}"`))
   assert.match(themeSource, new RegExp(`var key = "${THEME_KEY}"`), "theme.js and app.js must agree on the storage key")
@@ -123,7 +124,25 @@ test("the toggle cycles auto, light, dark and persists under the same key", () =
   assert.match(appSource, /localStorage\.setItem\(THEME_KEY, next\)/, "an explicit choice must persist")
 })
 
-test("each mode has a reachable label and the row ships a default", () => {
-  for (const label of ["跟随系统", "浅色", "深色"]) assert.ok(appSource.includes(label), `app.js has no ${label} label`)
-  assert.match(html, /id="theme-value">跟随系统</, "the row must start on 跟随系统")
+test("the client accepts exactly the modes the setting offers", () => {
+  const spec = SETTING_SPECS.find((entry) => entry.key === "theme")
+  assert.ok(spec !== undefined, "the registry must describe the theme setting")
+  assert.equal(spec.block, "appearance")
+  assert.deepEqual(
+    [...(spec.options ?? [])],
+    ["auto", "light", "dark"],
+    "app.js can only pin a mode the server accepts",
+  )
+  assert.equal(spec.fallback(), "auto", "an untouched install follows the system")
+  assert.ok(spec.notes.includes("跟随系统"), "the notes must say what auto does")
+  assert.match(appSource, /const THEME_MODES = \["auto", "light", "dark"\]/)
+})
+
+test("the server setting reaches the palette through the settings hook", () => {
+  assert.equal(html.includes('id="theme-toggle"'), false, "the rail must not carry a second theme control")
+  assert.match(appSource, /const settingsAppliedHooks = \[\]/, "settings need an apply hook the drawer does not know about")
+  assert.match(appSource, /function onSettingsApplied\(hook\) \{/)
+  assert.match(appSource, /onSettingsApplied\(\(settings\) => \{/, "the theme must subscribe to the settings payload")
+  assert.match(appSource, /applyThemeMode\(setting\.value\)/, "the applied mode must come from the payload, not a literal")
+  assert.match(appSource, /void loadSettings\(\)/, "boot must fetch settings once so the server value lands after the first paint")
 })
