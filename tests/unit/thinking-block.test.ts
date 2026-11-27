@@ -751,8 +751,8 @@ interface RebuildProbe {
   recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null
 }
 
-function rebuildTimeline(events: Array<Record<string, unknown>>): RebuildProbe {
-  const state = { seen: new Set<number>(), tools: new Map<string, unknown>() }
+function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode | null = null): RebuildProbe {
+  const state = { seen: new Set<number>(), tools: new Map<string, unknown>(), thinkingEl: live }
   const factory = new Function(
     "state",
     "document",
@@ -761,8 +761,9 @@ function rebuildTimeline(events: Array<Record<string, unknown>>): RebuildProbe {
     "toDate",
     "timeLabel",
     "dayKey",
+    "iconMarkup",
     "renderProse",
-    `${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
+    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
     document: unknown,
@@ -771,6 +772,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>): RebuildProbe {
     toDate: (value: unknown) => Date | null,
     timeLabel: (date: Date) => string,
     dayKey: (date: Date) => string,
+    iconMarkup: (name: string, className?: string) => string,
     renderProse: (body: FakeNode, text: string) => void,
   ) => { recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null }
   const api = factory(
@@ -789,6 +791,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>): RebuildProbe {
     },
     () => "09:41",
     () => "2026-11-27",
+    iconMarkup,
     () => {},
   )
   const rows: FakeNode[] = []
@@ -815,6 +818,72 @@ test("a thinking record paints no row, so a rebuilt timeline carries no thinking
     "a rebuilt timeline has 0 thinking blocks",
   )
   assert.equal(probe.rows.length, 1, "the assistant message still paints, so the zero above is not vacuous")
+})
+
+function findAll(node: FakeNode, className: string): FakeNode[] {
+  const found: FakeNode[] = []
+  const visit = (current: FakeNode): void => {
+    for (const child of current.children) {
+      if (child.className.split(" ").includes(className)) found.push(child)
+      visit(child)
+    }
+  }
+  visit(node)
+  return found
+}
+
+test("a replayed message carries the reasoning it was written from, folded and clickable", () => {
+  const probe = rebuildTimeline([
+    { seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想一步" } },
+  ])
+  assert.equal(probe.rows.length, 1)
+  const row = probe.rows[0]
+  assert.ok(row)
+  const blocks = findAll(row, "disclosure")
+  assert.equal(blocks.length, 1, "the answer owns one reasoning block")
+  const block = blocks[0]
+  assert.ok(block)
+  const body = row.children[1]
+  assert.ok(body)
+  assert.deepEqual(body.children, [block], "the reasoning sits above the answer it belongs to")
+  assert.deepEqual(findAll(block, "thinking-label").map((node) => node.textContent), ["思考"])
+  assert.deepEqual(findAll(block, "thinking-text").map((node) => node.textContent), ["先想一步"])
+  const toggles = findAll(block, "thinking-title")
+  assert.equal(toggles.length, 1)
+  const toggle = toggles[0]
+  assert.ok(toggle)
+  assert.equal(toggle.getAttribute("aria-expanded"), "false", "a history block rests folded")
+  assert.equal(block.getAttribute("data-disclosure-open"), "", "a folded block carries no open state")
+  assert.equal(block.getAttribute("data-reader-open"), "", "a folded block wears no reader cap")
+  assert.match(String(toggle.innerHTML), /data-icon-name="chevron-down"/)
+  toggle.click()
+  assert.equal(toggle.getAttribute("aria-expanded"), "true", "a history block opens on click")
+  assert.equal(block.getAttribute("data-disclosure-open"), "true")
+  assert.equal(block.getAttribute("data-reader-open"), "true")
+  toggle.click()
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(block.getAttribute("data-disclosure-open"), "false")
+})
+
+test("a replayed message without reasoning paints no thinking block", () => {
+  const probe = rebuildTimeline([
+    { seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案" } },
+    { seq: 2, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案", thinking: "" } },
+  ])
+  assert.equal(probe.rows.length, 2, "the answers still paint, so the zero below is not vacuous")
+  assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "disclosure")), [], "a missing or empty reasoning adds no block")
+  assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "thinking")), [])
+})
+
+test("a message that lands under a live block paints no second copy of the same reasoning", () => {
+  const live = new FakeNode("div")
+  live.className = "row row-agent row-thinking"
+  const probe = rebuildTimeline(
+    [{ seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想一步" } }],
+    live,
+  )
+  assert.equal(probe.rows.length, 1)
+  assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "disclosure")), [], "the block already on screen owns the reasoning")
 })
 
 const TIMELINE_WIPES = [

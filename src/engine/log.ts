@@ -424,7 +424,11 @@ export function makeUserMessage(text: string): EventDraft<"user_message"> {
   return draft("user_message", { text })
 }
 
-export function makeAssistantMessage(input: { text: string; toolCalls?: ToolCall[] }): EventDraft<"assistant_message"> {
+export function makeAssistantMessage(input: {
+  text: string
+  toolCalls?: ToolCall[]
+  thinking?: string
+}): EventDraft<"assistant_message"> {
   return draft("assistant_message", input)
 }
 
@@ -1195,7 +1199,7 @@ export class Session {
 
   appendUserMessage(text: string): SessionEvent { return this.append(makeUserMessage(text)) }
 
-  appendAssistantMessage(input: { text: string; toolCalls?: ToolCall[] }): SessionEvent {
+  appendAssistantMessage(input: { text: string; toolCalls?: ToolCall[]; thinking?: string }): SessionEvent {
     return this.append(makeAssistantMessage(input))
   }
 

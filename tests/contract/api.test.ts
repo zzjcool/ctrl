@@ -699,7 +699,7 @@ test("a message is accepted once with 202, refused with 409 while a turn runs an
   assert.equal((await api("GET", "/api/agent/messages")).status, 405)
 })
 
-test("a streaming turn exposes turn.thinking without leaking it into partial or the log", async () => {
+test("a streaming turn exposes turn.thinking while it runs and files it on the answer", async () => {
   fixture.fake.reset()
   const reasoning = "recall the rule then answer"
   const answer = "final answer"
@@ -739,9 +739,17 @@ test("a streaming turn exposes turn.thinking without leaking it into partial or 
   assert.equal(detail.json.turn.partial, undefined, "a settled turn has no partial key")
 
   const whole = await eventsStream("?since=0")
+  const owners = whole.events.filter((event) => Object.hasOwn(event.data as Record<string, unknown>, "thinking"))
+  assert.deepEqual(owners.map((event) => event.type), ["assistant_message"], "only the answer owns its reasoning")
+  for (const owner of owners) {
+    assert.equal((owner.data as Record<string, unknown>).thinking, reasoning, "the message keeps the whole reasoning it was written from")
+  }
   for (const event of whole.events) {
-    assert.equal(Object.hasOwn(event.data as Record<string, unknown>, "thinking"), false, "thinking must never enter the log")
-    assert.equal(JSON.stringify(event).includes(reasoning), false, "the reasoning text must never be persisted")
+    const data = event.data as Record<string, unknown>
+    for (const [key, value] of Object.entries(data)) {
+      if (key === "thinking") continue
+      assert.equal(JSON.stringify(value).includes(reasoning), false, `the reasoning leaked into ${key}`)
+    }
   }
   const answers = whole.events.filter((event) => event.type === "assistant_message")
   assert.equal(answers.at(-1)?.data.text, answer)
