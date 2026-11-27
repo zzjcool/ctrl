@@ -182,3 +182,26 @@ test("the keyboard hint stays inside the composer surface", () => {
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
   assert.equal(valueOf(hint, "justify-self"), "end", `the hint sits under the input, flush right, got: ${hint.join(" | ")}`)
 })
+
+test("the hint floats on the input's row instead of costing a second one", () => {
+  const line = declared(".composer-line")
+  const hint = declared(".composer-hint")
+  assert.ok(line.length > 0, ".composer-line has no base rule")
+  assert.ok(hint.length > 0, ".composer-hint has no base rule")
+
+  const cell = valueOf(line, "grid-area")
+  assert.equal(cell, "1 / 1", `the line takes the composer box's only cell, got: ${line.join(" | ")}`)
+  assert.equal(
+    valueOf(hint, "grid-area"),
+    cell,
+    `the hint must share that cell instead of opening a row of its own, got: ${hint.join(" | ")}`,
+  )
+
+  const strip = paddingRight(declared(".composer-input"))
+  const offset = pixels(hint, "margin-right")
+  assert.ok(strip !== undefined, "the input lost the right padding that reserves the button strip")
+  assert.equal(offset, strip, `the hint ends where the input's text ends (${strip}px), so it never sits under the buttons; got ${offset}px`)
+
+  const typed = declared(".composer-box:has(.composer-input:not(:placeholder-shown)) .composer-hint")
+  assert.equal(valueOf(typed, "visibility"), "hidden", `the hint yields to text the user is typing, got: ${typed.join(" | ")}`)
+})

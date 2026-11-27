@@ -3600,18 +3600,13 @@ narrowViewport.addEventListener("change", () => {
 
 function updateComposer() {
   const running = Boolean(state.turn && state.turn.running)
-  const narrow = narrowViewport.matches
   const label = running ? "停止" : "发送"
   if (els.sendLabel) els.sendLabel.textContent = label
   else els.send.textContent = label
   els.send.classList.toggle("is-stop", running)
   els.send.disabled = running ? state.aborting : state.sending
   els.send.title = running ? "停止这一轮" : "发送（Shift+Enter）"
-  els.input.placeholder = running
-    ? narrow
-      ? "它在跑…"
-      : "它在跑…（先点停止，Shift+Enter 不会开新的一轮）"
-    : "说点什么…"
+  els.input.placeholder = running ? "它在跑…" : "说点什么…"
   els.hint.textContent = running
     ? "运行中 · 停止会中断这一轮和它起的工具"
     : "Shift+Enter 发送 · Enter 换行 · 粘图/拖图/选图"
