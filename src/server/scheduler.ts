@@ -15,6 +15,10 @@ export const DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES = 2
 
 export const SCHEDULER_PUMP_PREFIX = "[ctrl] 槽位空了："
 
+export const SCHEDULER_TIDY_PREFIX = "[ctrl] 没有可派出的 focus："
+
+export const FOCUS_OUTCOME_MARKER = "FOCUS_OUTCOME"
+
 export const SCHEDULER_WORKER_PREFIX = "自动派单：focus"
 
 export const SCHEDULER_DISPATCH_PREFIX = "schedwork"
@@ -235,6 +239,17 @@ export function schedulerExhaustedNote(text: string): boolean {
   return /^今日自动调度 \d+ 次未完成，明天自动重试$/u.test(text.trim())
 }
 
+export function focusOutcomeTaskLines(): string[] {
+  return [
+    "",
+    "收尾（必须做）：核实完这条 focus 的实际状态后，原样打一行结论，ctrl 读这一行自己推进 focus 状态：",
+    `${FOCUS_OUTCOME_MARKER}: done — 一句话证据（改了哪些文件、跑了什么命令、输出是什么）`,
+    `${FOCUS_OUTCOME_MARKER}: partial — 还差什么`,
+    `${FOCUS_OUTCOME_MARKER}: dropped — 为什么做不了`,
+    "★ 不要只报告不改结论：没有这一行，这条 focus 会被再次派发，造成重复劳动。",
+  ]
+}
+
 export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = []): string {
   const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`]
   const why = item.why === undefined ? "" : item.why.trim()
@@ -256,6 +271,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [])
     "- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；",
     "- 不要问人、不要等批准；做不到的部分明确写出卡在哪里。",
   )
+  lines.push(...focusOutcomeTaskLines())
   return lines.join("\n")
 }
 
@@ -265,6 +281,21 @@ export function schedulerPumpMessage(item: FocusItem, slots: SchedulerSlots, unl
   return [head, "", schedulerWorkerTask(item, unlocked)].join("\n")
 }
 
+export function schedulerTidyMessage(reason: SchedulerPumpReason, ready: number): string {
+  const head = `${SCHEDULER_TIDY_PREFIX}${reason}（${idleCount(ready)} 条 ready），这一轮的 focus 都派不出去。`
+  return [
+    head,
+    "",
+    "自动派单要么今天把这批 focus 的次数用完了，要么它们连续失败正在退避；再等下去 focus 也不会自己动。",
+    "这一轮请你整理 focus 面板，让下一轮有东西可派：",
+    "- 确实已经做完的，用 focus_set 把 state 设为 done，并把核实到的证据写进 evidence；",
+    "- 还差一点的，用 focus_set 写清楚差什么，state 保持 open；",
+    "- 做不了的，用 focus_set 设成 dropped 并写 reason；",
+    "- 确实还有活要干，就用 focus_set 补一条能直接上手的 open 项。",
+    "不要等批准，处理完就结束这一轮。",
+  ].join("\n")
+}
+
 function evidenceText(entry: FocusEvidence): string {
   if (typeof entry === "string") return entry.trim()
   return `${entry.kind} ${entry.id}`
@@ -272,6 +303,10 @@ function evidenceText(entry: FocusEvidence): string {
 
 export function schedulableState(state: FocusItem["state"]): boolean {
   return state === "open" || state === "doing"
+}
+
+export function pumpableState(state: FocusItem["state"]): boolean {
+  return schedulableState(state) || state === "review"
 }
 
 export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
@@ -290,6 +325,10 @@ export interface SchedulerReadiness {
 
 function readyCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
   return items.filter((item) => schedulableState(item.state) && isReady(item, resolve))
+}
+
+function pumpCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
+  return items.filter((item) => pumpableState(item.state) && isReady(item, resolve))
 }
 
 export function schedulerReadiness(
@@ -320,7 +359,15 @@ function rankReady(
   resolve: (ref: BlockedRef) => ResolvedRef,
   attemptsOf: (id: string) => number,
 ): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  const candidates = readyCandidates(items, resolve).map((item) => ({
+  return rankCandidates(readyCandidates(items, resolve), items, attemptsOf)
+}
+
+function rankCandidates(
+  ready: FocusItem[],
+  items: FocusItem[],
+  attemptsOf: (id: string) => number,
+): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
+  const candidates = ready.map((item) => ({
     item,
     unlocks: unlockedBy(items, item.id).length,
     attempts: attemptsOf(item.id),
@@ -409,6 +456,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let pumpReasonAt: number | null = null
   let pumpReady = 0
   let pumpable = 0
+  let tidyWakeAt: number | null = null
   const logGate: SchedulerLogGate = { states: new Map([[SCHEDULER_LOG_BUDGET, "open"]]), suppressed: 0 }
   const countersSince = currentMs()
   const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
@@ -522,6 +570,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     try {
       const plan = planPump(now)
       if (plan.item === undefined) {
+        const woke = tidyInstead(now, source, plan.reason, plan.ready)
+        if (woke !== undefined) return woke
         notePump(now, plan.reason, plan.ready, plan.pumpable)
         return "none"
       }
@@ -538,16 +588,18 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     | { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number }
     | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number } {
     const items = deps.listFocus()
-    const ready = schedulerReadiness(items, deps.resolveRef).ready
+    const ready = pumpCandidates(items, deps.resolveRef)
     if (ready.length === 0) return { reason: "no-ready", ready: 0, pumpable: 0 }
     releaseClaims(now)
+    releaseTidyWake(now)
     if (pumping) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
+    if (tidyWakeAt !== null) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
     if (deps.turnRunning()) return { reason: "turn-running", ready: ready.length, pumpable: 0 }
     if (insideCooldown(now)) return { reason: "cooldown", ready: ready.length, pumpable: 0 }
     const day = schedulerDay(now)
     const maxAttempts = currentMaxAttempts()
     const limitFailures = currentBackoff()
-    const ranked = rankReady(items, deps.resolveRef, (id) => deps.readAttempts(id, day))
+    const ranked = rankCandidates(ready, items, (id) => deps.readAttempts(id, day))
     const free: FocusItem[] = []
     let inFlight = 0
     let exhausted = 0
@@ -566,6 +618,56 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
     const slots = deps.slots?.() ?? { running: 0, max: 0 }
     return { item: free[0], items, slots, day, ready: ready.length, free: free.length }
+  }
+
+  function tidyInstead(
+    now: number,
+    source: SchedulerTickSource,
+    reason: SchedulerPumpReason,
+    ready: number,
+  ): PumpOutcome | undefined {
+    if (reason !== "all-exhausted" && reason !== "backed-off") return undefined
+    const day = schedulerDay(now)
+    if (!wakeAllowed(day)) {
+      notePump(now, "wake-cap", ready, 0)
+      return "none"
+    }
+    tidyWakeAt = now
+    const settle = (): void => {
+      tidyWakeAt = null
+    }
+    let started = false
+    try {
+      started = deps.start(schedulerTidyMessage(reason, ready), settle)
+    } catch (error) {
+      deps.log(`scheduler pump could not start a tidy turn: ${errorMessage(error)}`)
+      started = false
+    }
+    if (!started) {
+      tidyWakeAt = null
+      notePump(now, "turn-running", ready, 0)
+      return "none"
+    }
+    pumped += 1
+    noteWake(day)
+    lastPumpAt = now
+    lastDispatchAt = now
+    dispatched += 1
+    pumpReason = reason
+    pumpReasonAt = now
+    pumpReady = ready
+    pumpable = 0
+    deps.log(
+      `scheduler pump woke the agent from ${source} to tidy the focus list instead of dispatching a worker: ${reason} (${ready} ready, nothing pumpable)`,
+    )
+    return "wake"
+  }
+
+  function releaseTidyWake(now: number): void {
+    if (tidyWakeAt === null) return
+    if (now - tidyWakeAt < SCHEDULER_PUMP_CLAIM_MS) return
+    tidyWakeAt = null
+    deps.log(`scheduler pump tidy wake expired after ${SCHEDULER_PUMP_CLAIM_MS}ms — the fallthrough is open again`)
   }
 
   function startPump(
@@ -805,7 +907,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const day = schedulerDay(now)
     const table = new Map<string, FocusDispatchability>()
     const items = deps.listFocus()
-    const readyIds = new Set(schedulerReadiness(items, deps.resolveRef).ready.map((item) => item.id))
+    const readyIds = new Set(
+      (deps.slots === undefined ? readyCandidates(items, deps.resolveRef) : pumpCandidates(items, deps.resolveRef)).map(
+        (item) => item.id,
+      ),
+    )
     const maxAttempts = currentMaxAttempts()
     const limitFailures = currentBackoff()
     let slots: SchedulerSlots | undefined

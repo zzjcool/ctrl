@@ -10,6 +10,7 @@ import {
   SCHEDULER_PREFIX,
   SCHEDULER_PUMP_CLAIM_MS,
   SCHEDULER_PUMP_PREFIX,
+  SCHEDULER_TIDY_PREFIX,
   createScheduler,
   schedulerAttemptKey,
   schedulerBudgetState,
@@ -18,7 +19,11 @@ import {
   schedulerExhaustedNote,
   schedulerExhaustedWhy,
   schedulerFailureKey,
+  pumpableState,
+  schedulableState,
   schedulerPumpMessage,
+  schedulerReadiness,
+  schedulerTidyMessage,
   schedulerWorkerTask,
   type BlockedRef,
   type FocusItem,
@@ -446,7 +451,10 @@ test("a focus out of daily attempts stops dispatching while the others keep goin
     h.liveJobs.delete("job-1")
     h.items.length = 0
     h.items.push(item("f1"))
-    assert.equal(scheduler.tick(), false)
+    assert.equal(scheduler.tick(), true, "nothing pumpable falls through to waking the agent")
+    assert.equal(h.starts.length, 1, "the agent is woken to tidy the focus list")
+    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX), "the wake says nothing could be dispatched")
+    assert.equal(h.dispatches.length, 1, "no worker is started for an exhausted focus")
     const quiet = scheduler.activity().pump
     assert.equal(quiet.lastReason, "all-exhausted")
     assert.equal(quiet.ready, 1, "the exhausted focus is still ready")
@@ -472,9 +480,12 @@ test("two consecutive failures back one focus off while another still dispatches
     h.items.length = 0
     h.items.push(item("f1"))
     h.clock.now += 1_000
-    assert.equal(scheduler.tick(), false)
+    assert.equal(scheduler.tick(), true, "a backed-off focus alone falls through to the wake")
+    assert.equal(h.starts.length, 1, "the agent is woken to tidy the focus list")
+    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
     assert.equal(scheduler.activity().pump.lastReason, "backed-off")
     assert.equal(h.dispatches.length, 1)
+    h.starts[0].settle?.(true)
 
     const tomorrow = new Date(h.clock.now)
     tomorrow.setHours(24, 0, 1, 0)
@@ -577,8 +588,10 @@ test("the attempt count resets at local midnight instead of a rolling window", (
   const scheduler = schedulerFor(h)
   try {
     h.clock.now = lastMillisecond.getTime()
-    assert.equal(scheduler.tick(), false, "the last millisecond of the day is still spent")
+    assert.equal(scheduler.tick(), true, "the last millisecond of the day falls through to the wake")
+    assert.equal(h.starts.length, 1, "the agent is woken instead of a silent tick")
     assert.equal(scheduler.activity().pump.lastReason, "all-exhausted")
+    h.starts[0].settle?.(true)
 
     h.clock.now = firstMillisecond.getTime()
     assert.equal(scheduler.tick(), true, "the new local day opens the quota again")
@@ -878,4 +891,171 @@ test("the idle path skips a backed-off focus and sends the worker it starts", ()
   } finally {
     scheduler.stop()
   }
+})
+
+test("a focus in review is pumpable and goes out to a worker for the check", () => {
+  const h = harness([item("f1", { state: "review", evidence: ["做到一半"] })])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches.length, 1, "the review focus is dispatched")
+    assert.equal(h.dispatches[0].focusId, "f1")
+    assert.equal(h.starts.length, 0, "the agent is not woken when a worker can check it")
+    const pump = scheduler.activity().pump
+    assert.equal(pump.ready, 1, "a review focus counts as ready for the pump")
+    assert.equal(pump.pumpable, 1)
+    assert.equal(pump.workersStarted, 1)
+    assert.equal(attemptsFor(h, "f1"), 1, "the check spends a daily attempt like any dispatch")
+    assert.deepEqual(pump.claimed, ["f1"])
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the open ready set of the agent path is untouched by the review addition", () => {
+  const items = [item("f-open"), item("f-doing", { state: "doing" }), item("f-review", { state: "review" })]
+  assert.deepEqual(
+    schedulerReadiness(items, resolver()).ready.map((entry) => entry.id),
+    ["f-open", "f-doing"],
+    "a review focus stays out of the agent readiness set",
+  )
+  assert.equal(schedulableState("review"), false, "the agent path predicate is not widened")
+  assert.equal(schedulableState("open"), true)
+  assert.equal(pumpableState("open"), true, "open stays pumpable")
+  assert.equal(pumpableState("doing"), true)
+  assert.equal(pumpableState("review"), true, "review joins the pump candidates")
+  assert.equal(pumpableState("blocked"), false)
+  assert.equal(pumpableState("done"), false)
+  assert.equal(pumpableState("dropped"), false)
+})
+
+test("an open focus with no blockers still goes out to a worker exactly as before", () => {
+  const h = harness([item("f1")])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches.length, 1)
+    assert.equal(h.dispatches[0].focusId, "f1")
+    assert.equal(attemptsFor(h, "f1"), 1)
+    assert.equal(scheduler.dispatchability().get("f1")?.whyNotDispatchable, "in-flight")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a review focus already in flight is never dispatched twice", () => {
+  const h = harness([item("f1", { state: "review" })])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches.length, 1)
+    h.clock.now += 1_000
+    assert.equal(scheduler.tick(), false, "the claim holds the review focus in flight")
+    assert.equal(h.dispatches.length, 1, "no duplicate worker is started")
+    assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
+    assert.equal(attemptsFor(h, "f1"), 1, "an in-flight review focus is charged once")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a review focus out of daily attempts is not dispatched and the reason names the quota", () => {
+  const h = harness([item("f1", { state: "review" })])
+  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true, "the tick still answers with the tidy wake")
+    assert.equal(h.dispatches.length, 0, "the spent review focus is not dispatched")
+    const pump = scheduler.activity().pump
+    assert.equal(pump.lastReason, "all-exhausted")
+    assert.equal(pump.ready, 1, "the review focus is ready")
+    assert.equal(pump.pumpable, 0, "but it cannot go out")
+    assert.equal(attemptsFor(h, "f1"), 3, "the spent count is never topped up")
+    assert.equal(scheduler.dispatchability().get("f1")?.whyNotDispatchable, "attempts-exhausted")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("nothing pumpable falls through to one wake instead of a silent tick", () => {
+  const h = harness([item("f1", { state: "review" })])
+  h.clock.job = false
+  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1, "the agent is woken exactly once")
+    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
+    assert.match(h.starts[0].text, /all-exhausted/u, "the wake names the reason")
+    assert.match(h.starts[0].text, /focus_set/u, "the wake tells the agent how to close the focus")
+    assert.match(h.starts[0].text, /done/u)
+    assert.match(h.starts[0].text, /dropped/u)
+    assert.equal(h.dispatches.length, 0, "no worker is started")
+    assert.equal(
+      h.logs.some((line) => line.startsWith("scheduler dispatched")),
+      false,
+      "the ordinary turn dispatch is not what answered the tick",
+    )
+    assert.equal(scheduler.activity().pump.lastReason, "all-exhausted")
+    assert.equal(scheduler.activity().pump.pumped, 1, "the tidy wake counts as a pump")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a tidy wake in flight holds the next tick back and the wake cap bounds the retries", () => {
+  const h = harness([item("f1", { state: "review" })])
+  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
+  const scheduler = schedulerFor(h, { pumpWakesPerDay: 2 })
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+    h.clock.now += 1_000
+    assert.equal(scheduler.tick(), false, "the running tidy turn holds the next wake back")
+    assert.equal(h.starts.length, 1, "a gap between ticks does not wake again")
+    assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
+
+    h.starts[0].settle?.(true)
+    h.clock.now += 1_000
+    assert.equal(scheduler.tick(), true, "a settled tidy turn opens the fallthrough again")
+    assert.equal(h.starts.length, 2)
+    h.starts[1].settle?.(true)
+
+    h.clock.now += 1_000
+    assert.equal(scheduler.tick(), false, "the daily wake cap stops the third wake")
+    assert.equal(h.starts.length, 2)
+    assert.equal(scheduler.activity().pump.lastReason, "wake-cap")
+    assert.equal(scheduler.activity().pump.wakesToday, 2)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a tidy wake that never settles expires so the fallthrough cannot stick forever", () => {
+  const h = harness([item("f1")])
+  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.starts.length, 1)
+    h.clock.now += SCHEDULER_PUMP_CLAIM_MS
+    assert.equal(scheduler.tick(), true, "an unsettled tidy wake expires like a claim")
+    assert.equal(h.starts.length, 2)
+    assert.ok(h.logs.some((line) => line.includes("scheduler pump tidy wake expired")))
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the worker task book tells it to report the focus outcome and not to stay silent", () => {
+  const text = schedulerWorkerTask(item("f1", { state: "review" }))
+  assert.match(text, /收尾（必须做）/u)
+  assert.match(text, /FOCUS_OUTCOME: done — /u)
+  assert.match(text, /FOCUS_OUTCOME: partial — /u)
+  assert.match(text, /FOCUS_OUTCOME: dropped — /u)
+  assert.match(text, /不要只报告不改结论/u)
+  assert.match(text, /会被再次派发，造成重复劳动/u)
+  const tidy = schedulerTidyMessage("all-exhausted", 2)
+  assert.match(tidy, /^\[ctrl\] 没有可派出的 focus：all-exhausted/u)
+  assert.match(tidy, /2 条 ready/u)
 })
