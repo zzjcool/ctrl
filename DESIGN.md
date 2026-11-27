@@ -38,11 +38,19 @@ in the commit message — do not quietly break it.
    content is a defect, not minimalism. `tests/unit/rail-surface.test.ts` fails if the step
    disappears or grows into a card.
 5. Theme is a user choice with a system default, and the choice always wins. Three modes:
-   `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The mode is stored under
-   `ctrl-theme` in `localStorage`, applied to `<html>` as `data-theme-mode`, and pinned as
-   `data-theme="light|dark"`; `auto` removes `data-theme` so the media query decides.
-   `theme.js` runs in `<head>` before the stylesheet so the first frame is already correct — no
-   flash of the wrong palette. The two dark palettes (the media block and
+   `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The choice itself is the
+   server setting `theme` (§8.4) — that is the truth, and every client on that root agrees on it.
+   The mode is applied to `<html>` as `data-theme-mode`, and pinned as `data-theme="light|dark"`;
+   `auto` removes `data-theme` so the media query decides.
+   There are two sources and they have a fixed order: `ctrl-theme` in `localStorage` is a
+   first-paint cache, the setting is the answer. `theme.js` runs in `<head>` before the stylesheet
+   and paints from the cache, so the first frame is already the palette of the last visit and never
+   flashes the wrong one; when `/api/settings` lands, the setting's value is applied and written
+   back to the cache by the same function that paints it, so the two cannot drift and a stale cache
+   is overwritten, never merged. Consequences worth knowing: a cached value the server no longer
+   has disappears the moment settings load, a save in the drawer repaints without a reload, and a
+   device that has never been here boots on `auto` and flips once — after that the cache matches
+   the server and boots are flicker-free. The two dark palettes (the media block and
    `:root[data-theme="dark"]`) must stay byte-identical in their token values;
    `tests/unit/theme-toggle.test.ts` fails when they drift. Never hardcode a palette in JS.
 
@@ -174,9 +182,12 @@ so that a new ceiling has to be argued for instead of typed into a rule.
      the submenu's near edge endpoints; while the pointer is inside that triangle the submenu stays
      open and the parent does not switch. Leaving the triangle starts the close delay.
    Keyboard equivalents: arrow keys move through levels, Escape closes the open level.
-4. The appearance switch lives in the sidebar footer as one 36px row (`外观` + the current mode).
-   Clicking cycles `跟随系统 → 浅色 → 深色`; the row shows the active mode, and a pinned mode is
-   marked with the accent so "not following the system" is visible at a glance.
+4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`
+   setting is an enum select of `auto` / `light` / `dark` with the same 保存 and 恢复默认 actions as
+   every other row, so the theme is changed the way every other setting is changed and the server
+   owns it. Saving repaints in place — no reload, no second control. The sidebar carries no theme
+   row: a cycle there could only write the local cache, and the next settings load would silently
+   revert it.
 5. Motion has two registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
    changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
    `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a

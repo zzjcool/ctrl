@@ -3862,17 +3862,6 @@ body {
   padding: var(--space-2);
 }
 
-#theme-toggle .side-count {
-  color: var(--fg-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-}
-
-#theme-toggle[data-mode="light"] .side-count,
-#theme-toggle[data-mode="dark"] .side-count {
-  color: var(--accent);
-}
-
 .focus-list {
   max-height: var(--clamp-focus);
   overflow-y: auto;

@@ -72,11 +72,12 @@ const EXPECTED_KEYS = [
   "jobsListLimitMax",
   "compactionReserveTokens",
   "sdkMaxTokens",
+  "theme",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "theme"])
 
-const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation"]
+const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"]
 
 const SETTING_TIERS = ["basic", "advanced"]
 

@@ -47,7 +47,7 @@ export type SettingKind = "int" | "enum" | "string"
 
 export type SettingGroup = "core" | "tuning" | "advanced"
 
-export type SettingBlock = "model" | "memory" | "jobs" | "automation"
+export type SettingBlock = "model" | "memory" | "jobs" | "automation" | "appearance"
 
 export type SettingTier = "basic" | "advanced"
 
@@ -671,6 +671,21 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "token",
     notes:
       "引擎交给 sdk 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 8192（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
+  },
+  {
+    key: "theme",
+    group: "advanced",
+    block: "appearance",
+    tier: "advanced",
+    kind: "enum",
+    options: ["auto", "light", "dark"],
+    fallback: () => "auto",
+    label: "主题",
+    notes:
+      "界面配色，默认 auto，也就是跟随系统：auto 跟着操作系统的浅色/深色偏好走，系统切到深色时界面也跟着变深；light 固定浅色，dark 固定深色，系统怎么切都不动。" +
+      "三个值以外写不进来（400），改完当场生效、下次打开页面也生效，不用重启 ctrl。" +
+      "优先级：浏览器 localStorage 里那份 ctrl-theme 只是首屏防闪烁的缓存，打开页面时先按它上色，等服务端设置加载完再对齐成这里的值，之后一直以这里为准；" +
+      "没访问过的设备本地没有缓存，会先按跟随系统画一帧、再翻到你选的主题，之后不再翻。",
   },
 ]
 
