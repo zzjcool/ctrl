@@ -449,7 +449,7 @@ let delegatedJob = ""
 test("a turn delegates to a pi worker and the log carries the job id", async () => {
   const startSeq = await mark()
   fixture.fake.reset()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "count the .ts files under src" } }] })
+  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count the .ts files under src" } }] })
   fixture.fake.push({ content: "the worker is counting them" })
 
   const created = await send("how many .ts files are there?")
@@ -494,7 +494,7 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   const jobDir = path.join(fixture.root, "agents", AGENT, "jobs", id)
   const meta = JSON.parse(await readFile(path.join(jobDir, "meta.json"), "utf8"))
   assert.equal(meta.id, id)
-  assert.equal(meta.task, "count the .ts files under src")
+  assert.equal(meta.task, "只读：count the .ts files under src")
   assert.equal(meta.cwd, fixture.workspace, "the worker runs in the agent's workspace")
   assert.equal(meta.model, "", "a worker takes the model from the user's own pi, not from ctrl")
   assert.equal(typeof meta.pid, "number")
@@ -520,7 +520,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   const job = await waitForJob(delegatedJob)
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
-  assert.equal(job.task, "count the .ts files under src")
+  assert.equal(job.task, "只读：count the .ts files under src")
   assert.equal(typeof job.startedAt, "string")
   assert.ok(job.elapsedMs >= 250, `the worker's runtime is measured (got ${job.elapsedMs})`)
 
@@ -537,7 +537,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
-  assert.match(log, /args: -p count the \.ts files under src --provider any-endpoint --mode json --session-dir/)
+  assert.match(log, /args: -p 只读：count the \.ts files under src --provider any-endpoint --mode json --session-dir/)
 
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id: delegatedJob, lines: 10 } }] })
@@ -1105,7 +1105,7 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
   try {
     fixture.fake.reset()
 
-    fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "count slowly", wait: 0 } }] })
+    fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count slowly", wait: 0 } }] })
     fixture.fake.push({ content: "the worker is counting" })
     fixture.fake.wake({ content: "the worker finished counting" })
 

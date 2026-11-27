@@ -61,7 +61,7 @@ function track(runner: JobRunner, id: string): string {
 }
 
 async function startSlowJob(runner: JobRunner): Promise<string> {
-  const reply = await jobTool(runner, "delegate").execute({ task: "sleepy", wait: 0 }, toolContext())
+  const reply = await jobTool(runner, "delegate").execute({ task: "只读 sleepy", wait: 0 }, toolContext())
   assert.equal(reply.ok, true, reply.output)
   return track(runner, jobIdOf(reply.output))
 }
@@ -150,7 +150,7 @@ test("delegate ignores jobStatusWaitMs when wait is omitted", async () => {
   const delegate = jobTool(runner, "delegate")
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy" }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy" }, toolContext())).output
   })
   track(runner, jobIdOf(output))
   assert.match(output, /started job/)
@@ -163,7 +163,7 @@ test("delegate caps an explicit blocking wait with jobStatusMaxWaitMs", async ()
   const delegate = jobTool(runner, "delegate")
   let output = ""
   const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "sleepy", wait: 15_000 }, toolContext())).output
+    output = (await delegate.execute({ task: "只读 sleepy", wait: 15_000 }, toolContext())).output
   })
   track(runner, jobIdOf(output))
   assert.match(output, /started job/)

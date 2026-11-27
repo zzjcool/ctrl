@@ -1,0 +1,86 @@
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, afterEach, beforeEach, test } from "node:test"
+import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
+import { JobRunner } from "../../src/jobs/runner.ts"
+import { listJobIds } from "../../src/jobs/store.ts"
+import { createJobTools } from "../../src/jobs/tools.ts"
+import { resetSettings } from "./settings-harness.ts"
+
+const scratch: string[] = []
+
+const liveJobs: { runner: JobRunner; id: string }[] = []
+
+interface Harness {
+  home: string
+  runner: JobRunner
+  delegate: ToolSpec
+  marker: string
+}
+
+async function harness(): Promise<Harness> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-delegate-declaration-home-"))
+  const piDir = await mkdtemp(path.join(tmpdir(), "ctrl-delegate-declaration-pi-"))
+  scratch.push(home, piDir)
+  const marker = path.join(piDir, "spawned.txt")
+  const pi = path.join(piDir, "pi")
+  await writeFile(pi, `#!/bin/sh\nprintf 'spawned\\n' >> "${marker}"\nexit 0\n`, { mode: 0o755 })
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: pi,
+    piProvider: "any-endpoint",
+    model: "test-model",
+    thinking: "max",
+  })
+  const delegate = createJobTools({ runner, agentHome: home }).find((tool) => tool.name === "delegate")
+  assert.ok(delegate, "delegate is missing from the job tools")
+  return { home, runner, delegate, marker }
+}
+
+function toolContext(cwd: string): ToolContext {
+  return { cwd, allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
+}
+
+async function waitForMarker(marker: string): Promise<boolean> {
+  const deadline = Date.now() + 5_000
+  while (!existsSync(marker) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return existsSync(marker)
+}
+
+beforeEach(() => {
+  resetSettings()
+})
+
+afterEach(async () => {
+  for (const item of liveJobs.splice(0)) await item.runner.stop(item.id)
+})
+
+after(async () => {
+  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+test("delegate refuses a task with no read-only declaration and never starts a worker", async () => {
+  const h = await harness()
+  const reply = await h.delegate.execute({ task: "统计 src 目录下所有 .ts 文件的数量" }, toolContext(h.home))
+  assert.equal(reply.ok, false)
+  assert.match(reply.output, /self_edit/)
+  assert.match(reply.output, /只读/)
+  assert.deepEqual(listJobIds(h.home), [])
+  assert.equal(existsSync(h.marker), false, "no pi process may be spawned for a refused task")
+})
+
+test("delegate starts a task that opens with 只读", async () => {
+  const h = await harness()
+  const reply = await h.delegate.execute({ task: "只读：统计 src 目录下所有 .ts 文件的数量" }, toolContext(h.home))
+  assert.equal(reply.ok, true, reply.output)
+  const id = /job (\S+)/.exec(reply.output)?.[1]
+  assert.ok(id, reply.output)
+  liveJobs.push({ runner: h.runner, id })
+  assert.equal(await waitForMarker(h.marker), true, "the worker must be spawned for a declared task")
+  assert.deepEqual(listJobIds(h.home), [id])
+})

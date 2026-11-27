@@ -658,7 +658,7 @@ test("the queued delegate answer says it will be woken, so the agent does not po
   const work = await scratchDir("ctrl-jobs-work-")
   try {
     runner.delegate({ task: "wake holder" }, work)
-    const reply = await jobTool(runner, "delegate").execute({ task: "wake me", wait: 0 }, toolContext(work))
+    const reply = await jobTool(runner, "delegate").execute({ task: "只读 wake me", wait: 0 }, toolContext(work))
     assert.equal(reply.ok, true, reply.output)
     assert.match(reply.output, /queued job \S+/)
     assert.match(reply.output, /job_status shows where it is in line/, "the queue position hint survives")
@@ -1063,7 +1063,7 @@ test("the delegate tool waits out a fast worker and returns the finished job", a
   const work = await scratchDir("ctrl-jobs-work-")
   const delegate = createJobTools({ runner, agentHome }).find((tool) => tool.name === "delegate")
 
-  const reply = await delegate?.execute({ task: "quick", wait: 5_000 }, toolContext(work))
+  const reply = await delegate?.execute({ task: "只读 quick", wait: 5_000 }, toolContext(work))
   assert.equal(reply?.ok, true, reply?.output)
   assert.match(reply?.output ?? "", /state: exited/)
   assert.match(reply?.output ?? "", /exit: 0/)
@@ -1077,7 +1077,7 @@ test("job_status waits for a running worker instead of returning immediately", a
   const delegate = tools.find((tool) => tool.name === "delegate")
   const status = tools.find((tool) => tool.name === "job_status")
 
-  const started = await delegate?.execute({ task: "slowish", wait: 100 }, toolContext(work))
+  const started = await delegate?.execute({ task: "只读 slowish", wait: 100 }, toolContext(work))
   assert.match(started?.output ?? "", /started job/)
   const id = /job (\S+)/.exec(started?.output ?? "")?.[1] as string
 
@@ -1107,7 +1107,7 @@ test("job_status answers a running job with a short tail instead of the whole lo
   const tools = createJobTools({ runner, agentHome })
   const delegate = tools.find((tool) => tool.name === "delegate")
   const status = tools.find((tool) => tool.name === "job_status")
-  const started = await delegate?.execute({ task: "long", wait: 0 }, toolContext(work))
+  const started = await delegate?.execute({ task: "只读 long", wait: 0 }, toolContext(work))
   const id = /job (\S+)/.exec(started?.output ?? "")?.[1] as string
   const running = await status?.execute({ id, wait: 0, full: true, lines: 500 }, toolContext(work))
   assert.match(running?.output ?? "", /state: running/)
