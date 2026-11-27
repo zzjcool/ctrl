@@ -25,6 +25,7 @@ import type { MemoryStore } from "./memory.ts"
 import {
   emitPromptTailLog,
   promptTailMetrics,
+  promptTailNote,
   stripPromptTailTally,
   type PromptTailTally,
 } from "../memory/prompt-tail.ts"
@@ -113,6 +114,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   memory?: AgentMemory
   systemPrompt?: string
   promptTail?: string
+  promptTailFocusIds?: readonly string[]
   agentDir?: string
   maxRecall?: number
   onDelta?: LlmDelta
@@ -177,7 +179,10 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   )
   const history = prepared.history
   const windowStart = prepared.windowStart
-  const userEvent = session.appendUserMessage(opts.input)
+  const userEvent = session.appendUserMessage(
+    opts.input,
+    promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+  )
 
   const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)

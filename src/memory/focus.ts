@@ -618,10 +618,18 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
   return `${head} ${oneLineText(item.text)}（${age}d, ${evidence}）`
 }
 
-export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): string {
+export function focusPromptBlockWithIds(
+  db: DatabaseSync,
+  opts: ListFocusForPromptOptions = {},
+): { block: string; ids: string[] } {
   const now = opts.now ?? new Date()
-  const lines = listFocusForPrompt(db, { ...opts, now }).map((item) => formatFocusLine(item, now))
-  return renderFocusPromptBlock(lines)
+  const items = listFocusForPrompt(db, { ...opts, now })
+  const block = renderFocusPromptBlock(items.map((item) => formatFocusLine(item, now)))
+  return { block, ids: items.map((item) => item.id) }
+}
+
+export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): string {
+  return focusPromptBlockWithIds(db, opts).block
 }
 
 function oneLineText(text: string): string {
