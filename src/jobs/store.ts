@@ -33,6 +33,8 @@ export interface JobMeta {
 
   focusId?: string
 
+  worktree?: string
+
   exitedAt?: string
   code?: number | null
   signal?: string | null
@@ -134,6 +136,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (typeof meta.startedAt === "string" && meta.startedAt !== "") record.startedAt = meta.startedAt
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
+  if (typeof meta.worktree === "string" && meta.worktree !== "") record.worktree = meta.worktree
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
@@ -176,6 +179,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (startedAt !== undefined) meta.startedAt = startedAt
     if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId
+    if (typeof candidate.worktree === "string" && candidate.worktree !== "") meta.worktree = candidate.worktree
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
