@@ -12,19 +12,34 @@ const READ_ONLY_DECLARATIONS: readonly RegExp[] = [
   /never\s+(?:modify|edit|write|change)/i,
 ]
 
-export interface ReadOnlyDeclaration {
-  ok: boolean
-  reason?: string
-}
+const MANUAL_MERGE_DECLARATIONS: readonly RegExp[] = [
+  /手工合并/,
+  /受保护路径合并/,
+  /外层人工合并/,
+  /manual\s+merge/i,
+  /protected[\s-]?path\s+merge/i,
+]
 
-export function checkReadOnlyDeclaration(task: string): ReadOnlyDeclaration {
+export type DelegateDeclaration =
+  | { ok: true; kind: "read-only" | "manual-merge" }
+  | { ok: false; kind: "rejected"; reason: string }
+
+export function checkDelegateDeclaration(task: string): DelegateDeclaration {
   const opening = task.slice(0, READ_ONLY_WINDOW_CHARS)
-  if (READ_ONLY_DECLARATIONS.some((pattern) => pattern.test(opening))) return { ok: true }
+  if (READ_ONLY_DECLARATIONS.some((pattern) => pattern.test(opening))) {
+    return { ok: true, kind: "read-only" }
+  }
+  if (MANUAL_MERGE_DECLARATIONS.some((pattern) => pattern.test(opening))) {
+    return { ok: true, kind: "manual-merge" }
+  }
   return {
     ok: false,
+    kind: "rejected",
     reason:
-      `delegate only starts tasks that declare read-only within their first ${READ_ONLY_WINDOW_CHARS} characters: ` +
-      "put 「只读」 or 「不要修改任何文件」 at the start of the task text. " +
-      "写代码请用 self_edit；只读任务请在任务书开头声明「只读」。",
+      `delegate only starts tasks that declare, within their first ${READ_ONLY_WINDOW_CHARS} characters, ` +
+      "either a read-only task or a manual merge: " +
+      "put 「只读」 or 「不要修改任何文件」 at the start of a read-only task, " +
+      "put 「手工合并」 at the start of a manual merge. " +
+      "只读任务请在任务书开头声明「只读」；手工合并请在开头声明「手工合并」；写代码请用 self_edit。",
   }
 }
