@@ -548,6 +548,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     "lastSkipReason",
     "lastTickAt",
     "paused",
+    "pump",
     "reason",
     "skipped",
     "suppressed",
@@ -564,6 +565,31 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   assert.equal(scheduler.todayBillableTokens, 0)
   assert.equal(typeof scheduler.budget, "number")
   assert.equal(scheduler.budget, 1_000_000, "the scheduler reads its own default, not the heartbeat budget")
+  assert.deepEqual(Object.keys(scheduler.pump).sort(), [
+    "backoffFailures",
+    "claimed",
+    "enabled",
+    "lastPumpAt",
+    "lastReason",
+    "lastReasonAt",
+    "pumpable",
+    "pumped",
+    "ready",
+    "tokenBudget",
+    "wakeCap",
+    "wakesToday",
+  ])
+  assert.equal(scheduler.pump.enabled, true, "the server wires the worker slots into the pump")
+  assert.equal(scheduler.pump.ready, 0, "a fixture without focus has nothing to pump")
+  assert.equal(scheduler.pump.pumpable, 0)
+  assert.equal(scheduler.pump.pumped, 0)
+  assert.deepEqual(scheduler.pump.claimed, [])
+  assert.equal(scheduler.pump.lastPumpAt, null)
+  assert.equal(scheduler.pump.lastReason, "no-ready", "the pump reports why it stayed quiet")
+  assert.equal(scheduler.pump.tokenBudget, 250_000, "the pump keeps its own daily billable cap")
+  assert.equal(scheduler.pump.backoffFailures, 2, "two failed pushes back a focus off for the day")
+  assert.equal(scheduler.pump.wakeCap, 12, "the pump keeps a hard daily wake cap next to the token budget")
+  assert.equal(scheduler.pump.wakesToday, 0)
   assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
   assert.ok(Number.isFinite(scheduler.countersSince), `countersSince must be a real stamp: ${String(scheduler.countersSince)}`)
   assert.ok(

@@ -307,6 +307,7 @@ function describeScheduler(scheduler: Scheduler | undefined): Record<string, unk
     lastSkipReason: activity.lastSkipReason,
     lastSkipAt: activity.lastSkipAt,
     lastTickAt: activity.lastTickAt,
+    pump: activity.pump,
   }
 }
 

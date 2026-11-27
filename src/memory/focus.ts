@@ -567,6 +567,18 @@ export function noteFocusExhausted(db: DatabaseSync, id: string, why: string): F
   return getFocus(db, id)
 }
 
+export function clearFocusExhausted(
+  db: DatabaseSync,
+  id: string,
+  stale: (why: string) => boolean,
+): FocusItem | undefined {
+  const existing = getFocus(db, id)
+  if (existing === undefined) return undefined
+  if (stale(existing.why ?? "") !== true) return existing
+  db.prepare("UPDATE focus SET why = NULL WHERE id = ?").run(id)
+  return getFocus(db, id)
+}
+
 export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {
   const existing = getFocus(db, id)
   if (existing === undefined) return undefined
