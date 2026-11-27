@@ -39,6 +39,8 @@ const SENTENCE: Record<ProposalReason, string> = {
   auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
   manual:
     "这个 diff 动了闸门依赖的受保护文件，apply_proposal 不会合入，必须由外层人工合并。",
+  manual_merged:
+    "这个提案动了闸门依赖的受保护文件，已经由外层手工合入，合并审计记下了这一笔；不用再 apply_proposal，跑一遍验证确认结果就行。",
 }
 
 const OLD_OPEN = `${LEAD} 验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。`
@@ -70,13 +72,14 @@ test("each reason code gets its own wake sentence", () => {
     "timeout_green",
     "auto_applied",
     "manual",
+    "manual_merged",
   ]
   const seen = new Set<string>()
   for (const reason of reasons) {
     assert.equal(proposalWakeText(JOB, proposal({ reason })), `${LEAD} ${SENTENCE[reason]}`)
     seen.add(SENTENCE[reason])
   }
-  assert.equal(seen.size, reasons.length, "the eleven reasons must not share one sentence")
+  assert.equal(seen.size, reasons.length, "the twelve reasons must not share one sentence")
 })
 
 test("a manual proposal names the touched files from the recorded diffstat", () => {

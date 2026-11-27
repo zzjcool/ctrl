@@ -21,6 +21,7 @@ export type ProposalReason =
   | "timeout_green"
   | "auto_applied"
   | "manual"
+  | "manual_merged"
 
 export const PROPOSAL_REASONS: ProposalReason[] = [
   "green",
@@ -34,6 +35,7 @@ export const PROPOSAL_REASONS: ProposalReason[] = [
   "timeout_green",
   "auto_applied",
   "manual",
+  "manual_merged",
 ]
 
 export const NO_CHANGES_ERROR = "the worker produced no changes"

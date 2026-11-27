@@ -43,6 +43,7 @@ test("every reason code has a console label", () => {
     "timeout_green",
     "auto_applied",
     "manual",
+    "manual_merged",
   ])
   assert.equal(api.proposalReasonText("green"), "全绿")
   assert.equal(api.proposalReasonText("verification_failed"), "验证失败")
@@ -54,7 +55,8 @@ test("every reason code has a console label", () => {
   assert.equal(api.proposalReasonText("timeout_green"), "超时但全绿")
   assert.equal(api.proposalReasonText("auto_applied"), "自动合入")
   assert.equal(api.proposalReasonText("manual"), "需在仓库外合并")
-  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 11)
+  assert.equal(api.proposalReasonText("manual_merged"), "手工合入")
+  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 12)
 })
 
 test("the settle refusal badge names the worktree and asks for a human", () => {
@@ -152,6 +154,23 @@ test("the drawer grows a next-step row only when the reason is manual", () => {
     ["branch", "base", "created", "reason", "ended", "summary"],
     "every other reason keeps the old meta rows",
   )
+
+  const handMerged = rowsFor({ branch: "self/x", base: "main", createdAt: 1, reason: "manual_merged", endedAt: 2 })
+  assert.deepEqual(
+    handMerged.map((row) => row.key),
+    ["branch", "base", "created", "reason", "ended"],
+    "a hand merge that already happened must not ask for another merge",
+  )
+})
+
+test("a hand merge reads as a settled reason, never as a blocked one", () => {
+  assert.equal(api.proposalReasonText("manual_merged"), "手工合入")
+  assert.equal(api.normalizeProposalReason(" Manual_Merged "), "manual_merged")
+  assert.notEqual(api.PROPOSAL_REASON_TEXT.manual_merged, api.PROPOSAL_REASON_TEXT.manual)
+  const rule = cssRule('.proposal-reason[data-reason="manual_merged"]')
+  assert.doesNotMatch(rule, /var\(--fail/, "a hand merge is not a failure state")
+  assert.doesNotMatch(rule, /border-style:\s*(dashed|dotted)/, "a hand merge is settled, not an odd route in flight")
+  assert.doesNotMatch(rule, /background:/, "the fill stays unique to the manual badge")
 })
 
 test("a manual change cannot be applied while the rest still can", () => {

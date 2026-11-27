@@ -30,6 +30,8 @@ const REASON_WAKE_TEXT: Record<ProposalReason, string> = {
   auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
   manual:
     "这个 diff 动了闸门依赖的受保护文件，apply_proposal 不会合入，必须由外层人工合并。",
+  manual_merged:
+    "这个提案动了闸门依赖的受保护文件，已经由外层手工合入，合并审计记下了这一笔；不用再 apply_proposal，跑一遍验证确认结果就行。",
 }
 
 const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。"
