@@ -12,7 +12,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import type { ProposalStatus, ProposalTests } from "../../src/memory/proposals.ts"
 import { git } from "../../src/selfedit/git.ts"
-import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
+import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
@@ -398,14 +398,61 @@ async function eventsStream(query = ""): Promise<Stream> {
   return reply.json as Stream
 }
 
-async function settle(timeoutMs = 10_000): Promise<Stream> {
+const QUIET_SAMPLES = 2
+
+const QUIET_GAP_MS = 60
+
+async function jobsList(): Promise<Array<Record<string, any>>> {
+  const reply = await api("GET", "/api/jobs")
+  assert.equal(reply.status, 200, reply.text)
+  return reply.json.jobs as Array<Record<string, any>>
+}
+
+function wakeQueueDepth(): number {
+  return fixture.running.ctx.wake.queued()
+}
+
+function runningJobs(jobs: Array<Record<string, any>>): string[] {
+  return jobs.filter((job) => job.state === "running").map((job) => String(job.id))
+}
+
+function undeliveredWakes(jobs: Array<Record<string, any>>): string[] {
+  const home = fixture.running.ctx.agentHome
+  const pending: string[] = []
+  for (const job of jobs) {
+    if (job.state === "running" || job.state === "queued") continue
+    const id = String(job.id)
+    const meta = readJobMeta(home, id)
+    if (meta === undefined || meta.pid <= 0) continue
+    if (typeof meta.notifiedAt === "string" && meta.notifiedAt !== "") continue
+    pending.push(id)
+  }
+  return pending
+}
+
+async function quiesce(timeoutMs = 15_000): Promise<Stream> {
   const deadline = Date.now() + timeoutMs
+  let quiet = 0
   for (;;) {
     const snapshot = await eventsStream("?tail=1")
-    if (!snapshot.turn.running) return snapshot
-    if (Date.now() > deadline) throw new Error("turn did not finish in time")
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    const jobs = await jobsList()
+    const running = runningJobs(jobs)
+    const queued = wakeQueueDepth()
+    const undelivered = undeliveredWakes(jobs)
+    const still = !snapshot.turn.running && queued === 0 && running.length === 0 && undelivered.length === 0
+    quiet = still ? quiet + 1 : 0
+    if (quiet >= QUIET_SAMPLES) return snapshot
+    if (Date.now() > deadline) {
+      throw new Error(
+        `the agent never went quiet: turn.running=${snapshot.turn.running} wakeQueued=${queued} runningJobs=${running.join(",")} undeliveredWakes=${undelivered.join(",")}`,
+      )
+    }
+    await new Promise((resolve) => setTimeout(resolve, QUIET_GAP_MS))
   }
+}
+
+async function settle(timeoutMs = 10_000): Promise<Stream> {
+  return await quiesce(timeoutMs)
 }
 
 async function send(text: string): Promise<Reply> {
@@ -419,10 +466,11 @@ async function eventCount(): Promise<number> {
 async function settledJobs(timeoutMs = 15_000): Promise<Array<Record<string, any>>> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const reply = await api("GET", "/api/jobs")
-    assert.equal(reply.status, 200, reply.text)
-    const jobs = reply.json.jobs as Array<Record<string, any>>
-    if (jobs.length > 0 && jobs.every((job) => job.state !== "running")) return jobs
+    const jobs = await jobsList()
+    if (jobs.length > 0 && jobs.every((job) => job.state !== "running")) {
+      await quiesce()
+      return jobs
+    }
     if (Date.now() > deadline) throw new Error(`jobs never settled: ${JSON.stringify(jobs)}`)
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
@@ -878,6 +926,7 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
     "updatedAt",
   ])
 
+  await quiesce()
   fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "link me", focus: focusId } }] })
   const reply = await send("delegate with a focus")
   assert.equal(reply.status, 202, reply.text)
