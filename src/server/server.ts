@@ -8,7 +8,7 @@ import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
-import { countRunning } from "../jobs/store.ts"
+import { countRunning, readJobLog } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
@@ -70,6 +70,7 @@ import {
   schedulerExhaustedWhy,
   schedulerFailureKey,
 } from "./scheduler.ts"
+import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
@@ -326,6 +327,7 @@ export function pumpQueueOnSettingsChange(runner: JobRunner): void {
 
 export interface JobExitWiring {
   handleExit: (job: JobView) => Promise<Proposal | undefined>
+  settleFocus?: (job: JobView) => void
   notifyScheduler: () => void
   wake: (job: JobView) => void
   warn: (line: string) => void
@@ -336,6 +338,11 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
     try {
       return await wiring.handleExit(job)
     } finally {
+      try {
+        wiring.settleFocus?.(job)
+      } catch (error) {
+        wiring.warn(`ctrl: could not settle the focus of job ${job.id}: ${errorMessage(error)}`)
+      }
       try {
         wiring.notifyScheduler()
       } catch (error) {
@@ -348,6 +355,22 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
       }
     }
   }
+}
+
+export interface JobFocusSettleInput {
+  db: DatabaseSync | undefined
+  agentHome: string
+  job: JobView
+}
+
+export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefined {
+  const { db, agentHome, job } = input
+  const focusId = job.focusId
+  if (db === undefined || focusId === undefined || focusId.trim() === "") return undefined
+  const log = readJobLog(agentHome, job.id, { full: true })
+  const reading = parseFocusOutcome(log.text)
+  if (reading === undefined) return undefined
+  return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
 }
 
 export function buildContext(config: ServerConfig = {}): AppContext {
@@ -829,6 +852,16 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   runner.onExit = jobExitHandler({
     handleExit: (job) => ctx.selfEdit.handleExit(job),
+    settleFocus: (job) => {
+      try {
+        const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job })
+        if (settled !== undefined) {
+          process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
+        }
+      } catch (error) {
+        process.stderr.write(`ctrl: could not settle the focus of job ${job.id}: ${errorMessage(error)}\n`)
+      }
+    },
     notifyScheduler: () => notifyScheduler(ctx, "job"),
     wake: (job) => ctx.wake.notify(job),
     warn: (line) => process.stderr.write(`${line}\n`),
