@@ -82,6 +82,20 @@ export interface ToolCall {
   args: Record<string, unknown>
 }
 
+export interface PromptTailNote {
+  bytes: number
+
+  lines: number
+
+  focus: number
+
+  ids: string[]
+}
+
+export function zeroPromptTailNote(): PromptTailNote {
+  return { bytes: 0, lines: 0, focus: 0, ids: [] }
+}
+
 export type SessionEventType =
   | "session_created"
   | "user_message"
@@ -106,7 +120,7 @@ export interface EventEnvelope {
 export type SessionEvent = EventEnvelope &
   (
     | { type: "session_created"; data: { cwd: string; model: string } }
-    | { type: "user_message"; data: { text: string } }
+    | { type: "user_message"; data: { text: string; promptTail?: PromptTailNote } }
     | { type: "assistant_message"; data: { text: string; toolCalls?: ToolCall[]; thinking?: string } }
 
     | { type: "assistant_pending"; data: { model: string; step: number } }

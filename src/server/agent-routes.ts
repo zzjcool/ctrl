@@ -9,14 +9,14 @@ import {
   runAgent,
   storeIdentity,
 } from "../engine/durable.ts"
-import type { LlmClient, LlmDelta, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
+import type { LlmClient, LlmDelta, PromptTailNote, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
 import type { EventsReadKind } from "../engine/durable.ts"
 import { readJobMeta } from "../jobs/store.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { lastDreamAt, readProfile } from "../memory/dream.ts"
-import { focusPromptBlock, openFocusCount } from "../memory/focus.ts"
+import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
@@ -480,7 +480,7 @@ function jobLifecycleSession(log: Session): SessionSink {
   return {
     sessionId: log.sessionId,
     events: () => log.events(),
-    appendUserMessage: (text) => log.append(taggedUserMessage(text)),
+    appendUserMessage: (text, promptTail) => log.append(taggedUserMessage(text, promptTail)),
     appendAssistantMessage: (input) => log.appendAssistantMessage(input),
     appendAssistantPending: (input) => log.appendAssistantPending(input),
     appendToolCall: (input) => log.appendToolCall(input),
@@ -492,8 +492,11 @@ function jobLifecycleSession(log: Session): SessionSink {
   }
 }
 
-function taggedUserMessage(text: string): ReturnType<typeof makeUserMessage> {
-  const draft = makeUserMessage(text)
+function taggedUserMessage(
+  text: string,
+  promptTail?: PromptTailNote,
+): ReturnType<typeof makeUserMessage> {
+  const draft = makeUserMessage(text, promptTail)
   const tagged = draft as typeof draft & { data: { kind?: string } }
   tagged.data.kind = JOB_MESSAGE_KIND
   return draft
@@ -544,9 +547,10 @@ async function runTurnBody(
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
     const memoryDb = ctx.memory.handle()
+    const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
     const tail = composePromptTail([
       renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
-      memoryDb === undefined ? "" : focusPromptBlock(memoryDb),
+      focus.block,
     ])
     await runAgent({
       sessionId: LOG_ID,
@@ -566,6 +570,7 @@ async function runTurnBody(
       },
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
+      promptTailFocusIds: focus.ids,
     })
   } catch (error) {
     if (signal.aborted) {

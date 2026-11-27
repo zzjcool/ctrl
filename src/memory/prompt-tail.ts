@@ -1,3 +1,5 @@
+import type { PromptTailNote } from "../engine/types.ts"
+import { zeroPromptTailNote } from "../engine/types.ts"
 import { stripFocusPromptBlock } from "./focus-prompt.ts"
 
 export const PROMPT_TAIL_DELIMITER = "---"
@@ -71,13 +73,21 @@ function countPromptTailLines(text: string): number {
   return lines
 }
 
+function promptTailSize(tail: string): { bytes: number; lines: number } {
+  return { bytes: Buffer.byteLength(tail), lines: countPromptTailLines(tail) }
+}
+
 export function promptTailMetrics(tail: string, tally: PromptTailTally): PromptTailMetrics {
   return {
-    bytes: Buffer.byteLength(tail),
-    lines: countPromptTailLines(tail),
+    ...promptTailSize(tail),
     stripped: tally.stripped,
     bytesRemoved: tally.bytesRemoved,
   }
+}
+
+export function promptTailNote(tail: string, ids: readonly string[]): PromptTailNote {
+  if (tail === "") return zeroPromptTailNote()
+  return { ...promptTailSize(tail), focus: ids.length, ids: [...ids] }
 }
 
 export function shouldLogPromptTail(metrics: PromptTailMetrics, turn: number): boolean {

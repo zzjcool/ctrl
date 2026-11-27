@@ -21,11 +21,13 @@ import type {
   EventEnvelope,
   EventOf,
   MemoryEntry,
+  PromptTailNote,
   SessionEvent,
   SessionEventType,
   SessionMeta,
   ToolCall,
 } from "./types.ts"
+import { zeroPromptTailNote } from "./types.ts"
 import { timed } from "../server/slow-op.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -420,8 +422,14 @@ export function makeSessionCreated(input: { cwd: string; model: string }): Event
   return draft("session_created", input)
 }
 
-export function makeUserMessage(text: string): EventDraft<"user_message"> {
-  return draft("user_message", { text })
+export function makeUserMessage(
+  text: string,
+  promptTail: PromptTailNote = zeroPromptTailNote(),
+): EventDraft<"user_message"> {
+  return draft("user_message", {
+    text,
+    promptTail: { ...promptTail, ids: [...promptTail.ids] },
+  })
 }
 
 export function makeAssistantMessage(input: {
@@ -1197,7 +1205,9 @@ export class Session {
     return record
   }
 
-  appendUserMessage(text: string): SessionEvent { return this.append(makeUserMessage(text)) }
+  appendUserMessage(text: string, promptTail?: PromptTailNote): SessionEvent {
+    return this.append(makeUserMessage(text, promptTail))
+  }
 
   appendAssistantMessage(input: { text: string; toolCalls?: ToolCall[]; thinking?: string }): SessionEvent {
     return this.append(makeAssistantMessage(input))
