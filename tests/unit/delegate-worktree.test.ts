@@ -1,0 +1,323 @@
+import assert from "node:assert/strict"
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, afterEach, before, beforeEach, test } from "node:test"
+import type { ToolContext } from "../../src/engine/durable.ts"
+import { delegateWorktreeRoot, planDelegateWorktree, readWorktreeMode } from "../../src/jobs/delegate-worktree.ts"
+import type { WorktreeOptions } from "../../src/jobs/delegate-worktree.ts"
+import { JobRunner } from "../../src/jobs/runner.ts"
+import { listJobIds, readJobMeta } from "../../src/jobs/store.ts"
+import { createJobTools } from "../../src/jobs/tools.ts"
+import type { CommandResult, RunCommandFn } from "../../src/selfedit/git.ts"
+import { git } from "../../src/selfedit/git.ts"
+import { resetSettings } from "./settings-harness.ts"
+
+const FAKE_PI_SOURCE = `#!/bin/sh
+printf '%s' "$2" > "\${FAKE_PI_TASK_FILE}"
+pwd > "\${FAKE_PI_CWD_FILE}"
+exit 0
+`
+
+const PROBE_ENV = ["FAKE_PI_CWD_FILE", "FAKE_PI_TASK_FILE"]
+
+const scratch: string[] = []
+
+const running: { runner: JobRunner; id: string }[] = []
+
+let fakePi = ""
+
+before(async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ctrl-delegate-wt-pi-"))
+  scratch.push(dir)
+  fakePi = path.join(dir, "pi")
+  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
+})
+
+after(async () => {
+  for (const job of running.splice(0)) {
+    try {
+      await job.runner.stop(job.id)
+    } catch {
+
+    }
+  }
+  for (const name of PROBE_ENV) delete process.env[name]
+  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+beforeEach(() => {
+  resetSettings()
+})
+
+afterEach(async () => {
+  for (const name of PROBE_ENV) delete process.env[name]
+  for (const job of running.splice(0)) {
+    try {
+      await job.runner.stop(job.id)
+    } catch {
+
+    }
+  }
+})
+
+function real(dir: string): string {
+  return realpathSync(dir)
+}
+
+async function scratchDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), prefix))
+  scratch.push(dir)
+  return dir
+}
+
+async function mustGit(repo: string, args: string[]): Promise<string> {
+  const result = await git(repo, args)
+  assert.equal(result.ok, true, `git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.stdout
+}
+
+async function makeRepo(withSupport: boolean): Promise<string> {
+  const repo = await scratchDir("ctrl-delegate-wt-repo-")
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["config", "user.email", "delegate@example.com"],
+    ["config", "user.name", "delegate"],
+    ["config", "commit.gpgsign", "false"],
+  ]) {
+    await mustGit(repo, args)
+  }
+  await writeFile(path.join(repo, "README.md"), "# scratch\n", "utf8")
+  if (withSupport) await mkdir(path.join(repo, "node_modules"), { recursive: true })
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+  return repo
+}
+
+function makeRunner(home: string): JobRunner {
+  return new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    piProvider: "any-endpoint",
+    model: "test-model",
+    thinking: "max",
+  })
+}
+
+function toolContext(cwd: string): ToolContext {
+  return { cwd, allowBash: false, timeoutMs: 25_000, maxOutputChars: 8_000 }
+}
+
+function delegateTool(
+  runner: JobRunner,
+  home: string,
+  planWorktree?: (options: WorktreeOptions) => ReturnType<typeof planDelegateWorktree>,
+) {
+  const tool = createJobTools({ runner, agentHome: home, ...(planWorktree === undefined ? {} : { planWorktree }) }).find(
+    (candidate) => candidate.name === "delegate",
+  )
+  assert.ok(tool, "delegate is missing")
+  return tool
+}
+
+function onlyMeta(home: string) {
+  const ids = listJobIds(home)
+  assert.equal(ids.length, 1, `exactly one job should exist, got ${ids.join(", ")}`)
+  const id = ids[0] as string
+  const meta = readJobMeta(home, id)
+  assert.ok(meta, `no meta for ${id}`)
+  return { id, meta }
+}
+
+function setProbeFiles(dir: string): { cwd: string; task: string } {
+  const cwdFile = path.join(dir, "worker-cwd.txt")
+  const taskFile = path.join(dir, "worker-task.txt")
+  process.env.FAKE_PI_CWD_FILE = cwdFile
+  process.env.FAKE_PI_TASK_FILE = taskFile
+  return { cwd: cwdFile, task: taskFile }
+}
+
+async function waitForFile(file: string, ms = 10_000): Promise<string> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    try {
+      return await readFile(file, "utf8")
+    } catch {
+      await new Promise((done) => setTimeout(done, 25))
+    }
+  }
+  assert.fail(`timed out waiting for ${file}`)
+}
+
+async function collect(runner: JobRunner, home: string): Promise<{ id: string; meta: NonNullable<ReturnType<typeof readJobMeta>> }> {
+  const { id, meta } = onlyMeta(home)
+  running.push({ runner, id })
+  return { id, meta }
+}
+
+test("auto in a git work tree runs the worker inside a fresh delegate worktree", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(true)
+  const probes = setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 where am i", wait: 0 }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  assert.notEqual(real(meta.cwd), real(repo), "the worker must not run in the live checkout")
+  assert.ok(real(meta.cwd).startsWith(`${real(delegateWorktreeRoot(home, repo))}${path.sep}`), `unexpected cwd ${meta.cwd}`)
+  assert.equal(meta.worktree, meta.cwd, "the worktree path is recorded in the job meta")
+  assert.equal(existsSync(meta.cwd), true)
+  const branch = (await mustGit(meta.cwd, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
+  assert.equal(branch, `delegate/${path.basename(meta.cwd)}`)
+  assert.equal(real((await waitForFile(probes.cwd)).trim()), real(meta.cwd), "the worker process really ran in the worktree")
+  assert.match(String(reply.output), /worktree: /)
+  const list = await mustGit(repo, ["worktree", "list", "--porcelain"])
+  assert.ok(list.includes(meta.cwd), "git knows the worktree")
+})
+
+test("auto in a plain directory runs the worker in place", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const work = await scratchDir("ctrl-delegate-wt-plain-")
+  const probes = setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 run here", wait: 0 }, toolContext(work))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  assert.equal(real(meta.cwd), real(work))
+  assert.equal(meta.worktree, undefined)
+  assert.equal(existsSync(path.join(home, "worktrees")), false, "no worktree root is created for a non-git cwd")
+  assert.equal(real((await waitForFile(probes.cwd)).trim()), real(work))
+  assert.doesNotMatch(String(reply.output), /worktree:/)
+})
+
+test('on refuses to dispatch when cwd is not a git work tree', async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const work = await scratchDir("ctrl-delegate-wt-plain-")
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 must be isolated", worktree: "on" }, toolContext(work))
+  assert.equal(reply.ok, false, "a forced worktree that cannot be built must not start a worker")
+  assert.match(String(reply.output), /not a git work tree/)
+  assert.match(String(reply.output), /refusing to dispatch/)
+  assert.deepEqual(listJobIds(home), [])
+  assert.equal(existsSync(path.join(home, "worktrees")), false)
+})
+
+test("off runs the worker in the live checkout even for a git repo", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const probes = setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 stay put", worktree: "off" }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  assert.equal(real(meta.cwd), real(repo))
+  assert.equal(meta.worktree, undefined)
+  assert.equal(real((await waitForFile(probes.cwd)).trim()), real(repo))
+  assert.equal((await mustGit(repo, ["worktree", "list", "--porcelain"])).trim().split("\n\n").length, 1)
+})
+
+test("a worktree that cannot be created degrades to the live checkout with a warning", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const probes = setProbeFiles(home)
+  const runner = makeRunner(home)
+  const tool = delegateTool(runner, home, async (options) =>
+    await planDelegateWorktree({
+      ...options,
+      create: () => {
+        throw new Error("no worktrees today")
+      },
+    }),
+  )
+  const reply = await tool.execute({ task: "只读 still start", worktree: "on" }, toolContext(repo))
+  assert.equal(reply.ok, true, "a missing worktree must never stop the job from starting")
+  assert.match(String(reply.output), /warning: could not create the delegate worktree/)
+  assert.match(String(reply.output), /no worktrees today/)
+  const { meta } = await collect(runner, home)
+  assert.equal(real(meta.cwd), real(repo), "the job fell back to the checkout")
+  assert.equal(meta.worktree, undefined)
+  assert.equal(real((await waitForFile(probes.cwd)).trim()), real(repo))
+})
+
+test("a failed git probe degrades to the live checkout with a warning", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const failing: RunCommandFn = async (): Promise<CommandResult> => ({
+    ok: false,
+    code: 1,
+    signal: null,
+    stdout: "",
+    stderr: "boom: rev-parse exploded",
+    timedOut: false,
+  })
+  const tool = delegateTool(runner, home, async (options) => await planDelegateWorktree({ ...options, run: failing }))
+  const reply = await tool.execute({ task: "只读 probe broke", worktree: "auto" }, toolContext(repo))
+  assert.equal(reply.ok, true, "a broken probe must never stop the job from starting")
+  assert.match(String(reply.output), /warning: the git work tree probe failed/)
+  assert.match(String(reply.output), /rev-parse exploded/)
+  const { meta } = await collect(runner, home)
+  assert.equal(real(meta.cwd), real(repo))
+})
+
+test("the delegate worktree carries the node_modules support link", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(true)
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 link check" }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  const link = path.join(meta.cwd, "node_modules")
+  assert.equal(lstatSync(link).isSymbolicLink(), true, "without the link the worker cannot run any command")
+  assert.equal(real(readlinkSync(link)), real(path.join(repo, "node_modules")))
+})
+
+test("the worker task opens with the work directory boundary", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const probes = setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 report the cwd" }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  const first = meta.task.split("\n")[0] ?? ""
+  assert.ok(first.startsWith("[工作目录]"), `the task must open with the boundary line, got: ${first}`)
+  assert.ok(first.includes(meta.cwd), "the boundary line names the worktree")
+  assert.ok(first.includes(real(repo)), "the boundary line names the repo the worker must leave alone")
+  assert.ok(first.includes("不要 cd 到其它目录"))
+  assert.ok(meta.task.endsWith("只读 report the cwd"), "the original task text survives")
+  assert.equal(await waitForFile(probes.task), meta.task, "the worker's -p text carries the boundary line")
+})
+
+test("on always opens a worktree when cwd is a git work tree", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const reply = await delegateTool(runner, home).execute({ task: "只读 forced isolation", worktree: "on" }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  const { meta } = await collect(runner, home)
+  assert.notEqual(real(meta.cwd), real(repo))
+  assert.equal(meta.worktree, meta.cwd)
+  assert.ok(real(meta.cwd).startsWith(`${real(delegateWorktreeRoot(home, repo))}${path.sep}`))
+})
+
+test("the delegate schema exposes worktree auto|on|off and defaults to auto", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const runner = makeRunner(home)
+  const tool = delegateTool(runner, home)
+  const properties = tool.parameters.properties as Record<string, { type?: string; enum?: unknown[] }>
+  assert.equal(properties.worktree?.type, "string")
+  assert.deepEqual(properties.worktree?.enum, ["auto", "on", "off"])
+  assert.deepEqual(tool.parameters.required, ["task"], "worktree stays optional")
+  assert.deepEqual(readWorktreeMode(undefined), { mode: "auto" })
+  assert.deepEqual(readWorktreeMode("on"), { mode: "on" })
+  assert.match(readWorktreeMode("maybe").error ?? "", /must be "auto", "on" or "off"/)
+  const refused = await tool.execute({ task: "只读 wrong value", worktree: "maybe" }, toolContext(home))
+  assert.equal(refused.ok, false)
+  assert.deepEqual(listJobIds(home), [])
+})

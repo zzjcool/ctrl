@@ -1,7 +1,10 @@
+import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { MAX_FOCUS_LIMIT, getFocus, listFocus } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { planDelegateWorktree, delegateWorktreeTaskLine, readWorktreeMode } from "./delegate-worktree.ts"
+import type { WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import type { JobRunner } from "./runner.ts"
 import {
@@ -12,6 +15,7 @@ import {
   readJob,
   readJobLog,
   readJobLogRaw,
+  updateJobMeta,
   waitForJob,
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
@@ -37,6 +41,20 @@ export interface JobToolsOptions {
   agentHome: string
 
   db?: DatabaseSync
+
+  planWorktree?: (options: WorktreeOptions) => Promise<WorktreePlan>
+}
+
+function worktreeNotes(plan: WorktreePlan): string {
+  const lines: string[] = []
+  if (plan.worktree !== undefined) {
+    lines.push(
+      `worktree: ${plan.worktree}${plan.branch === undefined ? "" : ` (branch ${plan.branch})`} — ` +
+        "the worker runs there, the worktree is kept after it exits and nothing is merged back",
+    )
+  }
+  for (const warning of plan.warnings) lines.push(`warning: ${warning}`)
+  return lines.length === 0 ? "" : `\n${lines.join("\n")}`
 }
 
 export interface FocusAttribution {
@@ -197,6 +215,15 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               `Block this many ms (max ${DELEGATE_MAX_WAIT_MS}) for a fast job to finish before returning. ` +
               `Default ${DELEGATE_WAIT_MS}: return at once with the job id.`,
           },
+          worktree: {
+            type: "string",
+            enum: ["auto", "on", "off"],
+            description:
+              "Run the worker in a fresh git worktree instead of the live checkout. " +
+              "auto (default): open one when cwd is a git work tree, otherwise run in place; " +
+              "on: always open one and refuse the job when cwd is not a git work tree; " +
+              "off: run in place. The worktree is kept after the worker exits and is never merged back.",
+          },
         },
         ["task"],
       ),
@@ -211,10 +238,23 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const attribution = resolveDelegateFocus(db, requested)
           if (attribution.error !== undefined) return { ok: false, output: attribution.error }
           const note = attribution.note === undefined ? "" : ` ${attribution.note}`
+          const reading = readWorktreeMode(args.worktree)
+          if (reading.error !== undefined) return { ok: false, output: reading.error }
+          const asked = typeof args.cwd === "string" ? args.cwd.trim() : ""
+          const plan = await (opts.planWorktree ?? planDelegateWorktree)({
+            cwd: resolve(ctx.cwd, asked === "" ? "." : asked),
+            ...(reading.mode === undefined ? {} : { mode: reading.mode }),
+            agentHome,
+          })
+          if (plan.refusal !== undefined) return { ok: false, output: plan.refusal }
+          const isolation =
+            plan.worktree === undefined || plan.branch === undefined || plan.root === undefined
+              ? ""
+              : `${delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)}\n\n`
           const reply = runner.delegate(
             {
-              task,
-              ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
+              task: `${isolation}${task}`,
+              cwd: plan.cwd,
               ...(typeof args.model === "string" ? { model: args.model } : {}),
               ...(typeof args.thinking === "string" ? { thinking: args.thinking } : {}),
               ...(attribution.focusId === undefined ? {} : { focusId: attribution.focusId }),
@@ -222,12 +262,20 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) return reply
+          if (plan.worktree !== undefined) {
+            try {
+              updateJobMeta(agentHome, reply.id, { worktree: plan.worktree })
+            } catch (error) {
+              plan.warnings.push(`could not record the worktree in the job meta: ${errorMessage(error)}`)
+            }
+          }
+          const trail = `${note}${worktreeNotes(plan)}`
           if (reply.state === "queued") {
             return {
               ok: true,
               output:
                 `${reply.output} — it is queued and starts on its own when your turn comes; ` +
-                `you will be woken when it exits. Do not poll.${note}`,
+                `you will be woken when it exits. Do not poll.${trail}`,
             }
           }
 
@@ -236,10 +284,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (job === undefined || job.state === "running") {
             return {
               ok: true,
-              output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.${note}`,
+              output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
             }
           }
-          return { ok: true, output: `${renderJobStatus(agentHome, job)}${note}` }
+          return { ok: true, output: `${renderJobStatus(agentHome, job)}${trail}` }
         })
       },
     },
