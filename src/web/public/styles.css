@@ -1918,7 +1918,7 @@ body {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--fg-body);
+  color: var(--fg-muted);
   font-family: inherit;
   font-size: var(--text-small);
   line-height: 1.4;
@@ -1948,8 +1948,8 @@ body {
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: transparent;
+  color: var(--fg);
   font-family: inherit;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
@@ -1982,7 +1982,11 @@ body {
 }
 
 .btn-send:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--surface-soft);
+}
+
+.btn-send:active:not(:disabled) {
+  background: var(--line);
 }
 
 .btn-send:disabled {
@@ -1998,7 +2002,11 @@ body {
 
 .btn-send.is-stop:hover:not(:disabled) {
   border-color: var(--fail);
-  filter: none;
+  background: transparent;
+}
+
+.btn-send.is-stop:active:not(:disabled) {
+  background: transparent;
 }
 
 .toast {
