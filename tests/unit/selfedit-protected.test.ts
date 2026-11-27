@@ -239,6 +239,13 @@ test("the protected list keeps directory prefixes and exact files apart", () => 
   }
 })
 
+test("the apply_proposal description spells out every protected entry", () => {
+  const tool = createApplyProposalTool({ gate: {} as unknown as SelfEditGate })
+  for (const entry of [...PROTECTED_DIRS, ...PROTECTED_FILES]) {
+    assert.ok(tool.description.includes(entry), `the description must name ${entry}`)
+  }
+})
+
 test("paths are normalized before matching so hand written and diff forms agree", () => {
   assert.equal(normalizePath("./src/jobs/runner.ts"), "src/jobs/runner.ts")
   assert.equal(normalizePath(".\\src\\jobs\\runner.ts"), "src/jobs/runner.ts")

@@ -329,9 +329,9 @@ test("migrating the real memory database twice adds the columns and keeps every 
       const first = focusColumns(db)
       assert.equal(first.has("blocked_by"), true)
       assert.equal(first.has("attempts"), true)
-      assert.equal(schemaVersion(db), 7)
+      assert.equal(schemaVersion(db), 8)
       assert.equal(focusRowCount(db), copy.rows)
-      assert.equal(SCHEMA_VERSION, 7)
+      assert.equal(SCHEMA_VERSION, 8)
       const attempts = attemptsOfLegacyRows(db)
       assert.equal(attempts.length, copy.rows)
       if (copy.rows > 0) {
@@ -348,7 +348,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
       const second = focusColumns(db)
       assert.equal(second.has("blocked_by"), true)
       assert.equal(second.has("attempts"), true)
-      assert.equal(schemaVersion(db), 7)
+      assert.equal(schemaVersion(db), 8)
       assert.equal(focusRowCount(db), copy.rows)
       assert.deepEqual(
         db.prepare(`SELECT ${FOCUS_V6_COLUMNS} FROM focus ORDER BY updated_at DESC, id ASC LIMIT 1`).get(),
@@ -361,7 +361,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
 
     const reopened = openMemoryDb(copy.file)
     try {
-      assert.equal(schemaVersion(reopened), 7)
+      assert.equal(schemaVersion(reopened), 8)
       assert.equal(focusRowCount(reopened), copy.rows)
       assert.equal(focusColumns(reopened).has("blocked_by"), true)
     } finally {
