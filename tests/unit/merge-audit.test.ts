@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
+  MERGE_AUDIT_RECENT_WINDOW,
   MERGE_AUDIT_TABLE,
   countMergedWithoutAudit,
   markBranchDeleted,
@@ -86,6 +87,58 @@ async function makeThreeStateRepo(): Promise<ThreeStateRepo> {
   await mustGit(repo, ["merge", "--no-ff", "other/landed", "-q", "-m", "merge other/landed"])
 
   return { repo, mergedSha, mergedBranchTip }
+}
+
+interface MergeHistoryRepo {
+  repo: string
+  mergeShas: string[]
+  branches: string[]
+}
+
+async function makeMergeHistoryRepo(count: number): Promise<MergeHistoryRepo> {
+  const repo = await scratch("ctrl-merge-audit-history-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  await mustGit(repo, ["config", "user.email", "audit@example.com"])
+  await mustGit(repo, ["config", "user.name", "audit"])
+  await mustGit(repo, ["config", "commit.gpgsign", "false"])
+  await writeFile(path.join(repo, "README.md"), "# repo\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+  const mergeShas: string[] = []
+  const branches: string[] = []
+  for (let index = 1; index <= count; index += 1) {
+    const branch = `self/h${index}`
+    await mustGit(repo, ["checkout", "-q", "-b", branch, "main"])
+    await writeFile(path.join(repo, `h${index}.txt`), `${index}\n`, "utf8")
+    await mustGit(repo, ["add", "-A"])
+    await mustGit(repo, ["commit", "-q", "-m", `work ${index}`])
+    await mustGit(repo, ["checkout", "-q", "main"])
+    await mustGit(repo, ["merge", "--no-ff", branch, "-q", "-m", `merge ${branch}`])
+    mergeShas.push((await mustGit(repo, ["rev-parse", "HEAD"])).trim())
+    branches.push(branch)
+  }
+  return { repo, mergeShas, branches }
+}
+
+function auditMerge(db: DatabaseSync, mergedSha: string, branch: string): void {
+  recordMerge(db, {
+    mergedSha,
+    proposalId: `20260101T000000Z-${mergedSha.slice(0, 8)}`,
+    branch,
+    mergedBy: "manual",
+    mergedAt: NOW,
+    reason: "manual",
+    verifyResult: "green",
+  })
+}
+
+const ZERO_COUNTS = {
+  totalMerges: 0,
+  audited: 0,
+  unaudited: 0,
+  coverageRatio: 0,
+  recentWindow: { n: 0, audited: 0, coverageRatio: 0 },
+  liveBranches: { merged_no_audit: 0, empty: 0, unmerged: 0 },
 }
 
 const SHA = "a".repeat(40)
@@ -266,9 +319,12 @@ test("countMergedWithoutAudit separates merged, empty and unmerged branches", as
   assert.equal(parents[2], fixture.mergedBranchTip)
 
   assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
-    merged_no_audit: 1,
-    empty: 1,
-    unmerged: 1,
+    totalMerges: 2,
+    audited: 0,
+    unaudited: 2,
+    coverageRatio: 0,
+    recentWindow: { n: 2, audited: 0, coverageRatio: 0 },
+    liveBranches: { merged_no_audit: 1, empty: 1, unmerged: 1 },
   })
 
   recordMerge(db, {
@@ -282,9 +338,12 @@ test("countMergedWithoutAudit separates merged, empty and unmerged branches", as
   })
 
   assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
-    merged_no_audit: 0,
-    empty: 1,
-    unmerged: 1,
+    totalMerges: 2,
+    audited: 1,
+    unaudited: 1,
+    coverageRatio: 0.5,
+    recentWindow: { n: 2, audited: 1, coverageRatio: 0.5 },
+    liveBranches: { merged_no_audit: 0, empty: 1, unmerged: 1 },
   })
 })
 
@@ -300,8 +359,154 @@ test("an audit row for another sha of the same branch does not hide the gap", as
     reason: "green",
   })
   assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
-    merged_no_audit: 1,
-    empty: 1,
-    unmerged: 1,
+    totalMerges: 2,
+    audited: 0,
+    unaudited: 2,
+    coverageRatio: 0,
+    recentWindow: { n: 2, audited: 0, coverageRatio: 0 },
+    liveBranches: { merged_no_audit: 1, empty: 1, unmerged: 1 },
   })
+})
+
+test("deleting merged branches does not change the merge history denominator", async () => {
+  const db = await makeDb()
+  const fixture = await makeMergeHistoryRepo(6)
+  const before = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(before.totalMerges, 6)
+  assert.equal(before.unaudited, 6)
+  assert.equal(before.liveBranches.merged_no_audit, 6)
+
+  for (const branch of fixture.branches.slice(0, 4)) {
+    await mustGit(fixture.repo, ["branch", "-D", branch])
+  }
+
+  const afterPartialDelete = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(afterPartialDelete.totalMerges, before.totalMerges)
+  assert.equal(afterPartialDelete.unaudited, before.unaudited)
+  assert.equal(afterPartialDelete.liveBranches.merged_no_audit, 2)
+
+  for (const branch of fixture.branches.slice(4)) {
+    await mustGit(fixture.repo, ["branch", "-D", branch])
+  }
+
+  const afterFullDelete = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(afterFullDelete.totalMerges, 6)
+  assert.equal(afterFullDelete.audited, 0)
+  assert.equal(afterFullDelete.unaudited, 6)
+  assert.equal(afterFullDelete.coverageRatio, 0)
+  assert.deepEqual(afterFullDelete.liveBranches, { merged_no_audit: 0, empty: 0, unmerged: 0 })
+})
+
+test("coverage counts audited merges against the whole merge history", async () => {
+  const db = await makeDb()
+  const fixture = await makeMergeHistoryRepo(6)
+  auditMerge(db, fixture.mergeShas[0], fixture.branches[0])
+  auditMerge(db, fixture.mergeShas[1], fixture.branches[1])
+
+  const counts = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(counts.totalMerges, 6)
+  assert.equal(counts.audited, 2)
+  assert.equal(counts.unaudited, 4)
+  assert.ok(Math.abs(counts.coverageRatio - 2 / 6) < 1e-9)
+  assert.ok(counts.coverageRatio > 0.32 && counts.coverageRatio < 0.34)
+  assert.equal(counts.recentWindow.n, 6)
+  assert.equal(counts.recentWindow.audited, 2)
+})
+
+test("recentWindow falls when the newest merges are unaudited", async () => {
+  const db = await makeDb()
+  const fixture = await makeMergeHistoryRepo(30)
+  for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    auditMerge(db, fixture.mergeShas[index], fixture.branches[index])
+  }
+
+  const counts = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(counts.totalMerges, 30)
+  assert.equal(counts.audited, 10)
+  assert.ok(Math.abs(counts.coverageRatio - 10 / 30) < 1e-9)
+  assert.deepEqual(counts.recentWindow, { n: 20, audited: 0, coverageRatio: 0 })
+  assert.ok(counts.recentWindow.coverageRatio < counts.coverageRatio)
+
+  auditMerge(db, fixture.mergeShas[29], fixture.branches[29])
+  const recovered = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(recovered.audited, 11)
+  assert.deepEqual(recovered.recentWindow, { n: 20, audited: 1, coverageRatio: 0.05 })
+
+  const narrow = await countMergedWithoutAudit(db, { repo: fixture.repo, recentWindow: 5 })
+  assert.deepEqual(narrow.recentWindow, { n: 5, audited: 1, coverageRatio: 0.2 })
+})
+
+test("a new unaudited merge drops recentWindow coverage immediately", async () => {
+  assert.equal(MERGE_AUDIT_RECENT_WINDOW, 20)
+  const db = await makeDb()
+  const fixture = await makeMergeHistoryRepo(MERGE_AUDIT_RECENT_WINDOW)
+  for (let index = 0; index < fixture.mergeShas.length; index += 1) {
+    auditMerge(db, fixture.mergeShas[index], fixture.branches[index])
+  }
+
+  const full = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(full.totalMerges, MERGE_AUDIT_RECENT_WINDOW)
+  assert.equal(full.audited, MERGE_AUDIT_RECENT_WINDOW)
+  assert.equal(full.coverageRatio, 1)
+  assert.deepEqual(full.recentWindow, {
+    n: MERGE_AUDIT_RECENT_WINDOW,
+    audited: MERGE_AUDIT_RECENT_WINDOW,
+    coverageRatio: 1,
+  })
+
+  await mustGit(fixture.repo, ["checkout", "-q", "-b", "self/regression", "main"])
+  await writeFile(path.join(fixture.repo, "regression.txt"), "regression\n", "utf8")
+  await mustGit(fixture.repo, ["add", "-A"])
+  await mustGit(fixture.repo, ["commit", "-q", "-m", "regression work"])
+  await mustGit(fixture.repo, ["checkout", "-q", "main"])
+  await mustGit(fixture.repo, ["merge", "--no-ff", "self/regression", "-q", "-m", "merge self/regression"])
+
+  const regressed = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(regressed.totalMerges, MERGE_AUDIT_RECENT_WINDOW + 1)
+  assert.equal(regressed.audited, MERGE_AUDIT_RECENT_WINDOW)
+  assert.equal(regressed.unaudited, 1)
+  assert.deepEqual(regressed.recentWindow, {
+    n: MERGE_AUDIT_RECENT_WINDOW,
+    audited: MERGE_AUDIT_RECENT_WINDOW - 1,
+    coverageRatio: (MERGE_AUDIT_RECENT_WINDOW - 1) / MERGE_AUDIT_RECENT_WINDOW,
+  })
+  assert.ok(regressed.recentWindow.coverageRatio < regressed.coverageRatio)
+})
+
+test("a repository without commits reports zero coverage instead of NaN", async () => {
+  const db = await makeDb()
+  const repo = await scratch("ctrl-merge-audit-empty-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  const counts = await countMergedWithoutAudit(db, { repo })
+  assert.deepEqual(counts, ZERO_COUNTS)
+  assert.ok(!Number.isNaN(counts.coverageRatio))
+  assert.ok(!Number.isNaN(counts.recentWindow.coverageRatio))
+})
+
+test("a linear history without merges reports zero coverage instead of NaN", async () => {
+  const db = await makeDb()
+  const repo = await scratch("ctrl-merge-audit-linear-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  await mustGit(repo, ["config", "user.email", "audit@example.com"])
+  await mustGit(repo, ["config", "user.name", "audit"])
+  await mustGit(repo, ["config", "commit.gpgsign", "false"])
+  await writeFile(path.join(repo, "README.md"), "# repo\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+  const counts = await countMergedWithoutAudit(db, { repo })
+  assert.deepEqual(counts, ZERO_COUNTS)
+  assert.ok(!Number.isNaN(counts.coverageRatio))
+})
+
+test("a directory that is not a git repository reports zeros without throwing", async () => {
+  const db = await makeDb()
+  const repo = await scratch("ctrl-merge-audit-notgit-")
+  await writeFile(path.join(repo, "notes.txt"), "plain\n", "utf8")
+  assert.deepEqual(await countMergedWithoutAudit(db, { repo }), ZERO_COUNTS)
+})
+
+test("a missing repository path reports zeros without throwing", async () => {
+  const db = await makeDb()
+  const repo = path.join(tmpdir(), `ctrl-merge-audit-missing-${process.pid}-${Date.now()}`)
+  assert.deepEqual(await countMergedWithoutAudit(db, { repo }), ZERO_COUNTS)
 })

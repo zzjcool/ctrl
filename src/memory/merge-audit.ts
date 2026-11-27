@@ -8,6 +8,8 @@ export const MERGE_AUDIT_BASE_BRANCH = "main"
 
 export const MERGE_AUDIT_BRANCH_PREFIX = "self/"
 
+export const MERGE_AUDIT_RECENT_WINDOW = 20
+
 export type MergeAuditState = "merged_no_audit" | "empty" | "unmerged"
 
 export interface MergeAuditInput {
@@ -31,12 +33,28 @@ export interface MergeAuditRecord {
   verifyResult?: string
 }
 
-export type MergeAuditCounts = Record<MergeAuditState, number>
+export type MergeAuditStateCounts = Record<MergeAuditState, number>
+
+export interface MergeAuditRecentWindow {
+  n: number
+  audited: number
+  coverageRatio: number
+}
+
+export interface MergeAuditCounts {
+  totalMerges: number
+  audited: number
+  unaudited: number
+  coverageRatio: number
+  recentWindow: MergeAuditRecentWindow
+  liveBranches: MergeAuditStateCounts
+}
 
 export interface MergeAuditCountOptions {
   repo?: string
   base?: string
   prefix?: string
+  recentWindow?: number
 }
 
 const MERGE_AUDIT_INSERT =
@@ -86,10 +104,70 @@ export async function countMergedWithoutAudit(
   const repo = opts.repo ?? process.cwd()
   const base = opts.base ?? MERGE_AUDIT_BASE_BRANCH
   const prefix = opts.prefix ?? MERGE_AUDIT_BRANCH_PREFIX
+  const windowSize = recentWindowSize(opts.recentWindow)
   const audited = auditedShas(db)
-  const merges = await mergeShasByParent(repo, base)
+  const history = await mergeHistory(repo, base)
+  const auditedMerges = history.filter((sha) => audited.has(sha)).length
+  const window = history.slice(0, windowSize)
+  const windowAudited = window.filter((sha) => audited.has(sha)).length
+  return {
+    totalMerges: history.length,
+    audited: auditedMerges,
+    unaudited: history.length - auditedMerges,
+    coverageRatio: coverageRatio(auditedMerges, history.length),
+    recentWindow: {
+      n: window.length,
+      audited: windowAudited,
+      coverageRatio: coverageRatio(windowAudited, window.length),
+    },
+    liveBranches: await liveBranchCounts(repo, base, prefix, audited),
+  }
+}
+
+function coverageRatio(audited: number, total: number): number {
+  if (total <= 0) return 0
+  const value = audited / total
+  if (!Number.isFinite(value)) return 0
+  return Math.min(1, Math.max(0, value))
+}
+
+function recentWindowSize(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return MERGE_AUDIT_RECENT_WINDOW
+  const size = Math.floor(value)
+  return size > 0 ? size : 0
+}
+
+function auditedShas(db: DatabaseSync): Set<string> {
+  const rows = db.prepare("SELECT merged_sha FROM self_merge_audit").all() as Array<Record<string, unknown>>
+  const shas = new Set<string>()
+  for (const row of rows) {
+    if (typeof row.merged_sha === "string" && row.merged_sha !== "") shas.add(row.merged_sha.toLowerCase())
+  }
+  return shas
+}
+
+async function mergeHistory(repo: string, base: string): Promise<string[]> {
+  const result = await git(repo, ["log", "--merges", "--format=%H", base])
+  if (!result.ok) return []
+  const shas: string[] = []
+  for (const line of result.stdout.split("\n")) {
+    const sha = line.trim().toLowerCase()
+    if (sha !== "") shas.push(sha)
+  }
+  return shas
+}
+
+async function liveBranchCounts(
+  repo: string,
+  base: string,
+  prefix: string,
+  audited: Set<string>,
+): Promise<MergeAuditStateCounts> {
+  const counts: MergeAuditStateCounts = { merged_no_audit: 0, empty: 0, unmerged: 0 }
   const branches = await branchTips(repo, prefix)
-  const counts: MergeAuditCounts = { merged_no_audit: 0, empty: 0, unmerged: 0 }
+  if (branches.length === 0) return counts
+  const merges = await mergeShasByParent(repo, base)
+  if (merges === undefined) return counts
   for (const tip of branches) {
     const mergeSha = merges.get(tip)
     if (mergeSha !== undefined) {
@@ -105,18 +183,9 @@ export async function countMergedWithoutAudit(
   return counts
 }
 
-function auditedShas(db: DatabaseSync): Set<string> {
-  const rows = db.prepare("SELECT merged_sha FROM self_merge_audit").all() as Array<Record<string, unknown>>
-  const shas = new Set<string>()
-  for (const row of rows) {
-    if (typeof row.merged_sha === "string" && row.merged_sha !== "") shas.add(row.merged_sha)
-  }
-  return shas
-}
-
 async function branchTips(repo: string, prefix: string): Promise<string[]> {
   const result = await git(repo, ["for-each-ref", "--format=%(objectname)", `refs/heads/${prefix}`])
-  if (!result.ok) throw new Error(`git for-each-ref failed: ${result.stderr.trim()}`)
+  if (!result.ok) return []
   const tips: string[] = []
   for (const line of result.stdout.split("\n")) {
     const tip = line.trim()
@@ -125,9 +194,9 @@ async function branchTips(repo: string, prefix: string): Promise<string[]> {
   return tips
 }
 
-async function mergeShasByParent(repo: string, base: string): Promise<Map<string, string>> {
+async function mergeShasByParent(repo: string, base: string): Promise<Map<string, string> | undefined> {
   const result = await git(repo, ["log", "--merges", "--format=%H %P", base])
-  if (!result.ok) throw new Error(`git log --merges failed: ${result.stderr.trim()}`)
+  if (!result.ok) return undefined
   const index = new Map<string, string>()
   for (const line of result.stdout.split("\n")) {
     const fields = line.trim().split(" ")
