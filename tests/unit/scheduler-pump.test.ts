@@ -11,6 +11,7 @@ import {
   SCHEDULER_PUMP_CLAIM_MS,
   SCHEDULER_PUMP_PREFIX,
   SCHEDULER_TIDY_PREFIX,
+  agentOwnedState,
   createScheduler,
   schedulerAttemptKey,
   schedulerBudgetState,
@@ -992,12 +993,120 @@ test("the open ready set of the agent path is untouched by the review addition",
   )
   assert.equal(schedulableState("review"), false, "the agent path predicate is not widened")
   assert.equal(schedulableState("open"), true)
+  assert.equal(schedulableState("doing"), true, "the agent turn still sees the focus it is doing")
   assert.equal(pumpableState("open"), true, "open stays pumpable")
-  assert.equal(pumpableState("doing"), true)
+  assert.equal(pumpableState("doing"), false, "doing belongs to the agent turn, never to the pump")
   assert.equal(pumpableState("review"), true, "review joins the pump candidates")
   assert.equal(pumpableState("blocked"), false)
   assert.equal(pumpableState("done"), false)
   assert.equal(pumpableState("dropped"), false)
+  assert.equal(agentOwnedState("doing"), true, "doing is the state the agent owns")
+  assert.equal(agentOwnedState("open"), false)
+  assert.equal(agentOwnedState("review"), false)
+})
+
+test("a doing focus stays with the agent instead of being pumped to a worker", () => {
+  const h = harness([item("f1", { state: "doing", evidence: ["我自己在做"] })])
+  h.clock.job = false
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true, "the agent turn picks the focus up")
+    assert.equal(h.dispatches.length, 0, "the pump never hands the agent's own work to a worker")
+    assert.equal(h.starts.length, 1, "the agent turn still sees what it is doing")
+    assert.match(h.starts[0].text, /条目 f1/u)
+    assert.equal(attemptsFor(h, "f1"), 1, "the agent turn charges its own attempt")
+    const pump = scheduler.activity().pump
+    assert.equal(pump.ready, 0, "doing is out of the pump candidate set")
+    assert.equal(pump.pumpable, 0)
+    assert.equal(pump.workersStarted, 0)
+    assert.equal(pump.lastReason, "agent-in-progress")
+    assert.ok(
+      h.logs.includes("scheduler pump skipped: agent-in-progress (0 ready, 0 pumpable, slot 1/3)"),
+      "the pump log names the agent as the reason",
+    )
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a doing focus and a blocked focus report different reasons for staying put", () => {
+  const h = harness([
+    item("f1", { state: "doing", evidence: ["我自己在做"] }),
+    item("f2", { state: "blocked", why: "等上游" }),
+    item("f3"),
+  ])
+  const scheduler = schedulerFor(h)
+  try {
+    const table = scheduler.dispatchability()
+    assert.equal(table.get("f1")?.whyNotDispatchable, "agent-in-progress", "doing says the agent owns it")
+    assert.equal(table.get("f2")?.whyNotDispatchable, "not-ready", "blocked keeps the generic reason")
+    assert.notEqual(
+      table.get("f1")?.whyNotDispatchable,
+      table.get("f2")?.whyNotDispatchable,
+      "the panel can tell the two apart",
+    )
+    assert.equal(table.get("f3")?.whyNotDispatchable, null, "an open focus with a free slot stays dispatchable")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the pump leaves the doing focus and still sends the open one out", () => {
+  const h = harness([item("f1", { state: "doing", evidence: ["我自己在做"] }), item("f2")])
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(h.dispatches.length, 1, "exactly one worker starts")
+    assert.equal(h.dispatches[0].focusId, "f2", "the open focus goes out instead of the doing one")
+    const pump = scheduler.activity().pump
+    assert.deepEqual(pump.claimed, ["f2"])
+    assert.equal(pump.ready, 1, "only the open focus is a pump candidate")
+    assert.equal(pump.pumpable, 1)
+    assert.equal(pump.workersStarted, 1)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("done and blocked focuses are still never pumped", () => {
+  const h = harness([
+    item("f1", { state: "done", evidence: ["做完了"] }),
+    item("f2", { state: "blocked", why: "等上游" }),
+  ])
+  h.clock.job = false
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), false, "neither focus can move")
+    assert.equal(h.dispatches.length, 0)
+    assert.equal(h.starts.length, 0)
+    assert.deepEqual(scheduler.activity().pump.claimed, [])
+    assert.equal(scheduler.activity().pump.ready, 0)
+    assert.equal(
+      scheduler.activity().pump.lastReason,
+      "no-ready",
+      "no agent-owned focus explains the empty pump",
+    )
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a doing focus does not stop the tidy wake when nothing else is pumpable", () => {
+  const h = harness([item("f1", { state: "doing", evidence: ["我自己在做"] }), item("f2")])
+  h.attempts.set(schedulerAttemptKey("f2", schedulerDay(NOW)), 3)
+  const scheduler = schedulerFor(h)
+  try {
+    assert.equal(scheduler.tick(), true, "nothing pumpable still answers with the tidy wake")
+    assert.equal(h.dispatches.length, 0, "the doing focus is not dispatched and the open one is spent")
+    assert.equal(h.starts.length, 1, "the agent is woken exactly once")
+    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
+    const pump = scheduler.activity().pump
+    assert.equal(pump.ready, 1, "only the exhausted open focus counts as ready")
+    assert.equal(pump.pumpable, 0)
+    assert.equal(pump.lastReason, "all-exhausted")
+  } finally {
+    scheduler.stop()
+  }
 })
 
 test("an open focus with no blockers still goes out to a worker exactly as before", () => {

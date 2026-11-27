@@ -44,7 +44,7 @@
   对话窗口只留最近约 4 万字符，更早的压成摘要，原文靠 `search_context` 翻。
 - **做梦**：空闲 10 分钟或手动 `POST /api/dream`，抽事实、去重、矛盾 supersede、
   整理 focus、必要时重写 `profile.md`；每次都有 `dream_runs` 记录。
-- **面板**：右侧 focus（doing/open/blocked）、运行中的 worker、上次做梦时间；
+- **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker、上次做梦时间；
   「记忆」抽屉可搜索、可删除。
 - **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `focus_set` / `remember` / `recall`
 - **worker**：`pi -p`，每个 job 独立会话目录，输出落盘，最多 3 个并行

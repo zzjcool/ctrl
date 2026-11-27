@@ -114,6 +114,7 @@ export interface SchedulerSkipCounts {
 
 export type SchedulerPumpReason =
   | "no-ready"
+  | "agent-in-progress"
   | "turn-running"
   | "already-pumping"
   | "cooldown"
@@ -125,6 +126,7 @@ export type SchedulerPumpReason =
   | "backed-off"
 
 export const FOCUS_NOT_DISPATCHABLE_REASONS = [
+  "agent-in-progress",
   "not-ready",
   "in-flight",
   "attempts-exhausted",
@@ -307,8 +309,12 @@ export function schedulableState(state: FocusItem["state"]): boolean {
   return state === "open" || state === "doing"
 }
 
+export function agentOwnedState(state: FocusItem["state"]): boolean {
+  return state === "doing"
+}
+
 export function pumpableState(state: FocusItem["state"]): boolean {
-  return schedulableState(state) || state === "review"
+  return state === "open" || state === "review"
 }
 
 export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
@@ -593,7 +599,12 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number } {
     const items = deps.listFocus()
     const ready = pumpCandidates(items, deps.resolveRef)
-    if (ready.length === 0) return { reason: "no-ready", ready: 0, pumpable: 0 }
+    if (ready.length === 0) {
+      const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
+        ? "agent-in-progress"
+        : "no-ready"
+      return { reason, ready: 0, pumpable: 0 }
+    }
     releaseClaims(now)
     releaseTidyWake(now)
     if (pumping) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
@@ -979,7 +990,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       const claim = claims.get(item.id)
       const inFlight = claim !== undefined && claimAlive(claim)
       let why: FocusNotDispatchableReason | null = null
-      if (!readyIds.has(item.id)) why = "not-ready"
+      if (agentOwnedState(item.state)) why = "agent-in-progress"
+      else if (!readyIds.has(item.id)) why = "not-ready"
       else if (inFlight) why = "in-flight"
       else if (attempts >= maxAttempts) why = "attempts-exhausted"
       else if (backedOff) why = "backed-off"
