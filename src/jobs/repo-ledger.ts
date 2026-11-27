@@ -12,6 +12,14 @@ export const REPO_LEDGER_MAX_REPOS = 24
 
 export const REPO_LEDGER_MAX_FILES = 6
 
+export const REPO_LEDGER_MAX_COMMITS = 6
+
+export const REPO_LEDGER_WINDOW_LIMIT = 200
+
+export const REPO_LEDGER_SELF_EDIT_MERGE_PREFIX = "self-edit: merge "
+
+const FIELD_SEPARATOR = "\u001f"
+
 export const REPO_LEDGER_IGNORED_UNTRACKED = ["node_modules"]
 
 export const REPO_ALERT_TITLE = "⚠️ 主仓库被写脏"
@@ -51,6 +59,17 @@ export interface RepoChange {
   kind: RepoChangeKind
   detail: string
   files: string[]
+}
+
+export interface WindowCommit {
+  sha: string
+  parents: number
+  subject: string
+}
+
+export interface CommitWindow {
+  commits: WindowCommit[]
+  truncated: boolean
 }
 
 export type RepoAlertCause = "exit" | "orphan" | "residual"
@@ -182,23 +201,65 @@ export function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: Repo
   return changes
 }
 
+export function firstParentWindow(run: GitRunner, cwd: string, before: string, after: string): CommitWindow | undefined {
+  if (before === "" || after === "") return undefined
+  if (before === after) return { commits: [], truncated: false }
+  const listing = callGit(
+    run,
+    [
+      "log",
+      "--first-parent",
+      `--max-count=${String(REPO_LEDGER_WINDOW_LIMIT + 1)}`,
+      `--format=%H${FIELD_SEPARATOR}%P${FIELD_SEPARATOR}%s`,
+      `${before}..${after}`,
+    ],
+    cwd,
+  )
+  if (!listing.ok) return undefined
+  const commits: WindowCommit[] = []
+  for (const raw of listing.stdout.split("\n")) {
+    const line = raw.replace(/\r$/u, "")
+    if (line.trim() === "") continue
+    const fields = line.split(FIELD_SEPARATOR)
+    const sha = (fields[0] ?? "").trim()
+    if (sha === "") continue
+    const parentField = (fields[1] ?? "").trim()
+    commits.push({
+      sha,
+      parents: parentField === "" ? 0 : parentField.split(/\s+/u).length,
+      subject: fields.slice(2).join(FIELD_SEPARATOR),
+    })
+  }
+  const truncated = commits.length > REPO_LEDGER_WINDOW_LIMIT
+  return { commits: truncated ? commits.slice(0, REPO_LEDGER_WINDOW_LIMIT) : commits, truncated }
+}
+
+export function isSelfEditMerge(commit: WindowCommit): boolean {
+  return commit.parents >= 2 && commit.subject.startsWith(REPO_LEDGER_SELF_EDIT_MERGE_PREFIX)
+}
+
+export function unattributedCommits(window: CommitWindow): WindowCommit[] {
+  return window.commits.filter((commit) => !isSelfEditMerge(commit))
+}
+
 export function repoAlertBanner(changes: RepoChange[], context: { root: string; cause: RepoAlertCause }): string {
   const cause =
     context.cause === "orphan"
       ? "上个 job 没有收尾快照（被信号杀掉或服务重启），它退出之后主仓库才被改"
       : context.cause === "residual"
         ? "上个 job 收尾之后主仓库又变了（它派生的子任务可能在父 job 退出后继续写）"
-        : "worker 在 job 运行期间动了主仓库"
+        : "job 运行期间主仓库变了（先按下面的 git log 归因，未必是 worker）"
   const lines = [`${REPO_ALERT_TITLE} — ${cause}`, `repo: ${context.root}`]
   for (const change of changes) {
-    if (change.kind === "commit") lines.push(`- worker 在主仓库产生了 commit: ${change.detail}`)
-    else if (change.kind === "branch") lines.push(`- worker 切换了主仓库分支: ${change.detail}`)
-    else lines.push(`- worker 在主仓库留下未提交改动（${change.files.length} 个）: ${fileList(change.files)}`)
+    if (change.kind === "commit") lines.push(`- 主仓库多出 commit: ${change.detail}`)
+    else if (change.kind === "branch") lines.push(`- 主仓库分支被切换: ${change.detail}`)
+    else lines.push(`- 主仓库留下未提交改动（${change.files.length} 个）: ${fileList(change.files)}`)
   }
   lines.push(
-    `补救: git -C ${context.root} status 看清清单；换错分支 → git -C ${context.root} checkout <旧分支>；` +
-      `只撤回未提交改动 → git -C ${context.root} restore -- <路径>；多出来的 commit → ` +
-      `git -C ${context.root} reset --soft <旧 HEAD>（旧 HEAD 就是上面箭头左边的 sha），确认干净后再继续`,
+    `先归因: git -C ${context.root} log --oneline -10 和 git -C ${context.root} reflog -10 看清每个 commit 的来路；` +
+      `\`${REPO_LEDGER_SELF_EDIT_MERGE_PREFIX.trim()}\` 开头且有两个 parent 的 commit 是 apply_proposal 的自查合入，不是 worker；` +
+      `确认归属之后：先把当前 HEAD 存成分支 git -C ${context.root} branch ledger-rescue HEAD，` +
+      `再用 git -C ${context.root} status 看清清单，确认是 worker 留下的再决定怎么处理`,
   )
   return lines.join("\n")
 }
@@ -281,9 +342,13 @@ export class RepoLedger {
   private sample(jobId: string, cwd: string, phase: "start" | "finish"): LedgerNotice {
     if (cwd === "") return {}
     try {
+      const startedAt = Date.now()
+      const budget = this.options.timeoutMs ?? REPO_LEDGER_GIT_TIMEOUT_MS
+      const run =
+        this.options.run ??
+        ((args: string[], dir: string) => runGit(args, dir, Math.max(1, budget - (Date.now() - startedAt))))
       const result = snapshotRepo(cwd, {
-        ...(this.options.run === undefined ? {} : { run: this.options.run }),
-        ...(this.options.timeoutMs === undefined ? {} : { timeoutMs: this.options.timeoutMs }),
+        run,
         agentHome: this.agentHome,
         now: (this.options.now ?? Date.now)(),
       })
@@ -295,7 +360,9 @@ export class RepoLedger {
       const ledger = readLedger(this.agentHome)
       const previous = ledger.repos[snapshot.root]
       const mine = previous !== undefined && previous.jobId === jobId
-      const changes = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
+      const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
+      const changes =
+        previous === undefined ? rawChanges : attributeCommits(rawChanges, previous.head, snapshot.head, run, snapshot.root)
       const alert =
         changes.length === 0
           ? undefined
@@ -324,6 +391,33 @@ export class RepoLedger {
 function compare(previous: LedgerEntry | undefined, snapshot: RepoSnapshot): RepoChange[] {
   if (previous === undefined) return []
   return compareSnapshots(previous, snapshot)
+}
+
+function attributeCommits(
+  changes: RepoChange[],
+  before: string,
+  after: string,
+  run: GitRunner,
+  cwd: string,
+): RepoChange[] {
+  const index = changes.findIndex((change) => change.kind === "commit")
+  if (index < 0) return changes
+  const window = firstParentWindow(run, cwd, before, after)
+  if (window === undefined || window.truncated) return changes
+  const unknown = unattributedCommits(window)
+  if (unknown.length > 0) {
+    const next = [...changes]
+    next[index] = { kind: "commit", detail: commitList(unknown), files: [] }
+    return next
+  }
+  if (window.commits.length === 0) return changes
+  return changes.filter((change) => change.kind !== "commit")
+}
+
+function commitList(commits: readonly WindowCommit[]): string {
+  const shown = commits.slice(0, REPO_LEDGER_MAX_COMMITS).map((commit) => shortSha(commit.sha))
+  const extra = commits.length - shown.length
+  return extra > 0 ? `${shown.join(", ")} (+${String(extra)} more)` : shown.join(", ")
 }
 
 function callGit(run: GitRunner, args: string[], cwd: string): GitCall {

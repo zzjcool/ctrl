@@ -14,6 +14,7 @@ import {
   readLedger,
   repoAlertBanner,
   repoAlertText,
+  runGit,
   snapshotRepo,
 } from "../../src/jobs/repo-ledger.ts"
 import { jobPaths, readJob, readJobLog, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
@@ -67,6 +68,32 @@ async function makeRepo(prefix: string): Promise<string> {
   git(repo, ["add", "-A"])
   git(repo, ["commit", "-qm", "base commit"])
   return repo
+}
+
+function currentBranch(repo: string): string {
+  return git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
+}
+
+async function workerCommit(repo: string, file: string, message = "worker commit"): Promise<string> {
+  await writeFile(path.join(repo, file), "worker\n")
+  git(repo, ["add", file])
+  git(repo, ["commit", "-qm", message])
+  return git(repo, ["rev-parse", "HEAD"]).trim()
+}
+
+async function proposeOnBranch(repo: string, base: string, name: string, file: string): Promise<string> {
+  git(repo, ["checkout", "-q", "-b", `self/${name}`])
+  await writeFile(path.join(repo, file), `${name}\n`)
+  git(repo, ["add", file])
+  git(repo, ["commit", "-qm", `proposal ${name}`])
+  const tip = git(repo, ["rev-parse", `self/${name}`]).trim()
+  git(repo, ["checkout", "-q", base])
+  return tip
+}
+
+function gateMerge(repo: string, name: string): string {
+  git(repo, ["merge", "-q", "--no-ff", "-m", `self-edit: merge self/${name}`, `self/${name}`])
+  return git(repo, ["rev-parse", "HEAD"]).trim()
 }
 
 function jobView(patch: Partial<JobView> = {}): JobView {
@@ -290,13 +317,186 @@ test("the banner is worded for each cause", () => {
     { kind: "dirty" as const, detail: "2", files: [" M a.txt", "?? b.txt", " M c.txt"] },
   ]
   const exit = repoAlertBanner(changes, { root: "/tmp/repo", cause: "exit" })
-  assert.match(exit, /worker 在 job 运行期间/)
+  assert.match(exit, /job 运行期间主仓库变了/)
+  assert.match(exit, /主仓库多出 commit: aaaaaaa → bbbbbbb/)
+  assert.match(exit, /主仓库分支被切换: main → fix\/x/)
   assert.match(exit, /a\.txt, b\.txt, c\.txt/)
   assert.match(exit, /git -C \/tmp\/repo status/)
   const orphan = repoAlertBanner(changes, { root: "/tmp/repo", cause: "orphan" })
   assert.match(orphan, /没有收尾快照/)
   const residual = repoAlertBanner(changes, { root: "/tmp/repo", cause: "residual" })
   assert.match(residual, /收尾之后/)
+})
+
+test("the banner tells you to attribute the commits before touching the repo", () => {
+  const changes = [{ kind: "commit" as const, detail: "aaaaaaa → bbbbbbb", files: [] }]
+  const exit = repoAlertBanner(changes, { root: "/tmp/repo", cause: "exit" })
+  assert.match(exit, /先归因/)
+  assert.match(exit, /git -C \/tmp\/repo log --oneline/)
+  assert.match(exit, /self-edit: merge/)
+  assert.match(exit, /ledger-rescue/)
+  assert.doesNotMatch(exit, /reset --soft/u, "a blind reset would drop code from a live worktree branch")
+  assert.doesNotMatch(exit, /git -C \/tmp\/repo restore/u, "the banner no longer tells you to throw changes away first")
+})
+
+test("a worker commit before a gate merge is not masked by the merge", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gate-mask")
+  const home = await makeHome("ledger-gate-mask-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  const workerSha = await workerCommit(repo, "worker.txt")
+  await proposeOnBranch(repo, base, "later", "answer.txt")
+  const merge = gateMerge(repo, "later")
+  assert.equal(
+    git(repo, ["rev-list", "--parents", "-n", "1", merge]).trim().split(" ")[1],
+    workerSha,
+    "the gate merge's first parent is the worker commit, so masking it would hide real dirt",
+  )
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "the merge must not hide the worker commit that came before it")
+  assert.match(exit.alert, /主仓库多出 commit/)
+  assert.ok(exit.alert.includes(workerSha.slice(0, 7)), `the banner must name the worker commit: ${exit.alert}`)
+  assert.equal(exit.alert.includes(merge.slice(0, 7)), false, "the gate merge itself is not dirt")
+})
+
+test("a late write in the gap is reported even when a gate merge lands in the same gap", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gap-write")
+  const home = await makeHome("ledger-gap-write-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  assert.deepEqual(ledger.finish(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await writeFile(path.join(repo, "late.txt"), "a surviving grandchild\n")
+  await proposeOnBranch(repo, base, "gap", "answer.txt")
+  gateMerge(repo, "gap")
+
+  const start = ledger.start(JOB_B, repo)
+  assert.ok(start.alert !== undefined, "the late write must survive a gate merge in the same window")
+  assert.match(start.alert, /收尾之后/)
+  assert.match(start.alert, /late\.txt/)
+  const reported = String(start.alert)
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+  assert.equal(reported.length, 1, `only the late write is reported: ${start.alert}`)
+})
+
+test("a late commit in the gap is not swallowed by a gate merge in the same gap", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gap-commit")
+  const home = await makeHome("ledger-gap-commit-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  assert.deepEqual(ledger.finish(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  const lateSha = await workerCommit(repo, "late.txt")
+  await proposeOnBranch(repo, base, "gap-commit", "answer.txt")
+  const merge = gateMerge(repo, "gap-commit")
+
+  const start = ledger.start(JOB_B, repo)
+  assert.ok(start.alert !== undefined, "the late commit must survive a gate merge in the same window")
+  assert.ok(start.alert.includes(lateSha.slice(0, 7)), `the banner must name the late commit: ${start.alert}`)
+  assert.equal(start.alert.includes(merge.slice(0, 7)), false, "the gate merge itself is not dirt")
+})
+
+test("a gate merge in the gap between jobs does not alarm the next start", async () => {  resetSettings()
+  const repo = await makeRepo("ledger-gap-clean")
+  const home = await makeHome("ledger-gap-clean-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  assert.deepEqual(ledger.finish(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "gap-clean", "answer.txt")
+  gateMerge(repo, "gap-clean")
+
+  assert.deepEqual(ledger.start(JOB_B, repo), {}, "an apply_proposal merge in the gap is not worker dirt")
+  assert.deepEqual(ledger.finish(JOB_B, repo), {})
+})
+
+test("an already-up-to-date gate merge does not whitewash the head", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gate-noop")
+  const home = await makeHome("ledger-gate-noop-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  const workerSha = await workerCommit(repo, "worker.txt")
+  git(repo, ["checkout", "-q", "-b", "self/already", workerSha])
+  git(repo, ["checkout", "-q", base])
+  const noop = spawnSync("git", ["merge", "--no-ff", "-m", "self-edit: merge self/already", "self/already"], {
+    cwd: repo,
+    encoding: "utf8",
+  })
+  assert.equal(noop.status, 0, `the no-op merge must succeed: ${String(noop.stderr)}`)
+  assert.match(`${String(noop.stdout)}${String(noop.stderr)}`, /Already up to date/)
+  assert.equal(git(repo, ["rev-parse", "HEAD"]).trim(), workerSha, "the no-op merge leaves HEAD where it was")
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "a merge that changes nothing cannot hide the worker commit")
+  assert.ok(exit.alert.includes(workerSha.slice(0, 7)), `the banner must still name the worker commit: ${exit.alert}`)
+})
+
+test("a clean gate merge during the job is not worker dirt", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gate-clean")
+  const home = await makeHome("ledger-gate-clean-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "clean", "answer.txt")
+  const merge = gateMerge(repo, "clean")
+  assert.equal(currentBranch(repo), base)
+
+  assert.deepEqual(ledger.finish(JOB_A, repo), {}, "the gate's own --no-ff merge is not worker dirt")
+  assert.equal(Object.values(readLedger(home).repos)[0]?.head, merge, "the baseline still follows the merge")
+})
+
+test("a worker commit between two gate merges is still reported", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-gate-sandwich")
+  const home = await makeHome("ledger-gate-sandwich-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "one", "one.txt")
+  const first = gateMerge(repo, "one")
+  const workerSha = await workerCommit(repo, "worker.txt")
+  await proposeOnBranch(repo, base, "two", "two.txt")
+  const second = gateMerge(repo, "two")
+  assert.notEqual(first, second)
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "an unattributable commit in the window must not be masked")
+  assert.ok(exit.alert.includes(workerSha.slice(0, 7)), `the banner must name the unknown commit: ${exit.alert}`)
+  assert.equal(exit.alert.includes(first.slice(0, 7)), false, "the first gate merge is not dirt")
+  assert.equal(exit.alert.includes(second.slice(0, 7)), false, "the second gate merge is not dirt")
+})
+
+test("a failing window query still reports the commit instead of crashing", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-window-failure")
+  const home = await makeHome("ledger-window-failure-home")
+  const ledger = new RepoLedger(home, {
+    run: (args, dir) => (args[0] === "log" ? { ok: false, stdout: "", error: "log exploded" } : runGit(args, dir)),
+  })
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const workerSha = await workerCommit(repo, "worker.txt")
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.equal(exit.warning, undefined, "a broken attribution query is not a ledger failure")
+  assert.ok(exit.alert !== undefined, "the commit is reported even when attribution cannot run")
+  assert.ok(exit.alert.includes(workerSha.slice(0, 7)), `the banner falls back to the head arrow: ${exit.alert}`)
 })
 
 test("the wake message carries the alarm after the head line", async () => {
