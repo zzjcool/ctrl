@@ -3,9 +3,11 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { readJobMeta } from "../../src/jobs/store.ts"
+import { readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobRunner } from "../../src/jobs/runner.ts"
+import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { createSchedulerDispatch } from "../../src/server/server.ts"
+import { git } from "../../src/selfedit/git.ts"
 import type { SelfEditGate, SelfEditStart, SelfEditStartOptions } from "../../src/selfedit/gate.ts"
 
 const scratch: string[] = []
@@ -18,6 +20,13 @@ async function scratchDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix))
   scratch.push(dir)
   return realpath(dir)
+}
+
+async function makeRepo(): Promise<string> {
+  const repo = await scratchDir("ctrl-scheduler-selfedit-repo-")
+  const init = await git(repo, ["init", "-q", "-b", "main"])
+  assert.equal(init.ok, true, `git init failed in ${repo}: ${init.stderr}`)
+  return repo
 }
 
 interface GateCall {
@@ -40,9 +49,9 @@ function fakeRunner(calls: DelegateCall[]): JobRunner {
   } as unknown as JobRunner
 }
 
-function fakeGate(started: SelfEditStart, calls: GateCall[]): SelfEditGate {
+function fakeGate(started: SelfEditStart, calls: GateCall[], repoRoot = "/tmp/fake-repo"): SelfEditGate {
   return {
-    repoRoot: "/tmp/fake-repo",
+    repoRoot,
     busy: false,
     start: async (task: string, opts: SelfEditStartOptions = {}) => {
       calls.push({ task, ...(opts.focusId === undefined ? {} : { focusId: opts.focusId }) })
@@ -53,16 +62,18 @@ function fakeGate(started: SelfEditStart, calls: GateCall[]): SelfEditGate {
 
 test("a code focus starts a self-edit instead of an unprotected delegate job", async () => {
   const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const repo = await makeRepo()
   const calls: GateCall[] = []
   const warnings: string[] = []
   const gate = fakeGate(
     { ok: true, output: "started", jobId: "job-selfedit", branch: "self/20261128-030000", worktree: "/tmp/self-wt" },
     calls,
+    repo,
   )
   const dispatch = createSchedulerDispatch({
     runner: fakeRunner([]),
     agentHome: home,
-    workspace: "/tmp/not-a-repo",
+    workspace: repo,
     selfEdit: gate,
     warn: (line) => {
       warnings.push(line)
@@ -99,16 +110,18 @@ test("a code focus is not dispatched at all when no self-edit gate is wired", as
 
 test("a self-edit the gate refuses falls back to the agent instead of running unguarded", async () => {
   const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const repo = await makeRepo()
   const calls: GateCall[] = []
   const warnings: string[] = []
   const gate = fakeGate(
     { ok: false, output: "the workspace is not clean — commit or stash the changes before self_edit" },
     calls,
+    repo,
   )
   const dispatch = createSchedulerDispatch({
     runner: fakeRunner([]),
     agentHome: home,
-    workspace: "/tmp/not-a-repo",
+    workspace: repo,
     selfEdit: gate,
     warn: (line) => {
       warnings.push(line)
@@ -122,8 +135,9 @@ test("a self-edit the gate refuses falls back to the agent instead of running un
 
 test("a self-edit that throws falls back to the agent instead of running unguarded", async () => {
   const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const repo = await makeRepo()
   const gate = {
-    repoRoot: "/tmp/fake-repo",
+    repoRoot: repo,
     busy: false,
     start: async () => {
       throw new Error("git is gone")
@@ -133,7 +147,7 @@ test("a self-edit that throws falls back to the agent instead of running unguard
   const dispatch = createSchedulerDispatch({
     runner: fakeRunner([]),
     agentHome: home,
-    workspace: "/tmp/not-a-repo",
+    workspace: repo,
     selfEdit: gate,
     warn: (line) => {
       warnings.push(line)
@@ -142,6 +156,113 @@ test("a self-edit that throws falls back to the agent instead of running unguard
   const jobId = await dispatch("foc-code", "把 pump 派单改成走 self_edit", "self-edit")
   assert.equal(jobId, undefined)
   assert.match(warnings.join("\n"), /could not start a self-edit for foc-code: git is gone/u)
+})
+
+test("a self-edit is refused when the workspace is a different repo than the one the gate guards", async () => {
+  const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const workspace = await makeRepo()
+  const guarded = await makeRepo()
+  const calls: GateCall[] = []
+  const warnings: string[] = []
+  const gate = fakeGate({ ok: true, output: "started", jobId: "20261128T030000Z-aaaaaa" }, calls, guarded)
+  const dispatch = createSchedulerDispatch({
+    runner: fakeRunner([]),
+    agentHome: home,
+    workspace,
+    selfEdit: gate,
+    warn: (line) => {
+      warnings.push(line)
+    },
+  })
+  const jobId = await dispatch("foc-elsewhere", "把 pump 派单改成走 self_edit", "self-edit")
+  assert.equal(jobId, undefined, "the wrong repo is refused before any branch is made")
+  assert.deepEqual(calls, [], "the gate is never asked to start on a repo it does not guard")
+  assert.match(warnings.join("\n"), /but the gate guards/u)
+  assert.match(warnings.join("\n"), /falling back to agent wake instead of gating the wrong repo/u)
+  assert.equal(await readJobMeta(home, "20261128T030000Z-aaaaaa"), undefined, "no job is started")
+})
+
+test("a self-edit is refused when the workspace is not a git work tree at all", async () => {
+  const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const workspace = await scratchDir("ctrl-scheduler-selfedit-ws-")
+  const repo = await makeRepo()
+  const calls: GateCall[] = []
+  const warnings: string[] = []
+  const gate = fakeGate({ ok: true, output: "started", jobId: "20261128T030000Z-bbbbbb" }, calls, repo)
+  const dispatch = createSchedulerDispatch({
+    runner: fakeRunner([]),
+    agentHome: home,
+    workspace,
+    selfEdit: gate,
+    warn: (line) => {
+      warnings.push(line)
+    },
+  })
+  const jobId = await dispatch("foc-norepo", "把 pump 派单改成走 self_edit", "self-edit")
+  assert.equal(jobId, undefined, "an unreadable guard is a refusal, not a silent pass")
+  assert.deepEqual(calls, [])
+  assert.match(warnings.join("\n"), /not a git work tree/u)
+  assert.match(warnings.join("\n"), /instead of gating the wrong repo/u)
+})
+
+test("a self-edit job that does not carry the focus says the focus will not be settled", async () => {
+  const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const repo = await makeRepo()
+  const calls: GateCall[] = []
+  const warnings: string[] = []
+  const gate = fakeGate({ ok: true, output: "started", jobId: "20261128T030000Z-cccccc" }, calls, repo)
+  const dispatch = createSchedulerDispatch({
+    runner: fakeRunner([]),
+    agentHome: home,
+    workspace: repo,
+    selfEdit: gate,
+    warn: (line) => {
+      warnings.push(line)
+    },
+  })
+  const jobId = await dispatch("foc-untagged", "把 pump 派单改成走 self_edit", "self-edit")
+  assert.equal(jobId, "20261128T030000Z-cccccc", "the job still runs: only the settlement is in doubt")
+  assert.match(warnings.join("\n"), /does not carry foc-untagged in its job meta/u)
+  assert.match(warnings.join("\n"), /this job will not settle that focus: foc-untagged stays in its current state/u)
+})
+
+test("a self-edit job that carries the dispatched focus produces no settlement warning", async () => {
+  const home = await scratchDir("ctrl-scheduler-selfedit-home-")
+  const repo = await makeRepo()
+  const calls: GateCall[] = []
+  const warnings: string[] = []
+  const gate = fakeGate({ ok: true, output: "started", jobId: "20261128T030000Z-dddddd" }, calls, repo)
+  writeJobMeta(home, {
+    id: "20261128T030000Z-dddddd",
+    task: "把 pump 派单改成走 self_edit",
+    cwd: repo,
+    model: "test-model",
+    thinking: "max",
+    pid: 1234,
+    startedAt: "2026-11-28T03:00:00.000Z",
+    focusId: "foc-tagged",
+  })
+  const dispatch = createSchedulerDispatch({
+    runner: fakeRunner([]),
+    agentHome: home,
+    workspace: repo,
+    selfEdit: gate,
+    warn: (line) => {
+      warnings.push(line)
+    },
+  })
+  const jobId = await dispatch("foc-tagged", "把 pump 派单改成走 self_edit", "self-edit")
+  assert.equal(jobId, "20261128T030000Z-dddddd")
+  assert.doesNotMatch(warnings.join("\n"), /will not settle that focus/u)
+  assert.match(warnings.join("\n"), /lands as a proposal, never straight on main/u)
+})
+
+test("the focus_set description tells the model how to declare how an item lands", () => {
+  const tool = createFocusSetTool({ db: undefined })
+  assert.match(tool.description, /只读/u)
+  assert.match(tool.description, /手工合并/u)
+  assert.match(tool.description, /self_edit/u)
+  assert.match(tool.description, /declares neither is a code change/u)
 })
 
 test("a read-only focus never reaches the self-edit gate", async () => {

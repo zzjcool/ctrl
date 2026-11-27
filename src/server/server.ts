@@ -10,8 +10,8 @@ import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
-import { countRunning, readJobLog, recordDelegateWorktree } from "../jobs/store.ts"
-import type { JobView } from "../jobs/store.ts"
+import { countRunning, readJobLog, readJobMeta, recordDelegateWorktree } from "../jobs/store.ts"
+import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
@@ -37,6 +37,7 @@ import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usage
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
+import { git } from "../selfedit/git.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
 import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
@@ -328,6 +329,26 @@ export function pumpQueueOnSettingsChange(runner: JobRunner): void {
   })
 }
 
+type JobFocusTag = { focusId: string } | { problem: string; focusId?: undefined }
+
+function jobFocusTag(agentHome: string, jobId: string): JobFocusTag {
+  let meta: JobMeta | undefined
+  try {
+    meta = readJobMeta(agentHome, jobId)
+  } catch (error) {
+    return { problem: `its job meta could not be read: ${errorMessage(error)}` }
+  }
+  if (meta === undefined) return { problem: "its job meta is unreadable" }
+  if (meta.focusId === undefined) return { problem: "its job meta names no focus" }
+  return { focusId: meta.focusId }
+}
+
+async function repoRootOf(dir: string): Promise<string | undefined> {
+  const result = await git(dir, ["rev-parse", "--show-toplevel"])
+  const top = result.stdout.trim()
+  return result.ok && top !== "" ? top : undefined
+}
+
 export interface JobExitWiring {
   handleExit: (job: JobView) => Promise<Proposal | undefined>
   settleFocus?: (job: JobView) => void
@@ -358,10 +379,30 @@ export function createSchedulerDispatch(
       )
       return undefined
     }
+    const workspaceRepo = await repoRootOf(wiring.workspace)
+    const guardedRepo = await repoRootOf(gate.repoRoot)
+    if (workspaceRepo === undefined || guardedRepo === undefined || workspaceRepo !== guardedRepo) {
+      warn(
+        `scheduler did not dispatch ${focusId} through self_edit: the workspace is ` +
+          `${workspaceRepo ?? `not a git work tree (${wiring.workspace})`}, but the gate guards ` +
+          `${guardedRepo ?? `a directory that is not a git work tree (${gate.repoRoot})`} — ` +
+          "falling back to agent wake instead of gating the wrong repo",
+      )
+      return undefined
+    }
     const started = await gate.start(task, { focusId })
     if (!started.ok || started.jobId === undefined) {
       warn(`scheduler could not start a self-edit for ${focusId}: ${started.output}`)
       return undefined
+    }
+    const tag = jobFocusTag(wiring.agentHome, started.jobId)
+    const settlement =
+      "problem" in tag ? tag.problem : tag.focusId === focusId ? undefined : `it carries ${tag.focusId} instead`
+    if (settlement !== undefined) {
+      warn(
+        `scheduler self-edit ${started.jobId} does not carry ${focusId} in its job meta (${settlement}) — ` +
+          `this job will not settle that focus: ${focusId} stays in its current state`,
+      )
     }
     warn(
       `scheduler self-edit ${started.jobId} on ${focusId} runs in ${started.worktree ?? gate.repoRoot}` +

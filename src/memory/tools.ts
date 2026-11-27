@@ -200,6 +200,10 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp). " +
       "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
       "`evidence` that unblocked you. " +
+      "The scheduler hands `text` to the worker that picks this item up, so open it with a declaration of how the " +
+      "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
+      "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
+      "a proposal a human applies. " +
       "It answers with the item it wrote, including its id.",
     parameters: schema(
       {
