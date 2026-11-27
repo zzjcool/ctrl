@@ -201,6 +201,16 @@ export function updateJobMeta(agentHome: string, id: string, patch: Partial<Omit
   return writeJobMeta(agentHome, { ...meta, ...patch })
 }
 
+export function recordDelegateWorktree(agentHome: string, id: string, worktree: string | undefined): string[] {
+  if (worktree === undefined) return []
+  try {
+    updateJobMeta(agentHome, id, { worktree })
+  } catch (error) {
+    return [`could not record the worktree in the job meta: ${error instanceof Error ? error.message : String(error)}`]
+  }
+  return []
+}
+
 export function jobStart(meta: JobMeta): string {
   if (typeof meta.startedAt === "string" && meta.startedAt !== "") return meta.startedAt
   if (typeof meta.queuedAt !== "number" || !Number.isFinite(meta.queuedAt)) return ""

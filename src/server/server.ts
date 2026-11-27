@@ -6,9 +6,11 @@ import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
+import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
+import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
-import { countRunning, readJobLog } from "../jobs/store.ts"
+import { countRunning, readJobLog, recordDelegateWorktree } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
@@ -331,6 +333,55 @@ export interface JobExitWiring {
   notifyScheduler: () => void
   wake: (job: JobView) => void
   warn: (line: string) => void
+}
+
+export interface SchedulerDispatchWiring {
+  runner: JobRunner
+  agentHome: string
+  workspace: string
+  planWorktree?: WorktreePlanner
+  warn?: (line: string) => void
+}
+
+export function createSchedulerDispatch(
+  wiring: SchedulerDispatchWiring,
+): (focusId: string, task: string) => Promise<string | undefined> {
+  const warn = wiring.warn ?? ((line: string) => process.stderr.write(`ctrl: ${line}\n`))
+  return async (focusId, task) => {
+    try {
+      const isolation = await delegateInWorktree({
+        agentHome: wiring.agentHome,
+        cwd: wiring.workspace,
+        task,
+        mode: "auto",
+        requireIsolation: true,
+        ...(wiring.planWorktree === undefined ? {} : { planner: wiring.planWorktree }),
+      })
+      if (isDelegateRefusal(isolation)) {
+        warn(
+          `scheduler did not dispatch ${focusId}: ${isolation.refused} — ` +
+            "cwd is not isolated, falling back to agent wake",
+        )
+        return undefined
+      }
+      const reply = wiring.runner.delegate({ task: isolation.task, cwd: isolation.cwd, focusId }, wiring.workspace)
+      if (!reply.ok || reply.id === undefined) {
+        warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
+        return undefined
+      }
+      for (const warning of recordDelegateWorktree(wiring.agentHome, reply.id, isolation.worktree)) {
+        warn(`scheduler ${warning}`)
+      }
+      warn(
+        `scheduler worker ${reply.id} on ${focusId} runs in ${isolation.cwd}` +
+          (isolation.worktree === undefined ? " (no worktree)" : ""),
+      )
+      return reply.id
+    } catch (error) {
+      warn(`scheduler could not dispatch ${focusId}: ${errorMessage(error)} — falling back to agent wake`)
+      return undefined
+    }
+  }
 }
 
 export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
@@ -777,19 +828,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler worker count not saved: ${errorMessage(error)}\n`)
           }
         },
-        dispatch: (focusId, task) => {
-          try {
-            const reply = runner.delegate({ task, focusId }, workspace)
-            if (!reply.ok || reply.id === undefined) {
-              process.stderr.write(`ctrl: scheduler could not dispatch ${focusId}: ${reply.output}\n`)
-              return undefined
-            }
-            return reply.id
-          } catch (error) {
-            process.stderr.write(`ctrl: scheduler could not dispatch ${focusId}: ${errorMessage(error)}\n`)
-            return undefined
-          }
-        },
+        dispatch: createSchedulerDispatch({ runner, agentHome: ensured.home, workspace }),
         jobAlive: (jobId) => runner.liveJobIds().has(jobId),
       },
       {

@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { MAX_FOCUS_LIMIT, getFocus, listFocus } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { planDelegateWorktree, delegateWorktreeTaskLine, readWorktreeMode } from "./delegate-worktree.ts"
+import { delegateInWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import type { JobRunner } from "./runner.ts"
@@ -15,7 +15,7 @@ import {
   readJob,
   readJobLog,
   readJobLogRaw,
-  updateJobMeta,
+  recordDelegateWorktree,
   waitForJob,
 } from "./store.ts"
 import { renderStream } from "./stream.ts"
@@ -45,15 +45,15 @@ export interface JobToolsOptions {
   planWorktree?: (options: WorktreeOptions) => Promise<WorktreePlan>
 }
 
-function worktreeNotes(plan: WorktreePlan): string {
+function worktreeNotes(isolation: { worktree?: string; branch?: string; warnings: string[] }): string {
   const lines: string[] = []
-  if (plan.worktree !== undefined) {
+  if (isolation.worktree !== undefined) {
     lines.push(
-      `worktree: ${plan.worktree}${plan.branch === undefined ? "" : ` (branch ${plan.branch})`} — ` +
+      `worktree: ${isolation.worktree}${isolation.branch === undefined ? "" : ` (branch ${isolation.branch})`} — ` +
         "the worker runs there, the worktree is kept after it exits and nothing is merged back",
     )
   }
-  for (const warning of plan.warnings) lines.push(`warning: ${warning}`)
+  for (const warning of isolation.warnings) lines.push(`warning: ${warning}`)
   return lines.length === 0 ? "" : `\n${lines.join("\n")}`
 }
 
@@ -238,23 +238,19 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const attribution = resolveDelegateFocus(db, requested)
           if (attribution.error !== undefined) return { ok: false, output: attribution.error }
           const note = attribution.note === undefined ? "" : ` ${attribution.note}`
-          const reading = readWorktreeMode(args.worktree)
-          if (reading.error !== undefined) return { ok: false, output: reading.error }
           const asked = typeof args.cwd === "string" ? args.cwd.trim() : ""
-          const plan = await (opts.planWorktree ?? planDelegateWorktree)({
+          const isolation = await delegateInWorktree({
             cwd: resolve(ctx.cwd, asked === "" ? "." : asked),
-            ...(reading.mode === undefined ? {} : { mode: reading.mode }),
+            task,
+            mode: args.worktree,
             agentHome,
+            ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
-          if (plan.refusal !== undefined) return { ok: false, output: plan.refusal }
-          const isolation =
-            plan.worktree === undefined || plan.branch === undefined || plan.root === undefined
-              ? ""
-              : `${delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)}\n\n`
+          if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
           const reply = runner.delegate(
             {
-              task: `${isolation}${task}`,
-              cwd: plan.cwd,
+              task: isolation.task,
+              cwd: isolation.cwd,
               ...(typeof args.model === "string" ? { model: args.model } : {}),
               ...(typeof args.thinking === "string" ? { thinking: args.thinking } : {}),
               ...(attribution.focusId === undefined ? {} : { focusId: attribution.focusId }),
@@ -262,14 +258,8 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) return reply
-          if (plan.worktree !== undefined) {
-            try {
-              updateJobMeta(agentHome, reply.id, { worktree: plan.worktree })
-            } catch (error) {
-              plan.warnings.push(`could not record the worktree in the job meta: ${errorMessage(error)}`)
-            }
-          }
-          const trail = `${note}${worktreeNotes(plan)}`
+          isolation.warnings.push(...recordDelegateWorktree(agentHome, reply.id, isolation.worktree))
+          const trail = `${note}${worktreeNotes(isolation)}`
           if (reply.state === "queued") {
             return {
               ok: true,

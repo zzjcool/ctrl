@@ -61,6 +61,8 @@ export interface SchedulerTickCounts {
   ticker: number
 }
 
+export type SchedulerDispatch = (focusId: string, task: string) => string | undefined | Promise<string | undefined>
+
 export interface SchedulerDeps {
   now?: () => number
   listFocus: () => FocusItem[]
@@ -69,7 +71,7 @@ export interface SchedulerDeps {
   jobRunning: () => boolean
   budget: () => SchedulerBudgetState
   start: (text: string, settled: (ok: boolean) => void) => boolean
-  dispatch?: (focusId: string, task: string) => string | undefined
+  dispatch?: SchedulerDispatch
   jobAlive?: (jobId: string) => boolean
   log: (line: string) => void
   readAttempts: (focusId: string, day: string) => number
@@ -446,6 +448,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let pendingSource: SchedulerSource | undefined
   const claims = new Map<string, PumpClaim>()
   let pumping = false
+  let awaitingWorker = 0
   let pumpStartedAt: number | null = null
   let pumpDay = ""
   let pumpWakes = 0
@@ -486,6 +489,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       ticksBySource[source] += 1
       const pumped = pumpOnce(now, source)
       if (pumped !== "none") return true
+      if (awaitingWorker > 0) return false
       return dispatchOnce(now, source)
     } catch (error) {
       deps.log(`scheduler tick failed: ${errorMessage(error)}`)
@@ -682,23 +686,70 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const blocked = slotBlocker(slots)
     if (blocked === undefined) {
       const task = schedulerWorkerTask(item, unlocked)
-      const jobId = tryDispatch(item.id, task)
-      if (jobId !== undefined) return startWorker(now, source, day, item, jobId, slots, used, ready)
-      return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
+      const attempt = tryDispatch(item.id, task)
+      if (typeof attempt === "string") {
+        return startWorker(now, source, day, item, attempt, slots, used, ready)
+      }
+      if (attempt === undefined) {
+        return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
+      }
+      return awaitWorker(now, source, day, item, unlocked, slots, used, ready, free, attempt)
     }
     return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, blocked)
   }
 
-  function tryDispatch(focusId: string, task: string): string | undefined {
+  function tryDispatch(focusId: string, task: string): string | undefined | Promise<string | undefined> {
     const dispatch = deps.dispatch
     if (dispatch === undefined) return undefined
     try {
-      const jobId = dispatch(focusId, task)
-      return typeof jobId === "string" && jobId.trim() !== "" ? jobId : undefined
+      const attempt = dispatch(focusId, task)
+      if (attempt === undefined) return undefined
+      if (typeof attempt !== "string") return attempt
+      return attempt.trim() === "" ? undefined : attempt
     } catch (error) {
       deps.log(`scheduler pump could not start a worker for ${focusId}: ${errorMessage(error)}`)
       return undefined
     }
+  }
+
+  function awaitWorker(
+    now: number,
+    source: SchedulerTickSource,
+    day: string,
+    item: FocusItem,
+    unlocked: FocusItem[],
+    slots: SchedulerSlots,
+    used: number,
+    ready: number,
+    free: number,
+    pending: Promise<string | undefined>,
+  ): PumpOutcome {
+    claims.set(item.id, { at: now, pending: true })
+    pumping = true
+    awaitingWorker += 1
+    pumpStartedAt = now
+    const settle = (jobId: string | undefined): void => {
+      pumping = false
+      awaitingWorker = Math.max(0, awaitingWorker - 1)
+      pumpStartedAt = null
+      if (jobId !== undefined) {
+        startWorker(currentMs(), source, day, item, jobId, slots, used, ready)
+        return
+      }
+      if (claims.get(item.id)?.pending !== true) return
+      claims.delete(item.id)
+      wakeInstead(currentMs(), source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
+    }
+    void pending.then(
+      (jobId) => {
+        settle(typeof jobId === "string" && jobId.trim() !== "" ? jobId : undefined)
+      },
+      (error) => {
+        deps.log(`scheduler pump could not start a worker for ${item.id}: ${errorMessage(error)}`)
+        settle(undefined)
+      },
+    )
+    return "worker"
   }
 
   function startWorker(
@@ -843,7 +894,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       }
       if (now - claim.at < SCHEDULER_PUMP_CLAIM_MS) continue
       claims.delete(id)
-      if (claim.wake) {
+      if (claim.pending === true) awaitingWorker = Math.max(0, awaitingWorker - 1)
+      if (claim.wake === true || claim.pending === true) {
         pumping = false
         pumpStartedAt = null
       }
@@ -1121,6 +1173,7 @@ interface PumpClaim {
   at: number
   jobId?: string
   wake?: boolean
+  pending?: boolean
 }
 
 type PumpOutcome = "worker" | "wake" | "none"
