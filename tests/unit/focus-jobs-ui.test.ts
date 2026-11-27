@@ -188,6 +188,7 @@ test("a focus card says why it did not move today, and says nothing when it can 
   assert.equal(idle.find((node) => node.className === "focus-blocked"), undefined, "the blocked line is not reused")
 
   const labels = {
+    "agent-in-progress": "agent 自己在做",
     "in-flight": "worker 在跑",
     "attempts-exhausted": "今日额度用完",
     "no-slot": "worker 槽位满",

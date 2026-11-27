@@ -2491,6 +2491,7 @@ function focusItemEl(item, depth) {
     row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
   }
   const auto = {
+    "agent-in-progress": "agent 自己在做",
     "in-flight": "worker 在跑",
     "attempts-exhausted": "今日额度用完",
     "backed-off": "连续失败退避中",
