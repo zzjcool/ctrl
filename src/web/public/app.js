@@ -248,6 +248,7 @@ const els = {
   attach: document.getElementById("attach"),
   file: document.getElementById("file"),
   send: document.getElementById("send"),
+  sendLabel: document.getElementById("send-label"),
   hint: document.getElementById("composer-hint"),
   toast: document.getElementById("toast"),
   focusCount: document.getElementById("focus-count"),
@@ -3578,7 +3579,9 @@ narrowViewport.addEventListener("change", () => {
 function updateComposer() {
   const running = Boolean(state.turn && state.turn.running)
   const narrow = narrowViewport.matches
-  els.send.textContent = running ? "停止" : "发送"
+  const label = running ? "停止" : "发送"
+  if (els.sendLabel) els.sendLabel.textContent = label
+  else els.send.textContent = label
   els.send.classList.toggle("is-stop", running)
   els.send.disabled = running ? state.aborting : state.sending
   els.send.title = running ? "停止这一轮" : "发送（Shift+Enter）"
