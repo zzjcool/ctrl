@@ -19,6 +19,8 @@ export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
 
 export const SCHEDULER_SKIP_JOB_LINE = "scheduler skipped: job running"
 
+export const SCHEDULER_TICK_SOURCES = ["turn", "job", "focus", "proposal", "ticker"] as const
+
 export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
 
 export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
@@ -30,6 +32,16 @@ export const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budg
 export const SCHEDULER_UNLOCK_LINES = 3
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
+
+export type SchedulerTickSource = (typeof SCHEDULER_TICK_SOURCES)[number]
+
+export interface SchedulerTickCounts {
+  turn: number
+  job: number
+  focus: number
+  proposal: number
+  ticker: number
+}
 
 export interface SchedulerDeps {
   now?: () => number
@@ -72,6 +84,7 @@ export interface SchedulerSkipCounts {
 
 export interface SchedulerActivity {
   skipped: SchedulerSkipCounts
+  ticksBySource: SchedulerTickCounts
   countersSince: number
   suppressed: number
   lastSkipReason: SchedulerSkipReason | null
@@ -94,6 +107,11 @@ export interface Scheduler {
   stats(): SchedulerStats
   budget(): SchedulerBudgetState
   activity(): SchedulerActivity
+}
+
+export function schedulerSkipLine(reason: SchedulerHeldReason, source: SchedulerTickSource): string {
+  const line = reason === "turnRunning" ? SCHEDULER_SKIP_LINE : SCHEDULER_SKIP_JOB_LINE
+  return `${line} (from ${source})`
 }
 
 export function schedulerBudgetState(
@@ -236,10 +254,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let dispatched = 0
   let lastDispatchAt: number | null = null
   let lastSkipLogAt: number | null = null
-  let lastSource: SchedulerSource = "focus"
+  let pendingSource: SchedulerSource | undefined
   const logGate: SchedulerLogGate = { states: new Map([[SCHEDULER_LOG_BUDGET, "open"]]), suppressed: 0 }
   const countersSince = currentMs()
   const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
+  const ticksBySource: SchedulerTickCounts = { turn: 0, job: 0, focus: 0, proposal: 0, ticker: 0 }
   let lastSkipReason: SchedulerSkipReason | null = null
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
@@ -252,6 +271,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
 
   function tick(): boolean {
     if (stopped) return false
+    const source: SchedulerTickSource = pendingSource ?? "ticker"
+    pendingSource = undefined
     pending = false
     if (timer !== undefined) {
       clearTimeout(timer)
@@ -260,9 +281,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     try {
       const now = currentMs()
       lastTickAt = now
+      ticksBySource[source] += 1
       const held = heldReason()
       if (held !== undefined) {
-        noteHeld(now, held)
+        noteHeld(now, held, source)
         return false
       }
       logGate.states.delete(SCHEDULER_LOG_SKIP)
@@ -318,7 +340,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       dispatched += 1
       lastDispatchAt = now
       const cap = Number.isFinite(maxAttemptsPerDay) ? String(maxAttemptsPerDay) : "∞"
-      deps.log(`scheduler dispatched ${next.id} from ${lastSource} (attempt ${used + 1}/${cap})`)
+      deps.log(`scheduler dispatched ${next.id} from ${source} (attempt ${used + 1}/${cap})`)
       try {
         deps.writeAttempts(next.id, day, used + 1)
         recorded = true
@@ -346,13 +368,13 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return undefined
   }
 
-  function noteHeld(now: number, reason: SchedulerHeldReason): void {
+  function noteHeld(now: number, reason: SchedulerHeldReason, source: SchedulerTickSource): void {
     noteSkip(now, reason)
     const changed = logStateChange(logGate, SCHEDULER_LOG_SKIP, reason)
     const overdue = lastSkipLogAt === null || now - lastSkipLogAt >= SCHEDULER_SKIP_LOG_MS
     if (!changed && !overdue) return
     lastSkipLogAt = now
-    deps.log(reason === "turnRunning" ? SCHEDULER_SKIP_LINE : SCHEDULER_SKIP_JOB_LINE)
+    deps.log(schedulerSkipLine(reason, source))
   }
 
   function noteBudget(paused: boolean): void {
@@ -392,7 +414,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   return {
     notify(source) {
       if (stopped) return
-      lastSource = source
+      if (!pending) pendingSource = source
       notified += 1
       pending = true
       if (timer !== undefined) return
@@ -420,6 +442,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     activity() {
       return {
         skipped: { ...skipped },
+        ticksBySource: { ...ticksBySource },
         countersSince,
         suppressed: logGate.suppressed,
         lastSkipReason,

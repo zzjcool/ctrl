@@ -301,6 +301,7 @@ function describeScheduler(scheduler: Scheduler | undefined): Record<string, unk
   return {
     ...scheduler.budget(),
     skipped: activity.skipped,
+    ticksBySource: activity.ticksBySource,
     countersSince: activity.countersSince,
     suppressed: activity.suppressed,
     lastSkipReason: activity.lastSkipReason,

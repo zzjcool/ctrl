@@ -22,8 +22,8 @@ import type { SchedulerDeps } from "../../src/server/scheduler.ts"
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
-const SKIP_LINE = "scheduler skipped: turn or job running"
-const JOB_SKIP_LINE = "scheduler skipped: job running"
+const SKIP_LINE = "scheduler skipped: turn or job running (from ticker)"
+const JOB_SKIP_LINE = "scheduler skipped: job running (from ticker)"
 const PAUSE_LINE = "scheduler paused — the daily token budget is spent"
 const RESUME_LINE = "scheduler resumed — the daily token budget is available"
 

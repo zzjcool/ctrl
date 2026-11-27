@@ -551,6 +551,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     "reason",
     "skipped",
     "suppressed",
+    "ticksBySource",
     "todayBillableTokens",
     "todayTokens",
   ])
@@ -579,6 +580,11 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   for (const [reason, count] of Object.entries(scheduler.skipped as Record<string, unknown>)) {
     assert.equal(typeof count, "number", `skipped.${reason} must be a number`)
     assert.ok(Number.isInteger(count) && (count as number) >= 0, `skipped.${reason} is a counter`)
+  }
+  assert.deepEqual(Object.keys(scheduler.ticksBySource).sort(), ["focus", "job", "proposal", "ticker", "turn"])
+  for (const [source, count] of Object.entries(scheduler.ticksBySource as Record<string, unknown>)) {
+    assert.equal(typeof count, "number", `ticksBySource.${source} must be a number`)
+    assert.ok(Number.isInteger(count) && (count as number) >= 0, `ticksBySource.${source} is a counter`)
   }
   assert.equal(typeof scheduler.suppressed, "number")
   assert.ok(Number.isInteger(scheduler.suppressed) && scheduler.suppressed >= 0, "suppressed counts lines")
