@@ -16,6 +16,7 @@ import { getPendingEdit } from "../memory/pending-edits.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
 import {
   MAX_FOCUS_LIMIT,
+  clearFocusExhausted,
   formatFocusLine,
   isStale,
   listFocus,
@@ -59,12 +60,15 @@ import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_PUMP_TOKEN_BUDGET,
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
   createScheduler,
   schedulerAttemptKey,
   schedulerBudgetState,
+  schedulerExhaustedNote,
   schedulerExhaustedWhy,
+  schedulerFailureKey,
 } from "./scheduler.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
@@ -150,6 +154,7 @@ export interface SchedulerConfig {
   debounceMs?: number
   cooldownMs?: number
   maxAttemptsPerDay?: number
+  pumpTokenBudget?: number
   tickMs?: number
 }
 
@@ -703,6 +708,38 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler could not note ${focusId}: ${errorMessage(error)}\n`)
           }
         },
+        clearExhausted: (focusId) => {
+          const db = memory.handle()
+          if (db === undefined) return
+          try {
+            clearFocusExhausted(db, focusId, schedulerExhaustedNote)
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler could not clear the note for ${focusId}: ${errorMessage(error)}\n`)
+          }
+        },
+        slots: () => {
+          try {
+            return { running: countRunning(ensured.home), max: runner.maxWorkers }
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler could not read the worker slots: ${errorMessage(error)}\n`)
+            return { running: 1, max: 1 }
+          }
+        },
+        readFailures: (focusId, day) =>
+          withDb(memory, 0, (db) => {
+            const raw = readMeta(db, schedulerFailureKey(focusId, day))
+            const parsed = raw === undefined ? 0 : Number.parseInt(raw, 10)
+            return Number.isFinite(parsed) ? parsed : 0
+          }),
+        writeFailures: (focusId, day, n) => {
+          const db = memory.handle()
+          if (db === undefined) return
+          try {
+            writeMeta(db, schedulerFailureKey(focusId, day), String(n))
+          } catch (error) {
+            process.stderr.write(`ctrl: scheduler failure count not saved: ${errorMessage(error)}\n`)
+          }
+        },
       },
       {
         debounceMs: () =>
@@ -714,6 +751,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         maxAttemptsPerDay: () =>
           settingOverride("schedulerMaxAttemptsPerDay") ??
           positiveOr(schedulerConfig.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY),
+        pumpTokenBudget: () =>
+          positiveOr(schedulerConfig.pumpTokenBudget, DEFAULT_SCHEDULER_PUMP_TOKEN_BUDGET),
         tickMs:
           settingOverride("schedulerTickMs") ?? positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
       },
