@@ -186,14 +186,18 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    or overlay it).
 2. Focus is visible everywhere: a 2px accent ring with a 2px offset. No `outline: none` without a
    replacement.
-3. Desktop multi-level navigation uses a hover menu with all three of:
-   - an open delay (about 120ms) so a passing cursor does not open it,
-   - a close delay (about 400ms) so leaving the trigger briefly does not close it,
-   - a safe triangle: while the cursor travels from the trigger's last hover point into the open
-     submenu, keep it open. Implement it as the triangle formed by the trigger's anchor point and
-     the submenu's near edge endpoints; while the pointer is inside that triangle the submenu stays
-     open and the parent does not switch. Leaving the triangle starts the close delay.
-   Keyboard equivalents: arrow keys move through levels, Escape closes the open level.
+3. A rail section opens on intent, never on hover. The pointer crossing a section title does not
+   open anything: a 1839px panel that appeared because the cursor slid over the rail pushed 记忆,
+   设置 and dev out of the viewport with no click behind it (§5), and a click that did open a panel
+   was closed again 400ms after the pointer moved away. So the panel follows the control it belongs
+   to:
+   - a click on the section title toggles its panel; opening a second section closes the first,
+   - a click outside the sidebar closes it, and Escape closes it as the innermost layer,
+   - ArrowRight/ArrowDown on the title opens the panel and puts focus on its first control;
+     ArrowLeft/ArrowUp in the panel closes it and returns focus to the title.
+   Nothing schedules a close: an open panel stays open until one of those acts. The
+   title is a real `button` carrying `aria-expanded` and `aria-controls`, and the chevron turns
+   with the panel — the only hover left in the rail is the pointer's own fade (§8.1).
 4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`
    setting is an enum select of `auto` / `light` / `dark` with the same 保存 and 恢复默认 actions as
    every other row, so the theme is changed the way every other setting is changed and the server
@@ -206,8 +210,8 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    disclosure growing its row track. A panel that arrives in 120ms reads as a glitch and a hover
    fade that takes 170ms reads as lag, so choosing the wrong register is a defect, not a taste.
    The numbers are the two the client already used: 120 is the small-change constant behind the
-   hover open delay (§8.3) and the three hover-revealed control fades, and 170 is what the drawer
-   and the rail move at. The 140ms and 160ms that sat between them had no basis of their own and
+   three hover-revealed control fades (§8.1), and 170 is what the drawer and the rail move at. The
+   140ms and 160ms that sat between them had no basis of their own and
    were folded into the nearer register — the two chevrons and the toast onto fast, the thinking
    disclosure onto base. Every duration outside the `prefers-reduced-motion` block is one of these
    tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms`, and a

@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { ESCAPE_ORDER, NARROW_BREAKPOINT_PX } from "../../src/web/public/hover-menu.js"
+import { ESCAPE_ORDER, NARROW_BREAKPOINT_PX } from "../../src/web/public/side-menu.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string) => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
@@ -180,7 +180,7 @@ test("the toggle collapses the rail on desktop and the drawer on a phone", () =>
   assert.match(block, /toggleRail\(\)/, "desktop collapses the rail instead")
 })
 
-test("the rail breakpoint is the one hover-menu already publishes", () => {
+test("the rail breakpoint is the one side-menu already publishes", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
   assert.match(appJs, /const railBreakpoint = window\.matchMedia\(`\(max-width: \$\{NARROW_BREAKPOINT_PX\}px\)`\)/)
   const mobile = blockWith("(max-width: 900px)")
@@ -197,7 +197,7 @@ test("ctrl+b toggles the rail and never joins the escape ladder", () => {
   assert.doesNotMatch(block, /Escape/, "the shortcut listener must stay out of the escape handler test's way")
   assert.doesNotMatch(block, /setPanelOpen/, "the shortcut is not the mobile drawer")
   assert.doesNotMatch(functionSource("closeInnermostLayer"), /rail/i, "a collapsed rail is a preference, not a layer escape closes")
-  assert.deepEqual(ESCAPE_ORDER, ["hoverMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.deepEqual(ESCAPE_ORDER, ["sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
   assert.equal(ESCAPE_ORDER.includes("rail"), false)
 })
 
