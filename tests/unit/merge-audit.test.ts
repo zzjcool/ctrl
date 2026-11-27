@@ -1,0 +1,307 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { after, test } from "node:test"
+import { memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import {
+  MERGE_AUDIT_TABLE,
+  countMergedWithoutAudit,
+  markBranchDeleted,
+  mergeAuditFor,
+  recordMerge,
+} from "../../src/memory/merge-audit.ts"
+import { git } from "../../src/selfedit/git.ts"
+
+const dirs: string[] = []
+const dbs: DatabaseSync[] = []
+
+after(async () => {
+  for (const db of dbs) {
+    try {
+      db.close()
+    } catch {}
+  }
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+})
+
+async function scratch(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
+
+async function mustGit(repo: string, args: string[]): Promise<string> {
+  const result = await git(repo, args)
+  assert.equal(result.ok, true, `git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.stdout
+}
+
+async function makeDb(): Promise<DatabaseSync> {
+  const home = await scratch("ctrl-merge-audit-home-")
+  const db = openMemoryDb(memoryDbPath(home))
+  dbs.push(db)
+  return db
+}
+
+interface ThreeStateRepo {
+  repo: string
+  mergedSha: string
+  mergedBranchTip: string
+}
+
+async function makeThreeStateRepo(): Promise<ThreeStateRepo> {
+  const repo = await scratch("ctrl-merge-audit-repo-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  await mustGit(repo, ["config", "user.email", "audit@example.com"])
+  await mustGit(repo, ["config", "user.name", "audit"])
+  await mustGit(repo, ["config", "commit.gpgsign", "false"])
+  await writeFile(path.join(repo, "README.md"), "# repo\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+
+  await mustGit(repo, ["checkout", "-q", "-b", "self/merged"])
+  await writeFile(path.join(repo, "merged.txt"), "merged\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "merged work"])
+  const mergedBranchTip = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
+
+  await mustGit(repo, ["checkout", "-q", "-b", "self/empty", "main"])
+
+  await mustGit(repo, ["checkout", "-q", "-b", "self/unmerged", "main"])
+  await writeFile(path.join(repo, "pending.txt"), "pending\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "pending work"])
+
+  await mustGit(repo, ["checkout", "-q", "main"])
+  await mustGit(repo, ["merge", "--no-ff", "self/merged", "-q", "-m", "merge self/merged"])
+  const mergedSha = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
+
+  await mustGit(repo, ["checkout", "-q", "-b", "other/landed", "main"])
+  await writeFile(path.join(repo, "other.txt"), "other\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "other work"])
+  await mustGit(repo, ["checkout", "-q", "main"])
+  await mustGit(repo, ["merge", "--no-ff", "other/landed", "-q", "-m", "merge other/landed"])
+
+  return { repo, mergedSha, mergedBranchTip }
+}
+
+const SHA = "a".repeat(40)
+
+const NOW = "2026-01-01T00:00:00.000Z"
+
+test("opening a database creates an empty self_merge_audit table", async () => {
+  const db = await makeDb()
+  const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MERGE_AUDIT_TABLE) as
+    | { name?: unknown }
+    | undefined
+  assert.equal(table?.name, "self_merge_audit")
+  const columns = (db.prepare("PRAGMA table_info(self_merge_audit)").all() as Array<Record<string, unknown>>).map((row) =>
+    String(row.name ?? ""),
+  )
+  assert.deepEqual(columns, [
+    "merged_sha",
+    "proposal_id",
+    "branch",
+    "merged_at",
+    "merged_by",
+    "reason",
+    "branch_deleted_at",
+    "verify_result",
+  ])
+  const indexes = db.prepare("PRAGMA index_list(self_merge_audit)").all() as Array<Record<string, unknown>>
+  const unique = indexes.filter((index) => index.unique === 1).map((index) => String(index.name ?? ""))
+  const uniqueColumns = unique.flatMap((name) =>
+    (db.prepare(`PRAGMA index_info(${name})`).all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? "")),
+  )
+  assert.deepEqual(uniqueColumns, ["merged_sha"])
+  const rows = db.prepare("SELECT COUNT(*) AS n FROM self_merge_audit").get() as { n?: unknown }
+  assert.equal(Number(rows.n), 0)
+})
+
+test("a version seven database gains the merge audit table on open", async () => {
+  const home = await scratch("ctrl-merge-audit-legacy-")
+  const file = memoryDbPath(home)
+  const legacy = new DatabaseSync(file)
+  legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+  legacy.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '7')").run()
+  legacy.close()
+
+  const db = openMemoryDb(file)
+  dbs.push(db)
+  assert.equal(schemaVersion(db), 8)
+  const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MERGE_AUDIT_TABLE) as
+    | { name?: unknown }
+    | undefined
+  assert.equal(table?.name, MERGE_AUDIT_TABLE)
+  const rows = db.prepare("SELECT COUNT(*) AS n FROM self_merge_audit").get() as { n?: unknown }
+  assert.equal(Number(rows.n), 0)
+})
+
+test("recordMerge writes one row per merged sha and stays idempotent", async () => {
+  const db = await makeDb()
+  const first = recordMerge(db, {
+    mergedSha: SHA,
+    proposalId: "20260101T000000Z",
+    branch: "self/20260101T000000Z",
+    mergedBy: "gate",
+    mergedAt: NOW,
+    reason: "green",
+    verifyResult: "green",
+  })
+  assert.equal(first.mergedSha, SHA)
+  assert.equal(first.reason, "green")
+  assert.equal(first.verifyResult, "green")
+  assert.equal(first.branchDeletedAt, undefined)
+
+  const second = recordMerge(db, {
+    mergedSha: SHA,
+    proposalId: "20260101T000001Z",
+    branch: "self/20260101T000001Z",
+    mergedBy: "manual",
+    mergedAt: "2026-01-02T00:00:00.000Z",
+    reason: "manual",
+  })
+  assert.deepEqual(second, first)
+
+  const upper = recordMerge(db, {
+    mergedSha: SHA.toUpperCase(),
+    proposalId: "20260101T000002Z",
+    branch: "self/20260101T000002Z",
+    mergedBy: "manual",
+    mergedAt: "2026-01-03T00:00:00.000Z",
+    reason: "manual",
+  })
+  assert.equal(upper.mergedSha, SHA)
+  assert.equal(upper.proposalId, "20260101T000000Z")
+
+  const rows = db.prepare("SELECT COUNT(*) AS n FROM self_merge_audit").get() as { n?: unknown }
+  assert.equal(Number(rows.n), 1)
+  assert.throws(
+    () =>
+      recordMerge(db, {
+        mergedSha: "  ",
+        proposalId: "20260101T000003Z",
+        branch: "self/20260101T000003Z",
+        mergedBy: "manual",
+      }),
+    /non-empty merged sha/,
+  )
+  assert.throws(
+    () =>
+      recordMerge(db, {
+        mergedSha: "b".repeat(40),
+        proposalId: "20260101T000003Z",
+        branch: "",
+        mergedBy: "manual",
+      }),
+    /non-empty branch/,
+  )
+  assert.throws(
+    () =>
+      recordMerge(db, {
+        mergedSha: "b".repeat(40),
+        proposalId: "20260101T000003Z",
+        branch: "self/20260101T000003Z",
+        mergedBy: "manual",
+        mergedAt: "  ",
+      }),
+    /non-empty merged at/,
+  )
+  const after = db.prepare("SELECT COUNT(*) AS n FROM self_merge_audit").get() as { n?: unknown }
+  assert.equal(Number(after.n), 1)
+})
+
+test("mergeAuditFor answers the stored record and nothing for an unknown sha", async () => {
+  const db = await makeDb()
+  recordMerge(db, {
+    mergedSha: SHA,
+    proposalId: "20260101T000000Z",
+    branch: "self/20260101T000000Z",
+    mergedBy: "manual",
+    mergedAt: NOW,
+    reason: "manual",
+    verifyResult: "green",
+  })
+  assert.deepEqual(mergeAuditFor(db, SHA), {
+    mergedSha: SHA,
+    proposalId: "20260101T000000Z",
+    branch: "self/20260101T000000Z",
+    mergedAt: NOW,
+    mergedBy: "manual",
+    reason: "manual",
+    verifyResult: "green",
+  })
+  assert.equal(mergeAuditFor(db, "b".repeat(40)), undefined)
+  assert.equal(mergeAuditFor(db, "   "), undefined)
+})
+
+test("markBranchDeleted stamps the deletion time on the merge record", async () => {
+  const db = await makeDb()
+  const at = "2026-02-01T00:00:00.000Z"
+  recordMerge(db, {
+    mergedSha: SHA,
+    proposalId: "20260101T000000Z",
+    branch: "self/20260101T000000Z",
+    mergedBy: "manual",
+    mergedAt: NOW,
+    reason: "manual",
+  })
+  const stamped = markBranchDeleted(db, SHA, at)
+  assert.equal(stamped?.branchDeletedAt, at)
+  assert.equal(mergeAuditFor(db, SHA)?.branchDeletedAt, at)
+
+  const defaulted = markBranchDeleted(db, SHA)
+  assert.ok(defaulted?.branchDeletedAt !== undefined)
+  assert.ok(!Number.isNaN(Date.parse(defaulted?.branchDeletedAt ?? "")))
+  assert.equal(markBranchDeleted(db, "b".repeat(40)), undefined)
+})
+
+test("countMergedWithoutAudit separates merged, empty and unmerged branches", async () => {
+  const db = await makeDb()
+  const fixture = await makeThreeStateRepo()
+  const parents = (await mustGit(fixture.repo, ["rev-list", "--parents", "-n", "1", fixture.mergedSha])).trim().split(" ")
+  assert.equal(parents[2], fixture.mergedBranchTip)
+
+  assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
+    merged_no_audit: 1,
+    empty: 1,
+    unmerged: 1,
+  })
+
+  recordMerge(db, {
+    mergedSha: fixture.mergedSha,
+    proposalId: "20260101T000000Z",
+    branch: "self/merged",
+    mergedBy: "manual",
+    mergedAt: NOW,
+    reason: "manual",
+    verifyResult: "green",
+  })
+
+  assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
+    merged_no_audit: 0,
+    empty: 1,
+    unmerged: 1,
+  })
+})
+
+test("an audit row for another sha of the same branch does not hide the gap", async () => {
+  const db = await makeDb()
+  const fixture = await makeThreeStateRepo()
+  recordMerge(db, {
+    mergedSha: "b".repeat(40),
+    proposalId: "20260101T000000Z",
+    branch: "self/merged",
+    mergedBy: "gate",
+    mergedAt: NOW,
+    reason: "green",
+  })
+  assert.deepEqual(await countMergedWithoutAudit(db, { repo: fixture.repo }), {
+    merged_no_audit: 1,
+    empty: 1,
+    unmerged: 1,
+  })
+})

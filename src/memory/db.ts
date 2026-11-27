@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
@@ -149,6 +149,22 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 `
 
+const MERGE_AUDIT_DDL = `
+CREATE TABLE IF NOT EXISTS self_merge_audit (
+  merged_sha TEXT NOT NULL,
+  proposal_id TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  merged_at TEXT NOT NULL,
+  merged_by TEXT NOT NULL,
+  reason TEXT,
+  branch_deleted_at TEXT,
+  verify_result TEXT,
+  UNIQUE(merged_sha)
+);
+
+CREATE INDEX IF NOT EXISTS self_merge_audit_branch ON self_merge_audit(branch);
+`
+
 export const META_SCHEMA_VERSION = "schema_version"
 
 export const META_LAST_INDEXED_SEQ = "last_indexed_seq"
@@ -201,6 +217,7 @@ export function migrate(db: DatabaseSync): void {
   migratePendingEditsColumns(db)
   ensureUsageTable(db)
   migrateUsageColumns(db)
+  ensureMergeAuditTable(db)
   ensureDreamLessonsColumn(db)
   migrateFocusColumns(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
@@ -295,6 +312,10 @@ export function migrateUsageColumns(db: DatabaseSync): void {
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("cached_tokens")) db.exec("ALTER TABLE usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0")
+}
+
+export function ensureMergeAuditTable(db: DatabaseSync): void {
+  db.exec(MERGE_AUDIT_DDL)
 }
 
 export function ensureDreamLessonsColumn(db: DatabaseSync): void {
