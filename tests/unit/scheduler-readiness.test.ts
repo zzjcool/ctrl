@@ -13,6 +13,7 @@ import {
   listFocus,
   noteFocusExhausted,
   resolveRef,
+  settleDeadDependencies,
   upsertFocusStrict,
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, UpsertFocusInput } from "../../src/memory/focus.ts"
@@ -454,7 +455,7 @@ test("every brake still holds after the logs learned to stay quiet", () => {
   }
 })
 
-test("a job whose process died stops blocking instead of pinning the item forever", () => {
+test("a job whose process died is never a success, and the sweep unpins the item it held", () => {
   const home = mkdtempSync(path.join(tmpdir(), "scheduler-lost-"))
   const db = openMemoryDb(":memory:")
   const lost = "20261123T101010Z-lost01"
@@ -467,7 +468,7 @@ test("a job whose process died stops blocking instead of pinning the item foreve
     assert.deepEqual(resolveRef(source, { kind: "job", id: lost }, NOW), {
       kind: "job",
       id: lost,
-      met: true,
+      met: false,
       detail: "lost",
     })
     assert.deepEqual(resolveRef(source, { kind: "job", id: live }, NOW), {
@@ -476,6 +477,29 @@ test("a job whose process died stops blocking instead of pinning the item foreve
       met: false,
       detail: "running",
     })
+
+    upsertFocusStrict(db, {
+      id: "foc-lost",
+      text: "等一个已经死掉的 job",
+      state: "blocked",
+      why: "等 job 收尾",
+      blockedBy: [{ kind: "job", id: lost }],
+    })
+    upsertFocusStrict(db, {
+      id: "foc-live",
+      text: "等一个还在跑的 job",
+      state: "blocked",
+      why: "等 job 收尾",
+      blockedBy: [{ kind: "job", id: live }],
+    })
+    const settled = settleDeadDependencies(source, new Date(NOW))
+    assert.deepEqual(settled.map((entry) => entry.id), ["foc-lost"], "only the dead job unpins its item")
+    const unpinned = getFocus(db, "foc-lost") as FocusItem
+    assert.equal(unpinned.state, "blocked")
+    assert.equal(unpinned.blockedBy, undefined, "nothing is left waiting on a process that is gone")
+    assert.match(unpinned.why ?? "", /lost/u, "the note records what the job did instead of finishing")
+    const stillLive = getFocus(db, "foc-live") as FocusItem
+    assert.deepEqual(stillLive.blockedBy, [{ kind: "job", id: live }], "a running job keeps pinning its item")
   } finally {
     db.close()
     rmSync(home, { recursive: true, force: true })

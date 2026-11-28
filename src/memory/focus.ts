@@ -85,6 +85,40 @@ export interface ResolvedRef {
   detail: string
 }
 
+export type JobRefOutcome =
+  | "running"
+  | "queued"
+  | "lost"
+  | "succeeded"
+  | "failed"
+  | "killed"
+  | "orphaned"
+  | "missing"
+
+export interface JobRefReading {
+  outcome: JobRefOutcome
+  detail: string
+  code: number | null
+}
+
+export interface DeadDependencySettlement {
+  id: string
+  state: FocusState
+  refs: ResolvedRef[]
+  remaining: BlockedRef[]
+}
+
+export const DEAD_DEPENDENCY_TAIL = "没成功，等你确认"
+
+export function jobRefPending(outcome: JobRefOutcome): boolean {
+  return outcome === "running" || outcome === "queued"
+}
+
+export function deadDependencyNote(refs: ResolvedRef[]): string {
+  const parts = refs.map((ref) => `${ref.id} ${ref.detail}`)
+  return `依赖 job ${parts.join("、")} ${DEAD_DEPENDENCY_TAIL}`
+}
+
 export interface BlockedEvaluation {
   ready: boolean
   blockedBy: ResolvedRef[]
@@ -260,16 +294,14 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
     }
   }
   if (ref.kind === "job") {
-    const meta = agentHome === undefined ? undefined : readJobMeta(agentHome, ref.id)
-    if (meta === undefined) return { kind: ref.kind, id: ref.id, met: false, detail: "missing" }
-    const exited = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
-    if (!exited) {
-      const state = deriveState(meta)
-      const live = state === "running" || state === "queued"
-      return { kind: ref.kind, id: ref.id, met: !live, detail: state }
+    if (agentHome === undefined) return { kind: ref.kind, id: ref.id, met: false, detail: "missing" }
+    const reading = readJobRef(agentHome, ref.id)
+    return {
+      kind: ref.kind,
+      id: ref.id,
+      met: reading.outcome === "succeeded",
+      detail: reading.detail,
     }
-    const code = typeof meta.code === "number" ? String(meta.code) : "?"
-    return { kind: ref.kind, id: ref.id, met: true, detail: `exit=${code}` }
   }
   if (ref.kind === "proposal") {
     const proposal = getProposal(db, ref.id)
@@ -282,6 +314,66 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
   if (!Number.isFinite(at)) return { kind: ref.kind, id: ref.name, met: false, detail: "invalid-until" }
   if (now >= at) return { kind: ref.kind, id: ref.name, met: true, detail: "due" }
   return { kind: ref.kind, id: ref.name, met: false, detail: `in ${at - now}ms` }
+}
+
+export function readJobRef(agentHome: string, id: string): JobRefReading {
+  const meta = readJobMeta(agentHome, id)
+  if (meta === undefined) return { outcome: "missing", detail: "missing", code: null }
+  const exited = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
+  if (!exited) {
+    const state = deriveState(meta)
+    if (state === "running") return { outcome: "running", detail: "running", code: null }
+    if (state === "queued") return { outcome: "queued", detail: "queued", code: null }
+    return { outcome: "lost", detail: state, code: null }
+  }
+  const code = typeof meta.code === "number" ? meta.code : null
+  const signal = typeof meta.signal === "string" && meta.signal !== "" ? meta.signal : undefined
+  if (signal !== undefined) return { outcome: "killed", detail: `signal=${signal}`, code }
+  if (meta.orphaned === true) return { outcome: "orphaned", detail: "orphaned", code }
+  if (code === null) return { outcome: "failed", detail: "exit=?", code }
+  if (code === 0) return { outcome: "succeeded", detail: "exit=0", code }
+  return { outcome: "failed", detail: `exit=${code}`, code }
+}
+
+export function settleDeadDependencies(source: RefSource, now: Date = new Date()): DeadDependencySettlement[] {
+  const { db, agentHome } = refSource(source)
+  if (agentHome === undefined) return []
+  const rows = db
+    .prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+    .all() as unknown[]
+  const settled: DeadDependencySettlement[] = []
+  for (const raw of rows) {
+    const item = mapRow(raw)
+    if (isTerminalFocusState(item.state)) continue
+    const declared = item.blockedBy ?? []
+    if (declared.length === 0) continue
+    const dead: ResolvedRef[] = []
+    const remaining: BlockedRef[] = []
+    for (const ref of declared) {
+      if (ref.kind !== "job") {
+        remaining.push(ref)
+        continue
+      }
+      const reading = readJobRef(agentHome, ref.id)
+      if (reading.outcome === "succeeded" || jobRefPending(reading.outcome)) {
+        remaining.push(ref)
+        continue
+      }
+      dead.push({ kind: "job", id: ref.id, met: false, detail: reading.detail })
+    }
+    if (dead.length === 0) continue
+    const note = deadDependencyNote(dead)
+    const why = item.why === undefined || item.why.includes(note) ? note : `${note}；${item.why}`
+    const evidence = mergeEvidence(
+      item.evidence,
+      dead.map((ref) => ({ kind: "job" as const, id: ref.id })),
+    )
+    db.prepare(
+      "UPDATE focus SET state = ?, updated_at = ?, why = ?, blocked_by = ?, evidence = ? WHERE id = ?",
+    ).run("blocked", now.toISOString(), why, blockedByJson(remaining), evidenceJson(evidence), item.id)
+    settled.push({ id: item.id, state: "blocked", refs: dead, remaining })
+  }
+  return settled
 }
 
 export function evaluateBlocked(item: FocusItem, refs: ResolvedRef[]): BlockedEvaluation {

@@ -26,6 +26,7 @@ import {
   noteFocusExhausted,
   openFocusCount,
   resolveRef,
+  settleDeadDependencies,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
@@ -496,6 +497,29 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
   return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
 }
 
+export interface DeadDependencySweep {
+  db: DatabaseSync | undefined
+  agentHome: string
+  warn: (line: string) => void
+}
+
+export function settleDeadFocusDependencies(input: DeadDependencySweep): number {
+  const { db, agentHome, warn } = input
+  if (db === undefined) return 0
+  try {
+    const settled = settleDeadDependencies({ db, agentHome })
+    for (const entry of settled) {
+      const refs = entry.refs.map((ref) => `${ref.id} ${ref.detail}`).join(", ")
+      const rest = entry.remaining.length === 0 ? "" : `, still waiting on ${entry.remaining.length} other ref(s)`
+      warn(`ctrl: focus ${entry.id} parked as ${entry.state} — its job dependency failed (${refs}${rest})`)
+    }
+    return settled.length
+  } catch (error) {
+    warn(`ctrl: could not settle the dead focus dependencies: ${errorMessage(error)}`)
+    return 0
+  }
+}
+
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
   refuseOutOfRangeSeeds(cliSeeds(config))
@@ -901,6 +925,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           }
         },
         dispatch: createSchedulerDispatch({ runner, agentHome: ensured.home, workspace, selfEdit: ctx.selfEdit }),
+        settleDependencies: () => {
+          settleDeadFocusDependencies({
+            db: memory.handle(),
+            agentHome: ensured.home,
+            warn: (line) => process.stderr.write(`${line}\n`),
+          })
+        },
         selfEditBusy: () => ctx.selfEdit.busy,
         jobAlive: (jobId) => runner.liveJobIds().has(jobId),
       },
@@ -970,6 +1001,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         if (settled !== undefined) {
           process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
         }
+        settleDeadFocusDependencies({
+          db: ctx.memory.handle(),
+          agentHome: ctx.agentHome,
+          warn: (line) => process.stderr.write(`${line}\n`),
+        })
       } catch (error) {
         process.stderr.write(`ctrl: could not settle the focus of job ${job.id}: ${errorMessage(error)}\n`)
       }
