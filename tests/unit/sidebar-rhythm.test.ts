@@ -119,16 +119,145 @@ test("the rail head gap is tightened and the rail rhythm stays on the 4px grid",
   assert.equal(forSelector(".aside-foot").get("padding"), "var(--space-2) var(--space-2) var(--space-2)")
 })
 
-test("the rail footer follows its content instead of hanging on a stretching row", () => {
+test("the rail column gives its leftover height to the scroll area, not to the space under the footer", () => {
   const aside = forSelector(".aside")
   assert.equal(aside.get("display"), "flex", "the rail is a column of what it holds, not a grid that stretches its middle")
   assert.equal(aside.get("flex-direction"), "column")
   assert.equal(aside.get("grid-template-rows"), undefined, "a minmax(0, 1fr) row is what held the footer down the rail and left 317px of nothing above it")
-  assert.equal(forSelector(".aside-scroll").get("flex"), "0 1 auto", "the scroll area takes its content height and shrinks only when it must")
-  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto")
+  assert.equal(forSelector(".aside-scroll").get("flex"), "1 1 auto", "the scroll area is the one box that grows, so the footer lands on the rail's bottom pad")
+  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer neither grows nor shrinks, so its rows keep their 44px under any content")
   assert.equal(forSelector(".aside-foot").get("margin-top"), "var(--space-6)", "one fixed step under the last block, whatever the viewport is")
   assert.equal(forSelector(".aside-foot").get("border-top"), "0", "a rule in the middle of that gap decorates the footer")
   assert.equal(forSelector(".aside-scroll").get("overflow-y"), "auto", "long content still scrolls instead of spilling out of the rail")
+  assert.equal(forSelector(".aside-scroll").get("display"), "flex", "the rail's sections are a column, so the last one can be pushed down to the footer")
+  assert.equal(forSelector(".aside-scroll").get("flex-direction"), "column")
+  const row = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block"))
+  assert.equal(row.get("flex"), "0 0 auto", "a rail section keeps its own height, so a long rail scrolls instead of squashing its rows")
+  const last = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block:last-of-type"))
+  assert.equal(last.get("margin-top"), "auto", "the last group takes the leftover height as one step above the footer")
+})
+
+function tokenPx(name: string): number {
+  const declared = new RegExp(`${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(styles)
+  assert.ok(declared !== null, `styles.css must declare ${name}`)
+  return Number(declared[1])
+}
+
+function lengthPx(value: string, where: string): number {
+  if (/^(?:\d+(?:\.\d+)?px|0)$/.test(value)) return Number.parseFloat(value)
+  const token = /^var\((--[a-z0-9-]+)\)$/.exec(value)
+  assert.ok(token !== null, `${where} must use a --space-* token or a px length, not ${value}`)
+  return tokenPx(token[1])
+}
+
+function verticals(shorthand: string | undefined, where: string): [number, number] {
+  const parts = (shorthand ?? "").split(/\s+/).filter((part) => part.length > 0)
+  assert.ok(parts.length > 0, `${where} declares no padding`)
+  const first = lengthPx(parts[0], where)
+  if (parts.length === 1) return [first, first]
+  if (parts.length === 2) return [first, first]
+  return [first, lengthPx(parts[2], where)]
+}
+
+function flexParts(shorthand: string | undefined, where: string): { grow: number; shrink: number } {
+  const parts = (shorthand ?? "").split(/\s+/).filter((part) => part.length > 0)
+  assert.ok(parts.length >= 2, `${where} declares no flex shorthand`)
+  return { grow: Number.parseFloat(parts[0]), shrink: Number.parseFloat(parts[1]) }
+}
+
+const MEASURED_390x844 = { height: 844, head: 65.77, content: 380, foot: 148 }
+
+function lastGroupAnchored(): boolean {
+  const scroll = forSelector(".aside-scroll")
+  const last = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block:last-of-type"))
+  return scroll.get("display") === "flex" && scroll.get("flex-direction") === "column" && last.get("margin-top") === "auto"
+}
+
+interface RailColumn {
+  scrollBox: number
+  scrollBoxBottom: number
+  scrollContent: number
+  lastBlockBottom: number
+  footTop: number
+  footBottom: number
+  underFooter: number
+  step: number
+}
+
+function railColumn(input: { height: number; head: number; content: number; foot: number }): RailColumn {
+  const aside = forSelector(".aside")
+  const scroll = forSelector(".aside-scroll")
+  const foot = forSelector(".aside-foot")
+  const [padTop, padBottom] = verticals(aside.get("padding"), ".aside")
+  const [, scrollPadBottom] = verticals(scroll.get("padding"), ".aside-scroll")
+  const gap = lengthPx(foot.get("margin-top") ?? "0", ".aside-foot")
+  const scrollFlex = flexParts(scroll.get("flex"), ".aside-scroll")
+  assert.equal(flexParts(foot.get("flex"), ".aside-foot").grow, 0, "the footer is never the box that grows")
+  const slack = input.height - padTop - padBottom - input.head - input.content - gap - input.foot
+  const grown = slack > 0 ? slack * scrollFlex.grow : 0
+  const shrunk = slack < 0 ? slack * scrollFlex.shrink : 0
+  const scrollBox = input.content + grown + shrunk
+  assert.ok(scrollBox >= 0, `the scroll box computes to ${scrollBox}px, so min-height 0 no longer holds`)
+  const scrollBoxBottom = padTop + input.head + scrollBox
+  const anchored = lastGroupAnchored() && slack > 0
+  const lastBlockBottom = anchored ? scrollBoxBottom - scrollPadBottom : scrollBoxBottom - scrollPadBottom - (scrollBox - input.content)
+  const footTop = scrollBoxBottom + gap
+  const footBottom = footTop + input.foot
+  return {
+    scrollBox,
+    scrollBoxBottom,
+    scrollContent: input.content,
+    lastBlockBottom,
+    footTop,
+    footBottom,
+    underFooter: input.height - footBottom,
+    step: footTop - lastBlockBottom,
+  }
+}
+
+test("the footer bottom reaches the rail's bottom pad at 390x844", () => {
+  const column = railColumn(MEASURED_390x844)
+  assert.ok(
+    column.underFooter <= 16,
+    `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px at 390x844: the leftover height pools under the footer instead of being taken by the scroll area, so the footer floats ${(column.underFooter - 16).toFixed(2)}px above the rail's bottom pad`,
+  )
+  assert.ok(column.underFooter >= 0, `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px, so the footer hangs past the rail`)
+})
+
+test("the memory block keeps one 32px step above the pinned footer, not a 200px hole", () => {
+  const column = railColumn(MEASURED_390x844)
+  assert.ok(
+    column.step >= 24 && column.step <= 40,
+    `memory bottom → footer top is ${column.step.toFixed(2)}px at 390x844, the rail keeps one --space-6 breath here`,
+  )
+  assert.equal(Math.round(column.step), 32, "the breath above the footer is the --space-6 token, not whatever height is left over")
+})
+
+test("long rail content scrolls inside the rail and the footer keeps its pad", () => {
+  const column = railColumn({ ...MEASURED_390x844, content: 2863 })
+  const scroll = forSelector(".aside-scroll")
+  assert.equal(scroll.get("overflow-y"), "auto", "a rail whose content outgrows it scrolls inside the rail")
+  assert.equal(scroll.get("min-height"), "0", "the scroll box shrinks below its content, which is what keeps the footer on its pad")
+  assert.ok(
+    column.scrollContent > column.scrollBox,
+    `the scroll box is ${column.scrollBox.toFixed(2)}px for ${column.scrollContent}px of content, so the sections scroll inside it`,
+  )
+  assert.equal(column.footTop - column.scrollBoxBottom, 32, "the clipped scroll box ends one --space-6 step above the footer top")
+  assert.ok(
+    column.scrollBoxBottom <= column.footTop,
+    `the scroll box ends at ${column.scrollBoxBottom.toFixed(2)}px and the footer starts at ${column.footTop.toFixed(2)}px, so nothing scrolls across the footer`,
+  )
+  assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
+})
+
+test("the three footer rows stay whole 44px boxes and the rail's three groups still fold", () => {
+  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
+  assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
+  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
+    assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
+  }
+  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 3, "worker / 变更 / memory still fold from three titles")
+  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 3, "each folded title still owns its panel")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {
