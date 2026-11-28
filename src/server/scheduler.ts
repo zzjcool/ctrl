@@ -91,6 +91,7 @@ export interface SchedulerDeps {
   readDispatches?: (focusId: string, day: string) => number
   writeDispatches?: (focusId: string, day: string, n: number) => void
   clearExhausted?: (focusId: string) => void
+  settleDependencies?: () => void
 }
 
 export interface SchedulerOptions {
@@ -494,6 +495,16 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     tick()
   }
 
+  function settleDependencies(): void {
+    const settle = deps.settleDependencies
+    if (settle === undefined) return
+    try {
+      settle()
+    } catch (error) {
+      deps.log(`scheduler could not settle the dead focus dependencies: ${errorMessage(error)}`)
+    }
+  }
+
   function tick(): boolean {
     if (stopped) return false
     const source: SchedulerTickSource = pendingSource ?? "ticker"
@@ -507,6 +518,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       const now = currentMs()
       lastTickAt = now
       ticksBySource[source] += 1
+      settleDependencies()
       const pumped = pumpOnce(now, source)
       if (pumped !== "none") return true
       if (awaitingWorker > 0) return false

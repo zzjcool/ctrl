@@ -2491,7 +2491,7 @@ function focusItemEl(item, depth) {
   const text = el("span", "focus-text", item.text)
   text.title = item.text
   row.append(dot, text, el("span", "focus-state", item.state))
-  const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
+  const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
   if (refs.length > 0) {
     const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")
     row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))

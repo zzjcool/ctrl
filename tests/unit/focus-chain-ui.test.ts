@@ -260,3 +260,40 @@ test("readFocus keeps parent, children and the resolved blocked refs", () => {
   assert.equal(root?.parent, "", "a null parent reads as no parent")
   assert.deepEqual(root?.children, ["foc-follow"])
 })
+
+test("a satisfied blocked_by stops drawing the waiting line, a pending one still draws it", () => {
+  const panel = panelSandbox([
+    card("foc-met", 0, [], {
+      blockedBy: [{ kind: "job", id: "20261123T101010Z-abc123", met: true }],
+    }),
+    card("foc-pending", 0, [], {
+      blockedBy: [{ kind: "job", id: "20261123T101020Z-def456", met: false }],
+    }),
+    card("foc-mixed", 0, [], {
+      blockedBy: [
+        { kind: "job", id: "20261123T101010Z-abc123", met: true },
+        { kind: "job", id: "20261123T101020Z-def456", met: false },
+      ],
+    }),
+  ])
+  panel.renderFocus()
+  const rows = panel.els.focusList.children
+  const rowOf = (id: string) => rows.find((row) => row.dataset.id === id)
+  const met = rowOf("foc-met")
+  assert.ok(met !== undefined)
+  assert.equal(
+    met.find((node) => node.className === "focus-blocked"),
+    undefined,
+    "a dependency that already met is no longer something to wait for",
+  )
+  const pending = rowOf("foc-pending")
+  assert.ok(pending !== undefined)
+  assert.equal(pending.find((node) => node.className === "focus-blocked")?.textContent, "等 job def456")
+  const mixed = rowOf("foc-mixed")
+  assert.ok(mixed !== undefined)
+  assert.equal(
+    mixed.find((node) => node.className === "focus-blocked")?.textContent,
+    "等 job def456",
+    "only the refs that are still pending reach the card",
+  )
+})

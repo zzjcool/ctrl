@@ -106,25 +106,32 @@ test("a focus ref reads the target state and refuses to unlock when the target i
   }
 })
 
-test("a job ref needs an exited meta file and reports the exit code", () => {
+test("a job ref only clears on a clean exit and reports the exit code", () => {
   const h = home()
   try {
     writeJobMeta(h.dir, "20261123T101010Z-abc123", { exitedAt: "2026-11-23T10:20:00.000Z", code: 7 })
     writeJobMeta(h.dir, "20261123T101011Z-abc123", { exitedAt: "2026-11-23T10:20:00.000Z" })
     writeJobMeta(h.dir, "20261123T101012Z-abc123", {})
+    writeJobMeta(h.dir, "20261123T101014Z-abc123", { exitedAt: "2026-11-23T10:20:00.000Z", code: 0 })
     const source = { db: h.db, agentHome: h.dir }
 
     assert.deepEqual(resolveRef(source, { kind: "job", id: "20261123T101010Z-abc123" }), {
       kind: "job",
       id: "20261123T101010Z-abc123",
-      met: true,
+      met: false,
       detail: "exit=7",
     })
     assert.deepEqual(resolveRef(source, { kind: "job", id: "20261123T101011Z-abc123" }), {
       kind: "job",
       id: "20261123T101011Z-abc123",
-      met: true,
+      met: false,
       detail: "exit=?",
+    })
+    assert.deepEqual(resolveRef(source, { kind: "job", id: "20261123T101014Z-abc123" }), {
+      kind: "job",
+      id: "20261123T101014Z-abc123",
+      met: true,
+      detail: "exit=0",
     })
     assert.deepEqual(resolveRef(source, { kind: "job", id: "20261123T101012Z-abc123" }), {
       kind: "job",
