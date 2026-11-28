@@ -1302,8 +1302,8 @@ body {
 }
 
 .aside {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--line);
   background: var(--bg-soft);
@@ -1407,12 +1407,13 @@ body {
 }
 
 .aside-scroll {
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   display: grid;
   gap: 4px;
   align-content: start;
-  padding: 12px 8px 8px;
+  padding: 12px 8px 0;
 }
 
 .side-block {
@@ -1826,10 +1827,12 @@ body {
 }
 
 .aside-foot {
+  flex: 0 0 auto;
   display: grid;
   gap: 4px;
+  margin-top: var(--space-6);
   padding: 8px 8px 16px;
-  border-top: 1px solid var(--line);
+  border-top: 0;
 }
 
 .composer {
@@ -2726,16 +2729,49 @@ body {
   margin: 0;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   font-family: var(--font-sans);
   font-size: var(--text-body);
   font-weight: var(--weight-semibold);
   color: var(--fg);
 }
 
+.settings-group-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .settings-group-count {
+  font-family: var(--font-mono);
   font-size: var(--text-micro);
-  color: var(--fg-mute);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.settings-group-fold {
+  position: relative;
+  margin-left: auto;
+  min-width: 44px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.settings-group-fold:hover {
+  color: var(--fg);
+}
+
+.settings-group-fold::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
 }
 
 .setting-row {
@@ -2765,13 +2801,13 @@ body {
 }
 
 .setting-badge {
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
+  padding: 0;
+  border: 0;
+  font-family: var(--font-sans);
   font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
   line-height: 1.6;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   white-space: nowrap;
 }
 
@@ -2782,7 +2818,7 @@ body {
 
 .setting-unit,
 .setting-default {
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: var(--text-micro);
   color: var(--fg-faint);
 }
@@ -2817,7 +2853,7 @@ body {
 }
 
 .setting-bounds {
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: var(--text-micro);
   color: var(--fg-faint);
   white-space: nowrap;
@@ -2825,11 +2861,13 @@ body {
 
 .btn-setting-save,
 .btn-setting-reset {
-  padding: 0 12px;
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0 var(--space-3);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--fg-dim);
+  color: var(--fg-muted);
   font-family: inherit;
   font-size: var(--text-micro);
   line-height: 1.6;
@@ -2840,14 +2878,21 @@ body {
 
 .btn-setting-save {
   border-color: var(--accent);
-  background: var(--accent-soft);
   color: var(--accent);
   font-weight: var(--weight-semibold);
 }
 
 .btn-setting-reset:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--fg-muted);
+  color: var(--fg);
+}
+
+.btn-setting-save::after,
+.btn-setting-reset::after,
+.setting-more::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
 }
 
 .setting-notes-wrap {
@@ -2871,6 +2916,7 @@ body {
 }
 
 .setting-more {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2879,11 +2925,15 @@ body {
   padding: 0 var(--space-2);
   border: 0;
   background: none;
-  color: var(--accent);
-  font-family: var(--font-mono);
+  color: var(--fg-muted);
+  font-family: inherit;
   font-size: var(--text-micro);
   line-height: 1.6;
   cursor: pointer;
+}
+
+.setting-more:hover {
+  color: var(--fg);
 }
 
 :where(button, textarea, summary):focus-visible,
@@ -3067,7 +3117,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     justify-content: center;
     min-height: 24px;
     min-width: 44px;
-    padding: 0 16px;
+    padding: 0 var(--space-3);
   }
 
   .setting-more {
@@ -3861,7 +3911,7 @@ body {
 
 .setting-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) min(60%, 240px);
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -3882,8 +3932,10 @@ body {
 .setting-bar {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 44px;
 }
 
 .setting-bar [hidden] {
@@ -3891,12 +3943,15 @@ body {
 }
 
 .setting-meta {
+  flex: 1 1 auto;
+  align-self: stretch;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -3921,10 +3976,6 @@ body {
   line-height: 1.6;
 }
 
-.setting-default {
-  display: none;
-}
-
 .setting-bounds {
   color: var(--fg-muted);
   font-size: var(--text-micro);
@@ -3936,13 +3987,13 @@ body {
 }
 
 @media (hover: hover) {
-  .setting-row .btn-setting-reset {
+  .btn-setting-reset.is-idle {
     opacity: 0;
     transition: opacity var(--motion-fast) ease;
   }
 
-  .setting-row:hover .btn-setting-reset,
-  .setting-row:focus-within .btn-setting-reset {
+  .setting-row:hover .btn-setting-reset.is-idle,
+  .setting-row:focus-within .btn-setting-reset.is-idle {
     opacity: 1;
   }
 }
@@ -3960,7 +4011,7 @@ body {
 
 .aside-scroll {
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 .aside-foot {
@@ -4010,5 +4061,17 @@ body {
   :root[data-rail="hidden"] .aside {
     visibility: hidden;
     transform: translateX(-100%);
+  }
+}
+
+@media (max-width: 620px) {
+  .setting-main {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-1);
+  }
+
+  .setting-meta {
+    gap: var(--space-1);
   }
 }

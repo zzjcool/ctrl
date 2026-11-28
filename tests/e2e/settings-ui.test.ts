@@ -685,9 +685,9 @@ test("narrow screens keep the 44px control floor and give the inline row actions
   assert.match(narrow, /#settings-close[\s\S]*?min-height: 44px/)
 })
 
-function declarationsOf(selector: string): Map<string, string> {
+function declarationsOf(selector: string, source: string = styles): Map<string, string> {
   const found = new Map<string, string>()
-  for (const match of styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = match[1].split(",").map((part) => part.trim())
     if (!selectors.includes(selector)) continue
     for (const chunk of match[2].split(";")) {
@@ -698,6 +698,39 @@ function declarationsOf(selector: string): Map<string, string> {
   }
   return found
 }
+
+function withoutMedia(source: string): string {
+  let out = ""
+  let index = 0
+  while (index < source.length) {
+    const at = source.indexOf("@media", index)
+    if (at < 0) {
+      out += source.slice(index)
+      break
+    }
+    out += source.slice(index, at)
+    let depth = 0
+    let cursor = source.indexOf("{", at)
+    while (cursor < source.length) {
+      if (source[cursor] === "{") depth += 1
+      else if (source[cursor] === "}") {
+        depth -= 1
+        if (depth === 0) {
+          cursor += 1
+          break
+        }
+      }
+      cursor += 1
+    }
+    index = cursor
+  }
+  return out
+}
+
+function baseDeclarations(selector: string): Map<string, string> {
+  return declarationsOf(selector, withoutMedia(styles))
+}
+
 
 function tokenPx(name: string): number {
   const match = new RegExp(`\\${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(styles)
@@ -765,11 +798,11 @@ test("a setting row puts the label and its control on one line over a single act
     }
   }
 
-  const main = declarationsOf(".setting-main")
-  assert.match(
-    main.get("grid-template-columns") ?? "",
-    /^minmax\(0, 1fr\)/,
-    "the label band is a two column grid so the control sits on the label's line",
+  const main = baseDeclarations(".setting-main")
+  assert.equal(
+    main.get("grid-template-columns"),
+    "max-content minmax(0, 1fr)",
+    "the label column is only as wide as its own text, so the control sits right after the label",
   )
   assert.equal(main.get("align-items"), "center", "the control must be centred against the label")
 })
@@ -840,7 +873,7 @@ test("a clean row hides the save button and reserves no band for it", async () =
   assert.equal(save.hidden, false, "editing the row brings the save button back")
 })
 
-test("a settings row budgets 80px on a phone", async () => {
+test("a settings row budgets 128px on a phone", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -861,15 +894,21 @@ test("a settings row budgets 80px on a phone", async () => {
   assert.equal(padding.length, 2, "the row padding must stay a two value shorthand")
   const paddingBlock = 2 * lengthPx(padding[0] ?? "0")
   const gap = lengthPx(declarationsOf(".setting-row").get("gap") ?? "0")
+  const head = baseDeclarations(".setting-main .setting-head")
+  const labelLine = Math.round(lengthPx(head.get("font-size") ?? "14px") * Number(head.get("line-height") ?? "1"))
+  const mainGap = lengthPx(baseDeclarations(".setting-main").get("gap") ?? "0")
   const controlBand = Math.max(44, Number(minHeightOf(".setting-input")))
+  const actionBand = Math.max(44, lengthPx(baseDeclarations(".setting-bar").get("min-height") ?? "0"))
   const metaBand = Math.max(minHeightOf(".btn-setting-save"), minHeightOf(".setting-more"), minHeightOf(".btn-setting-reset"))
-  const budget = paddingBlock + controlBand + gap + metaBand + 1
+  const budget = paddingBlock + labelLine + mainGap + controlBand + actionBand + gap + 1
 
   assert.ok(
-    budget <= 80,
-    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${controlBand} control + ${gap} gap + ${metaBand} meta line + 1 hairline) — the ceiling is 80`,
+    budget <= 128,
+    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${labelLine} label line + ${mainGap} gap + ${controlBand} control + ${actionBand} action band + 1 hairline) — the ceiling is 128`,
   )
   assert.ok(metaBand >= 24, "the inline row actions still owe a 24px box")
+  assert.ok(metaBand < actionBand, "the drawn action box stays quieter than the band it sits in")
+  assert.ok(actionBand >= 44, "the action band owes a 44px touch target even though its boxes draw 24px")
   assert.ok(controlBand >= 44, "the control still owes a 44px touch target")
 })
 
@@ -958,4 +997,122 @@ test("the settings box stops at 560px on a desktop and keeps the drawer width on
     undefined,
     "the width cap belongs to one declaration, so the phone cannot disagree with the desktop",
   )
+})
+
+const OFF_DEFAULT_KEYS = ["turnModel", "sdkMaxTokens", "maxRecall", "jobTimeoutMinutes", "heartbeatMaxPerDay", "stallMinutes", "theme"]
+
+function offDefaultValue(setting: SettingView): unknown {
+  if (setting.kind === "enum" && Array.isArray(setting.options)) {
+    const pick = setting.options.find((option) => option !== String(setting.fallback))
+    return pick === undefined ? setting.fallback : pick
+  }
+  if (setting.kind === "int") {
+    const min = typeof setting.min === "number" ? setting.min : 0
+    const max = typeof setting.max === "number" ? setting.max : Number.MAX_SAFE_INTEGER
+    const base = Number(setting.fallback)
+    const up = Number.isFinite(base) ? base + 1 : min
+    return up <= max ? up : Math.max(min, base - 1)
+  }
+  return `${setting.fallback}-x`
+}
+
+function offDefaultPayload(): { settings: SettingView[] } {
+  return {
+    settings: payload.settings.map((setting) =>
+      OFF_DEFAULT_KEYS.includes(setting.key) ? { ...setting, value: offDefaultValue(setting) } : setting,
+    ),
+  }
+}
+
+test("恢复默认 reaches the screen only on the rows whose value is off its default, a touch screen too", async () => {
+  const body = offDefaultPayload()
+  const view = panel()
+  view.queue.push({ status: 200, body })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  const offDefault = body.settings.filter((setting) => String(setting.value) !== String(setting.fallback))
+  assert.equal(offDefault.length, OFF_DEFAULT_KEYS.length, "the fixture must land every chosen key off its default")
+  const shown = shownRows(view.els.settingsBody)
+  assert.equal(shown.length, 38, "the whole table must be measured")
+
+  const offered = shown.filter((row) => resetButtonOf(row).hidden === false)
+  assert.deepEqual(
+    offered.map((row) => String(row.dataset.key)).sort(),
+    offDefault.map((setting) => setting.key).sort(),
+    "恢复默认 belongs to exactly the rows whose value is not the default",
+  )
+  assert.ok(
+    offered.length < 12,
+    `the table offers ${offered.length} reset buttons for 38 rows; a value driven reset cannot be offered everywhere`,
+  )
+
+  const idle = shown
+    .map((row) => resetButtonOf(row))
+    .filter((reset) => reset.classList.contains("is-idle"))
+  assert.deepEqual(idle, [], "no clean row carries the fade that only a hover can undo")
+})
+
+test("every row anchors its actions to one right edge, so 恢复默认 shares an x and 保存 cannot push it", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: offDefaultPayload() })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  for (const row of shownRows(view.els.settingsBody)) {
+    const bar = row.children[1]
+    assert.equal(hasClass(bar, "setting-bar"), true, `row ${row.dataset.key} lost its action bar`)
+    assert.deepEqual(
+      bar.children.map((child) => child.className),
+      ["setting-meta", "btn-setting-save", "btn-setting-reset"],
+      `row ${row.dataset.key} must keep one fixed action order`,
+    )
+    assert.equal(bar.children[2], resetButtonOf(row), `恢复默认 must be the rightmost box in ${row.dataset.key}`)
+  }
+
+  const widths = shownRows(view.els.settingsBody).map((row) => row.children[1].children.length)
+  assert.deepEqual([...new Set(widths)], [3], "every row keeps the same three boxes on its action line, hidden or not")
+})
+
+test("a settings group folds from its title and remembers the fold", async () => {
+  const storage = fakeStorage()
+  const view = panel(storage)
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  const model = view.els.settingsBody.children[0]
+  assert.equal(model.dataset.block, "model")
+  const title = model.children[0]
+  const toggle = title.children.find((child) => child.dataset.toggle === "1")
+  assert.ok(toggle !== undefined, "the group title carries one fold control")
+  assert.equal(textOf(toggle), "收起")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  const modelRows = rows(model)
+  assert.equal(modelRows.length, 8, "the first block owns eight rows")
+
+  toggle.dispatch("click")
+  assert.equal(textOf(toggle), "展开")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  for (const row of modelRows) assert.equal(row.hidden, true, `${row.dataset.key} must fold away`)
+  assert.equal(shownRows(view.els.settingsBody).length, 30, "the other four blocks keep their rows")
+  assert.equal(storage.getItem("ctrl-settings-folds"), "model")
+  assert.equal(textOf(title.children[1]), "8", "a folded group still counts the rows it owns")
+
+  const second = panel(storage)
+  second.queue.push({ status: 200, body: payload })
+  second.api.openSettingsDrawer()
+  await settle()
+  assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "the tier switch is still on after a reload")
+  const again = second.els.settingsBody.children[0].children[0].children.find((child) => child.dataset.toggle === "1")
+  assert.ok(again !== undefined)
+  assert.equal(again.getAttribute("aria-expanded"), "false", "the fold survives a reload")
+  assert.equal(shownRows(second.els.settingsBody).length, 30)
+
+  again.dispatch("click")
+  assert.equal(shownRows(second.els.settingsBody).length, 38)
+  assert.equal(storage.getItem("ctrl-settings-folds"), null, "an unfolded rail keeps no fold state")
 })
