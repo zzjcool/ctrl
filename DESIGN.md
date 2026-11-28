@@ -92,14 +92,17 @@ optical offsets inside icons are the only exceptions.
 Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
 controls take under 620px), sections stack with a 4px gap, and footer rows are 44px with no gap
-between them: the row is the target, so a gap would only push two tappable boxes apart. Nothing in
-the rail may stretch to fill leftover height — empty space collects after the footer, not between
-the rows. The footer follows the last row one `--space-6` below it and is not pinned to the bottom
-edge: holding it down with a stretching scroll area left 317.62px of nothing between the memory
-block and the footer on a 390px phone, which is a hole, not air, and reads as a broken column. The
-footer therefore carries no hairline either — a rule in the middle of that gap decorates the footer
-(§1.2). A section that is collapsed shows its title and nothing else; opening it adds its content
-below without moving its neighbours' rhythm.
+between them: the row is the target, so a gap would only push two tappable boxes apart. The rail
+fills its own height: the scroll area is the one box that grows, so the footer lands on the rail's
+bottom pad (16px) instead of hanging 202.23px above it on a 390×844 phone. The last section takes
+the leftover height as a `margin-top: auto`, which is what keeps the footer's `--space-6` step at
+both ends of the range: the memory group sits one step above the footer, and the groups before it
+keep their 4px rhythm rather than being spread down the rail. A rail whose footer follows the last
+row, with the slack pooling underneath it, leaves a hole at the bottom of the column; a rail whose
+sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
+either — a rule in the middle of that step decorates the footer (§1.2). A section that is collapsed
+shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
+itself once the sections outgrow it.
 
 An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
 phone, never five: the label and its control share one line (a two column grid, control on the

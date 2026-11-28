@@ -1407,12 +1407,12 @@ body {
 }
 
 .aside-scroll {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  align-content: start;
   padding: 12px 8px 0;
 }
 
@@ -4012,6 +4012,14 @@ body {
 .aside-scroll {
   gap: var(--space-1);
   padding: var(--space-2) var(--space-2) 0;
+}
+
+.aside-scroll > .side-block {
+  flex: 0 0 auto;
+}
+
+.aside-scroll > .side-block:last-of-type {
+  margin-top: auto;
 }
 
 .aside-foot {
