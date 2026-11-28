@@ -8,6 +8,7 @@ import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { SessionEvent } from "../../src/engine/durable.ts"
 import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
+import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
 interface FakeToolCall {
@@ -866,9 +867,13 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal((await api("POST", "/api/focus", {})).status, 400, "text or id is required")
   assert.equal((await api("POST", "/api/focus", { text: "x", state: "nonsense" })).status, 400)
   const noAccept = await api("POST", "/api/focus", { text: "没有验收的项" })
-  assert.equal(noAccept.status, 400, "open focus without accept is refused")
-  assert.equal(noAccept.json.code, "missing-field")
-  assert.equal(noAccept.json.error, "moving focus new to open requires accept")
+  assert.equal(noAccept.status, 200, noAccept.text)
+  assert.equal(noAccept.json.item.accept, PANEL_FOCUS_ACCEPT, "the panel names how an untyped-accept item lands")
+  assert.equal(noAccept.json.item.text, "没有验收的项")
+  assert.equal(noAccept.json.item.state, "open")
+  const withoutAccept = await api("POST", "/api/focus", { text: "没有验收的项", accept: "" })
+  assert.equal(withoutAccept.status, 400, "an empty accept is still a client mistake")
+  assert.equal(withoutAccept.json.code, "missing-field")
 
   const memory = await api("POST", "/api/memories", {
     text: "面板用 focus 和 memories 两块数据",
