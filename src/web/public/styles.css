@@ -4018,10 +4018,6 @@ body {
   flex: 0 0 auto;
 }
 
-.aside-scroll > .side-block:last-of-type {
-  margin-top: auto;
-}
-
 .aside-foot {
   gap: 0;
   padding: var(--space-2) var(--space-2) var(--space-2);

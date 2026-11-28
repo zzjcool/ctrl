@@ -134,7 +134,11 @@ test("the rail column gives its leftover height to the scroll area, not to the s
   const row = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block"))
   assert.equal(row.get("flex"), "0 0 auto", "a rail section keeps its own height, so a long rail scrolls instead of squashing its rows")
   const last = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block:last-of-type"))
-  assert.equal(last.get("margin-top"), "auto", "the last group takes the leftover height as one step above the footer")
+  assert.equal(
+    last.get("margin-top"),
+    undefined,
+    "a last-of-type margin is what lifted memory off its neighbours; the four groups keep the one gap and nothing else",
+  )
 })
 
 function tokenPx(name: string): number {
@@ -167,10 +171,51 @@ function flexParts(shorthand: string | undefined, where: string): { grow: number
 
 const MEASURED_390x844 = { height: 844, head: 65.77, content: 380, foot: 148 }
 
-function lastGroupAnchored(): boolean {
-  const scroll = forSelector(".aside-scroll")
-  const last = merged((rule) => rule.selectors.includes(".aside-scroll > .side-block:last-of-type"))
-  return scroll.get("display") === "flex" && scroll.get("flex-direction") === "column" && last.get("margin-top") === "auto"
+const RAIL_BLOCK = ".aside-scroll > .side-block"
+
+const RAIL_GROUP_SELECTOR = /^\.aside-scroll > \.side-block(?::(?:last|first)-of-type)?$/
+
+const RAIL_GROUPS = ["focus", "worker", "变更", "memory"]
+
+type RailPosition = { index: number; total: number }
+
+type Margin = number | "auto"
+
+function matchesPosition(selector: string, position: RailPosition): boolean {
+  if (!selector.startsWith(".aside-scroll") || !selector.includes(".side-block")) return false
+  if (selector.includes(":last-of-type") && position.index !== position.total - 1) return false
+  if (selector.includes(":first-of-type") && position.index !== 0) return false
+  return true
+}
+
+function marginsAt(position: RailPosition): { top: Margin; bottom: Margin } {
+  const settled: { top: Margin; bottom: Margin } = { top: 0, bottom: 0 }
+  for (const rule of rules) {
+    if (!rule.selectors.some((selector) => matchesPosition(selector, position))) continue
+    const declared = declarations(rule.body)
+    assert.equal(declared.get("margin"), undefined, `${RAIL_BLOCK} sets no margin shorthand, so each step can be measured`)
+    for (const side of ["top", "bottom"] as const) {
+      const value = declared.get(`margin-${side}`)
+      if (value === undefined) continue
+      settled[side] = value === "auto" ? "auto" : lengthPx(value, `${RAIL_BLOCK} margin-${side}`)
+    }
+  }
+  return settled
+}
+
+function siblingSteps(count: number = RAIL_GROUPS.length): Margin[] {
+  const gap = lengthPx(forSelector(".aside-scroll").get("gap") ?? "0", ".aside-scroll")
+  const steps: Margin[] = []
+  for (let index = 0; index < count - 1; index += 1) {
+    const above = marginsAt({ index, total: count })
+    const below = marginsAt({ index: index + 1, total: count })
+    if (above.bottom === "auto" || below.top === "auto") {
+      steps.push("auto")
+      continue
+    }
+    steps.push(above.bottom + gap + below.top)
+  }
+  return steps
 }
 
 interface RailColumn {
@@ -182,6 +227,8 @@ interface RailColumn {
   footBottom: number
   underFooter: number
   step: number
+  stepFloor: number
+  leftover: number
 }
 
 function railColumn(input: { height: number; head: number; content: number; foot: number }): RailColumn {
@@ -199,8 +246,8 @@ function railColumn(input: { height: number; head: number; content: number; foot
   const scrollBox = input.content + grown + shrunk
   assert.ok(scrollBox >= 0, `the scroll box computes to ${scrollBox}px, so min-height 0 no longer holds`)
   const scrollBoxBottom = padTop + input.head + scrollBox
-  const anchored = lastGroupAnchored() && slack > 0
-  const lastBlockBottom = anchored ? scrollBoxBottom - scrollPadBottom : scrollBoxBottom - scrollPadBottom - (scrollBox - input.content)
+  const leftover = Math.max(0, scrollBox - input.content)
+  const lastBlockBottom = scrollBoxBottom - scrollPadBottom - leftover
   const footTop = scrollBoxBottom + gap
   const footBottom = footTop + input.foot
   return {
@@ -212,6 +259,8 @@ function railColumn(input: { height: number; head: number; content: number; foot
     footBottom,
     underFooter: input.height - footBottom,
     step: footTop - lastBlockBottom,
+    stepFloor: gap + scrollPadBottom,
+    leftover,
   }
 }
 
@@ -224,13 +273,93 @@ test("the footer bottom reaches the rail's bottom pad at 390x844", () => {
   assert.ok(column.underFooter >= 0, `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px, so the footer hangs past the rail`)
 })
 
-test("the memory block keeps one 32px step above the pinned footer, not a 200px hole", () => {
-  const column = railColumn(MEASURED_390x844)
-  assert.ok(
-    column.step >= 24 && column.step <= 40,
-    `memory bottom → footer top is ${column.step.toFixed(2)}px at 390x844, the rail keeps one --space-6 breath here`,
+test("the rail's four groups share one equal step, so the leftover never lands between them", () => {
+  const shapes = rules.flatMap((rule) => rule.selectors).filter((selector) => selector.startsWith(".aside-scroll") && selector.includes(".side-block"))
+  assert.deepEqual(
+    shapes.filter((selector) => !RAIL_GROUP_SELECTOR.test(selector)),
+    [],
+    "only the group selector and its first/last position may touch the stack, so no unseen selector hides a step",
   )
-  assert.equal(Math.round(column.step), 32, "the breath above the footer is the --space-6 token, not whatever height is left over")
+  const steps = siblingSteps()
+  assert.deepEqual(
+    steps,
+    [4, 4, 4],
+    `focus→worker / worker→变更 / 变更→memory must all be one --space-1 gap, measured ${steps.join(" / ")}px: a pair that differs is the leftover pushed between two groups, which is what a last-of-type margin-top: auto did (286.62px above memory at 390x844, leaving 290px of hole between 变更 and memory)`,
+  )
+  assert.equal(new Set(steps).size, 1, "equal steps are the only rhythm a stack of same-level groups can have")
+})
+
+test("the scroll area never spreads its groups, so the gap is the only space between them", () => {
+  const scroll = forSelector(".aside-scroll")
+  assert.equal(scroll.get("justify-content"), undefined, "space-between would spread the four groups down the rail, which is the same defect wearing another name")
+  assert.equal(scroll.get("row-gap"), undefined, "the rail declares one gap token, not a per-axis override")
+  assert.equal(scroll.get("gap"), "var(--space-1)")
+  for (const position of [{ index: 0, total: 4 }, { index: 3, total: 4 }]) {
+    const margins = marginsAt(position)
+    assert.equal(margins.top, 0, `${RAIL_GROUPS[position.index]} must not carry a margin of its own`)
+    assert.equal(margins.bottom, 0, `${RAIL_GROUPS[position.index]} must not carry a margin of its own`)
+  }
+})
+
+test("no rail rule buys an auto margin, so the slack is one stretch after the content", () => {
+  const verticalAuto = (property: string, value: string): boolean => {
+    const parts = value.split(/\s+/).filter((part) => part.length > 0)
+    if (property === "margin-top" || property === "margin-bottom" || property === "margin-block" || property === "margin-block-start" || property === "margin-block-end") {
+      return parts[0] === "auto"
+    }
+    if (property !== "margin") return false
+    if (parts.length === 1) return parts[0] === "auto"
+    if (parts.length === 2) return parts[0] === "auto"
+    return parts[0] === "auto" || parts[2] === "auto"
+  }
+  const offenders = rules.filter((rule) => {
+    const rail = rule.selectors.some((selector) => selector.startsWith(".aside-scroll") || selector.startsWith(".aside-foot") || selector.includes(".side-block"))
+    if (!rail) return false
+    return [...declarations(rule.body).entries()].some(([property, value]) => verticalAuto(property, value))
+  })
+  assert.deepEqual(
+    offenders.map((rule) => rule.selectors.join(", ")),
+    [],
+    "an auto margin on a block lifts one group off the stack; the scroll area already takes the leftover height",
+  )
+  const [, scrollPadBottom] = verticals(forSelector(".aside-scroll").get("padding"), ".aside-scroll")
+  assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
+})
+
+test("the scroll area holds the four groups in order, with no spacer between memory and the footer", () => {
+  const open = html.indexOf('<div class="aside-scroll">')
+  const foot = html.indexOf('<div class="aside-foot">')
+  assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
+  const inner = html.slice(open, foot)
+  const order = [html.indexOf('aria-label="focus"'), html.indexOf('data-menu="worker"'), html.indexOf('data-menu="proposal"'), html.indexOf('data-menu="memory"')]
+  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory keep one order")
+  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the four groups")
+  assert.equal(
+    inner.slice('<div class="aside-scroll">'.length, inner.indexOf("<section")).trim(),
+    "",
+    "the first child of the scroll area is a group, not a spacer that would take the leftover",
+  )
+})
+
+test("the memory block carries the rail's leftover height, one step under the last group", () => {
+  const column = railColumn(MEASURED_390x844)
+  assert.ok(column.leftover > 0, `the short rail leaves ${column.leftover.toFixed(2)}px over, and where that height lands is the thing under test`)
+  assert.equal(column.stepFloor, 32, "the fixed breath under the content is the --space-6 token")
+  assert.equal(
+    column.step,
+    column.stepFloor + column.leftover,
+    `memory bottom → footer top is ${column.step.toFixed(2)}px, so the whole ${column.leftover.toFixed(2)}px lands once, after the content`,
+  )
+  assert.ok(column.step >= 32, `memory bottom → footer top is ${column.step.toFixed(2)}px, below the --space-6 floor`)
+})
+
+test("a long rail scrolls as one column and keeps the same step between groups", () => {
+  const column = railColumn({ ...MEASURED_390x844, content: 2863 })
+  assert.deepEqual(siblingSteps(), [4, 4, 4], "the same gap holds however long the rail gets")
+  assert.equal(column.leftover, 0, "a full scroll box leaves nothing over, so no blank opens under the last group")
+  assert.equal(column.lastBlockBottom, column.scrollBoxBottom, "the last group ends at the scroll box's own edge")
+  assert.equal(column.scrollBoxBottom + 32, column.footTop, "the clipped scroll box still ends one --space-6 step above the footer")
+  assert.equal(column.underFooter, 16, "the footer keeps the rail's bottom pad")
 })
 
 test("long rail content scrolls inside the rail and the footer keeps its pad", () => {
