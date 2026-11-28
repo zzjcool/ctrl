@@ -1541,13 +1541,18 @@ function buildRow(event) {
     }
     case "assistant_message": {
       const text = String(data.text ?? "")
-      if (!text.trim()) return null
+      const raw = typeof data.thinking === "string" ? data.thinking : ""
+      const thinking = raw.trim() === "" ? "" : raw
+      if (!text.trim() && thinking === "") return null
       row.classList.add("row-agent")
-      const thinking = typeof data.thinking === "string" ? data.thinking : ""
-      if (thinking !== "" && state.thinkingEl === null) {
-        body.appendChild(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block)
-      }
       renderProse(body, text)
+      const live = state.thinkingEl
+      const liveAt = live && typeof live.turnKey === "string" ? Date.parse(live.turnKey) : Number.NaN
+      const at = toDate(event.ts)
+      const liveOwns = live !== null && (!Number.isFinite(liveAt) || (at !== null && at.getTime() >= liveAt))
+      if (thinking !== "" && !liveOwns) {
+        body.insertBefore(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block, body.firstElementChild ?? null)
+      }
       break
     }
     case "tool_call": {
