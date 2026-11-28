@@ -196,6 +196,8 @@ const state = {
 
   settingsAdvanced: false,
 
+  settingsFolded: [],
+
   settingsDrafts: {},
 
   settingsNotesOpen: {},
@@ -4189,6 +4191,10 @@ function settingDirty(setting) {
   return settingDraft(setting) !== settingText(setting.value)
 }
 
+function settingAtFallback(setting) {
+  return settingDraft(setting) === settingText(setting.fallback)
+}
+
 function settingBounds(setting) {
   const hasMin = typeof setting.min === "number"
   const hasMax = typeof setting.max === "number"
@@ -4308,14 +4314,9 @@ function settingRowEl(setting) {
 
   const save = el("button", "btn-setting-save", "保存")
   save.type = "button"
-  save.hidden = !settingDirty(setting)
 
   const control = el("div", "setting-control")
-  control.append(
-    settingControlEl(setting, () => {
-      save.hidden = !settingDirty(setting)
-    }),
-  )
+  control.append(settingControlEl(setting, () => { syncActions() }))
   main.append(control)
   row.append(main)
 
@@ -4326,7 +4327,8 @@ function settingRowEl(setting) {
   meta.append(more)
   if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
   if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
-  meta.append(el("span", "setting-default", `默认 ${settingText(setting.fallback)}`))
+  const fallback = el("span", "setting-default", `默认 ${settingText(setting.fallback)}`)
+  meta.append(fallback)
   if (setting.restartRequired === true) meta.append(el("span", "setting-badge is-warn", "需重启"))
   if (setting.valueUnknown === true) meta.append(el("span", "setting-badge is-warn", "当前值已不可用"))
   if (setting.overridden === true) meta.append(el("span", "setting-badge", "已改"))
@@ -4339,11 +4341,22 @@ function settingRowEl(setting) {
   reset.addEventListener("click", () => {
     void resetSetting(setting.key)
   })
+
+  function syncActions() {
+    const dirty = settingDirty(setting)
+    const atFallback = settingAtFallback(setting)
+    save.hidden = !dirty
+    reset.hidden = atFallback && !dirty
+    reset.classList.toggle("is-idle", dirty && atFallback)
+    fallback.hidden = atFallback
+  }
+
   const bar = el("div", "setting-bar")
   bar.append(meta, save, reset)
   row.append(bar)
 
   row.append(settingNotesEl(setting, more))
+  syncActions()
   return row
 }
 
@@ -4366,6 +4379,41 @@ function settingsAdvancedSave(open) {
 
 function settingsTierShown(tier) {
   return tier !== "advanced" || state.settingsAdvanced === true
+}
+
+const SETTINGS_FOLDS_KEY = "ctrl-settings-folds"
+
+function settingsFoldedList() {
+  const folds = state.settingsFolded
+  return Array.isArray(folds) ? folds : []
+}
+
+function settingsFolded(blockId) {
+  return settingsFoldedList().includes(blockId)
+}
+
+function settingsFoldsLoad() {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_FOLDS_KEY)
+    state.settingsFolded = raw === null || raw === "" ? [] : raw.split(",")
+  } catch {
+    state.settingsFolded = []
+  }
+}
+
+function settingsFoldsSave(folds) {
+  try {
+    if (folds.length === 0) window.localStorage.removeItem(SETTINGS_FOLDS_KEY)
+    else window.localStorage.setItem(SETTINGS_FOLDS_KEY, folds.join(","))
+  } catch {}
+}
+
+function settingsFoldToggle(blockId) {
+  const folds = settingsFoldedList()
+  const next = folds.includes(blockId) ? folds.filter((id) => id !== blockId) : [...folds, blockId]
+  state.settingsFolded = next
+  settingsFoldsSave(next)
+  settingsApplyTier()
 }
 
 function settingsBlockOf(setting) {
@@ -4409,17 +4457,24 @@ function settingsApplyTier() {
   if (!body) return
   for (const section of body.children) {
     if (section.dataset.block === undefined) continue
-    let visible = 0
+    const folded = settingsFolded(section.dataset.block)
+    let allowed = 0
     for (const row of section.children) {
       const tier = row.dataset.tier
       if (tier === undefined) continue
-      row.hidden = !settingsTierShown(tier)
-      if (!row.hidden) visible += 1
+      const open = settingsTierShown(tier)
+      row.hidden = !open || folded
+      if (open) allowed += 1
     }
     const title = section.children[0]
     const count = title === undefined ? undefined : [...title.children].find((node) => node.dataset.count === "1")
-    if (count !== undefined) count.textContent = String(visible)
-    section.hidden = visible === 0
+    if (count !== undefined) count.textContent = String(allowed)
+    const toggle = title === undefined ? undefined : [...title.children].find((node) => node.dataset.toggle === "1")
+    if (toggle !== undefined) {
+      toggle.textContent = folded ? "展开" : "收起"
+      toggle.setAttribute("aria-expanded", folded ? "false" : "true")
+    }
+    section.hidden = allowed === 0
   }
 }
 
@@ -4435,10 +4490,18 @@ function renderSettings() {
     if (items.length === 0) continue
     const section = el("section", "settings-group")
     section.dataset.block = block.id
-    const title = el("h3", "settings-group-title", block.label)
+    const title = el("h3", "settings-group-title")
+    title.append(el("span", "settings-group-name", block.label))
     const count = el("span", "settings-group-count", String(items.length))
     count.dataset.count = "1"
     title.append(count)
+    const fold = el("button", "settings-group-fold")
+    fold.type = "button"
+    fold.dataset.toggle = "1"
+    fold.addEventListener("click", () => {
+      settingsFoldToggle(block.id)
+    })
+    title.append(fold)
     section.append(title)
     for (const setting of items) section.append(settingRowEl(setting))
     body.append(section)
@@ -4512,6 +4575,7 @@ function openSettingsDrawer() {
   state.settingsError = ""
   state.settingsClamped = []
   state.settingsAdvanced = settingsAdvancedStored()
+  settingsFoldsLoad()
   els.settingsDrawer.hidden = false
   els.settingsToggle.setAttribute("aria-expanded", "true")
   renderSettings()

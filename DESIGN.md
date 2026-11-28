@@ -63,6 +63,10 @@ in the commit message — do not quietly break it.
    for ids, counters, logs and code; that is still Geist.
 2. Sizes and weights come from the scale in §7. Titles are 18px at 600–700; body is 16px or 14px
    at 400–500, and reading text is `--text-read`: 16px, 15px below 620px. Nothing else exists.
+   One rung sits between title and body: a settings row label is `--text-small` (14px) at
+   `--weight-semibold` (600). It is the title of a single row — §3.4 asks the title of a region to
+   be heavier and darker than the body beside it, and 18px would shout a label that shares its line
+   with a 16px control. The pair is the row-title rung, not a new size.
 3. Primary text `#181818` (light) / `#F5F5F7` (dark); secondary text `#6A6A6A` (light) /
    `#86868B` (dark). Numerals use `font-variant-numeric: tabular-nums` so counts do not jitter.
 4. Titles are heavier and darker than body. Body is lighter in weight and in color. Never the
@@ -74,6 +78,11 @@ in the commit message — do not quietly break it.
 panels 16, drawers and dialogs 24, the composer and full-page overlays 40. No half-circle
 avatars, no `50%` pills, no value outside the scale.
 
+An inline row action (保存, 恢复默认) is a control, so it takes 8. It used to take 12 on a 24px box:
+12 is half of 24, and a box whose radius is half its height *is* the pill this section forbids — the
+number was on the scale, the shape was not. A 24px box is what draws; when the pointer target has to
+be bigger, the box stays 24 and a pseudo element grows the hit area (§5, §7).
+
 ## 5. Spacing grid
 
 Base unit 4px. Every padding, margin, gap, offset and size that is a spacing decision is a
@@ -84,19 +93,48 @@ Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px ti
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
 controls take under 620px), sections stack with a 4px gap, and footer rows are 44px with no gap
 between them: the row is the target, so a gap would only push two tappable boxes apart. Nothing in
-the rail may stretch to fill leftover height — empty space collects at the bottom of the scroll
-area, not between the rows. A section that is collapsed shows its title and nothing else; opening
-it adds its content below without moving its neighbours' rhythm.
+the rail may stretch to fill leftover height — empty space collects after the footer, not between
+the rows. The footer follows the last row one `--space-6` below it and is not pinned to the bottom
+edge: holding it down with a stretching scroll area left 317.62px of nothing between the memory
+block and the footer on a 390px phone, which is a hole, not air, and reads as a broken column. The
+footer therefore carries no hairline either — a rule in the middle of that gap decorates the footer
+(§1.2). A section that is collapsed shows its title and nothing else; opening it adds its content
+below without moving its neighbours' rhythm.
 
-An adjustable row in the settings drawer is two bands, never five: the label and its control share
-one line (a two column grid, control on the right), and one meta line carries 详情 first, then the
-bounds, the unit and the state badges, with 保存 · 恢复默认 closing it. The control shows the value,
-so the row does not print it a second time, and no piece of it earns a band of its own. The ceiling
-is 80px per row at 390px, which is what keeps the 38 row table under 5.5 screens — the five band
-stack it replaced was 258px a row and 17.5 screens, and the two 44px band version before this was
-109px a row and 7.4 screens. The inline row actions (保存, 恢复默认, 详情) are 24px boxes; the row's
-control keeps the 44px floor. The settings box stops at 560px so a desktop row does not stretch a
-label and its control 400px apart, and takes the drawer's own width below that.
+An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
+phone, never five: the label and its control share one line (a two column grid, control on the
+right), and one meta line carries 详情 first, then the bounds, the unit and the state badges, with
+保存 · 恢复默认 closing it. The control shows the value, so the row does not print it a second time,
+and no piece of it earns a band of its own.
+
+A wide screen sizes the label column to its own text (`max-content`) and gives the rest to the
+control, so the two are one `--space-2` step apart. The first layout sized the label column at
+`1fr`: the label stretched to whatever the control did not need, and at 1280 the label's right edge
+sat 163.62px from its control on average and 230px on the worst row — two columns pulled to the ends
+of the screen, with the eye travelling a gap that said nothing. The settings box still stops at
+560px, and takes the drawer's own width below that.
+
+Under 620px the row stacks instead of splitting: the label takes the whole line, the control takes
+the whole line under it, and the meta line closes the row. Nothing is shared horizontally, so the
+label never wraps (a 128px column turned 15 of 38 labels into two lines, which also knocked their
+baselines off the control's) and no label competes with a control for width. Stacking costs height:
+the 390px row measures 121–122px (4 + 21 label line + 4 + 44 control + 44 action band + 1 hairline +
+4), and the 38 row table expands to 4883px inside a 591px drawer body — 8.3 screens instead of 5.37,
+against a ceiling of 10. On a 1280 desktop the same table is 93–95px a row and 3850px of a 663px
+body, 5.8 screens. That is the trade this section accepts: the row is allowed to be tall, it is not
+allowed to be crooked. The height is what makes folding worth having — a block folds from its title
+(`收起` / `展开`, remembered per browser, `ctrl-settings-folds`), and three folded blocks (并发与任务,
+自动调度, 记忆与召回) bring the whole table down to 9 rows and 2.3 screens.
+
+The row's action band is 44px tall and its boxes draw 24px. The band is the press target, the box is
+the ink: the 44px floor above is what a thumb needs, and this row keeps a 24px line, so `保存` and
+`恢复默认` draw a 24px box with a pseudo element reaching 12px above and below it. A 44px drawn box
+would read as a second control band and would push the row past the height it already pays for
+stacking.
+
+The inline row actions anchor to the row's right edge (`justify-content: flex-end`, the meta line
+absorbs the slack), so every 恢复默认 in the table starts at the same x and a 保存 appearing beside
+it moves nothing. Same-language buttons are one column, not 19 (§8.1).
 
 ## 6. Icons
 
@@ -159,7 +197,10 @@ accent stays the only colour on the page. `tests/unit/design-guard.test.ts` fail
 back onto the accent value or picks up a hue of its own.
 
 `--text-micro` (12px) is for counters, ids and log text only. It is never used for a label or a
-sentence.
+sentence. One exception, stated so the pair of rules stops contradicting each other: a 24px inline
+control (详情, 收起, 恢复默认) may carry its word at micro. The row reserves a 24px line for those
+actions (§5), and 14px body text does not fit a 24px box with room to breathe; the box is the
+affordance and the word is its name, not a label for data elsewhere on the row.
 
 `--text-read` is the size of what the user reads: `.row-body`, which carries the user's own
 message, the markdown prose, the lists, the quotes and the tables inside it. It is 16px on a wide
@@ -194,11 +235,21 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 
 ## 8. Interaction
 
-1. Controls appear by intent, not by default. Secondary actions (row actions, per-item buttons,
-   destructive controls) are hidden until the row is hovered, focused, or the region is being
-   operated; the primary action is always visible. Hidden controls must stay keyboard reachable
-   (`:focus-visible` reveals them) and must never shift layout when they appear (reserve the space
-   or overlay it).
+1. Controls appear by intent, not by default — and intent is read from meaning before it is read
+   from the pointer. A row action that only makes sense in one state belongs to that state: 恢复默认
+   is on screen exactly when the row's value differs from its default, because on a row that already
+   holds the default the action has nothing to do. That is a fact about the value, not a taste about
+   the pixels, so no media query decides it and a touch screen (`hover: none`) shows the same table a
+   desktop shows. The rule this replaces hid the reset inside `@media (hover: hover)`: on a phone the
+   block never matched, all 38 rows carried a reset, and the drawer read as noise. Hover is now only
+   ever the complement of that rule — it reveals the reset that survives on a row edited back to its
+   default before saving (`.is-idle`), the one case where the value cannot speak.
+
+   The rest of this rule still stands: secondary actions may be hover-revealed, they must stay
+   keyboard reachable (`:focus-visible` reveals them), they must never shift layout when they appear
+   (reserve the space or overlay it), and a button with the same meaning sits at the same x on every
+   row — a table where 恢复默认 starts at 19 different x positions has no right edge to read down.
+
 2. Focus is visible everywhere: a 2px accent ring with a 2px offset. No `outline: none` without a
    replacement.
 3. A rail section opens on intent, never on hover. The pointer crossing a section title does not

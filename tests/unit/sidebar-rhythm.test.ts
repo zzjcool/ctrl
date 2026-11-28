@@ -115,8 +115,20 @@ test("the dev row pads on the 8px step instead of inheriting the drawer's 12px",
 test("the rail head gap is tightened and the rail rhythm stays on the 4px grid", () => {
   assert.equal(forSelector(".side-head").get("padding"), "0 0 var(--space-3)", "the head keeps 12px below the connection line, not 24px")
   assert.equal(forSelector(".aside-scroll").get("gap"), "var(--space-1)", "rail sections stay 4px apart")
-  assert.equal(forSelector(".aside-scroll").get("padding"), "var(--space-2) var(--space-2) var(--space-3)")
+  assert.equal(forSelector(".aside-scroll").get("padding"), "var(--space-2) var(--space-2) 0", "the scroll area ends where the footer gap begins, so it carries no bottom pad of its own")
   assert.equal(forSelector(".aside-foot").get("padding"), "var(--space-2) var(--space-2) var(--space-2)")
+})
+
+test("the rail footer follows its content instead of hanging on a stretching row", () => {
+  const aside = forSelector(".aside")
+  assert.equal(aside.get("display"), "flex", "the rail is a column of what it holds, not a grid that stretches its middle")
+  assert.equal(aside.get("flex-direction"), "column")
+  assert.equal(aside.get("grid-template-rows"), undefined, "a minmax(0, 1fr) row is what held the footer down the rail and left 317px of nothing above it")
+  assert.equal(forSelector(".aside-scroll").get("flex"), "0 1 auto", "the scroll area takes its content height and shrinks only when it must")
+  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto")
+  assert.equal(forSelector(".aside-foot").get("margin-top"), "var(--space-6)", "one fixed step under the last block, whatever the viewport is")
+  assert.equal(forSelector(".aside-foot").get("border-top"), "0", "a rule in the middle of that gap decorates the footer")
+  assert.equal(forSelector(".aside-scroll").get("overflow-y"), "auto", "long content still scrolls instead of spilling out of the rail")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {
