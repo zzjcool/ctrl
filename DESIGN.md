@@ -89,11 +89,14 @@ area, not between the rows. A section that is collapsed shows its title and noth
 it adds its content below without moving its neighbours' rhythm.
 
 An adjustable row in the settings drawer is two bands, never five: the label and its control share
-one line (a two column grid, control on the right), and one action bar carries 保存 · 恢复默认 ·
-详情. The control shows the value, so the row does not print it a second time; bounds, unit, the
-default and the state badges ride at the right end of the action bar instead of adding rows. The
-ceiling is 120px per row at 390px, which is what keeps the 38 row table under 7.5 screens — the
-five band stack it replaced was 258px a row and 17.5 screens.
+one line (a two column grid, control on the right), and one meta line carries 详情 first, then the
+bounds, the unit and the state badges, with 保存 · 恢复默认 closing it. The control shows the value,
+so the row does not print it a second time, and no piece of it earns a band of its own. The ceiling
+is 80px per row at 390px, which is what keeps the 38 row table under 5.5 screens — the five band
+stack it replaced was 258px a row and 17.5 screens, and the two 44px band version before this was
+109px a row and 7.4 screens. The inline row actions (保存, 恢复默认, 详情) are 24px boxes; the row's
+control keeps the 44px floor. The settings box stops at 560px so a desktop row does not stretch a
+label and its control 400px apart, and takes the drawer's own width below that.
 
 ## 6. Icons
 

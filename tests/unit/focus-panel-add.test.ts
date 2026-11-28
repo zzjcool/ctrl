@@ -1,0 +1,228 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
+import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
+import type { AppContext } from "../../src/server/routes.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+
+function functionSource(name: string): string {
+  const marker = `function ${name}(`
+  const at = appJs.indexOf(marker)
+  assert.ok(at >= 0, `app.js is missing function ${name}`)
+  const start = appJs.slice(Math.max(0, at - 6), at) === "async " ? at - 6 : at
+  const open = appJs.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(start, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+interface Sent {
+  url: string
+  method: string
+  body: unknown
+}
+
+interface Panel {
+  input: { value: string }
+  sent: Sent[]
+  toasts: string[]
+  refreshes: number
+  add: (text: string) => Promise<void>
+}
+
+function panel(reply: { status: number; body: unknown } = { status: 200, body: { item: { id: "foc-panel" } } }): Panel {
+  const input = { value: "" }
+  const sent: Sent[] = []
+  const toasts: string[] = []
+  const counter = { refreshes: 0 }
+  const fetchStub = async (url: string, init: { method?: string; body?: string }) => {
+    sent.push({
+      url: String(url),
+      method: String(init.method ?? "GET"),
+      body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+    })
+    const text = JSON.stringify(reply.body)
+    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => text }
+  }
+  const source = [
+    functionSource("oneLine"),
+    functionSource("messageOf"),
+    'const FOCUS_API = "/api/focus"',
+    functionSource("request"),
+    functionSource("addFocus"),
+    "return { addFocus }",
+  ].join("\n\n")
+  const build = new Function("els", "toast", "refreshFocus", "fetch", source) as (
+    els: unknown,
+    toast: (text: string) => void,
+    refreshFocus: () => Promise<boolean>,
+    fetch: unknown,
+  ) => { addFocus: (text: string) => Promise<void> }
+  const built = build(
+    { focusInput: input },
+    (text) => toasts.push(text),
+    async () => {
+      counter.refreshes += 1
+      return true
+    },
+    fetchStub,
+  )
+  return {
+    input,
+    sent,
+    toasts,
+    get refreshes() {
+      return counter.refreshes
+    },
+    add: built.addFocus,
+  }
+}
+
+interface Reply {
+  status: number
+  json: Record<string, any>
+}
+
+interface Harness {
+  db: DatabaseSync
+  home: string
+  close(): void
+}
+
+function harness(): Harness {
+  const home = mkdtempSync(path.join(tmpdir(), "focus-panel-add-"))
+  return {
+    db: openMemoryDb(":memory:"),
+    home,
+    close() {
+      this.db.close()
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+function fakeRequest(body: unknown): IncomingMessage {
+  const text = body === undefined ? "" : JSON.stringify(body)
+  const chunks = text === "" ? [] : [Buffer.from(text, "utf8")]
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const chunk of chunks) yield chunk
+    },
+  } as unknown as IncomingMessage
+}
+
+async function call(h: Harness, method: string, body?: unknown): Promise<Reply> {
+  let status = 0
+  let payload = ""
+  const raw = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return raw
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      raw.writableEnded = true
+      return raw
+    },
+  }
+  const response = raw as unknown as ServerResponse
+  const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
+  const url = new URL("http://127.0.0.1/api/focus")
+  await handleMemoryRoutes(fakeRequest(body), response, ctx, url, method, ["", "focus"])
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
+}
+
+async function panelItems(h: Harness): Promise<Record<string, any>[]> {
+  const reply = await call(h, "GET")
+  assert.equal(reply.status, 200, JSON.stringify(reply.json))
+  return reply.json.items as Record<string, any>[]
+}
+
+test("Enter in the sidebar posts the typed text and the server stores an item the panel reads back", async () => {
+  const view = panel()
+  await view.add("  整理   面板密度 ")
+  assert.equal(view.sent.length, 1, "one Enter is one request")
+  const post = view.sent[0]
+  assert.ok(post !== undefined)
+  assert.equal(post.url, "/api/focus")
+  assert.equal(post.method, "POST")
+  assert.deepEqual(post.body, { text: "整理 面板密度" }, "the panel sends the typed line and nothing else")
+  assert.equal(view.input.value, "", "a saved line clears the input")
+  assert.equal(view.refreshes, 1, "the saved item is read back into the panel")
+  assert.deepEqual(view.toasts, [], "a saved line never toasts an error")
+
+  const h = harness()
+  try {
+    const created = await call(h, "POST", post.body)
+    assert.equal(created.status, 200, JSON.stringify(created.json))
+    const item = created.json.item
+    assert.equal(item.text, "整理 面板密度")
+    assert.equal(item.state, "open")
+    assert.equal(typeof item.accept, "string")
+    assert.ok(String(item.accept).trim().length > 0, "an open focus carries the accept that says how it lands")
+
+    const listed = await panelItems(h)
+    const readBack = listed.find((entry) => entry.id === item.id)
+    assert.ok(readBack !== undefined, "the item the Enter key created must be on the panel")
+    assert.equal(readBack.accept, item.accept, "focus_get reads the same accept the create answered with")
+    assert.equal(readBack.text, "整理 面板密度")
+  } finally {
+    h.close()
+  }
+})
+
+test("a declared accept survives, and an update never overwrites the stored one", async () => {
+  const h = harness()
+  try {
+    const declared = await call(h, "POST", { text: "带验收的一条", accept: "三处实测数字都对上" })
+    assert.equal(declared.status, 200, JSON.stringify(declared.json))
+    assert.equal(declared.json.item.accept, "三处实测数字都对上", "an explicit accept is stored verbatim")
+
+    const renamed = await call(h, "POST", { id: declared.json.item.id, text: "改过文本的一条" })
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.json))
+    assert.equal(renamed.json.item.accept, "三处实测数字都对上", "retitling an item keeps the accept it was opened with")
+
+    const adding = panel()
+    await adding.add("第二条")
+    const second = adding.sent[0]
+    assert.ok(second !== undefined)
+    const created = await call(h, "POST", second.body)
+    assert.equal(created.status, 200, JSON.stringify(created.json))
+    assert.notEqual(created.json.item.id, declared.json.item.id, "a second Enter creates a second item")
+    assert.equal(created.json.item.accept, PANEL_FOCUS_ACCEPT, "a panel item lands on the declared panel accept")
+
+    const listed = await panelItems(h)
+    assert.equal(listed.length, 2, "both items are on the panel")
+    assert.deepEqual(
+      listed.map((entry) => String(entry.accept ?? "").trim().length > 0),
+      [true, true],
+      "no panel item is stored without an accept",
+    )
+
+    const blocked = await call(h, "POST", {
+      text: "等联调",
+      state: "blocked",
+      why: "等接口",
+      blocked_by: [{ kind: "user", note: "等接口" }],
+    })
+    assert.equal(blocked.status, 200, JSON.stringify(blocked.json))
+    assert.equal(blocked.json.item.accept, undefined, "a state that carries its own requirement is not handed the panel accept")
+  } finally {
+    h.close()
+  }
+})

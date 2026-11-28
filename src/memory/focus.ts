@@ -44,6 +44,8 @@ export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
 
 export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
 
+export const PANEL_FOCUS_ACCEPT = "用户在面板上把它标成完成"
+
 export const FOCUS_REQUIREMENTS: Record<FocusState, FocusRequiredField[]> = {
   open: ["accept"],
   doing: ["evidence"],

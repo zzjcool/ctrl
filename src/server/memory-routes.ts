@@ -6,10 +6,13 @@ import type { FocusJobRef } from "../jobs/store.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
+  DEFAULT_FOCUS_STATE,
   FOCUS_STATES,
   FocusError,
+  PANEL_FOCUS_ACCEPT,
   completeFocus,
   focusChildren,
+  getFocus,
   isFocusState,
   listFocus,
   normalizeBlockedRefs,
@@ -159,6 +162,14 @@ async function handleFocusRoot(
       throw new HttpError(400, "parent must be the id of an existing focus item")
     }
     const blockedBy = routeBlockedBy(body.blocked_by)
+    const landsNew = updateId === undefined || updateId === "" ? true : getFocus(db, updateId) === undefined
+    const landsOpen = body.state === undefined || body.state === DEFAULT_FOCUS_STATE
+    const accept =
+      typeof body.accept === "string"
+        ? body.accept
+        : landsNew && landsOpen
+          ? PANEL_FOCUS_ACCEPT
+          : undefined
     let item: FocusItem
     try {
       item = upsertFocusStrict(db, {
@@ -166,7 +177,7 @@ async function handleFocusRoot(
         ...(text !== undefined && text !== "" ? { text } : {}),
         ...(body.state !== undefined ? { state: String(body.state) } : {}),
         ...(Array.isArray(body.evidence) ? { evidence: body.evidence as FocusEvidence[] } : {}),
-        ...(typeof body.accept === "string" ? { accept: body.accept } : {}),
+        ...(accept !== undefined ? { accept } : {}),
         ...(typeof body.why === "string" ? { why: body.why } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
         ...(typeof body.parent === "string" ? { parent: body.parent } : {}),

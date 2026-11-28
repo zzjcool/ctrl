@@ -665,7 +665,7 @@ test("the settings code hardcodes no key and no blurb of its own", () => {
   assert.equal(settingsSource.includes("fallback"), true, "fallback must be read from the payload")
 })
 
-test("narrow screens give every settings control a 44px touch target", () => {
+test("narrow screens keep the 44px control floor and give the inline row actions a 24px line", () => {
   const opener = /@media \(max-width: 620px\) \{/g
   const match = opener.exec(styles)
   assert.ok(match !== null, "styles.css needs a 620px media query")
@@ -681,7 +681,7 @@ test("narrow screens give every settings control a 44px touch target", () => {
     assert.ok(narrow.includes(selector), `the narrow block must touch ${selector}`)
   }
   assert.match(narrow, /\.setting-input,[\s\S]*?min-height: 44px/)
-  assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 44px/)
+  assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 24px/)
   assert.match(narrow, /#settings-close[\s\S]*?min-height: 44px/)
 })
 
@@ -706,6 +706,7 @@ function tokenPx(name: string): number {
 }
 
 function lengthPx(value: string): number {
+  if (value.trim() === "0") return 0
   const token = /var\((--[a-z0-9-]+)\)/.exec(value)
   if (token !== null) return tokenPx(token[1])
   const literal = /(-?\d+(?:\.\d+)?)px/.exec(value)
@@ -746,11 +747,21 @@ test("a setting row puts the label and its control on one line over a single act
     const bar = row.children[1]
     assert.deepEqual(
       walk(bar, (node) => node.tagName === "BUTTON").map((node) => node.className),
-      ["btn-setting-save", "btn-setting-reset", "setting-more"],
+      ["setting-more", "btn-setting-save", "btn-setting-reset"],
       `row ${row.dataset.key} must carry one action bar`,
     )
-    for (const button of walk(bar, (node) => node.tagName === "BUTTON")) {
-      assert.equal(button.parent, bar, `${button.className} escaped the action bar of ${row.dataset.key}`)
+    const meta = walk(bar, (node) => hasClass(node, "setting-meta"))
+    assert.equal(meta.length, 1, `row ${row.dataset.key} needs one meta line`)
+    assert.equal(meta[0].parent, bar, `the meta line of ${row.dataset.key} belongs to the action bar`)
+    const save = saveButtonOf(row)
+    const reset = resetButtonOf(row)
+    assert.equal(save.parent, bar, `save escaped the action bar of ${row.dataset.key}`)
+    assert.equal(reset.parent, bar, `reset escaped the action bar of ${row.dataset.key}`)
+    const more = walk(row, (node) => hasClass(node, "setting-more"))
+    assert.equal(more.length, 1, `row ${row.dataset.key} needs one 详情 switch`)
+    assert.equal(more[0]?.parent, meta[0], `详情 must ride the meta line of ${row.dataset.key}, not the action row`)
+    for (const node of walk(meta[0], (inner) => hasClass(inner, "setting-bounds") || hasClass(inner, "setting-badge"))) {
+      assert.equal(node.parent, meta[0], `${node.className} must share the meta line of ${row.dataset.key}`)
     }
   }
 
@@ -829,7 +840,7 @@ test("a clean row hides the save button and reserves no band for it", async () =
   assert.equal(save.hidden, false, "editing the row brings the save button back")
 })
 
-test("a settings row budgets under 120px on a phone", async () => {
+test("a settings row budgets 80px on a phone", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -851,14 +862,14 @@ test("a settings row budgets under 120px on a phone", async () => {
   const paddingBlock = 2 * lengthPx(padding[0] ?? "0")
   const gap = lengthPx(declarationsOf(".setting-row").get("gap") ?? "0")
   const controlBand = Math.max(44, Number(minHeightOf(".setting-input")))
-  const actionBand = Math.max(minHeightOf(".btn-setting-save"), minHeightOf(".setting-more"))
-  const budget = paddingBlock + controlBand + gap + actionBand + 1
+  const metaBand = Math.max(minHeightOf(".btn-setting-save"), minHeightOf(".setting-more"), minHeightOf(".btn-setting-reset"))
+  const budget = paddingBlock + controlBand + gap + metaBand + 1
 
   assert.ok(
-    budget <= 120,
-    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${controlBand} control + ${gap} gap + ${actionBand} actions + 1 hairline) — the ceiling is 120`,
+    budget <= 80,
+    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${controlBand} control + ${gap} gap + ${metaBand} meta line + 1 hairline) — the ceiling is 80`,
   )
-  assert.ok(actionBand >= 44, "the action bar still owes every button a 44px touch target")
+  assert.ok(metaBand >= 24, "the inline row actions still owe a 24px box")
   assert.ok(controlBand >= 44, "the control still owes a 44px touch target")
 })
 
@@ -889,4 +900,62 @@ test("详情 expands the notes in place and folds them again", async () => {
   more[0].dispatch("click")
   assert.equal(wrap.hidden, true, "a second click folds them again")
   assert.equal(textOf(more[0]), "详情")
+})
+
+test("详情 rides the meta line with the bounds and the 已改 chip, in one order everywhere", async () => {
+  const marked = {
+    settings: payload.settings.map((setting) =>
+      setting.key === "maxRecall" ? { ...setting, overridden: true } : setting,
+    ),
+  }
+  const view = panel()
+  view.queue.push({ status: 200, body: marked })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  const row = rowFor(view.els.settingsBody, "maxRecall")
+  const meta = walk(row, (node) => hasClass(node, "setting-meta"))
+  assert.equal(meta.length, 1, "the row needs exactly one meta line")
+  const line = meta[0]
+  assert.deepEqual(
+    line.children.map((child) => child.className),
+    ["setting-more", "setting-bounds", "setting-unit", "setting-default", "setting-badge"],
+    "详情, the bounds and the 已改 chip share one meta line, and the order is fixed",
+  )
+  assert.equal(textOf(line.children[0] ?? line).trim().startsWith("详情"), true)
+  assert.equal(textOf(line.children[4] ?? line), "已改", "the chip keeps its own text")
+  assert.equal(
+    walk(line, (node) => node.tagName === "BUTTON").length,
+    1,
+    "the meta line carries one control: 详情",
+  )
+  assert.equal(
+    walk(row.children[1] ?? row, (node) => hasClass(node, "setting-meta")).length,
+    1,
+    "the meta line lives inside the action bar, not in a band of its own",
+  )
+
+  const reordered = /\.setting-meta[^{}]*\{[^{}]*(?:order|flex-direction)\s*:/
+  assert.equal(reordered.test(styles), false, "nothing may reorder the meta line, so 390 and 1280 read the same")
+  assert.deepEqual(
+    declarationsOf(".setting-meta").get("flex-direction") ?? "row",
+    "row",
+    "the meta line stacks left to right at every width",
+  )
+})
+
+test("the settings box stops at 560px on a desktop and keeps the drawer width on a phone", () => {
+  const width = (declarationsOf(".settings-box").get("width") ?? "").trim()
+  const capped = /^min\((\d+)px,\s*100%\)$/.exec(width)
+  assert.ok(capped !== null, `the settings box must cap itself and stay width-bound, got: ${width}`)
+  const cap = Number(capped[1])
+  assert.ok(cap <= 560, `the box caps at ${cap}px, which spreads the label and its control too far apart`)
+  assert.ok(cap >= 480, `a ${cap}px box is narrower than a full row of labels and controls needs`)
+  assert.equal(cap >= 390, true, "the cap is above the phone width, so a phone still gets min(560px, 100%) = 100%")
+  assert.equal(
+    declarationsOf(".settings-box").get("max-width"),
+    undefined,
+    "the width cap belongs to one declaration, so the phone cannot disagree with the desktop",
+  )
 })

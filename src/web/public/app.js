@@ -4320,7 +4320,10 @@ function settingRowEl(setting) {
   row.append(main)
 
   const bounds = settingBounds(setting)
+  const more = el("button", "setting-more")
+  more.type = "button"
   const meta = el("span", "setting-meta")
+  meta.append(more)
   if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
   if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
   meta.append(el("span", "setting-default", `默认 ${settingText(setting.fallback)}`))
@@ -4330,8 +4333,6 @@ function settingRowEl(setting) {
 
   const reset = el("button", "btn-setting-reset", "恢复默认")
   reset.type = "button"
-  const more = el("button", "setting-more")
-  more.type = "button"
   save.addEventListener("click", () => {
     void saveSetting(setting.key)
   })
@@ -4339,7 +4340,7 @@ function settingRowEl(setting) {
     void resetSetting(setting.key)
   })
   const bar = el("div", "setting-bar")
-  bar.append(save, reset, more, meta)
+  bar.append(meta, save, reset)
   row.append(bar)
 
   row.append(settingNotesEl(setting, more))

@@ -2640,7 +2640,7 @@ body {
 .settings-box {
   display: flex;
   flex-direction: column;
-  width: min(760px, 100%);
+  width: min(560px, 100%);
   max-height: var(--clamp-settings);
 }
 
@@ -2825,7 +2825,7 @@ body {
 
 .btn-setting-save,
 .btn-setting-reset {
-  padding: 4px 12px;
+  padding: 0 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: transparent;
@@ -2833,6 +2833,7 @@ body {
   font-family: inherit;
   font-size: var(--text-micro);
   line-height: 1.6;
+  min-height: 24px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2870,7 +2871,12 @@ body {
 }
 
 .setting-more {
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 24px;
+  padding: 0 var(--space-2);
   border: 0;
   background: none;
   color: var(--accent);
@@ -3037,7 +3043,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .setting-row {
-    padding: var(--space-2) 0;
+    padding: var(--space-1) 0;
   }
 
   .settings-toggle,
@@ -3059,7 +3065,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 44px;
+    min-height: 24px;
     min-width: 44px;
     padding: 0 16px;
   }
@@ -3841,8 +3847,8 @@ body {
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
-  gap: var(--space-1);
-  padding: var(--space-2) 0;
+  gap: 0;
+  padding: var(--space-1) 0;
 }
 
 .setting-row:last-child {
@@ -3886,9 +3892,8 @@ body {
 
 .setting-meta {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-1);
-  margin-left: auto;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
@@ -3899,6 +3904,7 @@ body {
 
 .setting-notes-wrap {
   min-width: 0;
+  padding-top: var(--space-2);
 }
 
 .setting-notes-wrap[hidden] {
