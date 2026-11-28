@@ -288,7 +288,6 @@ const els = {
   settingsToggle: document.getElementById("settings-toggle"),
   settingsDrawer: document.getElementById("settings-drawer"),
   settingsClose: document.getElementById("settings-close"),
-  settingsSum: document.getElementById("settings-sum"),
   settingsTools: document.getElementById("settings-tools"),
   settingsError: document.getElementById("settings-error"),
   settingsClamped: document.getElementById("settings-clamped"),
@@ -4237,14 +4236,13 @@ function renderSettingsFeedback() {
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
 
-function settingNotesEl(setting) {
+function settingNotesEl(setting, toggle) {
   const wrap = el("div", "setting-notes-wrap")
   const text = el("p", "setting-notes")
   text.textContent = setting.notes
-  const toggle = el("button", "setting-more")
-  toggle.type = "button"
   const sync = () => {
     const open = state.settingsNotesOpen[setting.key] === true
+    wrap.hidden = !open
     text.classList.toggle("is-collapsed", !open)
     toggle.textContent = open ? "收起" : "详情"
     toggle.setAttribute("aria-expanded", open ? "true" : "false")
@@ -4254,7 +4252,7 @@ function settingNotesEl(setting) {
     sync()
   })
   sync()
-  wrap.append(text, toggle)
+  wrap.append(text)
   return wrap
 }
 
@@ -4303,18 +4301,10 @@ function settingRowEl(setting) {
   row.dataset.block = setting.block
   row.dataset.tier = setting.tier
 
+  const main = el("div", "setting-main")
   const head = el("div", "setting-head")
   head.append(el("span", "setting-label", setting.label))
-  if (setting.restartRequired === true) head.append(el("span", "setting-badge is-warn", "需重启"))
-  if (setting.valueUnknown === true) head.append(el("span", "setting-badge is-warn", "当前值已不可用"))
-  if (setting.overridden === true) head.append(el("span", "setting-badge", "已改"))
-  row.append(head)
-
-  const values = el("div", "setting-values")
-  values.append(el("span", "setting-value is-mono", settingText(setting.value)))
-  if (setting.unit) values.append(el("span", "setting-unit", setting.unit))
-  values.append(el("span", "setting-default", `默认 ${settingText(setting.fallback)}`))
-  row.append(values)
+  main.append(head)
 
   const save = el("button", "btn-setting-save", "保存")
   save.type = "button"
@@ -4326,23 +4316,33 @@ function settingRowEl(setting) {
       save.hidden = !settingDirty(setting)
     }),
   )
+  main.append(control)
+  row.append(main)
+
   const bounds = settingBounds(setting)
-  if (bounds !== "") control.append(el("span", "setting-bounds", bounds))
-  row.append(control)
+  const meta = el("span", "setting-meta")
+  if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
+  if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
+  meta.append(el("span", "setting-default", `默认 ${settingText(setting.fallback)}`))
+  if (setting.restartRequired === true) meta.append(el("span", "setting-badge is-warn", "需重启"))
+  if (setting.valueUnknown === true) meta.append(el("span", "setting-badge is-warn", "当前值已不可用"))
+  if (setting.overridden === true) meta.append(el("span", "setting-badge", "已改"))
 
   const reset = el("button", "btn-setting-reset", "恢复默认")
   reset.type = "button"
+  const more = el("button", "setting-more")
+  more.type = "button"
   save.addEventListener("click", () => {
     void saveSetting(setting.key)
   })
   reset.addEventListener("click", () => {
     void resetSetting(setting.key)
   })
-  const actions = el("div", "setting-actions")
-  actions.append(save, reset)
-  row.append(actions)
+  const bar = el("div", "setting-bar")
+  bar.append(save, reset, more, meta)
+  row.append(bar)
 
-  row.append(settingNotesEl(setting))
+  row.append(settingNotesEl(setting, more))
   return row
 }
 
@@ -4378,8 +4378,12 @@ function settingsAdvancedSync() {
   const button = settingsAdvancedControl
   if (button === null) return
   const open = state.settingsAdvanced === true
-  button.textContent = open ? "隐藏高级配置" : "显示高级配置"
+  button.textContent = `${settingsShownCount()} 项 · ${open ? "隐藏高级配置" : "显示高级配置"}`
   button.setAttribute("aria-pressed", open ? "true" : "false")
+}
+
+function settingsShownCount() {
+  return state.settingsAdvanced === true ? state.settings.length : state.settings.filter((setting) => settingsTierShown(setting.tier)).length
 }
 
 function settingsAdvancedEl() {
@@ -4402,7 +4406,6 @@ function settingsApplyTier() {
   settingsAdvancedSync()
   const body = els.settingsBody
   if (!body) return
-  let shown = 0
   for (const section of body.children) {
     if (section.dataset.block === undefined) continue
     let visible = 0
@@ -4416,12 +4419,6 @@ function settingsApplyTier() {
     const count = title === undefined ? undefined : [...title.children].find((node) => node.dataset.count === "1")
     if (count !== undefined) count.textContent = String(visible)
     section.hidden = visible === 0
-    shown += visible
-  }
-  const total = state.settings.length
-  if (els.settingsSum) {
-    const count = state.settingsAdvanced === true ? total : shown
-    els.settingsSum.textContent = total > 0 ? `${count} 项` : ""
   }
 }
 
@@ -4445,7 +4442,7 @@ function renderSettings() {
     for (const setting of items) section.append(settingRowEl(setting))
     body.append(section)
   }
-  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-note", "没有可调的设置。"))
+  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
   settingsApplyTier()
 }
 

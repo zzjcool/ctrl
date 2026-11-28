@@ -203,7 +203,6 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     settingsToggle: makeNode("button"),
     settingsDrawer: makeNode("div"),
     settingsClose: makeNode("button"),
-    settingsSum: makeNode("span"),
     settingsTools: makeNode("div"),
     settingsError: makeNode("p"),
     settingsClamped: makeNode("p"),
@@ -469,12 +468,12 @@ test("advanced settings stay hidden until the switch is on", async () => {
     "a block must count only the rows it shows",
   )
   assert.equal(
-    view.els.settingsSum.textContent,
-    `${basic.length} 项`,
+    textOf(toggle),
+    `${basic.length} 项 · 显示高级配置`,
     "the collapsed drawer reports the count it shows instead of the unseen remainder",
   )
   assert.equal(
-    view.els.settingsSum.textContent.includes("/"),
+    textOf(toggle).includes("/"),
     false,
     "the collapsed drawer must not print a total denominator",
   )
@@ -493,8 +492,8 @@ test("advanced settings stay hidden until the switch is on", async () => {
     "an open block must count every row it owns",
   )
   assert.equal(
-    view.els.settingsSum.textContent,
-    `${payload.settings.length} 项`,
+    textOf(toggle),
+    `${payload.settings.length} 项 · 隐藏高级配置`,
     "the open drawer keeps the whole count",
   )
 })
@@ -684,4 +683,210 @@ test("narrow screens give every settings control a 44px touch target", () => {
   assert.match(narrow, /\.setting-input,[\s\S]*?min-height: 44px/)
   assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 44px/)
   assert.match(narrow, /#settings-close[\s\S]*?min-height: 44px/)
+})
+
+function declarationsOf(selector: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const match of styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = match[1].split(",").map((part) => part.trim())
+    if (!selectors.includes(selector)) continue
+    for (const chunk of match[2].split(";")) {
+      const colon = chunk.indexOf(":")
+      if (colon <= 0) continue
+      found.set(chunk.slice(0, colon).trim(), chunk.slice(colon + 1).trim())
+    }
+  }
+  return found
+}
+
+function tokenPx(name: string): number {
+  const match = new RegExp(`\\${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(styles)
+  assert.ok(match !== null, `styles.css must declare ${name}`)
+  return Number(match[1])
+}
+
+function lengthPx(value: string): number {
+  const token = /var\((--[a-z0-9-]+)\)/.exec(value)
+  if (token !== null) return tokenPx(token[1])
+  const literal = /(-?\d+(?:\.\d+)?)px/.exec(value)
+  assert.ok(literal !== null, `not a length: ${value}`)
+  return Number(literal[1])
+}
+
+function minHeightOf(selector: string): number {
+  const declared = declarationsOf(selector).get("min-height")
+  assert.ok(declared !== undefined, `${selector} must declare a floor height`)
+  return lengthPx(declared)
+}
+
+test("a setting row puts the label and its control on one line over a single action bar", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  for (const row of rows(view.els.settingsBody)) {
+    assert.deepEqual(
+      row.children.map((child) => child.className),
+      ["setting-main", "setting-bar", "setting-notes-wrap"],
+      `row ${row.dataset.key} must stack exactly label+control, actions, notes`,
+    )
+    const main = row.children[0]
+    assert.deepEqual(
+      main.children.map((child) => child.className),
+      ["setting-head", "setting-control"],
+      `row ${row.dataset.key} must keep the label and the control in the same band`,
+    )
+    assert.equal(
+      walk(main, (node) => node.tagName === "INPUT" || node.tagName === "SELECT").length,
+      1,
+      `row ${row.dataset.key} must place its control next to its label`,
+    )
+    const bar = row.children[1]
+    assert.deepEqual(
+      walk(bar, (node) => node.tagName === "BUTTON").map((node) => node.className),
+      ["btn-setting-save", "btn-setting-reset", "setting-more"],
+      `row ${row.dataset.key} must carry one action bar`,
+    )
+    for (const button of walk(bar, (node) => node.tagName === "BUTTON")) {
+      assert.equal(button.parent, bar, `${button.className} escaped the action bar of ${row.dataset.key}`)
+    }
+  }
+
+  const main = declarationsOf(".setting-main")
+  assert.match(
+    main.get("grid-template-columns") ?? "",
+    /^minmax\(0, 1fr\)/,
+    "the label band is a two column grid so the control sits on the label's line",
+  )
+  assert.equal(main.get("align-items"), "center", "the control must be centred against the label")
+})
+
+test("no plain text line repeats the value the control already shows", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  assert.equal(
+    walk(view.els.settingsBody, (node) => hasClass(node, "setting-values") || hasClass(node, "setting-value")).length,
+    0,
+    "a row must not print a standalone value line next to the control that shows it",
+  )
+
+  const enums = payload.settings.filter((setting) => setting.kind === "enum" && Array.isArray(setting.options))
+  assert.ok(enums.length > 0, "the payload must expose at least one select")
+  for (const setting of enums) {
+    const row = rowFor(view.els.settingsBody, setting.key)
+    const select = controlOf(row)
+    const chosen = select.children.find((node) => node.value === select.value)
+    assert.ok(chosen !== undefined, `row ${setting.key} lost its selected option`)
+    const chosenText = textOf(chosen).trim()
+    const strays = walk(
+      row,
+      (node) =>
+        node !== select &&
+        walk(select, (inner) => inner === node).length === 0 &&
+        !hasClass(node, "setting-default") &&
+        textOf(node).trim() === chosenText,
+    )
+    assert.deepEqual(
+      strays.map((node) => node.className),
+      [],
+      `row ${setting.key} repeats "${chosenText}" outside the select`,
+    )
+  }
+})
+
+test("a clean row hides the save button and reserves no band for it", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  const row = rowFor(view.els.settingsBody, "turnModel")
+  const save = saveButtonOf(row)
+  assert.equal(save.hidden, true, "an untouched row must not offer a save button")
+
+  const bar = row.children[1]
+  assert.equal(hasClass(bar, "setting-bar"), true)
+  assert.equal(
+    row.children.filter((child) => walk(child, (node) => node === save).length > 0).length,
+    1,
+    "the save button lives in one band only",
+  )
+  assert.match(
+    styles,
+    /\.setting-bar \[hidden\] \{\s*display: none;\s*\}/,
+    "a hidden action must not keep its box, so the bar never carries an empty 44px slot",
+  )
+
+  controlOf(row).value = "workbuddy/deepseek-v4.1-flash"
+  controlOf(row).dispatch("change")
+  assert.equal(save.hidden, false, "editing the row brings the save button back")
+})
+
+test("a settings row budgets under 120px on a phone", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+
+  const visible = shownRows(view.els.settingsBody)
+  assert.equal(visible.length, 38, "the whole table must be measured")
+  for (const row of visible) {
+    assert.deepEqual(
+      row.children.map((child) => child.className),
+      ["setting-main", "setting-bar", "setting-notes-wrap"],
+      `row ${row.dataset.key} must not add a fourth stacked band`,
+    )
+  }
+
+  const padding = (declarationsOf(".setting-row").get("padding") ?? "").trim().split(/\s+/)
+  assert.equal(padding.length, 2, "the row padding must stay a two value shorthand")
+  const paddingBlock = 2 * lengthPx(padding[0] ?? "0")
+  const gap = lengthPx(declarationsOf(".setting-row").get("gap") ?? "0")
+  const controlBand = Math.max(44, Number(minHeightOf(".setting-input")))
+  const actionBand = Math.max(minHeightOf(".btn-setting-save"), minHeightOf(".setting-more"))
+  const budget = paddingBlock + controlBand + gap + actionBand + 1
+
+  assert.ok(
+    budget <= 120,
+    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${controlBand} control + ${gap} gap + ${actionBand} actions + 1 hairline) — the ceiling is 120`,
+  )
+  assert.ok(actionBand >= 44, "the action bar still owes every button a 44px touch target")
+  assert.ok(controlBand >= 44, "the control still owes a 44px touch target")
+})
+
+test("详情 expands the notes in place and folds them again", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsDrawer()
+  await settle()
+
+  const row = rowFor(view.els.settingsBody, "turnModel")
+  const more = walk(row, (node) => hasClass(node, "setting-more"))
+  assert.equal(more.length, 1, "the row needs one 详情 switch")
+  const wrap = row.children[2]
+  assert.equal(hasClass(wrap, "setting-notes-wrap"), true)
+  assert.equal(wrap.hidden, true, "the notes start folded")
+  assert.equal(textOf(more[0]), "详情")
+  assert.equal(more[0].getAttribute("aria-expanded"), "false")
+
+  more[0].dispatch("click")
+  assert.equal(wrap.hidden, false, "详情 must unfold the notes in place")
+  assert.equal(textOf(more[0]), "收起")
+  assert.equal(more[0].getAttribute("aria-expanded"), "true")
+  const notes = walk(wrap, (node) => hasClass(node, "setting-notes"))
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].classList.contains("is-collapsed"), false)
+  assert.ok(textOf(wrap).includes("model"), "the opened notes must be the API's own text")
+
+  more[0].dispatch("click")
+  assert.equal(wrap.hidden, true, "a second click folds them again")
+  assert.equal(textOf(more[0]), "详情")
 })

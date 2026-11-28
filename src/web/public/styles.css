@@ -2780,20 +2780,6 @@ body {
   color: var(--warn);
 }
 
-.setting-values {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-}
-
-.setting-value {
-  font-size: var(--text-small);
-  color: var(--fg-body);
-  overflow-wrap: anywhere;
-}
-
 .setting-unit,
 .setting-default {
   font-family: var(--font-mono);
@@ -2804,15 +2790,15 @@ body {
 .setting-control {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
 
 .setting-input {
-  flex: 1 1 120px;
+  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
-  max-width: 220px;
+  max-width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
@@ -2830,22 +2816,11 @@ body {
   outline-offset: 1px;
 }
 
-.setting-select {
-  max-width: 240px;
-}
-
 .setting-bounds {
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
   white-space: nowrap;
-}
-
-.setting-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .btn-setting-save,
@@ -2973,6 +2948,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .side-close {
     display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .drawer-title {
@@ -3060,7 +3037,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .setting-row {
-    padding: 12px 12px;
+    padding: var(--space-2) 0;
   }
 
   .settings-toggle,
@@ -3511,7 +3488,7 @@ body {
 
 .side-head {
   border-bottom: 0;
-  padding: 0 0 var(--space-5);
+  padding: 0 0 var(--space-3);
 }
 
 .side-close {
@@ -3547,6 +3524,15 @@ body {
 .panel-note {
   font-size: var(--text-small);
   color: var(--fg-muted);
+}
+
+.panel-empty {
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.7;
+  color: var(--fg-faint);
 }
 
 .focus-input {
@@ -3773,6 +3759,7 @@ body {
 .focus-input {
   border: 0;
   background: var(--panel);
+  min-height: 44px;
 }
 
 .focus-input:focus {
@@ -3813,7 +3800,8 @@ body {
   justify-content: space-between;
   border: 0;
   border-radius: var(--radius-xs);
-  padding: var(--space-3) var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  min-height: 44px;
   background: transparent;
   color: var(--fg);
   font-family: var(--font-sans);
@@ -3853,11 +3841,68 @@ body {
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
-  padding: var(--space-5) 0;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
 }
 
 .setting-row:last-child {
   border-bottom: 0;
+}
+
+.settings-group {
+  gap: 0;
+}
+
+.setting-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(60%, 240px);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.setting-main .setting-head {
+  display: block;
+  min-width: 0;
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.setting-main .setting-control {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.setting-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.setting-bar [hidden] {
+  display: none;
+}
+
+.setting-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin-left: auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.setting-notes-wrap {
+  min-width: 0;
+}
+
+.setting-notes-wrap[hidden] {
+  display: none;
 }
 
 .setting-notes.is-collapsed {
@@ -3903,6 +3948,7 @@ body {
 .side-title {
   margin: 0;
   padding: var(--space-2) var(--space-2);
+  min-height: 44px;
   letter-spacing: 0.04em;
 }
 
@@ -3912,12 +3958,13 @@ body {
 }
 
 .aside-foot {
-  padding: var(--space-2) var(--space-2) var(--space-3);
+  gap: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2);
 }
 
 .side-row {
   padding: var(--space-2) var(--space-2);
-  min-height: 36px;
+  min-height: 44px;
 }
 
 .focus-item {
