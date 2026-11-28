@@ -16,7 +16,10 @@ in the commit message — do not quietly break it.
    heading, a list item or a footer.
 3. No taglines, subtitles, section headers restating content, secondary labels, or explanatory
    copy. Text is either information the user acts on (a value, a name, a state) or it is not
-   rendered. Empty states may say one short line, never a sentence of instructions.
+   rendered. Empty states may say one short line, never a sentence of instructions. "Nothing here
+   yet" and "this failed" are not the same voice: an empty state carries `.panel-empty` (the
+   faintest ink, a looser line, no failure class), while a failure keeps `.panel-note.is-fail`.
+   A placeholder, an empty state, a clamp hint and an error must be distinguishable at a glance.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
@@ -77,11 +80,20 @@ Base unit 4px. Every padding, margin, gap, offset and size that is a spacing dec
 multiple of 4 (`0 4 8 12 16 20 24 32 40 48 64 80 96`). 1px hairlines, 1.5px icon strokes and
 optical offsets inside icons are the only exceptions.
 
-Vertical rhythm of the sidebar rail: a collapsed section is 36px tall (8px padding above and below
-a 20px title line), sections stack with a 4px gap, and footer rows are 36px. Nothing in the rail
-may stretch to fill leftover height — empty space collects at the bottom of the scroll area, not
-between the rows. A section that is collapsed shows its title and nothing else; opening it adds its
-content below without moving its neighbours' rhythm.
+Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
+padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
+controls take under 620px), sections stack with a 4px gap, and footer rows are 44px with no gap
+between them: the row is the target, so a gap would only push two tappable boxes apart. Nothing in
+the rail may stretch to fill leftover height — empty space collects at the bottom of the scroll
+area, not between the rows. A section that is collapsed shows its title and nothing else; opening
+it adds its content below without moving its neighbours' rhythm.
+
+An adjustable row in the settings drawer is two bands, never five: the label and its control share
+one line (a two column grid, control on the right), and one action bar carries 保存 · 恢复默认 ·
+详情. The control shows the value, so the row does not print it a second time; bounds, unit, the
+default and the state badges ride at the right end of the action bar instead of adding rows. The
+ceiling is 120px per row at 390px, which is what keeps the 38 row table under 7.5 screens — the
+five band stack it replaced was 258px a row and 17.5 screens.
 
 ## 6. Icons
 
