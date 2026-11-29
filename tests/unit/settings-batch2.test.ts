@@ -257,9 +257,13 @@ test("dreamEffort wins over config.json and reaches the next dream request", asy
 
     setSettings(db, { dreamEffort: "off" })
     const second: Array<{ reasoningEffort?: string }> = []
-    await runDream({ db, agentHome: home, events: [], llm: dreamLlm(second), force: true })
-    assert.equal(second.length > 0, true)
+    await runDream({ db, agentHome: home, events: [dreamEvent(1), dreamEvent(2)], llm: dreamLlm(second), force: true })
+    assert.equal(second.length > 0, true, "a non-empty batch must still call the model")
     for (const call of second) assert.equal(call.reasoningEffort, "off")
+
+    const idle: Array<{ reasoningEffort?: string }> = []
+    await runDream({ db, agentHome: home, events: [dreamEvent(1), dreamEvent(2)], llm: dreamLlm(idle), force: true })
+    assert.equal(idle.length, 0, "an empty batch never calls the model, even when forced")
   } finally {
     db.close()
     clearSettingsCache()
