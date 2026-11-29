@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../server/slow-op.ts"
-import { charLength, clipChars, isRecord } from "./events.ts"
+import { charLength, clipChars, errorMessage, isRecord } from "./events.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
@@ -16,6 +16,8 @@ export const MAX_MEMORY_LIMIT = 100
 export const TOMBSTONE_PREFIX = "deleted:"
 
 const RECENCY_HALF_LIFE_DAYS = 30
+
+export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
 export const TRIGRAM_MIN_CHARS = 3
 
@@ -336,9 +338,50 @@ export function memoryBody(text: string, tags: string[]): string {
 
 export function ensureMemoryIndex(db: DatabaseSync): boolean {
   try {
-    const indexed = asInteger(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n) ?? 0
+    const columns = memoryIndexColumns(db)
+    const indexed = memoryIndexCount(db)
     const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories").get()?.n) ?? 0
-    if (indexed === rows) return true
+    const healthy = columns === "body" && indexed === rows && !memoryIndexDirty(db)
+    if (healthy) return true
+    return rebuildMemoryIndex(db)
+  } catch {
+    return false
+  }
+}
+
+function memoryIndexColumns(db: DatabaseSync): string | undefined {
+  try {
+    const rows = db.prepare("PRAGMA table_info(memories_fts)").all() as Array<Record<string, unknown>>
+    if (rows.length !== 1) return undefined
+    return asString(rows[0]?.name)
+  } catch {
+    return undefined
+  }
+}
+
+function memoryIndexCount(db: DatabaseSync): number | undefined {
+  try {
+    return asInteger(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n)
+  } catch {
+    return undefined
+  }
+}
+
+function memoryIndexDirty(db: DatabaseSync): boolean {
+  try {
+    return asString(db.prepare("SELECT value FROM meta WHERE key = ?").get(META_MEMORIES_FTS_DIRTY)?.value) === "1"
+  } catch {
+    return false
+  }
+}
+
+export function rebuildMemoryIndex(db: DatabaseSync): boolean {
+  try {
+    db.exec("SAVEPOINT memories_fts_rebuild")
+  } catch {
+    return false
+  }
+  try {
     db.exec("DROP TABLE IF EXISTS memories_fts")
     db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
     const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories").all() as unknown[]
@@ -349,9 +392,25 @@ export function ensureMemoryIndex(db: DatabaseSync): boolean {
       if (rid === undefined) continue
       insert.run(rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
     }
+    db.prepare("DELETE FROM meta WHERE key = ?").run(META_MEMORIES_FTS_DIRTY)
+    db.exec("RELEASE memories_fts_rebuild")
     return true
   } catch {
+    try {
+      db.exec("ROLLBACK TO memories_fts_rebuild")
+      db.exec("RELEASE memories_fts_rebuild")
+    } catch {
+
+    }
     return false
+  }
+}
+
+function markMemoryIndexDirty(db: DatabaseSync): void {
+  try {
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(META_MEMORIES_FTS_DIRTY, "1")
+  } catch {
+
   }
 }
 
@@ -371,13 +430,11 @@ function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; 
       rid,
       memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
     )
-  } catch {
-    try {
-      db.exec("DROP TABLE IF EXISTS memories_fts")
-      db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
-    } catch {
-
-    }
+  } catch (error) {
+    markMemoryIndexDirty(db)
+    process.stderr.write(
+      `ctrl: memories_fts update failed for ${id} — marked dirty for rebuild (${errorMessage(error)})\n`,
+    )
   }
 }
 
@@ -390,43 +447,59 @@ function candidateRows(
   const found = new Map<string, MemoryRow>()
   const heavy = terms.filter((term) => charLength(term) >= TRIGRAM_MIN_CHARS)
   const light = terms.filter((term) => charLength(term) < TRIGRAM_MIN_CHARS)
-
+  let heavyNeedsLike = !indexed && heavy.length > 0
+  if (heavyNeedsLike) {
+    process.stderr.write(
+      `ctrl: memories_fts is unavailable — falling back to LIKE for ${heavy.length} heavy term(s)\n`,
+    )
+  }
   if (indexed && heavy.length > 0) {
     try {
       const match = heavy.map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ")
       const sql =
-        "SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid " +
+        "SELECT m.* FROM memories_fts JOIN memories m NOT INDEXED ON m.rowid = memories_fts.rowid " +
         "WHERE memories_fts MATCH ?" +
-        (includeSuperseded ? "" : " AND +m.superseded_by IS NULL") +
+        (includeSuperseded ? "" : " AND m.superseded_by IS NULL") +
         " ORDER BY bm25(memories_fts) LIMIT ?"
       for (const raw of timed("memories.search", () => db.prepare(sql).all(match, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)
         found.set(row.id, row)
       }
-    } catch {
-
+    } catch (error) {
+      heavyNeedsLike = true
+      process.stderr.write(
+        `ctrl: memories_fts query failed — falling back to LIKE for ${heavy.length} heavy term(s) (${errorMessage(error)})\n`,
+      )
     }
   }
-  if (light.length > 0) {
-    try {
-      const clauses = light.map(() => "(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')").join(" OR ")
-      const pattern = light.flatMap((term) => {
-        const one = likePattern(term)
-        return [one, one]
-      })
-      const sql =
-        "SELECT * FROM memories WHERE " +
-        (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
-        `(${clauses}) ORDER BY importance DESC, updated_at DESC LIMIT ?`
-      for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[])) {
-        const row = mapRow(raw)
-        found.set(row.id, row)
-      }
-    } catch {
-
-    }
-  }
+  if (heavyNeedsLike) collectLikeRows(db, found, heavy, includeSuperseded)
+  if (light.length > 0) collectLikeRows(db, found, light, includeSuperseded)
   return [...found.values()]
+}
+
+function collectLikeRows(
+  db: DatabaseSync,
+  found: Map<string, MemoryRow>,
+  terms: string[],
+  includeSuperseded: boolean,
+): void {
+  try {
+    const clauses = terms.map(() => "(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')").join(" OR ")
+    const pattern = terms.flatMap((term) => {
+      const one = likePattern(term)
+      return [one, one]
+    })
+    const sql =
+      "SELECT * FROM memories WHERE " +
+      (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
+      `(${clauses}) ORDER BY importance DESC, updated_at DESC LIMIT ?`
+    for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[])) {
+      const row = mapRow(raw)
+      found.set(row.id, row)
+    }
+  } catch {
+
+  }
 }
 
 function likePattern(term: string): string {

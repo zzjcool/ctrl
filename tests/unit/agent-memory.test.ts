@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { openMemoryDb } from "../../src/memory/db.ts"
+import { migrate, openMemoryDb } from "../../src/memory/db.ts"
 import { buildTools, type MemoryEntry } from "../../src/engine/durable.ts"
 import {
   EVENT_RECALL_CHARS,
@@ -404,12 +404,14 @@ function explainQueryPlan(db: DatabaseSync, query: FtsQuery): string[] {
   return rows.map((row) => String(row.detail ?? ""))
 }
 
-test("the FTS branch puts a unary + on superseded_by so SQLite drives the join from memories_fts instead of scanning memories_superseded once per match", () => {
+test("the FTS branch forbids the superseded_by index so SQLite drives the join from memories_fts instead of scanning memories_superseded once per match", () => {
   const db = openMemoryDb(":memory:")
   try {
     seedFtsPlanCorpus(db, 240)
     const query = capturedFtsQuery(db, FTS_PLAN_QUERY)
-    assert.ok(query.sql.includes("+m.superseded_by IS NULL"), `the live filter must disable the index try: ${query.sql}`)
+    assert.ok(query.sql.includes("m.superseded_by IS NULL"), `the live filter must stay: ${query.sql}`)
+    assert.ok(query.sql.includes("NOT INDEXED"), `the join must forbid the superseded_by index: ${query.sql}`)
+    assert.ok(!query.sql.includes("+m.superseded_by"), `the unary + hack is gone: ${query.sql}`)
 
     const plan = explainQueryPlan(db, query)
     const report = plan.join(" | ")
@@ -423,15 +425,15 @@ test("the FTS branch puts a unary + on superseded_by so SQLite drives the join f
   }
 })
 
-test("the fixture is dense enough to attract the wrong plan, so dropping the unary + would move the superseded_by index back in front of memories_fts", () => {
+test("the fixture is dense enough to attract the wrong plan, so dropping the NOT INDEXED hint would move the superseded_by index back in front of memories_fts", () => {
   const db = openMemoryDb(":memory:")
   try {
     seedFtsPlanCorpus(db, 240)
     const query = capturedFtsQuery(db, FTS_PLAN_QUERY)
-    const withoutHint = { sql: query.sql.replace("+m.superseded_by", "m.superseded_by"), args: query.args }
+    const withoutHint = { sql: query.sql.replace("NOT INDEXED", ""), args: query.args }
     const plan = explainQueryPlan(db, withoutHint)
     const report = plan.join(" | ")
-    assert.ok(plan.some((detail) => detail.includes("memories_superseded")), `without the + hint the planner prefers the index: ${report}`)
+    assert.ok(plan.some((detail) => detail.includes("memories_superseded")), `without the hint the planner prefers the index: ${report}`)
     assert.ok(
       plan.findIndex((detail) => detail.includes("memories_superseded")) < plan.findIndex((detail) => detail.includes("memories_fts")),
       `the index scan comes first without the hint: ${report}`,
@@ -907,6 +909,185 @@ test("a row with no matching term is never admitted, even when it shares a synon
     assert.ok(memory.recall({ text: "lesson", limit: 5 }).length >= 1, "the literal word still resolves")
     const hits = memory.recall({ text: "哪些提案被拒绝过、为什么", limit: 8 })
     assert.deepEqual(hits, [], "zero covered characters means zero hits")
+  } finally {
+    db.close()
+  }
+})
+
+function memoryIndexCount(db: DatabaseSync): number {
+  return Number((db.prepare("SELECT count(*) AS n FROM memories_fts").get() as { n: number }).n)
+}
+
+function memoryIndexColumns(db: DatabaseSync): string[] {
+  const rows = db.prepare("PRAGMA table_info(memories_fts)").all() as Array<Record<string, unknown>>
+  return rows.map((row) => String(row.name ?? ""))
+}
+
+function blockedReindexDb(db: DatabaseSync): DatabaseSync {
+  return new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+      return (sql: string) => {
+        if (sql.includes("INSERT INTO memories_fts")) throw new Error("fts write is blocked for this test")
+        return target.prepare(sql)
+      }
+    },
+  })
+}
+
+function capturedSql(db: DatabaseSync, query: string): string[] {
+  const seen: string[] = []
+  const probe = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+      return (sql: string) => {
+        seen.push(sql)
+        return target.prepare(sql)
+      }
+    },
+  })
+  searchMemories(probe, query, { limit: 10 })
+  return seen
+}
+
+test("a fresh in-memory database indexes its first memory immediately, before any search heals it", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const written = addMemory(db, { text: "the sidecar caches the working tree cwd", kind: "fact" })
+    assert.equal(memoryIndexCount(db), 1, "the first write must land in memories_fts without waiting for a rebuild")
+    assert.deepEqual(memoryIndexColumns(db), ["body"], "the DDL column and the insert column must agree")
+    assert.deepEqual(
+      searchMemories(db, "sidecar", { limit: 5 }).map((row) => row.id),
+      [written.memory.id],
+      "the freshly indexed memory is searchable right away",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a memories_fts built with the old text column is rebuilt as body with every memory backfilled", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP TABLE IF EXISTS memories_fts")
+    db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(text, tokenize='trigram', content='')")
+    const insert = db.prepare(
+      "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    const at = "2026-11-20T08:00:00.000Z"
+    const ids = ["legacy-sidecar", "legacy-herdr", "legacy-worker"]
+    for (const id of ids) {
+      insert.run(id, "fact", `the ${id.split("-")[1]} entry was written before the column rename`, JSON.stringify(["legacy"]), 0.5, 0.8, at, at)
+    }
+    db.exec("INSERT INTO memories_fts(rowid, text) SELECT rowid, text FROM memories")
+    assert.deepEqual(memoryIndexColumns(db), ["text"], "the fixture starts on the old column name")
+    migrate(db)
+    assert.deepEqual(memoryIndexColumns(db), ["body"], "migrate must repair the column name")
+    assert.equal(memoryIndexCount(db), ids.length, "every memory is backfilled, not just the newest one")
+    assert.deepEqual(
+      searchMemories(db, "legacy", { limit: 10 }).map((row) => row.id).sort(),
+      [...ids].sort(),
+      "a record written before the rename is searchable after the repair",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed reindex keeps the index and a dirty marker heals it on the next search", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    addMemory(db, { text: "the sidecar caches the working tree cwd", kind: "fact" })
+    assert.equal(memoryIndexCount(db), 1)
+    const added = addMemory(blockedReindexDb(db), { text: "herdr agent wait settles a worker pane", kind: "fact" })
+    assert.equal(memoryIndexCount(db), 1, "a failed reindex must not drop the index")
+    assert.equal(
+      String(db.prepare("SELECT value FROM meta WHERE key = 'memories_fts_dirty'").get()?.value ?? ""),
+      "1",
+      "the failure leaves a dirty marker for the next search",
+    )
+    const hits = searchMemories(db, "herdr agent wait", { limit: 5 })
+    assert.ok(hits.some((row) => row.id === added.memory.id), "the rebuild backfills the memory whose write failed")
+    assert.equal(
+      String(db.prepare("SELECT value FROM meta WHERE key = 'memories_fts_dirty'").get()?.value ?? ""),
+      "",
+      "a successful rebuild consumes the dirty marker",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("an unusable FTS index degrades heavy terms to LIKE instead of returning nothing", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const written = addMemory(db, { text: "the sidecar caches the working tree cwd", kind: "fact" })
+    db.exec("DROP TABLE memories_fts")
+    db.exec("CREATE TABLE memories_fts(body TEXT)")
+    const stub = db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)")
+    const rows = db.prepare("SELECT rowid AS rid FROM memories").all() as Array<Record<string, unknown>>
+    for (const row of rows) stub.run(Number(row.rid), "stub")
+    assert.deepEqual(memoryIndexColumns(db), ["body"], "the stub keeps the column check happy, so only MATCH fails")
+    assert.deepEqual(
+      searchMemories(db, "sidecar", { limit: 5 }).map((row) => row.id),
+      [written.memory.id],
+      "a broken MATCH must not swallow a three-character term",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("superseded memories stay out of both the FTS and the LIKE candidate queries", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const old = addMemory(db, { text: "sidecar 工作树 缓存 cwd", kind: "fact", tags: ["sidecar"] })
+    const fresh = addMemory(db, { text: "sidecar 构建机 缓存 path", kind: "fact", tags: ["sidecar"] })
+    assert.equal(supersedeMemory(db, old.memory.id, fresh.memory.id), true)
+
+    const heavySql = capturedSql(db, "sidecar")
+    const heavyFiltered = heavySql.filter((sql) => sql.includes("memories_fts MATCH"))
+    assert.ok(heavyFiltered.length > 0, "the heavy branch still queries the FTS index")
+    assert.ok(
+      heavyFiltered.every((sql) => sql.includes("m.superseded_by IS NULL")),
+      `the heavy branch must keep the superseded filter: ${heavyFiltered.join(" | ")}`,
+    )
+    const heavy = searchMemories(db, "sidecar", { limit: 10 })
+    assert.ok(!heavy.some((row) => row.id === old.memory.id), "the heavy branch must not recall a superseded row")
+    assert.ok(heavy.some((row) => row.id === fresh.memory.id), "the replacement is still recalled")
+
+    const lightSql = capturedSql(db, "工作")
+    const lightFiltered = lightSql.filter((sql) => sql.includes("LIKE"))
+    assert.ok(lightFiltered.length > 0, "a two-character query still takes the LIKE branch")
+    assert.ok(
+      lightFiltered.every((sql) => sql.includes("superseded_by IS NULL")),
+      `the LIKE branch must keep the superseded filter: ${lightFiltered.join(" | ")}`,
+    )
+    const light = searchMemories(db, "工作", { limit: 10 })
+    assert.ok(!light.some((row) => row.id === old.memory.id), "the LIKE branch must not recall a superseded row")
+
+    const all = searchMemories(db, "sidecar", { limit: 10, includeSuperseded: true })
+    assert.ok(all.some((row) => row.id === old.memory.id), "includeSuperseded still reaches the superseded chain")
+  } finally {
+    db.close()
+  }
+})
+
+test("ensureMemoryIndex rebuilds when the index row count drifts from memories", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const written = addMemory(db, { text: "the sidecar caches the working tree cwd", kind: "fact" })
+    db.exec("DROP TABLE memories_fts")
+    db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
+    assert.equal(memoryIndexCount(db), 0, "the fixture starts with an empty index on the right column")
+    assert.equal(ensureMemoryIndex(db), true)
+    assert.equal(memoryIndexCount(db), 1)
+    assert.deepEqual(
+      searchMemories(db, "sidecar", { limit: 5 }).map((row) => row.id),
+      [written.memory.id],
+    )
   } finally {
     db.close()
   }
