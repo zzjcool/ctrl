@@ -19,7 +19,7 @@ import { beginSlow, timed, type SlowSpan } from "../server/slow-op.ts"
 export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
 export const DEFAULT_LLM_BASE_URL = "http://localhost:3425/v1"
-export const DEFAULT_MAX_TOKENS = 2048
+export const DEFAULT_MAX_TOKENS = 8192
 
 export const MODEL_INHERIT = "inherit"
 
@@ -75,7 +75,7 @@ export interface ChatCompletionsClientOptions {
 
   fetch?: typeof fetch
 
-  sleep?: (milliseconds: number) => Promise<void>
+  sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>
 
   attempts?: number
 
@@ -90,6 +90,8 @@ export interface ChatCompletionsClientOptions {
   reasoningEffort?: string | (() => string | undefined)
 
   maxTokens?: number
+
+  streamUsage?: boolean
 
   identity?: { agent?: string; task?: string }
 }
@@ -112,16 +114,19 @@ export function identityHeaders(identity: { agent?: string; task?: string } | un
   }
 }
 
-const REASONING_EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const
-
 const STREAM_DONE = "[DONE]"
+
+interface ClientTrace {
+  task: string
+  head: string
+}
 
 function normalizeEffort(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const effort = value.trim().toLowerCase()
   if (effort === "") return undefined
-  if (!(REASONING_EFFORTS as readonly string[]).includes(effort)) {
-    throw new Error(`Invalid reasoning effort "${value}": expected one of ${REASONING_EFFORTS.join(", ")}`)
+  if (!(REASONING_EFFORT_VALUES as readonly string[]).includes(effort)) {
+    throw new Error(`Invalid reasoning effort "${value}": expected one of ${REASONING_EFFORT_VALUES.join(", ")}`)
   }
   return effort
 }
@@ -152,15 +157,15 @@ export function createChatCompletionsClient(
   const currentEffort = (): string | undefined =>
     typeof effortSource === "function" ? normalizeEffort(effortSource()) : staticEffort
   const defaultMaxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS
+  const streamUsage = opts.streamUsage !== false
+  const trace: ClientTrace = { task: opts.identity?.task ?? "turn", head: "" }
 
   return {
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
       const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
-      cacheTask = opts.identity?.task ?? "turn"
-      cacheTask = opts.identity?.task ?? "turn"
-      const payload = serializeRequest(body)
+      const payload = serializeRequest(body, trace)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
@@ -199,12 +204,14 @@ export function createChatCompletionsClient(
               } catch {
                 lastError = new Error(`Invalid LLM response: malformed JSON: ${clipBody(read.text)}`)
               }
-              if (payload !== undefined) return parseResponse(payload, read.text)
+              if (payload !== undefined) return parseResponse(payload, read.text, trace)
             }
           }
         }
 
-        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError)
+        if (attempt < policy.attempts) {
+          await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
+        }
       }
 
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
@@ -213,11 +220,13 @@ export function createChatCompletionsClient(
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
-      const body: ChatCompletionRequestBody = {
+      const withUsage = (includeUsage: boolean): ChatCompletionRequestBody => ({
         ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens),
         stream: true,
-      }
-      const payload = serializeRequest(body)
+        ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+      })
+      let includeUsage = streamUsage
+      let payload = serializeRequest(withUsage(includeUsage), trace)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
 
@@ -247,11 +256,16 @@ export function createChatCompletionsClient(
           if (!response.ok) {
             ttfb.end()
             const failure = await httpFailure(response, endpoint)
+            if (includeUsage && streamOptionsRefused(failure) && attempt < policy.attempts) {
+              includeUsage = false
+              payload = serializeRequest(withUsage(false), trace)
+              continue
+            }
             if (!failure.retryable) throw failure
             lastError = failure
           } else {
             try {
-              return await readStreamResponse(response, onDelta, ttfb)
+              return await readStreamResponse(response, onDelta, trace, ttfb)
             } catch (error) {
               if (req.signal?.aborted) throw new Error("LLM request aborted")
               lastError = error instanceof Error ? error : new Error(String(error))
@@ -259,7 +273,9 @@ export function createChatCompletionsClient(
           }
         }
 
-        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError)
+        if (attempt < policy.attempts) {
+          await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
+        }
       }
 
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
@@ -293,6 +309,7 @@ interface ChatCompletionRequestBody {
   tools?: Record<string, unknown>[]
   reasoning_effort?: string
   stream?: boolean
+  stream_options?: { include_usage: boolean }
 }
 
 function toRequestBody(
@@ -346,7 +363,7 @@ function toProviderTool(tool: LlmToolSpec): Record<string, unknown> {
   }
 }
 
-function parseResponse(payload: unknown, raw?: string): LlmResponse {
+function parseResponse(payload: unknown, raw: string | undefined, trace: ClientTrace): LlmResponse {
   const context = raw === undefined ? "" : `: ${clipBody(raw)}`
   if (typeof payload !== "object" || payload === null) {
     throw new Error(`Invalid LLM response: expected an object${context}`)
@@ -362,7 +379,7 @@ function parseResponse(payload: unknown, raw?: string): LlmResponse {
     throw new Error(`Invalid LLM response: missing message${context}`)
   }
   const message = rawMessage as Record<string, unknown>
-  const usage = parseUsage(response.usage)
+  const usage = parseUsage(response.usage, trace.task)
   const toolCalls = Array.isArray(message.tool_calls)
     ? message.tool_calls.map(parseToolCall)
     : []
@@ -415,10 +432,7 @@ function parseToolArguments(value: unknown): Record<string, unknown> {
   }
 }
 
-let cacheTask = "turn"
-let lastHead = ""
-
-function parseUsage(value: unknown, task = cacheTask): LlmUsage {
+function parseUsage(value: unknown, task: string): LlmUsage {
   if (typeof value !== "object" || value === null) {
     return { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   }
@@ -446,6 +460,10 @@ function finiteNumber(value: unknown, fallback = 0): number {
 export function isRetryableStatus(status: number, kind?: LlmFailureKind): boolean {
   if (kind === "quota") return false
   return status === 408 || status === 429 || (status >= 500 && status < 600)
+}
+
+export function streamOptionsRefused(error: LlmHttpError): boolean {
+  return error.status === 400 && /stream_options|include_usage/i.test(error.body)
 }
 
 function scalarField(payload: Record<string, unknown>, field: string): string | undefined {
@@ -557,7 +575,7 @@ function dumpRequest(payload: string): void {
   }
 }
 
-function serializeRequest(body: ChatCompletionRequestBody): string {
+function serializeRequest(body: ChatCompletionRequestBody, trace: ClientTrace): string {
   let payload = ""
   const out = timed("turn.request", () => {
     payload = JSON.stringify(body)
@@ -565,9 +583,9 @@ function serializeRequest(body: ChatCompletionRequestBody): string {
   }, () => ({ bytes: Buffer.byteLength(payload) }))
   dumpRequest(payload)
   const head = createHash("sha1").update(payload.slice(0, 4096)).digest("hex").slice(0, 10)
-  const headChanged = head !== lastHead
-  lastHead = head
-  process.env.CTRL_CACHE_LOG === "1" && process.stderr.write(`ctrl: llm.head ${head}${headChanged ? " (changed)" : ""}\n`)
+  const headChanged = head !== trace.head
+  trace.head = head
+  process.env.CTRL_CACHE_LOG === "1" && process.stderr.write(`ctrl: llm.head task=${trace.task} ${head}${headChanged ? " (changed)" : ""}\n`)
   return out
 }
 
@@ -618,9 +636,14 @@ interface StreamState {
   done: boolean
 }
 
-async function readStreamResponse(response: Response, onDelta: LlmDelta, ttfb?: SlowSpan): Promise<LlmResponse> {
+async function readStreamResponse(
+  response: Response,
+  onDelta: LlmDelta,
+  trace: ClientTrace,
+  ttfb?: SlowSpan,
+): Promise<LlmResponse> {
   const contentType = response.headers.get("content-type") ?? ""
-  if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta, ttfb)
+  if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta, trace, ttfb)
   const reader = response.body?.getReader()
   if (reader === undefined) {
     ttfb?.end()
@@ -656,7 +679,7 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta, ttfb?: 
       while (cut >= 0) {
         const line = buffer.slice(0, cut)
         buffer = buffer.slice(cut + 1)
-        if (readStreamLine(line, state, onDelta)) break
+        if (readStreamLine(line, state, onDelta, trace)) break
         cut = buffer.indexOf("\n")
       }
       const parseMs = hrNow() - parseStart
@@ -664,7 +687,7 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta, ttfb?: 
       maxMs = Math.max(maxMs, parseMs)
       waitStart = hrNow()
     }
-    if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta)
+    if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta, trace)
   } catch (error) {
     sse.end({ chunks, sumMs, maxMs, maxGapMs })
     throw new Error(`${describeError(error)} [${partialSummary(state)}]`)
@@ -687,12 +710,17 @@ async function readStreamResponse(response: Response, onDelta: LlmDelta, ttfb?: 
     text: state.text,
     ...(state.thinking !== "" ? { thinking: state.thinking } : {}),
     toolCalls,
-    usage: state.usage ?? parseUsage(undefined),
+    usage: state.usage ?? parseUsage(undefined, trace.task),
     finishReason: state.finishReason ?? "unknown",
   }
 }
 
-async function readWholeResponse(response: Response, onDelta: LlmDelta, ttfb?: SlowSpan): Promise<LlmResponse> {
+async function readWholeResponse(
+  response: Response,
+  onDelta: LlmDelta,
+  trace: ClientTrace,
+  ttfb?: SlowSpan,
+): Promise<LlmResponse> {
   const read = await readResponseText(response)
   ttfb?.end()
   if (!read.ok) throw read.error
@@ -702,13 +730,13 @@ async function readWholeResponse(response: Response, onDelta: LlmDelta, ttfb?: S
   } catch {
     throw new Error(`Invalid LLM response: malformed JSON: ${clipBody(read.text)}`)
   }
-  const parsed = parseResponse(payload, read.text)
+  const parsed = parseResponse(payload, read.text, trace)
   if (parsed.thinking !== undefined && parsed.thinking !== "") onDelta(parsed.thinking, { kind: "thinking" })
   if (parsed.text !== "") onDelta(parsed.text)
   return parsed
 }
 
-function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta): boolean {
+function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta, trace: ClientTrace): boolean {
   const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
   if (line === "" || line.startsWith(":")) return false
   if (!line.startsWith("data:")) return false
@@ -724,13 +752,19 @@ function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta): boo
   } catch {
     throw new Error(`Invalid LLM response: malformed JSON in stream chunk: ${clipBody(data)}`)
   }
-  applyStreamChunk(payload, state, onDelta, data)
+  applyStreamChunk(payload, state, onDelta, data, trace)
   return false
 }
 
-function applyStreamChunk(payload: unknown, state: StreamState, onDelta: LlmDelta, raw: string): void {
+function applyStreamChunk(
+  payload: unknown,
+  state: StreamState,
+  onDelta: LlmDelta,
+  raw: string,
+  trace: ClientTrace,
+): void {
   if (!isRecord(payload)) throw new Error(`Invalid LLM response: malformed chunk: ${clipBody(raw)}`)
-  if (isRecord(payload.usage)) state.usage = parseUsage(payload.usage)
+  if (isRecord(payload.usage)) state.usage = parseUsage(payload.usage, trace.task)
   const choice = Array.isArray(payload.choices) ? payload.choices[0] : undefined
   if (!isRecord(choice)) return
   if (typeof choice.finish_reason === "string" && choice.finish_reason !== "") {
@@ -787,9 +821,11 @@ export async function waitBeforeRetry(
   baseDelayMs: number,
   maxDelayMs: number,
   random: () => number,
-  sleep: (milliseconds: number) => Promise<void>,
+  sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>,
   lastError?: Error,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted === true) throw new Error("LLM request aborted")
   const retryAfterMs = retryAfterDelay(lastError)
   const randomValue = Math.min(1, Math.max(0, random()))
   const backoff = Math.min(baseDelayMs * 2 ** (attempt - 1) * (0.5 + randomValue), maxDelayMs)
@@ -798,13 +834,49 @@ export async function waitBeforeRetry(
   const status = lastError instanceof LlmHttpError ? String(lastError.status) : "network"
   const retryAfter = retryAfterMs === undefined ? "no" : String(Math.round(retryAfterMs))
   process.stderr.write(`ctrl: llm.retry attempt=${attempt} status=${status} waitMs=${Math.round(waitMs)} retryAfter=${retryAfter}\n`)
-  await sleep(waitMs)
+  await sleepWithin(sleep, waitMs, signal)
+}
+
+async function sleepWithin(
+  sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>,
+  milliseconds: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal === undefined) {
+    await sleep(milliseconds)
+    return
+  }
+  let listener: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    listener = () => reject(new Error("LLM request aborted"))
+    signal.addEventListener("abort", listener, { once: true })
+  })
+  try {
+    await Promise.race([sleep(milliseconds, signal), aborted])
+  } finally {
+    if (listener !== undefined) signal.removeEventListener("abort", listener)
+  }
 }
 
 function normalizeAttempts(value: number): number {
   return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 3
 }
 
-async function delay(milliseconds: number): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
+async function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) {
+    await new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
+    return
+  }
+  if (signal.aborted) throw new Error("LLM request aborted")
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error("LLM request aborted"))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, milliseconds)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
 }

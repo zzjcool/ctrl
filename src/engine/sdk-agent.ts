@@ -246,6 +246,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         attempts += 1
         emptyResponses += 1
         if (live !== undefined) resetStream(live)
+        opts.onDelta?.("", { reset: true })
         response = await runOnce()
         usage = addUsage(usage, response.usage)
       }

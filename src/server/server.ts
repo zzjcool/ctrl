@@ -67,7 +67,7 @@ import {
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import { createSettingLlmFactory } from "./llm-factory.ts"
-import { applySecurityHeaders, refuseUnsafeRequest, sendJson, serveStatic } from "./http.ts"
+import { applySecurityHeaders, hostNamesAllowed, refuseUnsafeRequest, sendJson, serveStatic } from "./http.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
@@ -333,8 +333,8 @@ function bootTrace(stage: string): void {
   console.error(`ctrl: boot ${stage} +${process.uptime().toFixed(2)}s`)
 }
 
-export function pumpQueueOnSettingsChange(runner: JobRunner): void {
-  onSettingsChange(() => {
+export function pumpQueueOnSettingsChange(runner: JobRunner): () => void {
+  return onSettingsChange(() => {
     runner.pumpQueue()
   })
 }
@@ -670,7 +670,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
   })
 
-  pumpQueueOnSettingsChange(runner)
+  const stopSettingsPump = pumpQueueOnSettingsChange(runner)
 
   const ctx: AppContext = {
     root,
@@ -679,6 +679,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     workspace,
     maxSteps,
     defaultModel,
+    allowedHosts: hostNamesAllowed([config.host], env),
+    stopSettingsPump,
     jobs: runner,
     get jobTimeoutMinutes(): number {
       return getIntSetting("jobTimeoutMinutes")
@@ -1099,8 +1101,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           settingOverride("schedulerTickMs") ?? positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
       },
     )
-    ctx.scheduler.tick()
-    setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
   }
 
   retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
@@ -1166,6 +1166,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     wake: (job) => ctx.wake.notify(job),
     warn: (line) => process.stderr.write(`${line}\n`),
   })
+  if (ctx.scheduler !== undefined) {
+    setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
+    ctx.scheduler.tick()
+  }
   return ctx
 }
 
@@ -1316,6 +1320,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.heartbeat.stop()
       ctx.scheduler?.stop()
       setProposalFocusListener(undefined)
+      ctx.stopSettingsPump?.()
       if (sweepTimer !== undefined) {
         clearInterval(sweepTimer)
         if (retryTimer !== undefined) {
@@ -1326,23 +1331,28 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       }
 
       ctx.dreams.stopTimer()
-      await closeStepWithin({ label: "dream settle", run: () => ctx.dreams.settle() }, closeTimeoutMs, warn)
+      try {
+        await closeStepWithin({ label: "dream settle", run: () => ctx.dreams.settle() }, closeTimeoutMs, warn)
 
-      await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)
-      await closeStepWithin(
-        {
-          label: "http server close",
-          run: () =>
-            new Promise<void>((resolve) => {
-              server.closeAllConnections()
-              server.close(() => resolve())
-            }),
-        },
-        closeTimeoutMs,
-        warn,
-      )
-
-      ctx.memory.close()
+        await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)
+      } finally {
+        try {
+          await closeStepWithin(
+            {
+              label: "http server close",
+              run: () =>
+                new Promise<void>((resolve) => {
+                  server.closeAllConnections()
+                  server.close(() => resolve())
+                }),
+            },
+            closeTimeoutMs,
+            warn,
+          )
+        } finally {
+          ctx.memory.close()
+        }
+      }
     },
   }
 }
@@ -1356,7 +1366,7 @@ async function handleRequest(
   try {
     applySecurityHeaders(response)
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
-    if (refuseUnsafeRequest(request, response, pathname)) return
+    if (refuseUnsafeRequest(request, response, pathname, ctx.allowedHosts)) return
     if (await handleApiRequest(request, response, ctx)) return
 
     if (pathname.startsWith(MEDIA_PREFIX)) {

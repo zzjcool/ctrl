@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { deleteMeta, deleteMetaPrefix, readMetaPrefix, writeMetaMany } from "../memory/db.ts"
+import { deleteMeta, deleteMetaPrefix, readMeta, readMetaPrefix, writeMetaMany } from "../memory/db.ts"
 import { SETTING_SPECS, settingSpec } from "./registry.ts"
 import type {
   SettingBlock,
@@ -278,13 +278,23 @@ export function setSettings(db: DatabaseSync | undefined, patch: Record<string, 
 
 export function deleteSetting(db: DatabaseSync | undefined, key: string): SettingView {
   const spec = requireSpec(key)
+  const stored = db === undefined ? false : readMeta(db, settingDbKey(spec.key)) !== undefined
   if (db !== undefined) deleteMeta(db, settingDbKey(spec.key))
-  cache.delete(spec.key)
+  const cached = cache.delete(spec.key)
+  if (stored || cached) notifySettingsChange([spec.key])
   return describeSetting(spec)
 }
 
 export function resetSettings(db: DatabaseSync | undefined): SettingView[] {
-  if (db !== undefined) deleteMetaPrefix(db, SETTING_PREFIX)
+  const changed = new Set<string>(cache.keys())
+  if (db !== undefined) {
+    for (const stored of Object.keys(readMetaPrefix(db, SETTING_PREFIX))) {
+      const key = stored.slice(SETTING_PREFIX.length)
+      if (settingSpec(key) !== undefined) changed.add(key)
+    }
+    deleteMetaPrefix(db, SETTING_PREFIX)
+  }
   cache.clear()
+  notifySettingsChange([...changed])
   return describeSettings()
 }
