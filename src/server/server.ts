@@ -365,6 +365,7 @@ export interface JobExitWiring {
   settleFocus?: (job: JobView) => void
   notifyScheduler: () => void
   wake: (job: JobView) => void
+  isSelfEdit?: (jobId: string) => boolean
   warn: (line: string) => void
 }
 
@@ -526,6 +527,7 @@ export function createSchedulerDispatch(
 
 export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
   return async (job) => {
+    const quiet = job.neverStarted === true && wiring.isSelfEdit?.(job.id) !== true
     let proposal: Proposal | undefined
     try {
       proposal = await wiring.handleExit(job)
@@ -547,7 +549,7 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
         wiring.warn(`ctrl: could not notify the scheduler about job ${job.id}: ${errorMessage(error)}`)
       }
       try {
-        wiring.wake(job)
+        if (!quiet) wiring.wake(job)
       } catch (error) {
         wiring.warn(`ctrl: could not deliver the wake for job ${job.id}: ${errorMessage(error)}`)
       }
@@ -1164,6 +1166,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     notifyScheduler: () => notifyScheduler(ctx, "job"),
     wake: (job) => ctx.wake.notify(job),
+    isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId),
     warn: (line) => process.stderr.write(`${line}\n`),
   })
   if (ctx.scheduler !== undefined) {

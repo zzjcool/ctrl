@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { readFileSync, rmSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -13,6 +14,7 @@ import {
   MAX_OUTPUT_CHARS,
   countRunning,
   isProcessAlive,
+  isProcessGroupAlive,
   jobPaths,
   listJobs,
   newJobId,
@@ -1168,4 +1170,117 @@ test("a huge worker log is read from its tail instead of the whole file", async 
   assert.match(log.text, /last line/)
   assert.equal(log.truncated, true)
   await rm(work, { recursive: true, force: true })
+})
+
+test("cancelling a queued job still tells the exit handler", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  seedSettings({ maxWorkers: 1 })
+  const home = await scratchDir("ctrl-jobs-cancel-exit-")
+  const exited: JobView[] = []
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    piProvider: "any-endpoint",
+    model: "test-model",
+    thinking: "max",
+    onExit: (job) => {
+      exited.push(job)
+    },
+  })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    runner.delegate({ task: "cancel exit holder" }, work)
+    const waiting = runner.delegate({ task: "cancel exit me" }, work)
+    assert.equal(waiting.state, "queued")
+
+    const stop = jobTool(runner, "job_stop")
+    const cancelled = await stop.execute({ id: waiting.id as string }, toolContext(work))
+    assert.equal(cancelled.ok, true, cancelled.output)
+
+    const told = exited.filter((job) => job.id === waiting.id)
+    assert.equal(told.length, 1, "one queued cancel is one exit")
+    assert.equal(told[0]?.state, "killed")
+    assert.equal(told[0]?.signal, "SIGTERM")
+    assert.equal(told[0]?.neverStarted, true, "the exit handler can see this job never ran")
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("a queued job that cannot start still tells the exit handler", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  const home = await scratchDir("ctrl-jobs-broken-exit-")
+  const work = await scratchDir("ctrl-jobs-work-")
+  const broken = "20261124T140000Z-brokex"
+  await seedJobIn(home, broken, { queuedAt: Date.now(), pid: 0, cwd: work, task: "cannot start" })
+  await mkdir(jobPaths(home, broken).logPath)
+
+  const exited: JobView[] = []
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    model: "test-model",
+    thinking: "max",
+    onExit: (job) => {
+      exited.push(job)
+    },
+  })
+  try {
+    assert.deepEqual(runner.pumpQueue(), [])
+    const told = exited.filter((job) => job.id === broken)
+    assert.equal(told.length, 1, "a start failure is one exit")
+    assert.equal(told[0]?.state, "failed")
+    assert.equal(told[0]?.neverStarted, true, "the exit handler can see this job never ran")
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("a child the runner still holds keeps its worker slot when disk disagrees", async () => {
+  setEnv({ FAKE_PI_SLEEP: "30" })
+  seedSettings({ maxWorkers: 1 })
+  const home = await scratchDir("ctrl-jobs-slot-")
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    piProvider: "any-endpoint",
+    model: "test-model",
+    thinking: "max",
+  })
+  const work = await scratchDir("ctrl-jobs-work-")
+  try {
+    const holder = runner.delegate({ task: "slot holder" }, work)
+    assert.equal(holder.state, "running")
+    updateJobMeta(home, holder.id as string, { exitedAt: new Date().toISOString(), code: 0, signal: null })
+    assert.equal(countRunning(home), 0, "the disk alone says the slot is free")
+
+    const waiting = runner.delegate({ task: "slot waiter" }, work)
+    assert.equal(waiting.state, "queued", "the live child still occupies the slot")
+  } finally {
+    await drainJobs(runner, home)
+  }
+})
+
+test("the process group probe sees a child that outlived its leader", async () => {
+  const leader = spawn("/bin/sh", ["-c", "sleep 30 & exit 0"], { detached: true, stdio: "ignore" })
+  const pid = leader.pid ?? 0
+  assert.ok(pid > 0)
+  leader.unref()
+  try {
+    const exitedAt = Date.now() + 5_000
+    while (isProcessAlive(pid) && Date.now() < exitedAt) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(isProcessAlive(pid), false, "the leader is gone")
+    assert.equal(isProcessGroupAlive(pid), true, "the lingering child keeps the group alive")
+
+    process.kill(-pid, "SIGKILL")
+    const killedAt = Date.now() + 5_000
+    while (isProcessGroupAlive(pid) && Date.now() < killedAt) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(isProcessGroupAlive(pid), false, "killing the group clears the probe")
+  } finally {
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {
+
+    }
+  }
 })

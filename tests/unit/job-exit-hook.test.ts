@@ -122,3 +122,35 @@ test("the runner wires its exit callback through the ordered handler", () => {
   assert.match(source, /notifyScheduler: \(\) => notifyScheduler\(ctx, "job"\)/, "the job exit must notify the scheduler")
   assert.match(source, /wake: \(job\) => ctx\.wake\.notify\(job\)/, "the job exit must still wake the agent")
 })
+
+test("a job that never started settles and notifies without waking anyone", async () => {
+  const steps: string[] = []
+  const rec = recorder({
+    handleExit: async () => {
+      steps.push("exit")
+      return undefined
+    },
+    settleFocus: () => {
+      steps.push("settle")
+    },
+  })
+  const handler = jobExitHandler(rec.wiring)
+  assert.equal(await handler({ ...JOB, neverStarted: true }), undefined)
+  assert.deepEqual(steps, ["exit", "settle"], "the gate and the focus still hear about it")
+  assert.deepEqual(rec.order, ["scheduler"], "a cancelled queue entry is not something to narrate")
+  assert.equal(rec.warnings.length, 0, JSON.stringify(rec.warnings))
+})
+
+test("a self-edit job that never started still wakes, because its branch needs a report", async () => {
+  const rec = recorder({ isSelfEdit: () => true })
+  const handler = jobExitHandler(rec.wiring)
+  assert.equal(await handler({ ...JOB, neverStarted: true }), undefined)
+  assert.deepEqual(rec.order, ["scheduler", "wake"])
+})
+
+test("a started job keeps its wake even when the self-edit probe misses", async () => {
+  const rec = recorder({ isSelfEdit: () => false })
+  const handler = jobExitHandler(rec.wiring)
+  assert.equal(await handler(JOB), undefined)
+  assert.deepEqual(rec.order, ["scheduler", "wake"])
+})

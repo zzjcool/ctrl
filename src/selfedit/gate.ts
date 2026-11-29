@@ -261,6 +261,7 @@ export class SelfEditGate {
   private readonly audit: MergeRecorder
   private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
+  private readonly settling = new Set<string>()
   private restartQueued = false
   private restartDeferrals = 0
 
@@ -312,11 +313,27 @@ export class SelfEditGate {
   }
 
   get busy(): boolean {
+    const stale = this.reapStale()
+    if (stale.length > 0) void this.dropStale(stale)
     return this.pending.size > 0
   }
 
   activeJobId(): string | undefined {
     return this.pending.keys().next().value
+  }
+
+  claims(jobId: string): boolean {
+    const key = jobId.trim()
+    if (key === "") return false
+    if (this.pending.has(key)) return true
+    const db = this.db
+    if (db === undefined) return false
+    try {
+      return getPendingEdit(db, key) !== undefined
+    } catch (error) {
+      this.warn(`could not read the pending self-edit for ${key}: ${errorMessage(error)}`)
+      return false
+    }
   }
 
   list(): Proposal[] {
@@ -339,6 +356,8 @@ export class SelfEditGate {
   async start(task: string, opts: SelfEditStartOptions = {}): Promise<SelfEditStart> {
     const trimmed = task.trim()
     if (trimmed === "") return { ok: false, output: "self_edit requires a non-empty task" }
+    const stale = this.reapStale()
+    if (stale.length > 0) await this.dropStale(stale)
     if (this.busy) {
       return { ok: false, output: `a self-edit job is still running (${this.activeJobId() ?? "unknown"}) — wait for its proposal` }
     }
@@ -412,19 +431,92 @@ export class SelfEditGate {
   }
 
   async handleExit(exit: SelfEditExit): Promise<Proposal | undefined> {
-    const pending = this.pending.get(exit.id) ?? this.recoverPending(exit.id)
-    if (pending === undefined) return undefined
+    this.settling.add(exit.id)
+    try {
+      const pending = this.pending.get(exit.id) ?? this.recoverPending(exit.id)
+      if (pending === undefined) return undefined
+      if (this.neverStarted(exit.id)) return await this.dropAbandoned(pending)
+      const task = registerTask("selfedit")
+      try {
+        return await this.settle(pending, exit)
+      } catch (error) {
+        const refused = isSettleRefused(error)
+        return this.recordFailure(pending, exit, errorMessage(error), refused)
+      } finally {
+        this.pending.delete(exit.id)
+        this.releasePending(exit.id)
+        await this.returnToBase()
+        task.unregister()
+      }
+    } finally {
+      this.settling.delete(exit.id)
+    }
+  }
+
+  private neverStarted(jobId: string): boolean {
+    const home = this.agentHome
+    if (home === undefined) return false
+    const meta = readJobMeta(home, jobId)
+    if (meta === undefined) return false
+    if (typeof meta.startedAt === "string" && meta.startedAt !== "") return false
+    return typeof meta.exitedAt === "string" && meta.exitedAt !== ""
+  }
+
+  private async leaveBranch(branch: string): Promise<void> {
+    if ((await gitBranch(this.repoRoot)) !== branch) return
+    await this.returnToBase()
+  }
+
+  private async dropAbandoned(pending: PendingEdit): Promise<undefined> {
     const task = registerTask("selfedit")
     try {
-      return await this.settle(pending, exit)
-    } catch (error) {
-      const refused = isSettleRefused(error)
-      return this.recordFailure(pending, exit, errorMessage(error), refused)
+      this.warn(`self-edit ${pending.proposalId} never started — dropping ${pending.branch} without verification`)
+      await this.leaveBranch(pending.branch)
+      await this.removeWorktreeFor(pending.branch)
+      if (await gitBranchExists(this.repoRoot, pending.branch)) {
+        const deleted = await gitDeleteBranch(this.repoRoot, pending.branch)
+        if (!deleted.ok) this.warn(`could not delete ${pending.branch}: ${clip(deleted.stderr)}`)
+      }
+      return undefined
     } finally {
-      this.pending.delete(exit.id)
-      this.releasePending(exit.id)
+      this.pending.delete(pending.jobId)
+      this.releasePending(pending.jobId)
       await this.returnToBase()
       task.unregister()
+    }
+  }
+
+  private reapStale(): PendingEdit[] {
+    const home = this.agentHome
+    if (home === undefined || this.pending.size === 0) return []
+    const stale: PendingEdit[] = []
+    for (const [jobId, pending] of this.pending) {
+      if (this.settling.has(jobId)) continue
+      const meta = readJobMeta(home, jobId)
+      if (meta === undefined) continue
+      if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") continue
+      stale.push(pending)
+    }
+    for (const pending of stale) {
+      this.pending.delete(pending.jobId)
+      this.releasePending(pending.jobId)
+      this.warn(`self-edit ${pending.proposalId} never settled — its slot is being reclaimed`)
+    }
+    return stale
+  }
+
+  private async dropStale(stale: PendingEdit[]): Promise<void> {
+    for (const pending of stale) {
+      try {
+        await this.leaveBranch(pending.branch)
+        await this.removeWorktreeFor(pending.branch)
+        if (await gitBranchExists(this.repoRoot, pending.branch)) {
+          const deleted = await gitDeleteBranch(this.repoRoot, pending.branch)
+          if (!deleted.ok) this.warn(`could not delete ${pending.branch}: ${clip(deleted.stderr)}`)
+        }
+      } catch (error) {
+        this.warn(`could not reclaim self-edit ${pending.proposalId}: ${errorMessage(error)}`)
+      }
     }
   }
 

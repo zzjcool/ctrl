@@ -11,7 +11,7 @@ import {
   countRunning,
   createJobPaths,
   isJobId,
-  isProcessAlive,
+  isProcessGroupAlive,
   jobPaths,
   listJobs,
   readJob,
@@ -171,7 +171,7 @@ export class JobRunner {
     const model = nonEmpty(input.model) ?? this.model
     const thinking = nonEmpty(input.thinking) ?? this.thinking
     const focusId = nonEmpty(input.focusId)
-    const running = countRunning(this.agentHome)
+    const running = this.runningCount()
     if (running >= this.maxWorkers) return this.enqueueJob({ task, cwd, model, thinking, ...(focusId === undefined ? {} : { focusId }) }, running)
 
     let paths: ReturnType<typeof createJobPaths>
@@ -196,7 +196,7 @@ export class JobRunner {
     if (countQueuedJobs(this.agentHome) === 0) return []
     const started: string[] = []
     for (const job of this.queuedJobs()) {
-      if (countRunning(this.agentHome) >= this.maxWorkers) break
+      if (this.runningCount() >= this.maxWorkers) break
       const reply = this.startJob({
         id: job.id,
         task: job.task,
@@ -213,6 +213,10 @@ export class JobRunner {
       this.failQueuedJob(job.id, reply.output)
     }
     return started
+  }
+
+  private runningCount(): number {
+    return Math.max(countRunning(this.agentHome), this.children.size)
   }
 
   private queuedJobs(): JobView[] {
@@ -305,7 +309,9 @@ export class JobRunner {
       })
     } catch (error) {
       process.stderr.write(`ctrl: could not mark queued job ${id} as failed: ${errorMessage(error)}\n`)
+      return
     }
+    this.notifyExit(id)
   }
 
   private startJob(input: StartJobInput): RunnerReply {
@@ -388,7 +394,7 @@ export class JobRunner {
     signalGroup(job.pid, "SIGTERM")
     const deadline = Date.now() + STOP_TIMEOUT_MS
     while (Date.now() < deadline) {
-      if (!isProcessAlive(job.pid)) {
+      if (!isProcessGroupAlive(job.pid)) {
 
         this.finalize(id, { code: null, signal: "SIGTERM" })
         return { ok: true, output: `stopped ${id}` }
@@ -398,7 +404,7 @@ export class JobRunner {
     signalGroup(job.pid, "SIGKILL")
     const hardDeadline = Date.now() + 2_000
     while (Date.now() < hardDeadline) {
-      if (!isProcessAlive(job.pid)) {
+      if (!isProcessGroupAlive(job.pid)) {
         this.finalize(id, { code: null, signal: "SIGKILL" })
         return { ok: true, output: `stopped ${id} (SIGKILL)` }
       }
@@ -421,7 +427,13 @@ export class JobRunner {
       return { ok: false, output: `could not cancel queued job ${job.id}: ${errorMessage(error)}` }
     }
     if (updated === undefined) return { ok: false, output: `could not cancel queued job ${job.id}` }
+    this.notifyExit(job.id)
     return { ok: true, output: `cancelled queued job ${job.id}` }
+  }
+
+  private notifyExit(id: string): void {
+    const job = readJob(this.agentHome, id)
+    if (job !== undefined) this.emitExit(job)
   }
 
   private finalize(id: string, exit: { code: number | null; signal: string | null }): void {
@@ -440,8 +452,7 @@ export class JobRunner {
         ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
 
-      const job = readJob(this.agentHome, id)
-      if (job !== undefined) this.emitExit(job)
+      this.notifyExit(id)
     } finally {
       this.resumeQueue()
     }
