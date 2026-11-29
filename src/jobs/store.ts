@@ -363,6 +363,19 @@ export interface JobLog {
   truncated: boolean
 }
 
+export function jobOutputBytes(agentHome: string, id: string): number {
+  if (!isJobId(id)) return 0
+  try {
+    return statSync(jobPaths(agentHome, id).logPath).size
+  } catch {
+    return 0
+  }
+}
+
+export function hasJobOutput(agentHome: string, id: string): boolean {
+  return jobOutputBytes(agentHome, id) > 0
+}
+
 export function readJobLogRaw(agentHome: string, id: string, maxBytes: number = MAX_OUTPUT_CHARS * 100): string {
   if (!isJobId(id)) return ""
   try {

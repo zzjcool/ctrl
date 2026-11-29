@@ -4,9 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { META_FILENAME } from "../../src/jobs/store.ts"
+import { LOG_FILENAME, META_FILENAME } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
+  EXITED_WITHOUT_CODE_DETAIL,
   FOCUS_TRANSITIONS,
   MAX_FOCUS_LIMIT,
   getFocus,
@@ -38,6 +39,7 @@ const LOST = "20261123T101003Z-dddddd"
 const KILLED = "20261123T101004Z-eeeeee"
 const ORPHANED = "20261123T101005Z-ffffff"
 const RUNNING = "20261123T101006Z-111111"
+const RECOVERED = "20261123T101007Z-777777"
 
 interface Bench {
   dir: string
@@ -89,6 +91,11 @@ function deadPid(): number {
   return 999_999_999
 }
 
+function writeJobLog(dir: string, id: string, text: string): void {
+  mkdirSync(path.join(dir, "jobs", id), { recursive: true })
+  writeFileSync(path.join(dir, "jobs", id, LOG_FILENAME), text)
+}
+
 function seedJobs(dir: string): void {
   writeJobMeta(dir, CLEAN, { exitedAt: "2026-11-23T10:20:00.000Z", code: 0 })
   writeJobMeta(dir, FAILED, { exitedAt: "2026-11-23T10:20:00.000Z", code: 7 })
@@ -103,6 +110,7 @@ function seedJobs(dir: string): void {
     orphanReason: "server restarted while the job was running",
   })
   writeJobMeta(dir, RUNNING, {})
+  writeJobMeta(dir, RECOVERED, { exitedAt: "2026-11-23T10:20:00.000Z", code: null, signal: null, recovered: true })
 }
 
 function waitingOn(db: DatabaseSync, id: string, text: string, refs: BlockedRef[]): FocusItem {
@@ -218,6 +226,7 @@ test("a job that is still running keeps the dependency and nothing is dispatched
 test("a job that exited non zero is not a success: the dependent is parked, never redispatched", () => {
   const h = bench()
   seedJobs(h.dir)
+  writeJobLog(h.dir, FAILED, "worker wrote a partial report before it died\n")
   const scheduler = schedulerFor(h)
   try {
     waitingOn(h.db, "foc-failed", "等 job 成功", [{ kind: "job", id: FAILED }])
@@ -244,7 +253,81 @@ test("a job that exited non zero is not a success: the dependent is parked, neve
   }
 })
 
-test("a missing exit code, a lost job and a killed job are never read as success", () => {
+test("a job that exited without a code but left its output counts as completed, so its dependent is not parked", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  writeJobLog(h.dir, RECOVERED, "审计跑完\n完整报告：五条损坏里零条成立\n")
+  const scheduler = schedulerFor(h)
+  try {
+    waitingOn(h.db, "foc-recovered", "等 job 报告", [{ kind: "job", id: RECOVERED }])
+    const source = { db: h.db, agentHome: h.dir }
+    assert.deepEqual(readJobRef(h.dir, RECOVERED), {
+      outcome: "succeeded",
+      detail: EXITED_WITHOUT_CODE_DETAIL,
+      code: null,
+    })
+    assert.deepEqual(resolveRef(source, { kind: "job", id: RECOVERED }), {
+      kind: "job",
+      id: RECOVERED,
+      met: true,
+      detail: EXITED_WITHOUT_CODE_DETAIL,
+    })
+
+    assert.equal(scheduler.tick(), true)
+    assert.deepEqual(h.dispatches, ["foc-recovered"], "the completed dependency unlocks the item")
+    const item = getFocus(h.db, "foc-recovered") as FocusItem
+    assert.equal(item.state, "open", "a job without an exit code but with its report never parks the dependent")
+    assert.equal(item.why, undefined, "no failure note is written for a completed job")
+    assert.deepEqual(item.blockedBy, [{ kind: "job", id: RECOVERED }])
+    assert.deepEqual(settleDeadDependencies(source, new Date(NOW)), [], "the sweep leaves it alone")
+  } finally {
+    scheduler.stop()
+    h.close()
+  }
+})
+
+test("a job that exited without a code and left no output is still parked", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  const scheduler = schedulerFor(h)
+  try {
+    waitingOn(h.db, "foc-silent-recovered", "等 job 结算", [{ kind: "job", id: RECOVERED }])
+    assert.deepEqual(readJobRef(h.dir, RECOVERED), { outcome: "failed", detail: "exit=?", code: null })
+
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.dispatches, [], "no output means no proof the job did anything")
+    const parked = getFocus(h.db, "foc-silent-recovered") as FocusItem
+    assert.equal(parked.state, "blocked")
+    assert.match(parked.why ?? "", /exit=\?/u)
+  } finally {
+    scheduler.stop()
+    h.close()
+  }
+})
+
+test("an orphaned job that left its output counts as completed, like any exited job without a code", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  writeJobLog(h.dir, ORPHANED, "重启前报告已经写完\n")
+  const scheduler = schedulerFor(h)
+  try {
+    waitingOn(h.db, "foc-orphan-output", "等 job 报告", [{ kind: "job", id: ORPHANED }])
+    assert.deepEqual(readJobRef(h.dir, ORPHANED), {
+      outcome: "succeeded",
+      detail: EXITED_WITHOUT_CODE_DETAIL,
+      code: null,
+    })
+
+    assert.equal(scheduler.tick(), true)
+    assert.deepEqual(h.dispatches, ["foc-orphan-output"])
+    assert.equal((getFocus(h.db, "foc-orphan-output") as FocusItem).state, "open")
+  } finally {
+    scheduler.stop()
+    h.close()
+  }
+})
+
+test("an exited job with no code and no output, a lost job and a killed job are never read as success", () => {
   const h = bench()
   seedJobs(h.dir)
   const scheduler = schedulerFor(h)
