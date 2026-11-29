@@ -120,6 +120,58 @@ export function deadDependencyNote(refs: ResolvedRef[]): string {
   return `依赖 job ${parts.join("、")} ${DEAD_DEPENDENCY_TAIL}`
 }
 
+export const BLOCKED_WHY_TAIL = "等你确认"
+
+export const BLOCKED_WHY_NO_DEPS = "blocked 但没记依赖，等你确认"
+
+export const BLOCKED_REF_UNKNOWN = "状态未知"
+
+export const BLOCKED_REF_MISSING = "丢失"
+
+export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: number = Date.now()): string {
+  if (refs.length === 0) return BLOCKED_WHY_NO_DEPS
+  const { db, agentHome } = refSource(source)
+  const parts = refs.map((ref) => `${blockedRefLabel(ref)} ${blockedRefReading(db, agentHome, ref, now)}`)
+  return `依赖 ${parts.join("、")}，${BLOCKED_WHY_TAIL}`
+}
+
+function blockedRefLabel(ref: BlockedRef): string {
+  if (ref.kind === "user") return `user ${ref.note}`
+  if (ref.kind === "signal") return `signal ${ref.name}`
+  return `${ref.kind} ${ref.id}`
+}
+
+function blockedRefReading(
+  db: DatabaseSync,
+  agentHome: string | undefined,
+  ref: BlockedRef,
+  now: number,
+): string {
+  if (ref.kind === "job") {
+    if (agentHome === undefined) return BLOCKED_REF_UNKNOWN
+    const reading = readJobRef(agentHome, ref.id)
+    return reading.outcome === "missing" ? BLOCKED_REF_MISSING : reading.detail
+  }
+  const detail = resolveRef(db, ref, now).detail
+  return detail === "missing" ? BLOCKED_REF_MISSING : detail
+}
+
+function blockedTicketWhy(input: {
+  db: DatabaseSync
+  agentHome: string | undefined
+  state: FocusState
+  refs: BlockedRef[]
+  why: string | undefined
+  existingWhy: string | undefined
+  now: Date
+}): string | null {
+  const merged = mergeFocusField(input.why, input.existingWhy)
+  if (input.state !== "blocked" || merged !== null) return merged
+  const source: RefContext =
+    input.agentHome === undefined ? { db: input.db } : { db: input.db, agentHome: input.agentHome }
+  return blockedWhyNote(source, input.refs, input.now.getTime())
+}
+
 export interface BlockedEvaluation {
   ready: boolean
   blockedBy: ResolvedRef[]
@@ -196,6 +248,8 @@ export interface UpsertFocusInput {
 
   source?: string
   seq?: number
+
+  agentHome?: string
 
   now?: Date
 }
@@ -623,6 +677,118 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
   return settled
 }
 
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled"] as const
+export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
+
+export interface TicketReconcileChange {
+  id: string
+  rule: TicketReconcileRule
+  from: FocusState
+  to: FocusState
+}
+
+export interface TicketReconcileResult {
+  changed: TicketReconcileChange[]
+  whyFilled: number
+}
+
+export interface TicketReconcileInput {
+  db: DatabaseSync
+  agentHome: string
+  now?: Date
+}
+
+export function reconcileTickets(input: TicketReconcileInput): TicketReconcileResult {
+  const { db, agentHome } = input
+  const now = input.now ?? new Date()
+  const source: RefContext = { db, agentHome }
+  const rows = db
+    .prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+    .all() as unknown[]
+  const changed: TicketReconcileChange[] = []
+  let whyFilled = 0
+  for (const raw of rows) {
+    const item = mapRow(raw)
+    if (item.state === "doing") {
+      const settled = reconcileExitedTicket(db, agentHome, item, now)
+      if (settled !== undefined) changed.push(settled)
+      continue
+    }
+    if (item.state !== "blocked") continue
+    const refs = item.blockedBy ?? []
+    const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
+    const jobs = refs.flatMap((ref) =>
+      ref.kind === "job" ? [{ id: ref.id, reading: readJobRef(agentHome, ref.id) }] : [],
+    )
+    const succeeded = jobs.filter((job) => job.reading.outcome === "succeeded")
+    const allMet = refs.length > 0 && resolved.every((ref) => ref.met)
+    if (allMet && succeeded.length > 0) {
+      const evidence = mergeEvidence(item.evidence, [
+        ...jobs.map((job) => ({ kind: "job" as const, id: job.id })),
+        ...succeeded.map(() => "exit=0"),
+      ])
+      if (writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) {
+        changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "done" })
+      }
+      continue
+    }
+    if (cleanFocusField(item.why) !== undefined) continue
+    const note = blockedWhyNote(source, refs, now.getTime())
+    if (writeReconciledTicket(db, item, { state: "blocked", why: note, evidence: item.evidence ?? [] }, now)) {
+      whyFilled += 1
+      changed.push({ id: item.id, rule: "why-filled", from: "blocked", to: "blocked" })
+    }
+  }
+  return { changed, whyFilled }
+}
+
+function reconcileExitedTicket(
+  db: DatabaseSync,
+  agentHome: string,
+  item: FocusItem,
+  now: Date,
+): TicketReconcileChange | undefined {
+  const jobs = (item.blockedBy ?? []).flatMap((ref) =>
+    ref.kind === "job" ? [{ id: ref.id, reading: readJobRef(agentHome, ref.id) }] : [],
+  )
+  if (jobs.length === 0) return undefined
+  if (jobs.some((job) => job.reading.outcome === "missing" || jobRefPending(job.reading.outcome))) {
+    return undefined
+  }
+  const target = jobs.find((job) => job.reading.outcome !== "succeeded") ?? jobs[0]
+  const settled = settleTicketIfExited(db, { agentHome, focusId: item.id, jobId: target.id, now })
+  if (settled === undefined) return undefined
+  return { id: item.id, rule: "exited", from: item.state, to: settled.state }
+}
+
+function writeReconciledTicket(
+  db: DatabaseSync,
+  item: FocusItem,
+  next: { state: FocusState; why: string | null; evidence: FocusEvidence[] },
+  now: Date,
+): boolean {
+  const evidence = evidenceJson(next.evidence)
+  const blockedBy = blockedByJson(item.blockedBy ?? [])
+  const why = cleanFocusField(item.why) ?? null
+  if (
+    item.state === next.state &&
+    why === next.why &&
+    evidenceJson(item.evidence ?? []) === evidence &&
+    blockedByJson(item.blockedBy ?? []) === blockedBy
+  ) {
+    return false
+  }
+  db.prepare("UPDATE focus SET state = ?, updated_at = ?, why = ?, evidence = ?, blocked_by = ? WHERE id = ?").run(
+    next.state,
+    now.toISOString(),
+    next.why,
+    evidence,
+    blockedBy,
+    item.id,
+  )
+  return true
+}
+
 export function evaluateBlocked(item: FocusItem, refs: ResolvedRef[]): BlockedEvaluation {
   const declared = item.blockedBy ?? []
   const short = declared.length > refs.length
@@ -768,7 +934,15 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         input.seq ?? existing.seq ?? null,
         nextEvidence,
         mergeFocusField(accept, existing.accept),
-        mergeFocusField(why, existing.why),
+        blockedTicketWhy({
+          db,
+          agentHome: input.agentHome,
+          state: state ?? existing.state,
+          refs,
+          why,
+          existingWhy: existing.why,
+          now,
+        }),
         mergeFocusField(reason, existing.reason),
         blockedByJson(refs),
         parent ?? existing.parent ?? null,
@@ -808,7 +982,15 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       input.seq ?? null,
       evidenceJson(evidence ?? []),
       accept ?? null,
-      why ?? null,
+      blockedTicketWhy({
+        db,
+        agentHome: input.agentHome,
+        state: state ?? DEFAULT_FOCUS_STATE,
+        refs: freshRefs,
+        why,
+        existingWhy: undefined,
+        now,
+      }),
       reason ?? null,
       blockedByJson(freshRefs),
       parent ?? null,
@@ -850,7 +1032,15 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     input.seq ?? null,
     evidenceJson(evidence ?? []),
     accept ?? null,
-    why ?? null,
+    blockedTicketWhy({
+      db,
+      agentHome: input.agentHome,
+      state: state ?? DEFAULT_FOCUS_STATE,
+      refs: freshRefs,
+      why,
+      existingWhy: undefined,
+      now,
+    }),
     reason ?? null,
     blockedByJson(freshRefs),
     parent ?? null,
@@ -1049,7 +1239,15 @@ function reuseFocus(
     next.input.seq ?? twin.seq ?? null,
     evidence,
     mergeFocusField(next.accept, twin.accept),
-    mergeFocusField(next.why, twin.why),
+    blockedTicketWhy({
+      db,
+      agentHome: next.input.agentHome,
+      state: next.state ?? twin.state,
+      refs,
+      why: next.why,
+      existingWhy: twin.why,
+      now: new Date(next.stamp),
+    }),
     mergeFocusField(next.reason, twin.reason),
     blockedByJson(refs),
     next.parent ?? twin.parent ?? null,
