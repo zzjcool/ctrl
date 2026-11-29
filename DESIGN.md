@@ -42,6 +42,18 @@ in the commit message — do not quietly break it.
    announced as a dialog while it sits in the page. The desktop drawer keeps its width, its
    position and its own scroll; inline on a phone the rows have no scroll box of their own and the
    rail scrolls once.
+   Tapping 设置 on a phone does not append a block under memory: the sheet changes what it shows.
+   The rail takes `data-view="settings"`, the four sections and the three footer rows leave the flow,
+   the rows take their place from just under `.side-head` down to the sheet's bottom edge, and 返回 —
+   the view's first row, a button carrying `aria-label="返回菜单"` — puts the menu back. Closing the
+   sheet does the same, so the next open is the menu, never a settings view the user did not ask for.
+   It is still the same single node in the same `.aside-scroll`, and that stays the one scroll
+   container: the view is `flex: 1 1 auto` in a rail with `padding: 0`, the rows keep
+   `overflow: visible` and no `max-height`, and the sheet's own scroll carries what does not fit.
+   Nothing is raised above the sheet (§1.1): one surface, one scroll, no second positioning layer,
+   and no `role="dialog"` — a view inside the phone's one overlay is not a second overlay. The
+   `N 项 · 显示高级配置` line is that view's tool row, not a card: full width, 44px, left aligned,
+   no outline.
 
 ## 2. Color
 
@@ -184,16 +196,18 @@ sat 163.62px from its control on average and 230px on the worst row — two colu
 of the screen, with the eye travelling a gap that said nothing. The settings box still stops at
 560px, and takes the drawer's own width below that.
 
-Under 620px the row stacks instead of splitting: the label takes the whole line, the control takes
-the whole line under it, and the meta line closes the row, with the notes line under it whenever the
-row has notes. Nothing is shared horizontally, so the
-label never wraps (a 128px column turned 15 of 38 labels into two lines, which also knocked their
-baselines off the control's) and no label competes with a control for width. Stacking costs height:
-the 390px row measures 121–122px (4 + 21 label line + 4 + 44 control + 44 action band + 1 hairline +
-4), and the 38 row table expands to 4883px inside a 591px drawer body — 8.3 screens instead of 5.37,
-against a ceiling of 10. On a 1280 desktop the same table is 93–95px a row and 3850px of a 663px
-body, 5.8 screens. That is the trade this section accepts: the row is allowed to be tall, it is not
-allowed to be crooked. The height is what makes folding worth having — a block folds from its title
+On a phone the row is two lines, not three: the label and its control keep the first line and the
+44px action band rides the right end of it (`grid-template-columns: minmax(0, 1fr) auto` on the row,
+the band in the second column, the notes spanning both), so the band stops spending a band of its
+own and the notes start 4px under the value instead of 52px. The 390 row measures 105.78px — 4 + 52
+(the band's 44 plus its two 4px margins) + 44.78 notes + 1 hairline + 4 — against 149.78 before, and
+that is the same 44px press target the band always had: the boxes still draw 24px, the pseudo
+elements still reach −11 −10, and the band is still the floor under them. The label never wraps and
+no label competes with a control for width, because the control sits in the row's own second column
+with `minmax(0, 1fr)` on the label's. The band is capped at 240px so a long meta line truncates
+instead of eating the value beside it. On a 1280 desktop the same table stays 93–95px a row. The row
+is allowed to be tall, it is not allowed to be crooked, and it is not allowed to spend a band on
+nothing. The height is what makes folding worth having — a block folds from its title
 (`收起` / `展开`, remembered per browser, `ctrl-settings-folds`), and three folded blocks (并发与任务,
 自动调度, 记忆与召回) bring the whole table down to 9 rows and 2.3 screens.
 

@@ -296,7 +296,9 @@ const els = {
   settingsClamped: document.getElementById("settings-clamped"),
   settingsBody: document.getElementById("settings-body"),
   settingsPanel: document.getElementById("settings-panel"),
+  settingsBack: document.getElementById("settings-back"),
   settingsSlot: document.querySelector("#settings-drawer > .drawer-box"),
+  aside: document.getElementById("aside"),
   asideScroll: document.querySelector("#aside .aside-scroll"),
 }
 
@@ -3348,7 +3350,10 @@ function closeDrawer() {
 function setPanelOpen(open) {
   document.body.classList.toggle("panel-open", Boolean(open))
   syncRailToggle()
-  if (!open && state.drawerOpen) closeDrawer()
+  if (!open) {
+    if (state.drawerOpen) closeDrawer()
+    if (state.settingsOpen) closeSettingsDrawer()
+  }
 }
 
 const sideMenu = {
@@ -4157,6 +4162,10 @@ function bind() {
     toggleSettingsDrawer()
   })
 
+  els.settingsBack?.addEventListener("click", () => {
+    closeSettingsDrawer()
+  })
+
   els.settingsClose.addEventListener("click", () => {
     closeSettingsDrawer()
   })
@@ -4651,6 +4660,13 @@ function settingsA11y(inline) {
   if (els.settingsToggle) els.settingsToggle.setAttribute("aria-controls", inline ? "settings-panel" : "settings-drawer")
 }
 
+function settingsViewMark(inline) {
+  const aside = els.aside
+  if (!aside) return
+  if (inline && state.settingsOpen === true) aside.setAttribute("data-view", "settings")
+  else aside.removeAttribute("data-view")
+}
+
 function settingsMount() {
   const panel = els.settingsPanel
   if (!panel) return
@@ -4662,6 +4678,7 @@ function settingsMount() {
   panel.hidden = inline && state.settingsOpen !== true
   if (els.settingsDrawer) els.settingsDrawer.hidden = inline || state.settingsOpen !== true
   if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", expanded)
+  settingsViewMark(inline)
 }
 
 function settingsBreakpoint() {
@@ -4696,6 +4713,7 @@ function openSettingsDrawer() {
   if (settingsInline()) {
     if (els.settingsPanel) els.settingsPanel.hidden = false
     els.settingsToggle.setAttribute("aria-expanded", "true")
+    settingsViewMark(true)
     settingsReveal()
   } else {
     els.settingsDrawer.hidden = false
@@ -4713,6 +4731,7 @@ function closeSettingsDrawer() {
   els.settingsDrawer.hidden = true
   if (els.settingsPanel) els.settingsPanel.hidden = settingsInline()
   if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "false")
+  settingsViewMark(false)
 }
 
 function toggleSettingsDrawer() {
