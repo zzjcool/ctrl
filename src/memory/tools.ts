@@ -181,6 +181,7 @@ export function renderFocus(item: FocusItem): string {
 export interface FocusToolOptions {
 
   db: DatabaseSync | undefined
+  agentHome?: string
   onFocusChange?: (id: string) => void
 }
 
@@ -312,6 +313,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
+          ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
           source: "agent",
         })
         try {

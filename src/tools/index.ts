@@ -112,6 +112,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     createSearchContextTool({ index: opts.memory, db: opts.memory.handle() }),
     createFocusSetTool({
       db: opts.memory.handle(),
+      agentHome: opts.agentHome,
       ...(opts.onFocusChange === undefined ? {} : { onFocusChange: () => opts.onFocusChange?.() }),
     }),
     ...memoryTools(),

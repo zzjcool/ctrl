@@ -29,12 +29,13 @@ import {
   listFocusForPrompt,
   noteFocusExhausted,
   openFocusCount,
+  reconcileTickets,
   releaseTicketClaim,
   resolveRef,
   settleDeadDependencies,
   settleDispatchTicket,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
@@ -569,6 +570,25 @@ export function settleDeadFocusDependencies(input: DeadDependencySweep): number 
   }
 }
 
+export function reconcileFocusTickets(input: DeadDependencySweep): TicketReconcileResult {
+  const { db, agentHome, warn } = input
+  if (db === undefined) return { changed: [], whyFilled: 0 }
+  try {
+    const reconciled = reconcileTickets({ db, agentHome })
+    for (const entry of reconciled.changed) {
+      if (entry.rule === "why-filled") continue
+      warn(`ctrl: focus ${entry.id} reconciled ${entry.from} -> ${entry.to} (${entry.rule})`)
+    }
+    if (reconciled.whyFilled > 0) {
+      warn(`ctrl: filled the missing why on ${reconciled.whyFilled} blocked focus item(s)`)
+    }
+    return reconciled
+  } catch (error) {
+    warn(`ctrl: could not reconcile the focus tickets: ${errorMessage(error)}`)
+    return { changed: [], whyFilled: 0 }
+  }
+}
+
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
   refuseOutOfRangeSeeds(cliSeeds(config))
@@ -735,6 +755,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           })
     if (backfilled.length > 0) {
       process.stderr.write(`ctrl: opened ${backfilled.length} ticket(s) for jobs that were already running\n`)
+    }
+    if (bootDb !== undefined) {
+      reconcileFocusTickets({
+        db: bootDb,
+        agentHome: ensured.home,
+        warn: (line) => process.stderr.write(`${line}\n`),
+      })
     }
   } catch (error) {
     process.stderr.write(
@@ -1006,6 +1033,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         }),
         settleDependencies: () => {
           settleDeadFocusDependencies({
+            db: memory.handle(),
+            agentHome: ensured.home,
+            warn: (line) => process.stderr.write(`${line}\n`),
+          })
+          reconcileFocusTickets({
             db: memory.handle(),
             agentHome: ensured.home,
             warn: (line) => process.stderr.write(`${line}\n`),

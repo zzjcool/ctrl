@@ -1,0 +1,340 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { writeJobMeta } from "../../src/jobs/store.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import {
+  getFocus,
+  reconcileTickets,
+  upsertFocus,
+} from "../../src/memory/focus.ts"
+import type { BlockedRef, FocusItem } from "../../src/memory/focus.ts"
+import {
+  createScheduler,
+  schedulerAttemptKey,
+  schedulerBudgetState,
+} from "../../src/server/scheduler.ts"
+import type { SchedulerDeps } from "../../src/server/scheduler.ts"
+import { createFocusSetTool } from "../../src/memory/tools.ts"
+import { reconcileFocusTickets } from "../../src/server/server.ts"
+
+const NOW = Date.parse("2026-11-23T10:30:00.000Z")
+
+const CLEAN = "20261123T101000Z-aaaaaa"
+const FAILED = "20261123T101001Z-bbbbbb"
+const RUNNING = "20261123T101006Z-111111"
+const MISSING = "20261124T121212Z-zzz999"
+
+const BUDGET = 10_000_000
+
+interface Bench {
+  dir: string
+  db: DatabaseSync
+  close(): void
+}
+
+function bench(): Bench {
+  const dir = mkdtempSync(path.join(tmpdir(), "focus-reconcile-"))
+  return {
+    dir,
+    db: openMemoryDb(":memory:"),
+    close() {
+      this.db.close()
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+function seedJobs(dir: string): void {
+  const base = { task: "job", cwd: dir, model: "fake-model", thinking: "off", startedAt: "2026-11-23T10:10:10.000Z" }
+  writeJobMeta(dir, { ...base, id: CLEAN, pid: process.pid, exitedAt: "2026-11-23T10:20:00.000Z", code: 0 })
+  writeJobMeta(dir, { ...base, id: FAILED, pid: process.pid, exitedAt: "2026-11-23T10:20:00.000Z", code: 143 })
+  writeJobMeta(dir, { ...base, id: RUNNING, pid: process.pid })
+}
+
+function blockedOn(db: DatabaseSync, id: string, why: string | undefined, refs: BlockedRef[]): void {
+  const now = new Date(NOW)
+  upsertFocus(db, {
+    id,
+    text: `等 ${id}`,
+    state: "open",
+    accept: "依赖落地",
+    ...(why === undefined ? {} : { why }),
+    blockedBy: refs,
+    now,
+  })
+  db.prepare("UPDATE focus SET state = 'blocked', why = ? WHERE id = ?").run(why ?? null, id)
+}
+
+function snapshot(db: DatabaseSync): string {
+  const rows = db.prepare("SELECT * FROM focus WHERE state IS NOT NULL").all() as unknown[]
+  return JSON.stringify(
+    rows.sort((a, b) => String((a as { id: string }).id).localeCompare(String((b as { id: string }).id))),
+  )
+}
+
+function tableHash(db: DatabaseSync): string {
+  return snapshot(db)
+}
+
+test("a stale blocked ticket whose dependency exited 0 converges to done and drops its why", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-stale", "等 job 跑完", [{ kind: "job", id: CLEAN }])
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [
+      { id: "foc-stale", rule: "dependencies-met", from: "blocked", to: "done" },
+    ])
+    assert.equal(result.whyFilled, 0)
+
+    const after = getFocus(h.db, "foc-stale") as FocusItem
+    assert.equal(after.state, "done")
+    assert.equal(after.why, undefined, "the stale why is cleared once the dependency landed")
+    assert.deepEqual(after.evidence, [{ kind: "job", id: CLEAN }, "exit=0"])
+    assert.equal(after.updatedAt, new Date(NOW).toISOString())
+    assert.deepEqual(after.blockedBy, [{ kind: "job", id: CLEAN }])
+  } finally {
+    h.close()
+  }
+})
+
+test("a blocked row with no why gets one built from the dependency detail", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-why", undefined, [{ kind: "job", id: RUNNING }])
+    assert.equal((getFocus(h.db, "foc-why") as FocusItem).why, undefined)
+
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.equal(result.whyFilled, 1)
+    assert.deepEqual(result.changed, [{ id: "foc-why", rule: "why-filled", from: "blocked", to: "blocked" }])
+    const filled = (getFocus(h.db, "foc-why") as FocusItem).why ?? ""
+    assert.ok(filled.trim().length > 0, "a blocked row never keeps an empty why")
+    assert.match(filled, new RegExp(RUNNING, "u"), "the why names the dependency")
+    assert.match(filled, /running/u, "the why carries the dependency detail")
+    assert.equal((getFocus(h.db, "foc-why") as FocusItem).state, "blocked")
+  } finally {
+    h.close()
+  }
+})
+
+test("the write layer fills a missing why when the row lands blocked", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    const fresh = upsertFocus(h.db, {
+      id: "foc-write",
+      text: "写库就没有 why",
+      state: "blocked",
+      blockedBy: [{ kind: "job", id: CLEAN }],
+      agentHome: h.dir,
+      now: new Date(NOW),
+    })
+    assert.ok((fresh.why ?? "").trim().length > 0, "upsertFocus never stores blocked without a why")
+    assert.match(fresh.why ?? "", new RegExp(CLEAN, "u"))
+    assert.match(fresh.why ?? "", /exit=0/u)
+
+    const lost = upsertFocus(h.db, {
+      id: "foc-write-lost",
+      text: "依赖丢了",
+      state: "blocked",
+      blockedBy: [{ kind: "job", id: MISSING }],
+      agentHome: h.dir,
+      now: new Date(NOW),
+    })
+    assert.match(lost.why ?? "", /丢失/u, "a missing dependency says so instead of leaving the why blank")
+
+    const kept = upsertFocus(h.db, {
+      id: "foc-write-kept",
+      text: "已经有 why",
+      state: "blocked",
+      why: "等用户拍板",
+      blockedBy: [{ kind: "job", id: CLEAN }],
+      agentHome: h.dir,
+      now: new Date(NOW),
+    })
+    assert.equal(kept.why, "等用户拍板", "a real why is never overwritten by the fallback")
+  } finally {
+    h.close()
+  }
+})
+
+test("reconciling twice leaves the focus table untouched the second time", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-stale", "等 job 跑完", [{ kind: "job", id: CLEAN }])
+    blockedOn(h.db, "foc-why", undefined, [{ kind: "job", id: RUNNING }])
+    blockedOn(h.db, "foc-fail", "没成功，等你确认", [{ kind: "job", id: FAILED }])
+
+    const first = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.equal(first.changed.length, 2)
+    const afterFirst = tableHash(h.db)
+
+    const second = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW + 3_600_000) })
+    assert.deepEqual(second.changed, [], "the second pass writes nothing")
+    assert.equal(second.whyFilled, 0)
+    assert.equal(tableHash(h.db), afterFirst, "no updated_at churn when nothing changed")
+  } finally {
+    h.close()
+  }
+})
+
+test("a real failure keeps its blocked state and its own why", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-fail", "没成功，等你确认", [{ kind: "job", id: FAILED }])
+    const before = getFocus(h.db, "foc-fail") as FocusItem
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [])
+    assert.equal(result.whyFilled, 0)
+    const after = getFocus(h.db, "foc-fail") as FocusItem
+    assert.equal(after.state, "blocked")
+    assert.equal(after.why, "没成功，等你确认", "the human note survives the sweep")
+    assert.equal(after.updatedAt, before.updatedAt)
+  } finally {
+    h.close()
+  }
+})
+
+test("a running dependency leaves the blocked ticket exactly as it was", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-live", "等 job 跑完", [{ kind: "job", id: RUNNING }])
+    const before = tableHash(h.db)
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [])
+    assert.equal(tableHash(h.db), before)
+  } finally {
+    h.close()
+  }
+})
+
+test("a missing dependency stays blocked and its why says the job is gone", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    blockedOn(h.db, "foc-gone", undefined, [{ kind: "job", id: MISSING }])
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.equal(result.whyFilled, 1)
+    const after = getFocus(h.db, "foc-gone") as FocusItem
+    assert.equal(after.state, "blocked")
+    assert.match(after.why ?? "", new RegExp(MISSING, "u"))
+    assert.match(after.why ?? "", /丢失/u)
+    assert.deepEqual(after.blockedBy, [{ kind: "job", id: MISSING }], "a lost reference is not silently dropped")
+  } finally {
+    h.close()
+  }
+})
+
+test("a doing ticket whose job exited while the server was down is settled by the sweep", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    upsertFocus(h.db, {
+      id: "foc-doing",
+      text: "派单票",
+      state: "open",
+      accept: "worker 干净退出",
+      blockedBy: [{ kind: "job", id: CLEAN }],
+      now: new Date(NOW),
+    })
+    h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-doing")
+    assert.equal((getFocus(h.db, "foc-doing") as FocusItem).state, "doing", "nothing settles it on its own")
+
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [{ id: "foc-doing", rule: "exited", from: "doing", to: "done" }])
+    const after = getFocus(h.db, "foc-doing") as FocusItem
+    assert.equal(after.state, "done")
+    assert.ok((after.evidence ?? []).some((entry) => typeof entry !== "string" && entry.id === CLEAN))
+  } finally {
+    h.close()
+  }
+})
+
+test("the scheduler tick reconciles the tickets on every pump", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  const logs: string[] = []
+  const attempts = new Map<string, number>()
+  const source = { db: h.db, agentHome: h.dir }
+  const deps: SchedulerDeps = {
+    now: () => NOW,
+    listFocus: () => [],
+    resolveRef: (ref) => ({
+      kind: ref.kind,
+      id: ref.kind === "user" ? ref.note : ref.kind === "signal" ? ref.name : ref.id,
+      met: true,
+      detail: "met",
+    }),
+    turnRunning: () => false,
+    jobRunning: () => false,
+    budget: () => schedulerBudgetState(0, 0, BUDGET),
+    start: () => false,
+    log: (line) => {
+      logs.push(line)
+    },
+    readAttempts: (focusId, day) => attempts.get(schedulerAttemptKey(focusId, day)) ?? 0,
+    writeAttempts: (focusId, day, n) => {
+      attempts.set(schedulerAttemptKey(focusId, day), n)
+    },
+    markExhausted: () => undefined,
+    slots: () => ({ running: 0, max: 1 }),
+    readFailures: () => 0,
+    writeFailures: () => undefined,
+    settleDependencies: () => {
+      reconcileFocusTickets({
+        db: h.db,
+        agentHome: h.dir,
+        warn: (line) => logs.push(line),
+      })
+    },
+  }
+  const scheduler = createScheduler(deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 3, tickMs: 0 })
+  try {
+    blockedOn(h.db, "foc-tick", "等 job 跑完", [{ kind: "job", id: CLEAN }])
+    scheduler.tick()
+    assert.equal((getFocus(h.db, "foc-tick") as FocusItem).state, "done")
+    assert.ok(
+      logs.some((line) => /foc-tick reconciled blocked -> done/u.test(line)),
+      `the sweep leaves a trace: ${logs.join(" | ")}`,
+    )
+
+    scheduler.tick()
+    assert.equal(
+      logs.filter((line) => /foc-tick reconciled/u.test(line)).length,
+      1,
+      "a second pump does not reconcile it again",
+    )
+  } finally {
+    scheduler.stop()
+    h.close()
+  }
+})
+
+test("focus_set never stores a blocked ticket without a why", async () => {
+  const h = bench()
+  seedJobs(h.dir)
+  const tool = createFocusSetTool({ db: h.db, agentHome: h.dir })
+  try {
+    const result = await tool.execute(
+      { text: "工具写进来的票", state: "blocked", blocked_by: [{ kind: "job", id: CLEAN }] },
+      { cwd: h.dir, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 },
+    )
+    assert.equal(result.ok, true)
+    const rows = h.db.prepare("SELECT id, why FROM focus").all() as { id: string; why: string | null }[]
+    assert.equal(rows.length, 1)
+    const why = rows[0]?.why ?? ""
+    assert.ok(why.trim().length > 0, "focus_set never leaves a blocked row without a why")
+    assert.match(why, new RegExp(CLEAN, "u"))
+    assert.match(why, /exit=0/u)
+  } finally {
+    h.close()
+  }
+})
