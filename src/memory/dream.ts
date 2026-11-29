@@ -1,9 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
-import { listFocus, type FocusItem } from "./focus.ts"
 import {
   addMemory,
   cleanKindHint,
@@ -43,12 +42,40 @@ export const DREAM_EFFORT_SETTING = "dreamEffort"
 
 export const DREAM_ATTEMPTS = 2
 
+export const META_DREAM_FAIL_COUNT = "dream_fail_count"
+export const META_DREAM_FAIL_FROM_SEQ = "dream_fail_from_seq"
+export const META_DREAM_RETRY_AFTER = "dream_retry_after"
+export const META_DREAM_BATCH_SCALE = "dream_batch_scale"
+
+export const DREAM_FAILURE_META_KEYS = [
+  META_DREAM_FAIL_COUNT,
+  META_DREAM_FAIL_FROM_SEQ,
+  META_DREAM_RETRY_AFTER,
+  META_DREAM_BATCH_SCALE,
+]
+
+export const DREAM_BACKOFF_MS = [5 * 60_000, 30 * 60_000, 2 * 60 * 60_000]
+
+export const DREAM_SCALE_AFTER_FAILS = 2
+
+export const DREAM_POISON_FAIL_LIMIT = 5
+
+export const DREAM_BATCH_SCALE_FLOOR = 1
+
+export const DREAM_BATCH_SCALE_FULL = 100
+
+export const DREAM_PAYLOAD_KEYS = ["memories", "focus", "profileRewrite"]
+
 export const CONFIG_FILENAME = "config.json"
 
 export const AGENTS_DIRNAME = "agents"
 
 export const PROFILE_FILENAME = "profile.md"
 export const PROFILE_HISTORY_DIR = "profile.history"
+
+export const PROFILE_SHRINK_GUARD_CHARS = 200
+
+export const PROFILE_SHRINK_GUARD_RATIO = 0.5
 
 export interface DreamLlm {
   complete(request: {
@@ -137,6 +164,83 @@ export interface DreamResult {
 
   skipped?: boolean
   error?: string
+
+  failures?: number
+  retryAfter?: string
+  poisonSkipped?: boolean
+  batchScale?: number
+}
+
+export interface DreamFailureState {
+  count: number
+  fromSeq?: number
+  retryAfter?: string
+  scale: number
+}
+
+function integerMeta(db: DatabaseSync, key: string): number | undefined {
+  const raw = readMeta(db, key)
+  if (raw === undefined) return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export function dreamFailureState(db: DatabaseSync): DreamFailureState {
+  const count = Math.max(0, integerMeta(db, META_DREAM_FAIL_COUNT) ?? 0)
+  const fromSeq = integerMeta(db, META_DREAM_FAIL_FROM_SEQ)
+  const rawScale = integerMeta(db, META_DREAM_BATCH_SCALE) ?? DREAM_BATCH_SCALE_FULL
+  const scale =
+    count === 0
+      ? DREAM_BATCH_SCALE_FULL
+      : Math.min(DREAM_BATCH_SCALE_FULL, Math.max(DREAM_BATCH_SCALE_FLOOR, rawScale))
+  const retryAfter = readMeta(db, META_DREAM_RETRY_AFTER)
+  return {
+    count,
+    ...(fromSeq !== undefined ? { fromSeq } : {}),
+    ...(retryAfter !== undefined && retryAfter !== "" ? { retryAfter } : {}),
+    scale,
+  }
+}
+
+export function clearDreamFailure(db: DatabaseSync): void {
+  const remove = db.prepare("DELETE FROM meta WHERE key = ?")
+  for (const key of DREAM_FAILURE_META_KEYS) remove.run(key)
+}
+
+export function dreamBackoffMs(count: number): number {
+  const index = Math.min(Math.max(1, Math.floor(count)), DREAM_BACKOFF_MS.length) - 1
+  return DREAM_BACKOFF_MS[index] as number
+}
+
+export function dreamRetryBlocked(db: DatabaseSync, at: Date): boolean {
+  const state = dreamFailureState(db)
+  if (state.count <= 0 || state.retryAfter === undefined) return false
+  const until = Date.parse(state.retryAfter)
+  if (!Number.isFinite(until)) return false
+  return at.getTime() < until
+}
+
+const memoryFailureCounts = new WeakMap<DatabaseSync, number>()
+
+function memoryFailureCount(db: DatabaseSync): number {
+  return memoryFailureCounts.get(db) ?? 0
+}
+
+function noteUnpersistedFailure(ctx: DreamContext, message: string): void {
+  const count = Math.min(memoryFailureCount(ctx.db) + 1, DREAM_POISON_FAIL_LIMIT)
+  memoryFailureCounts.set(ctx.db, count)
+  if (count >= DREAM_POISON_FAIL_LIMIT) {
+    warn(
+      ctx,
+      `dream: the failure state cannot be persisted, so this batch is abandoned in this process ` +
+        `after ${count} failures: ${message}`,
+    )
+  }
+}
+
+function nextDreamScale(previous: number, count: number): number {
+  if (count < DREAM_SCALE_AFTER_FAILS) return DREAM_BATCH_SCALE_FULL
+  return Math.max(DREAM_BATCH_SCALE_FLOOR, Math.floor(previous / 2))
 }
 
 export function lastDreamSeq(db: DatabaseSync): number {
@@ -153,27 +257,35 @@ export function lastDreamAt(db: DatabaseSync): string | undefined {
 export function dreamBatch(
   events: LogEvent[],
   afterSeq: number,
-  opts: { maxEvents?: number; maxChars?: number } = {},
+  opts: { maxEvents?: number; maxChars?: number; scale?: number } = {},
 ): DreamBatch {
-  const maxEvents = Math.max(1, Math.floor(opts.maxEvents ?? DREAM_MAX_EVENTS))
-  const maxChars = Math.max(1, Math.floor(opts.maxChars ?? DREAM_MAX_CHARS))
+  const scale = Math.min(DREAM_BATCH_SCALE_FULL, Math.max(DREAM_BATCH_SCALE_FLOOR, Math.floor(opts.scale ?? DREAM_BATCH_SCALE_FULL)))
+  const baseEvents = Math.max(1, Math.floor(opts.maxEvents ?? DREAM_MAX_EVENTS))
+  const baseChars = Math.max(1, Math.floor(opts.maxChars ?? DREAM_MAX_CHARS))
+  const maxEvents = Math.max(1, Math.floor((baseEvents * scale) / DREAM_BATCH_SCALE_FULL))
+  const maxChars = Math.max(1, Math.floor((baseChars * scale) / DREAM_BATCH_SCALE_FULL))
   const batch: DreamEvent[] = []
   let chars = 0
+  let toSeq = afterSeq
   for (const event of events) {
     if (event.seq <= afterSeq) continue
-    if (batch.length >= maxEvents) break
     const text = eventText(event)
-    const cost = text === undefined ? 0 : Array.from(text).length
+    if (text === undefined) {
+      toSeq = event.seq
+      continue
+    }
+    if (batch.length >= maxEvents) break
+    const cost = Array.from(text).length
     if (batch.length > 0 && chars + cost > maxChars) break
     chars += cost
-    batch.push({ seq: event.seq, type: event.type, role: eventRole(event), text: text ?? "" })
+    batch.push({ seq: event.seq, type: event.type, role: eventRole(event), text })
+    toSeq = event.seq
   }
   const first = batch[0]
-  const last = batch[batch.length - 1]
   return {
     events: batch,
     fromSeq: first?.seq ?? afterSeq,
-    toSeq: last?.seq ?? afterSeq,
+    toSeq,
     chars,
   }
 }
@@ -189,33 +301,12 @@ export const DREAM_INSTRUCTIONS =
   "no speculation, no secrets that were not asked to be kept.\n" +
   "- Before writing a memory, check the existing memories listed: if one says the same thing, do not repeat it; " +
   "if one is now wrong, put its id in `supersedes`.\n" +
-  "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise.\n" +
+  "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise. When you do send it, " +
+  "rewrite the whole `profile.md` starting from the current profile shown below: keep every long-term preference " +
+  "it already states, drop nothing that is still true, and only add or correct what the new events justify.\n" +
   '- Reply `{}` when nothing is worth keeping.'
 
-export type FocusWithAfter = FocusItem & { after?: Array<{ seq: number; role: string; text: string }> }
-
-export function focusIsStale(db: DatabaseSync, now: () => Date, ageMs = 30 * 60_000): boolean {
-  const last = lastDreamAt(db)
-  if (last === undefined) return true
-  const at = Date.parse(last)
-  return !Number.isFinite(at) || now().getTime() - at >= ageMs
-}
-
-export function focusWithAfter(
-  events: LogEvent[],
-  focus: FocusItem[],
-  perItem = 3,
-): FocusWithAfter[] {
-  return focus.map((item) => ({
-    ...item,
-    after: events
-      .filter((event) => item.seq !== undefined && event.seq > item.seq)
-      .slice(0, perItem)
-      .map((event) => ({ seq: event.seq, role: eventRole(event), text: eventText(event) ?? "" })),
-  }))
-}
-
-export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], focus: FocusWithAfter[] = []): string {
+export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], profile?: string): string {
   const transcript = batch.events
     .filter((event) => event.text !== "")
     .map((event) => `[seq ${event.seq}] ${event.role}: ${event.text.replace(/\s+/g, " ").trim()}`)
@@ -230,25 +321,15 @@ export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], focus
           )
           .join("\n")
 
-  const focusBlock =
-    focus.length === 0
-      ? "(no open items)"
-      : focus
-          .map((item) => {
-            const line = `- [${item.id}] (${item.state}) ${item.text.replace(/\s+/g, " ").trim()}`
-            const after = (item.after ?? [])
-              .map((event) => `[seq ${event.seq}] ${event.role}: ${event.text.replace(/\s+/g, " ").trim().slice(0, 220)}`)
-              .join(" / ")
-            return after === "" ? line : `${line}\n  after: ${after}`
-          })
-          .join("\n")
+  const profileBlock =
+    profile === undefined || profile.trim() === "" ? "(empty — nothing recorded yet)" : profile.trim()
   const emptyNote =
     batch.events.length === 0
       ? "No new events. Do not invent memories.\n\n"
       : ""
   return (
     emptyNote +
-    `Current focus (open/doing):\n${focusBlock}\n\n` +
+    `Current profile (${PROFILE_FILENAME}):\n${profileBlock}\n\n` +
     `Existing memories:\n${memories}\n\n` +
     `New events (seq ${batch.fromSeq}..${batch.toSeq}):\n${transcript === "" ? "(no prose, only markers)" : transcript}`
   )
@@ -298,6 +379,10 @@ export function parseDreamPayload(text: string): DreamPayload | undefined {
     return undefined
   }
   if (!isRecord(parsed)) return undefined
+
+  const keys = Object.keys(parsed)
+  if (keys.length > 0 && !keys.some((key) => DREAM_PAYLOAD_KEYS.includes(key))) return undefined
+  if ("memories" in parsed && !Array.isArray(parsed.memories)) return undefined
 
   const memories: DreamMemoryDraft[] = []
   for (const draft of asArray(parsed.memories)) {
@@ -359,19 +444,44 @@ export function readProfile(agentHome: string): string | undefined {
   }
 }
 
-export function writeProfile(agentHome: string, text: string, now: Date = new Date()): { path: string; history?: string } {
+export interface WriteProfileResult {
+  path: string
+  history?: string
+  unchanged?: boolean
+}
+
+export function writeProfile(
+  agentHome: string,
+  text: string,
+  now: Date = new Date(),
+  opts: { allowShrink?: boolean } = {},
+): WriteProfileResult {
   const body = text.trim()
   if (body === "") throw new Error("profile text must be a non-empty string")
   const file = profilePath(agentHome)
+  const current = readProfile(agentHome)
+  if (current !== undefined && current.trim() === body) return { path: file, unchanged: true }
+  if (current !== undefined && opts.allowShrink !== true) {
+    const before = Array.from(current.trim()).length
+    const after = Array.from(body).length
+    if (before >= PROFILE_SHRINK_GUARD_CHARS && after < before * PROFILE_SHRINK_GUARD_RATIO) {
+      throw new Error(
+        `profile rewrite refused: ${before} characters would shrink to ${after}, ` +
+          `more than half of a profile worth keeping`,
+      )
+    }
+  }
   let history: string | undefined
-  if (existsSync(file)) {
+  if (current !== undefined) {
     const dir = join(agentHome, PROFILE_HISTORY_DIR)
     mkdirSync(dir, { recursive: true })
     history = join(dir, `${now.toISOString().replace(/[:.]/g, "")}.md`)
-    writeFileSync(history, readFileSync(file))
+    writeFileSync(history, current)
   }
   mkdirSync(agentHome, { recursive: true })
-  writeFileSync(file, `${body}\n`)
+  const staged = join(agentHome, `.${PROFILE_FILENAME}.${process.pid}.${Math.floor(Math.random() * 1_000_000)}.tmp`)
+  writeFileSync(staged, `${body}\n`)
+  renameSync(staged, file)
   return history === undefined ? { path: file } : { path: file, history }
 }
 
@@ -445,10 +555,13 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   const startedAt = now().toISOString()
 
   const watermark = lastDreamSeq(ctx.db)
-  const batch = dreamBatch(ctx.events, watermark, {
+  const failure = dreamFailureState(ctx.db)
+  const batchOpts = {
     ...(ctx.maxEvents !== undefined ? { maxEvents: ctx.maxEvents } : {}),
     ...(ctx.maxChars !== undefined ? { maxChars: ctx.maxChars } : {}),
-  })
+  }
+  const batch = dreamBatch(ctx.events, watermark, { ...batchOpts, scale: failure.scale })
+  const poisonTo = Math.max(batch.toSeq, dreamBatch(ctx.events, watermark, batchOpts).toSeq)
   const runId = `dream-${now().getTime().toString(36)}-${Math.floor(Math.random() * 36 ** 3)
     .toString(36)
     .padStart(3, "0")}`
@@ -466,25 +579,44 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     profileRewritten: false,
     batchEvents: batch.events.length,
     lessons: 0,
+    batchScale: failure.scale,
   }
 
-  const openFocus = listFocus(ctx.db, { limit: 10 })
+  if (
+    ctx.force !== true &&
+    (dreamRetryBlocked(ctx.db, now()) || memoryFailureCount(ctx.db) >= DREAM_POISON_FAIL_LIMIT)
+  ) {
+    result.skipped = true
+    result.fromSeq = watermark
+    result.toSeq = watermark
+    result.batchEvents = 0
+    result.endedAt = now().toISOString()
+    result.failures = Math.max(failure.count, memoryFailureCount(ctx.db))
+    if (failure.retryAfter !== undefined) result.retryAfter = failure.retryAfter
+    return result
+  }
 
-  const reviewFocus = openFocus.length > 0 && (ctx.force === true || focusIsStale(ctx.db, ctx.now ?? (() => new Date())))
-  if (batch.events.length === 0 && !reviewFocus) {
+  if (batch.events.length === 0) {
 
     result.skipped = true
-    result.toSeq = watermark
+    result.batchEvents = 0
     result.endedAt = now().toISOString()
+    if (batch.toSeq > watermark) {
+      result.toSeq = batch.toSeq
+      writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
+    } else {
+      result.toSeq = watermark
+    }
     writeMeta(ctx.db, META_LAST_DREAM_AT, result.endedAt)
     recordRun(ctx.db, result, now())
     return result
   }
 
   await yieldToEventLoop()
-  const existing = batch.events.length === 0 ? [] : relevantMemories(ctx.db, batch)
+  const existing = relevantMemories(ctx.db, batch)
+  const allowedSupersedes = new Set(existing.map((memory) => memory.id))
   const systemPrompt = DREAM_INSTRUCTIONS
-  const userPrompt = buildDreamPrompt(batch, existing, focusWithAfter(ctx.events, listFocus(ctx.db, { limit: 10 })))
+  const userPrompt = buildDreamPrompt(batch, existing, readProfile(ctx.agentHome))
   const reasoningEffort = resolveDreamReasoningEffort(ctx.reasoningEffort, ctx.agentHome, (message) => warn(ctx, message))
   const attempts =
     Number.isFinite(ctx.attempts) && (ctx.attempts ?? 0) > 0 ? Math.floor(ctx.attempts as number) : DREAM_ATTEMPTS
@@ -503,10 +635,11 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     payload = parseDreamPayload(typeof response?.text === "string" ? response.text : "")
   } catch (error) {
     const scale = promptScale(systemPrompt, userPrompt, batch.events.length)
-    return finishWithError(ctx, result, `dream model call failed: ${errorMessage(error)} ${scale}`, now)
+    return recordDreamFailure(ctx, result, `dream model call failed: ${errorMessage(error)} ${scale}`, now, poisonTo)
   }
   if (payload === undefined) {
-    return finishWithError(ctx, result, "the model did not return a usable JSON object", now)
+    const scale = promptScale(systemPrompt, userPrompt, batch.events.length)
+    return recordDreamFailure(ctx, result, `the model did not return a usable JSON object ${scale}`, now, poisonTo)
   }
 
   if (payload.focus.length > 0) {
@@ -529,25 +662,36 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         if (written.created) result.added += 1
         else result.merged += 1
         for (const oldId of draft.supersedes ?? []) {
+          if (!allowedSupersedes.has(oldId)) {
+            warn(ctx, `dream: ignored supersedes ${oldId} — not one of the existing memories shown to the model`)
+            continue
+          }
           if (supersedeMemory(ctx.db, oldId, written.memory.id, now())) result.superseded += 1
         }
-      }
-      if (payload.profileRewrite !== undefined) {
-        writeProfile(ctx.agentHome, payload.profileRewrite, now())
-        result.profileRewritten = true
       }
       result.endedAt = now().toISOString()
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
       writeMeta(ctx.db, META_LAST_DREAM_AT, now().toISOString())
       recordRun(ctx.db, result, now())
+      clearDreamFailure(ctx.db)
       ctx.db.exec("COMMIT")
+      memoryFailureCounts.delete(ctx.db)
     } catch (error) {
       rollback(ctx.db)
       throw error
     }
   } catch (error) {
 
-    return finishWithError(ctx, result, `dream write failed: ${errorMessage(error)}`, now)
+    return recordDreamFailure(ctx, result, `dream write failed: ${errorMessage(error)}`, now, poisonTo)
+  }
+
+  if (payload.profileRewrite !== undefined) {
+    try {
+      const written = writeProfile(ctx.agentHome, payload.profileRewrite, now())
+      result.profileRewritten = written.unchanged !== true
+    } catch (error) {
+      warn(ctx, `dream: profile rewrite skipped: ${errorMessage(error)}`)
+    }
   }
 
   await runRetro(ctx, batch, result, now, reasoningEffort, attempts)
@@ -581,10 +725,18 @@ async function runRetro(
   try {
     const lessons = parseRetroPayload(typeof response?.text === "string" ? response.text : "")
     if (lessons.length === 0) return
-    const written = applyLessons(ctx.db, lessons, { sourceSeqs: [batch.fromSeq, batch.toSeq], now: now() })
-    result.lessons = written.created + written.merged
-    recordRun(ctx.db, result, now())
+    ctx.db.exec("BEGIN")
+    try {
+      const written = applyLessons(ctx.db, lessons, { sourceSeqs: [batch.fromSeq, batch.toSeq], now: now() })
+      result.lessons = written.created + written.merged
+      recordRun(ctx.db, result, now())
+      ctx.db.exec("COMMIT")
+    } catch (error) {
+      rollback(ctx.db)
+      throw error
+    }
   } catch (error) {
+    result.lessons = 0
     warn(ctx, `dream retro failed: ${errorMessage(error)}`)
   }
 }
@@ -603,13 +755,64 @@ function warn(ctx: DreamContext, message: string): void {
   process.stderr.write(`${message}\n`)
 }
 
-function finishWithError(ctx: DreamContext, result: DreamResult, message: string, now: () => Date): DreamResult {
+function recordDreamFailure(
+  ctx: DreamContext,
+  result: DreamResult,
+  message: string,
+  now: () => Date,
+  poisonTo: number,
+): DreamResult {
+  const at = now()
   result.error = message
-  result.endedAt = now().toISOString()
+  result.endedAt = at.toISOString()
+  let count = 1
+  let scale = DREAM_BATCH_SCALE_FULL
+  let retryAfter: string | undefined
+  let deadLettered = false
+  const skipTo = Math.max(result.toSeq, poisonTo)
   try {
-    recordRun(ctx.db, result, now())
+    const previous = dreamFailureState(ctx.db)
+    count = previous.count + 1
+    scale = nextDreamScale(previous.scale, count)
+    if (count >= DREAM_POISON_FAIL_LIMIT) {
+      deadLettered = true
+      result.poisonSkipped = true
+      result.error =
+        `${message}; dead-letter: skipped poison range seq ${result.fromSeq}..${skipTo} ` +
+        `after ${count} consecutive failures`
+      writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(skipTo))
+      writeMeta(ctx.db, META_LAST_DREAM_AT, at.toISOString())
+      clearDreamFailure(ctx.db)
+    } else {
+      retryAfter = new Date(at.getTime() + dreamBackoffMs(count)).toISOString()
+      writeMeta(ctx.db, META_DREAM_FAIL_COUNT, String(count))
+      writeMeta(ctx.db, META_DREAM_FAIL_FROM_SEQ, String(result.fromSeq))
+      writeMeta(ctx.db, META_DREAM_RETRY_AFTER, retryAfter)
+      writeMeta(ctx.db, META_DREAM_BATCH_SCALE, String(scale))
+      result.failures = count
+      result.retryAfter = retryAfter
+      result.batchScale = scale
+    }
+  } catch {
+    noteUnpersistedFailure(ctx, message)
+  }
+  try {
+    recordRun(ctx.db, result, at)
   } catch {
 
+  }
+  if (deadLettered) {
+    warn(
+      ctx,
+      `dream: dead-letter — skipping poison range seq ${result.fromSeq}..${skipTo} after ${count} ` +
+        `consecutive failures, the watermark moved past it: ${message}`,
+    )
+  } else {
+    warn(
+      ctx,
+      `dream: batch seq ${result.fromSeq}..${result.toSeq} failed ${count}/${DREAM_POISON_FAIL_LIMIT} ` +
+        `(batch scale ${scale}%, next retry after ${String(retryAfter)}): ${message}`,
+    )
   }
   return result
 }

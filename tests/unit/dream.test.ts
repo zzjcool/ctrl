@@ -190,9 +190,9 @@ test("the same fact said twice becomes one memory (normalised)", async () => {
 
 test("a replaced fact is superseded, never deleted", async () => {
   const opened = await bag()
-  const old = addMemory(opened.db, { text: "Go lives on the build box", kind: "fact" })
+  const old = addMemory(opened.db, { text: "Go lives on the build box, 窗口压缩在那边跑", kind: "fact" })
   const { llm } = scriptedDreamLlm(
-    JSON.stringify({ memories: [{ text: "Go moved to the laptop", supersedes: [old.memory.id] }] }),
+    JSON.stringify({ memories: [{ text: "Go moved to the laptop, 窗口压缩改在每轮开始前", supersedes: [old.memory.id] }] }),
   )
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: CONVERSATION, llm, now: opened.now })
   try {
@@ -202,9 +202,12 @@ test("a replaced fact is superseded, never deleted", async () => {
     assert.ok(superseded, "the old row is still there")
     assert.ok((superseded?.supersededBy ?? "").startsWith("mem-"), "it points at the row that replaced it")
     assert.notEqual(superseded?.supersededBy, old.memory.id)
-    assert.equal(getMemory(opened.db, superseded?.supersededBy ?? "")?.text, "Go moved to the laptop")
+    assert.equal(
+      getMemory(opened.db, superseded?.supersededBy ?? "")?.text,
+      "Go moved to the laptop, 窗口压缩改在每轮开始前",
+    )
 
-    assert.deepEqual(listMemories(opened.db).map((row) => row.text), ["Go moved to the laptop"])
+    assert.deepEqual(listMemories(opened.db).map((row) => row.text), ["Go moved to the laptop, 窗口压缩改在每轮开始前"])
     assert.equal(listMemories(opened.db, { includeSuperseded: true }).length, 2)
     assert.equal(liveMemoryCount(opened.db), 1)
   } finally {
@@ -476,14 +479,19 @@ test("the dream prompt carries the existing memories with their ids", async () =
   }
 })
 
-test("buildDreamPrompt lists the current focus so the model does not duplicate one", () => {
+test("buildDreamPrompt shows the current profile instead of the retired focus block", () => {
   const batch = dreamBatch(CONVERSATION, -1)
-  const prompt = buildDreamPrompt(batch, [], [
-    { id: "foc-abc", text: "实现 M2 窗口", state: "doing", updatedAt: "2026-01-01T00:00:00.000Z", seq: 1, source: "dream" },
-  ])
-  assert.match(prompt, /Current focus \(open\/doing\):/)
-  assert.match(prompt, /\[foc-abc\] \(doing\) 实现 M2 窗口/)
-  assert.match(buildDreamPrompt(batch, [], []), /\(no open items\)/)
+  const prompt = buildDreamPrompt(batch, [], "# 用户\n- 只说中文\n")
+  assert.match(prompt, /Current profile \(profile\.md\):/)
+  assert.match(prompt, /# 用户\n- 只说中文/)
+  assert.doesNotMatch(prompt, /Current focus/)
+  assert.match(buildDreamPrompt(batch, [], undefined), /\(empty — nothing recorded yet\)/)
+  assert.match(buildDreamPrompt(batch, [], "   "), /\(empty — nothing recorded yet\)/)
+})
+
+test("the dream instructions ask for an incremental profile rewrite", () => {
+  assert.match(DREAM_INSTRUCTIONS, /current profile shown below/)
+  assert.match(DREAM_INSTRUCTIONS, /keep every long-term preference/)
 })
 
 test("the dream instructions no longer ask the model for focus", () => {
