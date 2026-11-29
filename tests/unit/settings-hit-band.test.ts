@@ -1,0 +1,334 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { CHROME_PATH } from "../../src/web/experience.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+
+const NOTE = "官方文档里这一行的说明会很长，超过两行以后才会出现详情按钮，否则它不该占位。再多写一点让它稳稳地超过两行。"
+
+function row(key: string): string {
+  return [
+    `<div class="setting-row" data-key="${key}" data-block="turn" data-tier="basic">`,
+    `<div class="setting-main"><div class="setting-head"><span class="setting-label">${key}</span></div>`,
+    `<div class="setting-control"><input class="setting-input setting-number" type="text" value="12"></div></div>`,
+    `<div class="setting-bar"><span class="setting-meta"><span class="setting-default">默认 2</span></span>`,
+    `<button class="btn-setting-save" type="button" hidden>保存</button>`,
+    `<button class="btn-setting-reset" type="button">恢复默认</button></div>`,
+    `<div class="setting-notes-wrap"><p class="setting-notes">${NOTE}</p><button class="setting-more" type="button">详情</button></div>`,
+    `</div>`,
+  ].join("")
+}
+
+const keys = ["turnModel", "turnEffort", "maxWorkers", "jobTimeoutMinutes", "heartbeatIdleMinutes"]
+const html = [
+  `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
+  `<style>${styles}</style></head><body>`,
+  `<div class="drawer drawer-settings" id="settings-drawer"><div class="drawer-box settings-box">`,
+  `<div class="drawer-head"><span class="drawer-title">设置</span></div>`,
+  `<div class="settings-tools"><button class="settings-advanced" type="button">高级配置</button></div>`,
+  `<div class="settings-body" id="settings-body"><div class="settings-group">`,
+  `<h3 class="settings-group-title"><span class="settings-group-name">并发与任务</span><button class="settings-group-fold" type="button">收起</button></h3>`,
+  keys.map(row).join(""),
+  `</div></div></div></div></body></html>`,
+].join("")
+
+const fixtureUrl = `data:text/html;base64,${Buffer.from(html, "utf8").toString("base64")}`
+
+const scan = String.raw`(() => {
+  const label = (el) => {
+    if (el === null || el === undefined) return "null"
+    const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean) : []
+    return el.tagName.toLowerCase() + (cls.length > 0 ? "." + cls.join(".") : "")
+  }
+  const shown = (el) => {
+    if (el === null || el === undefined) return false
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.height > 0
+  }
+  const band = (el) => {
+    const box = el.getBoundingClientRect()
+    const x = Math.floor(box.left + box.width / 2) + 0.5
+    let top = null
+    let bottom = null
+    let stolenBy = []
+    for (let y = Math.floor(box.top) - 24; y <= Math.ceil(box.bottom) + 24; y += 1) {
+      const probe = y + 0.5
+      const hit = document.elementFromPoint(x, probe)
+      const own = hit === el || (hit !== null && el.contains(hit))
+      if (own) {
+        if (top === null) top = y
+        bottom = y
+      }
+    }
+    const center = document.elementFromPoint(Math.floor(box.left + box.width / 2) + 0.5, Math.floor(box.top + box.height / 2) + 0.5)
+    return {
+      top,
+      bottom,
+      height: top === null ? 0 : bottom - top + 1,
+      drawnHeight: Math.round(box.height),
+      centerHit: label(center),
+      centerOwn: center === el || (center !== null && el.contains(center)),
+      box: { top: Math.round(box.top), bottom: Math.round(box.bottom) },
+    }
+  }
+  const pairs = []
+  const rows = Array.from(document.querySelectorAll(".setting-row"))
+  for (const row of rows) {
+    const reset = row.querySelector(".btn-setting-reset")
+    const more = row.querySelector(".setting-more")
+    if (!shown(reset) || !shown(more)) continue
+    const a = band(reset)
+    const b = band(more)
+    const x = Math.floor(reset.getBoundingClientRect().left + reset.getBoundingClientRect().width / 2) + 0.5
+    let stolen = 0
+    let stolenRange = null
+    let inMore = 0
+    for (let y = a.top; y <= a.bottom; y += 1) {
+      const hit = document.elementFromPoint(x, y + 0.5)
+      const ownReset = hit === reset || (hit !== null && reset.contains(hit))
+      const ownMore = hit === more || (hit !== null && more.contains(hit))
+      if (ownMore && !ownReset) {
+        stolen += 1
+        stolenRange = stolenRange === null ? [y, y] : [stolenRange[0], y]
+      }
+    }
+    const overlapTop = Math.max(a.top, b.top)
+    const overlapBottom = Math.min(a.bottom, b.bottom)
+    pairs.push({
+      key: row.dataset.key,
+      reset: a,
+      more: b,
+      stolen,
+      stolenRange,
+      bandOverlap: overlapBottom >= overlapTop ? overlapBottom - overlapTop + 1 : 0,
+    })
+  }
+  const pseudo = (selector) => {
+    const el = document.querySelector(selector)
+    if (el === null) return null
+    const after = getComputedStyle(el, "::after")
+    const own = getComputedStyle(el)
+    return { inset: after.inset, top: after.top, bottom: after.bottom, content: after.content, minHeight: own.minHeight }
+  }
+  const bar = document.querySelector(".setting-bar")
+  return {
+    hoverNone: matchMedia("(hover: none)").matches,
+    pointerCoarse: matchMedia("(pointer: coarse)").matches,
+    width: window.innerWidth,
+    pairs,
+    folds: Array.from(document.querySelectorAll(".settings-group-fold")).filter(shown).map(band),
+    advanced: Array.from(document.querySelectorAll(".settings-advanced")).filter(shown).map(band),
+    resetPseudo: pseudo(".btn-setting-reset"),
+    morePseudo: pseudo(".setting-more"),
+    savePseudo: pseudo(".btn-setting-save"),
+    barMinHeight: bar === null ? "" : getComputedStyle(bar).minHeight,
+    barHeight: bar === null ? 0 : Math.round(bar.getBoundingClientRect().height),
+  }
+})()`
+
+interface Band {
+  top: number
+  bottom: number
+  height: number
+  drawnHeight: number
+  centerHit: string
+  centerOwn: boolean
+  box: { top: number; bottom: number }
+}
+
+interface Pair {
+  key: string
+  reset: Band
+  more: Band
+  stolen: number
+  stolenRange: [number, number] | null
+  bandOverlap: number
+}
+
+interface Scan {
+  hoverNone: boolean
+  pointerCoarse: boolean
+  width: number
+  pairs: Pair[]
+  folds: Band[]
+  advanced: Band[]
+  resetPseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
+  morePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
+  savePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
+  barMinHeight: string
+  barHeight: number
+}
+
+type Devtools = {
+  send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<Record<string, unknown>>
+  createTarget: (url: string) => Promise<{ targetId: string; sessionId: string }>
+}
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : 0
+      server.close(() => (port > 0 ? resolve(port) : reject(new Error("no free devtools port"))))
+    })
+  })
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitForSocket(port: number, exited: () => boolean): Promise<string> {
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    assert.equal(exited(), false, "headless chrome exited before devtools answered")
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1_000) })
+      if (response.ok) {
+        const body = (await response.json()) as { webSocketDebuggerUrl?: string }
+        const url = String(body.webSocketDebuggerUrl ?? "")
+        if (url !== "") return url
+      }
+    } catch {}
+    await sleep(150)
+  }
+  throw new Error("headless chrome devtools did not answer within 20s")
+}
+
+function connect(socketUrl: string): Devtools {
+  let nextId = 0
+  const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
+  const socket = new WebSocket(socketUrl)
+  const opened = new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve(), { once: true })
+    socket.addEventListener("error", () => reject(new Error("devtools socket failed")), { once: true })
+  })
+  socket.addEventListener("message", (event: MessageEvent) => {
+    const raw = typeof event.data === "string" ? event.data : Buffer.from(event.data as ArrayBuffer).toString("utf8")
+    const message = JSON.parse(raw) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } }
+    if (message.id === undefined) return
+    const entry = pending.get(message.id)
+    if (entry === undefined) return
+    pending.delete(message.id)
+    if (message.error !== undefined) entry.reject(new Error(String(message.error.message ?? "devtools rejected")))
+    else entry.resolve(message.result ?? {})
+  })
+  const send = async (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> => {
+    await opened
+    const id = (nextId += 1)
+    return await new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject })
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
+      setTimeout(() => {
+        if (pending.has(id)) {
+          pending.delete(id)
+          reject(new Error(`devtools command ${method} timed out`))
+        }
+      }, 20_000).unref()
+    })
+  }
+  return {
+    send,
+    createTarget: async (url) => {
+      const created = await send("Target.createTarget", { url })
+      const targetId = String(created.targetId ?? "")
+      const attached = await send("Target.attachToTarget", { targetId, flatten: true })
+      return { targetId, sessionId: String(attached.sessionId ?? "") }
+    },
+  }
+}
+
+async function measure(devtools: Devtools, width: number, height: number, mobile: boolean): Promise<Scan> {
+  const { sessionId } = await devtools.createTarget("about:blank")
+  await devtools.send("Runtime.enable", {}, sessionId)
+  await devtools.send("Page.enable", {}, sessionId)
+  await devtools.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, sessionId)
+  if (mobile) await devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId)
+  const features = mobile
+    ? [{ name: "hover", value: "none" }, { name: "pointer", value: "coarse" }]
+    : [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }]
+  await devtools.send("Emulation.setEmulatedMedia", { media: "", features }, sessionId)
+  await devtools.send("Page.navigate", { url: fixtureUrl }, sessionId)
+  const deadline = Date.now() + 10_000
+  let ready = false
+  while (!ready && Date.now() < deadline) {
+    const reply = await devtools.send("Runtime.evaluate", { expression: `document.querySelectorAll(".setting-row").length`, returnByValue: true }, sessionId)
+    ready = Number(reply.result === undefined ? 0 : (reply.result as { value?: number }).value ?? 0) > 0
+    if (!ready) await sleep(100)
+  }
+  assert.equal(ready, true, "the settings fixture did not render")
+  const reply = await devtools.send("Runtime.evaluate", { expression: scan, returnByValue: true }, sessionId)
+  const value = reply.result === undefined ? undefined : (reply.result as { value?: Scan }).value
+  assert.ok(value !== undefined && value !== null, "the hit scan returned no value")
+  return value as Scan
+}
+
+test("settings hit bands do not overlap on a phone and desktop keeps its geometry", async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-hit-band-"))
+  const port = await freePort()
+  const chrome = spawn(
+    CHROME_PATH,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--hide-scrollbars",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${port}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  )
+  let exited = false
+  chrome.once("exit", () => {
+    exited = true
+  })
+  try {
+    const socketUrl = await waitForSocket(port, () => exited)
+    const devtools = connect(socketUrl)
+    const phone = await measure(devtools, 390, 1400, true)
+    assert.equal(phone.hoverNone, true, "the phone probe has to claim a touch screen")
+    assert.equal(phone.pointerCoarse, true, "the phone probe has to claim a coarse pointer")
+    assert.equal(phone.pairs.length, 5, "five rows carry both 恢复默认 and 详情")
+    for (const pair of phone.pairs) {
+      assert.ok(pair.reset.height >= 44, `恢复默认 in ${pair.key} is a 44px press target, got ${pair.reset.height}px (${pair.reset.top}-${pair.reset.bottom})`)
+      assert.equal(pair.reset.centerOwn, true, `the middle of 恢复默认 in ${pair.key} belongs to it, but it hits ${pair.reset.centerHit}`)
+      assert.ok(pair.more.height >= 44, `详情 in ${pair.key} is a 44px press target, got ${pair.more.height}px`)
+      assert.equal(pair.stolen, 0, `no pixel of 恢复默认 in ${pair.key} may belong to 详情, but ${pair.stolen}px do (${JSON.stringify(pair.stolenRange)})`)
+      assert.equal(pair.bandOverlap, 0, `the two bands in ${pair.key} may not overlap, but they share ${pair.bandOverlap}px (${pair.reset.top}-${pair.reset.bottom} vs ${pair.more.top}-${pair.more.bottom})`)
+    }
+    for (const fold of phone.folds) assert.ok(fold.height >= 44, `组详情 stays a 44px press target, got ${fold.height}px`)
+    for (const advanced of phone.advanced) assert.ok(advanced.height >= 44, `高级配置 stays a 44px press target, got ${advanced.height}px`)
+    assert.equal(phone.barMinHeight, "44px", "the phone action band keeps its 44px floor")
+    assert.equal(phone.resetPseudo.inset, "-11px 0px -10px", "恢复默认 reaches one band, not one band plus a neighbour")
+    assert.equal(phone.morePseudo.inset, "0px 0px -20px", "详情 reaches down instead of up across the bar boundary")
+
+    const desktop = await measure(devtools, 1280, 1400, false)
+    assert.equal(desktop.hoverNone, false, "the desktop probe keeps a hovering pointer")
+    assert.equal(desktop.resetPseudo.inset, "-12px 0px", "above 900px 恢复默认 keeps its 12px reach")
+    assert.equal(desktop.morePseudo.inset, "-12px 0px", "above 900px 详情 keeps its 12px reach")
+    assert.equal(desktop.savePseudo.inset, "-12px 0px", "above 900px 保存 keeps its 12px reach")
+    assert.equal(desktop.barMinHeight, "44px", "above 900px the action band is still 44px")
+    for (const pair of desktop.pairs) {
+      assert.equal(pair.reset.drawnHeight, 24, "the desktop box still draws 24px")
+      assert.equal(pair.more.drawnHeight, 24, "the desktop 详情 box still draws 24px")
+      assert.ok(pair.more.height >= 44, `desktop 详情 stays a press target, got ${pair.more.height}px`)
+    }
+  } finally {
+    chrome.kill("SIGTERM")
+    const stopped = await Promise.race([new Promise((resolve) => chrome.once("exit", () => resolve(true))), sleep(5_000).then(() => false)])
+    if (stopped !== true) chrome.kill("SIGKILL")
+    await rm(profile, { recursive: true, force: true })
+  }
+})

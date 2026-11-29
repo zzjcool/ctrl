@@ -190,9 +190,13 @@ allowed to be crooked. The height is what makes folding worth having — a block
 
 The row's action band is 44px tall and its boxes draw 24px. The band is the press target, the box is
 the ink: the 44px floor above is what a thumb needs, and this row keeps a 24px line, so `保存` and
-`恢复默认` draw a 24px box with a pseudo element reaching 12px above and below it. A 44px drawn box
-would read as a second control band and would push the row past the height it already pays for
-stacking.
+`恢复默认` draw a 24px box with a pseudo element that fills the band it sits in (11px above and 10px
+below the box under 900px, 12px above and below it above that). A 44px drawn box would read as a
+second control band and would push the row past the height it already pays for stacking. The band is
+why the hit areas cannot simply overlap: 详情 shares the notes line with the row's bottom edge, so
+its pseudo element reaches 20px *down* the notes line and never up across the action band, and the
+action band keeps a `--space-1` margin below it so the two presses never share a pixel. Stacking two
+expanded pseudo elements on a 0-gap edge is what let a tap in the middle of `恢复默认` land on 详情.
 
 The inline row actions anchor to the row's right edge (`justify-content: flex-end`, the meta line
 absorbs the slack), so every 恢复默认 in the table starts at the same x and a 保存 appearing beside
