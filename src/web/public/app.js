@@ -2494,7 +2494,10 @@ function focusItemEl(item, depth) {
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
   text.title = item.text
-  row.append(dot, text, el("span", "focus-state", item.state))
+  const running = item.state === "doing"
+  const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
+  stateEl.title = running ? "doing · 在跑" : item.state
+  row.append(dot, text, stateEl)
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
   if (refs.length > 0) {
     const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")

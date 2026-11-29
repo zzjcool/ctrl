@@ -925,15 +925,16 @@ test("a delegated turn logs only the durable pi event types", async () => {
   whole.events.forEach((event, index) => assert.equal(event.seq, index))
 })
 
-test("GET /api/jobs reports exactly the eight job keys with a null code and a null queuedMs when unset", async () => {
+test("GET /api/jobs reports exactly the documented job keys with a null code and a null queuedMs when unset", async () => {
   const jobs = await settledJobs()
   assert.equal(jobs.length, 1)
   const job = jobs[0] as Record<string, any>
-  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output"]
+  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output", "focusId"]
   for (const key of Object.keys(job)) assert.ok(allowedKeys.includes(key), `unexpected job key ${key}`)
   assert.deepEqual(Object.keys(job).sort(), [
     "code",
     "elapsedMs",
+    "focusId",
     "id",
     "output",
     "queuedMs",
@@ -941,6 +942,7 @@ test("GET /api/jobs reports exactly the eight job keys with a null code and a nu
     "state",
     "task",
   ])
+  assert.equal(typeof job.focusId, "string", "a job dispatched from the chat names the ticket it opened")
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
   assert.equal(job.task, "只读 say hello")
@@ -950,7 +952,7 @@ test("GET /api/jobs reports exactly the eight job keys with a null code and a nu
   assert.equal((await api("POST", "/api/jobs", {})).status, 405)
 })
 
-test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no focus id", async () => {
+test("a delegated job carries its focus onto /api/focus and /api/jobs reports the same focus id", async () => {
   const created = await api("POST", "/api/focus", { text: "把 job 挂到 focus 上", accept: "面板能看到这个 job" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
@@ -971,6 +973,7 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
     "proposals",
     "ready",
     "seq",
+    "source",
     "state",
     "text",
     "updatedAt",
@@ -990,10 +993,11 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   const jobs = await settledJobs()
   const job = jobs.find((entry) => entry.task === "只读 link me")
   assert.ok(job, `the linked job must exist: ${JSON.stringify(jobs)}`)
-  assert.equal("focusId" in job, false, "/api/jobs must not leak focusId")
+  assert.equal(job.focusId, focusId, "/api/jobs names the ticket the job works on")
   assert.deepEqual(Object.keys(job).sort(), [
     "code",
     "elapsedMs",
+    "focusId",
     "id",
     "output",
     "queuedMs",
@@ -1017,7 +1021,7 @@ test("a delegated job carries its focus onto /api/focus while /api/jobs keeps no
   assert.deepEqual(item.proposals, [])
 })
 
-test("a job with no renderable output still answers with all eight keys and an empty output", async () => {
+test("a job with no renderable output still answers with every job key and an empty output", async () => {
   const home = fixture.running.ctx.agentHome
   const noLogTask = "a job that never wrote a log"
   const blankLogTask = "a job whose log holds only whitespace"
@@ -1056,6 +1060,7 @@ test("a job with no renderable output still answers with all eight keys and an e
       assert.deepEqual(Object.keys(job).sort(), [
         "code",
         "elapsedMs",
+        "focusId",
         "id",
         "output",
         "queuedMs",
@@ -1063,6 +1068,7 @@ test("a job with no renderable output still answers with all eight keys and an e
         "state",
         "task",
       ])
+      assert.equal(job.focusId, null, "a job with no ticket answers null, never a missing key")
       assert.equal(job.output, "")
     }
   } finally {

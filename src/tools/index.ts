@@ -3,15 +3,18 @@ import { buildTools } from "../engine/durable.ts"
 import type { ToolSpec } from "../engine/durable.ts"
 import { createJobTools } from "../jobs/tools.ts"
 import type { JobRunner } from "../jobs/runner.ts"
+import { updateJobMeta } from "../jobs/store.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
 import { createViewImageTool } from "../media/tool.ts"
 import { errorMessage } from "../memory/events.ts"
 import type { MemoryIndex } from "../memory/index.ts"
+import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
+
 
 const LONG_TOOL_TIMEOUT_MS = 180_000
 
@@ -58,15 +61,50 @@ function withLongTimeout(tools: ToolSpec[]): ToolSpec[] {
   return tools.map((tool) => ({ ...tool, timeoutMs: LONG_TOOL_TIMEOUT_MS }))
 }
 
+export function withSelfEditTicket(
+  tool: ToolSpec,
+  deps: { gate: SelfEditGate; agentHome: string; db: DatabaseSync | undefined },
+): ToolSpec {
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      const { db } = deps
+      const task = typeof args.task === "string" ? args.task : ""
+      const ticket = db === undefined ? undefined : openDispatchTicket(db, { task, source: "self-edit" })
+      const result = await tool.execute(args, ctx)
+      const jobId = deps.gate.activeJobId()
+      if (ticket !== undefined && db !== undefined) {
+        if (result.ok === true && jobId !== undefined) {
+          try {
+            updateJobMeta(deps.agentHome, jobId, { focusId: ticket.id })
+          } catch (error) {
+            console.error(`could not record focus ${ticket.id} on job ${jobId}: ${errorMessage(error)}`)
+          }
+          attachTicketJob(db, { focusId: ticket.id, jobId })
+          settleTicketIfExited(db, { agentHome: deps.agentHome, focusId: ticket.id, jobId })
+        } else if (result.ok !== true) {
+          closeTicketUnstarted(db, { focusId: ticket.id, why: `${TICKET_UNSTARTED_WHY}：${result.output}`.slice(0, 240) })
+        }
+      }
+      return result
+    },
+  }
+}
+
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
   const devMode = opts.devMode ?? true
+  const gate = opts.selfEdit
   return [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db: opts.memory.handle() }),
-    ...(opts.selfEdit !== undefined && devMode
+    ...(gate !== undefined && devMode
       ? [
-          ...withLongTimeout(createSelfEditTool({ gate: opts.selfEdit })),
+          ...withLongTimeout(
+            createSelfEditTool({ gate }).map((tool) =>
+              withSelfEditTicket(tool, { gate, agentHome: opts.agentHome, db: opts.memory.handle() }),
+            ),
+          ),
           ...withLongTimeout([
-            withFocusSync(createApplyProposalTool({ gate: opts.selfEdit }), opts.memory.handle()),
+            withFocusSync(createApplyProposalTool({ gate }), opts.memory.handle()),
           ]),
         ]
       : []),

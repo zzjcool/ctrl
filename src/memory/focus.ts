@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { deriveState, readJobMeta } from "../jobs/store.ts"
+import { deriveState, readJobMeta, updateJobMeta } from "../jobs/store.ts"
+import type { JobState } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
 import { isRecord } from "./events.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
@@ -197,6 +198,252 @@ export interface UpsertFocusInput {
   seq?: number
 
   now?: Date
+}
+
+export const DISPATCH_TICKET_SOURCES = ["chat", "self-edit", "backfill"] as const
+export type DispatchTicketSource = (typeof DISPATCH_TICKET_SOURCES)[number]
+
+export const TICKET_TEXT_MAX = 200
+
+export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
+
+export function ticketText(task: string): string {
+  const line = task.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? ""
+  return line.length > TICKET_TEXT_MAX ? line.slice(0, TICKET_TEXT_MAX) : line
+}
+
+export function backfillTicketId(jobId: string): string {
+  return `foc-backfill-${jobId}`
+}
+
+export function mergeTicketEvidence(
+  existing: FocusEvidence[] | undefined,
+  incoming: FocusEvidence[],
+): FocusEvidence[] {
+  const out: FocusEvidence[] = []
+  for (const entry of [...(existing ?? []), ...incoming]) {
+    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
+    out.push(entry)
+  }
+  return out
+}
+
+function refKey(ref: BlockedRef): string {
+  if (ref.kind === "user") return `user:${ref.note}`
+  if (ref.kind === "signal") return `signal:${ref.name}`
+  return `${ref.kind}:${ref.id}`
+}
+
+function mergeTicketRefs(existing: BlockedRef[] | undefined, incoming: BlockedRef[]): BlockedRef[] {
+  const out: BlockedRef[] = []
+  for (const ref of [...(existing ?? []), ...incoming]) {
+    const key = refKey(ref)
+    if (out.some((seen) => refKey(seen) === key)) continue
+    out.push(ref)
+  }
+  return out
+}
+
+export interface OpenTicketInput {
+  task: string
+  source: DispatchTicketSource
+  id?: string
+  now?: Date
+}
+
+export function openDispatchTicket(db: DatabaseSync, input: OpenTicketInput): FocusItem {
+  const text = ticketText(input.task)
+  const now = input.now ?? new Date()
+  return upsertFocus(db, {
+    id: input.id ?? newFocusId(now),
+    text: text === "" ? "派单" : text,
+    state: "doing",
+    source: input.source,
+    now,
+  })
+}
+
+export interface AttachTicketInput {
+  focusId: string
+  jobId: string
+}
+
+export function attachTicketJob(db: DatabaseSync, input: AttachTicketInput): FocusItem | undefined {
+  const item = getFocus(db, input.focusId)
+  if (item === undefined) return undefined
+  if (item.state !== "doing") return item
+  return upsertFocus(db, {
+    id: item.id,
+    evidence: mergeTicketEvidence(item.evidence, [{ kind: "job", id: input.jobId }]),
+    blockedBy: mergeTicketRefs(item.blockedBy, [{ kind: "job", id: input.jobId }]),
+  })
+}
+
+export interface ClaimTicketInput {
+  focusId: string
+  now?: Date
+}
+
+export function claimTicketForDispatch(db: DatabaseSync, input: ClaimTicketInput): FocusItem | undefined {
+  const item = getFocus(db, input.focusId)
+  if (item === undefined) return undefined
+  if (item.state === "done" || item.state === "dropped" || item.state === "doing") return item
+  return upsertFocus(db, {
+    id: item.id,
+    state: "doing",
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+}
+
+export function releaseTicketClaim(
+  db: DatabaseSync,
+  input: { focusId: string; previous: string },
+): FocusItem | undefined {
+  const item = getFocus(db, input.focusId)
+  if (item === undefined) return undefined
+  if (item.state !== "doing") return item
+  return upsertFocus(db, { id: item.id, state: input.previous })
+}
+
+export interface TicketExit {
+  focusId: string
+  jobId: string
+  state: JobState
+  code?: number | null
+  signal?: string | null
+  summary?: string
+  now?: Date
+}
+
+export interface TicketOutcome {
+  state: "done" | "blocked"
+  detail: string
+  why: string
+}
+
+export function ticketOutcome(input: TicketExit): TicketOutcome | undefined {
+  if (input.state === "running" || input.state === "queued") return undefined
+  if (input.state === "exited") {
+    const code = typeof input.code === "number" ? input.code : null
+    if (code === 0) return { state: "done", detail: "exit=0", why: "" }
+    return {
+      state: "blocked",
+      detail: code === null ? "exit=?" : `exit=${code}`,
+      why: `worker ${input.jobId} 失败：exit=${code === null ? "?" : code}`,
+    }
+  }
+  if (input.state === "killed") {
+    const signal = typeof input.signal === "string" && input.signal !== "" ? input.signal : "?"
+    return {
+      state: "blocked",
+      detail: `killed signal=${signal}`,
+      why: `worker ${input.jobId} 被终止：signal=${signal}`,
+    }
+  }
+  if (input.state === "lost") {
+    return { state: "blocked", detail: "lost", why: `worker ${input.jobId} 丢了：进程没了，没有退出码` }
+  }
+  return {
+    state: "blocked",
+    detail: "failed",
+    why: `worker ${input.jobId} 失败：${input.state}`,
+  }
+}
+
+export function closeTicketUnstarted(
+  db: DatabaseSync,
+  input: { focusId: string; why?: string; now?: Date },
+): FocusItem | undefined {
+  const item = getFocus(db, input.focusId)
+  if (item === undefined) return undefined
+  if (item.state !== "doing") return undefined
+  const why = input.why ?? TICKET_UNSTARTED_WHY
+  return upsertFocus(db, {
+    id: item.id,
+    state: "blocked",
+    why: item.why === undefined || item.why.includes(why) ? why : `${why}；${item.why}`,
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+}
+
+export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): FocusItem | undefined {
+  const item = getFocus(db, input.focusId)
+  if (item === undefined) return undefined
+  if (item.state !== "doing") return undefined
+  const outcome = ticketOutcome(input)
+  if (outcome === undefined) return undefined
+  const evidence = mergeTicketEvidence(item.evidence, [
+    { kind: "job", id: input.jobId },
+    ...(outcome.detail === "" ? [] : [outcome.detail]),
+    ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
+  ])
+  const now = input.now ?? new Date()
+  if (outcome.state === "done") {
+    return upsertFocus(db, { id: item.id, state: "done", evidence, now })
+  }
+  return upsertFocus(db, {
+    id: item.id,
+    state: "blocked",
+    why: item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`,
+    evidence,
+    now,
+  })
+}
+
+export function settleTicketIfExited(
+  db: DatabaseSync,
+  input: { agentHome: string; focusId: string; jobId: string; now?: Date },
+): FocusItem | undefined {
+  const meta = readJobMeta(input.agentHome, input.jobId)
+  if (meta === undefined) return undefined
+  if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") return undefined
+  return settleDispatchTicket(db, {
+    focusId: input.focusId,
+    jobId: input.jobId,
+    state: deriveState(meta),
+    code: meta.code ?? null,
+    signal: meta.signal ?? null,
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+}
+
+export interface BackfillJob {
+  id: string
+  task: string
+  state: JobState
+  focusId?: string
+}
+
+export interface BackfillResult {
+  id: string
+  jobId: string
+}
+
+export function backfillDispatchTickets(input: {
+  db: DatabaseSync
+  agentHome: string
+  jobs: BackfillJob[]
+  now?: Date
+}): BackfillResult[] {
+  const { db, agentHome } = input
+  const done: BackfillResult[] = []
+  for (const job of input.jobs) {
+    if (job.state !== "running") continue
+    const declared = typeof job.focusId === "string" ? job.focusId.trim() : ""
+    if (declared !== "" && getFocus(db, declared) !== undefined) continue
+    const id = backfillTicketId(job.id)
+    if (getFocus(db, id) !== undefined) continue
+    const ticket = openDispatchTicket(db, {
+      task: job.task,
+      source: "backfill",
+      id,
+      ...(input.now === undefined ? {} : { now: input.now }),
+    })
+    attachTicketJob(db, { focusId: ticket.id, jobId: job.id })
+    updateJobMeta(agentHome, job.id, { focusId: ticket.id })
+    done.push({ id: ticket.id, jobId: job.id })
+  }
+  return done
 }
 
 export function isFocusState(value: unknown): value is FocusState {

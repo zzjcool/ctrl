@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { MAX_FOCUS_LIMIT, getFocus, listFocus } from "../memory/focus.ts"
+import { MAX_FOCUS_LIMIT, attachTicketJob, getFocus, listFocus, openDispatchTicket } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { delegateInWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
@@ -247,17 +247,23 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
+          const ticket =
+            attribution.focusId !== undefined || db === undefined
+              ? undefined
+              : openDispatchTicket(db, { task: isolation.task, source: "chat" })
+          const ticketFocusId = attribution.focusId ?? ticket?.id
           const reply = runner.delegate(
             {
               task: isolation.task,
               cwd: isolation.cwd,
               ...(typeof args.model === "string" ? { model: args.model } : {}),
               ...(typeof args.thinking === "string" ? { thinking: args.thinking } : {}),
-              ...(attribution.focusId === undefined ? {} : { focusId: attribution.focusId }),
+              ...(ticketFocusId === undefined ? {} : { focusId: ticketFocusId }),
             },
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) return reply
+          if (ticket !== undefined && db !== undefined) attachTicketJob(db, { focusId: ticket.id, jobId: reply.id })
           isolation.warnings.push(...recordDelegateWorktree(agentHome, reply.id, isolation.worktree))
           const trail = `${note}${worktreeNotes(isolation)}`
           if (reply.state === "queued") {
