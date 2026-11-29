@@ -782,6 +782,30 @@ body {
   color: var(--fail);
 }
 
+.fence-html[data-html-state="ok"] {
+  background: var(--panel-2);
+}
+
+.fence-html .html-embed {
+  padding: var(--space-3);
+}
+
+.fence-html .html-frame {
+  display: block;
+  width: 100%;
+  height: var(--space-8);
+  border: 0;
+}
+
+.fence-html[data-html-state="invalid"] {
+  border-color: var(--fail-line);
+}
+
+.fence-html[data-html-state="invalid"] .fence-note {
+  border-bottom-color: var(--line-strong);
+  color: var(--fail);
+}
+
 .card-callout {
   padding: var(--space-1) 0 var(--space-1) var(--space-3);
   border-left-width: 2px;

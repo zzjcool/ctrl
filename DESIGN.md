@@ -417,3 +417,61 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    errors.
 3. Run `npm run typecheck`, `npm test`, `npm run test:contract`, `npm run test:e2e`.
 4. A screenshot in the pull/commit description is the evidence. "It should look right" is not.
+
+## 10. Embedded HTML
+
+A message may carry a fenced `html` block, and that block is the one place the client runs a document
+the reader wrote. It is an embedded page, not a card: the fence keeps its own label and the 12px inset
+a code fence gives its text (`--space-3`, on the embed box, never on the page), and the page itself
+gets no client chrome — no border around the frame, no heading, no second surface. The reader's
+markup therefore starts at the first container level inside `.row-body`, so a page that draws its
+own boxes does not nest a box in a box (§1.1) — the client has not drawn the outer one. The frame
+opens one 64px row tall (`--space-8`) so the transcript does not jump when the first height report
+arrives.
+
+The source is the message text and nothing else. There is no route that serves embedded HTML, no
+column that stores it, and no second fetch: `markdown.js` recognises a *closed* fence and emits a
+host carrying the escaped source, `html.js` turns that host into `iframe.srcdoc`. Both steps cache by
+source string (200 entries) because a message is re-rendered on every reveal frame (`renderProse`);
+parsing in `app.js`'s timeline instead would re-parse and re-create a frame per animation frame, and
+an unclosed fence would run half a document that the reader is still typing. An unclosed fence stays
+a code block for the same reason. A closed fence inside a row that is still revealing is re-created
+as the remaining text arrives — the frame is replaced, not accumulated — and the settled row is the
+one that stays.
+
+The sandbox is fixed and the payload cannot reach it:
+
+1. `sandbox="allow-scripts"` exactly. `allow-same-origin` is never emitted, because a frame carrying
+   both `allow-scripts` and `allow-same-origin` can reach its own sandbox attribute and remove it —
+   the two together are documented as equivalent to no sandbox at all, and the first thing a hostile
+   message would do is drop its own fence. `allow-top-navigation`, `allow-popups`, `allow-modals`,
+   `allow-forms` and `allow-downloads` stay off for the same reason at a smaller scale: the frame may
+   draw and compute, never steer the page around it, raise a dialog over it, or hand the reader a
+   file. A message that gets in through the frame is a message that can fake the console.
+2. The frame carries its own `meta` CSP: `connect-src 'none'` and `form-action 'none'` stop the page
+   from calling the app's own API with the reader's cookies, `base-uri 'none'` stops a `<base>` from
+   re-basing relative URLs onto the app's routes, and `script-src` stays inline-only so a message
+   cannot turn into a loader for remote code. Images, media and fonts may still come from anywhere,
+   because a pixel cannot read the page. The wrapper copies `--panel-2`, `--fg` and `--font-sans` out
+   of the live palette onto the page canvas, so an unstyled page sits on the fence's own surface with
+   the transcript's ink instead of a white rectangle on the dark theme; a page that paints its own
+   background owns it, because the wrapper's style comes first. Values are filtered down to
+   `[#A-Za-z0-9(),.% "'+-]` before they touch the string.
+3. The height is the document's own: the frame posts its `scrollHeight` to the parent and the parent
+   writes it on that one frame, capped at 12000px, and only when the message comes from that frame's
+   own `contentWindow` and token. A height that follows content is measured, not designed, so it is
+   the one length in the client allowed off the 4px grid (§5). It is written on the `iframe` element
+   as an inline property and never becomes a token, a padding or a margin.
+4. `srcdoc` is the one markup-string sink in the client, and it is written down as one:
+   `tests/unit/design-guard.test.ts` scans `html.js` for `innerHTML`, `outerHTML`,
+   `insertAdjacentHTML`, `document.write` and `srcdoc`, and only a literal entry with a written
+   reason — `html.js`, one `srcdoc`, this section — passes. The rest of the client still builds nodes;
+   an embedded document is a property assigned after the sandbox is in place, not markup glued into
+   the page.
+5. A payload that cannot be embedded is not rendered and says so: empty, over 64KB, or a frame whose
+   sandbox attribute did not survive construction falls back to the source as a code block with one
+   line of reason. A half-sandboxed frame and a silent nothing are both worse than the text the reader
+   wrote.
+6. A link inside the frame never navigates it away on its own: the frame reports the click and the
+   parent answers only for `http:`/`https:` URLs, the same `isSafeUrl` the markdown path uses. The
+   embedded document inherits the one URL policy the client has instead of growing a second one.

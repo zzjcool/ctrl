@@ -25,6 +25,12 @@ export type CardPayload = CardTablePayload | CardListPayload | CardCalloutPayloa
 
 export type CardChecked = { ok: true; card: CardPayload } | { ok: false; note: string }
 
+export type HtmlChecked = { ok: true; source: string } | { ok: false; note: string }
+
 export function renderMarkdown(text: string): string
 
 export function cardParse(source: string): CardChecked
+
+export function htmlParse(source: string): HtmlChecked
+
+export function isSafeUrl(url: string): boolean
