@@ -3306,6 +3306,9 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .settings-body .setting-meta {
     font-size: var(--text-micro);
     color: var(--fg-faint);
+    height: calc(24px + var(--space-3) * 2);
+    padding-block: var(--space-3);
+    margin-block: calc(var(--space-3) * -1);
   }
 
   .settings-body .setting-meta:not(:has(> :not([hidden]))) {
