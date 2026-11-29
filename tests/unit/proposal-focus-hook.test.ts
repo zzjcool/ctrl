@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { FocusError, getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
 import type { Proposal } from "../../src/memory/proposals.ts"
 import type { ServerResponse } from "node:http"
@@ -20,6 +20,10 @@ function fresh(): DatabaseSync {
 
 function seed(db: DatabaseSync, id: string, evidence: string[]): FocusItem {
   return upsertFocus(db, { id, text: `focus ${id} follows the proposal`, state: "doing", evidence })
+}
+
+function seedIn(db: DatabaseSync, id: string, state: FocusItem["state"], evidence: string[]): FocusItem {
+  return upsertFocus(db, { id, text: `focus ${id} follows the proposal`, state, evidence })
 }
 
 function read(db: DatabaseSync, id: string): FocusItem {
@@ -147,6 +151,35 @@ test("discarding a proposal parks its focus as blocked so the scheduler leaves i
     assert.equal(item.state, "blocked")
     assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "discarded"])
     assert.equal(item.why, `提案已丢弃: ${PROPOSAL_ID}`)
+  } finally {
+    db.close()
+  }
+})
+
+test("applying a proposal moves a focus the job already settled green into review", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-settled", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef")
+    const item = read(db, "foc-settled")
+    assert.equal(item.state, "review", "done is the state a worker leaves behind before its merge is applied")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0", "applied:0123456789ab"])
+  } finally {
+    db.close()
+  }
+})
+
+test("applying a proposal refuses an abandoned focus and still syncs the rest", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-abandoned", "dropped", [`${PROPOSAL_ID} abandoned`, "dropped by hand"])
+    seedIn(db, "foc-inflight", "doing", [`${PROPOSAL_ID} in flight`])
+    assert.throws(
+      () => syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef"),
+      (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
+    )
+    assert.equal(read(db, "foc-abandoned").state, "dropped", "an abandoned focus is never resurrected into review")
+    assert.equal(read(db, "foc-inflight").state, "review", "one refused item does not keep the others out of review")
   } finally {
     db.close()
   }

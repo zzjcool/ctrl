@@ -35,11 +35,11 @@ export const DEFAULT_PROMPT_FOCUS_LIMIT = 20
 export const FOCUS_EVIDENCE_MAX_CHARS = 40
 
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
-  open: ["doing", "blocked", "dropped"],
+  open: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
   blocked: ["doing", "dropped"],
   review: ["done", "open", "blocked"],
-  done: ["open"],
+  done: ["open", "review"],
   dropped: ["open"],
 }
 
