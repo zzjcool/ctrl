@@ -310,7 +310,11 @@ test("a parked item is still reachable: the agent can move it out of blocked", (
     const settled = settleDeadDependencies({ db: h.db, agentHome: h.dir }, new Date(NOW))
     assert.deepEqual(settled.map((entry) => entry.id), ["foc-handover"])
     assert.deepEqual(settled[0]?.refs.map((ref) => [ref.kind, ref.met, ref.detail]), [["job", false, "exit=7"]])
-    assert.deepEqual(FOCUS_TRANSITIONS.blocked, ["doing", "dropped"], "blocked is not a dead end")
+    assert.deepEqual(
+      FOCUS_TRANSITIONS.blocked,
+      ["doing", "review", "dropped"],
+      "blocked is not a dead end",
+    )
 
     const revived = upsertFocusStrict(h.db, {
       id: "foc-handover",

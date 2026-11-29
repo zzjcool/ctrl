@@ -168,16 +168,35 @@ test("a post-boot rollback pulls the focus out of review with the rollback reaso
   }
 })
 
-test("the closed sync never force-moves a focus the state machine has already closed", () => {
+test("the closed sync reopens a settled focus the failed proposal falsifies", () => {
   const db = fresh()
   try {
     seedFocus(db, "foc-done", "done", [`${PROPOSAL_ID} merged`, "green"])
     seedProposal(db, PROPOSAL_ID, "foc-done")
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: quickcheck")
+    const item = read(db, "foc-done")
+    assert.equal(item.state, "blocked", "a refused merge means the row is not actually done")
+    assert.equal(item.why, "提案失败: post-boot 回滚: quickcheck")
+    assert.deepEqual(
+      item.blockedBy,
+      [{ kind: "proposal", id: PROPOSAL_ID }],
+      "the park waits on the failed proposal",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("the closed sync never resurrects a focus the user abandoned", () => {
+  const db = fresh()
+  try {
+    seedFocus(db, "foc-dropped", "dropped", [`${PROPOSAL_ID} abandoned`, "dropped by hand"])
+    seedProposal(db, PROPOSAL_ID, "foc-dropped")
     assert.throws(
       () => syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: quickcheck"),
       (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
     )
-    assert.equal(read(db, "foc-done").state, "done", "a finished focus is never resurrected by a failed proposal")
+    assert.equal(read(db, "foc-dropped").state, "dropped", "an abandoned focus is never resurrected by a failed proposal")
   } finally {
     db.close()
   }

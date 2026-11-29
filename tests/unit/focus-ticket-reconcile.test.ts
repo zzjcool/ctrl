@@ -80,7 +80,7 @@ function tableHash(db: DatabaseSync): string {
   return snapshot(db)
 }
 
-test("a stale blocked ticket whose dependency exited 0 converges to done and drops its why", () => {
+test("a stale blocked ticket whose dependency exited 0 converges to done and drops its park", () => {
   const h = bench()
   seedJobs(h.dir)
   try {
@@ -96,7 +96,7 @@ test("a stale blocked ticket whose dependency exited 0 converges to done and dro
     assert.equal(after.why, undefined, "the stale why is cleared once the dependency landed")
     assert.deepEqual(after.evidence, [{ kind: "job", id: CLEAN }, "exit=0"])
     assert.equal(after.updatedAt, new Date(NOW).toISOString())
-    assert.deepEqual(after.blockedBy, [{ kind: "job", id: CLEAN }])
+    assert.equal(after.blockedBy, undefined, "a done row waits on nothing")
   } finally {
     h.close()
   }

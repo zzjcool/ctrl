@@ -37,9 +37,9 @@ export const FOCUS_EVIDENCE_MAX_CHARS = 40
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
-  blocked: ["doing", "dropped"],
+  blocked: ["doing", "review", "dropped"],
   review: ["done", "open", "blocked"],
-  done: ["open", "review"],
+  done: ["open", "review", "blocked"],
   dropped: ["open"],
 }
 
@@ -245,6 +245,8 @@ export interface UpsertFocusInput {
   blockedBy?: BlockedRef[]
 
   clearBlockedBy?: boolean
+
+  clearWhy?: boolean
 
   source?: string
   seq?: number
@@ -768,7 +770,7 @@ function writeReconciledTicket(
   now: Date,
 ): boolean {
   const evidence = evidenceJson(next.evidence)
-  const blockedBy = blockedByJson(item.blockedBy ?? [])
+  const blockedBy = blockedByJson(next.state === "done" ? [] : item.blockedBy ?? [])
   const why = cleanFocusField(item.why) ?? null
   if (
     item.state === next.state &&
@@ -901,11 +903,12 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   const evidence = input.evidence === undefined ? undefined : normalizeEvidence(input.evidence)
   const parent = cleanFocusField(input.parent)
   const accept = cleanFocusField(input.accept)
-  const why = cleanFocusField(input.why)
+  const clearWhy = input.clearWhy === true
+  const why = clearWhy ? undefined : cleanFocusField(input.why)
   const reason = cleanFocusField(input.reason)
   const clearBlockedBy = input.clearBlockedBy === true
-  if (clearBlockedBy && (evidence === undefined || evidence.length === 0)) {
-    throw new FocusError("missing-field", "clear_blocked_by requires evidence", "evidence")
+  if ((clearBlockedBy || clearWhy) && (evidence === undefined || evidence.length === 0)) {
+    throw new FocusError("missing-field", "clear_blocked_by and clear_why require evidence", "evidence")
   }
   const blockedBy = clearBlockedBy
     ? []
@@ -916,7 +919,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   if (id !== undefined) {
     const existing = getFocus(db, id)
     if (existing !== undefined) {
-      const refs = blockedBy ?? existing.blockedBy ?? []
+      const landsDone = (state ?? existing.state) === "done"
+      const refs = landsDone ? [] : blockedBy ?? existing.blockedBy ?? []
       assertNoFocusCycle(db, id, refs)
       assertFocusParent(db, id, parent)
       const nextEvidence = clearBlockedBy
@@ -939,8 +943,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
           agentHome: input.agentHome,
           state: state ?? existing.state,
           refs,
-          why,
-          existingWhy: existing.why,
+          why: landsDone ? undefined : why,
+          existingWhy: landsDone || clearWhy ? undefined : existing.why,
           now,
         }),
         mergeFocusField(reason, existing.reason),
@@ -965,10 +969,12 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         reason,
         blockedBy,
         clearBlockedBy,
+        clearWhy,
         input,
       })
     }
-    const freshRefs = blockedBy ?? []
+    const landing = state ?? DEFAULT_FOCUS_STATE
+    const freshRefs = landing === "done" ? [] : blockedBy ?? []
     assertNoFocusCycle(db, id, freshRefs)
     assertFocusParent(db, id, parent)
     db.prepare(
@@ -976,7 +982,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     ).run(
       id,
       text,
-      state ?? DEFAULT_FOCUS_STATE,
+      landing,
       stamp,
       input.source ?? "agent",
       input.seq ?? null,
@@ -985,9 +991,9 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       blockedTicketWhy({
         db,
         agentHome: input.agentHome,
-        state: state ?? DEFAULT_FOCUS_STATE,
+        state: landing,
         refs: freshRefs,
-        why,
+        why: landing === "done" ? undefined : why,
         existingWhy: undefined,
         now,
       }),
@@ -1013,12 +1019,14 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       reason,
       blockedBy,
       clearBlockedBy,
+      clearWhy,
       input,
     })
   }
 
   const fresh = newFocusId(now)
-  const freshRefs = blockedBy ?? []
+  const landing = state ?? DEFAULT_FOCUS_STATE
+  const freshRefs = landing === "done" ? [] : blockedBy ?? []
   assertNoFocusCycle(db, fresh, freshRefs)
   assertFocusParent(db, fresh, parent)
   db.prepare(
@@ -1026,7 +1034,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   ).run(
     fresh,
     text,
-    state ?? DEFAULT_FOCUS_STATE,
+    landing,
     stamp,
     input.source ?? "agent",
     input.seq ?? null,
@@ -1035,9 +1043,9 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     blockedTicketWhy({
       db,
       agentHome: input.agentHome,
-      state: state ?? DEFAULT_FOCUS_STATE,
+      state: landing,
       refs: freshRefs,
-      why,
+      why: landing === "done" ? undefined : why,
       existingWhy: undefined,
       now,
     }),
@@ -1113,7 +1121,10 @@ export function clearFocusExhausted(
 export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {
   const existing = getFocus(db, id)
   if (existing === undefined) return undefined
-  db.prepare("UPDATE focus SET state = 'done', updated_at = ? WHERE id = ?").run(now.toISOString(), id)
+  db.prepare("UPDATE focus SET state = 'done', updated_at = ?, why = NULL, blocked_by = '[]' WHERE id = ?").run(
+    now.toISOString(),
+    id,
+  )
   return getFocus(db, id)
 }
 
@@ -1218,10 +1229,12 @@ function reuseFocus(
     reason: string | undefined
     blockedBy: BlockedRef[] | undefined
     clearBlockedBy: boolean
+    clearWhy: boolean
     input: UpsertFocusInput
   },
 ): FocusItem {
-  const refs = next.blockedBy ?? twin.blockedBy ?? []
+  const landing = next.state ?? twin.state
+  const refs = landing === "done" ? [] : next.blockedBy ?? twin.blockedBy ?? []
   assertNoFocusCycle(db, twin.id, refs)
   assertFocusParent(db, twin.id, next.parent)
   const evidence = next.clearBlockedBy
@@ -1242,10 +1255,10 @@ function reuseFocus(
     blockedTicketWhy({
       db,
       agentHome: next.input.agentHome,
-      state: next.state ?? twin.state,
+      state: landing,
       refs,
-      why: next.why,
-      existingWhy: twin.why,
+      why: landing === "done" ? undefined : next.why,
+      existingWhy: landing === "done" || next.clearWhy ? undefined : twin.why,
       now: new Date(next.stamp),
     }),
     mergeFocusField(next.reason, twin.reason),

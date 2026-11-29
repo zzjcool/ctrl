@@ -31,7 +31,13 @@ export function syncFocusOnApplied(
   const refused: unknown[] = []
   for (const item of items) {
     try {
-      upsertFocusStrict(db, { id: item.id, state: "review", evidence: appendEvidence(item, note) })
+      const released = item.state === "blocked" || item.state === "done"
+      upsertFocusStrict(db, {
+        id: item.id,
+        state: "review",
+        evidence: appendEvidence(item, note),
+        ...(released ? { clearWhy: true, clearBlockedBy: true } : {}),
+      })
     } catch (error) {
       refused.push(error)
     }
