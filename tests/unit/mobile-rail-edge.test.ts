@@ -1,0 +1,262 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+
+type Rule = { selectors: string[]; body: string }
+
+function rulesIn(source: string): Rule[] {
+  const found: Rule[] = []
+  let depth = 0
+  let start = 0
+  let open = -1
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === "{") {
+      if (depth === 0) open = index
+      depth += 1
+    } else if (source[index] === "}") {
+      depth -= 1
+      if (depth === 0 && open >= 0) {
+        const prelude = source.slice(start, open).trim()
+        if (!prelude.startsWith("@")) {
+          found.push({
+            selectors: prelude.split(",").map((part) => part.trim()),
+            body: source.slice(open + 1, index),
+          })
+        }
+        start = index + 1
+        open = -1
+      }
+    }
+  }
+  return found
+}
+
+function mediaBodies(query: string): string {
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const opener = new RegExp(`@media ${escaped} \\{`, "g")
+  let out = ""
+  for (const match of styles.matchAll(opener)) {
+    const start = (match.index ?? 0) + match[0].length
+    let depth = 1
+    let index = start
+    while (index < styles.length && depth > 0) {
+      if (styles[index] === "{") depth += 1
+      else if (styles[index] === "}") depth -= 1
+      index += 1
+    }
+    out += styles.slice(start, index - 1)
+  }
+  return out
+}
+
+function withoutMedia(source: string): string {
+  let out = ""
+  let index = 0
+  while (index < source.length) {
+    const at = source.indexOf("@media", index)
+    if (at < 0) {
+      out += source.slice(index)
+      break
+    }
+    out += source.slice(index, at)
+    let depth = 0
+    let cursor = source.indexOf("{", at)
+    while (cursor < source.length) {
+      if (source[cursor] === "{") depth += 1
+      else if (source[cursor] === "}") {
+        depth -= 1
+        if (depth === 0) {
+          cursor += 1
+          break
+        }
+      }
+      cursor += 1
+    }
+    index = cursor
+  }
+  return out
+}
+
+function declarations(body: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const chunk of body.split(";")) {
+    const colon = chunk.indexOf(":")
+    if (colon <= 0) continue
+    found.set(chunk.slice(0, colon).trim().toLowerCase(), chunk.slice(colon + 1).trim())
+  }
+  return found
+}
+
+function declared(source: string, selector: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const rule of rulesIn(source)) {
+    if (!rule.selectors.includes(selector)) continue
+    for (const [property, value] of declarations(rule.body)) found.set(property, value)
+  }
+  return found
+}
+
+const base = withoutMedia(styles)
+
+function sides(value: string): { top: string; right: string; bottom: string; left: string } {
+  const parts = value.trim().split(/\s+/)
+  const top = parts[0] ?? "0"
+  const right = parts[1] ?? top
+  const bottom = parts[2] ?? top
+  const left = parts[3] ?? right
+  return { top, right, bottom, left }
+}
+
+function leftEdge(rule: Map<string, string>): string {
+  const explicit = rule.get("padding-left")
+  if (explicit !== undefined) return explicit
+  const shorthand = rule.get("padding")
+  if (shorthand === undefined) return "0"
+  return sides(shorthand).left
+}
+
+function rightEdge(rule: Map<string, string>): string {
+  const explicit = rule.get("padding-right")
+  if (explicit !== undefined) return explicit
+  const shorthand = rule.get("padding")
+  if (shorthand === undefined) return "0"
+  return sides(shorthand).right
+}
+
+function px(value: string | undefined, where: string): number {
+  assert.match(value ?? "", /^-?\d+(?:\.\d+)?px$/, `${where} must be a plain px length, got ${String(value)}`)
+  return Number.parseFloat(String(value))
+}
+
+function token(name: string): string {
+  const match = styles.match(new RegExp(`^\\s*${name}:\\s*(.+);$`, "m"))
+  assert.ok(match, `styles.css declares no ${name}`)
+  return String(match[1]).trim()
+}
+
+const phone = mediaBodies("(max-width: 900px)")
+
+test("every line inside the phone drawer starts on the same 16px edge", () => {
+  const head = leftEdge(declared(phone, ".aside .side-head"))
+  const scroll = leftEdge(declared(phone, ".aside .aside-scroll"))
+  const foot = leftEdge(declared(phone, ".aside .aside-foot"))
+  const sheet = declared(phone, ".page .aside")
+  assert.equal(leftEdge(sheet), "0", "the sheet keeps the viewport edge, its sections carry the inset")
+  assert.equal(sides(sheet.get("padding") ?? "0").right, "0", "the sheet keeps the viewport edge on the right too")
+  assert.equal(head, "var(--space-4)", `the drawer head must share the 16px edge, got ${head}`)
+  assert.deepEqual(
+    [head, scroll, foot],
+    ["var(--space-4)", "var(--space-4)", "var(--space-4)"],
+    "the head, the scroll area and the footer are one column, so one 16px edge",
+  )
+  for (const selector of [".side-brand", ".side-conn", ".side-word"]) {
+    const own = declared(base, selector)
+    assert.equal(sides(own.get("padding") ?? "0").left, "0", `${selector} may not add a second left inset inside the head`)
+  }
+  assert.equal(
+    rightEdge(declared(base, ".side-brand")),
+    "36px",
+    "the head's right inset still leaves room for the close button",
+  )
+})
+
+test("the phone bar names the connection beside the agent instead of a bare dot", () => {
+  const start = html.indexOf('<h1 class="agent-name"')
+  const end = html.indexOf('class="bar-items"')
+  assert.ok(start >= 0 && end > start, "the bar keeps its agent name above the status items")
+  const name = html.slice(start, end)
+  assert.match(
+    name,
+    /<span class="agent-conn" id="bar-conn">连接中<\/span>/,
+    "the phone bar carries the same connection words the drawer head shows",
+  )
+  assert.ok(name.indexOf('id="bar-conn"') < name.indexOf('id="agent-name"'), "the state reads before the identity")
+  assert.match(appJs, /barConn: document\.getElementById\("bar-conn"\)/, "app.js must reach the bar's connection slot")
+  const setConnected = appJs.slice(
+    appJs.indexOf("function setConnected"),
+    appJs.indexOf("let toastTimer"),
+  )
+  assert.match(
+    setConnected,
+    /els\.barConn\.textContent = ok \? "已连接" : "连接断开"/,
+    "one setter drives both connection labels, so there is no second truth",
+  )
+  assert.match(
+    setConnected,
+    /els\.connText\.textContent = ok \? "已连接" : "连接断开"/,
+    "the drawer head keeps its own label from the same setter",
+  )
+  assert.equal(declared(base, ".agent-conn").get("display"), "none", "the desktop bar never grows the phone's words")
+  const barConn = declared(phone, ".bar .agent-conn")
+  assert.equal(barConn.get("display"), "inline-flex", "the phone bar shows the connection words")
+  assert.equal(barConn.get("align-items"), "center")
+  assert.equal(barConn.get("gap"), "var(--space-1)")
+  assert.equal(declared(phone, ".bar .agent-conn::after").get("content"), '"·"', "a middot separates state from identity")
+})
+
+test("the phone bar stays one 30px line with the panel button on the viewport centre", () => {
+  const bar = declared(phone, ".bar")
+  assert.ok(px(bar.get("min-height"), ".bar min-height") <= 32, "the bar is one 30px line, not a stack")
+  assert.equal(bar.get("flex-wrap"), "nowrap", "the bar may not grow a second row")
+  const name = declared(phone, ".bar .agent-name")
+  assert.equal(name.get("font-size"), "var(--text-micro)")
+  assert.equal(name.get("color"), "var(--fg-muted)")
+  const micro = Number.parseFloat(token("--text-micro"))
+  assert.ok(micro >= 11 && micro <= 12, `the bar's type stays 11-12px, got ${micro}`)
+  const toggle = declared(phone, ".bar .panel-toggle")
+  assert.equal(toggle.get("position"), "absolute")
+  assert.equal(toggle.get("left"), "50%")
+  assert.match(toggle.get("transform") ?? "", /translate\(-50%, -50%\)/, "the button is centred on the viewport, not on the row")
+  assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 56)
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 30)
+})
+
+test("the drawer edge rule cannot reach the desktop head", () => {
+  const desktopHead = declared(base, ".side-head")
+  assert.equal(desktopHead.get("padding"), "0 0 var(--space-3)", "the desktop head keeps its own padding")
+  assert.equal(desktopHead.get("padding-left"), undefined, "no horizontal pad was lifted into the shared rule")
+  assert.equal(
+    declared(base, ".aside").get("padding"),
+    "var(--space-4) var(--space-3)",
+    "the desktop rail owns its own 12px side pad",
+  )
+  const bare = rulesIn(phone).filter((rule) => rule.selectors.includes(".side-head"))
+  assert.deepEqual(bare.map((rule) => rule.selectors.join(",")), [], "the phone edge is scoped to .aside .side-head, never the bare selector")
+})
+
+test("the settings hit areas still reach 44px on a 24px box", () => {
+  for (const selector of [".btn-setting-reset", ".setting-more"]) {
+    const box = px(declared(base, selector).get("min-height"), `${selector} min-height`)
+    assert.equal(box, 24, `${selector} still draws a 24px box`)
+    const hit = declared(base, `${selector}::after`)
+    assert.equal(hit.get("inset"), "-12px 0", `${selector} still widens its hit area by 12px each way`)
+    assert.equal(hit.get("position"), "absolute")
+    assert.ok(box + 2 * 12 >= 44, `${selector} reaches 44px of touch`)
+  }
+})
+
+test("the phone drawer keeps its sheet shape and its three footer rows", () => {
+  const sheet = declared(phone, ".page .aside")
+  assert.equal(sheet.get("width"), "100%", "the sheet is as wide as the viewport")
+  assert.equal(sheet.get("border-radius"), "var(--radius-sheet) var(--radius-sheet) 0 0", "only the top corners are cut")
+  assert.equal(px(token("--radius-sheet"), "--radius-sheet"), 20, "the sheet corner is the 20px rung")
+  assert.equal(sheet.get("max-height"), "var(--clamp-rail-sheet)")
+  assert.match(token("--clamp-rail-sheet"), /80dvh/, "the sheet never takes more than 80dvh")
+  const grab = declared(phone, ".aside::before")
+  assert.equal(px(grab.get("width"), ".aside::before width"), 36)
+  assert.equal(px(grab.get("height"), ".aside::before height"), 4)
+  assert.equal(grab.get("left"), "50%")
+  assert.equal(grab.get("transform"), "translateX(-50%)")
+  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
+    assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
+  }
+  const foot = html.slice(html.indexOf('<div class="aside-foot">'), html.indexOf("</aside>"))
+  assert.equal((foot.match(/class="side-row/g) ?? []).length, 3, "the footer stays three rows")
+})

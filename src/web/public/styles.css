@@ -245,6 +245,10 @@ body {
   white-space: nowrap;
 }
 
+.agent-conn {
+  display: none;
+}
+
 .agent-mark {
   font-family: var(--font-mono);
   font-size: var(--text-micro);
@@ -3070,8 +3074,9 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     transform: translateX(-50%);
   }
 
-  .side-head {
-    padding-top: var(--space-5);
+  .aside .side-head {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
   }
 
   .aside .aside-scroll {
@@ -3216,6 +3221,16 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     height: 6px;
     border-radius: var(--radius-xs);
     background: var(--fg-muted);
+  }
+
+  .bar .agent-conn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .bar .agent-conn::after {
+    content: "·";
   }
 
   body.is-conn-fail .bar .agent-name::before {

@@ -237,6 +237,7 @@ const els = {
   panelBackdrop: document.getElementById("panel-backdrop"),
   connDot: document.getElementById("conn-dot"),
   connText: document.getElementById("conn-text"),
+  barConn: document.getElementById("bar-conn"),
   timeline: document.getElementById("timeline"),
   rows: document.getElementById("rows"),
   jumpPill: document.getElementById("jump-pill"),
@@ -496,6 +497,7 @@ function setConnected(ok) {
   els.connDot.className = ok ? "dot dot-ok" : "dot dot-fail"
   els.connText.textContent = ok ? "已连接" : "连接断开"
   els.connText.classList.toggle("is-fail", !ok)
+  els.barConn.textContent = ok ? "已连接" : "连接断开"
   document.body.classList.toggle("is-conn-fail", !ok)
 }
 
