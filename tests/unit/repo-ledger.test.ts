@@ -16,6 +16,7 @@ import {
   repoAlertText,
   runGit,
   snapshotRepo,
+  snapshotRepoAsync,
 } from "../../src/jobs/repo-ledger.ts"
 import { jobPaths, readJob, readJobLog, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
@@ -705,3 +706,68 @@ async function waitForLog(home: string, id: string, needle: string, timeoutMs = 
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }
+
+test("the async probe reads the same snapshot as the sync one", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-async-snapshot")
+  await writeFile(path.join(repo, "dirty.txt"), "worker\n")
+  const sync = snapshotRepo(repo)
+  const slow = await snapshotRepoAsync(repo)
+  assert.ok(sync.snapshot !== undefined)
+  assert.ok(slow.snapshot !== undefined)
+  assert.equal(slow.snapshot.root, sync.snapshot.root)
+  assert.equal(slow.snapshot.branch, sync.snapshot.branch)
+  assert.equal(slow.snapshot.head, sync.snapshot.head)
+  assert.deepEqual(slow.snapshot.dirty, sync.snapshot.dirty)
+})
+
+test("the async ledgers keep the sync wording and leave the event loop free", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-async-live")
+  const home = await makeHome("ledger-async-live-home")
+  const slowRunner = (args: string[], cwd: string) => {
+    const until = Date.now() + 15
+    while (Date.now() < until) {
+      continue
+    }
+    return runGit(args, cwd)
+  }
+  const ledger = new RepoLedger(home, { run: slowRunner })
+
+  let ticks = 0
+  const timer = setInterval(() => {
+    ticks += 1
+  }, 2)
+  try {
+    assert.deepEqual(await ledger.startAsync(JOB_A, repo), {}, "a fresh async start has nothing to compare against")
+    await writeFile(path.join(repo, "dirty.txt"), "worker\n")
+    const exit = await ledger.finishAsync(JOB_A, repo)
+    assert.ok(exit.alert !== undefined, "the async finish raises the same alarm")
+    assert.match(exit.alert, /dirty\.txt/)
+  } finally {
+    clearInterval(timer)
+  }
+  const saved = Object.values(readLedger(home).repos)[0]
+  assert.equal(saved?.jobId, JOB_A)
+  assert.equal(saved?.open, false)
+  assert.ok(ticks > 0, "a timer kept running while the async probe awaited git")
+})
+
+test("an async git failure degrades to a warning instead of blocking the job", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-async-broken")
+  const home = await makeHome("ledger-async-broken-home")
+  const ledger = new RepoLedger(home, {
+    run: () => {
+      throw new Error("git exploded")
+    },
+  })
+
+  const start = await ledger.startAsync(JOB_A, repo)
+  assert.equal(start.alert, undefined)
+  assert.match(String(start.warning), /git exploded/)
+  const finish = await ledger.finishAsync(JOB_A, repo)
+  assert.equal(finish.alert, undefined)
+  assert.match(String(finish.warning), /git exploded/)
+  assert.equal(existsSync(ledgerPath(home)), false, "a failed async sample writes no ledger")
+})

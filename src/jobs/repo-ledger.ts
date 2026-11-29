@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
@@ -32,6 +33,8 @@ export interface GitCall {
 }
 
 export type GitRunner = (args: string[], cwd: string) => GitCall
+
+export type GitRunnerAsync = (args: string[], cwd: string) => Promise<GitCall>
 
 export interface SnapshotOptions {
   run?: GitRunner
@@ -99,6 +102,13 @@ export interface LedgerOptions {
   timeoutMs?: number
 }
 
+export interface AsyncSnapshotOptions {
+  run?: GitRunnerAsync
+  agentHome?: string
+  now?: number
+  timeoutMs?: number
+}
+
 export function runGit(args: string[], cwd: string, timeoutMs: number = REPO_LEDGER_GIT_TIMEOUT_MS): GitCall {
   try {
     const result = spawnSync("git", args, {
@@ -121,6 +131,67 @@ export function runGit(args: string[], cwd: string, timeoutMs: number = REPO_LED
   } catch (error) {
     return { ok: false, stdout: "", error: errorMessage(error) }
   }
+}
+
+export async function runGitAsync(
+  args: string[],
+  cwd: string,
+  timeoutMs: number = REPO_LEDGER_GIT_TIMEOUT_MS,
+): Promise<GitCall> {
+  return await new Promise((resolve) => {
+    let stdout = ""
+    let stderr = ""
+    let settled = false
+    const finish = (call: GitCall): void => {
+      if (settled) return
+      settled = true
+      resolve(call)
+    }
+    let child: ChildProcess
+    try {
+      child = spawn("git", args, {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+      })
+    } catch (error) {
+      finish({ ok: false, stdout: "", error: errorMessage(error) })
+      return
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL")
+      } catch {
+
+      }
+      finish({ ok: false, stdout, error: `git ${args.join(" ")} timed out after ${String(timeoutMs)}ms` })
+    }, timeoutMs)
+    timer.unref?.()
+    child.stdout?.setEncoding("utf8")
+    child.stderr?.setEncoding("utf8")
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk
+    })
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk
+    })
+    child.on("error", (error) => {
+      clearTimeout(timer)
+      finish({ ok: false, stdout, error: errorMessage(error) })
+    })
+    child.on("close", (code) => {
+      clearTimeout(timer)
+      if (code === 0) {
+        finish({ ok: true, stdout })
+        return
+      }
+      const text = stderr.trim()
+      const error = text === "" ? `git ${args.join(" ")} exited ${String(code)}` : text
+      const call: GitCall = { ok: false, stdout, error }
+      if (isNotRepo(error)) call.notRepo = true
+      finish(call)
+    })
+  })
 }
 
 export function parsePorcelain(text: string): string[] {
@@ -153,36 +224,73 @@ export function snapshotRepo(cwd: string, options: SnapshotOptions = {}): Snapsh
   const top = callGit(run, ["rev-parse", "--show-toplevel"], cwd)
   if (!top.ok) {
     if (top.notRepo === true) return {}
-    return { warning: `repo ledger skipped: git rev-parse failed in ${cwd}: ${top.error ?? "unknown git failure"}` }
+    return skipWarning("git rev-parse", cwd, top)
   }
   const root = top.stdout.trim()
   if (root === "") return {}
 
   const trees = callGit(run, ["worktree", "list", "--porcelain"], cwd)
-  if (!trees.ok) {
-    return { warning: `repo ledger skipped: git worktree list failed in ${cwd}: ${trees.error ?? "unknown git failure"}` }
-  }
+  if (!trees.ok) return skipWarning("git worktree list", cwd, trees)
   const worktrees = parseWorktrees(trees.stdout)
   const main = worktrees[0]
   if (main !== undefined && samePath(main, root) === false) return {}
 
   const branch = callGit(run, ["rev-parse", "--abbrev-ref", "HEAD"], cwd)
-  if (!branch.ok) {
-    return { warning: `repo ledger skipped: git rev-parse HEAD failed in ${cwd}: ${branch.error ?? "unknown git failure"}` }
-  }
+  if (!branch.ok) return skipWarning("git rev-parse HEAD", cwd, branch)
   const head = callGit(run, ["rev-parse", "HEAD"], cwd)
-  if (!head.ok) {
-    return { warning: `repo ledger skipped: git rev-parse HEAD failed in ${cwd}: ${head.error ?? "unknown git failure"}` }
-  }
+  if (!head.ok) return skipWarning("git rev-parse HEAD", cwd, head)
   const status = callGit(run, ["status", "--porcelain=v1"], cwd)
-  if (!status.ok) {
-    return { warning: `repo ledger skipped: git status failed in ${cwd}: ${status.error ?? "unknown git failure"}` }
-  }
+  if (!status.ok) return skipWarning("git status", cwd, status)
 
+  return snapshotResult(root, worktrees, branch.stdout, head.stdout, status.stdout, options)
+}
+
+export async function snapshotRepoAsync(cwd: string, options: AsyncSnapshotOptions = {}): Promise<SnapshotResult> {
+  const startedAt = Date.now()
+  const budget = options.timeoutMs ?? REPO_LEDGER_GIT_TIMEOUT_MS
+  const run =
+    options.run ??
+    ((args: string[], dir: string) => runGitAsync(args, dir, Math.max(1, budget - (Date.now() - startedAt))))
+  const top = await callGitAsync(run, ["rev-parse", "--show-toplevel"], cwd)
+  if (!top.ok) {
+    if (top.notRepo === true) return {}
+    return skipWarning("git rev-parse", cwd, top)
+  }
+  const root = top.stdout.trim()
+  if (root === "") return {}
+
+  const trees = await callGitAsync(run, ["worktree", "list", "--porcelain"], cwd)
+  if (!trees.ok) return skipWarning("git worktree list", cwd, trees)
+  const worktrees = parseWorktrees(trees.stdout)
+  const main = worktrees[0]
+  if (main !== undefined && samePath(main, root) === false) return {}
+
+  const branch = await callGitAsync(run, ["rev-parse", "--abbrev-ref", "HEAD"], cwd)
+  if (!branch.ok) return skipWarning("git rev-parse HEAD", cwd, branch)
+  const head = await callGitAsync(run, ["rev-parse", "HEAD"], cwd)
+  if (!head.ok) return skipWarning("git rev-parse HEAD", cwd, head)
+  const status = await callGitAsync(run, ["status", "--porcelain=v1"], cwd)
+  if (!status.ok) return skipWarning("git status", cwd, status)
+
+  return snapshotResult(root, worktrees, branch.stdout, head.stdout, status.stdout, options)
+}
+
+function skipWarning(label: string, cwd: string, call: GitCall): SnapshotResult {
+  return { warning: `repo ledger skipped: ${label} failed in ${cwd}: ${call.error ?? "unknown git failure"}` }
+}
+
+function snapshotResult(
+  root: string,
+  worktrees: string[],
+  branch: string,
+  head: string,
+  status: string,
+  options: { agentHome?: string; now?: number },
+): SnapshotResult {
   const noise = noiseFilter(root, worktrees.slice(1), options.agentHome)
-  const dirty = parsePorcelain(status.stdout).filter((entry) => !noise(entry))
+  const dirty = parsePorcelain(status).filter((entry) => !noise(entry))
   const at = new Date(options.now ?? Date.now()).toISOString()
-  return { snapshot: { root: canonical(root), branch: branch.stdout.trim(), head: head.stdout.trim(), dirty, at } }
+  return { snapshot: { root: canonical(root), branch: branch.trim(), head: head.trim(), dirty, at } }
 }
 
 export function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: RepoSnapshot | LedgerEntry): RepoChange[] {
@@ -204,20 +312,37 @@ export function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: Repo
 export function firstParentWindow(run: GitRunner, cwd: string, before: string, after: string): CommitWindow | undefined {
   if (before === "" || after === "") return undefined
   if (before === after) return { commits: [], truncated: false }
-  const listing = callGit(
-    run,
-    [
-      "log",
-      "--first-parent",
-      `--max-count=${String(REPO_LEDGER_WINDOW_LIMIT + 1)}`,
-      `--format=%H${FIELD_SEPARATOR}%P${FIELD_SEPARATOR}%s`,
-      `${before}..${after}`,
-    ],
-    cwd,
-  )
+  const listing = callGit(run, windowArgs(before, after), cwd)
   if (!listing.ok) return undefined
+  return parseCommitWindow(listing.stdout)
+}
+
+export async function firstParentWindowAsync(
+  run: GitRunnerAsync,
+  cwd: string,
+  before: string,
+  after: string,
+): Promise<CommitWindow | undefined> {
+  if (before === "" || after === "") return undefined
+  if (before === after) return { commits: [], truncated: false }
+  const listing = await callGitAsync(run, windowArgs(before, after), cwd)
+  if (!listing.ok) return undefined
+  return parseCommitWindow(listing.stdout)
+}
+
+function windowArgs(before: string, after: string): string[] {
+  return [
+    "log",
+    "--first-parent",
+    `--max-count=${String(REPO_LEDGER_WINDOW_LIMIT + 1)}`,
+    `--format=%H${FIELD_SEPARATOR}%P${FIELD_SEPARATOR}%s`,
+    `${before}..${after}`,
+  ]
+}
+
+function parseCommitWindow(text: string): CommitWindow {
   const commits: WindowCommit[] = []
-  for (const raw of listing.stdout.split("\n")) {
+  for (const raw of text.split("\n")) {
     const line = raw.replace(/\r$/u, "")
     if (line.trim() === "") continue
     const fields = line.split(FIELD_SEPARATOR)
@@ -339,53 +464,111 @@ export class RepoLedger {
     return this.sample(jobId, cwd, "finish")
   }
 
+  startAsync(jobId: string, cwd: string): Promise<LedgerNotice> {
+    return this.sampleAsync(jobId, cwd, "start")
+  }
+
+  finishAsync(jobId: string, cwd: string): Promise<LedgerNotice> {
+    return this.sampleAsync(jobId, cwd, "finish")
+  }
+
+  private syncRunner(): GitRunner {
+    const startedAt = Date.now()
+    const budget = this.options.timeoutMs ?? REPO_LEDGER_GIT_TIMEOUT_MS
+    return this.options.run ?? ((args: string[], dir: string) => runGit(args, dir, Math.max(1, budget - (Date.now() - startedAt))))
+  }
+
+  private asyncRunner(): GitRunnerAsync {
+    const run = this.options.run
+    if (run !== undefined) return async (args: string[], dir: string) => run(args, dir)
+    const startedAt = Date.now()
+    const budget = this.options.timeoutMs ?? REPO_LEDGER_GIT_TIMEOUT_MS
+    return (args: string[], dir: string) =>
+      runGitAsync(args, dir, Math.max(1, budget - (Date.now() - startedAt)))
+  }
+
   private sample(jobId: string, cwd: string, phase: "start" | "finish"): LedgerNotice {
     if (cwd === "") return {}
     try {
-      const startedAt = Date.now()
-      const budget = this.options.timeoutMs ?? REPO_LEDGER_GIT_TIMEOUT_MS
-      const run =
-        this.options.run ??
-        ((args: string[], dir: string) => runGit(args, dir, Math.max(1, budget - (Date.now() - startedAt))))
+      const run = this.syncRunner()
       const result = snapshotRepo(cwd, {
         run,
         agentHome: this.agentHome,
         now: (this.options.now ?? Date.now)(),
       })
       const snapshot = result.snapshot
-      if (snapshot === undefined) {
-        if (result.warning === undefined) return {}
-        return { warning: `repo ledger ${phase} ${result.warning.replace(/^repo ledger /u, "")}` }
-      }
+      if (snapshot === undefined) return skippedSample(phase, result)
       const ledger = readLedger(this.agentHome)
       const previous = ledger.repos[snapshot.root]
       const mine = previous !== undefined && previous.jobId === jobId
       const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
       const changes =
         previous === undefined ? rawChanges : attributeCommits(rawChanges, previous.head, snapshot.head, run, snapshot.root)
-      const alert =
-        changes.length === 0
-          ? undefined
-          : repoAlertBanner(changes, {
-              root: snapshot.root,
-              cause: phase === "start" ? (previous?.open === true ? "orphan" : "residual") : "exit",
-            })
-      if (phase === "start" || previous === undefined || mine) {
-        ledger.repos[snapshot.root] = {
-          branch: snapshot.branch,
-          head: snapshot.head,
-          dirty: snapshot.dirty,
-          at: snapshot.at,
-          jobId,
-          open: phase === "start",
-        }
-        writeLedger(this.agentHome, ledger)
-      }
-      return alert === undefined ? {} : { alert }
+      return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
     } catch (error) {
       return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
     }
   }
+
+  private async sampleAsync(jobId: string, cwd: string, phase: "start" | "finish"): Promise<LedgerNotice> {
+    if (cwd === "") return {}
+    try {
+      const run = this.asyncRunner()
+      const result = await snapshotRepoAsync(cwd, {
+        run,
+        agentHome: this.agentHome,
+        now: (this.options.now ?? Date.now)(),
+      })
+      const snapshot = result.snapshot
+      if (snapshot === undefined) return skippedSample(phase, result)
+      const ledger = readLedger(this.agentHome)
+      const previous = ledger.repos[snapshot.root]
+      const mine = previous !== undefined && previous.jobId === jobId
+      const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
+      const changes =
+        previous === undefined
+          ? rawChanges
+          : await attributeCommitsAsync(rawChanges, previous.head, snapshot.head, run, snapshot.root)
+      return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
+    } catch (error) {
+      return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
+    }
+  }
+}
+
+function skippedSample(phase: "start" | "finish", result: SnapshotResult): LedgerNotice {
+  if (result.warning === undefined) return {}
+  return { warning: `repo ledger ${phase} ${result.warning.replace(/^repo ledger /u, "")}` }
+}
+
+function storeSample(
+  agentHome: string,
+  jobId: string,
+  phase: "start" | "finish",
+  snapshot: RepoSnapshot,
+  previous: LedgerEntry | undefined,
+  changes: RepoChange[],
+): LedgerNotice {
+  const alert =
+    changes.length === 0
+      ? undefined
+      : repoAlertBanner(changes, {
+          root: snapshot.root,
+          cause: phase === "start" ? (previous?.open === true ? "orphan" : "residual") : "exit",
+        })
+  if (phase === "start" || previous === undefined || previous.jobId === jobId) {
+    const ledger = readLedger(agentHome)
+    ledger.repos[snapshot.root] = {
+      branch: snapshot.branch,
+      head: snapshot.head,
+      dirty: snapshot.dirty,
+      at: snapshot.at,
+      jobId,
+      open: phase === "start",
+    }
+    writeLedger(agentHome, ledger)
+  }
+  return alert === undefined ? {} : { alert }
 }
 
 function compare(previous: LedgerEntry | undefined, snapshot: RepoSnapshot): RepoChange[] {
@@ -400,9 +583,24 @@ function attributeCommits(
   run: GitRunner,
   cwd: string,
 ): RepoChange[] {
+  if (!changes.some((change) => change.kind === "commit")) return changes
+  return applyWindow(changes, firstParentWindow(run, cwd, before, after))
+}
+
+async function attributeCommitsAsync(
+  changes: RepoChange[],
+  before: string,
+  after: string,
+  run: GitRunnerAsync,
+  cwd: string,
+): Promise<RepoChange[]> {
+  if (!changes.some((change) => change.kind === "commit")) return changes
+  return applyWindow(changes, await firstParentWindowAsync(run, cwd, before, after))
+}
+
+function applyWindow(changes: RepoChange[], window: CommitWindow | undefined): RepoChange[] {
   const index = changes.findIndex((change) => change.kind === "commit")
   if (index < 0) return changes
-  const window = firstParentWindow(run, cwd, before, after)
   if (window === undefined || window.truncated) return changes
   const unknown = unattributedCommits(window)
   if (unknown.length > 0) {
@@ -423,6 +621,16 @@ function commitList(commits: readonly WindowCommit[]): string {
 function callGit(run: GitRunner, args: string[], cwd: string): GitCall {
   try {
     const call = run(args, cwd)
+    if (typeof call !== "object" || call === null) return { ok: false, stdout: "", error: "git runner returned no result" }
+    return { ...call, stdout: typeof call.stdout === "string" ? call.stdout : "" }
+  } catch (error) {
+    return { ok: false, stdout: "", error: errorMessage(error) }
+  }
+}
+
+async function callGitAsync(run: GitRunnerAsync, args: string[], cwd: string): Promise<GitCall> {
+  try {
+    const call = await run(args, cwd)
     if (typeof call !== "object" || call === null) return { ok: false, stdout: "", error: "git runner returned no result" }
     return { ...call, stdout: typeof call.stdout === "string" ? call.stdout : "" }
   } catch (error) {

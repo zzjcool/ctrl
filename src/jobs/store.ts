@@ -58,6 +58,8 @@ export interface JobView extends Omit<JobMeta, "startedAt"> {
   elapsedMs: number
 
   queuedMs?: number
+
+  neverStarted?: boolean
 }
 
 export interface JobPaths {
@@ -253,6 +255,17 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+export function isProcessGroupAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return true
+    return isProcessAlive(pid)
+  }
+}
+
 export function deriveState(meta: JobMeta): JobState {
   if (meta.orphaned === true) return "exited"
   if (meta.recovered === true) return "exited"
@@ -301,6 +314,7 @@ export function readJob(agentHome: string, id: string, now: number = Date.now())
   }
   const queuedMs = queueWaitMs(meta)
   if (queuedMs !== undefined) view.queuedMs = queuedMs
+  if (typeof meta.startedAt !== "string" || meta.startedAt === "") view.neverStarted = true
   return view
 }
 
