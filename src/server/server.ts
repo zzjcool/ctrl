@@ -10,7 +10,7 @@ import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
-import { countRunning, readJobLog, readJobMeta, recordDelegateWorktree } from "../jobs/store.ts"
+import { countRunning, listJobs, readJobLog, readJobMeta, recordDelegateWorktree } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
@@ -18,15 +18,21 @@ import { getPendingEdit } from "../memory/pending-edits.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
 import {
   MAX_FOCUS_LIMIT,
+  attachTicketJob,
+  backfillDispatchTickets,
+  claimTicketForDispatch,
   clearFocusExhausted,
   formatFocusLine,
+  getFocus,
   isStale,
   listFocus,
   listFocusForPrompt,
   noteFocusExhausted,
   openFocusCount,
+  releaseTicketClaim,
   resolveRef,
   settleDeadDependencies,
+  settleDispatchTicket,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
@@ -76,6 +82,7 @@ import {
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
+
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
@@ -362,6 +369,7 @@ export interface SchedulerDispatchWiring {
   runner: JobRunner
   agentHome: string
   workspace: string
+  db?: DatabaseSync
   selfEdit?: SelfEditGate
   planWorktree?: WorktreePlanner
   warn?: (line: string) => void
@@ -412,7 +420,25 @@ export function createSchedulerDispatch(
     )
     return started.jobId
   }
-  return async (focusId, task, path) => {
+  const claimTicket = (focusId: string, task: string): string | undefined => {
+    const previous = wiring.db === undefined ? undefined : getFocus(wiring.db, focusId)?.state
+    if (wiring.db === undefined || previous === undefined) return undefined
+    claimTicketForDispatch(wiring.db, { focusId })
+    return previous
+  }
+  const attachTicket = (focusId: string, jobId: string): void => {
+    if (wiring.db === undefined) return
+    attachTicketJob(wiring.db, { focusId, jobId })
+  }
+  const releaseTicket = (focusId: string, previous: string | undefined): void => {
+    if (wiring.db === undefined || previous === undefined) return
+    releaseTicketClaim(wiring.db, { focusId, previous })
+  }
+  const dispatchOne = async (
+    focusId: string,
+    task: string,
+    path?: SchedulerDispatchPath,
+  ): Promise<string | undefined> => {
     if (path === "self-edit") {
       try {
         return await startSelfEdit(focusId, task)
@@ -455,6 +481,16 @@ export function createSchedulerDispatch(
       return undefined
     }
   }
+  return async (focusId, task, path) => {
+    const previous = claimTicket(focusId, task)
+    const jobId = await dispatchOne(focusId, task, path)
+    if (jobId === undefined) {
+      releaseTicket(focusId, previous)
+      return undefined
+    }
+    attachTicket(focusId, jobId)
+    return jobId
+  }
 }
 
 export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
@@ -493,8 +529,21 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
   if (db === undefined || focusId === undefined || focusId.trim() === "") return undefined
   const log = readJobLog(agentHome, job.id, { full: true })
   const reading = parseFocusOutcome(log.text)
-  if (reading === undefined) return undefined
-  return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
+  if (reading !== undefined) return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
+  return settleDispatchTicket(db, {
+    focusId,
+    jobId: job.id,
+    state: job.state,
+    code: typeof job.code === "number" ? job.code : null,
+    signal: typeof job.signal === "string" ? job.signal : null,
+    summary: exitSummary(log.text),
+  })
+}
+
+export function exitSummary(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "")
+  const last = lines[lines.length - 1] ?? ""
+  return last.length > 120 ? `${last.slice(0, 120)}…` : last
 }
 
 export interface DeadDependencySweep {
@@ -669,6 +718,29 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not start the queued jobs: ${error instanceof Error ? error.message : String(error)}\n`,
     )
   }
+  try {
+    const bootDb = memory.handle()
+    const backfilled =
+      bootDb === undefined
+        ? []
+        : backfillDispatchTickets({
+            db: bootDb,
+            agentHome: ensured.home,
+            jobs: listJobs(ensured.home).map((job) => ({
+              id: job.id,
+              task: job.task,
+              state: job.state,
+              ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
+            })),
+          })
+    if (backfilled.length > 0) {
+      process.stderr.write(`ctrl: opened ${backfilled.length} ticket(s) for jobs that were already running\n`)
+    }
+  } catch (error) {
+    process.stderr.write(
+      `ctrl: could not open tickets for the running jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+    )
+  }
   bootTrace("context:orphaned-jobs")
 
   const buildTools = () => assembleTools(ctx)
@@ -815,6 +887,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   const schedulerConfig = config.scheduler ?? {}
   if (schedulerConfig.enabled !== false) {
+    const dispatchDb = memory.handle()
     ctx.scheduler = createScheduler(
       {
         now: () => Date.now(),
@@ -924,7 +997,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler worker count not saved: ${errorMessage(error)}\n`)
           }
         },
-        dispatch: createSchedulerDispatch({ runner, agentHome: ensured.home, workspace, selfEdit: ctx.selfEdit }),
+        dispatch: createSchedulerDispatch({
+          runner,
+          agentHome: ensured.home,
+          workspace,
+          selfEdit: ctx.selfEdit,
+          ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
+        }),
         settleDependencies: () => {
           settleDeadFocusDependencies({
             db: memory.handle(),

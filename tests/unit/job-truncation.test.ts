@@ -76,7 +76,7 @@ test("a short log is left exactly as rendered", () => {
 })
 
 test("a job with nothing to render still carries an empty output key", () => {
-  const jobKeys = ["code", "elapsedMs", "id", "output", "queuedMs", "startedAt", "state", "task"]
+  const jobKeys = ["code", "elapsedMs", "focusId", "id", "output", "queuedMs", "startedAt", "state", "task"]
   const empty = withLog([], (home) => jobSummary(fakeJob(), home))
   assert.deepEqual(Object.keys(empty).sort(), jobKeys)
   assert.equal(empty.output, "")
@@ -90,6 +90,7 @@ test("the job summary keeps the documented key set and nothing more", () => {
   assert.deepEqual(Object.keys(summary).sort(), [
     "code",
     "elapsedMs",
+    "focusId",
     "id",
     "output",
     "queuedMs",

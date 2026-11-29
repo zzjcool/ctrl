@@ -10,7 +10,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocusStrict } from "../../src/memory/focus.ts"
+import { getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import type { FocusItem, UpsertFocusInput } from "../../src/memory/focus.ts"
 import { createProposal, getProposal } from "../../src/memory/proposals.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -189,15 +189,21 @@ test("delegate with a focus writes focusId into the job meta", async () => {
   assert.equal(readJobMeta(h.home, id)?.focusId, "foc-panel")
 })
 
-test("delegate without a focus and two doing items attributes nothing", async () => {
+test("delegate without a focus opens its own ticket instead of guessing among two doing items", async () => {
   const h = await harness()
   h.focus({ id: "foc-one", text: "第一件", state: "doing", evidence: ["开工"] })
   h.focus({ id: "foc-two", text: "第二件", state: "doing", evidence: ["开工"] })
   const reply = await h.delegate({ task: "只读 no focus given", wait: 0 })
   assert.equal(reply.ok, true, reply.output)
-  assert.doesNotMatch(reply.output, /归因/)
+  assert.doesNotMatch(reply.output, /归因/, "two doing items are still never guessed")
   const id = jobIdOf(reply.output)
-  assert.equal(readJobMeta(h.home, id)?.focusId, undefined)
+  const focusId = readJobMeta(h.home, id)?.focusId
+  assert.ok(focusId !== undefined, "the dispatch opens a ticket of its own")
+  assert.ok(focusId !== "foc-one" && focusId !== "foc-two", "neither of the two doing items is hijacked")
+  const ticket = getFocus(h.db, focusId)
+  assert.equal(ticket?.state, "doing", "the new ticket is doing")
+  assert.equal(ticket?.source, "chat", "the new ticket marks where it came from")
+  assert.deepEqual(ticket?.blockedBy, [{ kind: "job", id }], "the new ticket waits on the job it opened")
 })
 
 test("delegate without a focus and exactly one doing item attributes it out loud", async () => {
