@@ -1792,6 +1792,7 @@ function onViewportResize() {
   if (state.jobCards.length) scheduleTaskMeasure()
   invalidatePillAnchor()
   scheduleJumpPill()
+  if (typeof settingsNotesFit === "function") settingsNotesFit()
 }
 
 function watchViewportSize() {
@@ -4248,30 +4249,62 @@ function renderSettingsFeedback() {
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
 
-const SETTING_NOTES_INLINE_MAX = 60
+const SETTING_NOTES_PHONE = "(max-width: 900px)"
 
-function settingNotesEl(setting, toggle) {
+let settingsNotesRows = []
+
+function settingsNotesPhone() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
+  return window.matchMedia(SETTING_NOTES_PHONE).matches
+}
+
+function settingNotesClips(text) {
+  const scroll = text.scrollHeight
+  const client = text.clientHeight
+  if (typeof scroll !== "number" || typeof client !== "number") return true
+  if (scroll <= 0 || client <= 0) return true
+  return scroll > client + 1
+}
+
+function settingsNotesFit() {
+  const phone = settingsNotesPhone()
+  for (const entry of settingsNotesRows) {
+    if (phone && entry.mounted !== "notes") {
+      entry.wrap.append(entry.toggle)
+      entry.mounted = "notes"
+    } else if (!phone && entry.mounted === "notes" && typeof entry.meta.insertBefore === "function") {
+      entry.meta.insertBefore(entry.toggle, entry.meta.children[0] ?? null)
+      entry.mounted = "meta"
+    }
+    entry.sync()
+  }
+}
+
+function settingNotesEl(setting, toggle, meta) {
   const wrap = el("div", "setting-notes-wrap")
   const text = el("p", "setting-notes")
-  text.textContent = setting.notes
-  const inline = String(setting.notes).length <= SETTING_NOTES_INLINE_MAX
+  const notes = String(setting.notes ?? "").trim()
+  text.textContent = notes
   const sync = () => {
-    const open = inline || state.settingsNotesOpen[setting.key] === true
-    wrap.hidden = !open
-    text.classList.toggle("is-collapsed", !open)
+    const open = state.settingsNotesOpen[setting.key] === true
+    if (settingsNotesPhone()) {
+      wrap.hidden = notes === ""
+      text.classList.toggle("is-open", open)
+      toggle.hidden = notes === "" || !(open || settingNotesClips(text))
+    } else {
+      wrap.hidden = !open
+      toggle.hidden = notes === ""
+    }
     toggle.textContent = open ? "收起" : "详情"
     toggle.setAttribute("aria-expanded", open ? "true" : "false")
   }
-  if (inline) {
-    toggle.hidden = true
-  } else {
-    toggle.addEventListener("click", () => {
-      state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
-      sync()
-    })
-  }
-  sync()
+  toggle.addEventListener("click", () => {
+    state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
+    sync()
+  })
   wrap.append(text)
+  settingsNotesRows.push({ wrap, text, toggle, meta, mounted: "meta", sync })
+  sync()
   return wrap
 }
 
@@ -4368,7 +4401,7 @@ function settingRowEl(setting) {
   bar.append(meta, save, reset)
   row.append(bar)
 
-  row.append(settingNotesEl(setting, more))
+  row.append(settingNotesEl(setting, more, meta))
   syncActions()
   return row
 }
@@ -4489,6 +4522,7 @@ function settingsApplyTier() {
     }
     section.hidden = allowed === 0
   }
+  settingsNotesFit()
 }
 
 function renderSettings() {
@@ -4496,6 +4530,7 @@ function renderSettings() {
   const body = els.settingsBody
   if (!body) return
   const tools = els.settingsTools ?? body
+  settingsNotesRows = []
   body.replaceChildren()
   tools.replaceChildren(settingsAdvancedEl())
   for (const block of [...SETTING_BLOCKS, SETTING_BLOCK_OTHER]) {

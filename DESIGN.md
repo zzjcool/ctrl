@@ -149,9 +149,24 @@ marks where to type without drawing a second box and without spending the accent
 
 An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
 phone, never five: the label and its control share one line (a two column grid, control on the
-right), and one meta line carries 详情 first, then the bounds, the unit and the state badges, with
-保存 · 恢复默认 closing it. The control shows the value, so the row does not print it a second time,
-and no piece of it earns a band of its own.
+right), and one meta line carries the bounds, the unit and the state badges, with 保存 · 恢复默认
+closing it, and 详情 first on that line above 900px. The control shows the value, so the row does not
+print it a second time, and no piece of it earns a band of its own.
+
+The notes were the one piece measured in characters instead of lines. `SETTING_NOTES_INLINE_MAX = 60`
+printed a note inline only when it was short, and on the real table it never fired: the shortest of
+the 38 notes is 98 characters, so every row folded its notes behind a 详情 that then held a 24px band
+of its own, while `-webkit-line-clamp: 2` sat under a `display: none` and could never run. A character
+count has nothing to do with typesetting — 60 characters is three lines on a 390px row and half a
+line at 1280. On a phone the notes are therefore shown inline and clamped to two lines
+(`display: -webkit-box`, `-webkit-box-orient: vertical`, `-webkit-line-clamp: 2`, `overflow: hidden`),
+because two lines is a visual unit. 详情 appears only when the note runs past those two lines, decided
+by the rendered line count (`scrollHeight > clientHeight` on the clamped box) and never by a character
+count, and it sits at the right end of the notes line so that it shares that line instead of earning a
+band of its own. A row with nothing in its meta line and nothing in its notes draws no band at all:
+the action bar collapses instead of reserving 44px for no word and no control. Above 900px the row
+keeps what it already had — the notes folded behind 详情 on the meta line — because the desktop row's
+heights are not what this change is allowed to spend.
 
 A wide screen sizes the label column to its own text (`max-content`) and gives the rest to the
 control, so the two are one `--space-2` step apart. The first layout sized the label column at
@@ -161,7 +176,8 @@ of the screen, with the eye travelling a gap that said nothing. The settings box
 560px, and takes the drawer's own width below that.
 
 Under 620px the row stacks instead of splitting: the label takes the whole line, the control takes
-the whole line under it, and the meta line closes the row. Nothing is shared horizontally, so the
+the whole line under it, and the meta line closes the row, with the notes line under it whenever the
+row has notes. Nothing is shared horizontally, so the
 label never wraps (a 128px column turned 15 of 38 labels into two lines, which also knocked their
 baselines off the control's) and no label competes with a control for width. Stacking costs height:
 the 390px row measures 121–122px (4 + 21 label line + 4 + 44 control + 44 action band + 1 hairline +
