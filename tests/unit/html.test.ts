@@ -1,0 +1,458 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { htmlPaint, htmlSandboxOk } from "../../src/web/public/html.js"
+import { htmlParse, renderMarkdown } from "../../src/web/public/markdown.js"
+
+const voidTags = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
+const ENTITIES = /&(amp|lt|gt|quot|#39);/g
+
+function decodeEntities(text: string): string {
+  return text.replace(ENTITIES, (_match, entity: string) => {
+    if (entity === "amp") return "&"
+    if (entity === "lt") return "<"
+    if (entity === "gt") return ">"
+    if (entity === "quot") return '"'
+    return "'"
+  })
+}
+
+class FakeText {
+  readonly nodeType = 3
+  readonly tagName = "#text"
+  parent: FakeEl | null = null
+  data: string
+
+  constructor(data: string) {
+    this.data = data
+  }
+
+  get textContent(): string {
+    return this.data
+  }
+
+  set textContent(value: string) {
+    this.data = value
+  }
+}
+
+class FakeWindow {
+  posted: unknown[] = []
+  listener: ((event: unknown) => void) | null = null
+  closed = false
+
+  addEventListener(_name: string, handler: (event: unknown) => void): void {
+    this.listener = handler
+  }
+
+  postMessage(message: unknown): void {
+    this.posted.push(message)
+  }
+
+  deliver(event: unknown): void {
+    if (this.listener) this.listener(event)
+  }
+}
+
+class FakeEl {
+  readonly nodeType = 1
+  readonly tagName: string
+  className = ""
+  parent: FakeEl | null = null
+  ownerDocument: FakeDocument | null = null
+  readonly attributes = new Map<string, string>()
+  readonly children: Array<FakeEl | FakeText> = []
+  readonly style: { height: string } = { height: "" }
+  readonly contentWindow = new FakeWindow()
+  srcdoc = ""
+  isConnected = true
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  get firstChild(): FakeEl | FakeText | null {
+    return this.children[0] ?? null
+  }
+
+  get classList(): string[] {
+    return this.className.split(/\s+/).filter((part) => part.length > 0)
+  }
+
+  get textContent(): string {
+    return this.children.map((child) => child.textContent).join("")
+  }
+
+  set textContent(value: string) {
+    for (const child of this.children) child.parent = null
+    this.children.length = 0
+    this.appendChild(new FakeText(String(value)))
+  }
+
+  appendChild(node: FakeEl | FakeText): FakeEl | FakeText {
+    node.parent = this
+    if (node.nodeType === 1) (node as FakeEl).ownerDocument = this.ownerDocument
+    this.children.push(node)
+    return node
+  }
+
+  insertBefore(node: FakeEl | FakeText, reference: FakeEl | FakeText | null): FakeEl | FakeText {
+    const at = reference ? this.children.indexOf(reference) : -1
+    node.parent = this
+    if (at < 0) this.children.push(node)
+    else this.children.splice(at, 0, node)
+    return node
+  }
+
+  replaceChildren(...nodes: Array<FakeEl | FakeText>): void {
+    for (const child of this.children) child.parent = null
+    this.children.length = 0
+    for (const node of nodes) this.appendChild(node)
+  }
+
+  replaceChild(node: FakeEl | FakeText, reference: FakeEl | FakeText): FakeEl | FakeText {
+    const at = this.children.indexOf(reference)
+    if (at < 0) return this.appendChild(node)
+    node.parent = this
+    if (node.nodeType === 1) (node as FakeEl).ownerDocument = this.ownerDocument
+    this.children[at] = node
+    reference.parent = null
+    return reference
+  }
+
+  setAttribute(name: string, value: string): void {
+    if (this.ownerDocument?.drops === name) return
+    this.attributes.set(name, String(value))
+    if (name === "class") this.className = String(value)
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelectorAll(selector: string): FakeEl[] {
+    const found: FakeEl[] = []
+    const walk = (node: FakeEl): void => {
+      for (const child of node.children) {
+        if (child.nodeType !== 1) continue
+        const element = child as FakeEl
+        if (matches(element, selector)) found.push(element)
+        walk(element)
+      }
+    }
+    walk(this)
+    return found
+  }
+
+  querySelector(selector: string): FakeEl | null {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+}
+
+function matches(node: FakeEl, selector: string): boolean {
+  if (selector.startsWith("[") && selector.endsWith("]")) return node.hasAttribute(selector.slice(1, -1))
+  if (selector.startsWith(".")) return node.classList.includes(selector.slice(1))
+  return node.tagName.toLowerCase() === selector.toLowerCase()
+}
+
+class FakeComputed {
+  private readonly tokens: Record<string, string>
+
+  constructor(tokens: Record<string, string>) {
+    this.tokens = tokens
+  }
+
+  getPropertyValue(name: string): string {
+    return this.tokens[name] ?? ""
+  }
+}
+
+class FakeDocument {
+  drops = ""
+  palette: Record<string, string> = {}
+  readonly documentElement: FakeEl
+
+  constructor() {
+    this.documentElement = new FakeEl("html")
+    this.documentElement.ownerDocument = this
+  }
+
+  get defaultView(): { getComputedStyle: (node: FakeEl) => FakeComputed } | undefined {
+    if (Object.keys(this.palette).length === 0) return undefined
+    const computed = new FakeComputed(this.palette)
+    return { getComputedStyle: () => computed }
+  }
+
+  createElement(tag: string): FakeEl {
+    const node = new FakeEl(tag)
+    node.ownerDocument = this
+    node.isConnected = true
+    return node
+  }
+
+  createTextNode(text: string): FakeText {
+    return new FakeText(text)
+  }
+}
+
+function parseMarkup(html: string): FakeEl[] {
+  const doc = new FakeDocument()
+  const roots: FakeEl[] = []
+  const stack: FakeEl[] = []
+  const put = (node: FakeEl | FakeText): void => {
+    const top = stack[stack.length - 1]
+    if (top) top.appendChild(node)
+    else if (node.nodeType === 1) roots.push(node as FakeEl)
+  }
+  const tags = /<\/?[A-Za-z][^>]*>/g
+  let at = 0
+  let match: RegExpExecArray | null = tags.exec(html)
+  while (match) {
+    if (match.index > at) put(new FakeText(decodeEntities(html.slice(at, match.index))))
+    const tag = match[0]
+    at = match.index + tag.length
+    if (tag.startsWith("</")) {
+      stack.pop()
+    } else {
+      const name = /^<([A-Za-z][-A-Za-z0-9]*)/.exec(tag)?.[1] ?? "div"
+      const node = doc.createElement(name)
+      for (const attribute of tag.matchAll(/([^\s"'=<>/]+)="([^"]*)"/g)) {
+        node.setAttribute(attribute[1] ?? "", decodeEntities(attribute[2] ?? ""))
+      }
+      put(node)
+      if (!tag.endsWith("/>") && !voidTags.has(name.toLowerCase())) stack.push(node)
+    }
+    match = tags.exec(html)
+  }
+  if (at < html.length) put(new FakeText(decodeEntities(html.slice(at))))
+  return roots
+}
+
+interface Rendered {
+  container: FakeEl
+  hosts: FakeEl[]
+}
+
+function render(text: string): Rendered {
+  const roots = parseMarkup(renderMarkdown(text))
+  const container = parseMarkup("<div></div>")[0] as FakeEl
+  for (const root of roots) container.appendChild(root)
+  return { container, hosts: container.querySelectorAll("[data-html-src]") }
+}
+
+function htmlFence(body: string): string {
+  return "```html\n" + body + "\n```"
+}
+
+function paint(text: string): { host: FakeEl; frame: FakeEl | null; note: string } {
+  const rendered = render(text)
+  const host = rendered.container.querySelector("[data-html-state]") as FakeEl
+  const before = rendered.hosts[0] ?? null
+  const target = before ?? host
+  if (before) htmlPaint(before)
+  return {
+    host: target,
+    frame: target.querySelector("iframe"),
+    note: target.querySelector(".fence-note")?.textContent ?? "",
+  }
+}
+
+function withWindow(body: (win: FakeWindow) => void): void {
+  const win = new FakeWindow()
+  const had = Object.hasOwn(globalThis, "window")
+  const previous = (globalThis as { window?: unknown }).window
+  ;(globalThis as { window?: unknown }).window = win
+  try {
+    body(win)
+  } finally {
+    if (had) (globalThis as { window?: unknown }).window = previous
+    else delete (globalThis as { window?: unknown }).window
+  }
+}
+
+const PAYLOAD = [
+  "<h1 id=\"title\">demo</h1>",
+  "<script>document.title = \"ran\"</script>",
+].join("\n")
+
+test("a closed html fence is a host that markdown parsed, and the parse is cached", () => {
+  const rendered = render(htmlFence(PAYLOAD))
+  assert.equal(rendered.hosts.length, 1)
+  const host = rendered.hosts[0] as FakeEl
+  assert.equal(host.getAttribute("data-html-state"), "pending")
+  assert.equal(host.getAttribute("data-html-src"), PAYLOAD)
+  assert.equal(htmlParse(PAYLOAD), htmlParse(PAYLOAD), "the same source answers from the cache")
+  assert.deepEqual(htmlParse(PAYLOAD), { ok: true, source: PAYLOAD })
+})
+
+test("an unclosed html fence stays a code block and never becomes a host", () => {
+  const rendered = render("```html\n<h1>half")
+  assert.deepEqual(rendered.hosts, [])
+  assert.equal(rendered.container.querySelector("[data-html-state]"), null)
+  assert.match(rendered.container.textContent, /half/)
+})
+
+test("an empty or oversized payload degrades to the source with a reason", () => {
+  const empty = render(htmlFence("   "))
+  const emptyHost = empty.container.querySelector("[data-html-state]") as FakeEl
+  assert.equal(emptyHost.getAttribute("data-html-state"), "invalid")
+  assert.equal(emptyHost.hasAttribute("data-html-src"), false)
+  assert.match(emptyHost.querySelector(".fence-note")?.textContent ?? "", /空的/)
+
+  const huge = htmlParse(`<p>${"x".repeat(65 * 1024)}</p>`)
+  assert.equal(huge.ok, false)
+  assert.match(huge.ok ? "" : huge.note, /65536/)
+})
+
+test("painting a host builds one iframe whose sandbox is allow-scripts alone", () => {
+  withWindow(() => {
+    const { host, frame } = paint(htmlFence(PAYLOAD))
+    assert.ok(frame, "the host holds a frame")
+    assert.equal(frame.tagName, "IFRAME")
+    assert.equal(frame.getAttribute("sandbox"), "allow-scripts")
+    assert.equal(String(frame.getAttribute("sandbox")).includes("allow-same-origin"), false)
+    assert.equal(frame.getAttribute("referrerpolicy"), "no-referrer")
+    assert.equal(host.getAttribute("data-html-state"), "ok")
+    assert.equal(host.hasAttribute("data-html-src"), false, "a painted host cannot paint twice")
+    assert.equal(htmlPaint(host), null)
+    assert.equal(host.querySelector("pre"), null, "the source block gives way to the frame")
+    assert.equal(host.querySelector(".fence-lang")?.textContent, "html", "the fence keeps its label")
+    assert.deepEqual(
+      host.children.map((child) => child.tagName),
+      ["DIV", "DIV"],
+      "the host holds the label and one padded embed box, nothing else",
+    )
+    assert.equal(host.querySelector(".html-embed")?.querySelector("iframe"), frame)
+  })
+})
+
+test("the frame document carries the payload, a meta CSP and the height harness", () => {
+  withWindow(() => {
+    const { frame } = paint(htmlFence(PAYLOAD))
+    assert.ok(frame)
+    const srcdoc = String(frame?.srcdoc ?? "")
+    assert.ok(srcdoc.startsWith("<!doctype html>") || srcdoc.startsWith("<!DOCTYPE html>"), "the wrapper starts as a standards document")
+    assert.ok(srcdoc.includes(PAYLOAD), "the message text is the whole source")
+    assert.match(srcdoc, /Content-Security-Policy/)
+    assert.match(srcdoc, /connect-src 'none'/)
+    assert.match(srcdoc, /form-action 'none'/)
+    assert.match(srcdoc, /base-uri 'none'/)
+    assert.match(srcdoc, /ctrl-html-height/)
+    assert.match(srcdoc, /ctrl-html-link/)
+    assert.ok(
+      srcdoc.indexOf("ctrl-html-height") < srcdoc.indexOf(PAYLOAD),
+      "the harness runs before the payload so an unclosed payload script cannot swallow it",
+    )
+  })
+})
+
+test("a payload keeps its own doctype instead of gaining a second one", () => {
+  withWindow(() => {
+    const { frame } = paint(htmlFence("<!DOCTYPE html>\n<p>page</p>"))
+    const srcdoc = String(frame?.srcdoc ?? "")
+    assert.equal(srcdoc.toLowerCase().split("<!doctype").length - 1, 1)
+    assert.match(srcdoc.slice(0, 20), /^<!doctype html>/i)
+    assert.ok(srcdoc.includes("<p>page</p>"))
+  })
+})
+
+test("the frame follows the parent palette and refuses a hostile token value", () => {
+  withWindow(() => {
+    const rendered = render(htmlFence(PAYLOAD))
+    const host = rendered.hosts[0] as FakeEl
+    const doc = host.ownerDocument as FakeDocument
+    doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7", "--font-sans": "\"Geist\", sans-serif" }
+    htmlPaint(host)
+    const frame = host.querySelector("iframe")
+    const srcdoc = String(frame?.srcdoc ?? "")
+    assert.ok(srcdoc.includes("background:#141416"), "the page wears the fence's own surface")
+    assert.ok(srcdoc.includes("color:#F5F5F7"))
+    assert.ok(srcdoc.includes("font-family:\"Geist\", sans-serif"))
+    assert.equal(srcdoc.includes("#FFFFFF"), false)
+    const hostile = render(htmlFence(PAYLOAD)).hosts[0] as FakeEl
+    const hostileDoc = hostile.ownerDocument as FakeDocument
+    hostileDoc.palette = { "--panel-2": "#FFF}</style><script>alert(1)</script>", "--fg": "#000}</style><script>alert(2)</script>" }
+    htmlPaint(hostile)
+    const kept = String(hostile.querySelector("iframe")?.srcdoc ?? "")
+    assert.equal(kept.includes("alert(1)"), false, "a palette value is a color, never markup")
+    assert.equal(kept.includes("alert(2)"), false)
+  })
+})
+
+test("the sandbox is one token and never the origin escape", () => {
+  assert.equal(htmlSandboxOk("allow-scripts"), true)
+  assert.equal(htmlSandboxOk(" allow-scripts "), true)
+  assert.equal(htmlSandboxOk("allow-scripts allow-same-origin"), false)
+  assert.equal(htmlSandboxOk("allow-same-origin"), false)
+  assert.equal(htmlSandboxOk("allow-scripts allow-popups"), false)
+  assert.equal(htmlSandboxOk("allow-top-navigation"), false)
+  assert.equal(htmlSandboxOk(""), false)
+})
+
+test("a frame whose sandbox did not survive construction degrades to the source", () => {
+  withWindow(() => {
+    const rendered = render(htmlFence(PAYLOAD))
+    const host = rendered.hosts[0] as FakeEl
+    const doc = host.ownerDocument as FakeDocument
+    doc.drops = "sandbox"
+    assert.equal(htmlPaint(host), null)
+    assert.equal(host.getAttribute("data-html-state"), "invalid")
+    assert.equal(host.querySelector("iframe"), null)
+    assert.match(host.textContent, /demo/)
+    assert.match(host.querySelector(".fence-note")?.textContent ?? "", /沙箱/)
+  })
+})
+
+test("the document's own height reaches this frame and only this frame", () => {
+  withWindow((win) => {
+    const first = render(htmlFence(PAYLOAD)).hosts[0] as FakeEl
+    const second = render(htmlFence("<p>other</p>")).hosts[0] as FakeEl
+    htmlPaint(first)
+    htmlPaint(second)
+    const frame = first.querySelector("iframe") as FakeEl
+    const other = second.querySelector("iframe") as FakeEl
+    const token = String(first.getAttribute("data-html-token"))
+    const otherToken = String(second.getAttribute("data-html-token"))
+    assert.notEqual(token, otherToken)
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 320 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "320px")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 640 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "640px")
+    assert.equal(other.style.height, "", "a frame never wears another document's height")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 900 }, source: other.contentWindow })
+    assert.equal(frame.style.height, "640px")
+    win.deliver({ data: { type: "ctrl-html-height", token: otherToken, height: 900 }, source: frame.contentWindow })
+    assert.equal(other.style.height, "", "a message from another window is not an answer")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 999999 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "12000px")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: -4 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "12000px")
+    win.deliver({ data: null, source: frame.contentWindow })
+    win.deliver({ data: { type: "unknown", token, height: 12 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "12000px")
+  })
+})
+
+test("a link inside the frame follows only a URL the client would open", () => {
+  withWindow((win) => {
+    const host = render(htmlFence(PAYLOAD)).hosts[0] as FakeEl
+    htmlPaint(host)
+    const frame = host.querySelector("iframe") as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-link", token, href: "javascript:alert(1)" }, source: frame.contentWindow })
+    assert.deepEqual(frame.contentWindow.posted, [])
+    win.deliver({ data: { type: "ctrl-html-link", token, href: "  javascript:alert(1) " }, source: frame.contentWindow })
+    assert.deepEqual(frame.contentWindow.posted, [])
+    win.deliver({ data: { type: "ctrl-html-link", token, href: "https://example.com/a" }, source: frame.contentWindow })
+    assert.deepEqual(frame.contentWindow.posted, [
+      { type: "ctrl-html-follow", token, href: "https://example.com/a" },
+    ])
+  })
+})

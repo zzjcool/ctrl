@@ -28,7 +28,7 @@ function renderInline(source) {
   return work.replace(/\u0000(\d+)\u0000/g, (_match, index) => slots[Number(index)] ?? "")
 }
 
-function isSafeUrl(url) {
+export function isSafeUrl(url) {
   const candidate = url.toLowerCase()
   return candidate.startsWith("http://") || candidate.startsWith("https://")
 }
@@ -263,11 +263,47 @@ function cardFenceHtml(raw, label, code) {
   return `<div class="fence fence-card" data-card-state="${state}"${source}>${label}${note}${code}</div>`
 }
 
+const HTML_KIND = "html"
+const HTML_SOURCE_LIMIT = 64 * 1024
+const HTML_CACHE_LIMIT = 200
+const HTML_INVALID_NOTE = "这个内嵌页面没有渲染，已按原文显示"
+
+const htmlCache = new Map()
+
+function htmlFail(reason) {
+  return { ok: false, note: `${HTML_INVALID_NOTE}；${reason}` }
+}
+
+function htmlCheckSource(text) {
+  if (!text.trim()) return htmlFail("这段 HTML 是空的")
+  if (text.length > HTML_SOURCE_LIMIT) return htmlFail(`这段 HTML 超过 ${HTML_SOURCE_LIMIT} 字符`)
+  return { ok: true, source: text }
+}
+
+export function htmlParse(source) {
+  const text = String(source ?? "")
+  const cached = htmlCache.get(text)
+  if (cached !== undefined) return cached
+  const checked = htmlCheckSource(text)
+  if (htmlCache.size >= HTML_CACHE_LIMIT) htmlCache.clear()
+  htmlCache.set(text, checked)
+  return checked
+}
+
+function htmlFenceHtml(raw, label, code) {
+  const checked = htmlParse(raw)
+  const note = checked.ok ? "" : `<p class="fence-note disclosure-label">${escapeHtml(checked.note)}</p>`
+  const state = checked.ok ? "pending" : "invalid"
+  const source = checked.ok ? ` data-html-src="${escapeHtml(raw)}"` : ""
+  return `<div class="fence fence-html" data-html-state="${state}"${source}>${label}${note}${code}</div>`
+}
+
 function fenceHtml(lang, body, closed) {
   const label = lang ? `<div class="fence-lang">${lang}</div>` : ""
   const code = `<pre><code class="fence-code">${body}</code></pre>`
   const kind = lang.toLowerCase()
   if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
+  if (kind === HTML_KIND && closed) return htmlFenceHtml(unescapeHtml(body), label, code)
   if (!closed || kind !== "mermaid") return `<div class="fence">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`

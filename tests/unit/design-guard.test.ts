@@ -935,15 +935,41 @@ test("inline styles written from javascript obey the same rules", () => {
 })
 
 const MARKUP_SINK_RULE = "DESIGN.md §9: a web renderer builds nodes, never markup"
-const MARKUP_SINKS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"]
+const MARKUP_SINKS = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "srcdoc"]
+
+interface MarkupSinkExemption {
+  file: string
+  sink: string
+  limit: number
+  reason: string
+}
+
+const MARKUP_SINK_EXEMPTIONS: MarkupSinkExemption[] = [
+  {
+    file: "src/web/public/html.js",
+    sink: "srcdoc",
+    limit: 1,
+    reason:
+      "DESIGN.md §10: an embedded document reaches the frame as a property of an iframe whose sandbox was fixed before the string landed, and the string is the message source parsed once in markdown.js — not a renderer composing markup",
+  },
+]
+
+function markupSinkExempt(file: string, sink: string, seen: number): boolean {
+  const entry = MARKUP_SINK_EXEMPTIONS.find((item) => item.file === file && item.sink === sink)
+  return entry !== undefined && seen <= entry.limit
+}
 
 export function markupSinkViolations(source: string, file: string): Violation[] {
   const starts = lineStarts(source)
   const violations: Violation[] = []
   for (const sink of MARKUP_SINKS) {
     let at = source.indexOf(sink)
+    let seen = 0
     while (at >= 0) {
-      violations.push({ file, line: lineOf(starts, at), rule: MARKUP_SINK_RULE, value: sink })
+      seen += 1
+      if (!markupSinkExempt(file, sink, seen)) {
+        violations.push({ file, line: lineOf(starts, at), rule: MARKUP_SINK_RULE, value: sink })
+      }
       at = source.indexOf(sink, at + sink.length)
     }
   }
@@ -1219,6 +1245,7 @@ test("the scan covers every top level stylesheet and script, never a vendor dire
   const scripts = publicFiles(".js").map((file) => file.file)
   const sheets = publicFiles(".css").map((file) => file.file)
   assert.ok(scripts.includes("src/web/public/card.js"), `card.js must be scanned, got ${scripts.join(", ")}`)
+  assert.ok(scripts.includes("src/web/public/html.js"), `html.js must be scanned, got ${scripts.join(", ")}`)
   assert.ok(scripts.includes("src/web/public/app.js"))
   assert.ok(sheets.includes("src/web/public/styles.css"))
   assert.deepEqual(
@@ -1231,6 +1258,27 @@ test("the scan covers every top level stylesheet and script, never a vendor dire
 test("the card renderer builds nodes instead of markup", () => {
   const violations = markupSinkViolations(requirePublic("card.js"), "src/web/public/card.js")
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("the embedded html renderer keeps its one markup sink declared and bounded", () => {
+  const file = "src/web/public/html.js"
+  assert.deepEqual(markupSinkViolations(requirePublic("html.js"), file).map(violationText), [])
+  const twice = fixtureSource(
+    "html-fixture.js",
+    ['frame.srcdoc = one', 'frame.srcdoc = two', 'box.innerHTML = three'].join("\n"),
+  )
+  const violations = markupSinkViolations(twice, file)
+  assert.deepEqual(
+    violations.map((violation) => `${violation.line}:${violation.value}`),
+    ["2:srcdoc", "3:innerHTML"],
+    "the declared srcdoc is one, and nothing else is allowed in the same file",
+  )
+  for (const exemption of MARKUP_SINK_EXEMPTIONS) {
+    assert.ok(exemption.reason.length > 40, `the ${exemption.sink} exemption carries a written reason`)
+    assert.ok(exemption.limit > 0)
+    assert.equal(exemption.file.includes("*"), false, "an exemption names one literal file")
+    assert.ok(existsSync(path.join(publicDir, path.basename(exemption.file))), `${exemption.file} exists`)
+  }
 })
 
 test("a markup sink is reported wherever it appears in a renderer", () => {
