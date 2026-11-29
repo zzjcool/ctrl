@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { isIP } from "node:net"
 import path from "node:path"
 
 export const MAX_BODY_BYTES = 1_048_576
@@ -82,11 +83,11 @@ export function bodyContentTypeAllowed(pathname: string, header: string | undefi
   return raw !== undefined && raw.includes(type)
 }
 
-export function originAllowed(request: IncomingMessage): boolean {
+export function originAllowed(request: IncomingMessage, allowedHosts: readonly string[] = []): boolean {
   const origin = headerValue(request, "origin")
   if (origin === undefined) return true
   const host = (headerValue(request, "host") ?? "").trim().toLowerCase()
-  if (host === "") return false
+  if (host === "" || !hostHeaderAllowed(host, allowedHosts)) return false
   let parsed: URL
   try {
     parsed = new URL(origin)
@@ -98,13 +99,55 @@ export function originAllowed(request: IncomingMessage): boolean {
   return parsed.protocol === scheme && parsed.host.toLowerCase() === host
 }
 
+export function hostnameOf(hostHeader: string): string | undefined {
+  const raw = hostHeader.trim().toLowerCase()
+  if (raw === "") return undefined
+  try {
+    return new URL(`http://${raw}`).hostname.replace(/^\[|\]$/g, "")
+  } catch {
+    return undefined
+  }
+}
+
+export function hostNamesAllowed(configured: readonly (string | undefined)[], env: NodeJS.ProcessEnv): string[] {
+  const names = new Set<string>()
+  for (const raw of [...configured, env.CTRL_HOST]) {
+    if (raw === undefined) continue
+    const name = hostnameOf(raw.trim())
+    if (name !== undefined && name !== "") names.add(name)
+  }
+  return [...names]
+}
+
+export function hostnameAllowed(hostname: string, allowedHosts: readonly string[] = []): boolean {
+  if (hostname === "") return false
+  if (hostname === "localhost" || hostname.endsWith(".localhost")) return true
+  if (isIP(hostname) !== 0) return true
+  return allowedHosts.some((allowed) => hostnameOf(allowed) === hostname)
+}
+
+export function hostHeaderAllowed(hostHeader: string, allowedHosts: readonly string[] = []): boolean {
+  const hostname = hostnameOf(hostHeader)
+  return hostname === undefined ? false : hostnameAllowed(hostname, allowedHosts)
+}
+
+export function requestHostAllowed(request: IncomingMessage, allowedHosts: readonly string[] = []): boolean {
+  const host = headerValue(request, "host")
+  return host !== undefined && hostHeaderAllowed(host, allowedHosts)
+}
+
 export function refuseUnsafeRequest(
   request: IncomingMessage,
   response: ServerResponse,
   pathname: string,
+  allowedHosts: readonly string[] = [],
 ): boolean {
   if (pathname === HEALTH_PATH) return false
-  if (!originAllowed(request)) {
+  if (!requestHostAllowed(request, allowedHosts)) {
+    sendJson(response, 403, { error: "host not allowed" })
+    return true
+  }
+  if (!originAllowed(request, allowedHosts)) {
     sendJson(response, 403, { error: "cross-origin request refused" })
     return true
   }

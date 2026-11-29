@@ -55,6 +55,8 @@ export interface AppContext {
   attachments: ImageAttachments
   tools: ToolSpec[]
   toolsForTurn?: () => ToolSpec[]
+  allowedHosts?: readonly string[]
+  stopSettingsPump?: () => void
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
 }

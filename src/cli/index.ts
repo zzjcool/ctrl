@@ -38,6 +38,7 @@ import {
 import type { ServerConfig } from "../server/server.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
 import { settingSpec } from "../settings/registry.ts"
+import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 
 export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "help" | "version"
 
@@ -114,7 +115,7 @@ Serve options:
   --model <id>       model for a brand-new log (default workbuddy/deepseek-v4.1-flash,
                      or $PI_DURABLE_MODEL); afterwards the log decides
   --reasoning-effort <level>
-                     thinking budget: off|low|medium|high|max
+                     thinking budget: ${REASONING_EFFORT_VALUES.join("|")}
                      (default ${DEFAULT_REASONING_EFFORT})
   --port <n>         port to listen on (default ${DEFAULT_PORT})
   --host <addr>      address to bind (default $CTRL_HOST, else ${DEFAULT_HOST})
@@ -290,7 +291,7 @@ function noValue(label: string, inline: string | undefined): void {
   if (inline !== undefined) throw new UsageError(`${label} takes no value`)
 }
 
-const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const
+const EFFORTS = REASONING_EFFORT_VALUES
 
 function effort(raw: string): string {
   const level = raw.trim().toLowerCase()

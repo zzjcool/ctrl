@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 
@@ -163,6 +163,14 @@ function within(target: string, root: string): boolean {
   return target === base || target.startsWith(`${base}${path.sep}`)
 }
 
+function realOrResolved(root: string): string {
+  try {
+    return realpathSync(root)
+  } catch {
+    return path.resolve(root)
+  }
+}
+
 export type ViewableImage = { path: string } | { error: string }
 
 export function viewableImage(raw: string, agentHome: string): ViewableImage {
@@ -173,11 +181,22 @@ export function viewableImage(raw: string, agentHome: string): ViewableImage {
   if (!allowed) {
     return { error: `view_image refuses ${target}: it must live under ${path.resolve(agentHome)} or /tmp` }
   }
+  let real: string
+  try {
+    real = realpathSync(target)
+  } catch {
+    return { error: `view_image cannot read ${target}: no such file` }
+  }
+  const realAllowed =
+    within(real, realOrResolved(agentHome)) || VIEW_ROOTS.some((root) => within(real, realOrResolved(root)))
+  if (!realAllowed) {
+    return { error: `view_image refuses ${target}: it must live under ${path.resolve(agentHome)} or /tmp` }
+  }
   const mimeType = imageMimeType(target)
   if (mimeType === undefined) return { error: `view_image refuses ${target}: only PNG, JPEG and WebP are supported` }
   let size: number
   try {
-    const info = statSync(target)
+    const info = statSync(real)
     if (!info.isFile()) return { error: `view_image cannot read ${target}: it is not a file` }
     size = info.size
   } catch {
