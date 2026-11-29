@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import type { JobView } from "../../src/jobs/store.ts"
 import { LOG_FILENAME, META_FILENAME, jobsDir } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { EXITED_WITHOUT_CODE_DETAIL, getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import { FOCUS_OUTCOME_MARKER, focusOutcomeTaskLines, schedulerWorkerTask } from "../../src/server/scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "../../src/server/focus-outcome.ts"
 import { jobExitHandler, settleJobFocus } from "../../src/server/server.ts"
@@ -40,6 +40,18 @@ function seedReview(evidence: string[] = ["做到一半"]): ReturnType<typeof op
     evidence,
     state: "review",
   })
+  return db
+}
+
+function seedDoing(): ReturnType<typeof openMemoryDb> {
+  const db = openMemoryDb(":memory:")
+  upsertFocusStrict(db, {
+    id: "foc-review",
+    text: "跑完就结账",
+    accept: "worker 报出结论",
+    state: "open",
+  })
+  upsertFocusStrict(db, { id: "foc-review", state: "doing", evidence: ["派单出去了"] })
   return db
 }
 
@@ -214,6 +226,39 @@ test("a worker log without an outcome line leaves the focus exactly as it was", 
     })
     await handler(JOB)
     assert.equal(getFocus(db, "foc-review")?.state, "review", "a silent worker changes nothing")
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a job that exited without a code but wrote its report closes the ticket instead of parking it", () => {
+  const home = jobHome("跑了 28 秒\n完整报告：四条改动全部运行时实证通过\n")
+  const db = seedDoing()
+  try {
+    const settled = settleJobFocus({ db, agentHome: home, job: { ...JOB, code: null } })
+    assert.equal(settled?.state, "done", "the report is the evidence the missing code is not")
+    assert.equal(settled?.why, undefined, "a completed job parks nothing")
+    assert.ok(settled?.evidence?.includes(EXITED_WITHOUT_CODE_DETAIL), JSON.stringify(settled?.evidence))
+    assert.ok(
+      settled?.evidence?.some((entry) => typeof entry !== "string" && entry.kind === "job" && entry.id === JOB_ID),
+      "the job stays as evidence",
+    )
+    assert.equal(getFocus(db, "foc-review")?.state, "done")
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a job that exited without a code and wrote nothing is still parked", () => {
+  const home = jobHome("")
+  const db = seedDoing()
+  try {
+    const settled = settleJobFocus({ db, agentHome: home, job: { ...JOB, code: null } })
+    assert.equal(settled?.state, "blocked", "no code and no output is still unknown")
+    assert.match(settled?.why ?? "", /exit=\?/u)
+    assert.equal(getFocus(db, "foc-review")?.state, "blocked")
   } finally {
     db.close()
     rmSync(home, { recursive: true, force: true })

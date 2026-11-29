@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { deriveState, readJobMeta, updateJobMeta } from "../jobs/store.ts"
+import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobState } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
 import { isRecord } from "./events.ts"
@@ -110,6 +110,8 @@ export interface DeadDependencySettlement {
 }
 
 export const DEAD_DEPENDENCY_TAIL = "没成功，等你确认"
+
+export const EXITED_WITHOUT_CODE_DETAIL = "exited（无 exit code，有产出）"
 
 export function jobRefPending(outcome: JobRefOutcome): boolean {
   return outcome === "running" || outcome === "queued"
@@ -368,6 +370,7 @@ export interface TicketExit {
   code?: number | null
   signal?: string | null
   summary?: string
+  hasOutput?: boolean
   now?: Date
 }
 
@@ -382,6 +385,9 @@ export function ticketOutcome(input: TicketExit): TicketOutcome | undefined {
   if (input.state === "exited") {
     const code = typeof input.code === "number" ? input.code : null
     if (code === 0) return { state: "done", detail: "exit=0", why: "" }
+    if (code === null && input.hasOutput === true) {
+      return { state: "done", detail: EXITED_WITHOUT_CODE_DETAIL, why: "" }
+    }
     return {
       state: "blocked",
       detail: code === null ? "exit=?" : `exit=${code}`,
@@ -459,6 +465,7 @@ export function settleTicketIfExited(
     state: deriveState(meta),
     code: meta.code ?? null,
     signal: meta.signal ?? null,
+    hasOutput: hasJobOutput(input.agentHome, input.jobId),
     ...(input.now === undefined ? {} : { now: input.now }),
   })
 }
@@ -622,9 +629,9 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
 export function readJobRef(agentHome: string, id: string): JobRefReading {
   const meta = readJobMeta(agentHome, id)
   if (meta === undefined) return { outcome: "missing", detail: "missing", code: null }
+  const state = deriveState(meta)
   const exited = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
   if (!exited) {
-    const state = deriveState(meta)
     if (state === "running") return { outcome: "running", detail: "running", code: null }
     if (state === "queued") return { outcome: "queued", detail: "queued", code: null }
     return { outcome: "lost", detail: state, code: null }
@@ -632,10 +639,13 @@ export function readJobRef(agentHome: string, id: string): JobRefReading {
   const code = typeof meta.code === "number" ? meta.code : null
   const signal = typeof meta.signal === "string" && meta.signal !== "" ? meta.signal : undefined
   if (signal !== undefined) return { outcome: "killed", detail: `signal=${signal}`, code }
-  if (meta.orphaned === true) return { outcome: "orphaned", detail: "orphaned", code }
-  if (code === null) return { outcome: "failed", detail: "exit=?", code }
   if (code === 0) return { outcome: "succeeded", detail: "exit=0", code }
-  return { outcome: "failed", detail: `exit=${code}`, code }
+  if (code !== null) return { outcome: "failed", detail: `exit=${code}`, code }
+  if (state === "exited" && hasJobOutput(agentHome, id)) {
+    return { outcome: "succeeded", detail: EXITED_WITHOUT_CODE_DETAIL, code }
+  }
+  if (meta.orphaned === true) return { outcome: "orphaned", detail: "orphaned", code }
+  return { outcome: "failed", detail: "exit=?", code }
 }
 
 export function settleDeadDependencies(source: RefSource, now: Date = new Date()): DeadDependencySettlement[] {

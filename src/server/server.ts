@@ -575,6 +575,7 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     code: typeof job.code === "number" ? job.code : null,
     signal: typeof job.signal === "string" ? job.signal : null,
     summary: exitSummary(log.text),
+    hasOutput: log.text.trim() !== "",
   })
 }
 

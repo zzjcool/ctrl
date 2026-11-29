@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { writeJobMeta } from "../../src/jobs/store.ts"
+import { LOG_FILENAME, writeJobMeta } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   getFocus,
@@ -26,6 +26,7 @@ const NOW = Date.parse("2026-11-23T10:30:00.000Z")
 const CLEAN = "20261123T101000Z-aaaaaa"
 const FAILED = "20261123T101001Z-bbbbbb"
 const RUNNING = "20261123T101006Z-111111"
+const RECOVERED = "20261123T101007Z-777777"
 const MISSING = "20261124T121212Z-zzz999"
 
 const BUDGET = 10_000_000
@@ -53,6 +54,15 @@ function seedJobs(dir: string): void {
   writeJobMeta(dir, { ...base, id: CLEAN, pid: process.pid, exitedAt: "2026-11-23T10:20:00.000Z", code: 0 })
   writeJobMeta(dir, { ...base, id: FAILED, pid: process.pid, exitedAt: "2026-11-23T10:20:00.000Z", code: 143 })
   writeJobMeta(dir, { ...base, id: RUNNING, pid: process.pid })
+  writeJobMeta(dir, {
+    ...base,
+    id: RECOVERED,
+    pid: 0,
+    exitedAt: "2026-11-23T10:20:00.000Z",
+    code: null,
+    signal: null,
+    recovered: true,
+  })
 }
 
 function blockedOn(db: DatabaseSync, id: string, why: string | undefined, refs: BlockedRef[]): void {
@@ -253,6 +263,36 @@ test("a doing ticket whose job exited while the server was down is settled by th
     const after = getFocus(h.db, "foc-doing") as FocusItem
     assert.equal(after.state, "done")
     assert.ok((after.evidence ?? []).some((entry) => typeof entry !== "string" && entry.id === CLEAN))
+  } finally {
+    h.close()
+  }
+})
+
+test("a doing ticket whose job left output but no exit code is settled done instead of parked", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  mkdirSync(path.join(h.dir, "jobs", RECOVERED), { recursive: true })
+  writeFileSync(path.join(h.dir, "jobs", RECOVERED, LOG_FILENAME), "四条改动都通过\n")
+  try {
+    upsertFocus(h.db, {
+      id: "foc-recovered",
+      text: "派单票",
+      state: "open",
+      accept: "worker 报出结论",
+      blockedBy: [{ kind: "job", id: RECOVERED }],
+      now: new Date(NOW),
+    })
+    h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-recovered")
+
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [{ id: "foc-recovered", rule: "exited", from: "doing", to: "done" }])
+    const after = getFocus(h.db, "foc-recovered") as FocusItem
+    assert.equal(after.state, "done")
+    assert.equal(after.why, undefined, "a completed job parks nothing")
+    assert.ok(
+      (after.evidence ?? []).some((entry) => typeof entry !== "string" && entry.id === RECOVERED),
+      JSON.stringify(after.evidence),
+    )
   } finally {
     h.close()
   }
