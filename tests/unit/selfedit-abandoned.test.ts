@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
+import { JobRunner } from "../../src/jobs/runner.ts"
 import { updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { getPendingEdit } from "../../src/memory/pending-edits.ts"
@@ -12,6 +13,7 @@ import { listProposals } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranchExists, gitWorktreeForBranch } from "../../src/selfedit/git.ts"
+import { resetSettings, setSettings } from "../../src/settings/settings.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -137,7 +139,7 @@ test("a self-edit job that never started is dropped without running the slots", 
   assert.equal(existsSync(sentinel), false, "no verify slot ran")
 })
 
-test("busy reclaims a slot whose job already exited", async () => {
+test("busy reports false for an abandoned unstarted job and start reclaims its slot", async () => {
   const repo = await makeRepo()
   const home = await scratch("ctrl-zombie-home-")
   const db = await makeDb()
@@ -155,23 +157,46 @@ test("busy reclaims a slot whose job already exited", async () => {
     cwd: repo,
     model: "test-model",
     thinking: "max",
+    queuedAt: Date.now(),
+    pid: 0,
+  })
+  updateJobMeta(home, jobId, { exitedAt: new Date().toISOString(), code: null, signal: "SIGTERM", startedAt: undefined })
+
+  assert.equal(gate.busy, false, "the abandoned queued job no longer holds the slot")
+  assert.equal(await gitBranchExists(repo, branch), true, "reading busy does not run side-effecting git deletes")
+
+  const again = await gate.start("the next task")
+  assert.equal(again.ok, true, again.output)
+  assert.equal(gate.claims(jobId), false, "the pending row is released by start reclaim")
+  assert.equal(getPendingEdit(db, jobId), undefined)
+  assert.equal(await gitBranchExists(repo, branch), false, "the abandoned branch is cleaned up before the next start")
+})
+
+test("busy does not destroy a started job that exited before settling", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-started-home-")
+  const db = await makeDb()
+  const gate = makeGate({ repo, db, home, worktree: false, verifyCommands: ["true"] })
+
+  const started = await gate.start("the started task")
+  assert.equal(started.ok, true, started.output)
+  const jobId = started.jobId as string
+  const branch = started.branch as string
+
+  writeJobMeta(home, {
+    id: jobId,
+    task: "the started task",
+    cwd: repo,
+    model: "test-model",
+    thinking: "max",
     startedAt: new Date().toISOString(),
     pid: 0,
   })
   updateJobMeta(home, jobId, { exitedAt: new Date().toISOString(), code: 0, signal: null })
 
-  assert.equal(gate.busy, false, "the exited job no longer holds the slot")
-  assert.equal(gate.claims(jobId), false, "the pending row is released too")
-  assert.equal(getPendingEdit(db, jobId), undefined)
-
-  const deadline = Date.now() + 5_000
-  while ((await gitBranchExists(repo, branch)) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
-  assert.equal(await gitBranchExists(repo, branch), false, "the abandoned branch is cleaned up")
-
-  const again = await gate.start("the next task")
-  assert.equal(again.ok, true, again.output)
+  assert.equal(gate.busy, true, "a started job awaiting settle still holds the slot")
+  assert.equal(await gitBranchExists(repo, branch), true, "the branch with committed work is preserved")
+  assert.notEqual(getPendingEdit(db, jobId), undefined, "the pending row is preserved for settle")
 })
 
 test("a started self-edit job is never reclaimed while it is settling", async () => {
@@ -198,4 +223,77 @@ test("a started self-edit job is never reclaimed while it is settling", async ()
   await settling
   assert.equal(gate.busy, false)
   assert.equal(existsSync(sentinel), true, "the settle ran the verification instead of being reaped")
+})
+
+test("end-to-end: stopping a queued self_edit via JobRunner unlocks SelfEditGate without verify", async () => {
+  const db = await makeDb()
+  resetSettings(db)
+  setSettings(db, { maxWorkers: 1, maxQueuedJobs: 4 })
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-e2e-queued-home-")
+  const piDir = await scratch("ctrl-e2e-queued-pi-")
+  const fakePi = path.join(piDir, "pi")
+  await writeFile(fakePi, "#!/bin/sh\nsleep 30\n", { mode: 0o755 })
+  const sentinel = path.join(await scratch("ctrl-e2e-queued-verify-"), "verify-ran")
+
+  let gate!: SelfEditGate
+  let handled: Promise<unknown> | undefined
+  const runner = new JobRunner({
+    agentHome: home,
+    piBin: fakePi,
+    piProvider: "any-endpoint",
+    model: "test-model",
+    thinking: "max",
+    onExit: (job) => {
+      handled = gate.handleExit(job)
+    },
+  })
+  gate = new SelfEditGate({
+    repoRoot: repo,
+    runner,
+    db,
+    agentHome: home,
+    verifyCommands: [`touch '${sentinel}'`, `touch '${sentinel}'`, `touch '${sentinel}'`, `touch '${sentinel}'`],
+    verifyTimeoutMs: 30_000,
+    worktree: true,
+    now: clock(new Date(2026, 10, 30, 7, 30, 0)),
+    restart: () => {},
+    warn: () => {},
+  })
+
+  const filler = runner.delegate({ task: "occupy the single worker slot" }, repo)
+  assert.equal(filler.ok, true, filler.output)
+  assert.equal(filler.state, "running")
+  try {
+    const queued = await gate.start("queued self-edit that will be cancelled")
+    assert.equal(queued.ok, true, queued.output)
+    const jobId = queued.jobId as string
+    const branch = queued.branch as string
+    assert.equal(gate.busy, true)
+    assert.equal(gate.claims(jobId), true)
+    assert.notEqual(await gitWorktreeForBranch(repo, branch), undefined)
+
+    const cancelled = await runner.stop(jobId)
+    assert.equal(cancelled.ok, true, cancelled.output)
+    assert.ok(handled !== undefined, "cancelQueued fired runner.onExit")
+    await handled
+
+    assert.equal(gate.busy, false, "gate is unlocked after queued cancel")
+    assert.equal(gate.claims(jobId), false)
+    assert.equal(getPendingEdit(db, jobId), undefined)
+    assert.equal(await gitBranchExists(repo, branch), false)
+    assert.equal(await gitWorktreeForBranch(repo, branch), undefined)
+    assert.equal(existsSync(sentinel), false, "none of the 4 verify slots ran")
+
+    const next = await gate.start("subsequent self-edit after cancel")
+    assert.equal(next.ok, true, next.output)
+    assert.notEqual(next.jobId, jobId)
+    if (next.jobId !== undefined) {
+      await runner.stop(next.jobId)
+      if (handled !== undefined) await handled
+    }
+  } finally {
+    if (filler.id !== undefined) await runner.stop(filler.id)
+    resetSettings(undefined)
+  }
 })

@@ -262,6 +262,7 @@ export class SelfEditGate {
   private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
   private readonly settling = new Set<string>()
+  private staleCleanup: Promise<void> | undefined
   private restartQueued = false
   private restartDeferrals = 0
 
@@ -313,13 +314,14 @@ export class SelfEditGate {
   }
 
   get busy(): boolean {
-    const stale = this.reapStale()
-    if (stale.length > 0) void this.dropStale(stale)
-    return this.pending.size > 0
+    return this.activePendingCount() > 0
   }
 
   activeJobId(): string | undefined {
-    return this.pending.keys().next().value
+    for (const [jobId, pending] of this.pending) {
+      if (!this.isStalePending(jobId, pending)) return jobId
+    }
+    return undefined
   }
 
   claims(jobId: string): boolean {
@@ -356,8 +358,7 @@ export class SelfEditGate {
   async start(task: string, opts: SelfEditStartOptions = {}): Promise<SelfEditStart> {
     const trimmed = task.trim()
     if (trimmed === "") return { ok: false, output: "self_edit requires a non-empty task" }
-    const stale = this.reapStale()
-    if (stale.length > 0) await this.dropStale(stale)
+    await this.reclaimStale()
     if (this.busy) {
       return { ok: false, output: `a self-edit job is still running (${this.activeJobId() ?? "unknown"}) — wait for its proposal` }
     }
@@ -486,15 +487,42 @@ export class SelfEditGate {
     }
   }
 
-  private reapStale(): PendingEdit[] {
+  private activePendingCount(): number {
+    let count = 0
+    for (const [jobId, pending] of this.pending) {
+      if (!this.isStalePending(jobId, pending)) count += 1
+    }
+    return count
+  }
+
+  private isStalePending(jobId: string, _pending: PendingEdit): boolean {
+    if (this.settling.has(jobId)) return false
     const home = this.agentHome
-    if (home === undefined || this.pending.size === 0) return []
+    if (home === undefined) return false
+    const meta = readJobMeta(home, jobId)
+    if (meta === undefined) return false
+    if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") return false
+    if (typeof meta.startedAt === "string" && meta.startedAt !== "") return false
+    return true
+  }
+
+  async reclaimStale(): Promise<number> {
+    if (this.staleCleanup !== undefined) await this.staleCleanup
+    const stale = this.reapStale()
+    if (stale.length === 0) return 0
+    const run = this.dropStale(stale).finally(() => {
+      if (this.staleCleanup === run) this.staleCleanup = undefined
+    })
+    this.staleCleanup = run
+    await run
+    return stale.length
+  }
+
+  private reapStale(): PendingEdit[] {
+    if (this.agentHome === undefined || this.pending.size === 0) return []
     const stale: PendingEdit[] = []
     for (const [jobId, pending] of this.pending) {
-      if (this.settling.has(jobId)) continue
-      const meta = readJobMeta(home, jobId)
-      if (meta === undefined) continue
-      if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") continue
+      if (!this.isStalePending(jobId, pending)) continue
       stale.push(pending)
     }
     for (const pending of stale) {
@@ -605,6 +633,7 @@ export class SelfEditGate {
           : `proposal ${id} failed ${failing.join(", ")} — it cannot be applied`,
       )
     }
+    if (this.staleCleanup !== undefined) await this.staleCleanup
     if (this.busy) throw new GateError(409, `a self-edit job is still running (${this.activeJobId() ?? "unknown"})`)
 
     await this.requireGitGuard(id)
