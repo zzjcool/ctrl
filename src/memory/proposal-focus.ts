@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { evidenceText, getFocus, upsertFocus } from "../memory/focus.ts"
-import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
+import { evidenceText, getFocus, upsertFocus, upsertFocusStrict } from "../memory/focus.ts"
+import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
@@ -8,6 +8,8 @@ const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
 export const MERGED_COMMIT_CHARS = 12
 
 export const FOCUS_EVIDENCE_SUMMARY_CHARS = 40
+
+const DISCARDED_PARK_NOTE = "提案已丢弃"
 
 export type ProposalFocusListener = (proposalId: string) => void
 
@@ -43,10 +45,30 @@ export function syncFocusOnClosed(
   if (items.length === 0) return
   const note = closedNote(state, summary)
   const why = closedWhy(state, proposalId, summary)
+  const refused: unknown[] = []
   for (const item of items) {
-    upsertFocus(db, { id: item.id, state: "blocked", why, evidence: appendEvidence(item, note) })
+    try {
+      upsertFocusStrict(db, {
+        id: item.id,
+        state: "blocked",
+        why,
+        evidence: appendEvidence(item, note),
+        blockedBy: closedRefs(item, state, proposalId),
+      })
+    } catch (error) {
+      refused.push(error)
+    }
   }
   if (state === "failed") announce(proposalId)
+  if (refused.length > 0) throw refused[0]
+}
+
+function closedRefs(item: FocusItem, state: "failed" | "discarded", proposalId: string): BlockedRef[] {
+  const park: BlockedRef =
+    state === "failed"
+      ? { kind: "proposal", id: proposalId.trim() }
+      : { kind: "user", note: DISCARDED_PARK_NOTE }
+  return [...(item.blockedBy ?? []), park]
 }
 
 function announce(proposalId: string): void {

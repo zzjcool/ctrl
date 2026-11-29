@@ -38,7 +38,7 @@ export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
   blocked: ["doing", "dropped"],
-  review: ["done", "open"],
+  review: ["done", "open", "blocked"],
   done: ["open"],
   dropped: ["open"],
 }
