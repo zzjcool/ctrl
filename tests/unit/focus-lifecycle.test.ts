@@ -6,6 +6,7 @@ import {
   FOCUS_TRANSITIONS,
   FocusError,
   STALE_MS,
+  completeFocus,
   formatFocusLine,
   getFocus,
   isStale,
@@ -131,11 +132,20 @@ test("illegal transitions are refused with the allowed moves in the message", ()
   }
 })
 
-test("the applied sync's two edges are declared and nothing else opens up", () => {
+test("the applied and closed syncs declare exactly the edges they need", () => {
   const db = fresh()
   try {
-    assert.deepEqual(FOCUS_TRANSITIONS.open, ["doing", "review", "blocked", "dropped"], "open gains exactly one edge")
-    assert.deepEqual(FOCUS_TRANSITIONS.done, ["open", "review"], "done gains exactly one edge")
+    assert.deepEqual(FOCUS_TRANSITIONS.open, ["doing", "review", "blocked", "dropped"], "open keeps the applied edge")
+    assert.deepEqual(
+      FOCUS_TRANSITIONS.blocked,
+      ["doing", "review", "dropped"],
+      "blocked gains the applied edge: a landed merge releases the park",
+    )
+    assert.deepEqual(
+      FOCUS_TRANSITIONS.done,
+      ["open", "review", "blocked"],
+      "done gains the closed edge: a failed proposal falsifies the done claim",
+    )
 
     const open = create(db, { text: "被提案带进评审", accept: "够" })
     assert.equal(upsertFocusStrict(db, { id: open.id, state: "review" }).state, "review")
@@ -143,23 +153,98 @@ test("the applied sync's two edges are declared and nothing else opens up", () =
     const settled = create(db, { text: "已收尾再评审", state: "done", evidence: ["green"] })
     assert.equal(upsertFocusStrict(db, { id: settled.id, state: "review" }).state, "review")
 
-    const blocked = create(db, {
-      text: "停着",
+    const parked = create(db, {
+      text: "停着等合并",
       state: "blocked",
-      why: "等上游",
-      blockedBy: [{ kind: "user", note: "等上游" }],
+      why: "worker 20261121T101010Z-abc123 失败：exit=143",
+      blockedBy: [{ kind: "job", id: "20261121T101010Z-abc123" }],
     })
-    const fromBlocked = refusal(db, { id: blocked.id, state: "review" })
-    assert.equal(fromBlocked.code, "illegal-transition")
-    assert.match(fromBlocked.message, /from blocked to review/)
+    const released = upsertFocusStrict(db, {
+      id: parked.id,
+      state: "review",
+      evidence: ["applied:0123456789ab"],
+      clearWhy: true,
+      clearBlockedBy: true,
+    })
+    assert.equal(released.state, "review")
+    assert.equal(released.why, undefined, "the review row no longer repeats the park reason")
+    assert.equal(released.blockedBy, undefined, "the review row waits on nothing")
+
+    const falsified = create(db, { text: "先说完成又被提案打回", state: "done", evidence: ["green"] })
+    const reopened = upsertFocusStrict(db, {
+      id: falsified.id,
+      state: "blocked",
+      why: "提案失败: gate 红了",
+      blockedBy: [{ kind: "proposal", id: "20261121-101010" }],
+    })
+    assert.equal(reopened.state, "blocked")
+    assert.equal(reopened.why, "提案失败: gate 红了")
 
     const dropped = create(db, { text: "放弃", state: "dropped", reason: "算了" })
     const fromDropped = refusal(db, { id: dropped.id, state: "review" })
     assert.equal(fromDropped.code, "illegal-transition")
     assert.match(fromDropped.message, /from dropped to review/)
 
-    const refused = refusal(db, { id: settled.id, state: "dropped", reason: "算了" })
-    assert.equal(refused.code, "illegal-transition", "a finished focus still refuses every edge but open and review")
+    const finished = create(db, { text: "完成就别再丢", state: "done", evidence: ["green"] })
+    const toDropped = refusal(db, { id: finished.id, state: "dropped", reason: "算了" })
+    assert.equal(toDropped.code, "illegal-transition", "a finished focus still refuses dropping")
+    assert.match(toDropped.message, /from done to dropped/)
+
+    const blocked = create(db, {
+      text: "停着不能直接完成",
+      state: "blocked",
+      why: "等上游",
+      blockedBy: [{ kind: "focus", id: "foc-upstream" }],
+    })
+    const toDone = refusal(db, { id: blocked.id, state: "done", evidence: ["green"] })
+    assert.equal(toDone.code, "illegal-transition", "a parked focus is released through review, not straight to done")
+    assert.match(toDone.message, /from blocked to done/)
+  } finally {
+    db.close()
+  }
+})
+
+test("a row that lands done drops the park it came from", () => {
+  const db = fresh()
+  try {
+    const review = create(db, {
+      text: "评审中带着旧阻塞",
+      state: "review",
+      why: "等上游",
+      blockedBy: [{ kind: "job", id: "20261121T101010Z-abc123" }],
+    })
+    const done = upsertFocusStrict(db, { id: review.id, state: "done", evidence: ["green", "merged"] })
+    assert.equal(done.state, "done")
+    assert.equal(done.why, undefined, "a finished row carries no blocking reason")
+    assert.equal(done.blockedBy, undefined, "a finished row waits on nothing")
+
+    const finished = create(db, {
+      text: "直接建成就",
+      state: "done",
+      evidence: ["green"],
+      why: "等上游",
+      blockedBy: [{ kind: "focus", id: "foc-upstream" }],
+    })
+    assert.equal(finished.why, undefined)
+    assert.equal(finished.blockedBy, undefined)
+  } finally {
+    db.close()
+  }
+})
+
+test("finishing a parked row from the panel drops its why and its refs", () => {
+  const db = fresh()
+  try {
+    const parked = create(db, {
+      text: "面板上点完成",
+      state: "blocked",
+      why: "自动调度 3 次未完成，转人工",
+      blockedBy: [{ kind: "user", note: "等用户拍板" }],
+    })
+    const done = completeFocus(db, parked.id)
+    assert.equal(done?.state, "done")
+    assert.equal(done?.why, undefined, "the panel completion is not still blocked on anything")
+    assert.equal(done?.blockedBy, undefined)
   } finally {
     db.close()
   }

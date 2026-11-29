@@ -160,10 +160,54 @@ test("applying a proposal moves a focus the job already settled green into revie
   const db = fresh()
   try {
     seedIn(db, "foc-settled", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    db.prepare("UPDATE focus SET why = ?, blocked_by = ? WHERE id = ?").run(
+      "worker 20261121T101010Z-abc123 失败：exit=143",
+      JSON.stringify([{ kind: "job", id: "20261121T101010Z-abc123" }]),
+      "foc-settled",
+    )
     syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef")
     const item = read(db, "foc-settled")
     assert.equal(item.state, "review", "done is the state a worker leaves behind before its merge is applied")
+    assert.equal(item.why, undefined, "a done row's stale park text does not ride into review")
+    assert.equal(item.blockedBy, undefined, "the review row waits on nothing")
     assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0", "applied:0123456789ab"])
+  } finally {
+    db.close()
+  }
+})
+
+test("applying a proposal releases a parked focus into review", () => {
+  const db = fresh()
+  try {
+    upsertFocus(db, {
+      id: "foc-parked",
+      text: "focus foc-parked follows the proposal",
+      state: "blocked",
+      evidence: [`${PROPOSAL_ID} waiting on the merge`],
+      why: "worker 20261121T101010Z-abc123 失败：exit=143",
+      blockedBy: [{ kind: "job", id: "20261121T101010Z-abc123" }],
+    })
+    syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef")
+    const item = read(db, "foc-parked")
+    assert.equal(item.state, "review", "a landed merge releases the park")
+    assert.equal(item.why, undefined, "the failure reason does not follow the merge into review")
+    assert.equal(item.blockedBy, undefined, "the review row is ready instead of still waiting on the failed job")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} waiting on the merge`, "applied:0123456789ab"])
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed proposal reopens a settled focus as blocked with its reason", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-settled", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: verify-boot FAIL")
+    const item = read(db, "foc-settled")
+    assert.equal(item.state, "blocked", "a done claim is not kept once the merge is refused")
+    assert.equal(item.why, "提案失败: post-boot 回滚: verify-boot FAIL")
+    assert.deepEqual(item.blockedBy, [{ kind: "proposal", id: PROPOSAL_ID }], "the park waits on the failed proposal")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0", "failed:post-boot 回滚: verify-boot FAIL"])
   } finally {
     db.close()
   }

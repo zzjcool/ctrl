@@ -176,6 +176,40 @@ test("an exit closes a doing ticket as done and blocks it with the exit code oth
   }
 })
 
+test("a ticket parked by a failed exit forgets the park once a retry settles green", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, { task: "重试后再收尾", source: "chat" })
+    attachTicketJob(db, { focusId: ticket.id, jobId: JOB_ID })
+    const parked = settleDispatchTicket(db, {
+      focusId: ticket.id,
+      jobId: JOB_ID,
+      state: "exited",
+      code: 3,
+      summary: "第一次红了",
+    })
+    assert.equal(parked?.state, "blocked")
+    assert.match(parked?.why ?? "", /exit=3/u)
+
+    const claimed = claimTicketForDispatch(db, { focusId: ticket.id })
+    assert.equal(claimed?.state, "doing", "a retry picks the parked ticket back up")
+
+    const done = settleDispatchTicket(db, {
+      focusId: ticket.id,
+      jobId: JOB_ID,
+      state: "exited",
+      code: 0,
+      summary: "重试全绿",
+    })
+    assert.equal(done?.state, "done")
+    assert.equal(done?.why, undefined, "the stale park reason does not survive the green exit")
+    assert.equal(done?.blockedBy, undefined, "a finished ticket waits on nothing")
+    assert.ok(done?.evidence?.some((entry) => entry === "重试全绿"), "the retry summary lands in evidence")
+  } finally {
+    db.close()
+  }
+})
+
 test("settling twice changes nothing and never overwrites a status the user set", () => {
   const db = openMemoryDb(":memory:")
   try {
