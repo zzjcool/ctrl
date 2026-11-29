@@ -19,7 +19,12 @@ in the commit message — do not quietly break it.
    rendered. An empty state says one short line. When the region is empty only because nothing has
    been created yet, that line may name the single affordance that creates it — for the focus
    panel that is `没有 focus，在上方输入，回车就建一条` — and nothing more: it points at what is
-   already on screen, and adds no button, no second entry point, no second sentence. If the line
+   already on screen, and adds no button, no second entry point, no second sentence. The focus
+   line is the whole rule in one 21-character sentence: it names the region, names the field
+   (`在上方输入`) and names the key (`回车`), and that is all it does. It is never more than one line
+   because a second line would be a second instruction, and it stays on `.panel-empty` — never
+   `.panel-note.is-fail` — because an empty list is not a failure. Both facts are what make a
+   placeholder, an empty list and an error tellable apart at a glance (§1.3). If the line
    needs two clauses to be understood, the affordance is wrong, not the copy. "Nothing here yet"
    and "this failed" are not the same voice: an empty state carries `.panel-empty` (the faintest
    ink, a looser line, no failure class), while a failure keeps `.panel-note.is-fail`. A
@@ -79,8 +84,16 @@ in the commit message — do not quietly break it.
 ## 4. Radius
 
 `8 · 12 · 16 · 24 · 40` px, chosen by the size of the thing: controls 8, inputs and rows 12,
-panels 16, drawers and dialogs 24, the composer and full-page overlays 40. No half-circle
-avatars, no `50%` pills, no value outside the scale.
+panels 16, mobile sheets 20, drawers and dialogs 24, the composer and full-page overlays 40. No
+half-circle avatars, no `50%` pills, no value outside the scale.
+
+20 is the one rung added for the phone sheet (`--radius-sheet`). It is not 16 because the sheet is
+full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
+than as a page that slid up from off-screen, and the grip that sits 8px under the edge needs the
+corner to clear it. It is not 24 either: 24 is the drawer's radius, and a drawer is an overlay that
+arrives over the page with its own scrim and its own 24px line on every side. The sheet shares the
+page's bottom edge instead of floating inside it, so it owes a corner that says "sheet" and not a
+corner that says "dialog". One rung, one shape, declared once as a token — no rule writes 20px.
 
 An inline row action (保存, 恢复默认) is a control, so it takes 8. It used to take 12 on a 24px box:
 12 is half of 24, and a box whose radius is half its height *is* the pill this section forbids — the
@@ -107,6 +120,32 @@ sections are all stretched to fill it reads as three floating islands. The foote
 either — a rule in the middle of that step decorates the footer (§1.2). A section that is collapsed
 shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
 itself once the sections outgrow it.
+
+Below 900px the rail is no longer a left column. It is a sheet that rises from the bottom edge:
+100% of the viewport wide, as tall as its content up to `--clamp-rail-sheet`, 20px corners on the top
+two only, a 36×4 grip centred 8px under the top edge, the scrim it already had, and a closed state of
+`translateY(101%)` so the shadow never leaks into the viewport. The rail was a 320px left drawer
+before, which on a 390px phone left 70px of page and put the thumb on the wrong edge of the screen:
+the list, the footer and the focus field all want the full width, and the bottom edge is the one the
+thumb reaches without moving the hand. A sheet also keeps the page readable above it, which the
+full-height drawer did not. Everything above 900px is untouched — the rail is still the left column.
+
+The same breakpoint removes the header. Its job on a phone is carried by one 30px line under the
+composer: connection dot and agent name on the left, the panel control centred, `workers N/M` on the
+right, and no dividing rule — the header above the transcript spent the most valuable strip of the
+first screen (the top) on the least important information (a connection state, a count), while the
+composer's own edges already separate the input from the transcript. Events, last-activity and the
+secondary badges do not appear on a phone at all: they are diagnostics, and diagnostics are what the
+desktop header is for. The panel control turns into an upward chevron in that line because the thing
+it opens now comes from below; above 900px it keeps its place in the header, its 44×44 round ghost and
+its own icon.
+
+The composer on a phone is a filled field, not an outlined one: `border: 0` and
+`color-mix(in srgb, var(--fg) 5%, var(--bg))`, deepening to 7% on `:focus-within`, with the
+composer's own `border-top` removed so the field sits on the page. §1.1 forbids a container inside a
+container, and a bordered input inside a bordered composer inside the page is exactly that; §1.4 says
+hierarchy does not come from borders or backgrounds. A 5% mix is one soft step of lightness — it
+marks where to type without drawing a second box and without spending the accent on a surface.
 
 An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
 phone, never five: the label and its control share one line (a two column grid, control on the
@@ -229,12 +268,19 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-composer` | `200px` | the composer as it grows |
 | `--clamp-focus` | `min(240px, 36vh)` | the focus list |
 | `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
-| `--clamp-drawer-mobile` | `86vh` | the drawer on a phone |
+| `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
+| `--clamp-rail-sheet` | `min(80dvh, 680px)` | the rail sheet on a phone |
 | `--clamp-proposal` | `min(84vh, 880px)` | the proposal drawer |
 | `--clamp-proposal-pre` | `240px` | the raw diff in a proposal |
 | `--clamp-diff` | `min(46vh, 520px)` | the parsed diff |
 | `--clamp-settings` | `min(86vh, 900px)` | the settings drawer |
 | `--clamp-lines-2` / `--clamp-lines-3` | `3.2em` / `4.8em` | two and three lines at line-height 1.6 |
+
+The mobile cap is `dvh`, not `vh`, because `vh` is the tall viewport: on a phone whose URL bar is
+showing, an 86vh drawer is taller than the visible area and its last row sits under the browser
+chrome. `dvh` follows the viewport that actually draws, so the drawer and the rail sheet both stop
+where the screen stops. The rail sheet caps at 680px as well so that a tablet-sized viewport does not
+hand a 900px-tall sheet to a 700px-tall window.
 
 The em pair is the only derived one — `lines × 1.6` against the consuming element's own size, which
 is why it is em and not px. The others carry the value they already had; they are written down once

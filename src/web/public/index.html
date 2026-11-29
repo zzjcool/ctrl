@@ -31,26 +31,36 @@
         </div>
 
         <div class="aside-scroll">
-          <section class="side-block" aria-label="focus">
-            <h2 class="side-title">
+          <section class="side-block side-menu" data-menu="focus" aria-label="focus">
+            <button
+              class="side-title side-menu-trigger"
+              type="button"
+              id="focus-menu-trigger"
+              data-menu-trigger="focus"
+              aria-expanded="false"
+              aria-controls="focus-panel"
+            >
               <span>focus</span>
               <span class="side-count is-mono" id="focus-count">0</span>
-            </h2>
-            <form class="focus-add" id="focus-add" autocomplete="off">
-              <input
-                class="focus-input"
-                id="focus-input"
-                type="text"
-                maxlength="200"
-                placeholder="加一条，Enter 保存"
-                aria-label="新建 focus"
-                autocomplete="off"
-              />
-            </form>
-            <ul class="focus-list" id="focus-list"></ul>
-            <p class="panel-note" id="focus-more" hidden></p>
-            <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
-            <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
+              <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
+            </button>
+            <div class="side-menu-panel" id="focus-panel" data-menu-panel="focus" tabindex="-1" hidden>
+              <form class="focus-add" id="focus-add" autocomplete="off">
+                <input
+                  class="focus-input"
+                  id="focus-input"
+                  type="text"
+                  maxlength="200"
+                  placeholder="加一条，Enter 保存"
+                  aria-label="新建 focus"
+                  autocomplete="off"
+                />
+              </form>
+              <ul class="focus-list" id="focus-list"></ul>
+              <p class="panel-note" id="focus-more" hidden></p>
+              <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
+              <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
+            </div>
           </section>
 
           <section class="side-block side-menu" data-menu="worker" aria-label="worker">
@@ -145,7 +155,12 @@
             aria-label="导航"
             title="导航"
           >
-            <span class="icon" data-icon="menu" aria-hidden="true"></span>
+            <span class="toggle-glyph toggle-glyph-menu"
+              ><span class="icon" data-icon="menu" aria-hidden="true"></span
+            ></span>
+            <span class="toggle-glyph toggle-glyph-sheet"
+              ><span class="icon" data-icon="chevron-up" aria-hidden="true"></span
+            ></span>
           </button>
           <h1 class="agent-name"><span id="agent-name">…</span></h1>
           <p class="bar-items">

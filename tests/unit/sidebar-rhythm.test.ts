@@ -379,14 +379,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's three groups still fold", () => {
+test("the three footer rows stay whole 44px boxes and the rail's four groups still fold", () => {
   assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
   assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
-  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 3, "worker / 变更 / memory still fold from three titles")
-  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 3, "each folded title still owns its panel")
+  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 4, "focus / worker / 变更 / memory fold from four titles")
+  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 4, "each folded title still owns its panel")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {
