@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { CommandResult, RunCommandFn } from "../selfedit/git.ts"
-import { errorMessage, git, gitWorktreeAdd } from "../selfedit/git.ts"
+import { errorMessage, git, gitWorktreeAdd, gitWorktreeRemove } from "../selfedit/git.ts"
 
 export const DELEGATE_WORKTREE_DIRNAME = "delegate"
 
@@ -262,6 +262,27 @@ export type DelegateIsolationResult = DelegateIsolation | { refused: string }
 
 export function isDelegateRefusal(value: DelegateIsolationResult): value is { refused: string } {
   return "refused" in value
+}
+
+export type WorktreeRemover = (repo: string, worktree: string) => Promise<CommandResult>
+
+export interface DiscardWorktreeInput {
+  root: string
+  worktree: string
+  remove?: WorktreeRemover
+}
+
+export async function discardDelegateWorktree(input: DiscardWorktreeInput): Promise<string[]> {
+  const remove =
+    input.remove ??
+    ((repo: string, worktree: string) => gitWorktreeRemove(repo, worktree, { timeoutMs: DELEGATE_WORKTREE_TIMEOUT_MS }))
+  try {
+    const removed = await remove(input.root, input.worktree)
+    if (removed.ok) return []
+    return [`could not remove the delegate worktree ${input.worktree}: ${probeText(removed)}`]
+  } catch (error) {
+    return [`could not remove the delegate worktree ${input.worktree}: ${errorMessage(error)}`]
+  }
 }
 
 export async function delegateInWorktree(input: DelegateIsolationInput): Promise<DelegateIsolationResult> {

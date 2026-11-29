@@ -9,11 +9,13 @@ import type {
   ToolContext,
   ToolResult,
   ToolSpec,
+  TruncateMode,
 } from "./types.ts"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
 const READ_FILE_MAX_CHARS = 20_000
+const HEAD_TAIL_HEAD_SHARE = 0.35
 
 export interface BuildToolsOptions {
   allowBash?: boolean
@@ -176,7 +178,7 @@ export async function executeTool(
       }, timeoutMs)
     })
     const result = await Promise.race([spec.execute(args, { ...ctx, ...registration }), timeout])
-    return { ok: result.ok, output: truncate(result.output, maxOutputChars) }
+    return { ok: result.ok, output: truncate(result.output, maxOutputChars, spec.truncateMode) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, output: truncate(message, maxOutputChars) }
@@ -234,8 +236,18 @@ function resolvePath(filePath: string, cwd: string): string {
   return path.resolve(cwd, filePath)
 }
 
-function truncate(output: string, maxChars: number): string {
+export function truncate(output: string, maxChars: number, mode: TruncateMode = "head"): string {
   if (output.length <= maxChars) return output
+  if (mode === "tail") {
+    const removed = output.length - maxChars
+    return `... [truncated ${removed} chars]\n${output.slice(-maxChars)}`
+  }
+  if (mode === "head-tail") {
+    const headChars = Math.max(1, Math.floor(maxChars * HEAD_TAIL_HEAD_SHARE))
+    const tailChars = Math.max(1, maxChars - headChars)
+    const removed = output.length - headChars - tailChars
+    return `${output.slice(0, headChars)}\n... [truncated ${removed} chars] ...\n${output.slice(-tailChars)}`
+  }
   const removed = output.length - maxChars
   return `${output.slice(0, maxChars)}... [truncated ${removed} chars]`
 }
