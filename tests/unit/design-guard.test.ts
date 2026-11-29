@@ -1188,8 +1188,8 @@ test("the sidebar's open mark is the vendored chevron, never a generated glyph",
   assert.equal(html.includes("side-chevron"), false, "index.html must not carry a class the hydration throws away")
   assert.equal(
     (html.match(/class="icon" data-icon="chevron-down"/g) ?? []).length,
-    3,
-    "worker, 变更 and memory each carry the vendored chevron",
+    4,
+    "focus, worker, 变更 and memory each carry the vendored chevron",
   )
   const shared = (declarations: Declaration[], selector: string, property: string) =>
     declarations

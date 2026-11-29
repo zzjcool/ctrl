@@ -496,6 +496,7 @@ function setConnected(ok) {
   els.connDot.className = ok ? "dot dot-ok" : "dot dot-fail"
   els.connText.textContent = ok ? "已连接" : "连接断开"
   els.connText.classList.toggle("is-fail", !ok)
+  document.body.classList.toggle("is-conn-fail", !ok)
 }
 
 let toastTimer = 0
@@ -3422,6 +3423,9 @@ function wireSideMenus() {
     if (target && target.closest("[data-menu]")) return
     if (sideMenu.state) sideMenu.state.close()
   })
+  if (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 901px)").matches) {
+    sideMenuState().open("focus")
+  }
 }
 
 function isJobDrawerOpen() {
@@ -4242,21 +4246,28 @@ function renderSettingsFeedback() {
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
 
+const SETTING_NOTES_INLINE_MAX = 60
+
 function settingNotesEl(setting, toggle) {
   const wrap = el("div", "setting-notes-wrap")
   const text = el("p", "setting-notes")
   text.textContent = setting.notes
+  const inline = String(setting.notes).length <= SETTING_NOTES_INLINE_MAX
   const sync = () => {
-    const open = state.settingsNotesOpen[setting.key] === true
+    const open = inline || state.settingsNotesOpen[setting.key] === true
     wrap.hidden = !open
     text.classList.toggle("is-collapsed", !open)
     toggle.textContent = open ? "收起" : "详情"
     toggle.setAttribute("aria-expanded", open ? "true" : "false")
   }
-  toggle.addEventListener("click", () => {
-    state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
-    sync()
-  })
+  if (inline) {
+    toggle.hidden = true
+  } else {
+    toggle.addEventListener("click", () => {
+      state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
+      sync()
+    })
+  }
   sync()
   wrap.append(text)
   return wrap
