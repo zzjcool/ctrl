@@ -87,7 +87,11 @@ test("posting stop to a running job kills its process group", async () => {
   assert.deepEqual(stopCalls, [id], "the route must hand the id to the runner that owns the process group")
   assert.equal(captured.status, 200)
   assert.deepEqual(captured.body, { stopped: true, id })
-  assert.equal(stopQuietActive(context), true, "a stop quiets the wake turns so the agent does not narrate the kill")
+  assert.equal(
+    stopQuietActive(context),
+    false,
+    "stopping one worker must not mute every other worker's finish wake for the next 30s",
+  )
 })
 
 test("stopping a job that does not exist answers 404", async () => {
@@ -209,7 +213,14 @@ test("a stop quiets the wake turns so the agent does not narrate the kill", () =
   assert.equal(stopQuietActive({ agentHome: "/tmp" } as unknown as AppContext), false, "one server's stop never mutes another")
 
   const source = readFileSync(path.join(repoRoot, "src/server/agent-routes.ts"), "utf8")
-  assert.match(source, /if \(origin === "wake" && stopQuietActive\(ctx\)\) return/)
-  assert.match(source, /if \(aborted\) noteUserStop\(ctx\)/)
-  assert.match(source, /if \(!stopQuietActive\(ctx\)\) ctx\.wake\?\.drain\(\)/)
+  assert.match(source, /if \(origin === "wake" && stopQuietActive\(ctx\)\) \{/, "runTurn keeps a last-resort guard")
+  assert.match(source, /onQuietRefusal\?\.\(\)/, "the guard tells the waker the wake was never taken")
+  assert.match(source, /if \(aborted\) noteUserStop\(ctx\)/, "aborting a turn still opens the quiet window")
+  assert.match(source, /ctx\.wake\?\.drain\(\)/, "the settle path still asks the waker to drain")
+  const wakeSource = readFileSync(path.join(repoRoot, "src/server/wake.ts"), "utf8")
+  assert.match(
+    wakeSource,
+    /if \(stopQuietActive\(ctx\)\) \{/,
+    "the waker owns the quiet policy: it refuses to deliver and keeps the wake queued",
+  )
 })

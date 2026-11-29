@@ -301,16 +301,18 @@ function serverSource(): string {
   return readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
 }
 
-test("buildContext drains the wake queue from the settled hook, before anything else in it", () => {
+test("buildContext hands the settled slot to the pending wake before the wake queue", () => {
   const source = serverSource()
   const at = source.indexOf("ctx.turns.onSettled(() => {")
   assert.ok(at > 0, "server.ts wires the wake drain to the settled hook")
   const hook = balancedBlock(source, source.indexOf("{", at))
   const drain = hook.indexOf("ctx.wake?.drain()")
+  const flush = hook.indexOf("flushPendingWake(")
   assert.ok(drain >= 0, "the hook drains the wake queue")
+  assert.ok(flush >= 0, "the hook flushes the post-boot pending wake")
   assert.ok(
-    drain < hook.indexOf("flushPendingWake("),
-    "the wake queue is drained before the pending-wake injection can take the slot",
+    flush < drain,
+    "the pending wake takes the slot first, so the wake queue can never starve it",
   )
 })
 

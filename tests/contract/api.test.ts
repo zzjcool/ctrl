@@ -403,6 +403,8 @@ const QUIET_SAMPLES = 2
 
 const QUIET_GAP_MS = 60
 
+const QUIET_WINDOW_BUDGET_MS = 45_000
+
 async function jobsList(): Promise<Array<Record<string, any>>> {
   const reply = await api("GET", "/api/jobs")
   assert.equal(reply.status, 200, reply.text)
@@ -431,7 +433,7 @@ function undeliveredWakes(jobs: Array<Record<string, any>>): string[] {
   return pending
 }
 
-async function quiesce(timeoutMs = 15_000): Promise<Stream> {
+async function quiesce(timeoutMs = QUIET_WINDOW_BUDGET_MS): Promise<Stream> {
   const deadline = Date.now() + timeoutMs
   let quiet = 0
   for (;;) {
@@ -452,7 +454,7 @@ async function quiesce(timeoutMs = 15_000): Promise<Stream> {
   }
 }
 
-async function settle(timeoutMs = 10_000): Promise<Stream> {
+async function settle(timeoutMs = QUIET_WINDOW_BUDGET_MS): Promise<Stream> {
   return await quiesce(timeoutMs)
 }
 
