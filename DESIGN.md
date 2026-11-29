@@ -33,6 +33,15 @@ in the commit message — do not quietly break it.
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
    density: prefer air over content.
+6. A phone opens one sheet, never a sheet on a sheet. Below 900px the rail *is* the phone's one
+   overlay, so a row inside it — `设置` — expands its content in the rail's own scroll area instead
+   of raising a second dialog behind it. That is §1.1 applied to overlays: a drawer inside a drawer
+   is a box inside a box. The setting rows are one DOM node, moved between `.aside-scroll` and the
+   drawer's `.drawer-box` at the breakpoint, never copied into two truths; the dialog role and
+   `aria-modal` live on the node only while it really is a modal, so the same content is never
+   announced as a dialog while it sits in the page. The desktop drawer keeps its width, its
+   position and its own scroll; inline on a phone the rows have no scroll box of their own and the
+   rail scrolls once.
 
 ## 2. Color
 

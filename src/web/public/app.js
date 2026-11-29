@@ -295,6 +295,9 @@ const els = {
   settingsError: document.getElementById("settings-error"),
   settingsClamped: document.getElementById("settings-clamped"),
   settingsBody: document.getElementById("settings-body"),
+  settingsPanel: document.getElementById("settings-panel"),
+  settingsSlot: document.querySelector("#settings-drawer > .drawer-box"),
+  asideScroll: document.querySelector("#aside .aside-scroll"),
 }
 
 function el(tag, className, text) {
@@ -4148,6 +4151,8 @@ function bind() {
     if (state.loaded) schedulePoll(0)
   })
 
+  watchSettingsMount()
+
   els.settingsToggle.addEventListener("click", () => {
     toggleSettingsDrawer()
   })
@@ -4618,6 +4623,67 @@ async function resetSetting(key) {
   renderSettings()
 }
 
+let settingsInlineMedia = null
+
+function settingsInlineQuery() {
+  if (settingsInlineMedia === null && typeof window.matchMedia === "function") {
+    settingsInlineMedia = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
+  }
+  return settingsInlineMedia
+}
+
+function settingsInline() {
+  const query = settingsInlineQuery()
+  return query !== null && query.matches === true
+}
+
+function settingsA11y(inline) {
+  const drawer = els.settingsDrawer
+  if (drawer) {
+    if (inline) {
+      drawer.removeAttribute("role")
+      drawer.removeAttribute("aria-modal")
+    } else {
+      drawer.setAttribute("role", "dialog")
+      drawer.setAttribute("aria-modal", "true")
+    }
+  }
+  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-controls", inline ? "settings-panel" : "settings-drawer")
+}
+
+function settingsMount() {
+  const panel = els.settingsPanel
+  if (!panel) return
+  const inline = settingsInline()
+  const host = inline ? els.asideScroll : els.settingsSlot
+  if (host && panel.parentElement !== host) host.appendChild(panel)
+  settingsA11y(inline)
+  const expanded = state.settingsOpen === true ? "true" : "false"
+  panel.hidden = inline && state.settingsOpen !== true
+  if (els.settingsDrawer) els.settingsDrawer.hidden = inline || state.settingsOpen !== true
+  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", expanded)
+}
+
+function settingsBreakpoint() {
+  if (state.settingsOpen) closeSettingsDrawer()
+  settingsMount()
+}
+
+function watchSettingsMount() {
+  const query = settingsInlineQuery()
+  if (query === null) return
+  settingsMount()
+  if (typeof query.addEventListener === "function") query.addEventListener("change", settingsBreakpoint)
+}
+
+function settingsReveal() {
+  const panel = els.settingsPanel
+  const scroll = els.asideScroll
+  if (!panel || !scroll) return
+  const top = panel.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop
+  scroll.scrollTop = top > 0 ? top : 0
+}
+
 function openSettingsDrawer() {
   if (state.drawerOpen) closeDrawer()
   if (state.proposalDrawerOpen) closeProposalDrawer()
@@ -4627,8 +4693,14 @@ function openSettingsDrawer() {
   state.settingsClamped = []
   state.settingsAdvanced = settingsAdvancedStored()
   settingsFoldsLoad()
-  els.settingsDrawer.hidden = false
-  els.settingsToggle.setAttribute("aria-expanded", "true")
+  if (settingsInline()) {
+    if (els.settingsPanel) els.settingsPanel.hidden = false
+    els.settingsToggle.setAttribute("aria-expanded", "true")
+    settingsReveal()
+  } else {
+    els.settingsDrawer.hidden = false
+    els.settingsToggle.setAttribute("aria-expanded", "true")
+  }
   renderSettings()
   void loadSettings()
 }
@@ -4639,6 +4711,7 @@ function closeSettingsDrawer() {
   state.settingsError = ""
   state.settingsClamped = []
   els.settingsDrawer.hidden = true
+  if (els.settingsPanel) els.settingsPanel.hidden = settingsInline()
   if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "false")
 }
 
