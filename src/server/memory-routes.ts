@@ -4,7 +4,7 @@ import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
 import type { FocusJobRef } from "../jobs/store.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
-import type { DreamLlm, DreamResult } from "../memory/dream.ts"
+import type { DreamTrigger, DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_STATES,
@@ -305,7 +305,7 @@ function handleDream(response: ServerResponse, ctx: AppContext, method: string):
   }
   requireMemoryDb(ctx)
   if (ctx.dreams.running) throw new HttpError(409, "a dream is already running")
-  void ctx.dreams.start()
+  void ctx.dreams.start(true)
   sendJson(response, 202, { started: true })
 }
 
@@ -410,7 +410,7 @@ function requireMemoryDb(ctx: AppContext): DatabaseSync {
   return db
 }
 
-export async function dreamOnce(ctx: AppContext): Promise<DreamResult> {
+export async function dreamOnce(ctx: AppContext, trigger: DreamTrigger = { force: false }): Promise<DreamResult> {
   const db = requireMemoryDb(ctx)
   const log = openSession(LOG_ID, { home: ctx.agentHome })
   const meta = log.meta()
@@ -424,5 +424,11 @@ export async function dreamOnce(ctx: AppContext): Promise<DreamResult> {
     },
   }
 
-  return await runDream({ db, agentHome: ctx.agentHome, events, llm, force: true })
+  return await runDream({
+    db,
+    agentHome: ctx.agentHome,
+    events,
+    llm,
+    ...(trigger.force ? { force: true } : {}),
+  })
 }

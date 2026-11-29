@@ -895,9 +895,13 @@ export function listDreamRuns(db: DatabaseSync, opts: { limit?: number } = {}): 
   })
 }
 
+export interface DreamTrigger {
+  force: boolean
+}
+
 export interface DreamControllerOptions {
 
-  run: () => Promise<DreamResult>
+  run: (trigger: DreamTrigger) => Promise<DreamResult>
 
   hasWork?: () => boolean
 
@@ -924,12 +928,12 @@ export class DreamController {
     return this.current !== undefined
   }
 
-  start(): Promise<DreamResult> {
+  start(force = false): Promise<DreamResult> {
     if (this.current !== undefined) return this.current
     const promise = (async (): Promise<DreamResult> => {
       const task = registerTask("dream")
       try {
-        return await this.opts.run()
+        return await this.opts.run({ force })
       } catch (error) {
 
         this.warnOnce(`run:${errorMessage(error)}`, `dream failed: ${errorMessage(error)}`)
