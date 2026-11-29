@@ -19,7 +19,8 @@ function row(key: string): string {
     `<div class="setting-row" data-key="${key}" data-block="turn" data-tier="basic">`,
     `<div class="setting-main"><div class="setting-head"><span class="setting-label">${key}</span></div>`,
     `<div class="setting-control"><input class="setting-input setting-number" type="text" value="12"></div></div>`,
-    `<div class="setting-bar"><span class="setting-meta"><span class="setting-default">默认 2</span></span>`,
+    `<div class="setting-bar"><span class="setting-meta"><span class="setting-bounds">1 – 12</span>`,
+    `<span class="setting-unit">个</span><span class="setting-default">默认 2</span></span>`,
     `<button class="btn-setting-save" type="button" hidden>保存</button>`,
     `<button class="btn-setting-reset" type="button">恢复默认</button></div>`,
     `<div class="setting-notes-wrap"><p class="setting-notes">${NOTE}</p><button class="setting-more" type="button">详情</button></div>`,
@@ -119,6 +120,17 @@ const scan = String.raw`(() => {
     return { inset: after.inset, top: after.top, bottom: after.bottom, content: after.content, minHeight: own.minHeight }
   }
   const bar = document.querySelector(".setting-bar")
+  const gaps = []
+  for (const row of document.querySelectorAll(".setting-row")) {
+    const input = row.querySelector(".setting-input")
+    const meta = row.querySelector(".setting-meta")
+    const first = meta === null ? null : Array.from(meta.children).find(shown)
+    if (input === null || first === null) continue
+    gaps.push({
+      key: row.dataset.key,
+      gap: Math.round((first.getBoundingClientRect().left - input.getBoundingClientRect().right) * 100) / 100,
+    })
+  }
   return {
     hoverNone: matchMedia("(hover: none)").matches,
     pointerCoarse: matchMedia("(pointer: coarse)").matches,
@@ -126,6 +138,7 @@ const scan = String.raw`(() => {
     pairs,
     folds: Array.from(document.querySelectorAll(".settings-group-fold")).filter(shown).map(band),
     advanced: Array.from(document.querySelectorAll(".settings-advanced")).filter(shown).map(band),
+    gaps,
     resetPseudo: pseudo(".btn-setting-reset"),
     morePseudo: pseudo(".setting-more"),
     savePseudo: pseudo(".btn-setting-save"),
@@ -160,6 +173,7 @@ interface Scan {
   pairs: Pair[]
   folds: Band[]
   advanced: Band[]
+  gaps: Array<{ key: string; gap: number }>
   resetPseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   morePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   savePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
@@ -313,6 +327,11 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     assert.equal(phone.barMinHeight, "44px", "the phone action band keeps its 44px floor")
     assert.equal(phone.resetPseudo.inset, "-11px 0px -10px", "恢复默认 reaches one band, not one band plus a neighbour")
     assert.equal(phone.morePseudo.inset, "0px 0px -20px", "详情 reaches down instead of up across the bar boundary")
+    assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint beside its value")
+    for (const { key, gap } of phone.gaps) {
+      assert.ok(gap >= 4, `the value and its range hint in ${key} must not touch, got ${gap}px`)
+      assert.equal(gap % 4, 0, `that step is on the 4px grid, so ${key} got ${gap}px instead of a --space-* step`)
+    }
 
     const desktop = await measure(devtools, 1280, 1400, false)
     assert.equal(desktop.hoverNone, false, "the desktop probe keeps a hovering pointer")
