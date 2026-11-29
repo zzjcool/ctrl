@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
+import { ensureMemoryIndex } from "./memories.ts"
 
 export const SCHEMA_VERSION = 8
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -73,7 +74,7 @@ CREATE TABLE IF NOT EXISTS focus (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(body, tokenize='trigram', content='');
-CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, tokenize='trigram', content='');
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body, tokenize='trigram', content='');
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -219,6 +220,7 @@ export function migrate(db: DatabaseSync): void {
   migrateUsageColumns(db)
   ensureMergeAuditTable(db)
   ensureDreamLessonsColumn(db)
+  ensureMemoryIndex(db)
   migrateFocusColumns(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
   if (stored === undefined) {
