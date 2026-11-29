@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { SCHEMA_VERSION, migrate, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
+  FOCUS_TRANSITIONS,
   FocusError,
   STALE_MS,
   formatFocusLine,
@@ -121,9 +122,37 @@ test("illegal transitions are refused with the allowed moves in the message", ()
     assert.match(fromOpen.message, /allowed:/)
 
     const review = create(db, { text: "评审中", state: "review" })
-    const fromReview = refusal(db, { id: review.id, state: "blocked", why: "卡住" })
+    const fromReview = refusal(db, { id: review.id, state: "doing", evidence: ["again"] })
     assert.equal(fromReview.code, "illegal-transition")
     assert.match(fromReview.message, /allowed:/)
+  } finally {
+    db.close()
+  }
+})
+
+test("a focus under review is parked as blocked without opening up the rest of the machine", () => {
+  const db = fresh()
+  try {
+    assert.deepEqual(FOCUS_TRANSITIONS.review, ["done", "open", "blocked"], "review gains exactly one edge")
+
+    const review = create(db, { text: "评审中", state: "review" })
+    const parked = upsertFocusStrict(db, {
+      id: review.id,
+      state: "blocked",
+      why: "提案失败: post-boot 回滚",
+      blockedBy: [{ kind: "proposal", id: "20261121-101010" }],
+    })
+    assert.equal(parked.state, "blocked")
+    assert.equal(parked.why, "提案失败: post-boot 回滚")
+    assert.deepEqual(parked.blockedBy, [{ kind: "proposal", id: "20261121-101010" }])
+
+    const retried = upsertFocusStrict(db, { id: parked.id, state: "doing", evidence: ["manual retry"] })
+    assert.equal(retried.state, "doing")
+
+    const again = create(db, { text: "再评审", state: "review" })
+    const dropped = refusal(db, { id: again.id, state: "dropped", reason: "算了" })
+    assert.equal(dropped.code, "illegal-transition", "review still refuses every other edge")
+    assert.match(dropped.message, /from review to dropped/)
   } finally {
     db.close()
   }

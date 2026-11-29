@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { FocusError, getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import type { FocusEvidence, FocusItem, FocusState } from "../../src/memory/focus.ts"
 import { consumePostBootFailure } from "../../src/memory/post-boot-failed.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
@@ -159,10 +159,26 @@ test("a post-boot rollback pulls the focus out of review with the rollback reaso
     const item = read(db, "foc-boot")
     assert.notEqual(item.state, "review")
     assert.equal(item.state, "blocked")
+    assert.deepEqual(item.blockedBy, [{ kind: "proposal", id: PROPOSAL_ID }], "the rollback parks on the failed proposal")
     assert.ok((item.why ?? "").includes("回滚"), item.why)
     assert.ok((item.why ?? "").includes("verify-boot FAIL"), item.why)
   } finally {
     rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("the closed sync never force-moves a focus the state machine has already closed", () => {
+  const db = fresh()
+  try {
+    seedFocus(db, "foc-done", "done", [`${PROPOSAL_ID} merged`, "green"])
+    seedProposal(db, PROPOSAL_ID, "foc-done")
+    assert.throws(
+      () => syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: quickcheck"),
+      (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
+    )
+    assert.equal(read(db, "foc-done").state, "done", "a finished focus is never resurrected by a failed proposal")
+  } finally {
     db.close()
   }
 })
@@ -206,6 +222,11 @@ test("discarding a proposal parks its focus as blocked instead of queueing it ag
     const item = read(db, "foc-discard")
     assert.equal(item.state, "blocked")
     assert.ok((item.why ?? "").includes("丢弃"), item.why)
+    assert.deepEqual(
+      (item.blockedBy ?? []).map((ref) => ref.kind),
+      ["user"],
+      "a discard waits on the user, not on a proposal the reconciler calls met",
+    )
     assert.deepEqual(seen, [], "a discard must not re-arm the scheduler for this focus")
   } finally {
     setProposalFocusListener(undefined)
