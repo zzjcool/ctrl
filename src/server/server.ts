@@ -823,7 +823,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       : DREAM_TICK_MS
 
   ctx.dreams = new DreamController({
-    run: () => dreamOnce(ctx),
+    run: (trigger) => dreamOnce(ctx, trigger),
     hasWork: () => {
       const db = memory.handle()
       if (db === undefined) return false
