@@ -2911,29 +2911,10 @@ body {
   inset: -12px 0;
 }
 
-.setting-notes-wrap {
-  min-width: 0;
-}
-
-.setting-notes {
-  margin: 0;
-  font-size: var(--text-micro);
-  line-height: 1.6;
-  color: var(--fg-dim);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.setting-notes.is-collapsed {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .setting-more {
   position: relative;
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   min-width: 44px;
@@ -3024,6 +3005,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     min-height: 44px;
   }
 
+  .aside .side-close {
+    right: var(--space-4);
+  }
+
   .drawer-title {
     flex: none;
   }
@@ -3072,6 +3057,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     border-radius: var(--radius-xs);
     background: var(--line-strong);
     transform: translateX(-50%);
+  }
+
+  .aside .side-brand {
+    padding-right: calc(var(--space-4) + 44px);
   }
 
   .aside .side-head {
@@ -3313,6 +3302,26 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .settings-body .setting-meta:not(:has(> :not([hidden]))) {
     display: none;
+  }
+
+  .settings-body .setting-bar:not(:has(> :not([hidden]))) {
+    display: none;
+  }
+
+  .settings-body .setting-notes-wrap {
+    padding-top: 0;
+  }
+
+  .settings-body .setting-notes {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .settings-body .setting-notes.is-open {
+    display: block;
+    overflow: visible;
   }
 }
 
@@ -4246,6 +4255,9 @@ body {
 }
 
 .setting-notes-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   min-width: 0;
   padding-top: var(--space-2);
 }
@@ -4254,14 +4266,19 @@ body {
   display: none;
 }
 
-.setting-notes.is-collapsed {
+.setting-notes-wrap [hidden] {
   display: none;
 }
 
 .setting-notes {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
   color: var(--fg-muted);
   font-size: var(--text-small);
   line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .setting-bounds {
