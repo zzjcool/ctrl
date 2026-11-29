@@ -16,10 +16,14 @@ in the commit message — do not quietly break it.
    heading, a list item or a footer.
 3. No taglines, subtitles, section headers restating content, secondary labels, or explanatory
    copy. Text is either information the user acts on (a value, a name, a state) or it is not
-   rendered. Empty states may say one short line, never a sentence of instructions. "Nothing here
-   yet" and "this failed" are not the same voice: an empty state carries `.panel-empty` (the
-   faintest ink, a looser line, no failure class), while a failure keeps `.panel-note.is-fail`.
-   A placeholder, an empty state, a clamp hint and an error must be distinguishable at a glance.
+   rendered. An empty state says one short line. When the region is empty only because nothing has
+   been created yet, that line may name the single affordance that creates it — for the focus
+   panel that is `没有 focus，在上方输入，回车就建一条` — and nothing more: it points at what is
+   already on screen, and adds no button, no second entry point, no second sentence. If the line
+   needs two clauses to be understood, the affordance is wrong, not the copy. "Nothing here yet"
+   and "this failed" are not the same voice: an empty state carries `.panel-empty` (the faintest
+   ink, a looser line, no failure class), while a failure keeps `.panel-note.is-fail`. A
+   placeholder, an empty state, a clamp hint and an error must be distinguishable at a glance.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
