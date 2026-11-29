@@ -93,6 +93,12 @@ export class LogFilter {
   }
 }
 
+export function startLogHeartbeat(onBeat: () => void, intervalMs: number = LOG_HEARTBEAT_MS): () => void {
+  const timer = setInterval(onBeat, intervalMs)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
 export function touchLogFile(fd: number, now: number = Date.now()): void {
   try {
     const stamp = new Date(now)
@@ -143,16 +149,21 @@ function main(): void {
   const decoder = new StringDecoder("utf8")
   let lastTouch = 0
   let settled = false
+  let stopHeartbeat: (() => void) | undefined
 
   const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
     if (settled) return
     settled = true
+    if (stopHeartbeat !== undefined) {
+      stopHeartbeat()
+      stopHeartbeat = undefined
+    }
     propagate(code, signal)
   }
 
-  const heartbeat = (): void => {
+  const heartbeat = (force: boolean = false): void => {
     const now = Date.now()
-    if (now - lastTouch < LOG_HEARTBEAT_MS) return
+    if (!force && now - lastTouch < LOG_HEARTBEAT_MS) return
     lastTouch = now
     touchLogFile(1, now)
   }
@@ -182,6 +193,11 @@ function main(): void {
     const before = filter.dropped
     emit(filter.push(decoder.write(chunk)))
     if (filter.dropped > before) heartbeat()
+  })
+
+  stopHeartbeat = startLogHeartbeat(() => {
+    if (settled) return
+    heartbeat(true)
   })
 
   child.on("error", (error) => {

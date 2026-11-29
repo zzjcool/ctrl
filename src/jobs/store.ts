@@ -110,12 +110,21 @@ export function jobPaths(agentHome: string, id: string): JobPaths {
   }
 }
 
-export function createJobPaths(agentHome: string, now: Date = new Date()): JobPaths {
+export function createJobPaths(
+  agentHome: string,
+  now: Date = new Date(),
+  newId: () => string = () => newJobId(now),
+): JobPaths {
   mkdirSync(jobsDir(agentHome), { recursive: true })
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const id = newJobId(now)
+    const id = newId()
     const paths = jobPaths(agentHome, id)
-    mkdirSync(paths.dir, { recursive: false })
+    try {
+      mkdirSync(paths.dir, { recursive: false })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue
+      throw error
+    }
     mkdirSync(paths.piDir, { recursive: true })
     return paths
   }

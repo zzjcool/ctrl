@@ -195,6 +195,8 @@ export interface ToolContext {
   setCleanup?: (fn: () => void) => void
 }
 
+export type TruncateMode = "head" | "tail" | "head-tail"
+
 export interface ToolSpec {
   name: string
   description: string
@@ -205,5 +207,8 @@ export interface ToolSpec {
   timeoutMs?: number
 
   parallel?: boolean
+
+  truncateMode?: TruncateMode
+
   execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>
 }

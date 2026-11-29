@@ -1,20 +1,30 @@
 import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { MAX_FOCUS_LIMIT, attachTicketJob, getFocus, listFocus, openDispatchTicket } from "../memory/focus.ts"
+import {
+  DISPATCH_TICKET_SOURCES,
+  MAX_FOCUS_LIMIT,
+  attachTicketJob,
+  closeTicketUnstarted,
+  getFocus,
+  listFocus,
+  openDispatchTicket,
+} from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { delegateInWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
-import type { WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
+import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
+import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import type { JobRunner } from "./runner.ts"
 import {
   DEFAULT_STATUS_LIST,
   DEFAULT_TAIL_LINES,
   MAX_OUTPUT_CHARS,
+  listJobIds,
   listJobs,
   readJob,
   readJobLog,
   readJobLogRaw,
+  readJobMeta,
   recordDelegateWorktree,
   waitForJob,
 } from "./store.ts"
@@ -28,7 +38,7 @@ export const DELEGATE_WAIT_MS = 0
 
 export const DELEGATE_MAX_WAIT_MS = 15_000
 
-export const DELEGATE_TIMEOUT_MS = 25_000
+export const DELEGATE_TIMEOUT_MS = 150_000
 
 export const JOB_STATUS_TIMEOUT_MS = 130_000
 
@@ -63,6 +73,11 @@ export interface FocusAttribution {
   error?: string
 }
 
+export function isAutoDispatchTicketSource(source: string | undefined): boolean {
+  if (source === undefined) return false
+  return (DISPATCH_TICKET_SOURCES as readonly string[]).includes(source)
+}
+
 export function resolveDelegateFocus(db: DatabaseSync | undefined, requested: string): FocusAttribution {
   if (requested !== "") {
     if (db === undefined) return { error: `cannot check focus ${requested}: the memory database is unavailable` }
@@ -72,11 +87,29 @@ export function resolveDelegateFocus(db: DatabaseSync | undefined, requested: st
     return { focusId: requested }
   }
   if (db === undefined) return {}
-  const doing = listFocus(db, { limit: MAX_FOCUS_LIMIT }).filter((item) => item.state === "doing")
+  const doing = listFocus(db, { limit: MAX_FOCUS_LIMIT }).filter(
+    (item) => item.state === "doing" && !isAutoDispatchTicketSource(item.source),
+  )
   if (doing.length !== 1) return {}
   const only = doing[0]
   if (only === undefined) return {}
   return { focusId: only.id, note: `按唯一 doing 项归因到 ${only.id}` }
+}
+
+async function abandonDelegate(
+  db: DatabaseSync | undefined,
+  ticketId: string | undefined,
+  isolation: DelegateIsolation,
+): Promise<string> {
+  const notes: string[] = []
+  if (ticketId !== undefined && db !== undefined) {
+    const closed = closeTicketUnstarted(db, { focusId: ticketId })
+    if (closed !== undefined) notes.push(`the unstarted ticket ${closed.id} was closed again`)
+  }
+  if (isolation.worktree !== undefined && isolation.root !== undefined) {
+    notes.push(...(await discardDelegateWorktree({ root: isolation.root, worktree: isolation.worktree })))
+  }
+  return notes.length === 0 ? "" : `\n${notes.join("\n")}`
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -247,6 +280,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
+          const knownBefore = new Set(listJobIds(agentHome))
           const ticket =
             attribution.focusId !== undefined || db === undefined
               ? undefined
@@ -262,9 +296,23 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             },
             ctx.cwd,
           )
-          if (!reply.ok || reply.id === undefined) return reply
+          if (!reply.ok || reply.id === undefined) {
+            const rollback = await abandonDelegate(db, ticket?.id, isolation)
+            return { ok: false, output: `${reply.output}${rollback}` }
+          }
+          if (knownBefore.has(reply.id)) {
+            const rollback = await abandonDelegate(db, ticket?.id, isolation)
+            return { ok: true, output: `${reply.output}${rollback}` }
+          }
           if (ticket !== undefined && db !== undefined) attachTicketJob(db, { focusId: ticket.id, jobId: reply.id })
-          isolation.warnings.push(...recordDelegateWorktree(agentHome, reply.id, isolation.worktree))
+          const existingMeta = readJobMeta(agentHome, reply.id)
+          if (existingMeta?.worktree !== undefined && existingMeta.worktree !== isolation.worktree) {
+            isolation.warnings.push(
+              `the job ${reply.id} already carries the worktree ${existingMeta.worktree}; left it untouched`,
+            )
+          } else {
+            isolation.warnings.push(...recordDelegateWorktree(agentHome, reply.id, isolation.worktree))
+          }
           const trail = `${note}${worktreeNotes(isolation)}`
           if (reply.state === "queued") {
             return {
@@ -290,7 +338,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     {
       name: "job_status",
       timeoutMs: JOB_STATUS_TIMEOUT_MS,
+      hidden: false,
       parallel: true,
+      truncateMode: "head-tail",
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
