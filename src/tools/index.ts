@@ -10,6 +10,7 @@ import { errorMessage } from "../memory/events.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
+import { getProposal } from "../memory/proposals.ts"
 import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
@@ -48,7 +49,8 @@ export function withFocusSync(tool: ToolSpec, db: DatabaseSync | undefined): Too
       if (result.ok !== true) return result
       const id = typeof args.id === "string" ? args.id.trim() : ""
       try {
-        syncFocusOnApplied(db, id)
+        const mergedCommit = db === undefined ? undefined : getProposal(db, id)?.mergedCommit
+        syncFocusOnApplied(db, id, mergedCommit)
       } catch (error) {
         console.error(`could not sync focus for applied proposal ${id}: ${errorMessage(error)}`)
       }

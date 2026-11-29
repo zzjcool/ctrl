@@ -80,13 +80,14 @@ test("a synced proposal tells the listener once, and a quiet sync tells it nothi
     assert.deepEqual(seen, [PROPOSAL_ID], "a proposal no focus item mentions wakes nobody")
 
     syncFocusOnClosed(db, PROPOSAL_ID, "discarded", "not now")
-    assert.deepEqual(seen, [PROPOSAL_ID, PROPOSAL_ID])
+    assert.deepEqual(seen, [PROPOSAL_ID], "a discarded proposal wakes nobody, so the scheduler cannot redispatch it")
+    assert.equal(read(db, "foc-listener").state, "blocked")
 
     setProposalFocusListener(() => {
       throw new Error("listener exploded")
     })
     syncFocusOnClosed(db, PROPOSAL_ID, "failed", "still counts")
-    assert.equal(read(db, "foc-listener").state, "open", "a throwing listener never breaks the sync")
+    assert.equal(read(db, "foc-listener").state, "blocked", "a throwing listener never breaks the sync")
   } finally {
     setProposalFocusListener(undefined)
     db.close()
@@ -119,31 +120,33 @@ test("applying without a sha degrades to the proposal id instead of inventing on
   }
 })
 
-test("a failed proposal sends its focus back to open with the failure summary", () => {
+test("a failed proposal parks its focus as blocked with the failure summary", () => {
   const db = fresh()
   try {
     seed(db, "foc-failed", [`${PROPOSAL_ID} under verification`])
     syncFocusOnClosed(db, PROPOSAL_ID, "failed", "boom: the unit suite went red on the focus ledger")
     const item = read(db, "foc-failed")
-    assert.equal(item.state, "open")
+    assert.equal(item.state, "blocked")
     assert.deepEqual(item.evidence, [
       `${PROPOSAL_ID} under verification`,
       "failed:boom: the unit suite went red on the foc",
     ])
     assert.ok((item.evidence ?? []).some((entry) => entry.includes("boom")))
+    assert.equal(item.why, "提案失败: boom: the unit suite went red on the focus ledger")
   } finally {
     db.close()
   }
 })
 
-test("discarding a proposal sends its focus back to open and tags it discarded", () => {
+test("discarding a proposal parks its focus as blocked so the scheduler leaves it alone", () => {
   const db = fresh()
   try {
     seed(db, "foc-discarded", [`${PROPOSAL_ID} proposed`])
     syncFocusOnClosed(db, PROPOSAL_ID, "discarded", "")
     const item = read(db, "foc-discarded")
-    assert.equal(item.state, "open")
+    assert.equal(item.state, "blocked")
     assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "discarded"])
+    assert.equal(item.why, `提案已丢弃: ${PROPOSAL_ID}`)
   } finally {
     db.close()
   }

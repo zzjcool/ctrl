@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import { evidenceText, getFocus, upsertFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
+import { getProposal } from "../memory/proposals.ts"
+
+const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
 
 export const MERGED_COMMIT_CHARS = 12
 
@@ -39,10 +42,11 @@ export function syncFocusOnClosed(
   const items = focusItemsFor(db, proposalId)
   if (items.length === 0) return
   const note = closedNote(state, summary)
+  const why = closedWhy(state, proposalId, summary)
   for (const item of items) {
-    upsertFocus(db, { id: item.id, state: "open", evidence: appendEvidence(item, note) })
+    upsertFocus(db, { id: item.id, state: "blocked", why, evidence: appendEvidence(item, note) })
   }
-  announce(proposalId)
+  if (state === "failed") announce(proposalId)
 }
 
 function announce(proposalId: string): void {
@@ -63,6 +67,15 @@ function appliedNote(proposalId: string, mergedCommit: string | undefined): stri
   const sha = typeof mergedCommit === "string" ? mergedCommit.trim() : ""
   if (sha === "") return `applied:${proposalId.trim()}`
   return `applied:${[...sha].slice(0, MERGED_COMMIT_CHARS).join("")}`
+}
+
+function closedWhy(state: "failed" | "discarded", proposalId: string, summary: string): string {
+  const detail = oneLine(typeof summary === "string" ? summary : "") || proposalId.trim()
+  return state === "discarded" ? `提案已丢弃: ${detail}` : `提案失败: ${detail}`
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
 }
 
 function closedNote(state: "failed" | "discarded", summary: string): string {
@@ -87,17 +100,52 @@ function appendEvidence(item: FocusItem, note: string): FocusEvidence[] {
 function focusItemsFor(db: DatabaseSync, proposalId: string): FocusItem[] {
   const id = typeof proposalId === "string" ? proposalId.trim() : ""
   if (id === "") return []
-  const rows = db.prepare("SELECT id FROM focus WHERE evidence LIKE ? ESCAPE '\\'").all(`%${escapeLike(id)}%`)
+  const found = new Map<string, FocusItem>()
+  for (const focusId of linkedFocusIds(db, id)) {
+    const item = getFocus(db, focusId)
+    if (item !== undefined && !found.has(item.id)) found.set(item.id, item)
+  }
+  for (const item of mentioningFocusItems(db, id)) {
+    if (!found.has(item.id)) found.set(item.id, item)
+  }
+  return [...found.values()]
+}
+
+function linkedFocusIds(db: DatabaseSync, proposalId: string): string[] {
+  let focusId: string | undefined
+  try {
+    focusId = getProposal(db, proposalId)?.focusId
+  } catch {
+    return []
+  }
+  if (focusId === undefined || focusId.trim() === "") return []
+  return [focusId.trim()]
+}
+
+function mentioningFocusItems(db: DatabaseSync, proposalId: string): FocusItem[] {
+  const rows = db.prepare("SELECT id FROM focus WHERE evidence LIKE ? ESCAPE '\\'").all(`%${escapeLike(proposalId)}%`)
   const items: FocusItem[] = []
   for (const row of rows) {
     const value = (row as Record<string, unknown> | undefined)?.id
     if (typeof value !== "string") continue
     const item = getFocus(db, value)
     if (item === undefined) continue
-    if (!(item.evidence ?? []).some((entry) => evidenceText(entry).includes(id))) continue
+    if (!(item.evidence ?? []).some((entry) => namesProposal(entry, proposalId))) continue
     items.push(item)
   }
   return items
+}
+
+function namesProposal(entry: FocusEvidence, proposalId: string): boolean {
+  if (typeof entry === "string") {
+    for (const match of entry.matchAll(PROPOSAL_TOKEN)) {
+      if (match[0] === proposalId) return true
+    }
+    return false
+  }
+  if (entry === null || typeof entry !== "object") return false
+  if (entry.kind !== "proposal") return false
+  return typeof entry.id === "string" && entry.id.trim() === proposalId
 }
 
 function escapeLike(value: string): string {
