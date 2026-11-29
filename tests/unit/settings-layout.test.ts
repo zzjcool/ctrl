@@ -171,3 +171,20 @@ test("the row meta line is one voice, not three shapes", () => {
   assert.equal(base(".setting-more").get("color"), "var(--fg-muted)", "详情 is a tertiary action, so it is not the accent")
   assert.equal(base(".setting-more").get("font-family"), "inherit")
 })
+
+test("the value column keeps one spacing step from the range hint on a phone", () => {
+  const phone = mediaBodies("(max-width: 900px)")
+  const gated = declarationsIn(phone, ".settings-body .setting-row:has(> .setting-bar > .setting-meta > :not([hidden]))")
+  assert.equal(
+    gated.get("column-gap"),
+    "var(--space-2)",
+    "the band's meta line starts at its own left edge, so a touching value and range hint print as one string",
+  )
+  assert.match(gated.get("column-gap") ?? "", /^var\(--space-\d\)$/, "the step is a token on the 4px grid, never a raw px")
+  assert.equal(
+    declarationsIn(phone, ".settings-body .setting-row").get("column-gap"),
+    undefined,
+    "a row with no meta line and no action still ends its control on the row's right edge",
+  )
+  assert.equal(base(".setting-row").get("column-gap"), undefined, "a desktop row stacks the value above its meta, so it pays no column step")
+})

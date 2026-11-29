@@ -3426,6 +3426,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     align-items: center;
   }
 
+  .settings-body .setting-row:has(> .setting-bar > .setting-meta > :not([hidden])) {
+    column-gap: var(--space-2);
+  }
+
   .settings-body .setting-main {
     grid-column: 1;
   }

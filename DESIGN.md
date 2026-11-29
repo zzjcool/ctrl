@@ -205,9 +205,13 @@ that is the same 44px press target the band always had: the boxes still draw 24p
 elements still reach −11 −10, and the band is still the floor under them. The label never wraps and
 no label competes with a control for width, because the control sits in the row's own second column
 with `minmax(0, 1fr)` on the label's. The band is capped at 240px so a long meta line truncates
-instead of eating the value beside it. On a 1280 desktop the same table stays 93–95px a row. The row
-is allowed to be tall, it is not allowed to be crooked, and it is not allowed to spend a band on
-nothing. The height is what makes folding worth having — a block folds from its title
+instead of eating the value beside it, and the row keeps one `--space-2` step between the value
+column and the band: the meta line starts at the band's own left edge, so two touching columns
+printed `6` and `1 – 12 个` as one string. Only a row that draws a meta line pays that step — a row
+with no bounds, no unit and no action still ends its control on the row's right edge. On a 1280
+desktop the same table stays 93–95px a row. The row is allowed to be tall, it is not allowed to be
+crooked, and it is not allowed to spend a band on nothing. The height is what makes folding worth
+having — a block folds from its title
 (`收起` / `展开`, remembered per browser, `ctrl-settings-folds`), and three folded blocks (并发与任务,
 自动调度, 记忆与召回) bring the whole table down to 9 rows and 2.3 screens.
 
