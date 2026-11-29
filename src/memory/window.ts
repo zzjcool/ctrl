@@ -15,16 +15,31 @@ export interface CompactionSummary {
   at?: Date
 }
 
-export function windowStart(events: LogEvent[]): number {
+export interface CompactionBoundary {
+  summary: string
+  firstKeptSeq: number
+  seq: number
+  ts: string | undefined
+}
+
+export function latestCompactionBoundary(events: LogEvent[]): CompactionBoundary | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]
     if (event === undefined || event.type !== "compaction") continue
     const data = event.data
-    const first = typeof data === "object" && data !== null ? (data as { firstKeptSeq?: unknown }).firstKeptSeq : undefined
-    const parsed = typeof first === "number" && Number.isFinite(first) ? Math.trunc(first) : 0
-    return Math.max(0, Math.min(parsed, event.seq + 1))
+    if (typeof data !== "object" || data === null) continue
+    const summary = (data as { summary?: unknown }).summary
+    if (typeof summary !== "string" || summary.trim() === "") continue
+    const first = (data as { firstKeptSeq?: unknown }).firstKeptSeq
+    if (typeof first !== "number" || !Number.isFinite(first)) continue
+    const parsed = Math.trunc(first)
+    return { summary, firstKeptSeq: Math.max(0, Math.min(parsed, event.seq + 1)), seq: event.seq, ts: event.ts }
   }
-  return 0
+  return undefined
+}
+
+export function windowStart(events: LogEvent[]): number {
+  return latestCompactionBoundary(events)?.firstKeptSeq ?? 0
 }
 
 export function windowInfo(events: LogEvent[]): WindowInfo {

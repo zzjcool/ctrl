@@ -29,6 +29,8 @@ import {
   stripPromptTailTally,
   type PromptTailTally,
 } from "../memory/prompt-tail.ts"
+import { clipChars } from "../memory/events.ts"
+import { latestCompactionBoundary, windowStart as sharedWindowStart } from "../memory/window.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
@@ -158,6 +160,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const memoriesWritten: string[] = []
   const memoriesRecalled: string[] = []
   const seqByEntry = new Map<string, number>()
+  const pendingWrites: PendingLogWrite[] = []
   let usage: LlmUsage = zeroUsage()
   let steps = 0
   let toolCalls = 0
@@ -183,6 +186,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     opts.input,
     promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
   )
+  pendingWrites.push({ seq: userEvent.seq, role: "user" })
 
   const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
@@ -220,7 +224,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     }
     const request: LlmCompleteRequest = {
       messages: toWire(context.messages),
-      tools: modelTools,
+      ...(compacting ? {} : { tools: modelTools }),
       ...(signal !== undefined ? { signal } : {}),
     }
     const streamed = !compacting ? opts.llm.completeStream : undefined
@@ -259,11 +263,12 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         }
         if (answered.text !== "") opts.onDelta?.(answered.text)
       }
-      session.appendAssistantMessage({
+      const logged = session.appendAssistantMessage({
         text: answered.text,
         ...(answered.calls.length > 0 ? { toolCalls: answered.calls } : {}),
         ...(response.thinking !== undefined && response.thinking !== "" ? { thinking: response.thinking } : {}),
       })
+      pendingWrites.push({ seq: logged.seq, role: "assistant" })
       opts.onDelta?.("", { reset: true })
     }
     return { message: answered.message, live }
@@ -323,6 +328,9 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     onCall: () => {
       toolCalls += 1
     },
+    note: (write) => {
+      pendingWrites.push(write)
+    },
     steer: (text) => {
       void steering.session?.steer(text)
     },
@@ -346,15 +354,26 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
 
   const unsubscribe = agent.subscribe((event) => {
     switch (event.type) {
+      case "message_end":
+        syncSeqByEntry(seqByEntry, sessionManager.getBranch(), pendingWrites)
+        break
       case "compaction_start":
         inCompaction = true
         break
-      case "compaction_end":
+      case "compaction_end": {
         inCompaction = false
         if (event.result === undefined) break
-        compacted = true
-        recordCompaction(opts, session, event.result, seqByEntry, windowStart)
+        const branch = sessionManager.getBranch()
+        syncSeqByEntry(seqByEntry, branch, pendingWrites)
+        const stored = recordCompaction(opts, session, event.result, {
+          seqByEntry,
+          branch,
+          windowStart,
+          turnSeq: userEvent.seq,
+        })
+        if (stored) compacted = true
         break
+      }
       default:
         break
     }
@@ -384,30 +403,121 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   }
 }
 
+interface PendingLogWrite {
+  seq: number
+  role: "user" | "assistant" | "toolResult"
+  callId?: string
+}
+
+interface BranchEntry {
+  id: string
+  parentId: string | null
+  type: string
+  message?: unknown
+}
+
+export interface CompactionCut {
+  firstKeptSeq: number
+  via: "entry" | "ancestor" | "turn"
+}
+
+function syncSeqByEntry(
+  seqByEntry: Map<string, number>,
+  branch: readonly BranchEntry[],
+  pending: PendingLogWrite[],
+): void {
+  if (pending.length === 0) return
+  for (const entry of branch) {
+    if (entry.type !== "message") continue
+    if (seqByEntry.has(entry.id)) continue
+    const index = pending.findIndex((write) => matchesWrite(write, entry.message))
+    if (index < 0) continue
+    const write = pending[index]
+    if (write === undefined) continue
+    seqByEntry.set(entry.id, write.seq)
+    pending.splice(index, 1)
+  }
+}
+
+function matchesWrite(write: PendingLogWrite, message: unknown): boolean {
+  if (!isRecord(message)) return false
+  if (message.role !== write.role) return false
+  return write.callId === undefined || message.toolCallId === write.callId
+}
+
+export function resolveCompactionBoundary(input: {
+  firstKeptEntryId: string | undefined
+  seqByEntry: Map<string, number>
+  branch: readonly BranchEntry[]
+  windowStart: number
+  turnSeq?: number
+}): CompactionCut | undefined {
+  const direct = input.firstKeptEntryId === undefined ? undefined : input.seqByEntry.get(input.firstKeptEntryId)
+  const nearest = direct ?? nearestAncestorSeq(input.branch, input.seqByEntry, input.firstKeptEntryId)
+  const fallback = input.turnSeq !== undefined && input.turnSeq > input.windowStart ? input.turnSeq : undefined
+  const candidate = nearest ?? fallback
+  if (candidate === undefined || !Number.isFinite(candidate) || candidate <= input.windowStart) return undefined
+  return {
+    firstKeptSeq: Math.trunc(candidate),
+    via: direct !== undefined ? "entry" : nearest !== undefined ? "ancestor" : "turn",
+  }
+}
+
+function nearestAncestorSeq(
+  branch: readonly BranchEntry[],
+  seqByEntry: Map<string, number>,
+  fromId: string | undefined,
+): number | undefined {
+  if (fromId === undefined) return undefined
+  const byId = new Map(branch.map((entry) => [entry.id, entry]))
+  const seen = new Set<string>()
+  let current = byId.get(fromId)
+  while (current !== undefined && !seen.has(current.id)) {
+    seen.add(current.id)
+    if (current.type === "message") {
+      const seq = seqByEntry.get(current.id)
+      if (seq !== undefined && Number.isFinite(seq)) return seq
+    }
+    current = current.parentId === null ? undefined : byId.get(current.parentId)
+  }
+  return undefined
+}
+
 function recordCompaction(
   opts: DurableAgentRunOptions,
   session: SessionSink,
   result: { summary: string; firstKeptEntryId?: string; tokensBefore?: number; estimatedTokensAfter?: number },
-  seqByEntry: Map<string, number>,
-  windowStart: number,
-): void {
-  const firstKeptEntryId = result.firstKeptEntryId
-  const firstKeptSeq = firstKeptEntryId === undefined ? undefined : seqByEntry.get(firstKeptEntryId)
-  process.env.CTRL_CACHE_LOG === "1" &&
+  context: {
+    seqByEntry: Map<string, number>
+    branch: readonly BranchEntry[]
+    windowStart: number
+    turnSeq?: number
+  },
+): boolean {
+  const boundary = resolveCompactionBoundary({
+    firstKeptEntryId: result.firstKeptEntryId,
+    seqByEntry: context.seqByEntry,
+    branch: context.branch,
+    windowStart: context.windowStart,
+    ...(context.turnSeq !== undefined ? { turnSeq: context.turnSeq } : {}),
+  })
+  if (process.env.CTRL_CACHE_LOG === "1" || boundary === undefined || boundary.via !== "entry") {
     process.stderr.write(
-      `ctrl: compaction before=${result.tokensBefore ?? "?"} after=${result.estimatedTokensAfter ?? "?"} keptFromSeq=${firstKeptSeq ?? "?"}\n`,
+      `ctrl: compaction before=${result.tokensBefore ?? "?"} after=${result.estimatedTokensAfter ?? "?"} cut=${result.firstKeptEntryId ?? "?"} keptFromSeq=${boundary?.firstKeptSeq ?? "?"} via=${boundary?.via ?? "none"} windowStart=${context.windowStart}\n`,
     )
-  if (firstKeptSeq === undefined || firstKeptSeq <= windowStart) return
+  }
+  if (boundary === undefined) return false
   const record: CompactionRecord = {
     summary: result.summary,
-    firstKeptSeq,
-    fromSeq: windowStart,
-    toSeq: firstKeptSeq - 1,
+    firstKeptSeq: boundary.firstKeptSeq,
+    fromSeq: context.windowStart,
+    toSeq: boundary.firstKeptSeq - 1,
     ...(result.tokensBefore !== undefined ? { tokensBefore: result.tokensBefore } : {}),
     ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
   }
-  session.appendCompaction({ summary: record.summary, firstKeptSeq })
+  session.appendCompaction({ summary: record.summary, firstKeptSeq: record.firstKeptSeq })
   opts.onCompaction?.(record)
+  return true
 }
 
 function recordFailure(
@@ -419,7 +529,10 @@ function recordFailure(
 ): AssistantMessage {
   const detail = error instanceof Error ? error.message : String(error)
   const message = detail.startsWith("LLM request failed") ? detail : `LLM request failed: ${detail}`
-  if (!inCompaction) {
+  if (inCompaction) {
+    process.stderr.write(`ctrl: compaction request failed: ${message}\n`)
+    if (!aborted) session.appendError({ message: `compaction failed: ${message}`, fatal: false })
+  } else {
     if (!aborted) session.appendError({ message, fatal: true })
     save(new Error(message))
   }
@@ -626,7 +739,7 @@ function buildSdkTools(
   opts: DurableAgentRunOptions,
   toolContext: ToolContext,
   session: SessionSink,
-  hooks: { onCall: () => void; steer: (text: string) => void },
+  hooks: { onCall: () => void; note: (write: PendingLogWrite) => void; steer: (text: string) => void },
 ): ToolDefinition[] {
   return opts.tools
     .filter((tool) => !tool.hidden)
@@ -652,9 +765,13 @@ function buildSdkTools(
         } finally {
           span.end({ tool: tool.name })
         }
-        session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: result.output })
+        const loggedResult = session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: result.output })
+        hooks.note({ seq: loggedResult.seq, role: "toolResult", callId: toolCallId })
         for (const event of session.events().slice(after)) {
-          if (event.type === "user_message") hooks.steer(event.data.text)
+          if (event.type === "user_message") {
+            hooks.note({ seq: event.seq, role: "user" })
+            hooks.steer(event.data.text)
+          }
         }
         return {
           content: [{ type: "text" as const, text: result.output }],
@@ -686,37 +803,34 @@ export function latestCompactionSummary(events: SessionEvent[]): string | undefi
   return latestCompaction(events)?.summary
 }
 
-function latestCompaction(events: SessionEvent[]): { summary: string; ts: string } | undefined {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event === undefined || event.type !== "compaction") continue
-    const summary = event.data.summary
-    if (typeof summary !== "string" || summary.trim() === "") continue
-    return { summary: capCompactionSummary(summary), ts: event.ts }
-  }
-  return undefined
+function latestCompaction(events: SessionEvent[]): { summary: string; ts: string | undefined } | undefined {
+  const boundary = latestCompactionBoundary(events)
+  if (boundary === undefined) return undefined
+  return { summary: capCompactionSummary(boundary.summary), ts: boundary.ts }
 }
 
-function capCompactionSummary(summary: string): string {
+export function capCompactionSummary(summary: string): string {
   if (summary.length <= COMPACTION_SUMMARY_MAX_CHARS) return summary
   const room = COMPACTION_SUMMARY_MAX_CHARS - COMPACTION_SUMMARY_TRUNCATION_MARK.length
-  return `${summary.slice(0, room)}${COMPACTION_SUMMARY_TRUNCATION_MARK}`
+  return `${clipChars(summary, room)}${COMPACTION_SUMMARY_TRUNCATION_MARK}`
 }
 
 function renderCompactionSummary(summary: string): string {
   return `${COMPACTION_SUMMARY_HEADER}\n\n<summary>\n${summary}\n</summary>`
 }
 
-function eventTimestamp(ts: string): number {
-  const parsed = Date.parse(ts)
+function eventTimestamp(ts: string | undefined): number {
+  const parsed = ts === undefined ? Number.NaN : Date.parse(ts)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
 export function buildHistoryWithStats(events: SessionEvent[]): {
   history: { message: Message; seq?: number }[]
   tail: PromptTailTally
+  droppedToolResults: number
 } {
   const start = windowOf(events)
+  const cutCalls = cutAwayCallIds(events, start)
   const history: { message: Message; seq?: number }[] = []
   const tail: PromptTailTally = { stripped: 0, bytesRemoved: 0 }
   const compacted = latestCompaction(events)
@@ -750,7 +864,8 @@ export function buildHistoryWithStats(events: SessionEvent[]): {
       })
     }
   }
-  return { history, tail }
+  const paired = dropOrphanToolResults(history, cutCalls)
+  return { history: paired.history, tail, droppedToolResults: paired.dropped }
 }
 
 export function buildHistory(events: SessionEvent[]): { message: Message; seq?: number }[] {
@@ -758,13 +873,46 @@ export function buildHistory(events: SessionEvent[]): { message: Message; seq?: 
 }
 
 function windowOf(events: SessionEvent[]): number {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event === undefined || event.type !== "compaction") continue
-    const firstKeptSeq = event.data.firstKeptSeq
-    return Math.max(0, Math.min(firstKeptSeq, event.seq + 1))
+  return sharedWindowStart(events)
+}
+
+function cutAwayCallIds(events: SessionEvent[], start: number): Set<string> {
+  const outside = new Set<string>()
+  const inside = new Set<string>()
+  for (const event of events) {
+    if (event.type !== "assistant_message") continue
+    for (const call of event.data.toolCalls ?? []) {
+      const id = callIdOf(call)
+      if (id === undefined) continue
+      if (event.seq < start) outside.add(id)
+      else inside.add(id)
+    }
   }
-  return 0
+  for (const id of inside) outside.delete(id)
+  return outside
+}
+
+function callIdOf(call: { callId?: unknown; id?: unknown }): string | undefined {
+  if (typeof call.callId === "string" && call.callId !== "") return call.callId
+  if (typeof call.id === "string" && call.id !== "") return call.id
+  return undefined
+}
+
+function dropOrphanToolResults(
+  history: { message: Message; seq?: number }[],
+  cutCalls: ReadonlySet<string>,
+): { history: { message: Message; seq?: number }[]; dropped: number } {
+  const kept: { message: Message; seq?: number }[] = []
+  let dropped = 0
+  for (const item of history) {
+    const message = item.message
+    if (message.role === "toolResult" && cutCalls.has(message.toolCallId)) {
+      dropped += 1
+      continue
+    }
+    kept.push(item)
+  }
+  return { history: kept, dropped }
 }
 
 function userMessage(text: string, timestamp: number = Date.now()): Message {

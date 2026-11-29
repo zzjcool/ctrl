@@ -8,6 +8,7 @@ import {
   latestCompactionSummary,
 } from "../../src/engine/sdk-agent.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
+import { windowStart } from "../../src/memory/window.ts"
 
 function event(seq: number, type: string, data: unknown): SessionEvent {
   return { seq, ts: "2026-11-24T00:00:00.000Z", type, data } as SessionEvent
@@ -111,7 +112,7 @@ test("the injected summary is byte identical from turn to turn, so the cached pr
   assert.doesNotMatch(textOf(first[0]?.message), /\d{4}-\d{2}-\d{2}/, "no timestamp may ride in the summary block")
 })
 
-test("a compaction without a summary injects nothing at all", () => {
+test("a compaction without a summary injects nothing and never defines the window", () => {
   const events = [
     event(1, "user_message", { text: "kept out" }),
     event(2, "compaction", { summary: "", firstKeptSeq: 3 }),
@@ -119,9 +120,13 @@ test("a compaction without a summary injects nothing at all", () => {
   ]
   const history = buildHistory(events)
   assert.equal(latestCompactionSummary(events), undefined, "an empty summary is not a summary")
-  assert.equal(history.length, 1, "no empty heading may be injected")
-  assert.equal(textOf(history[0]?.message), "kept in")
-  assert.equal(headerCount(textsOf(history).join("\n")), 0)
+  assert.equal(windowStart(events), 0, "the window follows the same record the summary comes from")
+  assert.equal(headerCount(textsOf(history).join("\n")), 0, "no empty heading may be injected")
+  assert.deepEqual(
+    textsOf(history),
+    ["kept out", "kept in"],
+    "a record that cannot lead the replay cannot cut it either",
+  )
 })
 
 test("a blank summary falls back to the last one that carried text", () => {
