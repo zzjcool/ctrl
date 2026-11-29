@@ -4,7 +4,6 @@ import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
-import { noteUserStop } from "./agent-routes.ts"
 import { intParam, methodNotAllowed } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
 
@@ -86,9 +85,9 @@ async function handleJobAction(
 }
 
 async function stopJob(response: ServerResponse, ctx: AppContext, id: string): Promise<void> {
-  noteUserStop(ctx)
   const reply = await ctx.jobs.stop(id)
   if (reply.ok) {
+    ctx.wake?.suppress(id)
     sendJson(response, 200, { stopped: true, id })
     return
   }

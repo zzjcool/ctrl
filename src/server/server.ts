@@ -90,7 +90,7 @@ import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
-import { createWaker, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
+import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
 import { takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
@@ -1105,16 +1105,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
   retryTimer.unref?.()
   ctx.turns.onSettled(() => {
-    ctx.wake?.drain()
     flushPendingWake({
       db: () => ctx.memory.handle(),
-      inject: (text) => {
-        const log = openSession(LOG_ID, { home: ctx.agentHome })
-        if (!ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))) {
-          throw new Error("a turn is already running for this agent")
-        }
-      },
+      inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
     })
+    ctx.wake?.drain()
   })
 
   const retryPendingTurn = (): void => {
@@ -1287,11 +1282,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
 
   flushPendingWake({
     db: () => ctx.memory.handle(),
-    inject: (text) => {
-      const log = openSession(LOG_ID, { home: ctx.agentHome })
-      const started = ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
-      if (!started) throw new Error("a turn is already running for this agent")
-    },
+    inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
   })
 
   if (config.dream !== false) {

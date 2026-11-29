@@ -55,9 +55,14 @@ export function noteUserStop(ctx: AppContext, now: number = Date.now()): void {
   quietUntil.set(ctx, now + USER_STOP_QUIET_MS)
 }
 
-export function stopQuietActive(ctx: AppContext, now: number = Date.now()): boolean {
+export function stopQuietRemaining(ctx: AppContext, now: number = Date.now()): number {
   const until = quietUntil.get(ctx)
-  return until !== undefined && now < until
+  if (until === undefined) return 0
+  return Math.max(0, until - now)
+}
+
+export function stopQuietActive(ctx: AppContext, now: number = Date.now()): boolean {
+  return stopQuietRemaining(ctx, now) > 0
 }
 
 export const SESSION_CACHE_ENV = "CTRL_AGENT_SESSION_CACHE"
@@ -412,15 +417,22 @@ export async function runTurn(
   signal: AbortSignal,
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
+  onQuietRefusal?: () => void,
 ): Promise<void> {
-  if (origin === "wake" && stopQuietActive(ctx)) return
+  if (origin === "wake" && stopQuietActive(ctx)) {
+    onQuietRefusal?.()
+    process.stderr.write(
+      `ctrl: a wake turn was refused inside the ${Math.ceil(stopQuietRemaining(ctx) / 1_000)}s quiet window — no message was written, so the caller must keep the wake queued\n`,
+    )
+    return
+  }
   const before = log.events().length
   try {
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
     noteSettledTurn(ctx, log, text, origin, before, signal.aborted)
     importAfterTurn(ctx)
-    if (!stopQuietActive(ctx)) ctx.wake?.drain()
+    ctx.wake?.drain()
     notifyScheduler(ctx, "turn")
   }
 }

@@ -9,6 +9,7 @@ import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { LOG_ID, logPath } from "./agents.ts"
+import { stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
 import { runTurn } from "./routes.ts"
 import type { AppContext } from "./routes.ts"
 
@@ -109,12 +110,40 @@ export interface Waker {
 
   queued(): number
 
+  suppress(jobId: string): void
+
   stop(): void
+}
+
+export function deliverWake(ctx: AppContext, log: Session, text: string): boolean {
+  if (stopQuietActive(ctx)) {
+    warn(
+      `wake delivery is paused for ${Math.ceil(stopQuietRemaining(ctx) / 1_000)}s: a user stop opened the quiet window`,
+    )
+    return false
+  }
+  let refused = false
+  const started = ctx.turns.start(LOG_ID, (signal) =>
+    runTurn(ctx, log, text, signal, "wake", undefined, () => {
+      refused = true
+    }),
+  )
+  if (!started) {
+    warn("wake delivery was refused: a turn is already running for this agent")
+    return false
+  }
+  if (refused) {
+    warn("wake delivery was refused by the quiet-window guard — the wake must be retried, not marked delivered")
+    return false
+  }
+  return true
 }
 
 export function createWaker(ctx: AppContext): Waker {
   let stopped = false
+  let quietTimer: NodeJS.Timeout | undefined
   const pending: JobView[] = []
+  const suppressed = new Set<string>()
 
   const deliver = (job: JobView): boolean => {
     let log: Session
@@ -125,42 +154,113 @@ export function createWaker(ctx: AppContext): Waker {
       return false
     }
     const text = wakeTextFor(job, proposalForJob(ctx, job.id), ctx.agentHome)
-    return ctx.turns.start(LOG_ID, (signal) => runTurn(ctx, log, text, signal, "wake"))
+    return deliverWake(ctx, log, text)
+  }
+
+  const enqueue = (job: JobView): void => {
+    const at = pending.findIndex((queued) => queued.id === job.id)
+    if (at >= 0) {
+      pending[at] = job
+      warn(`the wake for job ${job.id} was already queued — refreshed it in place instead of queueing a duplicate`)
+      return
+    }
+    pending.push(job)
+  }
+
+  const scheduleQuietDrain = (): void => {
+    if (stopped || quietTimer !== undefined) return
+    const remaining = stopQuietRemaining(ctx)
+    if (remaining <= 0) return
+    const timer = setTimeout(() => {
+      quietTimer = undefined
+      if (stopped) return
+      if (stopQuietActive(ctx)) {
+        scheduleQuietDrain()
+        return
+      }
+      const delayed = pending.length
+      warn(`the quiet window closed — retrying ${delayed} delayed wake(s)`)
+      drainPending()
+    }, remaining)
+    timer.unref?.()
+    quietTimer = timer
+  }
+
+  const holdWhileQuiet = (job: JobView | undefined): boolean => {
+    if (!stopQuietActive(ctx)) return false
+    const remaining = stopQuietRemaining(ctx)
+    scheduleQuietDrain()
+    const what = job === undefined ? "the wake queue" : `the wake for job ${job.id}`
+    warn(`${what} is delayed ${Math.ceil(remaining / 1_000)}s: a user stop opened the quiet window; it stays queued`)
+    return true
+  }
+
+  const drainPending = (): void => {
+    while (pending.length > 0) {
+      if (ctx.turns.isRunning(LOG_ID)) return
+      const job = pending[0] as JobView
+      if (suppressed.has(job.id)) {
+        warn(`dropping the queued wake for job ${job.id}: the user stopped it`)
+        pending.shift()
+        continue
+      }
+      if (!deliver(job)) {
+        warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
+        scheduleQuietDrain()
+        return
+      }
+      markNotified(ctx.agentHome, job.id)
+      pending.shift()
+    }
   }
 
   return {
     notify(job) {
       if (stopped) return
+      if (suppressed.has(job.id)) {
+        warn(`no wake for job ${job.id}: the user stopped it`)
+        return
+      }
       if (alreadyNotified(ctx.agentHome, job.id)) return
+      if (holdWhileQuiet(job)) {
+        enqueue(job)
+        return
+      }
       if (ctx.turns.isRunning(LOG_ID)) {
-        pending.push(job)
+        warn(`the wake for job ${job.id} waits for the running turn to settle`)
+        enqueue(job)
         return
       }
       if (!deliver(job)) {
-        pending.push(job)
+        enqueue(job)
+        scheduleQuietDrain()
         return
       }
       markNotified(ctx.agentHome, job.id)
     },
     drain() {
       if (stopped) return
-      while (pending.length > 0) {
-        if (ctx.turns.isRunning(LOG_ID)) return
-        const job = pending[0] as JobView
-        if (!deliver(job)) {
-          warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
-          return
-        }
-        markNotified(ctx.agentHome, job.id)
-        pending.shift()
-      }
+      if (pending.length === 0) return
+      if (holdWhileQuiet(pending[0])) return
+      drainPending()
     },
     queued() {
       return pending.length
     },
+    suppress(jobId) {
+      suppressed.add(jobId)
+      const at = pending.findIndex((queued) => queued.id === jobId)
+      if (at >= 0) pending.splice(at, 1)
+      warn(`no wake will be delivered for job ${jobId}: the user stopped it`)
+    },
     stop() {
       stopped = true
+      if (quietTimer !== undefined) {
+        clearTimeout(quietTimer)
+        quietTimer = undefined
+      }
       pending.length = 0
+      suppressed.clear()
     },
   }
 }
