@@ -40,7 +40,7 @@ import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
-import { setProposalFocusListener } from "../memory/proposal-focus.ts"
+import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-focus.ts"
 import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
@@ -50,6 +50,7 @@ import { SelfEditGate } from "../selfedit/gate.ts"
 import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
+import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
 import {
@@ -360,10 +361,39 @@ async function repoRootOf(dir: string): Promise<string | undefined> {
 
 export interface JobExitWiring {
   handleExit: (job: JobView) => Promise<Proposal | undefined>
+  settleProposalFocus?: (proposal: Proposal | undefined) => void
   settleFocus?: (job: JobView) => void
   notifyScheduler: () => void
   wake: (job: JobView) => void
   warn: (line: string) => void
+}
+
+export function postBootFocusSummary(failure: PostBootFailure): string {
+  const note = failure.note.replace(/\s+/gu, " ").trim()
+  return note === "" ? `post-boot 回滚: ${failure.reason}` : `post-boot 回滚: ${failure.reason} ${note}`
+}
+
+export function syncPostBootFocus(
+  db: DatabaseSync | undefined,
+  failures: PostBootFailure[],
+  warn: (line: string) => void,
+): number {
+  let synced = 0
+  for (const failure of failures) {
+    if (failure.proposalId === undefined) continue
+    try {
+      syncFocusOnClosed(db, failure.proposalId, "failed", postBootFocusSummary(failure))
+      synced += 1
+    } catch (error) {
+      warn(`ctrl: could not sync the focus of post-boot-failed proposal ${failure.proposalId}: ${errorMessage(error)}`)
+    }
+  }
+  return synced
+}
+
+export function syncFailedProposalFocus(db: DatabaseSync | undefined, proposal: Proposal | undefined): void {
+  if (db === undefined || proposal === undefined || proposal.status !== "failed") return
+  syncFocusOnClosed(db, proposal.id, "failed", proposal.error ?? proposal.summary ?? "")
 }
 
 export interface SchedulerDispatchWiring {
@@ -496,9 +526,16 @@ export function createSchedulerDispatch(
 
 export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
   return async (job) => {
+    let proposal: Proposal | undefined
     try {
-      return await wiring.handleExit(job)
+      proposal = await wiring.handleExit(job)
+      return proposal
     } finally {
+      try {
+        wiring.settleProposalFocus?.(proposal)
+      } catch (error) {
+        wiring.warn(`ctrl: could not settle the proposal focus of job ${job.id}: ${errorMessage(error)}`)
+      }
       try {
         wiring.settleFocus?.(job)
       } catch (error) {
@@ -696,12 +733,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
 
-  consumePostBootFailure({
+  const postBootFailures = consumePostBootFailure({
     db: memory.handle(),
     agentHome: ensured.home,
     root,
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
+  syncPostBootFocus(memory.handle(), postBootFailures, (line) => process.stderr.write(`${line}\n`))
   bootTrace("context:post-boot-failed")
 
   const hasPendingEdit = (jobId: string): boolean =>
@@ -1106,6 +1144,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   runner.onExit = jobExitHandler({
     handleExit: (job) => ctx.selfEdit.handleExit(job),
+    settleProposalFocus: (proposal) => {
+      try {
+        syncFailedProposalFocus(ctx.memory.handle(), proposal)
+      } catch (error) {
+        process.stderr.write(`ctrl: could not sync the focus of a failed proposal: ${errorMessage(error)}\n`)
+      }
+    },
     settleFocus: (job) => {
       try {
         const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job })
