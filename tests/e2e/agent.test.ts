@@ -528,6 +528,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.deepEqual(Object.keys(job).sort(), [
     "code",
     "elapsedMs",
+    "focusId",
     "id",
     "output",
     "queuedMs",
@@ -535,6 +536,14 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
     "state",
     "task",
   ])
+  assert.equal(typeof job.focusId, "string", "a chat dispatch names the ticket it opened")
+  const panel = await api("GET", "/api/focus?all=1")
+  assert.equal(panel.status, 200, panel.text)
+  const ticket = (panel.json.items as Array<Record<string, any>>).find((entry) => entry.id === job.focusId)
+  assert.ok(ticket !== undefined, `the ticket the job opened is on the panel: ${job.focusId}`)
+  assert.equal(ticket.source, "chat", "the ticket records where the dispatch came from")
+  assert.equal(ticket.text, "只读：count the .ts files under src", "the ticket restates the delegated task")
+  assert.deepEqual((ticket.jobs as Array<Record<string, any>>).map((entry) => entry.id), [delegatedJob])
   assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
@@ -779,6 +788,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "proposals",
     "ready",
     "seq",
+    "source",
     "state",
     "text",
     "updatedAt",
@@ -818,6 +828,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "proposals",
     "ready",
     "seq",
+    "source",
     "state",
     "text",
     "updatedAt",

@@ -1658,6 +1658,10 @@ body {
   white-space: nowrap;
 }
 
+.focus-state.is-running {
+  color: var(--accent);
+}
+
 .focus-item.is-chain-child {
   margin-left: 16px;
 }

@@ -130,6 +130,7 @@ export function jobSummary(job: JobView, agentHome?: string): Record<string, unk
     elapsedMs: job.elapsedMs,
     queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
     code: typeof job.code === "number" ? job.code : null,
+    focusId: typeof job.focusId === "string" && job.focusId !== "" ? job.focusId : null,
   }
 
   const full =

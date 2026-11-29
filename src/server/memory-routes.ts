@@ -362,6 +362,7 @@ function focusView(
     updatedAt: item.updatedAt,
     seq: item.seq ?? null,
     parent: item.parent ?? null,
+    source: item.source ?? null,
     children: children.get(item.id) ?? [],
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
