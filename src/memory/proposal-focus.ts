@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { evidenceText, getFocus, upsertFocus, upsertFocusStrict } from "../memory/focus.ts"
+import { evidenceText, getFocus, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 
@@ -28,10 +28,16 @@ export function syncFocusOnApplied(
   const items = focusItemsFor(db, proposalId)
   if (items.length === 0) return
   const note = appliedNote(proposalId, mergedCommit)
+  const refused: unknown[] = []
   for (const item of items) {
-    upsertFocus(db, { id: item.id, state: "review", evidence: appendEvidence(item, note) })
+    try {
+      upsertFocusStrict(db, { id: item.id, state: "review", evidence: appendEvidence(item, note) })
+    } catch (error) {
+      refused.push(error)
+    }
   }
   announce(proposalId)
+  if (refused.length > 0) throw refused[0]
 }
 
 export function syncFocusOnClosed(

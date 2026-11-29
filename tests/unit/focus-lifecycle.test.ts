@@ -117,14 +117,49 @@ test("illegal transitions are refused with the allowed moves in the message", ()
     assert.match(fromDropped.message, /allowed:/)
 
     const open = create(db, { text: "开放", accept: "够" })
-    const fromOpen = refusal(db, { id: open.id, state: "review" })
+    const fromOpen = refusal(db, { id: open.id, state: "done", evidence: ["green"] })
     assert.equal(fromOpen.code, "illegal-transition")
     assert.match(fromOpen.message, /allowed:/)
+    assert.match(fromOpen.message, /from open to done/)
 
     const review = create(db, { text: "评审中", state: "review" })
     const fromReview = refusal(db, { id: review.id, state: "doing", evidence: ["again"] })
     assert.equal(fromReview.code, "illegal-transition")
     assert.match(fromReview.message, /allowed:/)
+  } finally {
+    db.close()
+  }
+})
+
+test("the applied sync's two edges are declared and nothing else opens up", () => {
+  const db = fresh()
+  try {
+    assert.deepEqual(FOCUS_TRANSITIONS.open, ["doing", "review", "blocked", "dropped"], "open gains exactly one edge")
+    assert.deepEqual(FOCUS_TRANSITIONS.done, ["open", "review"], "done gains exactly one edge")
+
+    const open = create(db, { text: "被提案带进评审", accept: "够" })
+    assert.equal(upsertFocusStrict(db, { id: open.id, state: "review" }).state, "review")
+
+    const settled = create(db, { text: "已收尾再评审", state: "done", evidence: ["green"] })
+    assert.equal(upsertFocusStrict(db, { id: settled.id, state: "review" }).state, "review")
+
+    const blocked = create(db, {
+      text: "停着",
+      state: "blocked",
+      why: "等上游",
+      blockedBy: [{ kind: "user", note: "等上游" }],
+    })
+    const fromBlocked = refusal(db, { id: blocked.id, state: "review" })
+    assert.equal(fromBlocked.code, "illegal-transition")
+    assert.match(fromBlocked.message, /from blocked to review/)
+
+    const dropped = create(db, { text: "放弃", state: "dropped", reason: "算了" })
+    const fromDropped = refusal(db, { id: dropped.id, state: "review" })
+    assert.equal(fromDropped.code, "illegal-transition")
+    assert.match(fromDropped.message, /from dropped to review/)
+
+    const refused = refusal(db, { id: settled.id, state: "dropped", reason: "算了" })
+    assert.equal(refused.code, "illegal-transition", "a finished focus still refuses every edge but open and review")
   } finally {
     db.close()
   }
