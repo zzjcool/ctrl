@@ -2671,6 +2671,14 @@ body {
   flex: 0 0 auto;
 }
 
+.settings-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .settings-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -3251,6 +3259,32 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .settings-body {
     padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .aside-scroll .settings-panel {
+    flex: 0 0 auto;
+  }
+
+  .aside-scroll .settings-tools {
+    padding: var(--space-2) 0 0;
+  }
+
+  .aside-scroll #settings-error:not([hidden]) {
+    padding: var(--space-2) 0 0;
+  }
+
+  .aside-scroll .settings-clamped {
+    padding: 0;
+  }
+
+  .aside-scroll .settings-clamped:not([hidden]) {
+    padding-top: var(--space-2);
+  }
+
+  .aside-scroll .settings-body {
+    overflow: visible;
+    max-height: none;
+    padding: var(--space-2) 0 var(--space-6);
   }
 
   .settings-body .setting-main {
