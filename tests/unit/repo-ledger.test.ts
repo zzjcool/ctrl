@@ -114,6 +114,15 @@ async function recordAppliedMerge(home: string, id: string, branch: string, merg
   }
 }
 
+async function recordInFlightProposal(home: string, id: string, branch: string): Promise<void> {
+  const db = openMemoryDb(memoryDbPath(home))
+  try {
+    createProposal(db, { id, branch, base: "main", task: "a proposal merged before the registry caught up" })
+  } finally {
+    db.close()
+  }
+}
+
 function jobView(patch: Partial<JobView> = {}): JobView {
   return {
     id: JOB_A,
@@ -520,6 +529,82 @@ test("a fast-forward proposal whose tip is recorded as applied is not dirt", asy
   await recordAppliedMerge(home, "20260101-000001", "self/fast", merged)
 
   assert.deepEqual(ledger.finish(JOB_A, repo), {}, "the recorded fast-forward tip is not dirt")
+})
+
+test("a merge whose proposal has no merged_commit yet is an in-flight registration, not dirt", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-inflight")
+  const home = await makeHome("ledger-inflight-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  assert.deepEqual(ledger.finish(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "inflight", "inflight.txt")
+  await recordInFlightProposal(home, "20260101-000004", "self/inflight")
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #9): self/inflight", "self/inflight"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+
+  const start = ledger.start(JOB_B, repo)
+  assert.equal(start.alert, undefined, `a merge waiting for its registry row is not dirt: ${String(start.alert)}`)
+  assert.match(String(start.warning), /merged_commit/, "the in-flight registration is noted instead of alarmed")
+  assert.ok(String(start.warning).includes(merged.slice(0, 7)), `the note must name the merge: ${String(start.warning)}`)
+})
+
+test("the async exit sample also treats an unrecorded proposal merge as in flight", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-inflight-async")
+  const home = await makeHome("ledger-inflight-async-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(await ledger.startAsync(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "async-inflight", "inflight.txt")
+  await recordInFlightProposal(home, "20260101-000005", "self/async-inflight")
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #10): self/async-inflight", "self/async-inflight"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+
+  const exit = await ledger.finishAsync(JOB_A, repo)
+  assert.equal(exit.alert, undefined, `the async ledger sees the same in-flight merge: ${String(exit.alert)}`)
+  assert.ok(String(exit.warning).includes(merged.slice(0, 7)), `the note must name the merge: ${String(exit.warning)}`)
+})
+
+test("a stray commit next to an in-flight proposal merge is still reported", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-inflight-stray")
+  const home = await makeHome("ledger-inflight-stray-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "inflight-stray", "answer.txt")
+  await recordInFlightProposal(home, "20260101-000006", "self/inflight-stray")
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #11): self/inflight-stray", "self/inflight-stray"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+  const stray = await workerCommit(repo, "stray-during-inflight.txt")
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "a commit outside every proposal branch must still alarm")
+  assert.match(exit.alert, /主仓库多出 commit/)
+  assert.ok(exit.alert.includes(stray.slice(0, 7)), `the banner must name the stray commit: ${exit.alert}`)
+  assert.equal(exit.alert.includes(merged.slice(0, 7)), false, "the in-flight merge is not dirt")
+})
+
+test("a plain commit that names an in-flight proposal branch is still dirt", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-inflight-lookalike")
+  const home = await makeHome("ledger-inflight-lookalike-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  await proposeOnBranch(repo, base, "lookalike", "answer.txt")
+  await recordInFlightProposal(home, "20260101-000007", "self/lookalike")
+  const named = await workerCommit(repo, "named.txt", "touch self/lookalike from a plain commit")
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "only a merge of the branch is in flight, a plain commit is not")
+  assert.ok(exit.alert.includes(named.slice(0, 7)), `the banner must name the plain commit: ${exit.alert}`)
 })
 
 test("a stray commit on top of a recorded hand merge is still reported", async () => {
