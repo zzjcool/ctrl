@@ -6,6 +6,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { createProposal, updateProposal } from "../../src/memory/proposals.ts"
 import {
   REPO_ALERT_TITLE,
   REPO_LEDGER_IGNORED_UNTRACKED,
@@ -95,6 +97,21 @@ async function proposeOnBranch(repo: string, base: string, name: string, file: s
 function gateMerge(repo: string, name: string): string {
   git(repo, ["merge", "-q", "--no-ff", "-m", `self-edit: merge self/${name}`, `self/${name}`])
   return git(repo, ["rev-parse", "HEAD"]).trim()
+}
+
+async function recordAppliedMerge(home: string, id: string, branch: string, mergedCommit: string): Promise<void> {
+  const db = openMemoryDb(memoryDbPath(home))
+  try {
+    createProposal(db, { id, branch, base: "main", task: "a proposal merged by hand" })
+    updateProposal(db, id, {
+      status: "applied",
+      reason: "manual_merged",
+      mergedCommit,
+      appliedAt: "2026-01-01T00:00:00.000Z",
+    })
+  } finally {
+    db.close()
+  }
 }
 
 function jobView(patch: Partial<JobView> = {}): JobView {
@@ -459,6 +476,102 @@ test("a clean gate merge during the job is not worker dirt", async () => {
 
   assert.deepEqual(ledger.finish(JOB_A, repo), {}, "the gate's own --no-ff merge is not worker dirt")
   assert.equal(Object.values(readLedger(home).repos)[0]?.head, merge, "the baseline still follows the merge")
+})
+
+test("a hand-merged proposal recorded as applied is not main-repo dirt", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-hand-merge")
+  const home = await makeHome("ledger-hand-merge-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  git(repo, ["checkout", "-q", "-b", "self/hand"])
+  await writeFile(path.join(repo, "answer.txt"), "the proposal\n")
+  git(repo, ["add", "answer.txt"])
+  git(repo, ["commit", "-qm", "proposal hand merge"])
+  git(repo, ["checkout", "-q", base])
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #3): self/hand", "self/hand"])
+  await writeFile(path.join(repo, "followup.txt"), "the reviewed fix\n")
+  git(repo, ["add", "followup.txt"])
+  git(repo, ["commit", "-qm", "fix after the manual merge"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+  await recordAppliedMerge(home, "20260101-000000", "self/hand", merged)
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.equal(exit.alert, undefined, `a recorded applied merge is not dirt: ${String(exit.alert)}`)
+})
+
+test("a fast-forward proposal whose tip is recorded as applied is not dirt", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-ff-merge")
+  const home = await makeHome("ledger-ff-merge-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  git(repo, ["checkout", "-q", "-b", "self/fast"])
+  await writeFile(path.join(repo, "answer.txt"), "the proposal\n")
+  git(repo, ["add", "answer.txt"])
+  git(repo, ["commit", "-qm", "proposal fast forward"])
+  git(repo, ["checkout", "-q", base])
+  git(repo, ["merge", "-q", "--ff-only", "self/fast"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+  await recordAppliedMerge(home, "20260101-000001", "self/fast", merged)
+
+  assert.deepEqual(ledger.finish(JOB_A, repo), {}, "the recorded fast-forward tip is not dirt")
+})
+
+test("a stray commit on top of a recorded hand merge is still reported", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-hand-merge-stray")
+  const home = await makeHome("ledger-hand-merge-stray-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(ledger.start(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  git(repo, ["checkout", "-q", "-b", "self/hand-stray"])
+  await writeFile(path.join(repo, "answer.txt"), "the proposal\n")
+  git(repo, ["add", "answer.txt"])
+  git(repo, ["commit", "-qm", "proposal hand merge"])
+  git(repo, ["checkout", "-q", base])
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #3): self/hand-stray", "self/hand-stray"])
+  await writeFile(path.join(repo, "followup.txt"), "the reviewed fix\n")
+  git(repo, ["add", "followup.txt"])
+  git(repo, ["commit", "-qm", "fix after the manual merge"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+  await recordAppliedMerge(home, "20260101-000002", "self/hand-stray", merged)
+  const stray = await workerCommit(repo, "stray.txt")
+
+  const exit = ledger.finish(JOB_A, repo)
+  assert.ok(exit.alert !== undefined, "a commit that is not in the database must still alarm")
+  assert.match(exit.alert, /主仓库多出 commit/)
+  assert.ok(exit.alert.includes(stray.slice(0, 7)), `the banner must name the stray commit: ${exit.alert}`)
+  assert.equal(exit.alert.includes(merged.slice(0, 7)), false, "the recorded merge is not dirt")
+})
+
+test("the async finish attributes a hand-merged proposal from the database", async () => {
+  resetSettings()
+  const repo = await makeRepo("ledger-async-hand-merge")
+  const home = await makeHome("ledger-async-hand-merge-home")
+  const ledger = new RepoLedger(home)
+
+  assert.deepEqual(await ledger.startAsync(JOB_A, repo), {})
+  const base = currentBranch(repo)
+  git(repo, ["checkout", "-q", "-b", "self/async-hand"])
+  await writeFile(path.join(repo, "answer.txt"), "the proposal\n")
+  git(repo, ["add", "answer.txt"])
+  git(repo, ["commit", "-qm", "proposal async hand merge"])
+  git(repo, ["checkout", "-q", base])
+  git(repo, ["merge", "-q", "--no-ff", "-m", "merge(issue #3): self/async-hand", "self/async-hand"])
+  await writeFile(path.join(repo, "followup.txt"), "the reviewed fix\n")
+  git(repo, ["add", "followup.txt"])
+  git(repo, ["commit", "-qm", "fix after the async manual merge"])
+  const merged = git(repo, ["rev-parse", "HEAD"]).trim()
+  await recordAppliedMerge(home, "20260101-000003", "self/async-hand", merged)
+
+  const exit = await ledger.finishAsync(JOB_A, repo)
+  assert.equal(exit.alert, undefined, `the async ledger sees the same applied merge: ${String(exit.alert)}`)
 })
 
 test("a worker commit between two gate merges is still reported", async () => {
