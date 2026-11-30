@@ -47,7 +47,7 @@ test("abort reaches the signal the runner was given", async () => {
   assert.equal(turns.abort("s1"), true)
   await turns.settled("s1")
   assert.equal(observed?.aborted, true)
-  assert.deepEqual(turns.state("s1"), { running: false, aborted: true })
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done", aborted: true })
 
   assert.equal(turns.abort("s1"), false)
 })
@@ -56,13 +56,13 @@ test("a thrown error is recorded on the turn and the slot is released", async ()
   const turns = new TurnRegistry()
   assert.equal(turns.start("s1", async () => { throw new Error("boom") }), true)
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false, error: "boom" })
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done", error: "boom" })
   assert.equal(turns.isRunning("s1"), false)
 
   assert.equal(turns.start("s1", async () => undefined), true)
   await turns.settled("s1")
 
-  assert.deepEqual(turns.state("s1"), { running: false })
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" })
 })
 
 test("shutdown aborts everything that is still running", async () => {
@@ -141,7 +141,7 @@ test("the turn state carries the text of the running turn and drops it on both e
 
   release()
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false }, "a finished turn has no partial key")
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "a finished turn has no partial key")
 })
 
 test("the turn state keeps thinking apart from the partial answer and drops both at the end", async () => {
@@ -178,7 +178,7 @@ test("the turn state keeps thinking apart from the partial answer and drops both
 
   release()
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false }, "a finished turn keeps neither partial nor thinking")
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "a finished turn keeps neither partial nor thinking")
 })
 
 test("createAbortableLlm forwards streaming and injects the signal", async () => {

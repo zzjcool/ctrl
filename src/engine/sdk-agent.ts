@@ -32,6 +32,7 @@ import {
 import { clipChars } from "../memory/events.ts"
 import { latestCompactionBoundary, windowStart as sharedWindowStart } from "../memory/window.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
+import type { TurnPhase } from "../server/turn-phase.ts"
 import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
@@ -121,6 +122,8 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   agentDir?: string
   maxRecall?: number
   onDelta?: LlmDelta
+  onPhase?: (phase: TurnPhase, tool?: string) => void
+  onLogAppend?: () => void
   onCompaction?: (record: CompactionRecord) => void
   signal?: AbortSignal
 }
@@ -236,6 +239,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     if (!compacting) {
       steps += 1
       session.appendAssistantPending({ model: opts.llm.model, step: steps - 1 })
+      opts.onPhase?.("waiting")
     }
     const request: LlmCompleteRequest = {
       messages: toWire(context.messages),
@@ -250,6 +254,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
             if (info?.reset === true) resetStream(live)
             else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
             else pushStreamText(stream, live, text)
+            opts.onPhase?.(info?.reset === true ? "retrying" : info?.kind === "thinking" ? "thinking" : "writing")
             opts.onDelta?.(text, info)
           })
         : opts.llm.complete(request)
@@ -261,6 +266,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         attempts += 1
         emptyResponses += 1
         if (live !== undefined) resetStream(live)
+        opts.onPhase?.("retrying")
         opts.onDelta?.("", { reset: true })
         response = await runOnce()
         usage = addUsage(usage, response.usage)
@@ -375,9 +381,13 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         break
       case "compaction_start":
         inCompaction = true
+        opts.onPhase?.("compacting")
+        opts.onLogAppend?.()
         break
       case "compaction_end": {
         inCompaction = false
+        opts.onPhase?.("waiting")
+        opts.onLogAppend?.()
         if (event.result === undefined) break
         const branch = sessionManager.getBranch()
         syncSeqByEntry(seqByEntry, branch, pendingWrites)
@@ -771,6 +781,8 @@ function buildSdkTools(
         hooks.onCall()
         opts.onProgress?.(`tool ${tool.name}`)
         session.appendToolCall(call)
+        opts.onPhase?.("tool", tool.name)
+        opts.onLogAppend?.()
         const after = session.events().length
         let result: ToolResult
         const span = beginSlow("turn.tool")
@@ -782,6 +794,8 @@ function buildSdkTools(
           span.end({ tool: tool.name })
         }
         const loggedResult = session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: result.output })
+        opts.onPhase?.("waiting")
+        opts.onLogAppend?.()
         hooks.note({ seq: loggedResult.seq, role: "toolResult", callId: toolCallId })
         for (const event of session.events().slice(after)) {
           if (event.type === "user_message") {

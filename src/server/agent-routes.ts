@@ -604,6 +604,12 @@ async function runTurnBody(
       maxSteps: ctx.maxSteps,
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
+      onPhase: (phase, tool) => {
+        ctx.turns.setPhase(LOG_ID, phase, tool)
+      },
+      onLogAppend: () => {
+        ctx.eventBus?.publish("events.append", { seq: log.events().length })
+      },
       onCompaction: (record) => {
         recordCompactionSummary(ctx.memory.handle(), { ...record, at: new Date() })
       },
