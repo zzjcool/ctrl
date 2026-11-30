@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
+import type { WorkerRole } from "../jobs/roles.ts"
 import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { markBranchDeleted, recordMerge } from "../memory/merge-audit.ts"
@@ -42,6 +43,8 @@ import type {
   ProposalTests,
 } from "../memory/proposals.ts"
 import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts"
+import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
+import type { SopRow } from "../memory/sops.ts"
 import { registerTask } from "../server/task-registry.ts"
 import {
   PACKAGE_JSON,
@@ -51,7 +54,7 @@ import {
   protectedListText,
   touchesPackageJson,
 } from "./apply.ts"
-import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
+import type { AutonomyTier, DiffEntry, ManualMergeDecision } from "./apply.ts"
 import {
   git,
   gitAddAllExcept,
@@ -83,6 +86,7 @@ import {
 } from "./git.ts"
 import { inspectGitProperties } from "./git-guard.ts"
 import type { GitPropertyViolation } from "./git-guard.ts"
+import type { ReviewBlocker } from "./reviewer.ts"
 
 export const SELF_BRANCH_PREFIX = "self/"
 
@@ -162,7 +166,10 @@ export const TIMEOUT_EXIT_CODES = [143, 137]
 export const TIMEOUT_SIGNALS = ["SIGTERM", "SIGKILL"]
 
 export interface SelfEditRunner {
-  delegate(input: { task: string; cwd?: string; focusId?: string }, fallbackCwd: string): { ok: boolean; output: string; id?: string }
+  delegate(
+    input: { task: string; cwd?: string; focusId?: string; role?: WorkerRole },
+    fallbackCwd: string,
+  ): { ok: boolean; output: string; id?: string }
 }
 
 export type MergeRecorder = (db: DatabaseSync, input: MergeAuditInput) => unknown
@@ -187,19 +194,44 @@ export interface SelfEditGateOptions {
   audit?: MergeRecorder
   maxDevSlots?: number
   reviewer?: ProposalReviewer
+  maxReviewReworkRounds?: number
+  rework?: ReviewReworker
 }
 
 export interface ProposalReviewInput {
   proposal: Proposal
   entries: DiffEntry[]
+  tier?: AutonomyTier
 }
 
 export interface ProposalReview {
   ok: boolean
   reason?: string
+  verdict?: string
+  blockers?: ReviewBlocker[]
 }
 
 export type ProposalReviewer = (input: ProposalReviewInput) => Promise<ProposalReview>
+
+export interface ReviewReworkInput {
+  proposal: Proposal
+  blockers: ReviewBlocker[]
+  round: number
+}
+
+export interface ReviewReworkResult {
+  ok: boolean
+  reason?: string
+}
+
+export type ReviewReworker = (input: ReviewReworkInput) => Promise<ReviewReworkResult>
+
+export const MAX_REVIEW_REWORK_ROUNDS = 2
+
+export function reviewReworkRounds(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return 0
+  return Math.min(MAX_REVIEW_REWORK_ROUNDS, Math.floor(value))
+}
 
 export interface BranchGcResult {
   pruned: boolean
@@ -295,8 +327,13 @@ export function selfEditProposalId(now: Date = new Date()): string {
   return selfEditBranchName(now).slice(SELF_BRANCH_PREFIX.length)
 }
 
-export function workerTask(task: string, repoRoot: string, branch: string): string {
-  return (
+export function workerTask(
+  task: string,
+  repoRoot: string,
+  branch: string,
+  sops: readonly SopRow[] = [],
+): string {
+  const brief =
     `${task}\n\n` +
     `你在 ${repoRoot} 的 ${branch} 分支上工作；只改源码和测试；` +
     `不要动 .git、不要改 package.json 的 scripts、不要碰仓库外的文件；` +
@@ -304,7 +341,7 @@ export function workerTask(task: string, repoRoot: string, branch: string): stri
     `\n受保护路径（改动会被标成人工合并，尽量避开）：${protectedListText()}；tests/** 下不要删除或移出既有测试。` +
     `\n本次任务的自治档位：${autonomyTierHint()}。` +
     `\n改前端（src/web/public）必须遵循仓库根目录的 DESIGN.md。`
-  )
+  return appendSopsToTask(brief, sops)
 }
 
 export class SelfEditGate {
@@ -327,6 +364,8 @@ export class SelfEditGate {
   private readonly experience: ExperienceRunner
   private readonly maxDevSlots: number
   private readonly reviewer: ProposalReviewer | undefined
+  private readonly maxReviewReworkRounds: number
+  private readonly rework: ReviewReworker | undefined
   private readonly pending = new Map<string, PendingEdit>()
   private readonly settling = new Map<string, PendingEdit>()
   private readonly starting = new Set<string>()
@@ -367,6 +406,19 @@ export class SelfEditGate {
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
     this.maxDevSlots = devSlotCount(opts.maxDevSlots)
     this.reviewer = opts.reviewer
+    this.maxReviewReworkRounds = reviewReworkRounds(opts.maxReviewReworkRounds)
+    this.rework = opts.rework
+  }
+
+  private relevantSops(task: string): SopRow[] {
+    const db = this.db
+    if (db === undefined) return []
+    try {
+      return matchSopsForTask(db, { task })
+    } catch (error) {
+      this.warn(`could not match project SOPs for the self-edit task: ${errorMessage(error)}`)
+      return []
+    }
   }
 
   private async requireGitGuard(id: string, verb = "applied"): Promise<void> {
@@ -390,6 +442,12 @@ export class SelfEditGate {
 
   get busy(): boolean {
     return this.busySource() !== undefined
+  }
+
+  get devSlotsFull(): boolean {
+    if (!this.useWorktree) return this.busy
+    if (this.activeLiveRepoJob() !== undefined) return true
+    return this.activeDevSlots().length >= this.maxDevSlots
   }
 
   isBusyForRestart(): boolean {
@@ -620,7 +678,12 @@ export class SelfEditGate {
     let reply: { ok: boolean; output: string; id?: string }
     try {
       reply = this.runner.delegate(
-        { task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd, ...(focusId === undefined ? {} : { focusId }) },
+        {
+          task: workerTask(trimmed, workerCwd, branch, this.relevantSops(trimmed)),
+          cwd: workerCwd,
+          role: "builder",
+          ...(focusId === undefined ? {} : { focusId }),
+        },
         workerCwd,
       )
     } catch (error) {
@@ -1466,7 +1529,7 @@ export class SelfEditGate {
     if (!fourGreen(tests)) return skip("not every verify slot is green")
     const listing = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
     if (!listing.ok) return skip(`cannot read the diff of ${pending.branch}: ${clip(listing.stderr)}`)
-    const entries = parseNameStatus(listing.stdout)
+    let entries = parseNameStatus(listing.stdout)
     if (entries.length === 0) return skip("the diff has no changes")
     const decision = await this.manualMergeOf(entries, pending.base, pending.branch)
     if (decision.manual) return skip(decision.notice)
@@ -1474,8 +1537,64 @@ export class SelfEditGate {
     if (tier === 1) {
       const reviewer = this.reviewer
       if (reviewer === undefined) return skip("tier 1 requires reviewer")
-      const review = await reviewer({ proposal, entries })
-      if (!review.ok) return skip(`tier 1 reviewer refused: ${review.reason ?? "no reason"}`)
+      let reviewed = await this.runReviewer(reviewer, { proposal, entries, tier })
+      let rounds = 0
+      while (!reviewed.ok && (reviewed.blockers?.length ?? 0) > 0 && rounds < this.maxReviewReworkRounds) {
+        const rework = this.rework
+        if (rework === undefined) break
+        rounds += 1
+        this.warn(
+          `tier 1 review of ${proposal.id} asked for changes — rework round ${rounds}/${this.maxReviewReworkRounds}`,
+        )
+        let reworked: { ok: boolean; reason?: string }
+        try {
+          reworked = await rework({ proposal, blockers: reviewed.blockers ?? [], round: rounds })
+        } catch (error) {
+          this.warn(`rework round ${rounds} of ${proposal.id} failed: ${errorMessage(error)}`)
+          break
+        }
+        if (!reworked.ok) {
+          this.warn(`rework round ${rounds} of ${proposal.id} stopped: ${reworked.reason ?? "no reason"}`)
+          break
+        }
+        const recheck = await this.verifyBranchDetached(pending.branch)
+        if (!recheck.ok) {
+          this.warn(`rework round ${rounds} of ${proposal.id} could not be verified: ${recheck.reason}`)
+          break
+        }
+        const rechecked = recheck.tests
+        if (!fourGreen(rechecked)) {
+          return (
+            updateProposal(db, proposal.id, {
+              tests: rechecked,
+              status: "failed",
+              reason: "verification_failed",
+              endedAt: this.now().toISOString(),
+              verifiedHeadSha: null,
+              error:
+                `rework round ${rounds} did not pass verification: ${failingTests(rechecked).join(", ") || "no verification results"}`,
+            }) ?? proposal
+          )
+        }
+        tests = rechecked
+        const refreshed = updateProposal(db, proposal.id, {
+          tests: rechecked,
+          ...(recheck.head === undefined ? {} : { verifiedHeadSha: recheck.head }),
+        })
+        if (refreshed !== undefined) proposal = refreshed
+        const relisted = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
+        if (!relisted.ok) break
+        entries = parseNameStatus(relisted.stdout)
+        if (entries.length === 0) return skip("the reworked diff has no changes")
+        const reDecision = await this.manualMergeOf(entries, pending.base, pending.branch)
+        if (reDecision.manual || reDecision.tier !== 1) return skip(reDecision.notice || `rework changed tier to ${reDecision.tier}`)
+        reviewed = await this.runReviewer(reviewer, { proposal, entries, tier })
+      }
+      if (!reviewed.ok) {
+        const updated = this.recordReviewRefusal(proposal, reviewed, rounds)
+        this.warn(`auto-apply ${proposal.id} skipped: tier 1 reviewer refused: ${reviewed.reason ?? "no reason"}`)
+        return updated
+      }
     } else if (tier !== 0) {
       return skip(`tier ${tier} is not auto-mergeable`)
     }
@@ -1496,6 +1615,50 @@ export class SelfEditGate {
     this.warn(`auto-apply ${proposal.id} (${tier === 0 ? "ui-only" : `tier ${tier}`}, four-green)`)
     this.scheduleRestart()
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
+  }
+
+  private async runReviewer(reviewer: ProposalReviewer, input: ProposalReviewInput): Promise<ProposalReview> {
+    try {
+      const review = await reviewer(input)
+      if (typeof review !== "object" || review === null) {
+        return { ok: false, reason: "the reviewer returned no verdict" }
+      }
+      return review
+    } catch (error) {
+      return { ok: false, reason: errorMessage(error) }
+    }
+  }
+
+  private async verifyBranchDetached(
+    branch: string,
+  ): Promise<{ ok: true; tests: ProposalTests; head?: string } | { ok: false; reason: string }> {
+    const dir = mkdtempSync(join(tmpdir(), "ctrl-rework-"))
+    const root = join(dir, "tree")
+    try {
+      const added = await gitWorktreeAddDetached(this.repoRoot, root, branch)
+      if (!added.ok) return { ok: false, reason: clip(added.stderr) }
+      this.linkSupport(root)
+      const tests = await this.verify(root)
+      const head = await gitRevParse(root, "HEAD")
+      return { ok: true, tests, ...(head === undefined ? {} : { head }) }
+    } finally {
+      await this.dropIntegration(root, dir)
+    }
+  }
+
+  private recordReviewRefusal(proposal: Proposal, review: ProposalReview, rounds: number): Proposal {
+    const db = this.db
+    if (db === undefined) return proposal
+    const blockers = review.blockers ?? []
+    const parts = [`tier 1 reviewer refused: ${review.reason ?? "no reason"}`]
+    if (blockers.length > 0) parts.push(`blockers: ${blockerJson(blockers)}`)
+    if (rounds > 0) parts.push(`rework rounds: ${rounds}/${this.maxReviewReworkRounds}`)
+    try {
+      return updateProposal(db, proposal.id, { error: clip(parts.join("\n"), MAX_TEST_OUTPUT_CHARS) }) ?? proposal
+    } catch (error) {
+      this.warn(`could not record the review blockers of ${proposal.id}: ${errorMessage(error)}`)
+      return proposal
+    }
   }
 
   async reverify(id: string): Promise<Proposal> {
@@ -2140,6 +2303,14 @@ function withFailCount(found: string[], lines: string[]): string[] {
 function clip(text: string, max = 500): string {
   const flat = text.trim()
   return flat.length <= max ? flat : flat.slice(0, max)
+}
+
+function blockerJson(blockers: readonly ReviewBlocker[]): string {
+  try {
+    return clip(JSON.stringify(blockers), 4_000)
+  } catch {
+    return "[]"
+  }
 }
 
 function devSlotCount(value: number | undefined): number {

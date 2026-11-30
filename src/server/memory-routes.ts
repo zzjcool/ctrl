@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
@@ -27,6 +28,8 @@ import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
+import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
+import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -35,7 +38,7 @@ import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 
-const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage"])
+const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage", "/api/sops"])
 
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return MEMORY_ROOT_PATHS.has(pathname) || segments[1] === "focus" || segments[1] === "memories"
@@ -65,11 +68,48 @@ export async function handleMemoryRoutes(
     handleUsage(response, ctx, url, method)
     return
   }
+  if (url.pathname === "/api/sops") {
+    handleSops(response, ctx, method)
+    return
+  }
   if (segments[1] === "focus") {
     await handleFocus(request, response, ctx, url, method, segments)
     return
   }
   await handleMemories(request, response, ctx, url, method, segments)
+}
+
+function handleSops(response: ServerResponse, ctx: AppContext, method: string): void {
+  const db = requireMemoryDb(ctx)
+  if (method === "GET") {
+    const sops = listSops(db).map((row) => sopView(row))
+    sendJson(response, 200, { sops, count: sops.length })
+    return
+  }
+  if (method === "POST") {
+    const result = distillSopsFromLessons(db, { exportDir: join(ctx.agentHome, "sops") })
+    sendJson(response, 200, {
+      created: result.created,
+      updated: result.updated,
+      unchanged: result.unchanged,
+      sops: result.sops.map((row) => sopView(row)),
+    })
+    return
+  }
+  methodNotAllowed(response, method)
+}
+
+function sopView(row: SopRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    scope: row.scope,
+    pathGlobs: row.pathGlobs,
+    title: row.title,
+    body: row.body,
+    sourceLessonIds: row.sourceLessonIds,
+    importance: row.importance,
+    updatedAt: row.updatedAt,
+  }
 }
 
 function handleSearch(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
@@ -451,11 +491,18 @@ export async function dreamOnce(ctx: AppContext, trigger: DreamTrigger = { force
     },
   }
 
-  return await runDream({
+  const result = await runDream({
     db,
     agentHome: ctx.agentHome,
     incremental: true,
     llm,
     ...(trigger.force ? { force: true } : {}),
   })
+  try {
+    distillSopsFromLessons(db)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    process.stderr.write(`ctrl: could not refresh the project SOPs: ${message}\n`)
+  }
+  return result
 }

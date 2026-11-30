@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { logFilterArgv } from "./log-filter.ts"
+import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
 import {
@@ -63,6 +64,7 @@ export interface DelegateInput {
   cwd?: string
   model?: string
   thinking?: string
+  role?: WorkerRole
   focusId?: string
   continuedFrom?: string
   sessionPath?: string
@@ -82,6 +84,7 @@ interface QueuedTask {
   cwd: string
   model?: string
   thinking?: string
+  role?: WorkerRole
   focusId?: string
   continuedFrom?: string
   sessionPath?: string
@@ -169,7 +172,14 @@ export class JobRunner {
     return new Set(this.children.keys())
   }
 
-  workerArgv(input: { id: string; task: string; model?: string; thinking?: string; sessionPath?: string }): string[] {
+  workerArgv(input: {
+    id: string
+    task: string
+    model?: string
+    thinking?: string
+    role?: WorkerRole
+    sessionPath?: string
+  }): string[] {
     const argv = ["-p", input.task]
     const provider = nonEmpty(this.piProvider)
     if (provider !== undefined) argv.push("--provider", provider)
@@ -181,6 +191,11 @@ export class JobRunner {
     const session = nonEmpty(input.sessionPath)
     if (session !== undefined) argv.push("--session", session)
     argv.push("--session-dir", jobPaths(this.agentHome, input.id).piDir)
+    const role = input.role === undefined ? undefined : workerRole(input.role)
+    if (input.role !== undefined && role === undefined) {
+      throw new Error(`unknown worker role: ${String(input.role)}`)
+    }
+    if (role !== undefined) argv.push(...roleArgv(role))
     return argv
   }
 
@@ -215,11 +230,13 @@ export class JobRunner {
     const model = nonEmpty(input.parent.model) ?? this.model
     const thinking = nonEmpty(input.parent.thinking) ?? this.thinking
     const focusId = nonEmpty(input.parent.focusId)
+    const role = workerRole(input.parent.role)
     const queued: QueuedTask = {
       task,
       cwd,
       ...(model === undefined ? {} : { model }),
       ...(thinking === undefined ? {} : { thinking }),
+      ...(role === undefined ? {} : { role }),
       ...(focusId === undefined ? {} : { focusId }),
       continuedFrom: input.parent.id,
       sessionPath,
@@ -249,9 +266,18 @@ export class JobRunner {
 
     const model = nonEmpty(input.model) ?? this.model
     const thinking = nonEmpty(input.thinking) ?? this.thinking
+    const role = input.role === undefined ? undefined : workerRole(input.role)
+    if (input.role !== undefined && role === undefined) {
+      return { ok: false, output: `unknown worker role: ${String(input.role)}` }
+    }
     const focusId = nonEmpty(input.focusId)
     const running = this.runningCount()
-    if (running >= this.maxWorkers) return this.enqueueJob({ task, cwd, model, thinking, ...(focusId === undefined ? {} : { focusId }) }, running)
+    if (running >= this.maxWorkers) {
+      return this.enqueueJob(
+        { task, cwd, model, thinking, ...(role === undefined ? {} : { role }), ...(focusId === undefined ? {} : { focusId }) },
+        running,
+      )
+    }
 
     let paths: ReturnType<typeof createJobPaths>
     try {
@@ -266,6 +292,7 @@ export class JobRunner {
       cwd,
       model,
       thinking,
+      ...(role === undefined ? {} : { role }),
       ...(focusId === undefined ? {} : { focusId }),
       startedAt: new Date().toISOString(),
     })
@@ -284,12 +311,14 @@ export class JobRunner {
         this.failQueuedJob(job.id, `the pi session of job ${job.continuedFrom} is gone, so the continuation cannot resume`)
         continue
       }
+      const jobRole = workerRole(job.role)
       const reply = this.startJob({
         id: job.id,
         task: job.task,
         cwd: job.cwd,
         model: job.model,
         thinking: job.thinking,
+        ...(jobRole === undefined ? {} : { role: jobRole }),
         ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
         ...(job.continuedFrom === undefined ? {} : { continuedFrom: job.continuedFrom }),
         ...(sessionPath === undefined ? {} : { sessionPath }),
@@ -325,7 +354,10 @@ export class JobRunner {
   private enqueueJob(input: QueuedTask, running: number): RunnerReply {
     const queued = this.queuedJobs()
     const duplicate = queued.find(
-      (job) => job.task === input.task && job.continuedFrom === input.continuedFrom,
+      (job) =>
+        job.task === input.task &&
+        job.continuedFrom === input.continuedFrom &&
+        workerRole(job.role) === input.role,
     )
     if (duplicate !== undefined) {
       return {
@@ -371,6 +403,7 @@ export class JobRunner {
         cwd: input.cwd,
         model: input.model ?? "",
         thinking: input.thinking ?? "",
+        ...(input.role === undefined ? {} : { role: input.role }),
         pid: 0,
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
@@ -457,6 +490,7 @@ export class JobRunner {
       cwd: input.cwd,
       model: input.model ?? "",
       thinking: input.thinking ?? "",
+      ...(input.role === undefined ? {} : { role: input.role }),
       startedAt: input.startedAt,
       pid,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),

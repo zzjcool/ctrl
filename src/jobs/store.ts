@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { getIntSetting } from "../settings/settings.ts"
+import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
 export const META_FILENAME = "meta.json"
@@ -57,6 +58,7 @@ export interface JobMeta {
   cwd: string
   model: string
   thinking: string
+  role?: string
   startedAt?: string
   pid: number
 
@@ -186,6 +188,8 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
     thinking: meta.thinking,
     pid: meta.pid,
   }
+  const role = workerRole(meta.role)
+  if (role !== undefined) record.role = role
   if (typeof meta.startedAt === "string" && meta.startedAt !== "") record.startedAt = meta.startedAt
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
@@ -238,6 +242,8 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
       thinking: typeof candidate.thinking === "string" ? candidate.thinking : "",
       pid: typeof candidate.pid === "number" && Number.isInteger(candidate.pid) ? candidate.pid : 0,
     }
+    const role = workerRole(candidate.role)
+    if (role !== undefined) meta.role = role
     if (startedAt !== undefined) meta.startedAt = startedAt
     if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId

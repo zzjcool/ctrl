@@ -15,7 +15,9 @@ import {
   countRunning,
   isJobActiveOnDisk,
   listJobs,
+  readJob,
   readJobLog,
+  readJobLogRaw,
   readJobMeta,
   readJobOutcome,
   recordDelegateRefs,
@@ -56,6 +58,8 @@ import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { git } from "../selfedit/git.ts"
 import { SelfEditGate } from "../selfedit/gate.ts"
+import type { ProposalReviewer } from "../selfedit/gate.ts"
+import { createProposalReviewer } from "../selfedit/reviewer.ts"
 import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
@@ -194,6 +198,8 @@ export interface SelfEditConfig {
   verifyTimeoutMs?: number
   baseBranch?: string
   restart?: () => void
+  reviewer?: ProposalReviewer | false
+  maxReviewReworkRounds?: number
 }
 
 export interface RunningServer {
@@ -689,12 +695,72 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
+  const internalReviewerJobs = new Set<string>()
+
+  const configuredReviewer = config.selfEdit?.reviewer
+  const reviewer: ProposalReviewer | undefined =
+    configuredReviewer === false
+      ? undefined
+      : configuredReviewer ??
+        createProposalReviewer({
+          cwd: repoRoot,
+          dispatch: ({ prompt, cwd }) => {
+            const reply = runner.delegate({ task: prompt, cwd, role: "reviewer" }, cwd)
+            if (reply.ok && reply.id !== undefined) internalReviewerJobs.add(reply.id)
+            return { ok: reply.ok, output: reply.output, ...(reply.id === undefined ? {} : { id: reply.id }) }
+          },
+          awaitJob: async (id, timeoutMs) => {
+            const deadline = Date.now() + timeoutMs
+            let job = readJob(ensured.home, id)
+            while (
+              job !== undefined &&
+              (job.state === "running" || job.state === "queued") &&
+              Date.now() < deadline
+            ) {
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 250)
+                timer.unref()
+              })
+              job = readJob(ensured.home, id)
+            }
+            if (job === undefined) {
+              internalReviewerJobs.delete(id)
+              return { ok: false, output: "", reason: `no such reviewer job: ${id}` }
+            }
+            if (job.state === "running" || job.state === "queued") {
+              try {
+                await runner.stop(id)
+              } catch {
+
+              }
+              internalReviewerJobs.delete(id)
+              return {
+                ok: false,
+                output: "",
+                reason: `the reviewer job ${id} hit its ${Math.round(timeoutMs / 1000)}s timeout`,
+              }
+            }
+            internalReviewerJobs.delete(id)
+            if (job.state !== "exited" || (job.code !== undefined && job.code !== 0)) {
+              return {
+                ok: false,
+                output: "",
+                reason: `the reviewer job ${id} ended as ${job.state}${job.code === undefined ? "" : ` (code ${job.code})`}`,
+              }
+            }
+            return { ok: true, output: readJobLogRaw(ensured.home, id) }
+          },
+        })
 
   ctx.selfEdit = new SelfEditGate({
     repoRoot,
     runner,
     db: memory.handle(),
     agentHome: ensured.home,
+    ...(reviewer === undefined ? {} : { reviewer }),
+    ...(config.selfEdit?.maxReviewReworkRounds === undefined
+      ? {}
+      : { maxReviewReworkRounds: config.selfEdit.maxReviewReworkRounds }),
     ...(config.selfEdit?.verifyCommands !== undefined ? { verifyCommands: config.selfEdit.verifyCommands } : {}),
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
     ...(config.selfEdit?.baseBranch !== undefined ? { baseBranch: config.selfEdit.baseBranch } : {}),
@@ -1073,7 +1139,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             warn: (line) => process.stderr.write(`${line}\n`),
           })
         },
-        selfEditBusy: () => ctx.selfEdit.busy,
+        selfEditBusy: () => ctx.selfEdit.devSlotsFull,
         jobAlive: (jobId) => runner.liveJobIds().has(jobId) || isJobActiveOnDisk(ensured.home, jobId),
       },
       {
@@ -1170,7 +1236,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     publish: (job) => ctx.eventBus?.publish("job.update", { id: job.id, state: job.state, code: job.code ?? null }),
     notifyScheduler: () => notifyScheduler(ctx, "job"),
     wake: (job) => ctx.wake.notify(job),
-    isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId),
+    isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId) || internalReviewerJobs.has(jobId),
     warn: (line) => process.stderr.write(`${line}\n`),
   })
   if (ctx.scheduler !== undefined) {

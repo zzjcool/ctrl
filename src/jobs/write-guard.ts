@@ -1,3 +1,5 @@
+import { isReadOnlyRole, type WorkerRole } from "./roles.ts"
+
 export const READ_ONLY_WINDOW_CHARS = 400
 
 const READ_ONLY_DECLARATIONS: readonly RegExp[] = [
@@ -26,12 +28,13 @@ export type DelegateDeclaration =
 
 export type DelegateWorkKind = "read-only" | "manual-merge" | "code"
 
-export function delegateWorkKind(task: string): DelegateWorkKind {
-  const declaration = checkDelegateDeclaration(task)
+export function delegateWorkKind(task: string, role?: WorkerRole): DelegateWorkKind {
+  const declaration = checkDelegateDeclaration(task, role)
   return declaration.ok ? declaration.kind : "code"
 }
 
-export function checkDelegateDeclaration(task: string): DelegateDeclaration {
+export function checkDelegateDeclaration(task: string, role?: WorkerRole): DelegateDeclaration {
+  if (task.trim() !== "" && isReadOnlyRole(role)) return { ok: true, kind: "read-only" }
   const opening = task.slice(0, READ_ONLY_WINDOW_CHARS)
   if (READ_ONLY_DECLARATIONS.some((pattern) => pattern.test(opening))) {
     return { ok: true, kind: "read-only" }

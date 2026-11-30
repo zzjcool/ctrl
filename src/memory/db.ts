@@ -220,6 +220,21 @@ CREATE TABLE IF NOT EXISTS self_merge_audit (
 CREATE INDEX IF NOT EXISTS self_merge_audit_branch ON self_merge_audit(branch);
 `
 
+export const SOPS_DDL = `
+CREATE TABLE IF NOT EXISTS sops (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  path_globs TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  source_lesson_ids TEXT NOT NULL,
+  importance REAL NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS sops_scope ON sops(scope);
+`
+
 export const META_SCHEMA_VERSION = "schema_version"
 
 export const META_LAST_INDEXED_SEQ = "last_indexed_seq"
@@ -274,6 +289,7 @@ export function migrate(db: DatabaseSync): void {
   migrateUsageColumns(db)
   ensureMergeAuditTable(db)
   ensureJobsTable(db)
+  ensureSopsTable(db)
   ensureDreamLessonsColumn(db)
   migrateMemoriesColumns(db)
   ensureMemoryEdgesTable(db)
@@ -379,6 +395,10 @@ export function migrateFocusColumns(db: DatabaseSync): void {
 
 export function ensureJobsTable(db: DatabaseSync): void {
   db.exec(JOBS_DDL)
+}
+
+export function ensureSopsTable(db: DatabaseSync): void {
+  db.exec(SOPS_DDL)
 }
 
 export function ensureUsageTable(db: DatabaseSync): void {

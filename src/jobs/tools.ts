@@ -11,10 +11,13 @@ import {
   openDispatchTicket,
 } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
+import type { SopRow } from "../memory/sops.ts"
 import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
+import { WORKER_ROLES, isReadOnlyRole, workerRole, type WorkerRole } from "./roles.ts"
 import type { JobRunner } from "./runner.ts"
 import {
   DEFAULT_STATUS_LIST,
@@ -181,6 +184,19 @@ function clipChars(text: string, max: number): string {
   return text.length <= max ? text : text.slice(text.length - max)
 }
 
+function relevantSops(db: DatabaseSync | undefined, task: string): SopRow[] {
+  if (db === undefined) return []
+  try {
+    return matchSopsForTask(db, { task })
+  } catch {
+    return []
+  }
+}
+
+function roleNote(role: WorkerRole | undefined): string {
+  return role === undefined ? "" : ` (${role} role)`
+}
+
 const STATE_HINTS: Partial<Record<JobState, string>> = {
   lost: "the worker process is gone and never recorded an exit — ctrl restarted while it ran",
   queued: "waiting for a free worker slot — it starts by itself when one exits",
@@ -238,6 +254,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         "Hand a background pi worker a declared task and return immediately with a job id. " +
         "Reading, searching and running tests happen in the worker. The task text must open by declaring " +
         "either read-only (「只读」 or 「不要修改任何文件」) or a manual merge (「手工合并」); " +
+        "a scout or reviewer role is read-only by construction and needs no declaration. " +
         "writing code belongs to self_edit. " +
         "The job runs in the background: you are woken with a " +
         "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
@@ -251,6 +268,14 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           cwd: { type: "string", description: "Working directory for the worker. Default: the agent's workspace." },
           model: { type: "string", description: "Model for the worker. Default: this agent's model." },
           thinking: { type: "string", description: "Thinking budget for the worker: off|low|medium|high|max." },
+          role: {
+            type: "string",
+            enum: [...WORKER_ROLES],
+            description:
+              "Worker role card: scout (read-only recon), builder (full dev toolset) or reviewer " +
+              "(read-only adversarial review that must answer with a structured JSON verdict). " +
+              "Omit it and the worker argv stays byte-identical to the frozen contract.",
+          },
           focus: {
             type: "string",
             description:
@@ -280,7 +305,15 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       async execute(args, ctx) {
         return await guard(async () => {
           const task = typeof args.task === "string" ? args.task : ""
-          const declaration = checkDelegateDeclaration(task)
+          const requestedRole = args.role
+          const role = requestedRole === undefined ? undefined : workerRole(requestedRole)
+          if (requestedRole !== undefined && role === undefined) {
+            return {
+              ok: false,
+              output: `unknown worker role: ${String(requestedRole)} (expected ${WORKER_ROLES.join(" / ")})`,
+            }
+          }
+          const declaration = checkDelegateDeclaration(task, role)
           if (!declaration.ok) {
             return { ok: false, output: declaration.reason }
           }
@@ -292,11 +325,12 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const isolation = await delegateInWorktree({
             cwd: resolve(ctx.cwd, asked === "" ? "." : asked),
             task,
-            mode: args.worktree,
+            mode: args.worktree === undefined && isReadOnlyRole(role) ? "off" : args.worktree,
             agentHome,
             ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
+          const workerTaskText = appendSopsToTask(isolation.task, relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
           const ticket =
             attribution.focusId !== undefined || db === undefined
@@ -305,10 +339,11 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const ticketFocusId = attribution.focusId ?? ticket?.id
           const reply = runner.delegate(
             {
-              task: isolation.task,
+              task: workerTaskText,
               cwd: isolation.cwd,
               ...(typeof args.model === "string" ? { model: args.model } : {}),
               ...(typeof args.thinking === "string" ? { thinking: args.thinking } : {}),
+              ...(role === undefined ? {} : { role }),
               ...(ticketFocusId === undefined ? {} : { focusId: ticketFocusId }),
             },
             ctx.cwd,
@@ -337,11 +372,12 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             )
           }
           const trail = `${note}${worktreeNotes(isolation)}`
+          const roleTrail = roleNote(role)
           if (reply.state === "queued") {
             return {
               ok: true,
               output:
-                `${reply.output} — it is queued and starts on its own when your turn comes; ` +
+                `${reply.output}${roleTrail} — it is queued and starts on its own when your turn comes; ` +
                 `you will be woken when it exits. Do not poll.${trail}`,
             }
           }
@@ -351,7 +387,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (job === undefined || job.state === "running") {
             return {
               ok: true,
-              output: `started job ${reply.id} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
+              output: `started job ${reply.id}${roleTrail} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
             }
           }
           return { ok: true, output: `${renderJobStatus(agentHome, job)}${trail}` }
