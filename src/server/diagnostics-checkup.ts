@@ -18,7 +18,7 @@ export interface DiagnosticsThresholds {
   maxDreamFailureRate: number
   minDreamRunsForRate: number
   maxDreamConsecutiveFailures: number
-  maxUnauditedMerges: number
+  maxRecentUnauditedMerges: number
   maxWorktrees: number
   maxLoopLagP99Ms: number
 }
@@ -30,7 +30,7 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
   maxDreamFailureRate: 0.5,
   minDreamRunsForRate: 3,
   maxDreamConsecutiveFailures: 3,
-  maxUnauditedMerges: 0,
+  maxRecentUnauditedMerges: 0,
   maxWorktrees: 6,
   maxLoopLagP99Ms: 500,
 }
@@ -40,7 +40,7 @@ export type DiagnosticsMetric =
   | "workers.timeoutRate"
   | "dreams.failureRate"
   | "dreams.consecutiveFailures"
-  | "mergeAudit.unaudited"
+  | "mergeAudit.recentUnaudited"
   | "git.worktrees"
   | "loopLag.p99Ms"
 
@@ -97,12 +97,12 @@ export function evaluateDiagnosticsThresholds(
     })
   }
   const audit = snapshot.mergeAudit
-  if (audit.ok && audit.unaudited > thresholds.maxUnauditedMerges) {
+  if (audit.ok && audit.selfEditWindow.unaudited > thresholds.maxRecentUnauditedMerges) {
     breaches.push({
-      metric: "mergeAudit.unaudited",
-      observed: audit.unaudited,
-      threshold: thresholds.maxUnauditedMerges,
-      detail: `未审计合并 ${audit.unaudited} 个（audited=${audit.audited} total=${audit.totalMerges}）`,
+      metric: "mergeAudit.recentUnaudited",
+      observed: audit.selfEditWindow.unaudited,
+      threshold: thresholds.maxRecentUnauditedMerges,
+      detail: `最近 ${audit.selfEditWindow.n} 次自编辑合并里未审计 ${audit.selfEditWindow.unaudited} 个（历史缺口 ${audit.unaudited} 个，audited=${audit.audited} total=${audit.totalMerges}）`,
     })
   }
   if (snapshot.git.worktrees > thresholds.maxWorktrees) {

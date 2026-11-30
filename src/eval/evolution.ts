@@ -387,7 +387,10 @@ async function checkMergeAudit(repoRoot: string, baseBranch: string): Promise<bo
       Number.isFinite(counts.unaudited) &&
       counts.unaudited >= 0 &&
       counts.coverageRatio >= 0 &&
-      counts.coverageRatio <= 1
+      counts.coverageRatio <= 1 &&
+      counts.selfEditAudited + counts.selfEditUnaudited === counts.selfEditMerges &&
+      counts.selfEditWindow.n <= counts.selfEditMerges &&
+      counts.selfEditWindow.unaudited <= counts.selfEditUnaudited
     )
   } catch {
     return false

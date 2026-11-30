@@ -6,7 +6,12 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { SCHEMA_VERSION, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { mergeAuditFor, recordMerge } from "../../src/memory/merge-audit.ts"
+import {
+  MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX,
+  countMergedWithoutAudit,
+  mergeAuditFor,
+  recordMerge,
+} from "../../src/memory/merge-audit.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
 import {
@@ -371,6 +376,13 @@ test("a real apply_proposal merge writes one audit row for the merge commit", as
   assert.ok(stored)
   assert.equal(stored.mergedSha, head)
   assert.equal(stored.mergedBy, "apply_proposal")
+
+  const subject = (await mustGit(repo, ["log", "-1", "--format=%s", head])).trim()
+  assert.equal(subject.startsWith(MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX), true)
+  const counts = await countMergedWithoutAudit(db, { repo })
+  assert.equal(counts.selfEditMerges, 1)
+  assert.equal(counts.selfEditAudited, 1)
+  assert.deepEqual(counts.selfEditWindow, { n: 1, audited: 1, unaudited: 0, coverageRatio: 1 })
 })
 
 test("a refused or failing apply writes no audit row", async () => {

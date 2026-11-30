@@ -7,6 +7,7 @@ import { after, test } from "node:test"
 import { memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
   MERGE_AUDIT_RECENT_WINDOW,
+  MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX,
   MERGE_AUDIT_TABLE,
   countMergedWithoutAudit,
   markBranchDeleted,
@@ -76,7 +77,7 @@ async function makeThreeStateRepo(): Promise<ThreeStateRepo> {
   await mustGit(repo, ["commit", "-q", "-m", "pending work"])
 
   await mustGit(repo, ["checkout", "-q", "main"])
-  await mustGit(repo, ["merge", "--no-ff", "self/merged", "-q", "-m", "merge self/merged"])
+  await mustGit(repo, ["merge", "--no-ff", "self/merged", "-q", "-m", MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + "self/merged"])
   const mergedSha = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
 
   await mustGit(repo, ["checkout", "-q", "-b", "other/landed", "main"])
@@ -113,7 +114,7 @@ async function makeMergeHistoryRepo(count: number): Promise<MergeHistoryRepo> {
     await mustGit(repo, ["add", "-A"])
     await mustGit(repo, ["commit", "-q", "-m", `work ${index}`])
     await mustGit(repo, ["checkout", "-q", "main"])
-    await mustGit(repo, ["merge", "--no-ff", branch, "-q", "-m", `merge ${branch}`])
+    await mustGit(repo, ["merge", "--no-ff", branch, "-q", "-m", MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + branch])
     mergeShas.push((await mustGit(repo, ["rev-parse", "HEAD"])).trim())
     branches.push(branch)
   }
@@ -138,6 +139,10 @@ const ZERO_COUNTS = {
   unaudited: 0,
   coverageRatio: 0,
   recentWindow: { n: 0, audited: 0, coverageRatio: 0 },
+  selfEditMerges: 0,
+  selfEditAudited: 0,
+  selfEditUnaudited: 0,
+  selfEditWindow: { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 },
   liveBranches: { merged_no_audit: 0, empty: 0, unmerged: 0 },
 }
 
@@ -325,9 +330,12 @@ test("countMergedWithoutAudit separates merged, empty and unmerged branches", as
     unaudited: 2,
     coverageRatio: 0,
     recentWindow: { n: 2, audited: 0, coverageRatio: 0 },
+    selfEditMerges: 1,
+    selfEditAudited: 0,
+    selfEditUnaudited: 1,
+    selfEditWindow: { n: 1, audited: 0, unaudited: 1, coverageRatio: 0 },
     liveBranches: { merged_no_audit: 1, empty: 1, unmerged: 1 },
   })
-
   recordMerge(db, {
     mergedSha: fixture.mergedSha,
     proposalId: "20260101T000000Z",
@@ -344,6 +352,10 @@ test("countMergedWithoutAudit separates merged, empty and unmerged branches", as
     unaudited: 1,
     coverageRatio: 0.5,
     recentWindow: { n: 2, audited: 1, coverageRatio: 0.5 },
+    selfEditMerges: 1,
+    selfEditAudited: 1,
+    selfEditUnaudited: 0,
+    selfEditWindow: { n: 1, audited: 1, unaudited: 0, coverageRatio: 1 },
     liveBranches: { merged_no_audit: 0, empty: 1, unmerged: 1 },
   })
 })
@@ -365,6 +377,10 @@ test("an audit row for another sha of the same branch does not hide the gap", as
     unaudited: 2,
     coverageRatio: 0,
     recentWindow: { n: 2, audited: 0, coverageRatio: 0 },
+    selfEditMerges: 1,
+    selfEditAudited: 0,
+    selfEditUnaudited: 1,
+    selfEditWindow: { n: 1, audited: 0, unaudited: 1, coverageRatio: 0 },
     liveBranches: { merged_no_audit: 1, empty: 1, unmerged: 1 },
   })
 })
@@ -375,6 +391,8 @@ test("deleting merged branches does not change the merge history denominator", a
   const before = await countMergedWithoutAudit(db, { repo: fixture.repo })
   assert.equal(before.totalMerges, 6)
   assert.equal(before.unaudited, 6)
+  assert.equal(before.selfEditMerges, 6)
+  assert.deepEqual(before.selfEditWindow, { n: 6, audited: 0, unaudited: 6, coverageRatio: 0 })
   assert.equal(before.liveBranches.merged_no_audit, 6)
 
   for (const branch of fixture.branches.slice(0, 4)) {
@@ -395,6 +413,7 @@ test("deleting merged branches does not change the merge history denominator", a
   assert.equal(afterFullDelete.audited, 0)
   assert.equal(afterFullDelete.unaudited, 6)
   assert.equal(afterFullDelete.coverageRatio, 0)
+  assert.deepEqual(afterFullDelete.selfEditWindow, { n: 6, audited: 0, unaudited: 6, coverageRatio: 0 })
   assert.deepEqual(afterFullDelete.liveBranches, { merged_no_audit: 0, empty: 0, unmerged: 0 })
 })
 
@@ -412,6 +431,10 @@ test("coverage counts audited merges against the whole merge history", async () 
   assert.ok(counts.coverageRatio > 0.32 && counts.coverageRatio < 0.34)
   assert.equal(counts.recentWindow.n, 6)
   assert.equal(counts.recentWindow.audited, 2)
+  assert.equal(counts.selfEditMerges, 6)
+  assert.equal(counts.selfEditAudited, 2)
+  assert.equal(counts.selfEditUnaudited, 4)
+  assert.ok(Math.abs(counts.selfEditWindow.coverageRatio - 2 / 6) < 1e-9)
 })
 
 test("recentWindow falls when the newest merges are unaudited", async () => {
@@ -432,9 +455,71 @@ test("recentWindow falls when the newest merges are unaudited", async () => {
   const recovered = await countMergedWithoutAudit(db, { repo: fixture.repo })
   assert.equal(recovered.audited, 11)
   assert.deepEqual(recovered.recentWindow, { n: 20, audited: 1, coverageRatio: 0.05 })
+  assert.deepEqual(recovered.selfEditWindow, { n: 20, audited: 1, unaudited: 19, coverageRatio: 0.05 })
 
   const narrow = await countMergedWithoutAudit(db, { repo: fixture.repo, recentWindow: 5 })
   assert.deepEqual(narrow.recentWindow, { n: 5, audited: 1, coverageRatio: 0.2 })
+  assert.deepEqual(narrow.selfEditWindow, { n: 5, audited: 1, unaudited: 4, coverageRatio: 0.2 })
+})
+
+test("a merge the user made by hand is not counted as a self-edit leak", async () => {
+  const db = await makeDb()
+  const repo = await scratch("ctrl-merge-audit-user-merge-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  await mustGit(repo, ["config", "user.email", "audit@example.com"])
+  await mustGit(repo, ["config", "user.name", "audit"])
+  await mustGit(repo, ["config", "commit.gpgsign", "false"])
+  await writeFile(path.join(repo, "README.md"), "# repo\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+  await mustGit(repo, ["checkout", "-q", "-b", "feature/manual", "main"])
+  await writeFile(path.join(repo, "manual.txt"), "manual\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "manual work"])
+  await mustGit(repo, ["checkout", "-q", "main"])
+  await mustGit(repo, ["merge", "--no-ff", "feature/manual", "-q", "-m", "merge feature/manual: by hand"])
+
+  const counts = await countMergedWithoutAudit(db, { repo })
+  assert.equal(counts.totalMerges, 1)
+  assert.equal(counts.unaudited, 1)
+  assert.equal(counts.selfEditMerges, 0)
+  assert.equal(counts.selfEditUnaudited, 0)
+  assert.deepEqual(counts.selfEditWindow, { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 })
+})
+
+test("the self-edit window only judges the newest merges so legacy gaps stop alarming", async () => {
+  const db = await makeDb()
+  const fixture = await makeMergeHistoryRepo(MERGE_AUDIT_RECENT_WINDOW + 5)
+  for (let index = 5; index < fixture.branches.length; index += 1) {
+    auditMerge(db, fixture.mergeShas[index], fixture.branches[index])
+  }
+
+  const legacy = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(legacy.selfEditMerges, MERGE_AUDIT_RECENT_WINDOW + 5)
+  assert.equal(legacy.selfEditAudited, MERGE_AUDIT_RECENT_WINDOW)
+  assert.equal(legacy.selfEditUnaudited, 5)
+  assert.deepEqual(legacy.selfEditWindow, {
+    n: MERGE_AUDIT_RECENT_WINDOW,
+    audited: MERGE_AUDIT_RECENT_WINDOW,
+    unaudited: 0,
+    coverageRatio: 1,
+  })
+
+  await mustGit(fixture.repo, ["checkout", "-q", "-b", "self/leak", "main"])
+  await writeFile(path.join(fixture.repo, "leak.txt"), "leak\n", "utf8")
+  await mustGit(fixture.repo, ["add", "-A"])
+  await mustGit(fixture.repo, ["commit", "-q", "-m", "leak work"])
+  await mustGit(fixture.repo, ["checkout", "-q", "main"])
+  await mustGit(fixture.repo, ["merge", "--no-ff", "self/leak", "-q", "-m", MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + "self/leak"])
+
+  const leak = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(leak.selfEditUnaudited, 6)
+  assert.deepEqual(leak.selfEditWindow, {
+    n: MERGE_AUDIT_RECENT_WINDOW,
+    audited: MERGE_AUDIT_RECENT_WINDOW - 1,
+    unaudited: 1,
+    coverageRatio: (MERGE_AUDIT_RECENT_WINDOW - 1) / MERGE_AUDIT_RECENT_WINDOW,
+  })
 })
 
 test("a new unaudited merge drops recentWindow coverage immediately", async () => {
@@ -460,7 +545,7 @@ test("a new unaudited merge drops recentWindow coverage immediately", async () =
   await mustGit(fixture.repo, ["add", "-A"])
   await mustGit(fixture.repo, ["commit", "-q", "-m", "regression work"])
   await mustGit(fixture.repo, ["checkout", "-q", "main"])
-  await mustGit(fixture.repo, ["merge", "--no-ff", "self/regression", "-q", "-m", "merge self/regression"])
+  await mustGit(fixture.repo, ["merge", "--no-ff", "self/regression", "-q", "-m", MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + "self/regression"])
 
   const regressed = await countMergedWithoutAudit(db, { repo: fixture.repo })
   assert.equal(regressed.totalMerges, MERGE_AUDIT_RECENT_WINDOW + 1)

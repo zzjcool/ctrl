@@ -10,6 +10,8 @@ export const MERGE_AUDIT_BRANCH_PREFIX = "self/"
 
 export const MERGE_AUDIT_RECENT_WINDOW = 20
 
+export const MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX = "self-edit: merge "
+
 export type MergeAuditState = "merged_no_audit" | "empty" | "unmerged"
 
 export interface MergeAuditInput {
@@ -42,12 +44,20 @@ export interface MergeAuditRecentWindow {
   coverageRatio: number
 }
 
+export interface MergeAuditSelfEditWindow extends MergeAuditRecentWindow {
+  unaudited: number
+}
+
 export interface MergeAuditCounts {
   totalMerges: number
   audited: number
   unaudited: number
   coverageRatio: number
   recentWindow: MergeAuditRecentWindow
+  selfEditMerges: number
+  selfEditAudited: number
+  selfEditUnaudited: number
+  selfEditWindow: MergeAuditSelfEditWindow
   liveBranches: MergeAuditStateCounts
 }
 
@@ -161,9 +171,13 @@ export async function countMergedWithoutAudit(
   const windowSize = recentWindowSize(opts.recentWindow)
   const audited = auditedShas(db)
   const history = await mergeHistory(repo, base)
-  const auditedMerges = history.filter((sha) => audited.has(sha)).length
+  const auditedMerges = history.filter((entry) => audited.has(entry.sha)).length
   const window = history.slice(0, windowSize)
-  const windowAudited = window.filter((sha) => audited.has(sha)).length
+  const windowAudited = window.filter((entry) => audited.has(entry.sha)).length
+  const selfEdit = history.filter((entry) => entry.subject.startsWith(MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX))
+  const selfEditAudited = selfEdit.filter((entry) => audited.has(entry.sha)).length
+  const selfEditFrame = selfEdit.slice(0, windowSize)
+  const selfEditFrameAudited = selfEditFrame.filter((entry) => audited.has(entry.sha)).length
   return {
     totalMerges: history.length,
     audited: auditedMerges,
@@ -173,6 +187,15 @@ export async function countMergedWithoutAudit(
       n: window.length,
       audited: windowAudited,
       coverageRatio: coverageRatio(windowAudited, window.length),
+    },
+    selfEditMerges: selfEdit.length,
+    selfEditAudited,
+    selfEditUnaudited: selfEdit.length - selfEditAudited,
+    selfEditWindow: {
+      n: selfEditFrame.length,
+      audited: selfEditFrameAudited,
+      unaudited: selfEditFrame.length - selfEditFrameAudited,
+      coverageRatio: coverageRatio(selfEditFrameAudited, selfEditFrame.length),
     },
     liveBranches: await liveBranchCounts(repo, base, prefix, audited),
   }
@@ -200,15 +223,24 @@ function auditedShas(db: DatabaseSync): Set<string> {
   return shas
 }
 
-async function mergeHistory(repo: string, base: string): Promise<string[]> {
-  const result = await git(repo, ["log", "--merges", "--format=%H", base])
+interface MergeHistoryEntry {
+  sha: string
+  subject: string
+}
+
+async function mergeHistory(repo: string, base: string): Promise<MergeHistoryEntry[]> {
+  const result = await git(repo, ["log", "--merges", "--format=%H %s", base])
   if (!result.ok) return []
-  const shas: string[] = []
+  const entries: MergeHistoryEntry[] = []
   for (const line of result.stdout.split("\n")) {
-    const sha = line.trim().toLowerCase()
-    if (sha !== "") shas.push(sha)
+    const row = line.trim()
+    if (row === "") continue
+    const gap = row.indexOf(" ")
+    const sha = (gap === -1 ? row : row.slice(0, gap)).toLowerCase()
+    if (sha === "") continue
+    entries.push({ sha, subject: gap === -1 ? "" : row.slice(gap + 1) })
   }
-  return shas
+  return entries
 }
 
 async function liveBranchCounts(
