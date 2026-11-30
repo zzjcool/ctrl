@@ -12,7 +12,7 @@ import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispat
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
-import { createApplyProposalTool } from "../selfedit/apply.ts"
+import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
 
@@ -74,7 +74,7 @@ export function withSelfEditTicket(
       const task = typeof args.task === "string" ? args.task : ""
       const ticket = db === undefined ? undefined : openDispatchTicket(db, { task, source: "self-edit" })
       const result = await tool.execute(args, ctx)
-      const jobId = deps.gate.activeJobId()
+      const jobId = deps.gate.startedJobIdFor?.(task) ?? deps.gate.activeJobId()
       if (ticket !== undefined && db !== undefined) {
         if (result.ok === true && jobId !== undefined) {
           try {
@@ -107,6 +107,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
           ),
           ...withLongTimeout([
             withFocusSync(createApplyProposalTool({ gate }), opts.memory.handle()),
+            createReverifyProposalTool({ gate }),
           ]),
         ]
       : []),

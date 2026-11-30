@@ -35,7 +35,6 @@
       "src/server/scheduler.ts",
       "src/server/sidecar.ts",
       "src/server/turns.ts",
-      "src/server/ui-only-scope.ts",
       "src/server/wake.ts",
       "src/settings/registry.ts",
       "src/settings/settings.ts",

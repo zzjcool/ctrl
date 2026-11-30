@@ -686,6 +686,7 @@ function worktreeGate(opts: { repo: string; db: DatabaseSync; home: string }): S
     agentHome: opts.home,
     verifyCommands: ["true"],
     worktree: true,
+    maxDevSlots: 1,
     now: () => NOW,
     restart: () => {},
     warn: () => {},

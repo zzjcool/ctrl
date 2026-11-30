@@ -364,7 +364,8 @@ test("a real apply_proposal merge writes one audit row for the merge commit", as
   assert.equal(rows[0].merged_at, NOW.toISOString())
   assert.equal(rows[0].reason, "auto_applied")
   assert.equal(rows[0].verify_result, "typecheck=ok unit=ok e2e=ok contract=ok")
-  assert.equal(rows[0].branch_deleted_at, null)
+  assert.equal(rows[0].branch_deleted_at, NOW.toISOString(), "the merged branch is deleted and the audit says when")
+  assert.equal(await git(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/self/audited"]).then((r) => r.ok), false)
 
   const stored = mergeAuditFor(db, head)
   assert.ok(stored)

@@ -53,6 +53,8 @@ export interface ProposalTestResult {
   attempts?: 1 | 2
   waitedMs?: number
   waitedForJobs?: number
+  flaky?: true
+  firstError?: string
 }
 
 export type ProposalTests = Record<string, ProposalTestResult>
@@ -261,6 +263,8 @@ export function parseProposalTests(raw: unknown): ProposalTests | undefined {
       ...(waitedMs !== undefined ? { waitedMs } : {}),
       ...(waitedForJobs !== undefined ? { waitedForJobs } : {}),
       ...(attempts === 1 || attempts === 2 ? { attempts } : {}),
+      ...(record.flaky === true ? { flaky: true as const } : {}),
+      ...(typeof record.firstError === "string" && record.firstError !== "" ? { firstError: record.firstError } : {}),
     }
   }
   return Object.keys(tests).length > 0 ? tests : undefined

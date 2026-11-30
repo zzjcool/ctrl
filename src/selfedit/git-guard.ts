@@ -127,7 +127,19 @@ export function inspectHooksDirectory(hooksDir: string): GitPropertyViolation[] 
   }))
 }
 
-export function configViolations(entries: GitConfigEntry[]): GitPropertyViolation[] {
+export interface ConfigViolationOptions {
+  localOrigin?: string
+}
+
+export function localConfigOrigin(commonDir: string): string {
+  return `file:${resolve(commonDir, "config")}`
+}
+
+export function configViolations(
+  entries: GitConfigEntry[],
+  opts: ConfigViolationOptions = {},
+): GitPropertyViolation[] {
+  const local = opts.localOrigin
   const violations: GitPropertyViolation[] = []
   for (const entry of entries) {
     if (entry.key === "core.hookspath") {
@@ -146,10 +158,20 @@ export function configViolations(entries: GitConfigEntry[]): GitPropertyViolatio
       })
       continue
     }
-    if (entry.key === "include.path" || entry.key.startsWith("includeif.")) {
+    if (entry.key === "include.path") {
+      if (local !== undefined && entry.origin !== local) continue
       violations.push({
         property: "include",
-        message: `config: ${entry.key} is set in ${entry.origin}, and ${entry.key.startsWith("includeif.") ? "includeIf" : "include"} is not allowed — it pulls arbitrary core.hooksPath and core.fsmonitor values in from another file`,
+        message:
+          `config: include.path is set in ${entry.origin}, and include is not allowed in the repository config — it ` +
+          "pulls arbitrary core.hooksPath and core.fsmonitor values in from another file (a user level include is ignored)",
+      })
+      continue
+    }
+    if (entry.key.startsWith("includeif.")) {
+      violations.push({
+        property: "include",
+        message: `config: ${entry.key} is set in ${entry.origin}, and includeIf is not allowed — it pulls arbitrary core.hooksPath and core.fsmonitor values in from another file`,
       })
     }
   }
@@ -174,7 +196,9 @@ export async function inspectGitProperties(repo: string): Promise<GitPropertyVio
   const hooksDir = join(commonDir, "hooks")
   const violations = inspectHooksDirectory(hooksDir)
   try {
-    violations.push(...configViolations(await readGitConfigEntries(repo)))
+    violations.push(
+      ...configViolations(await readGitConfigEntries(repo), { localOrigin: localConfigOrigin(commonDir) }),
+    )
   } catch (error) {
     violations.push({ property: "config", message: `config: ${errorMessage(error)}` })
   }

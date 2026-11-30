@@ -135,6 +135,15 @@ export async function gitWorktreeAdd(repo: string, worktree: string, branch: str
   return await git(repo, ["worktree", "add", "-b", branch, worktree, "HEAD"], opts)
 }
 
+export async function gitWorktreeAddDetached(
+  repo: string,
+  worktree: string,
+  ref: string,
+  opts: GitOptions = {},
+): Promise<CommandResult> {
+  return await git(repo, ["worktree", "add", "--detach", worktree, ref], opts)
+}
+
 export async function gitWorktreeRemove(repo: string, worktree: string, opts: GitOptions = {}): Promise<CommandResult> {
   return await git(repo, ["worktree", "remove", "--force", worktree], opts)
 }
@@ -275,6 +284,26 @@ export async function gitMergeNoFf(
   opts: GitOptions = {},
 ): Promise<CommandResult> {
   return await git(repo, ["merge", "--no-ff", branch, "-m", message], opts)
+}
+
+export async function gitMergeFfOnly(repo: string, ref: string, opts: GitOptions = {}): Promise<CommandResult> {
+  return await git(repo, ["merge", "--ff-only", ref], opts)
+}
+
+export async function gitIsAncestor(repo: string, ancestor: string, descendant: string, opts: GitOptions = {}): Promise<boolean | undefined> {
+  const result = await git(repo, ["merge-base", "--is-ancestor", ancestor, descendant], opts)
+  if (result.code === 0) return true
+  if (!result.timedOut && result.code === 1) return false
+  return undefined
+}
+
+export async function gitMergedBranches(repo: string, base: string, prefix: string, opts: GitOptions = {}): Promise<string[]> {
+  const result = await git(repo, ["for-each-ref", `--merged=${base}`, "--format=%(refname:short)", `refs/heads/${prefix}`], opts)
+  if (!result.ok) return []
+  return result.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
 }
 
 export async function gitDeleteBranch(repo: string, branch: string, opts: GitOptions = {}): Promise<CommandResult> {

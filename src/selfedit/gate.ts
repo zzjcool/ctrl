@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
-import { recordMerge } from "../memory/merge-audit.ts"
+import { markBranchDeleted, recordMerge } from "../memory/merge-audit.ts"
 import type { MergeAuditInput } from "../memory/merge-audit.ts"
 import {
   claimPendingEdit,
@@ -22,6 +22,7 @@ import type { PendingEditPhase, PendingEditRow } from "../memory/pending-edits.t
 import { recordProposalEvidence, syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import {
   DEFAULT_PROPOSAL_LIMIT,
+  MAX_PROPOSAL_LIMIT,
   NO_CHANGES_ERROR,
   createProposal,
   failingTests,
@@ -43,8 +44,14 @@ import type {
 } from "../memory/proposals.ts"
 import { readAutoApplyConfig } from "../server/auto-apply.ts"
 import { registerTask } from "../server/task-registry.ts"
-import { uiOnlyScope } from "../server/ui-only-scope.ts"
-import { PACKAGE_JSON, manualMergeDecision, parseNameStatus, touchesPackageJson } from "./apply.ts"
+import {
+  PACKAGE_JSON,
+  autonomyTierHint,
+  manualMergeDecision,
+  parseNameStatus,
+  protectedListText,
+  touchesPackageJson,
+} from "./apply.ts"
 import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
 import {
   git,
@@ -54,19 +61,24 @@ import {
   gitCheckout,
   gitCommit,
   gitCreateBranch,
-  gitWorktreeAdd,
-  gitWorktreeForBranch,
-  gitWorktreePrune,
-  gitWorktreeRemove,
   gitDeleteBranch,
   gitDiff,
   gitDiffNameStatus,
   gitDiffStat,
   gitHasStagedChanges,
+  gitIsAncestor,
+  gitMergeFfOnly,
   gitMergeNoFf,
+  gitMergedBranches,
   gitRevParse,
   gitShowFile,
   gitStatusPorcelain,
+  gitWorktreeAdd,
+  gitWorktreeAddDetached,
+  gitWorktreeForBranch,
+  gitWorktreeList,
+  gitWorktreePrune,
+  gitWorktreeRemove,
   errorMessage,
   runCommand,
 } from "./git.ts"
@@ -131,6 +143,10 @@ export const STARTING_PLACEHOLDER_GRACE_MS = 60_000
 
 export const MAX_RESTART_DEFERRALS = 60
 
+export const DEFAULT_MAX_DEV_SLOTS = 3
+
+export const MAX_REMEMBERED_STARTS = 32
+
 export interface RestartState {
   pending: boolean
   deferred?: { count: number; max: number }
@@ -170,6 +186,26 @@ export interface SelfEditGateOptions {
   experience?: ExperienceRunner
   worktree?: boolean
   audit?: MergeRecorder
+  maxDevSlots?: number
+  reviewer?: ProposalReviewer
+}
+
+export interface ProposalReviewInput {
+  proposal: Proposal
+  entries: DiffEntry[]
+}
+
+export interface ProposalReview {
+  ok: boolean
+  reason?: string
+}
+
+export type ProposalReviewer = (input: ProposalReviewInput) => Promise<ProposalReview>
+
+export interface BranchGcResult {
+  pruned: boolean
+  deleted: string[]
+  kept: string[]
 }
 
 export interface GateWait {
@@ -266,6 +302,8 @@ export function workerTask(task: string, repoRoot: string, branch: string): stri
     `你在 ${repoRoot} 的 ${branch} 分支上工作；只改源码和测试；` +
     `不要动 .git、不要改 package.json 的 scripts、不要碰仓库外的文件；` +
     `改了测试必须在 commit message 里说明理由。` +
+    `\n受保护路径（改动会被标成人工合并，尽量避开）：${protectedListText()}；tests/** 下不要删除或移出既有测试。` +
+    `\n本次任务的自治档位：${autonomyTierHint()}。` +
     `\n改前端（src/web/public）必须遵循仓库根目录的 DESIGN.md。`
   )
 }
@@ -288,9 +326,12 @@ export class SelfEditGate {
   private readonly now: () => Date
   private readonly audit: MergeRecorder
   private readonly experience: ExperienceRunner
+  private readonly maxDevSlots: number
+  private readonly reviewer: ProposalReviewer | undefined
   private readonly pending = new Map<string, PendingEdit>()
   private readonly settling = new Map<string, PendingEdit>()
   private readonly starting = new Set<string>()
+  private readonly startedJobs = new Map<string, string>()
   private staleCleanup: Promise<void> | undefined
   private mergeTail: Promise<unknown> = Promise.resolve()
   private mergeWaiters = 0
@@ -325,23 +366,26 @@ export class SelfEditGate {
     this.now = opts.now ?? (() => new Date())
     this.audit = opts.audit ?? recordMerge
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
+    this.maxDevSlots = devSlotCount(opts.maxDevSlots)
+    this.reviewer = opts.reviewer
   }
 
-  private async requireGitGuard(id: string): Promise<void> {
+  private async requireGitGuard(id: string, verb = "applied"): Promise<void> {
+    const label = id === "start" ? "self_edit" : `proposal ${id}`
     let violations: GitPropertyViolation[]
     try {
       violations = await inspectGitProperties(this.repoRoot)
     } catch (error) {
       throw new GateError(
         409,
-        `proposal ${id} cannot be applied: the .git properties of ${this.repoRoot} could not be inspected: ${errorMessage(error)}`,
+        `${label} cannot be ${verb}: the .git properties of ${this.repoRoot} could not be inspected: ${errorMessage(error)}`,
       )
     }
     if (violations.length === 0) return
     for (const violation of violations) this.warn(`.git guard: ${violation.message}`)
     throw new GateError(
       409,
-      `proposal ${id} cannot be applied: the .git directory of ${this.repoRoot} violates ${violations.length} guard ${violations.length === 1 ? "property" : "properties"} — ${violations.map((violation) => violation.message).join("; ")}`,
+      `${label} cannot be ${verb}: the .git directory of ${this.repoRoot} violates ${violations.length} guard ${violations.length === 1 ? "property" : "properties"} — ${violations.map((violation) => violation.message).join("; ")}`,
     )
   }
 
@@ -357,34 +401,48 @@ export class SelfEditGate {
     return this.mergeWaiters > 0
   }
 
-  private busySource(opts: { ignoreJobId?: string; ignoreMerging?: boolean } = {}): string | undefined {
+  private activeDevSlots(ignoreJobId?: string): string[] {
+    const slots: string[] = []
+    const seen = new Set<string>()
+    const add = (jobId: string): void => {
+      if (jobId === ignoreJobId || seen.has(jobId)) return
+      seen.add(jobId)
+      slots.push(jobId)
+    }
     for (const [jobId, pending] of this.pending) {
-      if (jobId === opts.ignoreJobId) continue
       if (this.isStalePending(jobId, pending)) continue
-      return jobId
+      add(jobId)
     }
-    for (const jobId of this.settling.keys()) {
-      if (jobId !== opts.ignoreJobId) return jobId
-    }
-    for (const jobId of this.starting) {
-      if (jobId !== opts.ignoreJobId) return jobId
-    }
-    if (opts.ignoreMerging !== true && this.merging) return MERGING_LABEL
+    for (const jobId of this.settling.keys()) add(jobId)
+    for (const jobId of this.starting) add(jobId)
     const db = this.db
-    if (db === undefined) return undefined
+    if (db === undefined) return slots
     try {
-      return listPendingEdits(db).find((row) => row.jobId !== opts.ignoreJobId && !this.isStalePendingJob(row.jobId))?.jobId
+      for (const row of listPendingEdits(db)) {
+        if (this.isStalePendingJob(row.jobId)) continue
+        add(row.jobId)
+      }
     } catch (error) {
       this.warn(`could not read self_edit_pending: ${errorMessage(error)}`)
-      return undefined
     }
+    return slots
+  }
+
+  private busySource(opts: { ignoreJobId?: string; ignoreMerging?: boolean } = {}): string | undefined {
+    const slot = this.activeDevSlots(opts.ignoreJobId)[0]
+    if (slot !== undefined) return slot
+    if (opts.ignoreMerging !== true && this.merging) return MERGING_LABEL
+    return undefined
   }
 
   activeJobId(): string | undefined {
-    for (const [jobId, pending] of this.pending) {
-      if (!this.isStalePending(jobId, pending)) return jobId
-    }
-    return this.settling.keys().next().value
+    return this.activeDevSlots()[0] ?? this.settling.keys().next().value
+  }
+
+  startedJobIdFor(task: string): string | undefined {
+    const key = task.trim()
+    if (key === "") return undefined
+    return this.startedJobs.get(key)
   }
 
   claims(jobId: string): boolean {
@@ -434,9 +492,24 @@ export class SelfEditGate {
     const trimmed = task.trim()
     if (trimmed === "") return { ok: false, output: "self_edit requires a non-empty task" }
     await this.reclaimStale()
-    const busy = this.busySource()
-    if (busy !== undefined) {
-      return { ok: false, output: `a self-edit job is still running (${busy}) — wait for its proposal` }
+    try {
+      await this.requireGitGuard("start", "started")
+    } catch (error) {
+      return { ok: false, output: errorMessage(error) }
+    }
+    if (this.useWorktree) {
+      const slots = this.activeDevSlots()
+      if (slots.length >= this.maxDevSlots) {
+        return {
+          ok: false,
+          output: `a self-edit job is still running (${slots.join(", ")}) — ${slots.length}/${this.maxDevSlots} worktree slots are busy, wait for one of their proposals`,
+        }
+      }
+    } else {
+      const busy = this.busySource()
+      if (busy !== undefined) {
+        return { ok: false, output: `a self-edit job is still running (${busy}) — wait for its proposal` }
+      }
     }
 
     const status = await gitStatusPorcelain(this.repoRoot)
@@ -515,6 +588,7 @@ export class SelfEditGate {
     const pending: PendingEdit = { ...claim, jobId: reply.id, phase: "running" }
     this.promotePending(placeholder, pending)
     this.pending.set(reply.id, pending)
+    this.rememberStart(trimmed, reply.id)
 
     return {
       ok: true,
@@ -904,10 +978,12 @@ export class SelfEditGate {
         `proposal ${id} was built on ${proposal.base}, but this gate merges into ${this.baseBranch} — it cannot be applied`,
       )
     }
-    const running = this.busySource({
-      ...(opts.ownJobId !== undefined ? { ignoreJobId: opts.ownJobId } : {}),
-      ignoreMerging: true,
-    })
+    const running = !this.useWorktree
+      ? this.busySource({
+          ...(opts.ownJobId !== undefined ? { ignoreJobId: opts.ownJobId } : {}),
+          ignoreMerging: true,
+        })
+      : undefined
     if (running !== undefined) throw new GateError(409, `a self-edit job is still running (${running})`)
 
     await this.requireGitGuard(id)
@@ -934,16 +1010,20 @@ export class SelfEditGate {
     const violation = await this.protection(proposal)
     if (violation !== undefined) throw new GateError(409, `proposal ${id} ${violation} — refusing to merge`)
 
-    const checkout = await gitCheckout(this.repoRoot, this.baseBranch)
-    if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
+    const integration = await this.integrate(proposal)
+    let mergedCommit = integration.mergedCommit
+    if (mergedCommit === undefined) {
+      const checkout = await gitCheckout(this.repoRoot, this.baseBranch)
+      if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
 
-    const merge = await gitMergeNoFf(this.repoRoot, proposal.branch, `self-edit: merge ${proposal.branch}`)
-    if (!merge.ok) {
-      await git(this.repoRoot, ["merge", "--abort"])
-      throw new GateError(409, `merge of ${proposal.branch} failed: ${clip(merge.stderr)}`)
+      const merge = await gitMergeNoFf(this.repoRoot, proposal.branch, `self-edit: merge ${proposal.branch}`)
+      if (!merge.ok) {
+        await git(this.repoRoot, ["merge", "--abort"])
+        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip(merge.stderr)}`)
+      }
+      mergedCommit = await gitRevParse(this.repoRoot, "HEAD")
     }
 
-    const mergedCommit = await gitRevParse(this.repoRoot, "HEAD")
     const at = this.now().toISOString()
     if (mergedCommit !== undefined) {
       this.recordAudit(db, {
@@ -953,7 +1033,7 @@ export class SelfEditGate {
         mergedBy: APPLY_MERGED_BY,
         mergedAt: at,
         reason: proposal.reason ?? null,
-        verifyResult: verifySummary(proposal.tests),
+        verifyResult: integration.verifyResult ?? verifySummary(proposal.tests),
       })
     }
     const stored =
@@ -963,12 +1043,105 @@ export class SelfEditGate {
         appliedAt: at,
         ...(mergedCommit !== undefined ? { mergedCommit } : {}),
       }) ?? proposal
+    await this.cleanupMerged(db, proposal.branch, mergedCommit, at)
     try {
       writeMeta(db, META_PENDING_WAKE, pendingWakeText(id))
     } catch (error) {
       this.warn(`could not queue the post-apply wake for ${id}: ${errorMessage(error)}`)
     }
     return stored
+  }
+
+  private async integrate(proposal: Proposal): Promise<{ mergedCommit?: string; verifyResult?: string }> {
+    const ancestor = await gitIsAncestor(this.repoRoot, this.baseBranch, proposal.branch)
+    if (ancestor === undefined) {
+      throw new GateError(409, `cannot compare ${proposal.branch} with ${this.baseBranch}`)
+    }
+    if (ancestor) return {}
+    const dir = mkdtempSync(join(tmpdir(), "ctrl-merge-queue-"))
+    const root = join(dir, "tree")
+    try {
+      const added = await gitWorktreeAddDetached(this.repoRoot, root, this.baseBranch)
+      if (!added.ok) throw new GateError(409, `could not create the integration worktree: ${clip(added.stderr)}`)
+      this.linkSupport(root)
+      const merge = await gitMergeNoFf(root, proposal.branch, `self-edit: merge ${proposal.branch}`)
+      if (!merge.ok) {
+        await git(root, ["merge", "--abort"])
+        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip(merge.stderr)}`)
+      }
+      const tests = await this.verify(root)
+      if (!fourGreen(tests)) {
+        const failing = failingTests(tests)
+        const detail = failing.length === 0 ? "no verification results" : failing.join(", ")
+        this.warn(
+          `merge queue ${proposal.id}: the integration verification on ${this.baseBranch} failed (${detail}) — ${this.baseBranch} was left untouched`,
+        )
+        throw new GateError(
+          409,
+          `proposal ${proposal.id} failed the integration verification on ${this.baseBranch}: ${detail}`,
+        )
+      }
+      const integrated = await gitRevParse(root, "HEAD")
+      if (integrated === undefined) {
+        throw new GateError(409, `cannot resolve the integration commit of ${proposal.branch}`)
+      }
+      const checkout = await gitCheckout(this.repoRoot, this.baseBranch)
+      if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
+      const landed = await gitMergeFfOnly(this.repoRoot, integrated)
+      if (!landed.ok) {
+        throw new GateError(
+          409,
+          `the integration commit ${integrated} could not land on ${this.baseBranch}: ${clip(landed.stderr)}`,
+        )
+      }
+      return { mergedCommit: integrated, verifyResult: `integration ${verifySummary(tests)}` }
+    } finally {
+      await this.dropIntegration(root, dir)
+    }
+  }
+
+  private async cleanupMerged(
+    db: DatabaseSync,
+    branch: string,
+    mergedCommit: string | undefined,
+    at: string,
+  ): Promise<void> {
+    try {
+      await this.removeWorktreeFor(branch)
+    } catch (error) {
+      this.warn(`could not remove the worktree of ${branch}: ${errorMessage(error)}`)
+    }
+    let deleted = false
+    try {
+      if (await gitBranchExists(this.repoRoot, branch)) {
+        const result = await gitDeleteBranch(this.repoRoot, branch)
+        deleted = result.ok
+        if (!result.ok) this.warn(`could not delete ${branch}: ${clip(result.stderr)}`)
+      }
+    } catch (error) {
+      this.warn(`could not delete ${branch}: ${errorMessage(error)}`)
+    }
+    if (!deleted || mergedCommit === undefined) return
+    try {
+      markBranchDeleted(db, mergedCommit, at)
+    } catch (error) {
+      this.warn(`could not mark ${branch} as deleted in the merge audit: ${errorMessage(error)}`)
+    }
+  }
+
+  private async dropIntegration(root: string, dir: string): Promise<void> {
+    let removed = true
+    if (existsSync(root)) {
+      const result = await gitWorktreeRemove(this.repoRoot, root)
+      removed = result.ok
+      if (!result.ok) this.warn(`could not remove the integration worktree ${root}: ${clip(result.stderr ?? "")}`)
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch (error) {
+      this.warn(`could not remove ${dir}: ${errorMessage(error)}`)
+    }
+    if (!removed) await gitWorktreePrune(this.repoRoot)
   }
 
   private recordAudit(db: DatabaseSync, input: MergeAuditInput): void {
@@ -1242,12 +1415,20 @@ export class SelfEditGate {
       return proposal
     }
     if (!fourGreen(tests)) return skip("not every verify slot is green")
-    const violation = await this.protection(proposal)
-    if (violation !== undefined) return skip(violation)
     const listing = await gitDiffNameStatus(this.repoRoot, pending.base, pending.branch)
     if (!listing.ok) return skip(`cannot read the diff of ${pending.branch}: ${clip(listing.stderr)}`)
-    const scope = uiOnlyScope(parseNameStatus(listing.stdout))
-    if (!scope.ok) return skip(scope.reason ?? "the diff is not ui-only")
+    const entries = parseNameStatus(listing.stdout)
+    const decision = await this.manualMergeOf(entries, pending.base, pending.branch)
+    if (decision.manual) return skip(decision.notice)
+    const tier = decision.tier
+    if (tier === 1) {
+      const reviewer = this.reviewer
+      if (reviewer === undefined) return skip("tier 1 requires reviewer")
+      const review = await reviewer({ proposal, entries })
+      if (!review.ok) return skip(`tier 1 reviewer refused: ${review.reason ?? "no reason"}`)
+    } else if (tier !== 0) {
+      return skip(`tier ${tier} is not auto-mergeable`)
+    }
     const status = await gitStatusPorcelain(this.repoRoot)
     if (!status.ok) return skip(`cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
     if (status.stdout.trim() !== "") return skip("the workspace is not clean")
@@ -1262,9 +1443,101 @@ export class SelfEditGate {
     } catch (error) {
       this.warn(`could not sync the focus of auto-applied ${applied.id}: ${errorMessage(error)}`)
     }
-    this.warn(`auto-apply ${proposal.id} (ui-only, four-green)`)
+    this.warn(`auto-apply ${proposal.id} (${tier === 0 ? "ui-only" : `tier ${tier}`}, four-green)`)
     this.scheduleRestart()
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
+  }
+
+  async reverify(id: string): Promise<Proposal> {
+    const task = registerTask("promote")
+    try {
+      return await this.serializeMerge(() => this.reverifyOnce(id))
+    } finally {
+      task.unregister()
+    }
+  }
+
+  private async reverifyOnce(id: string): Promise<Proposal> {
+    const db = this.requireDb()
+    const proposal = this.requireProposal(id)
+    if (proposal.status === "applied") throw new GateError(409, `proposal ${id} is already applied`)
+    if (proposal.status === "discarded") throw new GateError(409, `proposal ${id} is discarded`)
+    if (!(await gitBranchExists(this.repoRoot, proposal.branch))) {
+      throw new GateError(409, `branch ${proposal.branch} no longer exists`)
+    }
+    const status = await gitStatusPorcelain(this.repoRoot)
+    if (!status.ok) throw new GateError(409, `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
+    if (status.stdout.trim() !== "") {
+      throw new GateError(409, "the workspace is not clean — commit or stash the changes before reverify")
+    }
+    const dir = mkdtempSync(join(tmpdir(), "ctrl-reverify-"))
+    const root = join(dir, "tree")
+    try {
+      const added = await gitWorktreeAddDetached(this.repoRoot, root, proposal.branch)
+      if (!added.ok) {
+        throw new GateError(409, `could not create a worktree for ${proposal.branch}: ${clip(added.stderr)}`)
+      }
+      this.linkSupport(root)
+      const tests = await this.verify(root)
+      const green = fourGreen(tests)
+      const head = await gitRevParse(root, "HEAD")
+      const at = this.now().toISOString()
+      const patch: ProposalPatch = {
+        tests,
+        status: green ? "open" : "failed",
+        reason: green ? "green" : "verification_failed",
+        ...(green ? { endedAt: "" } : { endedAt: at }),
+        ...(green && head !== undefined ? { verifiedHeadSha: head } : {}),
+        ...(green
+          ? { error: null }
+          : { error: `reverify failed: ${failingTests(tests).join(", ") || "no verification results"}` }),
+      }
+      const stored = updateProposal(db, id, patch)
+      if (stored === undefined) throw new GateError(404, `no such proposal: ${id}`)
+      return stored
+    } finally {
+      await this.dropIntegration(root, dir)
+    }
+  }
+
+  async gcBranches(): Promise<BranchGcResult> {
+    const pruned = await gitWorktreePrune(this.repoRoot)
+    const result: BranchGcResult = { pruned: pruned.ok, deleted: [], kept: [] }
+    const active = new Set<string>()
+    const worktrees = await gitWorktreeList(this.repoRoot)
+    for (const entry of worktrees ?? []) {
+      if (entry.branch !== undefined) active.add(entry.branch)
+    }
+    const protectedBranches = new Set<string>()
+    for (const pending of this.pending.values()) protectedBranches.add(pending.branch)
+    for (const pending of this.settling.values()) protectedBranches.add(pending.branch)
+    const db = this.db
+    if (db !== undefined) {
+      try {
+        for (const status of ["open", "failed"] as const) {
+          for (const proposal of listProposals(db, { status, limit: MAX_PROPOSAL_LIMIT })) {
+            protectedBranches.add(proposal.branch)
+          }
+        }
+      } catch (error) {
+        this.warn(`branch gc could not read the open proposals: ${errorMessage(error)}`)
+      }
+    }
+    const current = await gitBranch(this.repoRoot)
+    for (const branch of await gitMergedBranches(this.repoRoot, this.baseBranch, SELF_BRANCH_PREFIX)) {
+      if (branch === current || active.has(branch) || protectedBranches.has(branch)) {
+        result.kept.push(branch)
+        continue
+      }
+      const deleted = await gitDeleteBranch(this.repoRoot, branch)
+      if (deleted.ok) {
+        result.deleted.push(branch)
+        continue
+      }
+      this.warn(`branch gc could not delete ${branch}: ${clip(deleted.stderr)}`)
+      result.kept.push(branch)
+    }
+    return result
   }
 
   private async verify(cwd: string = this.repoRoot): Promise<ProposalTests> {
@@ -1321,7 +1594,14 @@ export class SelfEditGate {
     const first = await this.runVerify(command, cwd)
     if (first.ok || !retry) return { ...first, ...waited, attempts: 1 }
     const second = await this.runVerify(command, cwd)
-    return { ...second, ...waited, attempts: 2 }
+    if (!second.ok) return { ...second, ...waited, attempts: 2 }
+    return {
+      ...second,
+      ...waited,
+      attempts: 2,
+      flaky: true,
+      ...(first.output !== undefined ? { firstError: first.output } : {}),
+    }
   }
 
   private async runVerify(command: string, cwd: string = this.repoRoot): Promise<ProposalTestResult> {
@@ -1350,6 +1630,16 @@ export class SelfEditGate {
     const result = await gitDiffStat(this.repoRoot, pending.base, pending.branch)
     const text = result.stdout.trim()
     return result.ok && text !== "" ? text : undefined
+  }
+
+  private rememberStart(task: string, jobId: string): void {
+    this.startedJobs.delete(task)
+    this.startedJobs.set(task, jobId)
+    while (this.startedJobs.size > MAX_REMEMBERED_STARTS) {
+      const oldest = this.startedJobs.keys().next().value
+      if (oldest === undefined) break
+      this.startedJobs.delete(oldest)
+    }
   }
 
   private jobSummary(jobId: string): string | undefined {
@@ -1787,4 +2077,9 @@ function withFailCount(found: string[], lines: string[]): string[] {
 function clip(text: string, max = 500): string {
   const flat = text.trim()
   return flat.length <= max ? flat : flat.slice(0, max)
+}
+
+function devSlotCount(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 1) return DEFAULT_MAX_DEV_SLOTS
+  return Math.floor(value)
 }
