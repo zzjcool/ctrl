@@ -1,0 +1,283 @@
+import assert from "node:assert/strict"
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { DatabaseSync } from "node:sqlite"
+import { after, test } from "node:test"
+import { newJobId, writeJobMeta } from "../../src/jobs/store.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { git, gitBranchExists } from "../../src/selfedit/git.ts"
+import { runDailyCheckup } from "../../src/server/diagnostics-checkup.ts"
+import { WORKTREE_GC_INTERVAL_MS, runScheduledWorktreeGc } from "../../src/server/worktree-gc.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+const srcDir = path.join(repoRoot, "src")
+
+const NOW = new Date(2026, 11, 1, 6, 40, 0)
+
+const dirs: string[] = []
+const dbs: DatabaseSync[] = []
+
+after(async () => {
+  for (const db of dbs) {
+    try {
+      db.close()
+    } catch {}
+  }
+  for (const dir of dirs) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+    } catch {}
+  }
+})
+
+async function scratch(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
+
+async function scratchUnderTmp(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join("/tmp", prefix))
+  dirs.push(dir)
+  return dir
+}
+
+async function mustGit(repo: string, args: string[]): Promise<string> {
+  const result = await git(repo, args)
+  assert.equal(result.ok, true, `git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.stdout
+}
+
+async function makeRepo(): Promise<string> {
+  const repo = await scratch("ctrl-gcs-repo-")
+  await mustGit(repo, ["init", "-q", "-b", "main"])
+  await mustGit(repo, ["config", "user.email", "gcs@example.com"])
+  await mustGit(repo, ["config", "user.name", "gcs"])
+  await mustGit(repo, ["config", "commit.gpgsign", "false"])
+  await writeFile(path.join(repo, "README.md"), "# gcs\n", "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", "init"])
+  return repo
+}
+
+async function makeDb(): Promise<DatabaseSync> {
+  const home = await scratch("ctrl-gcs-db-")
+  const db = openMemoryDb(memoryDbPath(home))
+  dbs.push(db)
+  return db
+}
+
+async function mergedBranchWorktree(repo: string, branch: string, file: string): Promise<string> {
+  await mustGit(repo, ["checkout", "-q", "-b", branch])
+  await writeFile(path.join(repo, file), `${branch}\n`, "utf8")
+  await mustGit(repo, ["add", "-A"])
+  await mustGit(repo, ["commit", "-q", "-m", `edit ${branch}`])
+  await mustGit(repo, ["checkout", "-q", "main"])
+  await mustGit(repo, ["merge", "-q", "--no-ff", branch, "-m", `merge ${branch}`])
+  const dir = path.join(await scratchUnderTmp("ctrl-gcs-wt-"), "tree")
+  await mustGit(repo, ["worktree", "add", dir, branch])
+  return realpathSync(dir)
+}
+
+function runningJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): void {
+  const id = newJobId(now, "gcsjob")
+  writeJobMeta(agentHome, {
+    id,
+    task: "hold the worktree while the sweep is due",
+    cwd: worktree,
+    model: "test",
+    thinking: "off",
+    startedAt: now.toISOString(),
+    pid: process.pid,
+    worktree,
+    branch,
+    repoRoot: repo,
+  })
+}
+
+function queuedJobMeta(agentHome: string, now: Date): void {
+  const id = newJobId(now, "gcsque")
+  writeJobMeta(agentHome, {
+    id,
+    task: "queued behind a running job",
+    cwd: agentHome,
+    model: "test",
+    thinking: "off",
+    pid: 0,
+    queuedAt: now.getTime(),
+  })
+}
+
+function listTsFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) listTsFiles(full, out)
+    else if (entry.isFile() && full.endsWith(".ts")) out.push(full)
+  }
+  return out
+}
+
+function callSites(name: string): string[] {
+  const needle = `await ${name}(`
+  const found: string[] = []
+  for (const file of listTsFiles(srcDir)) {
+    if (readFileSync(file, "utf8").includes(needle)) found.push(path.relative(repoRoot, file))
+  }
+  return found.sort()
+}
+
+test("the worktree sweep has a production caller and the branch gc uses the same sweep", () => {
+  assert.deepEqual(
+    callSites("runScheduledWorktreeGc"),
+    ["src/server/diagnostics-checkup.ts"],
+    "the scheduled sweep must be awaited from the checkup, not only from tests",
+  )
+  assert.deepEqual(
+    callSites("sweepWorktrees"),
+    ["src/selfedit/gate.ts", "src/server/worktree-gc.ts"],
+    "gcBranches must sweep through the shared implementation",
+  )
+})
+
+test("the scheduled sweep reclaims an idle merged worktree and then stays inside its interval", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const agentHome = await scratch("ctrl-gcs-home-")
+  const warnings: string[] = []
+  const first = await mergedBranchWorktree(repo, "self/gcs-one", "one.txt")
+
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.equal(swept.ran, true)
+  assert.equal(swept.reason, "swept")
+  assert.deepEqual(swept.reclaimed, [first])
+  assert.deepEqual(swept.deleted, ["self/gcs-one"])
+  assert.equal(existsSync(first), false, "the merged worktree is reclaimed without a human")
+  assert.equal(await gitBranchExists(repo, "self/gcs-one"), false)
+
+  const second = await mergedBranchWorktree(repo, "self/gcs-two", "two.txt")
+  const early = await runScheduledWorktreeGc({
+    db,
+    agentHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS - 60_000),
+    warn: (message) => warnings.push(message),
+  })
+  assert.equal(early.ran, false)
+  assert.equal(early.reason, "throttled")
+  assert.deepEqual(early.reclaimed, [])
+  assert.equal(existsSync(second), true, "inside the interval the sweep does not even look")
+
+  const later = await runScheduledWorktreeGc({
+    db,
+    agentHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS + 60_000),
+    warn: (message) => warnings.push(message),
+  })
+  assert.equal(later.ran, true)
+  assert.deepEqual(later.reclaimed, [second])
+  assert.equal(existsSync(second), false)
+})
+
+test("the scheduled sweep skips everything while a job is running or queued", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const agentHome = await scratch("ctrl-gcs-busy-home-")
+  const real = await mergedBranchWorktree(repo, "self/gcs-busy", "busy.txt")
+  runningJobMeta(agentHome, real, "self/gcs-busy", repo, NOW)
+
+  const busy = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW })
+  assert.equal(busy.ran, false)
+  assert.equal(busy.reason, "in-flight")
+  assert.deepEqual(busy.reclaimed, [])
+  assert.equal(existsSync(path.join(real, "busy.txt")), true, "a running job keeps its tree")
+  assert.equal(await gitBranchExists(repo, "self/gcs-busy"), true)
+
+  await mustGit(repo, ["worktree", "remove", "--force", real])
+  const otherHome = await scratch("ctrl-gcs-queued-home-")
+  queuedJobMeta(otherHome, NOW)
+  const queuedResult = await runScheduledWorktreeGc({
+    db,
+    agentHome: otherHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS * 2),
+  })
+  assert.equal(queuedResult.ran, false)
+  assert.equal(queuedResult.reason, "in-flight")
+})
+
+test("a sweep that cannot run never breaks the checkup that triggered it", async () => {
+  const home = await scratch("ctrl-gcs-broken-home-")
+  const db = await makeDb()
+  const notARepo = await scratch("ctrl-gcs-not-a-repo-")
+  const warnings: string[] = []
+
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome: home,
+    repoRoot: notARepo,
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.equal(swept.reclaimed.length, 0)
+  assert.equal(swept.skipped.length, 0)
+  assert.equal(
+    warnings.some((line) => line.includes("worktree gc")),
+    true,
+    warnings.join(" | "),
+  )
+
+  const checkup = await runDailyCheckup({
+    db,
+    agentHome: home,
+    repoRoot: notARepo,
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.equal(checkup.ran, true, "the checkup still completes when the sweep cannot")
+  assert.deepEqual(checkup.breaches, [])
+})
+
+test("two scheduled sweeps never overlap", async () => {
+  const home = await scratch("ctrl-gcs-overlap-home-")
+  const db = await makeDb()
+  const repo = await scratch("ctrl-gcs-overlap-repo-")
+  const first = runScheduledWorktreeGc({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+  const second = runScheduledWorktreeGc({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+  const results = await Promise.all([first, second])
+  const reasons = results.map((result) => result.reason).sort()
+  assert.deepEqual(reasons, ["overlapping", "swept"])
+})
+
+test("a sweep that finds no git repo writes nothing and reclaims nothing", async () => {
+  const home = await scratch("ctrl-gcs-empty-home-")
+  const db = await makeDb()
+  const notARepo = await scratch("ctrl-gcs-empty-")
+  const result = await runScheduledWorktreeGc({
+    db,
+    agentHome: home,
+    repoRoot: notARepo,
+    baseBranch: "main",
+    now: NOW,
+    warn: () => {},
+  })
+  assert.equal(result.ran, true)
+  assert.deepEqual(result.reclaimed, [])
+  assert.deepEqual(result.deleted, [])
+})
