@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS focus (
   parent TEXT,
   attempts INTEGER DEFAULT 0,
   dispatch_kind TEXT,
-  repo TEXT
+  repo TEXT,
+  parent_proposal_id TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(body, tokenize='trigram', content='');
@@ -144,7 +145,8 @@ CREATE TABLE IF NOT EXISTS proposals (
   job_id TEXT,
   focus_id TEXT,
   verified_head_sha TEXT,
-  reverted_at TEXT
+  reverted_at TEXT,
+  parent_proposal_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS proposals_created ON proposals(created_at);
@@ -324,6 +326,7 @@ export function migrateProposalsColumns(db: DatabaseSync): void {
   if (!existing.has("job_id")) db.exec("ALTER TABLE proposals ADD COLUMN job_id TEXT")
   if (!existing.has("verified_head_sha")) db.exec("ALTER TABLE proposals ADD COLUMN verified_head_sha TEXT")
   if (!existing.has("reverted_at")) db.exec("ALTER TABLE proposals ADD COLUMN reverted_at TEXT")
+  if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE proposals ADD COLUMN parent_proposal_id TEXT")
 }
 
 export function migrateProposalFocusId(db: DatabaseSync): void {
@@ -391,6 +394,7 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
   if (!existing.has("dispatch_kind")) db.exec("ALTER TABLE focus ADD COLUMN dispatch_kind TEXT")
   if (!existing.has("repo")) db.exec("ALTER TABLE focus ADD COLUMN repo TEXT")
+  if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
 }
 
 export function ensureJobsTable(db: DatabaseSync): void {

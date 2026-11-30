@@ -18,6 +18,62 @@ export interface LoopLagHandle {
   stop: () => void
 }
 
+export interface LoopLagSnapshot {
+  enabled: boolean
+  samples: number
+  p50Ms: number
+  p95Ms: number
+  p99Ms: number
+  maxMs: number
+  over200: number
+  blockedCount: number
+  lastBlockedAt: string | null
+}
+
+export const RECENT_LAG_MAX = 500
+
+const recentLag: number[] = []
+
+let activeMonitors = 0
+
+let blockedCount = 0
+
+let lastBlockedAt: string | null = null
+
+export function loopLagSnapshot(): LoopLagSnapshot {
+  const summary = summarizeLag(recentLag)
+  return {
+    enabled: activeMonitors > 0,
+    samples: summary.n,
+    p50Ms: summary.p50,
+    p95Ms: summary.p95,
+    p99Ms: percentile(recentLag, 99),
+    maxMs: summary.max,
+    over200: summary.over200,
+    blockedCount,
+    lastBlockedAt,
+  }
+}
+
+export function __resetLoopLagForTests(): void {
+  recentLag.splice(0, recentLag.length)
+  activeMonitors = 0
+  blockedCount = 0
+  lastBlockedAt = null
+}
+
+function percentile(samples: number[], rank: number): number {
+  if (samples.length === 0) return 0
+  const sorted = [...samples].sort((a, b) => a - b)
+  const position = Math.ceil((rank / 100) * sorted.length) - 1
+  return sorted[Math.min(sorted.length - 1, Math.max(0, position))] as number
+}
+
+function rememberLag(lagMs: number): void {
+  recentLag.push(lagMs)
+  if (recentLag.length > RECENT_LAG_MAX) recentLag.splice(0, recentLag.length - RECENT_LAG_MAX)
+}
+
 export interface CpuSample {
   user: number
   system: number
@@ -101,7 +157,10 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
     lastCpu = sampled
     const lagMs = Math.max(0, gapMs - intervalMs)
     window.push(lagMs)
+    rememberLag(lagMs)
     if (lagMs > warnMs) {
+      blockedCount += 1
+      lastBlockedAt = new Date().toISOString()
       write(
         `loop-lag: BLOCKED ${round(gapMs)}ms (lag ${round(lagMs)}ms) at ${new Date().toISOString()} tasks=${labelTasks(options)} cpu=${round(Math.max(0, cpuMs))}ms`,
       )
@@ -117,9 +176,11 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
     }
   }, intervalMs)
   timer.unref()
+  activeMonitors += 1
   return {
     stop: () => {
       clearInterval(timer)
+      activeMonitors = Math.max(0, activeMonitors - 1)
     },
   }
 }

@@ -77,6 +77,7 @@ export interface HeartbeatDeps {
   writeCounter: (date: string, count: number) => void
   schedulerLastDispatchAt?: () => number | null
   limits?: () => HeartbeatLimits
+  onDailyCheckup?: (date: string) => void | Promise<void>
 }
 
 export interface HeartbeatOptions {
@@ -276,6 +277,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
 
   const tick = (): boolean => {
     if (stopped) return false
+    runDailyCheckup(deps)
     try {
       lastCheckAt = deps.now()
       const limits = currentLimits()
@@ -358,6 +360,19 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
       clearInterval(timer)
       timer = undefined
     },
+  }
+}
+
+function runDailyCheckup(deps: HeartbeatDeps): void {
+  const hook = deps.onDailyCheckup
+  if (hook === undefined) return
+  try {
+    const result = hook(heartbeatDate(deps.now()))
+    if (result instanceof Promise) {
+      result.catch((error: unknown) => warn(`daily checkup failed: ${errorMessage(error)}`))
+    }
+  } catch (error) {
+    warn(`daily checkup failed: ${errorMessage(error)}`)
   }
 }
 

@@ -1,0 +1,450 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
+import { openMemoryDb, writeMeta } from "../../src/memory/db.ts"
+import { listFocus } from "../../src/memory/focus.ts"
+import { createProposal, updateProposal } from "../../src/memory/proposals.ts"
+import {
+  DEFAULT_DIAGNOSTICS_THRESHOLDS,
+  checkupDate,
+  evaluateDiagnosticsThresholds,
+  runDailyCheckup,
+} from "../../src/server/diagnostics-checkup.ts"
+import { collectDiagnostics } from "../../src/server/diagnostics.ts"
+import { createHeartbeat } from "../../src/server/heartbeat.ts"
+import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
+import { handleApiRequest } from "../../src/server/routes.ts"
+import { __resetSlowOpForTests, recordSlow, setSlowOpEnabled, slowOpSnapshot } from "../../src/server/slow-op.ts"
+import type { AppContext } from "../../src/server/route-shared.ts"
+
+const NOW = new Date("2026-05-04T12:00:00.000Z")
+
+const STAMP = NOW.toISOString()
+
+async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!check() && Date.now() < deadline) await delay(10)
+}
+
+function seedUsage(db: DatabaseSync, ts: string): void {
+  const insert = db.prepare(
+    "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+  insert.run("u1", ts, "turn", "m", 100, 10, 20, 1, 50)
+  insert.run("u2", ts, "dream", "m", 100, 10, 20, 0, 10)
+}
+
+function seedJob(db: DatabaseSync, id: string, state: string, code: number | null, signal: string | null): void {
+  db.prepare(
+    "INSERT INTO jobs(id, state, task, code, signal, elapsed_ms, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(id, state, `job ${id}`, code, signal, 100, STAMP)
+}
+
+function seedAll(db: DatabaseSync): void {
+  seedUsage(db, STAMP)
+  seedJob(db, "job-succeeded", "exited", 0, null)
+  seedJob(db, "job-failed", "exited", 1, null)
+  seedJob(db, "job-running", "running", null, null)
+  seedJob(db, "job-queued", "queued", null, null)
+  seedJob(db, "job-timeout", "killed", null, "SIGKILL")
+  seedJob(db, "job-killed", "killed", null, "SIGINT")
+  createProposal(db, {
+    id: "20260504-100000",
+    branch: "self/20260504-100000",
+    base: "main",
+    task: "flaky slots",
+    status: "open",
+    createdAt: STAMP,
+    tests: { unit: { ok: true, flaky: true }, contract: { ok: true } },
+  })
+  createProposal(db, {
+    id: "20260504-100001",
+    branch: "self/20260504-100001",
+    base: "main",
+    task: "second flaky",
+    status: "open",
+    createdAt: STAMP,
+    tests: { contract: { ok: true, flaky: true } },
+  })
+  createProposal(db, {
+    id: "20260504-100002",
+    branch: "self/20260504-100002",
+    base: "main",
+    task: "green",
+    status: "open",
+    createdAt: STAMP,
+    tests: { unit: { ok: true }, e2e: { ok: true } },
+  })
+  createProposal(db, {
+    id: "20260504-100003",
+    branch: "self/20260504-100003",
+    base: "main",
+    task: "timed out worker",
+    status: "failed",
+    createdAt: STAMP,
+    reason: "timeout",
+  })
+  updateProposal(db, "20260504-100003", { jobId: "job-timeout" })
+  db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, error) VALUES (?, ?, ?, ?)").run(
+    "dream-1",
+    STAMP,
+    STAMP,
+    null,
+  )
+  db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, error) VALUES (?, ?, ?, ?)").run(
+    "dream-2",
+    STAMP,
+    STAMP,
+    "poison",
+  )
+  db.prepare(
+    "INSERT INTO self_edit_pending(job_id, proposal_id, branch, base, task, created_at, phase) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run("job-pending", "20260504-100004", "self/pending", "main", "pending edit", STAMP, "running")
+  writeMeta(db, "dream_fail_count", "4")
+  writeMeta(db, "dream_batch_scale", "2")
+  writeMeta(db, "dream_retry_after", "2026-05-05T00:00:00.000Z")
+}
+
+function fakeMemoryIndex(db: DatabaseSync): AppContext["memory"] {
+  return { handle: () => db } as unknown as AppContext["memory"]
+}
+
+function fakeRequest(method: string, url: string): IncomingMessage {
+  return { method, url } as unknown as IncomingMessage
+}
+
+async function callDiagnostics(
+  db: DatabaseSync,
+  url: string,
+  method = "GET",
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  let status = 0
+  let payload = ""
+  const raw = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return raw
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      raw.writableEnded = true
+      return raw
+    },
+  }
+  const ctx = {
+    memory: fakeMemoryIndex(db),
+    agentHome: "/nonexistent-diagnostics-home",
+    repoRoot: "/nonexistent-diagnostics-repo",
+    baseBranch: "main",
+  } as unknown as AppContext
+  await handleApiRequest(fakeRequest(method, url), raw as unknown as ServerResponse, ctx)
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
+}
+
+test("the loop lag snapshot starts empty and remembers a live window", async () => {
+  __resetLoopLagForTests()
+  assert.deepEqual(loopLagSnapshot(), {
+    enabled: false,
+    samples: 0,
+    p50Ms: 0,
+    p95Ms: 0,
+    p99Ms: 0,
+    maxMs: 0,
+    over200: 0,
+    blockedCount: 0,
+    lastBlockedAt: null,
+  })
+  let clock = 0
+  const handle = startLoopLagMonitor({
+    intervalMs: 5,
+    now: () => {
+      clock += 260
+      return clock
+    },
+    cpuUsage: () => ({ user: 0, system: 0 }),
+    write: () => {},
+  })
+  try {
+    await waitFor(() => loopLagSnapshot().samples > 0)
+    const snapshot = loopLagSnapshot()
+    assert.equal(snapshot.enabled, true)
+    assert.ok(snapshot.samples >= 1)
+    assert.equal(snapshot.maxMs, 255)
+    assert.equal(snapshot.p99Ms, 255)
+    assert.equal(snapshot.over200, snapshot.samples)
+    assert.equal(snapshot.blockedCount, snapshot.samples)
+    assert.equal(typeof snapshot.lastBlockedAt, "string")
+  } finally {
+    handle.stop()
+    __resetLoopLagForTests()
+  }
+  assert.equal(loopLagSnapshot().enabled, false)
+})
+
+test("the slow op snapshot keeps a bounded top list per op", () => {
+  __resetSlowOpForTests()
+  setSlowOpEnabled(true)
+  recordSlow("op.a", 60)
+  recordSlow("op.a", 80)
+  recordSlow("op.b", 200)
+  recordSlow("op.c", 49)
+  const snapshot = slowOpSnapshot()
+  assert.equal(snapshot.enabled, true)
+  assert.equal(snapshot.thresholdMs, 50)
+  assert.equal(snapshot.total, 3)
+  assert.deepEqual(snapshot.ops.map((entry) => entry.op), ["op.b", "op.a"])
+  const first = snapshot.ops[1]
+  assert.equal(first?.count, 2)
+  assert.equal(first?.maxMs, 80)
+  assert.equal(first?.avgMs, 70)
+  assert.equal(snapshot.ops.length, slowOpSnapshot(1).ops.length + 1)
+  assert.equal(slowOpSnapshot(1).ops.length, 1)
+  setSlowOpEnabled(false)
+  recordSlow("op.off", 999)
+  assert.equal(slowOpSnapshot().total, 3)
+  __resetSlowOpForTests()
+  assert.equal(slowOpSnapshot().total, 0)
+})
+
+test("collectDiagnostics aggregates all eight health sections", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-"))
+  try {
+    seedAll(db)
+    const snapshot = await collectDiagnostics({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      days: 7,
+      now: NOW,
+    })
+    assert.equal(snapshot.days, 7)
+    assert.equal(snapshot.generatedAt, STAMP)
+    assert.deepEqual(Object.keys(snapshot).sort(), [
+      "days",
+      "dreams",
+      "flakes",
+      "generatedAt",
+      "git",
+      "loopLag",
+      "mergeAudit",
+      "promptCache",
+      "slowOps",
+      "workers",
+    ])
+    assert.equal(snapshot.promptCache.promptTokens, 200)
+    assert.equal(snapshot.promptCache.cachedTokens, 60)
+    assert.equal(snapshot.promptCache.hitRate, 0.3)
+    assert.equal(snapshot.promptCache.errorCalls, 1)
+    assert.equal(snapshot.promptCache.totalCalls, 2)
+    assert.equal(snapshot.promptCache.byKind.turn?.hitRate, 0.5)
+    assert.equal(snapshot.promptCache.byKind.dream?.hitRate, 0.1)
+    assert.equal(snapshot.flakes.totalProposals, 3)
+    assert.equal(snapshot.flakes.flakyProposals, 2)
+    assert.equal(snapshot.flakes.flakySlots, 2)
+    assert.deepEqual(snapshot.flakes.bySlot, { contract: 1, unit: 1 })
+    assert.equal(snapshot.workers.total, 6)
+    assert.equal(snapshot.workers.succeeded, 1)
+    assert.equal(snapshot.workers.failed, 1)
+    assert.equal(snapshot.workers.running, 1)
+    assert.equal(snapshot.workers.queued, 1)
+    assert.equal(snapshot.workers.timedOut, 1)
+    assert.equal(snapshot.workers.killed, 1)
+    assert.equal(snapshot.workers.successRate, 0.1667)
+    assert.equal(snapshot.workers.timeoutRate, 0.1667)
+    assert.equal(snapshot.dreams.totalRuns, 2)
+    assert.equal(snapshot.dreams.failedRuns, 1)
+    assert.equal(snapshot.dreams.failureRate, 0.5)
+    assert.equal(snapshot.dreams.consecutiveFailures, 4)
+    assert.equal(snapshot.dreams.retryAfter, "2026-05-05T00:00:00.000Z")
+    assert.equal(snapshot.dreams.batchScale, 2)
+    assert.equal(snapshot.mergeAudit.ok, true)
+    assert.equal(snapshot.git.pendingEdits, 1)
+    assert.equal(snapshot.git.worktrees, 0)
+    assert.equal(snapshot.git.selfBranches, 0)
+    assert.equal(snapshot.git.workerBranches, 0)
+    assert.equal(snapshot.loopLag.samples, 0)
+    assert.equal(snapshot.slowOps.total, 0)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("threshold evaluation flags the metrics that left their bands", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-thresholds-"))
+  try {
+    seedAll(db)
+    const snapshot = await collectDiagnostics({ db, agentHome: home, repoRoot: home, baseBranch: "main", now: NOW })
+    const clean = evaluateDiagnosticsThresholds(snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
+    assert.deepEqual(clean.breaches.map((breach) => breach.metric), ["dreams.consecutiveFailures"])
+    const report = evaluateDiagnosticsThresholds(snapshot, {
+      ...DEFAULT_DIAGNOSTICS_THRESHOLDS,
+      minPromptTokensForCache: 1,
+      minCacheHitRate: 0.9,
+      maxWorkerTimeoutRate: 0.05,
+      maxDreamConsecutiveFailures: 2,
+      minDreamRunsForRate: 1,
+      maxDreamFailureRate: 0.25,
+    })
+    assert.equal(report.ok, false)
+    assert.deepEqual(
+      report.breaches.map((breach) => breach.metric).sort(),
+      ["dreams.consecutiveFailures", "dreams.failureRate", "promptCache.hitRate", "workers.timeoutRate"],
+    )
+    for (const breach of report.breaches) {
+      assert.equal(typeof breach.observed, "number")
+      assert.equal(typeof breach.threshold, "number")
+      assert.ok(breach.detail.length > 0)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("the daily checkup runs once per day and dedupes its improvement focus", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-checkup-"))
+  try {
+    seedAll(db)
+    const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, maxDreamConsecutiveFailures: 2 }
+    const first = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: NOW,
+      thresholds,
+    })
+    assert.equal(first.ran, true)
+    assert.equal(first.date, checkupDate(NOW))
+    assert.deepEqual(first.breaches.map((breach) => breach.metric), ["dreams.consecutiveFailures"])
+    assert.equal(first.createdFocusIds.length, 1)
+    const focus = listFocus(db, { limit: 50 })
+    assert.equal(focus.length, 1)
+    assert.equal(focus[0]?.source, "heartbeat")
+    assert.match(focus[0]?.text ?? "", /^体检异常: dreams\.consecutiveFailures /u)
+    assert.match(focus[0]?.accept ?? "", /dreams\.consecutiveFailures/u)
+    assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=4/u)
+    const second = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: new Date(NOW.getTime() + 60_000),
+      thresholds,
+    })
+    assert.equal(second.ran, false)
+    assert.equal(listFocus(db, { limit: 50 }).length, 1)
+    const nextDay = new Date(NOW.getTime() + 24 * 60 * 60 * 1000)
+    const third = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: nextDay,
+      thresholds,
+    })
+    assert.equal(third.ran, true)
+    assert.equal(third.date, checkupDate(nextDay))
+    const reused = listFocus(db, { limit: 50 })
+    assert.equal(reused.length, 1, "the same breach reuses the same focus instead of stacking a twin")
+    assert.equal(reused[0]?.id, first.createdFocusIds[0])
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("the heartbeat daily checkup hook fires on tick without changing the status shape", () => {
+  const dates: string[] = []
+  const heartbeat = createHeartbeat(
+    {
+      now: () => NOW.getTime(),
+      usageToday: () => ({ tokens: 0 }),
+      openFocus: () => 0,
+      openProposals: () => [],
+      lastEventAt: () => STAMP,
+      turnRunning: () => true,
+      start: () => {
+        throw new Error("the checkup hook never starts a turn")
+      },
+      readCounter: () => 0,
+      writeCounter: () => {},
+      onDailyCheckup: (date) => {
+        dates.push(date)
+      },
+    },
+    { tickMs: 0 },
+  )
+  try {
+    assert.equal(heartbeat.tick(), false)
+    assert.deepEqual(dates, [checkupDate(NOW)])
+    assert.deepEqual(Object.keys(heartbeat.status()).sort(), [
+      "blocked",
+      "lastCheckAt",
+      "lastDispatchAt",
+      "lastError",
+      "lastSettleAt",
+      "lastSkipReason",
+      "lastTickAt",
+    ])
+    const broken = createHeartbeat(
+      {
+        now: () => NOW.getTime(),
+        usageToday: () => ({ tokens: 0 }),
+        openFocus: () => 0,
+        openProposals: () => [],
+        lastEventAt: () => STAMP,
+        turnRunning: () => true,
+        start: () => {},
+        readCounter: () => 0,
+        writeCounter: () => {},
+        onDailyCheckup: () => {
+          throw new Error("checkup exploded")
+        },
+      },
+      { tickMs: 0 },
+    )
+    try {
+      assert.equal(broken.tick(), false)
+    } finally {
+      broken.stop()
+    }
+  } finally {
+    heartbeat.stop()
+  }
+})
+
+test("the diagnostics route validates days and methods and returns the snapshot", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-route-"))
+  try {
+    seedAll(db)
+    const invalid = await callDiagnostics(db, "/api/diagnostics?days=abc")
+    assert.equal(invalid.status, 400)
+    assert.match(String(invalid.json.error), /days must be an integer between 1 and 90/u)
+    assert.equal((await callDiagnostics(db, "/api/diagnostics?days=0")).status, 400)
+    assert.equal((await callDiagnostics(db, "/api/diagnostics?days=91")).status, 400)
+    const refused = await callDiagnostics(db, "/api/diagnostics", "POST")
+    assert.equal(refused.status, 405)
+    const reply = await callDiagnostics(db, "/api/diagnostics?days=3")
+    assert.equal(reply.status, 200)
+    assert.equal(reply.json.days, 3)
+    for (const section of ["loopLag", "slowOps", "promptCache", "flakes", "workers", "dreams", "mergeAudit", "git"]) {
+      assert.equal(typeof reply.json[section], "object", section)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})

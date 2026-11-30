@@ -6,6 +6,7 @@ import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import type { WorkerRole } from "../jobs/roles.ts"
 import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
+import { getFocus } from "../memory/focus.ts"
 import { markBranchDeleted, recordMerge } from "../memory/merge-audit.ts"
 import type { MergeAuditInput } from "../memory/merge-audit.ts"
 import {
@@ -1887,6 +1888,15 @@ export class SelfEditGate {
     }
   }
 
+  private focusParentProposal(db: DatabaseSync, focusId: string | undefined): string | undefined {
+    if (focusId === undefined) return undefined
+    try {
+      return getFocus(db, focusId)?.parentProposalId
+    } catch {
+      return undefined
+    }
+  }
+
   private record(input: {
     pending: PendingEdit
     tests: ProposalTests
@@ -1904,6 +1914,7 @@ export class SelfEditGate {
     }
     const status = input.status ?? proposalStatusFor(input.tests)
     const focusId = this.jobFocus(input.pending.jobId)
+    const parentProposalId = this.focusParentProposal(db, focusId)
     try {
       const existing = getProposal(db, input.pending.proposalId)
       const stored = existing === undefined
@@ -1917,6 +1928,7 @@ export class SelfEditGate {
             createdAt: input.pending.createdAt,
             tests: input.tests,
             ...(focusId !== undefined ? { focusId } : {}),
+            ...(parentProposalId !== undefined ? { parentProposalId } : {}),
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
             ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
             ...(input.verifiedHeadSha !== undefined ? { verifiedHeadSha: input.verifiedHeadSha } : {}),

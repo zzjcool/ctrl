@@ -49,7 +49,7 @@ import {
 import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
-import { MAX_PROPOSAL_LIMIT, listProposals } from "../memory/proposals.ts"
+import { MAX_PROPOSAL_LIMIT, getProposal, getProposalByJob, listProposals } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
 import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-focus.ts"
 import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
@@ -57,15 +57,17 @@ import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createImageLlm } from "../media/images.ts"
 import { git } from "../selfedit/git.ts"
-import { SelfEditGate } from "../selfedit/gate.ts"
+import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
 import { createProposalReviewer } from "../selfedit/reviewer.ts"
 import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
+import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
+import { runDailyCheckup } from "./diagnostics-checkup.ts"
 import {
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
@@ -333,14 +335,47 @@ export function syncPostBootFocus(
       synced += 1
     } catch (error) {
       warn(`ctrl: could not sync the focus of post-boot-failed proposal ${failure.proposalId}: ${errorMessage(error)}`)
+      continue
     }
+    selfHealFailedProposal(db, failure.proposalId, postBootFocusSummary(failure), warn)
   }
   return synced
 }
 
 export function syncFailedProposalFocus(db: DatabaseSync | undefined, proposal: Proposal | undefined): void {
   if (db === undefined || proposal === undefined || proposal.status !== "failed") return
-  syncFocusOnClosed(db, proposal.id, "failed", proposal.error ?? proposal.summary ?? "")
+  const detail = proposal.error ?? proposal.summary ?? ""
+  syncFocusOnClosed(db, proposal.id, "failed", detail)
+  selfHealFailedProposal(db, proposal.id, detail, (line) => process.stderr.write(`${line}\n`))
+}
+
+function selfHealFailedProposal(
+  db: DatabaseSync | undefined,
+  proposalId: string,
+  detail: string,
+  warn: (line: string) => void,
+): void {
+  if (db === undefined) return
+  try {
+    const proposal = getProposal(db, proposalId)
+    if (proposal === undefined) return
+    handleSelfHealOnFailure(db, proposal, detail)
+  } catch (error) {
+    warn(`ctrl: could not open a self-heal retry for proposal ${proposalId}: ${errorMessage(error)}`)
+  }
+}
+
+function syncReconciledProposals(db: DatabaseSync | undefined, jobIds: string[]): void {
+  if (db === undefined || jobIds.length === 0) return
+  for (const jobId of jobIds) {
+    try {
+      const proposal = getProposalByJob(db, jobId)
+      if (proposal === undefined) continue
+      syncFailedProposalFocus(db, proposal)
+    } catch (error) {
+      process.stderr.write(`ctrl: could not settle the focus of reconciled job ${jobId}: ${errorMessage(error)}\n`)
+    }
+  }
 }
 
 export interface SchedulerDispatchWiring {
@@ -695,6 +730,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
+  ctx.repoRoot = repoRoot
+  ctx.baseBranch = config.selfEdit?.baseBranch ?? DEFAULT_BASE_BRANCH
   const internalReviewerJobs = new Set<string>()
 
   const configuredReviewer = config.selfEdit?.reviewer
@@ -819,6 +856,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           `ctrl: reconciled ${reconciled.settled.length} pending self-edit(s), cleared ${reconciled.cleared.length}\n`,
         )
       }
+      syncReconciledProposals(memory.handle(), reconciled.settled)
     },
     (error: unknown) => {
       process.stderr.write(
@@ -965,6 +1003,33 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       },
       turnRunning: () => ctx.turns.isRunning(LOG_ID),
       schedulerLastDispatchAt: () => ctx.scheduler?.stats().lastDispatchAt ?? null,
+      onDailyCheckup: (date) => {
+        const db = memory.handle()
+        if (db === undefined) return
+        void runDailyCheckup({
+          db,
+          agentHome: ensured.home,
+          repoRoot,
+          baseBranch: ctx.baseBranch ?? DEFAULT_BASE_BRANCH,
+          now: new Date(),
+          onFocus: (item) => {
+            try {
+              notifyScheduler(ctx, "focus")
+            } catch (error) {
+              process.stderr.write(`ctrl: could not wake the scheduler for ${item.id}: ${errorMessage(error)}\n`)
+            }
+            ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
+          },
+        }).then(
+          (result) => {
+            if (!result.ran) return
+            process.stderr.write(
+              `ctrl: daily checkup ${date}: ${result.breaches.length} breach(es), ${result.createdFocusIds.length} focus opened\n`,
+            )
+          },
+          (error: unknown) => process.stderr.write(`ctrl: daily checkup failed: ${errorMessage(error)}\n`),
+        )
+      },
       limits: () => ({
         idleMinutes: settingOverride("heartbeatIdleMinutes") ?? heartbeatIdleBase,
         dailyTokenBudget: settingOverride("heartbeatTokenBudget") ?? heartbeatBudgetBase,
