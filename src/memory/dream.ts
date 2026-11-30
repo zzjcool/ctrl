@@ -1,14 +1,21 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
-import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
+import { charLength, clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
 import { addMemoryEdge } from "./edges.ts"
 import {
   createHttpEmbedder,
   embeddingConfig,
   indexMemoryEmbeddings,
 } from "./embeddings.ts"
+import {
+  MAX_PROFILE_HISTORY,
+  PROFILE_HISTORY_DIRNAME,
+  PROFILE_HISTORY_SUFFIX,
+  maybeRunGc,
+  trimProfileHistory,
+} from "./gc.ts"
 import {
   addMemory,
   cleanKindHint,
@@ -17,7 +24,7 @@ import {
   supersedeMemory,
   type MemoryRow,
 } from "./memories.ts"
-import { RETRO_MAX_TOKENS, applyLessons, buildRetroPrompt, parseRetroPayload } from "./retro.ts"
+import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
 import { extractJsonObject } from "./dream-json.ts"
 import type { DreamBatch, DreamEvent } from "./dream-json.ts"
 
@@ -72,14 +79,30 @@ export const DREAM_BATCH_SCALE_FLOOR = 1
 
 export const DREAM_BATCH_SCALE_FULL = 100
 
-export const DREAM_PAYLOAD_KEYS = ["memories", "focus", "profileRewrite", "edges"]
+export const DREAM_PAYLOAD_KEYS = ["memories", "lessons", "focus", "profileRewrite", "profilePatches", "edges"]
 
 export const CONFIG_FILENAME = "config.json"
 
 export const AGENTS_DIRNAME = "agents"
 
 export const PROFILE_FILENAME = "profile.md"
-export const PROFILE_HISTORY_DIR = "profile.history"
+export const PROFILE_HISTORY_DIR = PROFILE_HISTORY_DIRNAME
+
+export { MAX_PROFILE_HISTORY } from "./gc.ts"
+
+export const PROFILE_SECTIONS = ["用户偏好", "长期约定", "系统现状", "进行中主线"] as const
+
+export type ProfileSectionName = (typeof PROFILE_SECTIONS)[number]
+
+export const PROFILE_DEFAULT_SECTION: ProfileSectionName = "系统现状"
+
+export const PROFILE_SECTION_HEADING = /^##\s+(.+?)\s*$/
+
+export const PROFILE_PATCH_MODES = ["append", "replace"] as const
+
+export type ProfilePatchMode = (typeof PROFILE_PATCH_MODES)[number]
+
+export const PROFILE_PATCH_MAX_CHARS = 4_000
 
 export const PROFILE_SHRINK_GUARD_CHARS = 200
 
@@ -122,7 +145,31 @@ export interface DreamPayload {
   memories: DreamMemoryDraft[]
   focus: DreamFocusDraft[]
   edges: DreamEdgeDraft[]
+  lessons: RetroLesson[]
+  profilePatches?: ProfilePatch[]
   profileRewrite?: string
+}
+
+export interface ProfileSection {
+  title: string
+  body: string
+}
+
+export interface ParsedProfile {
+  preamble: string
+  sections: ProfileSection[]
+}
+
+export interface ProfilePatch {
+  section: string
+  mode?: ProfilePatchMode
+  text: string
+}
+
+export interface ProfilePatchResult {
+  text: string
+  applied: number
+  rejected: string[]
 }
 
 export interface DreamContext {
@@ -130,7 +177,9 @@ export interface DreamContext {
 
   agentHome: string
 
-  events: LogEvent[]
+  events?: LogEvent[]
+
+  incremental?: boolean
   llm: DreamLlm
   signal?: AbortSignal
   now?: () => Date
@@ -290,23 +339,95 @@ export function dreamBatch(
   }
 }
 
+export const DREAM_PAGE_EVENTS = 200
+
+export const DREAM_PAGE_LIMIT = 8
+
+export function selectDreamEvents(db: DatabaseSync, afterSeq: number, limit: number): LogEvent[] {
+  const size = Math.max(1, Math.floor(limit))
+  let rows: unknown[]
+  try {
+    rows = db
+      .prepare("SELECT seq, ts, type, data FROM events WHERE seq > ? ORDER BY seq LIMIT ?")
+      .all(afterSeq, size) as unknown[]
+  } catch {
+    return []
+  }
+  const events: LogEvent[] = []
+  for (const raw of rows) {
+    if (!isRecord(raw)) continue
+    const seq = typeof raw.seq === "number" ? raw.seq : Number(raw.seq)
+    if (!Number.isFinite(seq)) continue
+    let data: unknown = raw.data
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data)
+      } catch {
+        data = {}
+      }
+    }
+    events.push({
+      seq: Math.trunc(seq),
+      ...(typeof raw.ts === "string" ? { ts: raw.ts } : {}),
+      type: typeof raw.type === "string" ? raw.type : "",
+      data,
+    })
+  }
+  return events
+}
+
+export function readDreamBatch(
+  db: DatabaseSync,
+  afterSeq: number,
+  opts: { maxEvents?: number; maxChars?: number; scale?: number; pageSize?: number } = {},
+): DreamBatch {
+  const pageSize = Math.max(1, Math.floor(opts.pageSize ?? DREAM_PAGE_EVENTS))
+  const full = { ...opts, scale: DREAM_BATCH_SCALE_FULL }
+  const collected: LogEvent[] = []
+  let cursor = afterSeq
+  let filled = false
+  const maxPages = Math.ceil((DREAM_PAGE_EVENTS * DREAM_PAGE_LIMIT) / pageSize) + 2
+  for (let page = 0; page < maxPages; page += 1) {
+    const events = selectDreamEvents(db, cursor, pageSize)
+    if (events.length === 0) break
+    collected.push(...events)
+    cursor = events[events.length - 1]?.seq ?? cursor
+    const current = dreamBatch(collected, afterSeq, full)
+    if (current.toSeq < cursor) break
+    const capped =
+      current.events.length >= Math.max(1, Math.floor(opts.maxEvents ?? DREAM_MAX_EVENTS)) ||
+      current.chars >= Math.max(1, Math.floor(opts.maxChars ?? DREAM_MAX_CHARS))
+    if (capped && filled) break
+    if (capped) filled = true
+    if (events.length < pageSize) break
+  }
+  return dreamBatch(collected, afterSeq, opts)
+}
+
 export const DREAM_INSTRUCTIONS =
   "You consolidate an agent's long-term memory. You get new events from its log, plus the memories it already holds. " +
   "Reply with ONE JSON object and nothing else — no prose, no code fence:\n" +
   '{"memories":[{"kind":"fact|preference|decision|event|skill","text":"...","tags":["..."],' +
   '"importance":0.0,"sourceSeqs":[1,2],"supersedes":["mem-id"]}],' +
+  '"lessons":[{"text":"...","scope":"delegate|memory|search|code|other","confidence":0.0}],' +
   '"edges":[{"from":"mem-id","to":"mem-id","kind":"refines|contradicts|supports|derives|related"}],' +
+  '"profilePatches":[{"section":"用户偏好|长期约定|系统现状|进行中主线","mode":"append|replace","text":"..."}],' +
   '"profileRewrite":"..."}\n' +
   "Rules:\n" +
   "- One memory is one durable statement, in the language the user writes in. No narration of what happened, " +
   "no speculation, no secrets that were not asked to be kept.\n" +
   "- Before writing a memory, check the existing memories listed: if one says the same thing, do not repeat it; " +
   "if one is now wrong, put its id in `supersedes`.\n" +
+  "- `lessons` are things to do differently next time: at most 3, each at most 300 characters, written as an " +
+  "instruction. Do not narrate the batch, do not restate a plain fact, drop what you are not sure about.\n" +
   "- `edges` record how memories relate: `refines` (a sharper restatement), `contradicts` (both cannot be true), " +
   "`supports` (one is evidence for the other), `derives` (one was inferred from the other), `related` (otherwise " +
   "connected). Both ends must be ids that already exist; omit ids you did not see above.\n" +
-  "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise. When you do send it, " +
-  "rewrite the whole `profile.md` starting from the current profile shown below: keep every long-term preference " +
+  "- `profilePatches` edit one section of `profile.md` at a time: `append` adds lines under that section, " +
+  "`replace` rewrites it. Use them for a stable preference or habit that changed; the four sections above are " +
+  "the only ones that exist.\n" +
+  "- `profileRewrite` only when the whole `profile.md` must change shape; omit it otherwise. When you do send it, " +
+  "rewrite the whole file starting from the current profile shown below: keep every long-term preference " +
   "it already states, drop nothing that is still true, and only add or correct what the new events justify.\n" +
   '- Reply `{}` when nothing is worth keeping.'
 
@@ -405,10 +526,27 @@ export function parseDreamPayload(text: string): DreamPayload | undefined {
   }
 
   const rewrite = typeof parsed.profileRewrite === "string" ? parsed.profileRewrite.trim() : ""
+  const patches: ProfilePatch[] = []
+  for (const draft of asArray(parsed.profilePatches)) {
+    if (!isRecord(draft)) continue
+    const section =
+      typeof draft.section === "string" ? draft.section.trim() : typeof draft.title === "string" ? draft.title.trim() : ""
+    const body = typeof draft.text === "string" ? draft.text.trim() : ""
+    if (section === "" || body === "") continue
+    const mode = typeof draft.mode === "string" ? draft.mode.trim().toLowerCase() : ""
+    patches.push({
+      section,
+      text: clipChars(body, PROFILE_PATCH_MAX_CHARS),
+      ...(mode !== "" ? { mode: mode as ProfilePatchMode } : {}),
+    })
+  }
+
   return {
     memories,
     focus,
     edges,
+    lessons: parseRetroLessons(parsed.lessons),
+    ...(patches.length > 0 ? { profilePatches: patches } : {}),
     ...(rewrite !== "" ? { profileRewrite: clipChars(rewrite, 8_000) } : {}),
   }
 }
@@ -423,6 +561,133 @@ export function readProfile(agentHome: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+export function isProfileSectionName(value: unknown): value is ProfileSectionName {
+  return typeof value === "string" && (PROFILE_SECTIONS as readonly string[]).includes(value)
+}
+
+function trimProfileBlock(text: string): string {
+  return text.replace(/^\s*\n/, "").replace(/\s+$/, "")
+}
+
+export function parseProfileSections(text: string): ParsedProfile {
+  const preamble: string[] = []
+  const raw: Array<{ title: string; lines: string[] }> = []
+  let current: { title: string; lines: string[] } | undefined
+  for (const line of text.split("\n")) {
+    const heading = PROFILE_SECTION_HEADING.exec(line)
+    if (heading !== null) {
+      current = { title: (heading[1] ?? "").trim(), lines: [] }
+      raw.push(current)
+      continue
+    }
+    if (current === undefined) preamble.push(line)
+    else current.lines.push(line)
+  }
+  return {
+    preamble: trimProfileBlock(preamble.join("\n")),
+    sections: raw.map((section) => ({ title: section.title, body: trimProfileBlock(section.lines.join("\n")) })),
+  }
+}
+
+export function renderProfileSections(parsed: ParsedProfile): string {
+  const blocks: string[] = []
+  const preamble = trimProfileBlock(parsed.preamble)
+  if (preamble !== "") blocks.push(preamble)
+  for (const section of parsed.sections) {
+    const body = trimProfileBlock(section.body)
+    blocks.push(body === "" ? `## ${section.title}` : `## ${section.title}\n${body}`)
+  }
+  return blocks.join("\n\n")
+}
+
+export function migrateProfileSections(parsed: ParsedProfile): ParsedProfile {
+  if (parsed.sections.length > 0) return parsed
+  if (parsed.preamble.trim() === "") return parsed
+  return { preamble: "", sections: [{ title: PROFILE_DEFAULT_SECTION, body: parsed.preamble }] }
+}
+
+function orderProfileSections(sections: ProfileSection[]): ProfileSection[] {
+  const known: ProfileSection[] = []
+  for (const title of PROFILE_SECTIONS) {
+    const matching = sections.filter((section) => section.title === title)
+    if (matching.length === 0) continue
+    const body = matching
+      .map((section) => trimProfileBlock(section.body))
+      .filter((chunk) => chunk !== "")
+      .join("\n")
+    known.push({ title, body })
+  }
+  const rest = sections.filter((section) => !isProfileSectionName(section.title))
+  return [...known, ...rest]
+}
+
+export function applyProfilePatches(current: string, patches: unknown): ProfilePatchResult {
+  const drafts = Array.isArray(patches) ? patches : []
+  const parsed = parseProfileSections(current)
+  const migratedFromLegacy = parsed.sections.length === 0 && parsed.preamble.trim() !== ""
+  const migrated = migrateProfileSections(parsed)
+  const sections = orderProfileSections(migrated.sections.map((section) => ({ title: section.title, body: section.body })))
+  const rejected: string[] = []
+  let applied = 0
+  for (const draft of drafts) {
+    if (!isRecord(draft)) {
+      rejected.push("patch is not an object")
+      continue
+    }
+    const rawText = typeof draft.text === "string" ? draft.text.trim() : ""
+    const rawSection =
+      typeof draft.section === "string" ? draft.section.trim() : typeof draft.title === "string" ? draft.title.trim() : ""
+    const mode = typeof draft.mode === "string" ? draft.mode.trim().toLowerCase() : "append"
+    if (rawText === "") {
+      rejected.push(`empty text for ${rawSection === "" ? "?" : rawSection}`)
+      continue
+    }
+    if (!isProfileSectionName(rawSection)) {
+      rejected.push(`unknown section ${rawSection === "" ? "?" : rawSection}`)
+      continue
+    }
+    if (!(PROFILE_PATCH_MODES as readonly string[]).includes(mode)) {
+      rejected.push(`unknown mode ${mode}`)
+      continue
+    }
+    if (/^##\s+/mu.test(rawText)) {
+      rejected.push(`embedded heading in ${rawSection}`)
+      continue
+    }
+    const body = clipChars(rawText, PROFILE_PATCH_MAX_CHARS)
+    let target = sections.find((section) => section.title === rawSection)
+    if (target === undefined) {
+      target = { title: rawSection, body: "" }
+      sections.push(target)
+    }
+    if (
+      mode === "replace" &&
+      migratedFromLegacy &&
+      rawSection === PROFILE_DEFAULT_SECTION &&
+      charLength(target.body) >= PROFILE_SHRINK_GUARD_CHARS &&
+      charLength(body) < charLength(target.body) * PROFILE_SHRINK_GUARD_RATIO
+    ) {
+      rejected.push(`refused: replacing migrated ${rawSection} would shrink ${charLength(target.body)} to ${charLength(body)}`)
+      continue
+    }
+    target.body = mode === "replace" ? body : target.body === "" ? body : `${target.body}\n${body}`
+    applied += 1
+  }
+  if (applied === 0) return { text: current, applied: 0, rejected }
+  const next = renderProfileSections({ preamble: migrated.preamble, sections: orderProfileSections(sections) })
+  if (next.trim() === "") {
+    rejected.push("refused: every section would be emptied")
+    return { text: current, applied: 0, rejected }
+  }
+  const before = charLength(current.trim())
+  const after = charLength(next)
+  if (before >= PROFILE_SHRINK_GUARD_CHARS && after < before * PROFILE_SHRINK_GUARD_RATIO) {
+    rejected.push(`refused: ${before} characters would shrink to ${after}`)
+    return { text: current, applied: 0, rejected }
+  }
+  return { text: next, applied, rejected }
 }
 
 export interface WriteProfileResult {
@@ -453,17 +718,38 @@ export function writeProfile(
     }
   }
   let history: string | undefined
-  if (current !== undefined) {
+  const previous = current
+  if (previous !== undefined) {
     const dir = join(agentHome, PROFILE_HISTORY_DIR)
-    mkdirSync(dir, { recursive: true })
-    history = join(dir, `${now.toISOString().replace(/[:.]/g, "")}.md`)
-    writeFileSync(history, current)
+    try {
+      mkdirSync(dir, { recursive: true })
+      history = nextProfileHistoryPath(dir, now)
+      writeFileSync(history, previous)
+    } catch {
+      history = undefined
+    }
   }
   mkdirSync(agentHome, { recursive: true })
   const staged = join(agentHome, `.${PROFILE_FILENAME}.${process.pid}.${Math.floor(Math.random() * 1_000_000)}.tmp`)
-  writeFileSync(staged, `${body}\n`)
-  renameSync(staged, file)
+  try {
+    writeFileSync(staged, `${body}\n`)
+    renameSync(staged, file)
+  } catch (error) {
+    rmSync(staged, { force: true })
+    if (history !== undefined) rmSync(history, { force: true })
+    throw error
+  }
+  trimProfileHistory(agentHome, MAX_PROFILE_HISTORY)
   return history === undefined ? { path: file } : { path: file, history }
+}
+
+function nextProfileHistoryPath(dir: string, now: Date): string {
+  const stamp = now.toISOString().replace(/[:.]/g, "")
+  let candidate = join(dir, `${stamp}${PROFILE_HISTORY_SUFFIX}`)
+  for (let attempt = 1; existsSync(candidate) && attempt <= 1_000; attempt += 1) {
+    candidate = join(dir, `${stamp}_${String(attempt).padStart(4, "0")}${PROFILE_HISTORY_SUFFIX}`)
+  }
+  return candidate
 }
 
 export function yieldToEventLoop(): Promise<void> {
@@ -537,15 +823,47 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
 
   const watermark = lastDreamSeq(ctx.db)
   const failure = dreamFailureState(ctx.db)
+  const runId = `dream-${now().getTime().toString(36)}-${Math.floor(Math.random() * 36 ** 3)
+    .toString(36)
+    .padStart(3, "0")}`
+
+  if (
+    ctx.force !== true &&
+    (dreamRetryBlocked(ctx.db, now()) || memoryFailureCount(ctx.db) >= DREAM_POISON_FAIL_LIMIT)
+  ) {
+    const endedAt = now().toISOString()
+    return {
+      id: runId,
+      startedAt,
+      endedAt,
+      fromSeq: watermark,
+      toSeq: watermark,
+      added: 0,
+      merged: 0,
+      superseded: 0,
+      profileRewritten: false,
+      batchEvents: 0,
+      lessons: 0,
+      batchScale: failure.scale,
+      skipped: true,
+      failures: Math.max(failure.count, memoryFailureCount(ctx.db)),
+      ...(failure.retryAfter !== undefined ? { retryAfter: failure.retryAfter } : {}),
+    }
+  }
+
   const batchOpts = {
     ...(ctx.maxEvents !== undefined ? { maxEvents: ctx.maxEvents } : {}),
     ...(ctx.maxChars !== undefined ? { maxChars: ctx.maxChars } : {}),
   }
-  const batch = dreamBatch(ctx.events, watermark, { ...batchOpts, scale: failure.scale })
-  const poisonTo = Math.max(batch.toSeq, dreamBatch(ctx.events, watermark, batchOpts).toSeq)
-  const runId = `dream-${now().getTime().toString(36)}-${Math.floor(Math.random() * 36 ** 3)
-    .toString(36)
-    .padStart(3, "0")}`
+  const events = ctx.events ?? []
+  const full = ctx.incremental === true ? readDreamBatch(ctx.db, watermark, batchOpts) : dreamBatch(events, watermark, batchOpts)
+  const batch =
+    failure.scale === DREAM_BATCH_SCALE_FULL
+      ? full
+      : ctx.incremental === true
+        ? readDreamBatch(ctx.db, watermark, { ...batchOpts, scale: failure.scale })
+        : dreamBatch(events, watermark, { ...batchOpts, scale: failure.scale })
+  const poisonTo = Math.max(batch.toSeq, full.toSeq)
 
   const result: DreamResult = {
     id: runId,
@@ -561,20 +879,6 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     batchEvents: batch.events.length,
     lessons: 0,
     batchScale: failure.scale,
-  }
-
-  if (
-    ctx.force !== true &&
-    (dreamRetryBlocked(ctx.db, now()) || memoryFailureCount(ctx.db) >= DREAM_POISON_FAIL_LIMIT)
-  ) {
-    result.skipped = true
-    result.fromSeq = watermark
-    result.toSeq = watermark
-    result.batchEvents = 0
-    result.endedAt = now().toISOString()
-    result.failures = Math.max(failure.count, memoryFailureCount(ctx.db))
-    if (failure.retryAfter !== undefined) result.retryAfter = failure.retryAfter
-    return result
   }
 
   if (batch.events.length === 0) {
@@ -628,6 +932,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   }
 
   const sourceSeqs = [batch.fromSeq, batch.toSeq]
+  const profilePlan = planProfileWrite(ctx, payload)
   try {
     ctx.db.exec("BEGIN")
     try {
@@ -663,6 +968,10 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         }
         addMemoryEdge(ctx.db, edge.from, edge.to, edge.kind ?? "related", now())
       }
+      if (payload.lessons.length > 0) {
+        const written = applyLessons(ctx.db, payload.lessons, { sourceSeqs, now: now() })
+        result.lessons = written.created + written.merged
+      }
       result.endedAt = now().toISOString()
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
       writeMeta(ctx.db, META_LAST_DREAM_AT, now().toISOString())
@@ -672,6 +981,10 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
       memoryFailureCounts.delete(ctx.db)
     } catch (error) {
       rollback(ctx.db)
+      result.added = 0
+      result.merged = 0
+      result.superseded = 0
+      result.lessons = 0
       throw error
     }
   } catch (error) {
@@ -679,18 +992,75 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     return recordDreamFailure(ctx, result, `dream write failed: ${errorMessage(error)}`, now, poisonTo)
   }
 
-  if (payload.profileRewrite !== undefined) {
+  if (profilePlan !== undefined) {
     try {
-      const written = writeProfile(ctx.agentHome, payload.profileRewrite, now())
+      const written = writeProfile(ctx.agentHome, profilePlan.text, now())
       result.profileRewritten = written.unchanged !== true
     } catch (error) {
-      warn(ctx, `dream: profile rewrite skipped: ${errorMessage(error)}`)
+      warn(
+        ctx,
+        `dream: profile ${profilePlan.source === "patches" ? "patch" : "rewrite"} skipped: ${errorMessage(error)}`,
+      )
     }
   }
 
-  await runRetro(ctx, batch, result, now, reasoningEffort, attempts)
   await refreshDreamEmbeddings(ctx, now)
+  await collectDreamGarbage(ctx, now, reasoningEffort, attempts)
   return result
+}
+
+interface ProfilePlan {
+  text: string
+  source: "patches" | "rewrite"
+}
+
+function planProfileWrite(ctx: DreamContext, payload: DreamPayload): ProfilePlan | undefined {
+  const current = readProfile(ctx.agentHome) ?? ""
+  if (payload.profilePatches !== undefined) {
+    const patched = applyProfilePatches(current, payload.profilePatches)
+    for (const reason of patched.rejected) warn(ctx, `dream: profile patch rejected — ${reason}`)
+    if (patched.applied > 0) return { text: patched.text, source: "patches" }
+  }
+  if (payload.profileRewrite !== undefined) return { text: payload.profileRewrite, source: "rewrite" }
+  return undefined
+}
+
+async function collectDreamGarbage(
+  ctx: DreamContext,
+  now: () => Date,
+  reasoningEffort: DreamReasoningEffort,
+  attempts: number,
+): Promise<void> {
+  try {
+    const gcLlm = {
+      complete: (request: {
+        messages: Array<{ role: "system" | "user" | "assistant" | "tool"; content: string }>
+        maxTokens?: number
+      }) =>
+        ctx.llm.complete({
+          ...request,
+          reasoningEffort,
+          attempts,
+          ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
+        }),
+    }
+    const gc = await maybeRunGc(ctx.db, {
+      agentHome: ctx.agentHome,
+      now: now(),
+      llm: gcLlm,
+      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
+      warn: (message) => warn(ctx, message),
+    })
+    if (gc.merged > 0) {
+      warn(ctx, `memory gc: merged ${gc.merged} near-duplicate memories in ${gc.clusters} cluster(s)`)
+    }
+    if (gc.prunedRuns > 0) warn(ctx, `memory gc: pruned ${gc.prunedRuns} old dream_runs row(s)`)
+    if (gc.prunedHistory > 0) {
+      warn(ctx, `memory gc: pruned ${gc.prunedHistory} old ${PROFILE_HISTORY_DIR} entr(ies)`)
+    }
+  } catch (error) {
+    warn(ctx, `memory gc skipped: ${errorMessage(error)}`)
+  }
 }
 
 async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promise<void> {
@@ -712,49 +1082,6 @@ async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promi
     await indexMemoryEmbeddings(ctx.db, texts, { embedder: createHttpEmbedder(config), model: config.model, now: now() })
   } catch {
 
-  }
-}
-
-async function runRetro(
-  ctx: DreamContext,
-  batch: DreamBatch,
-  result: DreamResult,
-  now: () => Date,
-  reasoningEffort: DreamReasoningEffort,
-  attempts: number,
-): Promise<void> {
-  if (batch.events.length === 0) return
-  const userPrompt = buildRetroPrompt(batch)
-  let response: { text: string }
-  try {
-    response = await ctx.llm.complete({
-      messages: [{ role: "user", content: userPrompt }],
-      maxTokens: RETRO_MAX_TOKENS,
-      reasoningEffort,
-      attempts,
-      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
-    })
-  } catch (error) {
-    const scale = promptScale("", userPrompt, batch.events.length)
-    warn(ctx, `dream retro failed: ${errorMessage(error)} ${scale}`)
-    return
-  }
-  try {
-    const lessons = parseRetroPayload(typeof response?.text === "string" ? response.text : "")
-    if (lessons.length === 0) return
-    ctx.db.exec("BEGIN")
-    try {
-      const written = applyLessons(ctx.db, lessons, { sourceSeqs: [batch.fromSeq, batch.toSeq], now: now() })
-      result.lessons = written.created + written.merged
-      recordRun(ctx.db, result, now())
-      ctx.db.exec("COMMIT")
-    } catch (error) {
-      rollback(ctx.db)
-      throw error
-    }
-  } catch (error) {
-    result.lessons = 0
-    warn(ctx, `dream retro failed: ${errorMessage(error)}`)
   }
 }
 

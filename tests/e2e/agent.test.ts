@@ -917,7 +917,6 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     profileRewrite: "# Profile\n\n- 用户说中文",
   }
   fixture.fake.push({ content: `好的：\n\`\`\`json\n${JSON.stringify(dreamPayload)}\n\`\`\`` })
-  fixture.fake.push({ content: `{"lessons":[]}` })
 
   const started = await api("POST", "/api/dream")
   assert.equal(started.status, 202, started.text)

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   DREAM_IDLE_MS,
   DreamController,
@@ -14,7 +13,8 @@ import {
   listDreamRuns,
   type DreamResult,
 } from "../../src/memory/dream.ts"
-import { ensureAgent } from "../../src/server/agents.ts"
+import { createMemoryIndex } from "../../src/memory/index.ts"
+import { ensureAgent, logPath } from "../../src/server/agents.ts"
 import { dreamOnce } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 
@@ -44,7 +44,9 @@ async function rig(): Promise<Rig> {
   roots.push(root)
   const ensured = ensureAgent({ root, name: "scout", cwd: root, model: "stub/model" })
   for (let index = 0; index < 6; index += 1) ensured.session.appendUserMessage(`event ${index}`)
-  const db = openMemoryDb(":memory:")
+  const memory = createMemoryIndex({ agentHome: ensured.home, eventsFile: logPath(ensured.home) })
+  const db = memory.handle()
+  if (db === undefined) throw new Error(`memory database unavailable: ${memory.error ?? "not open"}`)
   let clock = Date.parse("2026-11-30T05:00:00.000Z")
   const warns: string[] = []
   const state = { calls: 0, reply: "{}", failure: "HTTP 429 too many requests" as string | undefined }
@@ -56,7 +58,7 @@ async function rig(): Promise<Rig> {
     },
   }
   const ctx = {
-    memory: { handle: () => db },
+    memory,
     agentHome: ensured.home,
     defaultModel: "stub/model",
     createLlm: () => llm,
@@ -102,7 +104,7 @@ async function rig(): Promise<Rig> {
     },
     close: async () => {
       controller.stopTimer()
-      db.close()
+      memory.close()
     },
   }
 }

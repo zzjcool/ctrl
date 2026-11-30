@@ -372,41 +372,36 @@ test("supersedes only accepts ids that were shown to the model", async () => {
   }
 })
 
-test("a retro write that fails half way leaves no lesson and no inflated counter", async () => {
+test("a merged write that fails half way leaves no lesson, no memory and no inflated counter", async () => {
   const r = await rig()
-  const replies = [
-    JSON.stringify({ memories: [{ text: "主流程的一条记忆" }] }),
-    JSON.stringify({
-      lessons: [
-        { text: "第一课：交活前跑测试", scope: "code", confidence: 0.7 },
-        { text: "第二课：并行派发后立刻收割", scope: "delegate", confidence: 0.6 },
-      ],
-    }),
-  ]
+  const reply = JSON.stringify({
+    memories: [{ text: "主流程的一条记忆" }],
+    lessons: [
+      { text: "第一课：交活前跑测试", scope: "code", confidence: 0.7 },
+      { text: "第二课：并行派发后立刻收割", scope: "delegate", confidence: 0.6 },
+    ],
+  })
   const tally = counter()
-  const llm: DreamLlm = {
-    async complete(request) {
-      tally.calls += 1
-      if (request.messages.some((item) => item.role === "system")) tally.dreamCalls += 1
-      tally.prompts.push(request.messages.map((item) => item.content).join("\n\n"))
-      return { text: replies[Math.min(tally.calls - 1, replies.length - 1)] ?? "{}" }
-    },
-  }
   try {
     r.db.exec(
-      "CREATE TRIGGER test_retro_boom BEFORE INSERT ON memories WHEN NEW.text = '第二课：并行派发后立刻收割' " +
+      "CREATE TRIGGER test_merged_boom BEFORE INSERT ON memories WHEN NEW.text = '第二课：并行派发后立刻收割' " +
         "BEGIN SELECT RAISE(ABORT, 'boom'); END",
     )
-    const result = await dream(r, [prose(0)], llm)
-    assert.equal(result.error, undefined, `the main dream is not undone by a retro failure: ${result.error}`)
-    assert.equal(result.lessons, 0, "a rolled back retro reports no lessons")
-    assert.equal(listMemories(r.db, { kind: "lesson" }).length, 0, "the first lesson was rolled back with the second")
-    assert.equal(listMemories(r.db).length, 1, "the dream memory itself stays")
-    assert.equal(listDreamRuns(r.db)[0]?.lessons, 0)
-    assert.ok(
-      r.warns.some((message) => message.includes("dream retro failed")),
-      `the failure must be visible: ${JSON.stringify(r.warns)}`,
-    )
+    const result = await dream(r, [prose(0)], replyingLlm(tally, reply))
+    assert.match(String(result.error), /dream write failed/, "one transaction means one failure")
+    assert.equal(tally.calls, 1, "the merged payload is a single model call")
+    assert.equal(result.added, 0, "rolled-back memory count stays zero")
+    assert.equal(result.merged, 0)
+    assert.equal(result.superseded, 0)
+    assert.equal(result.lessons, 0, "the lesson counter stays honest")
+    assert.equal(listMemories(r.db, { includeSuperseded: true }).length, 0, "the memory and the first lesson were rolled back")
+    assert.equal(lastDreamSeq(r.db), -1, "the watermark did not move")
+    assert.ok(r.warns.some((message) => message.includes("dream write failed")))
+    const runs = listDreamRuns(r.db)
+    assert.equal(runs.length, 1)
+    assert.match(String(runs[0]?.error), /dream write failed/)
+    assert.equal(runs[0]?.added, 0)
+    assert.equal(runs[0]?.lessons, 0)
   } finally {
     r.close()
   }

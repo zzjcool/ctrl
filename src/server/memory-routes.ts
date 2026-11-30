@@ -435,9 +435,13 @@ function requireMemoryDb(ctx: AppContext): DatabaseSync {
 
 export async function dreamOnce(ctx: AppContext, trigger: DreamTrigger = { force: false }): Promise<DreamResult> {
   const db = requireMemoryDb(ctx)
+  try {
+    ctx.memory.importEvents()
+  } catch {
+
+  }
   const log = openSession(LOG_ID, { home: ctx.agentHome })
   const meta = log.meta()
-  const events = log.events()
   await yieldToEventLoop()
   const model = meta.model !== "" ? meta.model : ctx.defaultModel
   const llm: DreamLlm = {
@@ -450,7 +454,7 @@ export async function dreamOnce(ctx: AppContext, trigger: DreamTrigger = { force
   return await runDream({
     db,
     agentHome: ctx.agentHome,
-    events,
+    incremental: true,
     llm,
     ...(trigger.force ? { force: true } : {}),
   })

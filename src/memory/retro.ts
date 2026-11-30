@@ -4,7 +4,6 @@ import { extractJsonObject } from "./dream-json.ts"
 import { clipChars, isRecord } from "./events.ts"
 import { LESSON_KIND, addMemory } from "./memories.ts"
 
-export const RETRO_MAX_TOKENS = 800
 export const RETRO_MAX_LESSONS = 3
 export const RETRO_MAX_LESSON_CHARS = 300
 export const RETRO_DEFAULT_CONFIDENCE = 0.5
@@ -67,8 +66,12 @@ export function parseRetroPayload(text: string): RetroLesson[] {
     return []
   }
   if (!isRecord(parsed)) return []
+  return parseRetroLessons(parsed.lessons)
+}
+
+export function parseRetroLessons(value: unknown): RetroLesson[] {
   const lessons: RetroLesson[] = []
-  for (const draft of Array.isArray(parsed.lessons) ? parsed.lessons : []) {
+  for (const draft of Array.isArray(value) ? value : []) {
     if (lessons.length >= RETRO_MAX_LESSONS) break
     if (!isRecord(draft)) continue
     const body = typeof draft.text === "string" ? draft.text.trim() : ""

@@ -368,20 +368,22 @@ test("an empty payload is a successful dream with nothing to keep", async () => 
   }
 })
 
-test("the retro pass lands lessons and dream_runs records how many", async () => {
+test("one consolidation call lands lessons and dream_runs records how many", async () => {
   const opened = await bag()
-  const { llm } = scriptedDreamLlm([
-    JSON.stringify({ memories: [{ text: "做梦抽出来的事实" }] }),
+  const { llm, prompts } = scriptedDreamLlm(
     JSON.stringify({
+      memories: [{ text: "做梦抽出来的事实" }],
       lessons: [
         { text: "交活前跑一次全量测试", scope: "code", confidence: 0.7 },
         { text: "并行派发后立刻收割", scope: "delegate", confidence: 0.6 },
       ],
     }),
-  ])
+  )
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: CONVERSATION, llm, now: opened.now })
   try {
     assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
+    assert.equal(prompts.length, 1, "memories and lessons come out of one model call")
+    assert.match(prompts[0] ?? "", /"lessons"/)
     assert.equal(result.lessons, 2)
     const runs = listDreamRuns(opened.db)
     assert.equal(runs.length, 1)

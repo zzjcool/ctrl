@@ -20,6 +20,8 @@ export const TOMBSTONE_PREFIX = "deleted:"
 
 export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
+export const META_MEMORIES_ADDED_SINCE_GC = "gc_memories_since"
+
 export const TRIGRAM_MIN_CHARS = 3
 
 export const MAX_SEARCH_TERMS = 64
@@ -193,6 +195,7 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
     seqs[1] ?? null,
     hash,
   )
+  noteAddedForGc(db)
   reindexMemory(db, id)
   return { memory: getMemory(db, id) as MemoryRow, created: true }
 }
@@ -722,6 +725,17 @@ export function rebuildMemoryIndex(db: DatabaseSync): boolean {
 
     }
     return false
+  }
+}
+
+function noteAddedForGc(db: DatabaseSync): void {
+  try {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(META_MEMORIES_ADDED_SINCE_GC)
+    const raw = typeof row?.value === "string" ? Number.parseInt(String(row.value), 10) : 0
+    const next = Number.isFinite(raw) && raw > 0 ? raw + 1 : 1
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(META_MEMORIES_ADDED_SINCE_GC, String(next))
+  } catch {
+
   }
 }
 

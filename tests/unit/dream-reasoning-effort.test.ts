@@ -101,7 +101,7 @@ test("a dream asks for its own reasoning effort, not the turn's max", async () =
     const result = await runDream({ db, agentHome: home, events: EVENTS, llm: dreamLlm(client), force: true })
     assert.equal(result.error, undefined)
     assert.equal(DEFAULT_DREAM_REASONING_EFFORT, "off")
-    assert.equal(recorded.bodies.length, 2, "one consolidation call plus one retro call")
+    assert.equal(recorded.bodies.length, 1, "one merged consolidation call")
     for (const body of recorded.bodies) assert.equal(body.reasoning_effort, "off")
   } finally {
     db.close()
@@ -116,7 +116,7 @@ test("config.json can raise the dream effort without touching the client", async
   try {
     const result = await runDream({ db, agentHome: home, events: EVENTS, llm: dreamLlm(client), force: true })
     assert.equal(result.error, undefined)
-    assert.equal(recorded.bodies.length, 2)
+    assert.equal(recorded.bodies.length, 1)
     for (const body of recorded.bodies) assert.equal(body.reasoning_effort, "low")
   } finally {
     db.close()
@@ -149,7 +149,7 @@ test("an invalid dream effort falls back to the default and says so", async () =
       warn: (message) => warnings.push(message),
     })
     assert.equal(result.error, undefined)
-    assert.equal(recorded.bodies.length, 2)
+    assert.equal(recorded.bodies.length, 1)
     for (const body of recorded.bodies) assert.equal(body.reasoning_effort, "off")
     assert.equal(warnings.length, 1)
     assert.match(warnings[0] ?? "", /banana/)

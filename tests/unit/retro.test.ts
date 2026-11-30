@@ -6,13 +6,12 @@ import { after, test } from "node:test"
 import type { DatabaseSync } from "node:sqlite"
 import { createSqliteAgentMemory, LESSON_RECALL_BOOST } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { runDream, type DreamLlm } from "../../src/memory/dream.ts"
+import { DREAM_MAX_TOKENS, lastDreamSeq, runDream, type DreamLlm } from "../../src/memory/dream.ts"
 import type { LogEvent } from "../../src/memory/events.ts"
 import { addMemory, listMemories } from "../../src/memory/memories.ts"
 import {
   RETRO_MAX_LESSONS,
   RETRO_MAX_LESSON_CHARS,
-  RETRO_MAX_TOKENS,
   buildRetroPrompt,
   parseRetroPayload,
 } from "../../src/memory/retro.ts"
@@ -77,19 +76,21 @@ const LESSONS = JSON.stringify({
   ],
 })
 
-test("the retro pass stores lessons with kind, tags, importance and the batch range", async () => {
+test("the merged dream call stores lessons with kind, tags, importance and the batch range", async () => {
   const opened = await bag()
-  const { llm, prompts, maxTokens } = scriptedLlm([JSON.stringify({ memories: [{ text: "窗口压缩在每轮开始前做" }] }), LESSONS])
+  const { llm, prompts, maxTokens } = scriptedLlm([
+    JSON.stringify({ memories: [{ text: "窗口压缩在每轮开始前做" }], ...JSON.parse(LESSONS) }),
+  ])
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: EVENTS, llm, now: opened.now })
   try {
     assert.equal(result.error, undefined, `unexpected error: ${result.error}`)
     assert.equal(result.added, 1, "the main payload is unaffected")
     assert.equal(result.lessons, 2)
 
-    assert.equal(prompts.length, 2, "one call for the batch, one for the retro")
-    assert.match(prompts[1] ?? "", /durable lessons/)
-    assert.match(prompts[1] ?? "", /先补 typecheck 再改代码/)
-    assert.equal(maxTokens[1], RETRO_MAX_TOKENS)
+    assert.equal(prompts.length, 1, "one call serves the batch and the lessons")
+    assert.match(prompts[0] ?? "", /durable statement/)
+    assert.match(prompts[0] ?? "", /先补 typecheck 再改代码/)
+    assert.equal(maxTokens[0], DREAM_MAX_TOKENS, "the merged reply has one token budget")
 
     const lessons = listMemories(opened.db, { kind: "lesson" })
     assert.equal(lessons.length, 2)
@@ -110,10 +111,12 @@ test("the retro pass stores lessons with kind, tags, importance and the batch ra
   }
 })
 
-test("a reply that is not JSON is a silent no-op, not a broken dream", async () => {
+test("a lessons field the model got wrong is dropped, not fatal", async () => {
   const opened = await bag()
   const warned: string[] = []
-  const { llm } = scriptedLlm([JSON.stringify({ memories: [{ text: "主流程照旧入库" }] }), 'Sure! Here you go:\n```json\n{"lessons":[{"text":"half'])
+  const { llm, prompts } = scriptedLlm([
+    JSON.stringify({ memories: [{ text: "主流程照旧入库" }], lessons: "not a list at all" }),
+  ])
   const result = await runDream({
     db: opened.db,
     agentHome: opened.agentHome,
@@ -124,10 +127,11 @@ test("a reply that is not JSON is a silent no-op, not a broken dream", async () 
   })
   try {
     assert.equal(result.error, undefined, "the dream itself succeeded")
+    assert.equal(prompts.length, 1)
     assert.equal(result.lessons, 0)
     assert.equal(listMemories(opened.db, { kind: "lesson" }).length, 0)
     assert.equal(result.added, 1, "the main payload still landed")
-    assert.deepEqual(warned, [], "bad JSON is not an error either")
+    assert.deepEqual(warned, [], "a malformed lessons field is not an error either")
   } finally {
     opened.db.close()
   }
@@ -135,10 +139,10 @@ test("a reply that is not JSON is a silent no-op, not a broken dream", async () 
 
 test("an empty lesson list writes nothing", async () => {
   const opened = await bag()
-  const { llm, prompts } = scriptedLlm(["{}", '{"lessons":[]}'])
+  const { llm, prompts } = scriptedLlm(['{"lessons":[]}'])
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: EVENTS, llm, now: opened.now })
   try {
-    assert.equal(prompts.length, 2, "the retro was still asked")
+    assert.equal(prompts.length, 1, "the call still happened")
     assert.equal(result.lessons, 0)
     assert.equal(listMemories(opened.db, { includeSuperseded: true }).length, 0)
   } finally {
@@ -158,9 +162,10 @@ test("more than three lessons keeps the first three", async () => {
   })
   assert.equal(parseRetroPayload(payload).length, RETRO_MAX_LESSONS)
 
-  const { llm } = scriptedLlm(["{}", payload])
+  const { llm, prompts } = scriptedLlm([payload])
   const result = await runDream({ db: opened.db, agentHome: opened.agentHome, events: EVENTS, llm, now: opened.now })
   try {
+    assert.equal(prompts.length, 1)
     assert.equal(result.lessons, RETRO_MAX_LESSONS)
     assert.deepEqual(
       listMemories(opened.db, { kind: "lesson" })
@@ -176,15 +181,16 @@ test("more than three lessons keeps the first three", async () => {
 test("the same lesson dreamt twice is merged into one row", async () => {
   const opened = await bag()
   const first = scriptedLlm([
-    "{}",
     JSON.stringify({ lessons: [{ text: "先跑  typecheck 再改代码。", scope: "code", confidence: 0.4 }] }),
   ])
   const one = await runDream({ db: opened.db, agentHome: opened.agentHome, events: EVENTS, llm: first.llm, now: opened.now })
   assert.equal(one.lessons, 1)
 
   const second = scriptedLlm([
-    JSON.stringify({ memories: [{ text: "第二轮的事实" }] }),
-    JSON.stringify({ lessons: [{ text: "先跑 typecheck 再改代码", scope: "code", confidence: 0.8 }] }),
+    JSON.stringify({
+      memories: [{ text: "第二轮的事实" }],
+      lessons: [{ text: "先跑 typecheck 再改代码", scope: "code", confidence: 0.8 }],
+    }),
   ])
   const later: LogEvent[] = [
     ...EVENTS,
@@ -209,17 +215,19 @@ test("the same lesson dreamt twice is merged into one row", async () => {
   }
 })
 
-test("a failing retro does not take the dream down with it", async () => {
+test("a lesson the database rejects takes the merged memory down with it", async () => {
   const opened = await bag()
   const warned: string[] = []
-  let calls = 0
-  const llm: DreamLlm = {
-    async complete() {
-      calls += 1
-      if (calls === 1) return { text: JSON.stringify({ memories: [{ text: "主流程写的记忆" }] }) }
-      throw new Error("gateway 500")
-    },
-  }
+  const { llm } = scriptedLlm([
+    JSON.stringify({
+      memories: [{ text: "同一次合并调用的记忆" }],
+      lessons: [{ text: "会被触发器拒绝的一课", scope: "code", confidence: 0.7 }],
+    }),
+  ])
+  opened.db.exec(
+    "CREATE TRIGGER test_merged_boom BEFORE INSERT ON memories WHEN NEW.text = '会被触发器拒绝的一课' " +
+      "BEGIN SELECT RAISE(ABORT, 'boom'); END",
+  )
   const result = await runDream({
     db: opened.db,
     agentHome: opened.agentHome,
@@ -229,12 +237,13 @@ test("a failing retro does not take the dream down with it", async () => {
     warn: (message) => warned.push(message),
   })
   try {
-    assert.equal(result.error, undefined, "the main dream is still a success")
-    assert.equal(result.added, 1)
+    assert.match(String(result.error), /dream write failed/)
+    assert.equal(listMemories(opened.db, { includeSuperseded: true }).length, 0, "the memory of the same transaction was rolled back")
+    assert.equal(result.added, 0)
     assert.equal(result.lessons, 0)
+    assert.equal(lastDreamSeq(opened.db), -1, "the watermark did not move")
     assert.equal(warned.length, 1)
-    assert.match(warned[0] ?? "", /retro failed: gateway 500/)
-    assert.equal(listMemories(opened.db).length, 1)
+    assert.match(warned[0] ?? "", /dream write failed/)
   } finally {
     opened.db.close()
   }
