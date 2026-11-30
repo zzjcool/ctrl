@@ -813,7 +813,7 @@ function updateHead() {
   els.workers.title = state.workersLoaded ? workersTitle : ""
 
   const devMode = state.devMode === true
-  els.devModeToggle.className = devMode ? "status-item status-switch is-on" : "status-item status-switch"
+  els.devModeToggle.classList.toggle("is-on", devMode)
   els.devModeToggle.title = devMode
     ? "开发模式：开（self_edit / apply_proposal 已装配，点一下关掉）"
     : "开发模式：关（self_edit / apply_proposal 不装配，点一下打开）"
