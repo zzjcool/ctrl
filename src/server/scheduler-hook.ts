@@ -1,4 +1,4 @@
-import type { AppContext } from "./routes.ts"
+import type { AppContext } from "./route-shared.ts"
 import type { SchedulerSource } from "./scheduler.ts"
 
 export function notifyScheduler(ctx: AppContext, source: SchedulerSource): void {

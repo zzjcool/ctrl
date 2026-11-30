@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { DreamBatch } from "./dream.ts"
-import { extractJsonObject } from "./dream.ts"
+import type { DreamBatch } from "./dream-json.ts"
+import { extractJsonObject } from "./dream-json.ts"
 import { clipChars, isRecord } from "./events.ts"
 import { LESSON_KIND, addMemory } from "./memories.ts"
 

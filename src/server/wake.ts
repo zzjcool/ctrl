@@ -9,9 +9,8 @@ import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { LOG_ID, logPath } from "./agents.ts"
-import { stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
-import { runTurn } from "./routes.ts"
-import type { AppContext } from "./routes.ts"
+import { runTurn, stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
+import type { AppContext, Waker } from "./route-shared.ts"
 
 export const WAKE_PREFIX = "[ctrl] worker"
 
@@ -44,7 +43,7 @@ const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定
 
 const UNKNOWN_REASON_OPEN_TEXT = "验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。"
 
-export const WAKE_TAIL_LINES = 15
+export { WAKE_TAIL_LINES } from "../settings/defaults.ts"
 
 export const WAKE_TAIL_CHARS = 1_200
 
@@ -106,18 +105,7 @@ export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentH
   return alert === "" ? text : `${text}\n\n${alert}`
 }
 
-export interface Waker {
-
-  notify(job: JobView): void
-
-  drain(): void
-
-  queued(): number
-
-  suppress(jobId: string): void
-
-  stop(): void
-}
+export type { Waker } from "./route-shared.ts"
 
 export function deliverWake(ctx: AppContext, log: Session, text: string): boolean {
   if (stopQuietActive(ctx)) {

@@ -41,7 +41,7 @@ import type {
   ProposalTestResult,
   ProposalTests,
 } from "../memory/proposals.ts"
-import { readAutoApplyConfig } from "../server/auto-apply.ts"
+import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts"
 import { registerTask } from "../server/task-registry.ts"
 import {
   PACKAGE_JSON,
@@ -151,7 +151,7 @@ export interface RestartState {
   deferred?: { count: number; max: number }
 }
 
-export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
+export { EXPERIENCE_URL_ENV } from "../server/auto-apply.ts"
 
 export const EXPERIENCE_SCRIPT = "scripts/experience.mjs"
 

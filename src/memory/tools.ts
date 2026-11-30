@@ -13,6 +13,7 @@ import {
   type FocusItem,
 } from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
+import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
@@ -167,11 +168,9 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
   }
 }
 
-export const MAX_SEARCH_QUERIES = 4
-
 export const MAX_SEARCH_LINES = 40
 
-export const MAX_SEARCH_CHARS = 2_000
+export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""

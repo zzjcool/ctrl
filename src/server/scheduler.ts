@@ -1,16 +1,27 @@
 import { delegateWorkKind } from "../jobs/write-guard.ts"
 import { evaluateBlocked } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
+
+export {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
 
 export type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
 export const SCHEDULER_PREFIX = "[ctrl] 下一步："
 
 export const SCHEDULER_ATTEMPT_PREFIX = "sched"
-
-export const DEFAULT_SCHEDULER_DEBOUNCE_MS = 2_000
-export const DEFAULT_SCHEDULER_COOLDOWN_MS = 60_000
-export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
 
 export const DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES = 2
 
@@ -30,8 +41,6 @@ export const DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY = 12
 
 export const SCHEDULER_PUMP_CLAIM_MS = 1_800_000
 
-export const DEFAULT_SCHEDULER_TICK_MS = 300_000
-
 export const SCHEDULER_SKIP_LOG_MS = 600_000
 
 export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
@@ -39,8 +48,6 @@ export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
 export const SCHEDULER_SKIP_JOB_LINE = "scheduler skipped: job running"
 
 export const SCHEDULER_TICK_SOURCES = ["turn", "job", "focus", "proposal", "ticker"] as const
-
-export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
 
 export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
 
