@@ -1,5 +1,4 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import type { SelfEditGate } from "./gate.ts"
 import { errorMessage } from "./git.ts"
 
 export const PACKAGE_JSON = "package.json"
@@ -239,8 +238,14 @@ export const APPLY_PROPOSAL_TOOL = "apply_proposal"
 
 export const REVERIFY_PROPOSAL_TOOL = "reverify_proposal"
 
+export interface ProposalGate {
+  apply(id: string): Promise<{ id: string; status: string }>
+  reverify(id: string): Promise<{ id: string; status: string }>
+  scheduleRestart(): void
+}
+
 export interface ApplyProposalToolOptions {
-  gate: SelfEditGate
+  gate: ProposalGate
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {

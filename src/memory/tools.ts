@@ -4,15 +4,18 @@ import { errorMessage } from "./events.ts"
 import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
+  FOCUS_DISPATCH_KINDS,
   FOCUS_STATES,
   getFocus,
   isFocusState,
   normalizeBlockedRefs,
+  transitionFocus,
   upsertFocus,
   type FocusEvidence,
   type FocusItem,
 } from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
+import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
@@ -167,11 +170,9 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
   }
 }
 
-export const MAX_SEARCH_QUERIES = 4
-
 export const MAX_SEARCH_LINES = 40
 
-export const MAX_SEARCH_CHARS = 2_000
+export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
@@ -267,6 +268,17 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           description:
             "Set true to drop every blocked_by entry. Needs non-empty evidence: what unblocked the item.",
         },
+        dispatch_kind: {
+          type: "string",
+          enum: [...FOCUS_DISPATCH_KINDS],
+          description:
+            "How the scheduler should dispatch this item: delegate for a read-only or manual-merge item, " +
+            "self-edit for a code change. Defaults to what the text declares.",
+        },
+        repo: {
+          type: "string",
+          description: "The repository this item belongs to. Stored as-is and shown with the item.",
+        },
       },
       [],
     ),
@@ -302,7 +314,8 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
               "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)",
           }
         }
-        const item = upsertFocus(db, {
+        const write = id !== undefined && id !== "" ? transitionFocus : upsertFocus
+        const item = write(db, {
           ...(id !== undefined && id !== "" ? { id } : {}),
           ...(text !== undefined && text !== "" ? { text } : {}),
           ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
@@ -311,6 +324,8 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(why !== undefined ? { why } : {}),
           ...(reason !== undefined ? { reason } : {}),
           ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
+          ...(typeof args.dispatch_kind === "string" ? { dispatchKind: args.dispatch_kind } : {}),
+          ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),

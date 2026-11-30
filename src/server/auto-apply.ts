@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { EXPERIENCE_URL_ENV } from "../selfedit/gate.ts"
-
 export const CONFIG_FILENAME = "config.json"
 
 export const AUTO_APPLY_ENV = "CTRL_AUTO_APPLY"
+
+export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
 
 export const EXPERIENCE_URL_KEY = "experienceUrl"
 

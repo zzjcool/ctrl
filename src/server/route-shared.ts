@@ -1,0 +1,148 @@
+import type { ServerResponse } from "node:http"
+import type { AgentMemory, LlmClient, SessionEvent, ToolSpec } from "../engine/durable.ts"
+import type { LiveJobsHandle } from "../jobs/attach.ts"
+import type { JobRunner } from "../jobs/runner.ts"
+import type { JobView } from "../jobs/store.ts"
+import type { ImageAttachments } from "../media/attachments.ts"
+import type { DreamController } from "../memory/dream.ts"
+import type { MemoryIndex } from "../memory/index.ts"
+import type { UsageKind } from "../memory/usage.ts"
+import type { SelfEditGate } from "../selfedit/gate.ts"
+import type { Heartbeat } from "./heartbeat.ts"
+import { sendJson } from "./http.ts"
+import type { Scheduler } from "./scheduler.ts"
+import type { TurnRegistry } from "./turns.ts"
+
+export interface Waker {
+  notify(job: JobView): void
+
+  drain(): void
+
+  queued(): number
+
+  suppress(jobId: string): void
+
+  stop(): void
+}
+
+export interface AppContext {
+  root: string
+  agent: string
+  agentHome: string
+  workspace: string
+  maxSteps: number
+  defaultModel: string
+  jobs: JobRunner
+  jobTimeoutMinutes: number
+  liveJobs?: LiveJobsHandle
+  wake: Waker
+  heartbeat: Heartbeat
+  scheduler?: Scheduler
+  turns: TurnRegistry
+  memory: MemoryIndex
+  dreams: DreamController
+  agentMemory: AgentMemory
+  selfEdit: SelfEditGate
+  attachments: ImageAttachments
+  tools: ToolSpec[]
+  toolsForTurn?: () => ToolSpec[]
+  allowedHosts?: readonly string[]
+  stopSettingsPump?: () => void
+  env: NodeJS.ProcessEnv
+  createLlm: (model: string, kind?: UsageKind) => LlmClient
+}
+
+export const MAX_EVENTS_PER_CALL = 200
+
+export const JOB_MESSAGE_KIND = "job"
+
+export function isJobLifecycleMessage(event: SessionEvent): boolean {
+  return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
+}
+
+export function conversationEvents(events: SessionEvent[]): SessionEvent[] {
+  return events.filter((event) => !isJobLifecycleMessage(event))
+}
+
+export interface EventPage {
+  events: SessionEvent[]
+  total: number
+  since: number
+}
+
+export interface EventQuery {
+  since?: unknown
+  tail?: unknown
+  before?: unknown
+}
+
+export interface EventWindow {
+  from: number
+  limit: number
+}
+
+export function sinceWindow(query: EventQuery): EventWindow | undefined {
+  if (intParam(query.before) !== undefined) return undefined
+  if (intParam(query.tail) !== undefined) return undefined
+  const since = intParam(query.since)
+  if (since === undefined || since <= 0) return undefined
+  return { from: since, limit: MAX_EVENTS_PER_CALL }
+}
+
+export function pageEventsAt(events: SessionEvent[], total: number, from: number): EventPage {
+  const first = events[0]
+  if (first !== undefined) return { events, total, since: first.seq }
+  return { events: [], total, since: Math.min(from, total) }
+}
+
+export function pageEvents(events: SessionEvent[], query: EventQuery): EventPage {
+  const total = events.length
+  const before = intParam(query.before)
+  const tail = intParam(query.tail)
+  const since = intParam(query.since)
+
+  let picked: SessionEvent[]
+  if (before !== undefined) {
+    picked = limitTail(events.filter((event) => event.seq < before), tail ?? MAX_EVENTS_PER_CALL)
+  } else if (tail !== undefined) {
+    picked = limitTail(events, tail)
+  } else {
+    const from = since !== undefined && since > 0 ? since : 0
+    picked = events.filter((event) => event.seq >= from).slice(0, MAX_EVENTS_PER_CALL)
+  }
+
+  const first = picked[0]
+  if (first !== undefined) return { events: picked, total, since: first.seq }
+
+  if (before === undefined && tail === undefined) {
+    return { events: [], total, since: Math.min(since !== undefined && since > 0 ? since : 0, total) }
+  }
+  return { events: [], total, since: 0 }
+}
+
+function limitTail(events: SessionEvent[], requested: number): SessionEvent[] {
+  const limit = Math.min(Math.floor(requested), MAX_EVENTS_PER_CALL)
+  if (limit <= 0) return []
+  return events.slice(-limit)
+}
+
+export function intParam(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.floor(value)
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (!/^-?\d+$/.test(trimmed)) return undefined
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function methodNotAllowed(response: ServerResponse, method: string): void {
+  sendJson(response, 405, { error: `method ${method} not allowed` })
+}
+
+export function notFound(response: ServerResponse): void {
+  sendJson(response, 404, { error: "not found" })
+}

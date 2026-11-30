@@ -5,11 +5,9 @@ import { getIntSetting } from "../settings/settings.ts"
 
 export const PENDING_TURNS_FILE = "pending-turns.json"
 
-export const MAX_PENDING_ATTEMPTS = 3
-
 export const MAX_PENDING_TURNS = 5
 
-export const PENDING_RETRY_MS = 30_000
+export { MAX_PENDING_ATTEMPTS, PENDING_RETRY_MS } from "../settings/defaults.ts"
 
 export const ABORTED_TURN_ERROR = "turn aborted before it finished"
 

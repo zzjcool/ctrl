@@ -4,8 +4,8 @@ import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
-import { intParam, methodNotAllowed } from "./routes.ts"
-import type { AppContext } from "./routes.ts"
+import { intParam, methodNotAllowed } from "./route-shared.ts"
+import type { AppContext } from "./route-shared.ts"
 
 const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000

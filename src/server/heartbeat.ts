@@ -1,4 +1,11 @@
 import { formatElapsed } from "../jobs/tools.ts"
+import {
+  DEFAULT_HEARTBEAT_IDLE_MINUTES,
+  DEFAULT_HEARTBEAT_MAX_PER_DAY,
+  DEFAULT_HEARTBEAT_SAFETY_MS,
+  DEFAULT_HEARTBEAT_TICK_MS,
+  DEFAULT_HEARTBEAT_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
 
 export const HEARTBEAT_PREFIX = "[ctrl] heartbeat"
 
@@ -6,11 +13,13 @@ export const HEARTBEAT_COUNTER_PREFIX = "heartbeat"
 
 export const HEARTBEAT_FOCUS_LINES = 5
 
-export const DEFAULT_HEARTBEAT_IDLE_MINUTES = 60
-export const DEFAULT_HEARTBEAT_TOKEN_BUDGET = 2_500_000
-export const DEFAULT_HEARTBEAT_MAX_PER_DAY = 4
-export const DEFAULT_HEARTBEAT_TICK_MS = 60_000
-export const DEFAULT_HEARTBEAT_SAFETY_MS = 5 * 60_000
+export {
+  DEFAULT_HEARTBEAT_IDLE_MINUTES,
+  DEFAULT_HEARTBEAT_MAX_PER_DAY,
+  DEFAULT_HEARTBEAT_SAFETY_MS,
+  DEFAULT_HEARTBEAT_TICK_MS,
+  DEFAULT_HEARTBEAT_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
 
 export const HEARTBEAT_INSTRUCTION =
   "Decide whether to move one of these forward right now. If none of it is worth doing, say so in one sentence and end the turn — do not spin."

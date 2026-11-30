@@ -13,6 +13,15 @@ export const DEFAULT_FOCUS_STATE: FocusState = "open"
 export const TERMINAL_FOCUS_STATES = ["done", "dropped", "review"] as const
 export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
 
+export const SETTLED_FOCUS_STATES = ["done", "dropped"] as const
+export type SettledFocusState = (typeof SETTLED_FOCUS_STATES)[number]
+
+export const SCHEDULABLE_FOCUS_STATES = ["open", "doing"] as const
+
+export const PUMPABLE_FOCUS_STATES = ["open", "review"] as const
+
+export const AGENT_OWNED_FOCUS_STATES = ["doing"] as const
+
 export const FOCUS_ORDER: Record<FocusState, number> = {
   doing: 0,
   open: 1,
@@ -34,6 +43,13 @@ export const DEFAULT_PROMPT_FOCUS_LIMIT = 20
 
 export const FOCUS_EVIDENCE_MAX_CHARS = 40
 
+export const FOCUS_DISPATCH_KINDS = ["delegate", "self-edit"] as const
+export type FocusDispatchKind = (typeof FOCUS_DISPATCH_KINDS)[number]
+
+export function isFocusDispatchKind(value: unknown): value is FocusDispatchKind {
+  return typeof value === "string" && (FOCUS_DISPATCH_KINDS as readonly string[]).includes(value)
+}
+
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
@@ -41,6 +57,15 @@ export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   review: ["done", "open", "blocked"],
   done: ["open", "review", "blocked"],
   dropped: ["open"],
+}
+
+export const SYSTEM_FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
+  open: ["doing", "review", "blocked", "done", "dropped"],
+  doing: ["review", "blocked", "open", "done", "dropped"],
+  blocked: ["doing", "review", "open", "done", "dropped"],
+  review: ["done", "open", "blocked", "dropped"],
+  done: ["open", "review", "blocked"],
+  dropped: ["open", "done"],
 }
 
 export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
@@ -220,6 +245,10 @@ export interface FocusItem {
 
   blockedBy?: BlockedRef[]
 
+  dispatchKind?: FocusDispatchKind
+
+  repo?: string
+
   attempts?: number
 }
 
@@ -252,6 +281,10 @@ export interface UpsertFocusInput {
 
   source?: string
   seq?: number
+
+  dispatchKind?: string
+
+  repo?: string
 
   agentHome?: string
 
@@ -440,15 +473,20 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
     ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
   ])
   const now = input.now ?? new Date()
-  if (outcome.state === "done") {
-    return upsertFocus(db, { id: item.id, state: "done", evidence, now })
-  }
-  return upsertFocus(db, {
+  const why =
+    outcome.state === "done"
+      ? undefined
+      : item.why === undefined || item.why.includes(outcome.why)
+        ? outcome.why
+        : `${outcome.why}；${item.why}`
+  return transitionFocus(db, {
     id: item.id,
-    state: "blocked",
-    why: item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`,
+    state: outcome.state,
     evidence,
+    ...(why === undefined ? {} : { why }),
     now,
+    system: true,
+    systemReason: `dispatch ticket settled by job ${input.jobId}`,
   })
 }
 
@@ -517,6 +555,22 @@ export function isTerminalFocusState(value: unknown): value is TerminalFocusStat
   return typeof value === "string" && (TERMINAL_FOCUS_STATES as readonly string[]).includes(value)
 }
 
+export function isSettledFocusState(value: unknown): value is SettledFocusState {
+  return typeof value === "string" && (SETTLED_FOCUS_STATES as readonly string[]).includes(value)
+}
+
+export function isSchedulableFocusState(state: FocusState): boolean {
+  return (SCHEDULABLE_FOCUS_STATES as readonly string[]).includes(state)
+}
+
+export function isPumpableFocusState(state: FocusState): boolean {
+  return (PUMPABLE_FOCUS_STATES as readonly string[]).includes(state)
+}
+
+export function isAgentOwnedFocusState(state: FocusState): boolean {
+  return (AGENT_OWNED_FOCUS_STATES as readonly string[]).includes(state)
+}
+
 export function normalizeFocusText(text: string): string {
   return text
     .normalize("NFKC")
@@ -558,6 +612,20 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
         a.id.localeCompare(b.id),
     )
     .slice(0, limit)
+}
+
+export function listSchedulableFocus(db: DatabaseSync): FocusItem[] {
+  const rows = timed("focus.schedulable", () =>
+    db.prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')").all(),
+  ) as unknown[]
+  return rows
+    .map(mapRow)
+    .sort(
+      (a, b) =>
+        FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.id.localeCompare(b.id),
+    )
 }
 
 export function getFocus(db: DatabaseSync, id: string): FocusItem | undefined {
@@ -681,9 +749,16 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
       item.evidence,
       dead.map((ref) => ({ kind: "job" as const, id: ref.id })),
     )
-    db.prepare(
-      "UPDATE focus SET state = ?, updated_at = ?, why = ?, blocked_by = ?, evidence = ? WHERE id = ?",
-    ).run("blocked", now.toISOString(), why, blockedByJson(remaining), evidenceJson(evidence), item.id)
+    transitionFocus(db, {
+      id: item.id,
+      state: "blocked",
+      why,
+      blockedBy: remaining,
+      evidence,
+      now,
+      system: true,
+      systemReason: `dead job dependencies: ${dead.map((ref) => ref.id).join(", ")}`,
+    })
     settled.push({ id: item.id, state: "blocked", refs: dead, remaining })
   }
   return settled
@@ -729,18 +804,23 @@ export function reconcileTickets(input: TicketReconcileInput): TicketReconcileRe
     if (item.state !== "blocked") continue
     const refs = item.blockedBy ?? []
     const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
-    const jobs = refs.flatMap((ref) =>
-      ref.kind === "job" ? [{ id: ref.id, reading: readJobRef(agentHome, ref.id) }] : [],
-    )
-    const succeeded = jobs.filter((job) => job.reading.outcome === "succeeded")
-    const allMet = refs.length > 0 && resolved.every((ref) => ref.met)
-    if (allMet && succeeded.length > 0) {
+    const jobs = refs.flatMap((ref) => (ref.kind === "job" ? [readJobRef(agentHome, ref.id)] : []))
+    const target = blockedTicketTarget({ refs, resolved, jobs })
+    if (target === "done") {
+      const succeeded = jobs.filter((reading) => reading.outcome === "succeeded")
       const evidence = mergeEvidence(item.evidence, [
-        ...jobs.map((job) => ({ kind: "job" as const, id: job.id })),
+        ...refs.filter((ref) => ref.kind === "job").map((ref) => ({ kind: "job" as const, id: ref.id })),
         ...succeeded.map(() => "exit=0"),
       ])
       if (writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) {
         changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "done" })
+      }
+      continue
+    }
+    if (target === "open") {
+      const evidence = mergeEvidence(item.evidence, ["dependencies met"])
+      if (writeReconciledTicket(db, item, { state: "open", why: null, evidence }, now)) {
+        changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "open" })
       }
       continue
     }
@@ -790,14 +870,16 @@ function writeReconciledTicket(
   ) {
     return false
   }
-  db.prepare("UPDATE focus SET state = ?, updated_at = ?, why = ?, evidence = ?, blocked_by = ? WHERE id = ?").run(
-    next.state,
-    now.toISOString(),
-    next.why,
-    evidence,
-    blockedBy,
-    item.id,
-  )
+  transitionFocus(db, {
+    id: item.id,
+    state: next.state,
+    evidence: next.evidence,
+    ...(next.state === "blocked" && next.why !== null ? { why: next.why } : {}),
+    ...(next.state === "open" ? { clearWhy: true } : {}),
+    now,
+    system: true,
+    systemReason: `ticket reconciled to ${next.state}`,
+  })
   return true
 }
 
@@ -939,7 +1021,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
           ? evidenceJson(existing.evidence ?? [])
           : evidenceJson(evidence)
       db.prepare(
-        "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ? WHERE id = ?",
+        "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ?, dispatch_kind = COALESCE(?, dispatch_kind), repo = COALESCE(?, repo) WHERE id = ?",
       ).run(
         text !== undefined && text !== "" ? text : existing.text,
         state ?? existing.state,
@@ -960,6 +1042,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         mergeFocusField(reason, existing.reason),
         blockedByJson(refs),
         parent ?? existing.parent ?? null,
+        inputDispatchKind(input),
+        cleanFocusField(input.repo) ?? null,
         id,
       )
       return getFocus(db, id) as FocusItem
@@ -988,7 +1072,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     assertNoFocusCycle(db, id, freshRefs)
     assertFocusParent(db, id, parent)
     db.prepare(
-      "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent, dispatch_kind, repo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       id,
       text,
@@ -1010,6 +1094,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       reason ?? null,
       blockedByJson(freshRefs),
       parent ?? null,
+      inputDispatchKind(input),
+      cleanFocusField(input.repo) ?? null,
     )
     return getFocus(db, id) as FocusItem
   }
@@ -1040,7 +1126,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   assertNoFocusCycle(db, fresh, freshRefs)
   assertFocusParent(db, fresh, parent)
   db.prepare(
-    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent, dispatch_kind, repo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     fresh,
     text,
@@ -1062,19 +1148,44 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     reason ?? null,
     blockedByJson(freshRefs),
     parent ?? null,
+    inputDispatchKind(input),
+    cleanFocusField(input.repo) ?? null,
   )
   return getFocus(db, fresh) as FocusItem
 }
 
-export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
+export interface TransitionFocusInput extends UpsertFocusInput {
+  system?: boolean
+  systemReason?: string
+}
+
+export type BlockedTicketTarget = "done" | "open"
+
+export function blockedTicketTarget(input: {
+  refs: BlockedRef[]
+  resolved: ResolvedRef[]
+  jobs: JobRefReading[]
+}): BlockedTicketTarget | undefined {
+  if (input.refs.length === 0) return undefined
+  if (input.resolved.length !== input.refs.length) return undefined
+  if (!input.resolved.every((ref) => ref.met)) return undefined
+  return input.jobs.some((job) => job.outcome === "succeeded") ? "done" : "open"
+}
+
+export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): FocusItem {
   const id = typeof input.id === "string" && input.id.trim() !== "" ? input.id.trim() : undefined
   const existing = id === undefined ? undefined : getFocus(db, id)
   const state = isFocusState(input.state) ? input.state : existing?.state ?? DEFAULT_FOCUS_STATE
   const label = id ?? "new"
+  const system = input.system === true && cleanFocusField(input.systemReason) !== undefined
+  const moving = existing !== undefined && existing.state !== state
+  const landing = existing === undefined || moving
 
-  if (existing !== undefined && existing.state !== state) {
-    const allowed = FOCUS_TRANSITIONS[existing.state]
-    if (!allowed.includes(state)) {
+  if (landing) {
+    const allowed = system
+      ? SYSTEM_FOCUS_TRANSITIONS[existing?.state ?? DEFAULT_FOCUS_STATE]
+      : FOCUS_TRANSITIONS[existing?.state ?? DEFAULT_FOCUS_STATE]
+    if (existing !== undefined && !allowed.includes(state)) {
       throw new FocusError(
         "illegal-transition",
         `cannot move focus ${label} from ${existing.state} to ${state} (allowed: ${allowed.join(", ")})`,
@@ -1083,30 +1194,50 @@ export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): Fo
     }
   }
 
-  const validatesRequirements = existing === undefined || existing.state !== state
-  if (validatesRequirements) {
-    for (const field of FOCUS_REQUIREMENTS[state]) {
-      if (!hasFocusField(input, existing, field)) {
-        throw new FocusError(
-          "missing-field",
-          `moving focus ${label} to ${state} requires ${field}`,
-          field,
-        )
-      }
-    }
-  }
-
   const cleared = input.clearBlockedBy === true
+  const decidedEvidence = input.evidence === undefined ? [] : normalizeEvidence(input.evidence)
+  const dropsRefs = cleared || (input.blockedBy !== undefined && normalizeBlockedRefs(input.blockedBy).length === 0)
+  const keepsRefs = state !== "done" && state !== "dropped"
   const refs = cleared
     ? []
     : input.blockedBy !== undefined
       ? normalizeBlockedRefs(input.blockedBy)
       : existing?.blockedBy ?? []
-  if (state === "blocked" && !cleared && refs.length === 0) {
+
+  if (landing && !system) {
+    for (const field of FOCUS_REQUIREMENTS[state]) {
+      if (field === "why" && state === "blocked" && refs.length > 0) continue
+      if (!hasFocusField(input, existing, field)) {
+        throw new FocusError("missing-field", `moving focus ${label} to ${state} requires ${field}`, field)
+      }
+    }
+  }
+
+  if ((cleared || input.clearWhy === true || (dropsRefs && keepsRefs && existing !== undefined)) && decidedEvidence.length === 0) {
+    throw new FocusError(
+      "missing-field",
+      `clearing the blockage on focus ${label} requires evidence`,
+      "evidence",
+    )
+  }
+
+  const unlocking =
+    existing !== undefined && !moving && (existing.blockedBy?.length ?? 0) > 0 && (cleared || dropsRefs)
+  if (state === "blocked" && !system && !unlocking && refs.length === 0) {
     throw new FocusError("missing-field", `moving focus ${label} to blocked requires blocked_by`, "blocked_by")
   }
 
-  return upsertFocus(db, { ...input, ...(id !== undefined ? { id } : {}), state })
+  return upsertFocus(db, {
+    ...input,
+    ...(id !== undefined ? { id } : {}),
+    state,
+    ...(cleared ? { clearBlockedBy: true } : {}),
+    ...(input.clearWhy === true ? { clearWhy: true } : {}),
+  })
+}
+
+export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
+  return transitionFocus(db, input)
 }
 
 export function noteFocusExhausted(db: DatabaseSync, id: string, why: string): FocusItem | undefined {
@@ -1129,13 +1260,14 @@ export function clearFocusExhausted(
 }
 
 export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {
-  const existing = getFocus(db, id)
-  if (existing === undefined) return undefined
-  db.prepare("UPDATE focus SET state = 'done', updated_at = ?, why = NULL, blocked_by = '[]' WHERE id = ?").run(
-    now.toISOString(),
+  if (getFocus(db, id) === undefined) return undefined
+  return transitionFocus(db, {
     id,
-  )
-  return getFocus(db, id)
+    state: "done",
+    now,
+    system: true,
+    systemReason: "the focus was marked done from the panel",
+  })
 }
 
 export function focusAgeDays(updatedAt: string, now: Date = new Date()): number {
@@ -1253,7 +1385,7 @@ function reuseFocus(
       ? evidenceJson(twin.evidence ?? [])
       : evidenceJson(mergeEvidence(twin.evidence, next.evidence))
   db.prepare(
-    "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ? WHERE id = ?",
+    "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ?, dispatch_kind = COALESCE(?, dispatch_kind), repo = COALESCE(?, repo) WHERE id = ?",
   ).run(
     next.text,
     next.state ?? twin.state,
@@ -1274,6 +1406,8 @@ function reuseFocus(
     mergeFocusField(next.reason, twin.reason),
     blockedByJson(refs),
     next.parent ?? twin.parent ?? null,
+    inputDispatchKind(next.input),
+    cleanFocusField(next.input.repo) ?? null,
     twin.id,
   )
   return getFocus(db, twin.id) as FocusItem
@@ -1359,6 +1493,10 @@ function evidenceJson(evidence: FocusEvidence[]): string | null {
   return evidence.length === 0 ? null : JSON.stringify(evidence)
 }
 
+function inputDispatchKind(input: UpsertFocusInput): string | null {
+  return isFocusDispatchKind(input.dispatchKind) ? input.dispatchKind : null
+}
+
 function cleanFocusField(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
@@ -1393,6 +1531,8 @@ function mapRow(raw: unknown): FocusItem {
   const parent = cleanFocusField(row.parent)
   const attempts =
     typeof row.attempts === "number" ? row.attempts : typeof row.attempts === "bigint" ? Number(row.attempts) : 0
+  const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
+  const repo = cleanFocusField(row.repo)
   return {
     id: typeof row.id === "string" ? row.id : "",
     text: typeof row.text === "string" ? row.text : "",
@@ -1406,6 +1546,8 @@ function mapRow(raw: unknown): FocusItem {
     ...(why !== undefined ? { why } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
+    ...(dispatchKind !== undefined ? { dispatchKind } : {}),
+    ...(repo !== undefined ? { repo } : {}),
     attempts,
   }
 }

@@ -125,9 +125,14 @@ export type DurableAgentRunOptions = AgentRunOptions & {
 }
 
 const DEFAULT_MAX_STEPS = 12
-export const DEFAULT_MAX_RECALL = 8
+export {
+  COMPACTION_RESERVE_TOKENS,
+  DEFAULT_MAX_RECALL,
+  RECALL_BLOCK_MAX_CHARS,
+  REPLAY_TOOL_CHARS,
+  SDK_MAX_TOKENS,
+} from "../settings/defaults.ts"
 
-export const RECALL_BLOCK_MAX_CHARS = 1_000
 export const RECALL_HEADER = "Recalled memory:"
 export const RECALL_TRUNCATION_MARK = "…(entry truncated)"
 export const COMPACTION_SUMMARY_MAX_CHARS = 16_000
@@ -141,8 +146,6 @@ const SDK_PROVIDER = "ctrl"
 const SDK_MODEL_ID = "ctrl"
 export const SDK_CONTEXT_WINDOW = 1_000_000
 
-export const COMPACTION_RESERVE_TOKENS = 600_000
-export const SDK_MAX_TOKENS = 8_192
 const STEP_LIMIT_NOTE = "[Maximum steps reached; stopping the tool loop.]"
 
 export const MAX_EMPTY_ATTEMPTS = 3
@@ -919,8 +922,6 @@ function dropOrphanToolResults(
 function userMessage(text: string, timestamp: number = Date.now()): Message {
   return { role: "user", content: [{ type: "text", text }], timestamp }
 }
-
-export const REPLAY_TOOL_CHARS = 2_000
 
 export const REPLAY_TOOL_HEAD_CHARS = 600
 

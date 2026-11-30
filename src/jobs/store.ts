@@ -6,6 +6,7 @@ import { getIntSetting } from "../settings/settings.ts"
 export const JOBS_DIRNAME = "jobs"
 export const META_FILENAME = "meta.json"
 export const LOG_FILENAME = "out.log"
+export const OUTCOME_FILENAME = "outcome.json"
 export const PI_DIRNAME = "pi"
 
 export const JOB_ID_PATTERN = /^\d{8}T\d{6}Z-[a-z0-9]{6}$/
@@ -243,6 +244,79 @@ export function queueWaitMs(meta: JobMeta): number | undefined {
   const started = Date.parse(meta.startedAt)
   if (!Number.isFinite(started)) return undefined
   return Math.max(0, started - meta.queuedAt)
+}
+
+export interface JobOutcome {
+  state: "done" | "partial" | "dropped"
+  detail: string
+  at: string
+  step?: string
+}
+
+export const JOB_OUTCOME_STATES = ["done", "partial", "dropped"] as const
+
+export const JOB_OUTCOME_DETAIL_MAX = 160
+
+export function isJobOutcomeState(value: unknown): value is JobOutcome["state"] {
+  return typeof value === "string" && (JOB_OUTCOME_STATES as readonly string[]).includes(value)
+}
+
+export function jobOutcomePath(agentHome: string, id: string): string {
+  return path.join(jobPaths(agentHome, id).dir, OUTCOME_FILENAME)
+}
+
+export function writeJobOutcome(
+  agentHome: string,
+  id: string,
+  outcome: { state: JobOutcome["state"]; detail?: string; step?: string; now?: Date },
+): JobOutcome | undefined {
+  if (!isJobId(id)) return undefined
+  const detail = (outcome.detail ?? "").replace(/\s+/gu, " ").trim()
+  const record: JobOutcome = {
+    state: outcome.state,
+    detail: detail.length > JOB_OUTCOME_DETAIL_MAX ? `${detail.slice(0, JOB_OUTCOME_DETAIL_MAX)}…` : detail,
+    at: (outcome.now ?? new Date()).toISOString(),
+  }
+  if (typeof outcome.step === "string" && outcome.step.trim() !== "") record.step = outcome.step.trim()
+  const file = jobOutcomePath(agentHome, id)
+  mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp`
+  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8")
+  renameSync(tmp, file)
+  return record
+}
+
+export function readJobOutcome(agentHome: string, id: string): JobOutcome | undefined {
+  if (!isJobId(id)) return undefined
+  let raw: string
+  try {
+    raw = readFileSync(jobOutcomePath(agentHome, id), "utf8")
+  } catch {
+    return undefined
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined
+  const candidate = parsed as Partial<JobOutcome>
+  if (!isJobOutcomeState(candidate.state)) return undefined
+  const record: JobOutcome = {
+    state: candidate.state,
+    detail: typeof candidate.detail === "string" ? candidate.detail : "",
+    at: typeof candidate.at === "string" ? candidate.at : "",
+  }
+  if (typeof candidate.step === "string" && candidate.step !== "") record.step = candidate.step
+  return record
+}
+
+export function isJobActiveOnDisk(agentHome: string, id: string): boolean {
+  const meta = readJobMeta(agentHome, id)
+  if (meta === undefined) return false
+  const state = deriveState(meta)
+  return state === "queued" || state === "running"
 }
 
 export function isProcessAlive(pid: number): boolean {

@@ -70,7 +70,9 @@ CREATE TABLE IF NOT EXISTS focus (
   reason TEXT,
   blocked_by TEXT,
   parent TEXT,
-  attempts INTEGER DEFAULT 0
+  attempts INTEGER DEFAULT 0,
+  dispatch_kind TEXT,
+  repo TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(body, tokenize='trigram', content='');
@@ -153,6 +155,29 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 `
 
+export const JOBS_DDL = `
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  task TEXT NOT NULL DEFAULT '',
+  cwd TEXT,
+  model TEXT,
+  focus_id TEXT,
+  repo TEXT,
+  dispatch_kind TEXT,
+  started_at TEXT,
+  queued_at INTEGER,
+  exited_at TEXT,
+  code INTEGER,
+  signal TEXT,
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+CREATE INDEX IF NOT EXISTS jobs_focus ON jobs(focus_id);
+`
+
 const MERGE_AUDIT_DDL = `
 CREATE TABLE IF NOT EXISTS self_merge_audit (
   merged_sha TEXT NOT NULL,
@@ -223,6 +248,7 @@ export function migrate(db: DatabaseSync): void {
   ensureUsageTable(db)
   migrateUsageColumns(db)
   ensureMergeAuditTable(db)
+  ensureJobsTable(db)
   ensureDreamLessonsColumn(db)
   ensureMemoryIndex(db)
   migrateFocusColumns(db)
@@ -310,6 +336,12 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("blocked_by")) db.exec("ALTER TABLE focus ADD COLUMN blocked_by TEXT")
   if (!existing.has("parent")) db.exec("ALTER TABLE focus ADD COLUMN parent TEXT")
   if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
+  if (!existing.has("dispatch_kind")) db.exec("ALTER TABLE focus ADD COLUMN dispatch_kind TEXT")
+  if (!existing.has("repo")) db.exec("ALTER TABLE focus ADD COLUMN repo TEXT")
+}
+
+export function ensureJobsTable(db: DatabaseSync): void {
+  db.exec(JOBS_DDL)
 }
 
 export function ensureUsageTable(db: DatabaseSync): void {

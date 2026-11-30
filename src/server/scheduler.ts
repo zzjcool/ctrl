@@ -1,16 +1,33 @@
 import { delegateWorkKind } from "../jobs/write-guard.ts"
-import { evaluateBlocked } from "../memory/focus.ts"
+import {
+  evaluateBlocked,
+  isAgentOwnedFocusState,
+  isPumpableFocusState,
+  isSchedulableFocusState,
+  isTerminalFocusState,
+} from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
+
+export {
+  DEFAULT_SCHEDULER_COOLDOWN_MS,
+  DEFAULT_SCHEDULER_DEBOUNCE_MS,
+  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
+  DEFAULT_SCHEDULER_TICK_MS,
+  DEFAULT_SCHEDULER_TOKEN_BUDGET,
+} from "../settings/defaults.ts"
 
 export type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
 export const SCHEDULER_PREFIX = "[ctrl] 下一步："
 
 export const SCHEDULER_ATTEMPT_PREFIX = "sched"
-
-export const DEFAULT_SCHEDULER_DEBOUNCE_MS = 2_000
-export const DEFAULT_SCHEDULER_COOLDOWN_MS = 60_000
-export const DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY = 3
 
 export const DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES = 2
 
@@ -30,8 +47,6 @@ export const DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY = 12
 
 export const SCHEDULER_PUMP_CLAIM_MS = 1_800_000
 
-export const DEFAULT_SCHEDULER_TICK_MS = 300_000
-
 export const SCHEDULER_SKIP_LOG_MS = 600_000
 
 export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
@@ -39,8 +54,6 @@ export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
 export const SCHEDULER_SKIP_JOB_LINE = "scheduler skipped: job running"
 
 export const SCHEDULER_TICK_SOURCES = ["turn", "job", "focus", "proposal", "ticker"] as const
-
-export const DEFAULT_SCHEDULER_TOKEN_BUDGET = 1_000_000
 
 export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
 
@@ -290,6 +303,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [])
 }
 
 export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
+  if (item.dispatchKind !== undefined) return item.dispatchKind === "self-edit" ? "self-edit" : "delegate"
   return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
 }
 
@@ -320,15 +334,15 @@ function evidenceText(entry: FocusEvidence): string {
 }
 
 export function schedulableState(state: FocusItem["state"]): boolean {
-  return state === "open" || state === "doing"
+  return isSchedulableFocusState(state)
 }
 
 export function agentOwnedState(state: FocusItem["state"]): boolean {
-  return state === "doing"
+  return isAgentOwnedFocusState(state)
 }
 
 export function pumpableState(state: FocusItem["state"]): boolean {
-  return state === "open" || state === "review"
+  return isPumpableFocusState(state)
 }
 
 export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
@@ -624,6 +638,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     | { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number }
     | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number } {
     const items = deps.listFocus()
+    releaseClaims(now)
+    releaseTidyWake(now)
     const ready = pumpCandidates(items, deps.resolveRef)
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
@@ -631,8 +647,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         : "no-ready"
       return { reason, ready: 0, pumpable: 0 }
     }
-    releaseClaims(now)
-    releaseTidyWake(now)
     if (pumping) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
     if (tidyWakeAt !== null) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
     if (deps.turnRunning()) return { reason: "turn-running", ready: ready.length, pumpable: 0 }
@@ -767,19 +781,19 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     free: number,
     pending: Promise<string | undefined>,
   ): PumpOutcome {
-    claims.set(item.id, { at: now, pending: true })
+    const claim: PumpClaim = { at: now, pending: true }
+    claims.set(item.id, claim)
     pumping = true
     awaitingWorker += 1
     pumpStartedAt = now
     const settle = (jobId: string | undefined): void => {
-      pumping = false
-      awaitingWorker = Math.max(0, awaitingWorker - 1)
-      pumpStartedAt = null
+      const owned = claims.get(item.id) === claim && claim.settled !== true
+      settleClaim(claim)
+      if (!owned) return
       if (jobId !== undefined) {
         startWorker(currentMs(), source, day, item, jobId, slots, used, ready)
         return
       }
-      if (claims.get(item.id)?.pending !== true) return
       claims.delete(item.id)
       wakeInstead(currentMs(), source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
     }
@@ -929,6 +943,17 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return lastDispatchAt !== null && now - lastDispatchAt < cooldownMs
   }
 
+  function settleClaim(claim: PumpClaim): boolean {
+    if (claim.settled === true) return false
+    claim.settled = true
+    if (claim.pending === true) awaitingWorker = Math.max(0, awaitingWorker - 1)
+    if (claim.wake === true || claim.pending === true) {
+      pumping = false
+      pumpStartedAt = null
+    }
+    return true
+  }
+
   function releaseClaims(now: number): void {
     for (const [id, claim] of [...claims]) {
       if (claim.jobId !== undefined && jobAlive(claim.jobId) === false) {
@@ -938,11 +963,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       }
       if (now - claim.at < SCHEDULER_PUMP_CLAIM_MS) continue
       claims.delete(id)
-      if (claim.pending === true) awaitingWorker = Math.max(0, awaitingWorker - 1)
-      if (claim.wake === true || claim.pending === true) {
-        pumping = false
-        pumpStartedAt = null
-      }
+      settleClaim(claim)
       deps.log(`scheduler pump claim expired after ${SCHEDULER_PUMP_CLAIM_MS}ms — ${id} released unsettled`)
     }
   }
@@ -1220,6 +1241,7 @@ interface PumpClaim {
   jobId?: string
   wake?: boolean
   pending?: boolean
+  settled?: boolean
 }
 
 type PumpOutcome = "worker" | "wake" | "none"
@@ -1251,7 +1273,7 @@ function refPhrase(ref: ResolvedRef): string {
 }
 
 function isTerminal(state: FocusItem["state"]): boolean {
-  return state === "done" || state === "dropped" || state === "review"
+  return isTerminalFocusState(state)
 }
 
 function oneLine(text: string): string {

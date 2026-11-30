@@ -7,12 +7,14 @@ import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamTrigger, DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
   DEFAULT_FOCUS_STATE,
+  FOCUS_DISPATCH_KINDS,
   FOCUS_STATES,
   FocusError,
   PANEL_FOCUS_ACCEPT,
   completeFocus,
   focusChildren,
   getFocus,
+  isFocusDispatchKind,
   isFocusState,
   listFocus,
   normalizeBlockedRefs,
@@ -28,8 +30,8 @@ import { getProposalByJob } from "../memory/proposals.ts"
 import { USAGE_MAX_DAYS, usageSummary } from "../memory/usage.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
-import { intParam, methodNotAllowed, notFound } from "./routes.ts"
-import type { AppContext } from "./routes.ts"
+import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
+import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 
@@ -113,7 +115,16 @@ async function handleFocus(
     return
   }
   if (method === "DELETE") {
-    const item = completeFocus(db, id)
+    let item: FocusItem | undefined
+    try {
+      item = completeFocus(db, id)
+    } catch (error) {
+      if (error instanceof FocusError) {
+        sendJson(response, 400, { error: error.message, code: error.code })
+        return
+      }
+      throw error
+    }
     if (item === undefined) throw new HttpError(404, "focus item not found")
     notifyScheduler(ctx, "focus")
     sendJson(response, 200, {
@@ -161,6 +172,9 @@ async function handleFocusRoot(
     if (body.parent !== undefined && typeof body.parent !== "string") {
       throw new HttpError(400, "parent must be the id of an existing focus item")
     }
+    if (body.dispatch_kind !== undefined && !isFocusDispatchKind(body.dispatch_kind)) {
+      throw new HttpError(400, `dispatch_kind must be one of ${FOCUS_DISPATCH_KINDS.join(", ")}`)
+    }
     const blockedBy = routeBlockedBy(body.blocked_by)
     const landsNew = updateId === undefined || updateId === "" ? true : getFocus(db, updateId) === undefined
     const landsOpen = body.state === undefined || body.state === DEFAULT_FOCUS_STATE
@@ -181,6 +195,8 @@ async function handleFocusRoot(
         ...(typeof body.why === "string" ? { why: body.why } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
         ...(typeof body.parent === "string" ? { parent: body.parent } : {}),
+        ...(typeof body.dispatch_kind === "string" ? { dispatchKind: body.dispatch_kind } : {}),
+        ...(typeof body.repo === "string" ? { repo: body.repo } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
         source: "user",
