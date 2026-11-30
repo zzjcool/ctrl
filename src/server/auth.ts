@@ -6,6 +6,8 @@ import { headerValue, readJson, sendJson, sendText } from "./http.ts"
 
 export const SESSION_COOKIE = "ctrl_session"
 
+export const SESSION_COOKIE_MAX_AGE_S = 2_592_000
+
 export const AUTH_TOKEN_FILENAME = "auth-token"
 
 export const PAIR_CODE_TTL_MS = 15 * 60_000
@@ -32,6 +34,7 @@ export interface AuthManager {
   readonly token: string
   readonly tokenPath: string
   isAuthenticated(request: IncomingMessage): boolean
+  renewalCookie(request: IncomingMessage): string | undefined
   status(request: IncomingMessage): AuthStatus
   sessionCookie(): string
   clearedCookie(): string
@@ -127,7 +130,7 @@ export function bearerToken(request: IncomingMessage): string | undefined {
 }
 
 export function sessionCookieHeader(token: string, value: string): string {
-  return `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/`
+  return `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`
 }
 
 export function createAuth(opts: {
@@ -139,12 +142,15 @@ export function createAuth(opts: {
   const now = opts.now ?? Date.now
   const signature = digest(opts.token).toString("hex")
   const pairCodes = new Map<string, number>()
+  const cookieAuthenticated = (request: IncomingMessage): boolean => {
+    const cookie = cookiesOf(request).get(SESSION_COOKIE)
+    return cookie !== undefined && safeEqual(cookie, signature)
+  }
   const isAuthenticated = (request: IncomingMessage): boolean => {
     if (!opts.required) return true
     const bearer = bearerToken(request)
     if (bearer !== undefined && safeEqual(bearer, opts.token)) return true
-    const cookie = cookiesOf(request).get(SESSION_COOKIE)
-    return cookie !== undefined && safeEqual(cookie, signature)
+    return cookieAuthenticated(request)
   }
   const createPairCode = (): string => {
     const code = randomBytes(12).toString("hex")
@@ -165,6 +171,8 @@ export function createAuth(opts: {
     token: opts.token,
     tokenPath: opts.tokenPath,
     isAuthenticated,
+    renewalCookie: (request) =>
+      cookieAuthenticated(request) ? sessionCookieHeader(opts.token, signature) : undefined,
     status: (request) => ({ required: opts.required, authenticated: isAuthenticated(request) }),
     sessionCookie: () => sessionCookieHeader(opts.token, signature),
     clearedCookie: () => `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
@@ -225,6 +233,8 @@ export async function handleAuthRoutes(
   url: URL,
   method: string,
 ): Promise<boolean> {
+  const renewal = auth.renewalCookie(request)
+  if (renewal !== undefined && url.pathname !== "/api/auth/logout") response.setHeader("set-cookie", renewal)
   if (url.pathname === "/api/auth/status") {
     if (method !== "GET") {
       sendJson(response, 405, { error: "method not allowed" })
