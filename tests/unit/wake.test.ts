@@ -378,11 +378,11 @@ test("the idle retry tick drains the wake queue before giving up", () => {
   const retry = source.slice(start, end)
   assert.match(
     retry,
-    /const retryPendingTurn = \(\): void => \{\s*ctx\.wake\?\.drain\(\)/,
-    "a wake queued with no further turn has to be delivered by the retry tick",
+    /const retryPendingTurn = \(\): void => \{\s*ctx\.turnQueue\?\.enqueue\(\{ source: "wake", run: \(\) => ctx\.wake\?\.drain\(\) \}\)\s*ctx\.turnQueue\?\.drain\(\)/,
+    "a wake queued with no further turn is delivered by the retry tick through the single turn-queue exit",
   )
   assert.ok(
-    retry.indexOf("ctx.wake?.drain()") < retry.indexOf("ctx.turns.isRunning(LOG_ID)) return"),
+    retry.indexOf("ctx.turnQueue?.drain()") < retry.indexOf("ctx.turns.isRunning(LOG_ID)) return"),
     "draining after the running guard leaves the queue stuck whenever a turn is open",
   )
 })

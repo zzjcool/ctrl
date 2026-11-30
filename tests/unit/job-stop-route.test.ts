@@ -216,7 +216,13 @@ test("a stop quiets the wake turns so the agent does not narrate the kill", () =
   assert.match(source, /if \(origin === "wake" && stopQuietActive\(ctx\)\) \{/, "runTurn keeps a last-resort guard")
   assert.match(source, /onQuietRefusal\?\.\(\)/, "the guard tells the waker the wake was never taken")
   assert.match(source, /if \(aborted\) noteUserStop\(ctx\)/, "aborting a turn still opens the quiet window")
-  assert.match(source, /ctx\.wake\?\.drain\(\)/, "the settle path still asks the waker to drain")
+  assert.doesNotMatch(source, /ctx\.wake\?\.drain\(\)/, "the turn path leaves the drain to the one settle exit")
+  const settleSource = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
+  assert.match(
+    settleSource,
+    /ctx\.turns\.onSettled\(\(\) => \{[\s\S]*ctx\.turnQueue\?\.enqueue\(\{ source: "wake", run: \(\) => ctx\.wake\?\.drain\(\) \}\)/,
+    "the settle hook queues exactly one wake drain on the turn queue",
+  )
   const wakeSource = readFileSync(path.join(repoRoot, "src/server/wake.ts"), "utf8")
   assert.match(
     wakeSource,

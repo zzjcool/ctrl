@@ -56,6 +56,7 @@ export async function handleProposalRoutes(
       console.error(`could not sync focus for applied proposal ${proposal.id}: ${errorMessage(error)}`)
     }
     notifyScheduler(ctx, "proposal")
+    ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { applied: true, restarting: true })
     ctx.selfEdit.scheduleRestart()
     return
@@ -64,6 +65,7 @@ export async function handleProposalRoutes(
   if (action === "reverify") {
     const proposal = await guard(() => ctx.selfEdit.reverify(id))
     notifyScheduler(ctx, "proposal")
+    ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { proposal })
     return
   }
@@ -76,6 +78,7 @@ export async function handleProposalRoutes(
       console.error(`could not sync focus for discarded proposal ${proposal.id}: ${errorMessage(error)}`)
     }
     notifyScheduler(ctx, "proposal")
+    ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { discarded: true, proposal })
     return
   }

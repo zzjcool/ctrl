@@ -28,13 +28,24 @@ interface TurnEntry {
   done: Promise<void>
 }
 
+export type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string }) => void
+
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()
 
-  private settledHooks: Array<() => void> = []
+  private readonly settledHooks = new Set<() => void>()
 
-  onSettled(hook: () => void): void {
-    this.settledHooks.push(hook)
+  private deltaSink: DeltaSink | undefined
+
+  onSettled(hook: () => void): () => void {
+    this.settledHooks.add(hook)
+    return () => {
+      this.settledHooks.delete(hook)
+    }
+  }
+
+  setDeltaSink(sink: DeltaSink | undefined): void {
+    this.deltaSink = sink
   }
 
   start(sessionId: string, run: TurnRun): boolean {
@@ -60,10 +71,12 @@ export class TurnRegistry {
           if (info?.reset === true) {
             entry.partial = ""
             entry.thinking = ""
+            this.emitDelta(sessionId, text, info)
             return
           }
           if (info?.kind === "thinking") entry.thinking += text
           else entry.partial += text
+          this.emitDelta(sessionId, text, info)
         })
       } catch (error) {
 
@@ -83,6 +96,16 @@ export class TurnRegistry {
       }
     })()
     return true
+  }
+
+  private emitDelta(sessionId: string, text: string, info?: { reset?: boolean; kind?: string }): void {
+    const sink = this.deltaSink
+    if (sink === undefined) return
+    try {
+      sink(sessionId, text, info)
+    } catch {
+      return
+    }
   }
 
   abort(sessionId: string, reason: TurnAbortReason = DEFAULT_ABORT_REASON): boolean {

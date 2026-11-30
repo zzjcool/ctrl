@@ -4,6 +4,8 @@ import { htmlPaint } from "./html.js"
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
+import { StreamClient, STREAM_TOPICS } from "./stream.js"
+import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 
 const API_ROOT = "/api"
 
@@ -134,6 +136,7 @@ const state = {
 
   optimisticUntil: 0,
   connected: null,
+  streamLive: false,
   errors: 0,
   stickToBottom: true,
   lastTimelineScrollTop: 0,
@@ -1512,6 +1515,7 @@ function imageThumb(file) {
 }
 
 function buildRow(event) {
+  const callIds = []
   const date = toDate(event.ts) || new Date()
   const type = String(event.type || "")
   const data = event.data && typeof event.data === "object" ? event.data : {}
@@ -1579,7 +1583,10 @@ function buildRow(event) {
       }
       const card = createCardFor(data.name)
       callInto(card, data, event.ts)
-      if (callId) state.tools.set(callId, card)
+      if (callId) {
+        state.tools.set(callId, card)
+        callIds.push(callId)
+      }
       row.classList.add("row-tool")
       body.appendChild(card.root)
       break
@@ -1592,7 +1599,10 @@ function buildRow(event) {
         return null
       }
       const card = createCardFor(data.name)
-      if (callId) state.tools.set(callId, card)
+      if (callId) {
+        state.tools.set(callId, card)
+        callIds.push(callId)
+      }
       resultInto(card, data, event.ts)
       row.classList.add("row-tool")
       body.appendChild(card.root)
@@ -1619,7 +1629,7 @@ function buildRow(event) {
       return null
   }
 
-  return { seq: event.seq, date, day: dayKey(date), el: row }
+  return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
 }
 
 function recordOf(event) {
@@ -3789,11 +3799,120 @@ let pollTimer = 0
 let polling = false
 let surfacedTurnError = ""
 
+let streamClient = null
+
+const STREAM_SAFETY_MS = 15_000
+
+function streamLive() {
+  return state.streamLive === true
+}
+
+function applyStreamDelta(data) {
+  if (!data || typeof data.text !== "string") return
+  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+  const reset = data.reset === true
+  if (data.kind === "thinking") {
+    const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
+    state.turn = { ...base, running: true, thinking: prior + data.text }
+  } else {
+    const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
+    state.turn = { ...base, running: true, partial: prior + data.text }
+  }
+  syncPartial()
+  updateHead()
+  updateComposer()
+}
+
+function applyStreamTurn(data) {
+  const turn = data && typeof data.turn === "object" && data.turn ? data.turn : null
+  if (!turn) return
+  applyTurn(turn)
+  syncPartial()
+  updateHead()
+  updateComposer()
+}
+
+function applyStreamFrame(frame) {
+  if (!frame || typeof frame.topic !== "string") return
+  if (!STREAM_TOPICS.includes(frame.topic)) return
+  if (frame.topic === "turn.delta") {
+    applyStreamDelta(frame.data)
+    return
+  }
+  if (frame.topic === "turn.state") {
+    applyStreamTurn(frame.data)
+    schedulePoll(POLL_CATCHUP_MS)
+    return
+  }
+  schedulePoll(POLL_CATCHUP_MS)
+}
+
+function setStreamLive(live) {
+  const next = live === true
+  const changed = streamLive() !== next
+  state.streamLive = next
+  if (!changed) return
+  setConnected(next || state.errors === 0)
+  schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
+}
+
+let streamTried = false
+
+function startStream() {
+  if (streamClient) return streamClient
+  if (streamTried) return null
+  streamTried = true
+  if (typeof window === "undefined" || typeof window.EventSource !== "function") {
+    state.streamLive = false
+    return null
+  }
+  streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
+  streamClient.open()
+  document.addEventListener("visibilitychange", syncStreamVisibility)
+  return streamClient
+}
+
+function stopStream() {
+  if (streamClient) streamClient.close()
+  streamClient = null
+  state.streamLive = false
+}
+
+function syncStreamVisibility() {
+  if (!streamClient) return
+  if (document.visibilityState === "hidden") {
+    streamClient.suspend()
+    return
+  }
+  streamClient.resume()
+  schedulePoll(POLL_CATCHUP_MS)
+}
+
+function trimTimeline(limit = TIMELINE_WINDOW) {
+  const outcome = pruneTimeline(state, limit)
+  if (!outcome.removed.length) return outcome
+  for (const record of outcome.removed) {
+    const node = record && record.el
+    if (node && node.parentNode) node.remove()
+  }
+  while (els.rows.firstElementChild && els.rows.firstElementChild.classList.contains("sep")) {
+    els.rows.firstElementChild.remove()
+  }
+  const first = state.rows[0]
+  if (first && first.date instanceof Date) {
+    els.rows.insertBefore(separator(first.date, first.day), els.rows.firstElementChild)
+  }
+  invalidatePillAnchor()
+  updateLoadEarlier()
+  return outcome
+}
+
 function schedulePoll(delay) {
   window.clearTimeout(pollTimer)
+  const wait = streamLive() ? Math.max(delay, STREAM_SAFETY_MS) : delay
   pollTimer = window.setTimeout(() => {
     void pollOnce()
-  }, Math.max(0, delay))
+  }, Math.max(0, wait))
 }
 
 async function pollOnce() {
@@ -3811,11 +3930,13 @@ async function pollOnce() {
     ])
     state.errors = 0
     setConnected(true)
+    startStream()
 
     if (data && data.turn !== undefined) applyTurn(data.turn)
     const events = Array.isArray(data && data.events) ? data.events : []
     if (events.length) {
       appendEvents(events)
+      trimTimeline()
       if (state.stickToBottom) scheduleStickToBottom()
     }
     const total = numberOf(data && data.total)

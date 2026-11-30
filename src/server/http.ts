@@ -230,6 +230,12 @@ export async function serveStatic(
     sendText(response, 404, "not found")
     return true
   }
+  const etag = weakEtag(info.size, info.mtimeMs)
+  if (etagMatches(request.headers["if-none-match"], etag)) {
+    response.writeHead(304, { etag, "cache-control": "no-cache" })
+    response.end()
+    return true
+  }
   let body: Buffer
   try {
     body = await readFile(target)
@@ -242,10 +248,29 @@ export async function serveStatic(
     "content-length": body.byteLength,
 
     "cache-control": "no-cache",
+    etag,
   })
   if (method === "HEAD") response.end()
   else response.end(body)
   return true
+}
+
+export function weakEtag(size: number, mtimeMs: number): string {
+  return `W/"${Math.max(0, Math.floor(size)).toString(16)}-${Math.max(0, Math.floor(mtimeMs)).toString(16)}"`
+}
+
+export function etagMatches(header: string | string[] | undefined, etag: string): boolean {
+  if (header === undefined) return false
+  const raw = Array.isArray(header) ? header.join(",") : header
+  const wanted = etag.startsWith("W/") ? etag.slice(2) : etag
+  for (const entry of raw.split(",")) {
+    const candidate = entry.trim()
+    if (candidate === "") continue
+    if (candidate === "*") return true
+    const bare = candidate.startsWith("W/") ? candidate.slice(2) : candidate
+    if (bare === wanted) return true
+  }
+  return false
 }
 
 const MIME: Record<string, string> = {

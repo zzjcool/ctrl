@@ -39,6 +39,7 @@ export interface JobMeta {
   exitedAt?: string
   code?: number | null
   signal?: string | null
+  finalizingAt?: string
 
   notifiedAt?: string
 
@@ -152,6 +153,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
+  if (typeof meta.finalizingAt === "string" && meta.finalizingAt !== "") record.finalizingAt = meta.finalizingAt
   if (typeof meta.notifiedAt === "string" && meta.notifiedAt !== "") record.notifiedAt = meta.notifiedAt
   if (meta.orphaned === true) record.orphaned = true
   if (typeof meta.orphanReason === "string" && meta.orphanReason !== "") record.orphanReason = meta.orphanReason
@@ -195,6 +197,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
+    if (typeof candidate.finalizingAt === "string" && candidate.finalizingAt !== "") meta.finalizingAt = candidate.finalizingAt
     if (typeof candidate.notifiedAt === "string" && candidate.notifiedAt !== "") meta.notifiedAt = candidate.notifiedAt
     if (candidate.orphaned === true) meta.orphaned = true
     if (typeof candidate.orphanReason === "string" && candidate.orphanReason !== "") meta.orphanReason = candidate.orphanReason
@@ -340,7 +343,16 @@ export function isProcessGroupAlive(pid: number): boolean {
   }
 }
 
-export function deriveState(meta: JobMeta): JobState {
+export const FINALIZING_GRACE_MS = 30_000
+
+export function isFinalizing(meta: JobMeta, now: number = Date.now()): boolean {
+  if (typeof meta.finalizingAt !== "string" || meta.finalizingAt === "") return false
+  const since = Date.parse(meta.finalizingAt)
+  if (!Number.isFinite(since)) return false
+  return now - since < FINALIZING_GRACE_MS
+}
+
+export function deriveState(meta: JobMeta, now: number = Date.now()): JobState {
   if (meta.orphaned === true) return "exited"
   if (meta.recovered === true) return "exited"
   const finished = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
@@ -349,6 +361,9 @@ export function deriveState(meta: JobMeta): JobState {
     if (meta.code === 0) return "exited"
 
     return "failed"
+  }
+  if (isFinalizing(meta, now)) {
+    return typeof meta.startedAt === "string" && meta.startedAt !== "" ? "running" : "queued"
   }
   if (isQueuedJob(meta)) return "queued"
 
@@ -383,7 +398,7 @@ export function readJob(agentHome: string, id: string, now: number = Date.now())
   const view: JobView = {
     ...meta,
     startedAt: jobStart(meta),
-    state: deriveState(meta),
+    state: deriveState(meta, now),
     elapsedMs: elapsedMs(meta, now),
   }
   const queuedMs = queueWaitMs(meta)
@@ -420,7 +435,7 @@ export function jobsByFocus(agentHome: string, now: number = Date.now()): Map<st
     if (meta === undefined || focusId === undefined) continue
     const ref: FocusJobRef = {
       id: meta.id,
-      state: deriveState(meta),
+      state: deriveState(meta, now),
       task: meta.task,
       startedAt: jobStart(meta),
       elapsedMs: elapsedMs(meta, now),
