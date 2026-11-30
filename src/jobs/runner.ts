@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { registerTask } from "../server/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import type { ChildProcess } from "node:child_process"
+import type { DatabaseSync } from "node:sqlite"
 import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { logFilterArgv } from "./log-filter.ts"
@@ -15,12 +16,15 @@ import {
   isProcessGroupAlive,
   jobPaths,
   listJobs,
+  normalizeJobUsage,
   readJob,
   readJobMeta,
+  resolveJobSession,
   updateJobMeta,
   writeJobMeta,
 } from "./store.ts"
-import type { JobMeta, JobState, JobView } from "./store.ts"
+import type { JobMeta, JobState, JobUsage, JobView } from "./store.ts"
+import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
 
 export const DEFAULT_PI_BIN = "pi"
 
@@ -49,6 +53,8 @@ export interface RunnerConfig {
 
   onExit?: (job: JobView) => void
 
+  usageDb?: () => DatabaseSync | undefined
+
   repoLedger?: LedgerOptions
 }
 
@@ -58,6 +64,8 @@ export interface DelegateInput {
   model?: string
   thinking?: string
   focusId?: string
+  continuedFrom?: string
+  sessionPath?: string
 }
 
 export interface RunnerReply {
@@ -75,11 +83,20 @@ interface QueuedTask {
   model?: string
   thinking?: string
   focusId?: string
+  continuedFrom?: string
+  sessionPath?: string
 }
 
 interface StartJobInput extends QueuedTask {
   id: string
   startedAt: string
+}
+
+export interface ContinueJobInput {
+  parent: JobView
+  message: string
+  sessionPath: string
+  cwd?: string
 }
 
 function errorMessage(error: unknown): string {
@@ -115,6 +132,7 @@ export class JobRunner {
   private readonly model: string | undefined
   private readonly thinking: string | undefined
   private readonly repoLedger: RepoLedger
+  private readonly usageDb: (() => DatabaseSync | undefined) | undefined
 
   private readonly children = new Map<string, number>()
 
@@ -129,6 +147,7 @@ export class JobRunner {
     this.onExit = config.onExit
     this.model = nonEmpty(config.model)
     this.thinking = nonEmpty(config.thinking)
+    this.usageDb = config.usageDb
     this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
@@ -150,7 +169,7 @@ export class JobRunner {
     return new Set(this.children.keys())
   }
 
-  workerArgv(input: { id: string; task: string; model?: string; thinking?: string }): string[] {
+  workerArgv(input: { id: string; task: string; model?: string; thinking?: string; sessionPath?: string }): string[] {
     const argv = ["-p", input.task]
     const provider = nonEmpty(this.piProvider)
     if (provider !== undefined) argv.push("--provider", provider)
@@ -158,8 +177,56 @@ export class JobRunner {
     if (model !== undefined) argv.push("--model", model)
     const thinking = nonEmpty(input.thinking) ?? nonEmpty(this.thinking)
     if (thinking !== undefined) argv.push("--thinking", thinking)
-    argv.push("--mode", "json", "--session-dir", jobPaths(this.agentHome, input.id).piDir)
+    argv.push("--mode", "json")
+    const session = nonEmpty(input.sessionPath)
+    if (session !== undefined) argv.push("--session", session)
+    argv.push("--session-dir", jobPaths(this.agentHome, input.id).piDir)
     return argv
+  }
+
+  queuePosition(id: string): number | undefined {
+    const index = this.queuedJobs().findIndex((job) => job.id === id)
+    return index < 0 ? undefined : index + 1
+  }
+
+  queueSize(): number {
+    return this.queuedJobs().length
+  }
+
+  continueJob(input: ContinueJobInput): RunnerReply {
+    const task = nonEmpty(input.message)
+    if (task === undefined) return { ok: false, output: "job_continue requires a non-empty message" }
+    const sessionPath = nonEmpty(input.sessionPath)
+    if (sessionPath === undefined) return { ok: false, output: `job ${input.parent.id} has no pi session to continue` }
+    const cwd = resolveCwd(input.cwd ?? input.parent.cwd, input.parent.cwd)
+    if (cwd === undefined) {
+      return { ok: false, output: `job ${input.parent.id} cwd no longer exists: ${input.cwd ?? input.parent.cwd}` }
+    }
+    if (resolveBinary(this.piBin) === undefined) {
+      return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
+    }
+    const model = nonEmpty(input.parent.model) ?? this.model
+    const thinking = nonEmpty(input.parent.thinking) ?? this.thinking
+    const focusId = nonEmpty(input.parent.focusId)
+    const queued: QueuedTask = {
+      task,
+      cwd,
+      ...(model === undefined ? {} : { model }),
+      ...(thinking === undefined ? {} : { thinking }),
+      ...(focusId === undefined ? {} : { focusId }),
+      continuedFrom: input.parent.id,
+      sessionPath,
+    }
+    const running = this.runningCount()
+    if (running >= this.maxWorkers) return this.enqueueJob(queued, running)
+
+    let paths: ReturnType<typeof createJobPaths>
+    try {
+      paths = createJobPaths(this.agentHome)
+    } catch (error) {
+      return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
+    }
+    return this.startJob({ ...queued, id: paths.id, startedAt: new Date().toISOString() })
   }
 
   delegate(input: DelegateInput, fallbackCwd: string): RunnerReply {
@@ -202,6 +269,14 @@ export class JobRunner {
     const started: string[] = []
     for (const job of this.queuedJobs()) {
       if (this.runningCount() >= this.maxWorkers) break
+      const sessionPath =
+        job.continuedFrom === undefined
+          ? undefined
+          : (resolveJobSession(this.agentHome, job.id) ?? resolveJobSession(this.agentHome, job.continuedFrom))
+      if (job.continuedFrom !== undefined && sessionPath === undefined) {
+        this.failQueuedJob(job.id, `the pi session of job ${job.continuedFrom} is gone, so the continuation cannot resume`)
+        continue
+      }
       const reply = this.startJob({
         id: job.id,
         task: job.task,
@@ -209,6 +284,8 @@ export class JobRunner {
         model: job.model,
         thinking: job.thinking,
         ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
+        ...(job.continuedFrom === undefined ? {} : { continuedFrom: job.continuedFrom }),
+        ...(sessionPath === undefined ? {} : { sessionPath }),
         startedAt: new Date().toISOString(),
       })
       if (reply.ok) {
@@ -240,7 +317,9 @@ export class JobRunner {
 
   private enqueueJob(input: QueuedTask, running: number): RunnerReply {
     const queued = this.queuedJobs()
-    const duplicate = queued.find((job) => job.task === input.task)
+    const duplicate = queued.find(
+      (job) => job.task === input.task && job.continuedFrom === input.continuedFrom,
+    )
     if (duplicate !== undefined) {
       return {
         ok: true,
@@ -288,6 +367,7 @@ export class JobRunner {
         pid: 0,
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
+        ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
       })
     } catch (error) {
       return { ok: false, output: `could not queue the job: ${errorMessage(error)}` }
@@ -374,6 +454,7 @@ export class JobRunner {
       pid,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
+      ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
       ...(repoStart.alert === undefined ? {} : { repoStartAlert: repoStart.alert }),
     }
     try {
@@ -462,18 +543,33 @@ export class JobRunner {
       const repoExit = await this.repoLedger.finishAsync(id, meta.cwd)
       if (repoExit.warning !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: ${repoExit.warning}`)
       if (repoExit.alert !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: ${repoExit.alert}`)
+      const segment = collectJobUsage(this.agentHome, id, typeof meta.usageFrom === "number" ? meta.usageFrom : 0)
+      const usage = mergeJobUsage(normalizeJobUsage(meta.usage), segment.usage)
       updateJobMeta(this.agentHome, id, {
         exitedAt: new Date().toISOString(),
         code: exit.code,
         signal: exit.signal,
         finalizingAt: undefined,
+        usageFrom: segment.from,
+        ...(usage === undefined ? {} : { usage }),
         ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
+      if (usage !== undefined) this.recordUsage(id, usage)
 
       this.notifyExit(id)
     } finally {
       this.abandoned.delete(id)
       this.resumeQueue()
+    }
+  }
+
+  private recordUsage(id: string, usage: JobUsage): void {
+    const db = this.usageDb?.()
+    if (db === undefined) return
+    try {
+      recordWorkerUsage(db, id, usage)
+    } catch (error) {
+      process.stderr.write(`ctrl: could not record worker usage for job ${id}: ${errorMessage(error)}\n`)
     }
   }
 

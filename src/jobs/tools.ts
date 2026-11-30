@@ -13,21 +13,25 @@ import {
 import { getIntSetting } from "../settings/settings.ts"
 import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
+import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import type { JobRunner } from "./runner.ts"
 import {
   DEFAULT_STATUS_LIST,
   DEFAULT_TAIL_LINES,
   MAX_OUTPUT_CHARS,
+  jobPaths,
   listJobIds,
   listJobs,
   readJob,
   readJobLog,
   readJobLogRaw,
   readJobMeta,
-  recordDelegateWorktree,
+  recordDelegateRefs,
+  resolveJobSession,
   waitForJob,
 } from "./store.ts"
+import { formatJobUsage } from "./usage.ts"
 import { renderStream } from "./stream.ts"
 import { checkDelegateDeclaration } from "./write-guard.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
@@ -41,6 +45,12 @@ export const DELEGATE_MAX_WAIT_MS = 15_000
 export const DELEGATE_TIMEOUT_MS = 150_000
 
 export const JOB_STATUS_TIMEOUT_MS = 130_000
+
+export const JOB_CONTINUE_TIMEOUT_MS = 150_000
+
+export const JOB_DIFF_TIMEOUT_MS = 120_000
+
+export const JOB_CLEANUP_TIMEOUT_MS = 150_000
 
 export const RUNNING_TAIL_LINES = 12
 import type { JobState, JobView } from "./store.ts"
@@ -181,7 +191,7 @@ const STATE_HINTS: Partial<Record<JobState, string>> = {
 export function renderJobStatus(
   agentHome: string,
   job: JobView,
-  opts: { lines?: number; full?: boolean } = {},
+  opts: { lines?: number; full?: boolean; queue?: { position: number; total: number } } = {},
 ): string {
   const exit = formatExit(job)
   const header = [
@@ -190,6 +200,13 @@ export function renderJobStatus(
     `cwd: ${job.cwd}  model: ${job.model || "inherit"}  thinking: ${job.thinking || "inherit"}`,
     `task: ${oneLine(job.task, 200)}`,
   ]
+  if (job.state === "queued" && opts.queue !== undefined) {
+    header.push(`queue: #${opts.queue.position}/${opts.queue.total}`)
+  }
+  if (typeof job.branch === "string" && job.branch !== "") header.push(`branch: ${job.branch}`)
+  if (typeof job.worktree === "string" && job.worktree !== "") header.push(`worktree: ${job.worktree}`)
+  if (typeof job.orphanReason === "string" && job.orphanReason !== "") header.push(`orphan: ${job.orphanReason}`)
+  if (job.usage !== undefined) header.push(`usage: ${formatJobUsage(job.usage)}`)
   const hint = STATE_HINTS[job.state]
   if (hint !== undefined) header.push(`note: ${hint}`)
   const alert = repoAlertText(job)
@@ -311,7 +328,13 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               `the job ${reply.id} already carries the worktree ${existingMeta.worktree}; left it untouched`,
             )
           } else {
-            isolation.warnings.push(...recordDelegateWorktree(agentHome, reply.id, isolation.worktree))
+            isolation.warnings.push(
+              ...recordDelegateRefs(agentHome, reply.id, {
+                worktree: isolation.worktree,
+                branch: isolation.branch,
+                repoRoot: isolation.root,
+              }),
+            )
           }
           const trail = `${note}${worktreeNotes(isolation)}`
           if (reply.state === "queued") {
@@ -370,19 +393,157 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (id === "") {
             const jobs = listJobs(agentHome, { limit: DEFAULT_STATUS_LIST })
             if (jobs.length === 0) return { ok: true, output: "no jobs yet — start one with delegate" }
+            const total = runner.queueSize()
             return {
               ok: true,
               output: jobs
-                .map((job) => `${job.id}  ${job.state.padEnd(7)}  ${formatElapsed(job.elapsedMs).padStart(8)}  ${oneLine(job.task, 60)}`)
+                .map((job) => {
+                  const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
+                  const queue = position === undefined ? "" : `  queue #${position}/${total}`
+                  return `${job.id}  ${job.state.padEnd(7)}  ${formatElapsed(job.elapsedMs).padStart(8)}${queue}  ${oneLine(job.task, 60)}`
+                })
                 .join("\n"),
             }
           }
           const job = await waitForJob(agentHome, id, waitMs(args.wait))
           if (job === undefined) return { ok: false, output: `no such job: ${id}` }
+          const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
+          const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
           if (job.state === "running") {
-            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES }) }
+            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES, ...queue }) }
           }
-          return { ok: true, output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full }) }
+          return {
+            ok: true,
+            output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full, ...queue }),
+          }
+        })
+      },
+    },
+    {
+      name: "job_continue",
+      timeoutMs: JOB_CONTINUE_TIMEOUT_MS,
+      description:
+        "Continue a finished worker in its own pi session: pass the job id and a follow-up message. " +
+        "The continuation is a new job that keeps the original model, thinking budget and cwd (the delegate " +
+        "worktree while it still exists), so the worker still has everything it did before. " +
+        "Only an exited job can be continued; a running or queued one is refused.",
+      parameters: schema(
+        {
+          id: { type: "string", description: "The exited job id from delegate." },
+          message: { type: "string", description: "The follow-up message for the same worker session." },
+          wait: {
+            type: "integer",
+            minimum: 0,
+            maximum: DELEGATE_MAX_WAIT_MS,
+            description: `Block this many ms for a fast continuation to finish (max ${DELEGATE_MAX_WAIT_MS}).`,
+          },
+        },
+        ["id", "message"],
+      ),
+      async execute(args) {
+        return await guard(async () => {
+          const id = typeof args.id === "string" ? args.id.trim() : ""
+          if (id === "") return { ok: false, output: "job_continue requires an id" }
+          const message = typeof args.message === "string" ? args.message : ""
+          if (message.trim() === "") return { ok: false, output: "job_continue requires a non-empty message" }
+          const job = readJob(agentHome, id)
+          if (job === undefined) return { ok: false, output: `no such job: ${id}` }
+          if (job.state === "running" || job.state === "queued") {
+            return {
+              ok: false,
+              output:
+                `job ${id} is still ${job.state} — wait for it to exit (job_status) or stop it with job_stop, ` +
+                "then continue it",
+            }
+          }
+          const sessionPath = resolveJobSession(agentHome, id)
+          if (sessionPath === undefined) {
+            return {
+              ok: false,
+              output:
+                `job ${id} has no pi session under ${jobPaths(agentHome, id).piDir} — it never wrote one, so there is ` +
+                "nothing to continue (delegate a fresh job with delegate instead)",
+            }
+          }
+          const cwd =
+            typeof job.worktree === "string" && job.worktree !== "" && isDirectory(job.worktree)
+              ? job.worktree
+              : job.cwd
+          const reply = runner.continueJob({ parent: job, message, sessionPath, cwd })
+          if (!reply.ok || reply.id === undefined) return reply
+          const trail = `\nsession: ${sessionPath}\ncwd: ${cwd}`
+          if (reply.state === "queued") {
+            return {
+              ok: true,
+              output: `queued continuation ${reply.id} of job ${id} — it starts by itself when a slot frees up.${trail}`,
+            }
+          }
+          const wait = delegateWaitMs(args.wait)
+          const started = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
+          if (started === undefined || started.state === "running") {
+            return {
+              ok: true,
+              output: `continued ${id} as job ${reply.id} in the background — you will be woken when it exits.${trail}`,
+            }
+          }
+          return { ok: true, output: `${renderJobStatus(agentHome, started)}${trail}` }
+        })
+      },
+    },
+    {
+      name: "job_diff",
+      timeoutMs: JOB_DIFF_TIMEOUT_MS,
+      description:
+        "Show what a worker changed in its delegate worktree: git status --short, the diffstat against the fork " +
+        "point, the uncommitted diffstat and the patch (capped, default " +
+        `${DEFAULT_DIFF_MAX_BYTES} bytes; pass statOnly to skip the patch). When the worktree is gone but the `+
+        "branch still exists, the committed diff of that branch is shown instead. A job that ran in place has no " +
+        "worktree and gets a plain note.",
+      parameters: schema({
+        id: { type: "string", description: "The job id from delegate." },
+        maxBytes: {
+          type: "integer",
+          minimum: 1,
+          description: `Patch size cap in bytes. Default ${DEFAULT_DIFF_MAX_BYTES}.`,
+        },
+        statOnly: { type: "boolean", description: "Only the status and diffstats, no patch." },
+      }, ["id"]),
+      async execute(args) {
+        return await guard(async () => {
+          const id = typeof args.id === "string" ? args.id.trim() : ""
+          if (id === "") return { ok: false, output: "job_diff requires an id" }
+          const job = readJob(agentHome, id)
+          if (job === undefined) return { ok: false, output: `no such job: ${id}` }
+          const output = await jobDiffReport(job, {
+            ...(typeof args.maxBytes === "number" ? { maxBytes: args.maxBytes } : {}),
+            ...(args.statOnly === true ? { statOnly: true } : {}),
+          })
+          return { ok: true, output }
+        })
+      },
+    },
+    {
+      name: "job_cleanup",
+      timeoutMs: JOB_CLEANUP_TIMEOUT_MS,
+      description:
+        "Remove a finished worker's delegate worktree and delete its delegate/* branch. " +
+        "Refuses a running or queued job, and refuses any branch that is not delegate/* (a self_edit branch " +
+        "belongs to its proposal). Idempotent: an already removed worktree still gets its leftover branch deleted.",
+      parameters: schema({ id: { type: "string", description: "The exited job id from delegate." } }, ["id"]),
+      async execute(args) {
+        return await guard(async () => {
+          const id = typeof args.id === "string" ? args.id.trim() : ""
+          if (id === "") return { ok: false, output: "job_cleanup requires an id" }
+          const job = readJob(agentHome, id)
+          if (job === undefined) return { ok: false, output: `no such job: ${id}` }
+          if (job.state === "running" || job.state === "queued") {
+            return {
+              ok: false,
+              output: `job ${id} is still ${job.state} — stop it with job_stop before cleaning up its worktree`,
+            }
+          }
+          const report = await jobCleanupReport(agentHome, job)
+          return { ok: report.ok, output: report.output }
         })
       },
     },

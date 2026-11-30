@@ -11,6 +11,7 @@ export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   heartbeat: "turnModel",
   dream: "dreamModel",
   scheduler: "schedulerModel",
+  worker: "turnModel",
 }
 
 export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
@@ -19,6 +20,7 @@ export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   heartbeat: "turnEffort",
   dream: "dreamEffort",
   scheduler: "schedulerEffort",
+  worker: "turnEffort",
 }
 
 export function resolveModelSetting(kind: UsageKind, requested: string): string {

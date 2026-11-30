@@ -505,7 +505,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the tool set is eight: the three job tools, search_context, focus_set, remember, recall and view_image", async () => {
+test("the tool set is eleven: six job tools, search_context, focus_set, remember, recall and view_image", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })
@@ -518,7 +518,19 @@ test("the tool set is eight: the three job tools, search_context, focus_set, rem
     })
     assert.deepEqual(
       tools.map((tool) => tool.name),
-      ["delegate", "job_status", "job_stop", "search_context", "focus_set", "remember", "recall", "view_image"],
+      [
+        "delegate",
+        "job_status",
+        "job_continue",
+        "job_diff",
+        "job_cleanup",
+        "job_stop",
+        "search_context",
+        "focus_set",
+        "remember",
+        "recall",
+        "view_image",
+      ],
     )
 
     const search = tools.find((tool) => tool.name === "search_context")
