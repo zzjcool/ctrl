@@ -512,7 +512,7 @@ export class SelfEditGate {
       slots.push(jobId)
     }
     for (const [jobId, pending] of this.pending) {
-      if (this.isStalePending(jobId, pending)) continue
+      if (this.isInactivePendingJob(jobId, pending.phase)) continue
       add(jobId)
     }
     for (const jobId of this.settling.keys()) add(jobId)
@@ -521,7 +521,7 @@ export class SelfEditGate {
     if (db === undefined) return slots
     try {
       for (const row of listPendingEdits(db)) {
-        if (this.isStalePendingJob(row.jobId)) continue
+        if (this.isInactivePendingJob(row.jobId, pendingEditPhase(row))) continue
         add(row.jobId)
       }
     } catch (error) {
@@ -532,7 +532,7 @@ export class SelfEditGate {
 
   private activeLiveRepoJob(ignoreJobId?: string): string | undefined {
     for (const [jobId, pending] of this.pending) {
-      if (jobId === ignoreJobId || this.isStalePending(jobId, pending)) continue
+      if (jobId === ignoreJobId || this.isInactivePendingJob(jobId, pending.phase)) continue
       if (pending.worktree === undefined) return jobId
     }
     for (const [jobId, pending] of this.settling) {
@@ -543,7 +543,7 @@ export class SelfEditGate {
     if (db === undefined) return undefined
     try {
       for (const row of listPendingEdits(db)) {
-        if (row.jobId === ignoreJobId || this.isStalePendingJob(row.jobId)) continue
+        if (row.jobId === ignoreJobId || this.isInactivePendingJob(row.jobId, pendingEditPhase(row))) continue
         if (row.worktree === undefined) return row.jobId
       }
     } catch (error) {
@@ -822,6 +822,14 @@ export class SelfEditGate {
     }
   }
 
+  private jobExitedOnDisk(jobId: string): boolean {
+    const home = this.agentHome
+    if (home === undefined) return false
+    const meta = readJobMeta(home, jobId)
+    if (meta === undefined) return false
+    return typeof meta.exitedAt === "string" && meta.exitedAt !== ""
+  }
+
   private isStalePendingJob(jobId: string): boolean {
     if (this.settling.has(jobId) || this.starting.has(jobId)) return false
     const home = this.agentHome
@@ -837,16 +845,62 @@ export class SelfEditGate {
     return this.isStalePendingJob(jobId)
   }
 
+  private isSettlingZombie(jobId: string, phase: PendingEditPhase | undefined): boolean {
+    if (phase !== "settling") return false
+    if (this.settling.has(jobId) || this.starting.has(jobId) || this.pending.has(jobId)) return false
+    return this.jobExitedOnDisk(jobId)
+  }
+
+  private isInactivePendingJob(jobId: string, phase: PendingEditPhase | undefined): boolean {
+    if (this.isStalePendingJob(jobId)) return true
+    return this.isSettlingZombie(jobId, phase)
+  }
+
   async reclaimStale(): Promise<number> {
     if (this.staleCleanup !== undefined) await this.staleCleanup
     const stale = this.reapStale()
-    if (stale.length === 0) return 0
-    const run = this.dropStale(stale).finally(() => {
+    const zombies = this.settlingZombies()
+    if (stale.length === 0 && zombies.length === 0) return 0
+    const run = (async () => {
+      await this.dropStale(stale)
+      await this.reclaimSettlingZombies(zombies)
+    })().finally(() => {
       if (this.staleCleanup === run) this.staleCleanup = undefined
     })
     this.staleCleanup = run
     await run
-    return stale.length
+    return stale.length + zombies.length
+  }
+
+  private settlingZombies(): PendingEditRow[] {
+    const db = this.db
+    if (db === undefined) return []
+    const zombies: PendingEditRow[] = []
+    try {
+      for (const row of listPendingEdits(db)) {
+        if (!this.isSettlingZombie(row.jobId, pendingEditPhase(row))) continue
+        zombies.push(row)
+      }
+    } catch (error) {
+      this.warn(`could not read self_edit_pending while reclaiming the settling zombies: ${errorMessage(error)}`)
+    }
+    return zombies
+  }
+
+  private async reclaimSettlingZombies(zombies: PendingEditRow[]): Promise<void> {
+    if (zombies.length === 0) return
+    const result: PendingReconcile = { settled: [], cleared: [], skipped: [] }
+    for (const row of zombies) {
+      this.warn(`self-edit ${row.proposalId} was left in settling with no settle in flight — reclaiming its slot`)
+      try {
+        await this.reconcileRow(row, result)
+      } catch (error) {
+        this.warn(
+          `could not reclaim the settle of self-edit ${row.proposalId}: ${errorMessage(error)} — releasing its slot`,
+        )
+        this.releasePending(row.jobId)
+      }
+    }
   }
 
   private reapStale(): PendingEdit[] {

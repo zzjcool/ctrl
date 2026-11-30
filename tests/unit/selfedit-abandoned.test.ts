@@ -8,8 +8,8 @@ import { after, test } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { getPendingEdit } from "../../src/memory/pending-edits.ts"
-import { listProposals } from "../../src/memory/proposals.ts"
+import { getPendingEdit, setPendingEditPhase } from "../../src/memory/pending-edits.ts"
+import { getProposal, listProposals } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranchExists, gitWorktreeForBranch } from "../../src/selfedit/git.ts"
@@ -223,6 +223,111 @@ test("a started self-edit job is never reclaimed while it is settling", async ()
   await settling
   assert.equal(gate.busy, false)
   assert.equal(existsSync(sentinel), true, "the settle ran the verification instead of being reaped")
+})
+
+test("a settling row left by a killed job stops holding the slot and is reclaimed without a restart", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-killed-settle-home-")
+  const db = await makeDb()
+  const gate = makeGate({ repo, db, home, worktree: true, verifyCommands: ["true"] })
+
+  const started = await gate.start("the killed settle task")
+  assert.equal(started.ok, true, started.output)
+  const jobId = started.jobId as string
+  const branch = started.branch as string
+  const worktree = started.worktree as string
+  const proposalId = branch.slice("self/".length)
+  writeJobMeta(home, {
+    id: jobId,
+    task: "the killed settle task",
+    cwd: worktree,
+    model: "test-model",
+    thinking: "max",
+    startedAt: new Date().toISOString(),
+    pid: 0,
+  })
+  await writeFile(path.join(worktree, "kept.txt"), "the work survives\n", "utf8")
+  updateJobMeta(home, jobId, { exitedAt: new Date().toISOString(), code: 143, signal: null })
+  setPendingEditPhase(db, jobId, "settling")
+  assert.equal(getPendingEdit(db, jobId)?.phase, "settling")
+  assert.equal(gate.busy, true, "the gate that still holds the job in memory keeps its slot")
+
+  const live = makeGate({ repo, db, home, worktree: true, verifyCommands: ["true"] })
+  assert.equal(live.claims(jobId), true, "the disk row still ties the job to the gate")
+  assert.equal(live.busy, false, "a settling row with no settle in flight no longer locks the gate")
+  assert.equal(live.activeJobId(), undefined)
+
+  const reclaimed = await live.reclaimStale()
+  assert.equal(reclaimed, 1, "the settling zombie is reclaimed")
+  assert.equal(getPendingEdit(db, jobId), undefined, "the pending row is released without a manual delete")
+  assert.equal(live.busy, false)
+  const proposal = getProposal(db, proposalId)
+  assert.equal(proposal?.status, "open", "the killed settle is replayed instead of thrown away")
+  assert.equal(proposal?.reason, "green")
+  assert.equal((await mustGit(repo, ["show", `${branch}:kept.txt`])).trim(), "the work survives")
+  assert.equal(await gitBranchExists(repo, branch), true, "the branch with the work is kept")
+})
+
+test("a live settle is never reclaimed as a settling zombie", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-live-settle-home-")
+  const db = await makeDb()
+  const gate = makeGate({ repo, db, home, worktree: false, verifyCommands: ["sleep 0.2; true"] })
+
+  const started = await gate.start("the live settle task")
+  assert.equal(started.ok, true, started.output)
+  const jobId = started.jobId as string
+  writeJobMeta(home, {
+    id: jobId,
+    task: "the live settle task",
+    cwd: repo,
+    model: "test-model",
+    thinking: "max",
+    startedAt: new Date().toISOString(),
+    pid: 0,
+  })
+  await writeFile(path.join(repo, "live.txt"), "settling now\n", "utf8")
+  updateJobMeta(home, jobId, { exitedAt: new Date().toISOString(), code: 0, signal: null })
+
+  const settling = gate.handleExit({ id: jobId, code: 0 })
+  assert.equal(getPendingEdit(db, jobId)?.phase, "settling", "the in-flight settle is on disk as settling")
+  assert.equal(gate.busy, true, "an in-flight settle keeps the slot")
+  try {
+    assert.equal(await gate.reclaimStale(), 0, "the live settle is not treated as a zombie")
+    assert.notEqual(getPendingEdit(db, jobId), undefined, "its pending row survives the reclaim")
+  } finally {
+    const proposal = await settling
+    assert.equal(proposal?.status, "open")
+    assert.equal(proposal?.reason, "green")
+  }
+  assert.equal(getPendingEdit(db, jobId), undefined)
+  assert.equal(gate.busy, false)
+})
+
+test("a settling row whose job is still running is never reclaimed", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-running-settle-home-")
+  const db = await makeDb()
+  const gate = makeGate({ repo, db, home, worktree: false, verifyCommands: ["true"] })
+
+  const started = await gate.start("the running settle task")
+  assert.equal(started.ok, true, started.output)
+  const jobId = started.jobId as string
+  writeJobMeta(home, {
+    id: jobId,
+    task: "the running settle task",
+    cwd: repo,
+    model: "test-model",
+    thinking: "max",
+    startedAt: new Date().toISOString(),
+    pid: 0,
+  })
+  setPendingEditPhase(db, jobId, "settling")
+
+  const live = makeGate({ repo, db, home, worktree: false, verifyCommands: ["true"] })
+  assert.equal(live.busy, true, "a settling row whose job never exited on disk holds the slot")
+  assert.equal(await live.reclaimStale(), 0)
+  assert.notEqual(getPendingEdit(db, jobId), undefined, "the row of a running job is left alone")
 })
 
 test("end-to-end: stopping a queued self_edit via JobRunner unlocks SelfEditGate without verify", async () => {
