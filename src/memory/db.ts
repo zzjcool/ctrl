@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { ensureMemoryIndex, memoryHash } from "./memories.ts"
 
-export const SCHEMA_VERSION = 9
+export const SCHEMA_VERSION = 10
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS summaries (
   to_seq INTEGER,
   text TEXT,
   created_at TEXT,
-  supersedes TEXT
+  supersedes TEXT,
+  first_kept_seq INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS focus (
@@ -279,6 +280,7 @@ export function migrate(db: DatabaseSync): void {
   ensureMemoryEmbeddingsTable(db)
   ensureEventChunksTable(db)
   ensureMemoryIndex(db)
+  migrateSummariesColumns(db)
   migrateFocusColumns(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
   if (stored === undefined) {
@@ -351,6 +353,13 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
     "UPDATE proposals SET status = 'failed', error = CASE WHEN error IS NULL OR trim(error) = '' THEN ? ELSE error END WHERE id = ? AND status = 'open'",
   )
   for (const row of stale) update.run(VERIFICATION_FAILED_ERROR, String(row.id ?? ""))
+}
+
+export function migrateSummariesColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(summaries)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("first_kept_seq")) db.exec("ALTER TABLE summaries ADD COLUMN first_kept_seq INTEGER")
 }
 
 export function migrateFocusColumns(db: DatabaseSync): void {
