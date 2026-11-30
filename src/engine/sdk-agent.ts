@@ -32,6 +32,7 @@ import {
 import { clipChars } from "../memory/events.ts"
 import { latestCompactionBoundary, windowStart as sharedWindowStart } from "../memory/window.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
+import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
 import type {
@@ -138,6 +139,12 @@ export const RECALL_TRUNCATION_MARK = "…(entry truncated)"
 export const COMPACTION_SUMMARY_MAX_CHARS = 16_000
 export const COMPACTION_SUMMARY_TRUNCATION_MARK = "\n…(summary truncated)"
 export const COMPACTION_SUMMARY_HEADER = "Earlier context was compacted into this summary:"
+export const COMPACTION_SUMMARY_SECTIONS = ["已完成", "决策与约束", "活跃分支与文件", "待办"] as const
+export const LIVE_KEEP_RECENT_TOKENS = 20_000
+export const POINTER_MIN_CHARS = 400
+export const POINTER_KEEP_TURNS = 3
+export const RECALL_KEEP_TURNS = 3
+export const RECALL_POINTER_PREFIX = "[recalled:"
 const RECALL_TAIL_MIN_CHARS = 120
 const recallTail = (dropped: number): string => `\n…(${dropped} more withheld; use search_context for the rest)`
 const TOOL_TIMEOUT_MS = 10_000
@@ -181,7 +188,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
       const built = buildHistoryWithStats(contextSource)
       return { history: built.history, windowStart: windowOf(contextSource), tail: built.tail }
     },
-    () => ({ events: contextSource.length, chars: JSON.stringify(contextSource).length }),
+    () => ({ events: contextSource.length, chars: contextChars(contextSource) }),
   )
   const history = prepared.history
   const windowStart = prepared.windowStart
@@ -194,8 +201,13 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
 
+  const budget = compactionBudgetFor(opts.llm.model, getIntSetting("compactionReserveTokens"))
   const settingsManager = SettingsManager.inMemory({
-    compaction: { enabled: true, reserveTokens: getIntSetting("compactionReserveTokens"), keepRecentTokens: 20_000 },
+    compaction: {
+      enabled: true,
+      reserveTokens: budget.reserveTokens,
+      keepRecentTokens: Math.min(budget.keepRecentTokens, LIVE_KEEP_RECENT_TOKENS),
+    },
     retry: { enabled: false },
     enableInstallTelemetry: false,
     enableAnalytics: false,
@@ -213,7 +225,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   })
   await loader.reload()
 
-  const model = sdkModel()
+  const model = sdkModel(opts.llm.model)
   const modelTools = toLlmTools(opts.tools)
   const completeTurn = async (
     context: TranscriptContext,
@@ -512,7 +524,7 @@ function recordCompaction(
   }
   if (boundary === undefined) return false
   const record: CompactionRecord = {
-    summary: result.summary,
+    summary: structureCompactionSummary(result.summary),
     firstKeptSeq: boundary.firstKeptSeq,
     fromSeq: context.windowStart,
     toSeq: boundary.firstKeptSeq - 1,
@@ -813,6 +825,17 @@ function latestCompaction(events: SessionEvent[]): { summary: string; ts: string
   return { summary: capCompactionSummary(boundary.summary), ts: boundary.ts }
 }
 
+export function compactionSummaryTemplate(): string {
+  return COMPACTION_SUMMARY_SECTIONS.map((section) => `## ${section}`).join("\n")
+}
+
+export function structureCompactionSummary(summary: string): string {
+  const text = summary.trim()
+  if (text === "" || /^#{1,3}\s?\S/mu.test(text)) return text
+  const rest = COMPACTION_SUMMARY_SECTIONS.slice(1).map((section) => `## ${section}`).join("\n")
+  return `## ${COMPACTION_SUMMARY_SECTIONS[0]}\n${text}\n\n${rest}`
+}
+
 export function capCompactionSummary(summary: string): string {
   if (summary.length <= COMPACTION_SUMMARY_MAX_CHARS) return summary
   const room = COMPACTION_SUMMARY_MAX_CHARS - COMPACTION_SUMMARY_TRUNCATION_MARK.length
@@ -835,6 +858,7 @@ export function buildHistoryWithStats(events: SessionEvent[]): {
 } {
   const start = windowOf(events)
   const cutCalls = cutAwayCallIds(events, start)
+  const turns = turnDistances(events, start)
   const history: { message: Message; seq?: number }[] = []
   const tail: PromptTailTally = { stripped: 0, bytesRemoved: 0 }
   const compacted = latestCompaction(events)
@@ -844,6 +868,7 @@ export function buildHistoryWithStats(events: SessionEvent[]): {
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index] as SessionEvent
     if (event.seq < start) continue
+    const age = ageOf(turns, index)
     if (event.type === "user_message") {
       const recall = events[index + 1]
       const trimmed = stripPromptTailTally(event.data.text)
@@ -852,7 +877,7 @@ export function buildHistoryWithStats(events: SessionEvent[]): {
       const spoken = trimmed.text
       const attached =
         recall !== undefined && recall.type === "memory_recall" && typeof recall.data.text === "string" && recall.data.text !== ""
-          ? `${spoken}\n\n${recall.data.text}`
+          ? recallAttachment(spoken, recall.data.memoryIds, recall.data.text, age)
           : spoken
       history.push({ message: userMessage(attached), seq: event.seq })
       continue
@@ -863,13 +888,60 @@ export function buildHistoryWithStats(events: SessionEvent[]): {
     }
     if (event.type === "tool_result") {
       history.push({
-        message: toolResultMessage(event.data.callId, event.data.name, replayToolOutput(event.data.output), event.data.ok),
+        message: toolResultMessage(
+          event.data.callId,
+          event.data.name,
+          replayToolResult(event.data.output, event.seq, age, event.data.name, event.data.ok),
+          event.data.ok,
+        ),
         seq: event.seq,
       })
     }
   }
   const paired = dropOrphanToolResults(history, cutCalls)
   return { history: paired.history, tail, droppedToolResults: paired.dropped }
+}
+
+function turnDistances(events: readonly SessionEvent[], start: number): number[] {
+  const distances: number[] = new Array(events.length).fill(0)
+  let seen = 0
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    distances[index] = seen
+    if (event !== undefined && event.seq >= start && event.type === "user_message") seen += 1
+  }
+  return distances
+}
+
+function ageOf(distances: readonly number[], index: number): number {
+  const value = distances[index]
+  return value === undefined ? 0 : value
+}
+
+function recallAttachment(spoken: string, memoryIds: unknown, text: string, age: number): string {
+  if (age < RECALL_KEEP_TURNS) return `${spoken}\n\n${text}`
+  return `${spoken}\n\n${compactRecallReference(memoryIds)}`
+}
+
+export function compactRecallReference(memoryIds: unknown): string {
+  const ids = Array.isArray(memoryIds)
+    ? memoryIds.filter((id): id is string => typeof id === "string" && id.trim() !== "").map((id) => id.trim())
+    : []
+  if (ids.length === 0) return `${RECALL_POINTER_PREFIX}]`
+  return `${RECALL_POINTER_PREFIX} ${ids.join(", ")}]`
+}
+
+export function replayToolResult(output: string, seq: number, age: number, name: string, ok: boolean): string {
+  const cap = getIntSetting("replayToolChars")
+  if (age < POINTER_KEEP_TURNS) return replayToolOutput(output, cap)
+  if (output.length <= POINTER_MIN_CHARS && output.length <= cap) return replayToolOutput(output, cap)
+  return toolResultPointer({ seq, name, ok, bytes: Buffer.byteLength(output, "utf8") })
+}
+
+export function toolResultPointer(hit: { seq: number; name: string; ok: boolean; bytes: number }): string {
+  const seq = Math.trunc(hit.seq)
+  const name = hit.name.trim() === "" ? "tool" : hit.name.trim()
+  return `[tool_result seq=${seq} ${name} ok=${hit.ok} ${hit.bytes} bytes — use search_context(query="", seq=${seq}) to retrieve the full output]`
 }
 
 export function buildHistory(events: SessionEvent[]): { message: Message; seq?: number }[] {
@@ -1119,7 +1191,7 @@ function failDanglingCalls(session: SessionSink): void {
   }
 }
 
-function sdkModel(): Model<string> {
+function sdkModel(name: string): Model<string> {
   return {
     id: SDK_MODEL_ID,
     name: SDK_PROVIDER,
@@ -1129,7 +1201,7 @@ function sdkModel(): Model<string> {
     reasoning: false,
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: SDK_CONTEXT_WINDOW,
+    contextWindow: contextWindowForModel(name),
     maxTokens: getIntSetting("sdkMaxTokens"),
   }
 }
@@ -1156,9 +1228,32 @@ export function sdkUsage(usage: LlmUsage): Usage {
   }
 }
 
+export function sourceSeqOf(hit: MemoryHit): number | undefined {
+  if (typeof hit.sourceSeq === "number" && Number.isFinite(hit.sourceSeq)) return Math.trunc(hit.sourceSeq)
+  if (hit.source === "event") return hit.entry.seq
+  return undefined
+}
+
 export function withoutCurrentTurn(hits: MemoryHit[], currentSeq?: number): MemoryHit[] {
   if (currentSeq === undefined) return hits
-  return hits.filter((hit) => hit.source !== "event" || hit.entry.seq < currentSeq)
+  return hits.filter((hit) => {
+    const seq = sourceSeqOf(hit)
+    return seq === undefined || seq < currentSeq
+  })
+}
+
+function contextChars(events: readonly SessionEvent[]): number {
+  let chars = 0
+  for (const event of events) {
+    chars += event.type.length + 1
+    const data = event.data as { text?: unknown; output?: unknown; summary?: unknown } | null
+    if (data === null || typeof data !== "object") continue
+    for (const field of ["text", "output", "summary"] as const) {
+      const value = data[field]
+      if (typeof value === "string") chars += value.length
+    }
+  }
+  return chars
 }
 
 export function capMemories(hits: MemoryHit[], maxRecall: number, _maxChars?: number): MemoryHit[] {

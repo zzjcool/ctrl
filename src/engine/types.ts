@@ -172,6 +172,8 @@ export interface MemoryHit {
   score: number
 
   source?: "memory" | "event"
+
+  sourceSeq?: number
 }
 
 export interface ToolResult {

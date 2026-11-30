@@ -100,6 +100,13 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           minimum: 0,
           description: "Paging token from a previous call: only hits older than this seq are returned.",
         },
+        seq: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "Fetch one logged event verbatim by seq. A replay may replace an old tool result with a pointer line " +
+            "that names its seq; pass that seq here (query may stay empty) to read the original output again.",
+        },
         queries: {
           type: "array",
           items: { type: "string" },
@@ -115,7 +122,10 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
         : []
       const queries = [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, getIntSetting("maxSearchQueries"))
-      if (queries.length === 0) return { ok: true, output: "search_context needs a non-empty query" }
+      const wantedSeq = integerArg(args.seq)
+      if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
+        return { ok: true, output: "search_context needs a non-empty query or a seq" }
+      }
       if (!index.available) {
 
         return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
@@ -123,11 +133,25 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
 
       index.importEvents()
 
+      const fetched = wantedSeq === undefined || wantedSeq < 0 ? undefined : index.eventAt(wantedSeq)
+      const fetchedLine =
+        fetched === undefined
+          ? undefined
+          : `[${formatEventTime(fetched.ts)} seq ${fetched.seq} ${eventKind(fetched.type)}] ${fetched.body}`
+      if (queries.length === 0) {
+        if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
+        return { ok: true, output: fetchedLine.slice(0, getIntSetting("maxSearchChars")) }
+      }
+
       const requested = integerArg(args.limit)
       const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
       const before = integerArg(args.before)
       const seen = new Set<string>()
       const entries: Array<{ line: string; memoryId?: string }> = []
+      if (fetchedLine !== undefined) {
+        seen.add(fetchedLine)
+        entries.push({ line: fetchedLine })
+      }
       const empty: string[] = []
       let cursor: number | undefined
 

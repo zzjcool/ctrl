@@ -185,7 +185,7 @@ test("a version seven database gains the merge audit table on open", async () =>
 
   const db = openMemoryDb(file)
   dbs.push(db)
-  assert.equal(schemaVersion(db), 9)
+  assert.equal(schemaVersion(db), 10)
   const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MERGE_AUDIT_TABLE) as
     | { name?: unknown }
     | undefined

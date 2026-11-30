@@ -944,7 +944,7 @@ export function syncEvent(paths: DurablePaths, sessionId: string, event: Session
   if (!handle) return
   try {
     timed("session.append", () => writeEvent(handle.db, sessionId, event))
-    saveManifest(handle.db, paths)
+    saveManifest(handle.db, paths, paths.eventsFile(sessionId))
   } catch {
 
   }
@@ -1116,7 +1116,7 @@ function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): vo
   ).run(
     sessionId,
     created?.ts ?? String(existing?.created_at ?? event.ts),
-    event.ts,
+    event.seq >= Number(existing?.last_seq ?? -1) ? event.ts : String(existing?.updated_at ?? event.ts),
     data?.cwd ?? String(existing?.cwd ?? process.cwd()),
     data?.model ?? String(existing?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa"),
     Math.max(Number(existing?.event_count ?? 0), event.seq + 1),
@@ -1137,27 +1137,70 @@ function writeSessionMeta(db: SqlDatabase, sessionId: string, events: SessionEve
   ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", Math.max(events.length, (events.at(-1)?.seq ?? -1) + 1), events.at(-1)?.seq ?? events.length - 1)
 }
 
-function sourceManifest(paths: DurablePaths): string {
-  const files: { path: string; size: number; mtime: number }[] = []
-  const add = (file: string) => {
-    try {
-      const info = statSync(file)
-      files.push({ path: file, size: info.size, mtime: info.mtimeMs })
-    } catch { files.push({ path: file, size: 0, mtime: 0 }) }
-  }
-  let sessionIds: string[] = []
-  try {
-    sessionIds = readdirSync(paths.sessions, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
-  } catch {  }
-  for (const id of sessionIds) add(paths.eventsFile(id))
-  add(paths.memoryLog)
-  return JSON.stringify(files)
+interface ManifestFile {
+  path: string
+  size: number
+  mtime: number
 }
 
-function saveManifest(db: SqlDatabase, paths: DurablePaths): void {
+const manifestCache = new Map<string, Map<string, ManifestFile>>()
+
+const META_WRITE_INTERVAL_MS = 1_000
+
+function manifestStat(file: string): ManifestFile {
+  try {
+    const info = statSync(file)
+    return { path: file, size: info.size, mtime: info.mtimeMs }
+  } catch {
+    return { path: file, size: 0, mtime: 0 }
+  }
+}
+
+function sessionDirNames(paths: DurablePaths): string[] {
+  try {
+    return readdirSync(paths.sessions, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+function manifestFiles(paths: DurablePaths): Map<string, ManifestFile> {
+  const cached = manifestCache.get(paths.sessions)
+  if (cached !== undefined) return cached
+  const files = new Map<string, ManifestFile>()
+  for (const id of sessionDirNames(paths)) {
+    const file = paths.eventsFile(id)
+    files.set(file, manifestStat(file))
+  }
+  manifestCache.set(paths.sessions, files)
+  return files
+}
+
+function serializeManifest(files: Map<string, ManifestFile>): string {
+  const ordered = [...files.values()].sort((left, right) => left.path.localeCompare(right.path))
+  return JSON.stringify(ordered)
+}
+
+function sourceManifest(paths: DurablePaths): string {
+  const files = new Map<string, ManifestFile>()
+  for (const id of sessionDirNames(paths)) {
+    const file = paths.eventsFile(id)
+    files.set(file, manifestStat(file))
+  }
+  files.set(paths.memoryLog, manifestStat(paths.memoryLog))
+  manifestCache.set(paths.sessions, files)
+  return serializeManifest(files)
+}
+
+function saveManifest(db: SqlDatabase, paths: DurablePaths, touched?: string): void {
+  const files = manifestFiles(paths)
+  if (touched !== undefined) files.set(touched, manifestStat(touched))
+  files.set(paths.memoryLog, manifestStat(paths.memoryLog))
   db.prepare("INSERT INTO store_state(key, value) VALUES ('manifest', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-    .run(sourceManifest(paths))
+    .run(serializeManifest(files))
 }
 
 export interface SessionOptions {
@@ -1188,6 +1231,11 @@ export class Session {
   private eventsCache: EventsCache | undefined
   private pagedCold = false
   private repairedAt = 0
+  private metaState: SessionMeta | undefined
+  private metaDirty = false
+  private metaFlushedAt = 0
+  private metaDirReady = false
+  private lastMetaText = ""
 
   constructor(sessionId: string, home?: string) {
     this.sessionId = sessionId
@@ -1217,7 +1265,7 @@ export class Session {
     const keep = this.eventsCache
     const watermark = keep?.maxTableSeq
     this.eventsCache = keep !== undefined && watermark !== undefined && record.seq > watermark ? keep : undefined
-    this.meta()
+    this.touchMeta(record)
     return record
   }
 
@@ -1401,15 +1449,69 @@ export class Session {
   }
 
   meta(): SessionMeta {
-    const summary = readSessionSummary(this.paths, this.sessionId)
-    if (summary !== undefined) return this.storeMeta(summary)
-    return this.writeMeta(this.replay())
+    const meta = this.readMetaState()
+    this.metaDirty = true
+    this.flushMeta(true)
+    return meta
+  }
+
+  private readMetaState(): SessionMeta {
+    const known = this.metaState
+    if (known !== undefined) return known
+    const summary = readSessionSummary(this.paths, this.sessionId) ?? this.replayMeta()
+    this.metaState = summary
+    return summary
+  }
+
+  private replayMeta(): SessionMeta {
+    const events = this.replay()
+    const created = events.find((event) => event.type === "session_created")
+    return {
+      sessionId: this.sessionId,
+      createdAt: created?.ts ?? events[0]?.ts ?? new Date(0).toISOString(),
+      updatedAt: events.at(-1)?.ts ?? created?.ts ?? new Date(0).toISOString(),
+      cwd: created?.data.cwd ?? process.cwd(),
+      model: created?.data.model ?? fallbackModel(),
+      eventCount: events.length,
+      lastSeq: events.at(-1)?.seq ?? -1,
+    }
+  }
+
+  private touchMeta(event: SessionEvent): void {
+    const current = this.readMetaState()
+    const newest = event.seq >= current.lastSeq
+    const next: SessionMeta = {
+      ...current,
+      updatedAt: newest ? event.ts : current.updatedAt,
+      eventCount: Math.max(current.eventCount, event.seq + 1),
+      lastSeq: Math.max(current.lastSeq, event.seq),
+    }
+    this.metaState = next
+    this.metaDirty = true
+    this.flushMeta(false)
+  }
+
+  private flushMeta(force: boolean): void {
+    if (!this.metaDirty) return
+    const now = Date.now()
+    if (!force && now - this.metaFlushedAt < META_WRITE_INTERVAL_MS) return
+    const meta = this.metaState
+    if (meta === undefined) return
+    this.metaDirty = false
+    this.metaFlushedAt = now
+    this.storeMeta(meta)
   }
 
   private storeMeta(meta: SessionMeta): SessionMeta {
+    const text = `${JSON.stringify(meta, null, 2)}\n`
+    if (text === this.lastMetaText) return meta
     try {
-      mkdirSync(dirname(this.metaFile), { recursive: true })
-      writeFileSync(this.metaFile, `${JSON.stringify(meta, null, 2)}\n`)
+      if (!this.metaDirReady) {
+        mkdirSync(dirname(this.metaFile), { recursive: true })
+        this.metaDirReady = true
+      }
+      writeFileSync(this.metaFile, text)
+      this.lastMetaText = text
     } catch {
 
     }
@@ -1441,14 +1543,69 @@ export function openSession(sessionId: string, opts: SessionOptions = {}): Sessi
 export function listSessions(opts: SessionOptions = {}): SessionMeta[] {
   const paths = resolvePaths(opts.home)
   if (!existsSync(paths.sessions)) return []
-  return readdirSync(paths.sessions, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => {
-      const file = paths.eventsFile(entry.name)
-      return existsSync(file) ? new Session(entry.name, opts.home).meta() : undefined
-    })
-    .filter((meta): meta is SessionMeta => meta !== undefined)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))
+  const indexed = indexedSessionMeta(paths)
+  const out: SessionMeta[] = []
+  for (const id of sessionDirNames(paths)) {
+    const file = paths.eventsFile(id)
+    if (!existsSync(file)) continue
+    const meta = indexed.get(id) ?? readSessionSummary(paths, id) ?? readStoredSessionMeta(paths, id)
+    if (meta !== undefined) out.push(meta)
+  }
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))
+}
+
+function indexedSessionMeta(paths: DurablePaths): Map<string, SessionMeta> {
+  const out = new Map<string, SessionMeta>()
+  const handle = openStore(paths)
+  if (handle === undefined) return out
+  try {
+    const rows = handle.db
+      .prepare("SELECT session_id, created_at, updated_at, cwd, model, event_count, last_seq FROM sessions")
+      .all() as Array<Record<string, unknown>>
+    for (const row of rows) {
+      const sessionId = String(row.session_id ?? "")
+      if (sessionId === "") continue
+      const eventCount = Number(row.event_count ?? 0)
+      out.set(sessionId, {
+        sessionId,
+        createdAt: String(row.created_at ?? new Date(0).toISOString()),
+        updatedAt: String(row.updated_at ?? new Date(0).toISOString()),
+        cwd: String(row.cwd ?? process.cwd()),
+        model: String(row.model ?? fallbackModel()),
+        eventCount: Number.isFinite(eventCount) ? Math.trunc(eventCount) : 0,
+        lastSeq: Math.trunc(Number(row.last_seq ?? -1)),
+      })
+    }
+  } catch {
+    return out
+  }
+  return out
+}
+
+function readStoredSessionMeta(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
+  let text: string
+  try {
+    text = readFileSync(paths.metaFile(sessionId), "utf8")
+  } catch {
+    return undefined
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined
+    const meta = parsed as Partial<SessionMeta>
+    if (typeof meta.eventCount !== "number" || typeof meta.lastSeq !== "number") return undefined
+    return {
+      sessionId,
+      createdAt: typeof meta.createdAt === "string" ? meta.createdAt : new Date(0).toISOString(),
+      updatedAt: typeof meta.updatedAt === "string" ? meta.updatedAt : new Date(0).toISOString(),
+      cwd: typeof meta.cwd === "string" ? meta.cwd : process.cwd(),
+      model: typeof meta.model === "string" ? meta.model : fallbackModel(),
+      eventCount: Math.trunc(meta.eventCount),
+      lastSeq: Math.trunc(meta.lastSeq),
+    }
+  } catch {
+    return undefined
+  }
 }
 
 export function continueRecentSession(opts: SessionOptions = {}): Session {

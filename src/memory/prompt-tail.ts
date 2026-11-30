@@ -1,6 +1,6 @@
 import type { PromptTailNote } from "../engine/types.ts"
 import { zeroPromptTailNote } from "../engine/types.ts"
-import { stripFocusPromptBlock } from "./focus-prompt.ts"
+import { isFocusOmissionLine, stripFocusPromptBlock } from "./focus-prompt.ts"
 
 export const PROMPT_TAIL_DELIMITER = "---"
 
@@ -11,6 +11,18 @@ export const PROMPT_TAIL_LOG_ENV = "CTRL_TAIL_LOG"
 export const PROMPT_TAIL_LOG_PREFIX = "ctrl: prompt.tail"
 
 export const PROMPT_TAIL_LOG_EVERY = 10
+
+export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 6_000
+
+export const PROMPT_TAIL_PROFILE_MAX_CHARS = 3_500
+
+export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
+
+export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
+
+export function focusOmissionMark(dropped: number): string {
+  return `…(${dropped} more focus items omitted)`
+}
 
 export interface PromptTailTally {
   stripped: number
@@ -47,11 +59,79 @@ export function stripProfilePromptBlock(text: string): string {
   return text.slice(0, at).replace(/\n+$/u, "")
 }
 
-export function composePromptTail(blocks: readonly string[]): string {
-  return blocks
-    .map((block) => block.trim())
-    .filter((block) => block !== "")
-    .join("\n\n")
+export function composePromptTail(blocks: readonly string[], maxChars?: number): string {
+  const budget = maxChars === undefined ? DEFAULT_PROMPT_TAIL_MAX_CHARS : Math.max(0, Math.floor(maxChars))
+  const trimmed = blocks.map((block) => block.trim()).filter((block) => block !== "")
+  const fitted: string[] = []
+  let used = 0
+  for (const block of trimmed) {
+    const room = Math.max(0, budget - used - (fitted.length === 0 ? 0 : PROMPT_TAIL_BLOCK_SEPARATOR.length))
+    const kept = fitPromptTailBlock(block, room)
+    if (kept === "") continue
+    fitted.push(kept)
+    used += kept.length + (fitted.length === 1 ? 0 : PROMPT_TAIL_BLOCK_SEPARATOR.length)
+  }
+  return fitted.join(PROMPT_TAIL_BLOCK_SEPARATOR)
+}
+
+export function fitPromptTailBlock(block: string, room: number): string {
+  if (room <= 0) return ""
+  if (block.length <= room) return block
+  if (block.startsWith(PROFILE_PROMPT_OPEN)) return clipProfileBlock(block, Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS))
+  return clipFocusBlock(block, room)
+}
+
+function clipProfileBlock(block: string, room: number): string {
+  const bodyEnd = block.length - PROFILE_PROMPT_CLOSE.length
+  const head = block.slice(0, PROFILE_PROMPT_OPEN.length)
+  const body = block.slice(PROFILE_PROMPT_OPEN.length, bodyEnd)
+  const closing = block.slice(bodyEnd)
+  const available = room - head.length - closing.length - PROMPT_TAIL_PROFILE_TRUNCATION_MARK.length - 1
+  if (available <= 0) return room >= head.length + closing.length ? `${head}${closing}` : ""
+  const kept = clipLinesFromTail(body, available)
+  if (kept === "") return `${head}${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
+  return `${head}${kept}\n${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
+}
+
+function clipFocusBlock(block: string, room: number): string {
+  const lines = block.split("\n")
+  const header: string[] = []
+  const items: string[] = []
+  for (const line of lines) {
+    if (items.length === 0 && (line.startsWith("- [") === false)) header.push(line)
+    else items.push(line)
+  }
+  if (items.length === 0) return block.slice(0, room)
+  const head = header.join("\n")
+  const prefix = `${head}\n`
+  const markerReserve = focusOmissionMark(items.length).length + 1
+  let used = 0
+  const kept: string[] = []
+  for (const item of items) {
+    const cost = item.length + 1
+    const reserve = kept.length === items.length - 1 ? 0 : markerReserve
+    if (kept.length > 0 && used + cost + reserve > room - prefix.length) break
+    if (kept.length === 0 && used + cost + reserve > room - prefix.length) break
+    kept.push(item)
+    used += cost
+  }
+  if (kept.length === 0) return prefix.length <= room ? prefix.trimEnd() : ""
+  const dropped = items.length - kept.length
+  if (dropped === 0) return `${prefix}${kept.join("\n")}`
+  return `${prefix}${kept.join("\n")}\n${focusOmissionMark(dropped)}`
+}
+
+function clipLinesFromTail(body: string, room: number): string {
+  const lines = body.split("\n")
+  const kept: string[] = []
+  let used = 0
+  for (const line of lines) {
+    const cost = line.length + 1
+    if (used + cost > room) break
+    kept.push(line)
+    used += cost
+  }
+  return kept.join("\n").replace(/\n+$/u, "")
 }
 
 export function stripPromptTail(text: string): string {

@@ -521,6 +521,22 @@ export class MemoryIndex {
     }
   }
 
+  eventAt(seq: number): MemoryHit | undefined {
+    if (!Number.isInteger(seq) || seq < 0) return undefined
+    const db = this.recover()
+    if (db === undefined) return undefined
+    try {
+      const row = db.prepare("SELECT seq, ts, type, data FROM events WHERE seq = ?").get(seq)
+      if (row === undefined) return undefined
+      const type = asString(row.type) ?? ""
+      const body = eventBody(type, parseJson(asString(row.data)))
+      if (body === undefined) return undefined
+      return { seq, ts: asString(row.ts) ?? "", type, body, score: 0 }
+    } catch {
+      return undefined
+    }
+  }
+
   stats(): { available: boolean; events: number; indexed: number; lastSeq: number; error?: string } {
     const db = this.recover()
     const reason = this.failure !== undefined ? { error: this.failure } : {}

@@ -112,6 +112,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
       },
       score: 0,
       source: "event" as const,
+      sourceSeq: hit.seq,
     }))
   }
 
