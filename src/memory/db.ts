@@ -116,7 +116,8 @@ CREATE TABLE IF NOT EXISTS proposals (
   applied_at TEXT,
   merged_commit TEXT,
   job_id TEXT,
-  focus_id TEXT
+  focus_id TEXT,
+  verified_head_sha TEXT
 );
 
 CREATE INDEX IF NOT EXISTS proposals_created ON proposals(created_at);
@@ -130,7 +131,8 @@ CREATE TABLE IF NOT EXISTS self_edit_pending (
   base TEXT NOT NULL,
   task TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  worktree TEXT NULL
+  worktree TEXT NULL,
+  phase TEXT NOT NULL DEFAULT 'running'
 );
 `
 
@@ -246,6 +248,7 @@ export function migrateProposalsColumns(db: DatabaseSync): void {
   if (!existing.has("applied_at")) db.exec("ALTER TABLE proposals ADD COLUMN applied_at TEXT")
   if (!existing.has("merged_commit")) db.exec("ALTER TABLE proposals ADD COLUMN merged_commit TEXT")
   if (!existing.has("job_id")) db.exec("ALTER TABLE proposals ADD COLUMN job_id TEXT")
+  if (!existing.has("verified_head_sha")) db.exec("ALTER TABLE proposals ADD COLUMN verified_head_sha TEXT")
 }
 
 export function migrateProposalFocusId(db: DatabaseSync): void {
@@ -280,6 +283,7 @@ export function migratePendingEditsColumns(db: DatabaseSync): void {
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("worktree")) db.exec("ALTER TABLE self_edit_pending ADD COLUMN worktree TEXT NULL")
+  if (!existing.has("phase")) db.exec("ALTER TABLE self_edit_pending ADD COLUMN phase TEXT NOT NULL DEFAULT 'running'")
 }
 
 export function migrateProposalStatuses(db: DatabaseSync): void {

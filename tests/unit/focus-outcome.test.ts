@@ -179,6 +179,55 @@ test("a stale or unknown report never moves a settled focus", () => {
   }
 })
 
+function seedBlocked(): ReturnType<typeof openMemoryDb> {
+  const db = openMemoryDb(":memory:")
+  upsertFocusStrict(db, {
+    id: "foc-review",
+    text: "等提案合入",
+    accept: "提案合入 main",
+    state: "open",
+  })
+  upsertFocusStrict(db, {
+    id: "foc-review",
+    state: "blocked",
+    why: "提案失败: gate went red",
+    blockedBy: [{ kind: "proposal", id: "20261121-123456" }],
+    evidence: ["提案失败"],
+  })
+  return db
+}
+
+test("a done report never overwrites a blocked focus", () => {
+  const db = seedBlocked()
+  try {
+    const before = getFocus(db, "foc-review")
+    const settled = applyFocusOutcome(
+      db,
+      { focusId: "foc-review", jobId: JOB_ID },
+      { outcome: "done", detail: "代码改完了" },
+    )
+    assert.ok(settled, "the report still lands as evidence")
+    assert.equal(settled.state, "blocked", "the park wins over the worker's done report")
+    assert.equal(settled.why, before?.why, "the parking reason survives")
+    assert.deepEqual(settled.blockedBy, before?.blockedBy, "the park ref survives")
+    assert.ok(
+      (settled.evidence ?? []).some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
+      "the job is recorded on the parked focus",
+    )
+    assert.ok((settled.evidence ?? []).includes("代码改完了"), "the worker detail is recorded")
+
+    const partial = applyFocusOutcome(
+      db,
+      { focusId: "foc-review", jobId: JOB_ID },
+      { outcome: "partial", detail: "还差 e2e" },
+    )
+    assert.equal(partial?.state, "blocked", "a partial report does not reopen the park either")
+    assert.equal(partial?.text, before?.text, "the still-missing note is not glued onto a parked focus")
+  } finally {
+    db.close()
+  }
+})
+
 test("the job exit handler settles the focus from the worker log before the wake", async () => {
   const home = jobHome("读了仓库\nFOCUS_OUTCOME: done — npm test 全绿\n")
   const db = seedReview()

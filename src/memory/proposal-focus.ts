@@ -46,6 +46,18 @@ export function syncFocusOnApplied(
   if (refused.length > 0) throw refused[0]
 }
 
+export function recordProposalEvidence(db: DatabaseSync | undefined, proposalId: string, focusId: string): void {
+  if (db === undefined) return
+  const id = typeof proposalId === "string" ? proposalId.trim() : ""
+  const target = typeof focusId === "string" ? focusId.trim() : ""
+  if (id === "" || target === "") return
+  const item = getFocus(db, target)
+  if (item === undefined) return
+  if ((item.evidence ?? []).some((entry) => namesProposal(entry, id))) return
+  const evidence: FocusEvidence[] = [...(item.evidence ?? []), { kind: "proposal", id }]
+  upsertFocusStrict(db, { id: item.id, evidence })
+}
+
 export function syncFocusOnClosed(
   db: DatabaseSync | undefined,
   proposalId: string,

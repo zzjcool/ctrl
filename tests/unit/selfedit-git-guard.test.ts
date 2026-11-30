@@ -369,7 +369,7 @@ test("every git call carries the anti-hook -c flags ahead of the subcommand", as
   }
   const repo = path.join(tmpdir(), "ctrl-guard-argv")
   const opts: GitOptions = { run }
-  const expected = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+  const expected = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"]
 
   assert.deepEqual(hardenedGitArgs(["status", "--porcelain"]), [...expected, "status", "--porcelain"])
   assert.deepEqual([...GIT_HARDENING_ARGS], expected)
@@ -397,8 +397,8 @@ test("every git call carries the anti-hook -c flags ahead of the subcommand", as
   const subcommands = new Set(["status", "rev-parse", "diff", "checkout", "add", "commit", "show", "merge", "branch"])
   for (const call of calls) {
     assert.equal(call.command, "git")
-    assert.deepEqual(call.args.slice(0, 4), expected)
-    assert.equal(subcommands.has(call.args[4] ?? ""), true, `unexpected argv: ${call.args.join(" ")}`)
+    assert.deepEqual(call.args.slice(0, 6), expected)
+    assert.equal(subcommands.has(call.args[6] ?? ""), true, `unexpected argv: ${call.args.join(" ")}`)
     assert.equal(call.opts.shell, false)
     assert.equal(call.opts.cwd, repo)
   }

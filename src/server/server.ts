@@ -728,6 +728,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.baseBranch !== undefined ? { baseBranch: config.selfEdit.baseBranch } : {}),
     ...(config.selfEdit?.restart !== undefined ? { restart: config.selfEdit.restart } : {}),
     restartBusy: () => {
+      if (ctx.selfEdit?.isBusyForRestart() === true) return true
       try {
         return countRunning(ensured.home) > 0
       } catch {
@@ -773,6 +774,20 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not reconcile orphaned jobs: ${error instanceof Error ? error.message : String(error)}\n`,
     )
   }
+  void ctx.selfEdit.reconcilePending().then(
+    (reconciled) => {
+      if (reconciled.cleared.length > 0 || reconciled.settled.length > 0) {
+        process.stderr.write(
+          `ctrl: reconciled ${reconciled.settled.length} pending self-edit(s), cleared ${reconciled.cleared.length}\n`,
+        )
+      }
+    },
+    (error: unknown) => {
+      process.stderr.write(
+        `ctrl: could not reconcile the pending self-edits: ${error instanceof Error ? error.message : String(error)}\n`,
+      )
+    },
+  )
   try {
     const pumped = runner.pumpQueue()
     if (pumped.length > 0) process.stderr.write(`ctrl: started ${pumped.length} queued job(s)\n`)
