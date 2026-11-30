@@ -2,9 +2,9 @@ import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
-import { ensureMemoryIndex } from "./memories.ts"
+import { ensureMemoryIndex, memoryHash } from "./memories.ts"
 
-export const SCHEMA_VERSION = 8
+export const SCHEMA_VERSION = 9
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
@@ -38,13 +38,33 @@ CREATE TABLE IF NOT EXISTS memories (
   updated_at TEXT,
   superseded_by TEXT,
   source_from INTEGER,
-  source_to INTEGER
+  source_to INTEGER,
+  normalized_hash TEXT,
+  access_count INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS memory_edges (
   from_id TEXT,
   to_id TEXT,
-  kind TEXT
+  kind TEXT,
+  created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+  memory_id TEXT PRIMARY KEY,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_chunks (
+  seq INTEGER NOT NULL,
+  chunk INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY(seq, chunk)
 );
 
 CREATE TABLE IF NOT EXISTS summaries (
@@ -100,6 +120,9 @@ CREATE TABLE IF NOT EXISTS dream_runs (
 CREATE INDEX IF NOT EXISTS events_type ON events(type);
 CREATE INDEX IF NOT EXISTS focus_state ON focus(state);
 CREATE INDEX IF NOT EXISTS memories_superseded ON memories(superseded_by);
+CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id);
+CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id);
+CREATE INDEX IF NOT EXISTS memory_embeddings_model ON memory_embeddings(model);
 `
 
 const PROPOSALS_DDL = `
@@ -251,6 +274,10 @@ export function migrate(db: DatabaseSync): void {
   ensureMergeAuditTable(db)
   ensureJobsTable(db)
   ensureDreamLessonsColumn(db)
+  migrateMemoriesColumns(db)
+  ensureMemoryEdgesTable(db)
+  ensureMemoryEmbeddingsTable(db)
+  ensureEventChunksTable(db)
   ensureMemoryIndex(db)
   migrateFocusColumns(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
@@ -369,6 +396,89 @@ export function migrateMergeAuditColumns(db: DatabaseSync): void {
   if (columns.length === 0) return
   if (columns.some((row) => String(row.name ?? "") === "reverted_at")) return
   db.exec("ALTER TABLE self_merge_audit ADD COLUMN reverted_at TEXT")
+}
+
+export function migrateMemoriesColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("normalized_hash")) db.exec("ALTER TABLE memories ADD COLUMN normalized_hash TEXT")
+  if (!existing.has("access_count")) db.exec("ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
+  if (!existing.has("last_recalled_at")) db.exec("ALTER TABLE memories ADD COLUMN last_recalled_at TEXT")
+  if (!existing.has("pinned")) db.exec("ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+  db.exec("CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash)")
+  backfillMemoryHashes(db)
+}
+
+export function backfillMemoryHashes(db: DatabaseSync): number {
+  let rows: unknown[] = []
+  try {
+    rows = db.prepare("SELECT id, text FROM memories WHERE normalized_hash IS NULL").all() as unknown[]
+  } catch {
+    return 0
+  }
+  if (rows.length === 0) return 0
+  let filled = 0
+  try {
+    db.exec("SAVEPOINT backfill_memory_hashes")
+  } catch {
+    return 0
+  }
+  try {
+    const update = db.prepare("UPDATE memories SET normalized_hash = ? WHERE id = ?")
+    for (const raw of rows) {
+      const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+      const id = typeof row.id === "string" ? row.id : ""
+      const text = typeof row.text === "string" ? row.text : ""
+      if (id === "") continue
+      update.run(memoryHash(text), id)
+      filled += 1
+    }
+    db.exec("RELEASE backfill_memory_hashes")
+    return filled
+  } catch {
+    try {
+      db.exec("ROLLBACK TO backfill_memory_hashes")
+      db.exec("RELEASE backfill_memory_hashes")
+    } catch {
+
+    }
+    return 0
+  }
+}
+
+export function ensureMemoryEdgesTable(db: DatabaseSync): void {
+  db.exec("CREATE TABLE IF NOT EXISTS memory_edges (from_id TEXT, to_id TEXT, kind TEXT, created_at TEXT)")
+  const columns = db.prepare("PRAGMA table_info(memory_edges)").all() as Array<Record<string, unknown>>
+  if (columns.length > 0 && !columns.some((row) => String(row.name ?? "") === "created_at")) {
+    db.exec("ALTER TABLE memory_edges ADD COLUMN created_at TEXT")
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id)")
+  db.exec("CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id)")
+  const unique = db
+    .prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'index' AND name = 'memory_edges_unique'")
+    .get()
+  if (unique !== undefined) return
+  db.exec("DELETE FROM memory_edges WHERE from_id IS NULL OR to_id IS NULL OR from_id = to_id")
+  db.exec(
+    "DELETE FROM memory_edges WHERE rowid NOT IN (SELECT min(rowid) FROM memory_edges GROUP BY from_id, to_id, kind)",
+  )
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_unique ON memory_edges(from_id, to_id, kind)")
+}
+
+export function ensureMemoryEmbeddingsTable(db: DatabaseSync): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS memory_embeddings (memory_id TEXT PRIMARY KEY, model TEXT NOT NULL, " +
+      "dim INTEGER NOT NULL, vector BLOB NOT NULL, updated_at TEXT NOT NULL)",
+  )
+  db.exec("CREATE INDEX IF NOT EXISTS memory_embeddings_model ON memory_embeddings(model)")
+}
+
+export function ensureEventChunksTable(db: DatabaseSync): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS event_chunks (seq INTEGER NOT NULL, chunk INTEGER NOT NULL, " +
+      "body TEXT NOT NULL, PRIMARY KEY(seq, chunk))",
+  )
 }
 
 export function ensureDreamLessonsColumn(db: DatabaseSync): void {

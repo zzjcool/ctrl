@@ -53,7 +53,14 @@ function tokenize(value: string): string[] {
 }
 
 function isMemoryKind(value: unknown): value is MemoryKind {
-  return value === "fact" || value === "preference" || value === "event" || value === "skill" || value === "lesson"
+  return (
+    value === "fact" ||
+    value === "preference" ||
+    value === "decision" ||
+    value === "event" ||
+    value === "skill" ||
+    value === "lesson"
+  )
 }
 
 

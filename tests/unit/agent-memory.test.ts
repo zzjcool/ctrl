@@ -128,16 +128,18 @@ test("a lesson's boost does not outrank a memory that actually matches the quest
   }
 })
 
-test("the kinds the engine does not know are reported as fact, not dropped", async () => {
+test("a decision keeps its own kind instead of being coerced to fact", () => {
   const db = openMemoryDb(":memory:")
   try {
     addMemory(db, { text: "窗口压缩在每轮开始前做", kind: "decision", importance: 0.9 })
     const memory = createSqliteAgentMemory({ db })
-    assert.equal(engineKind("decision"), "fact")
+    assert.equal(engineKind("decision"), "decision")
+    assert.equal(engineKind("unknown"), "fact")
     const hits = memory.recall({ text: "窗口压缩", limit: 5 })
     assert.equal(hits.length, 1, "a decision is still recallable")
-    assert.equal(hits[0]?.entry.kind, "fact", "the wire type has no `decision`")
-    assert.equal(memory.recall({ text: "窗口压缩", kinds: ["fact"], limit: 5 }).length, 1)
+    assert.equal(hits[0]?.entry.kind, "decision", "the wire type carries decision now")
+    assert.equal(memory.recall({ text: "窗口压缩", kinds: ["decision"], limit: 5 }).length, 1)
+    assert.equal(memory.recall({ text: "窗口压缩", kinds: ["fact"], limit: 5 }).length, 0)
     assert.equal(memory.recall({ text: "窗口压缩", kinds: ["skill"], limit: 5 }).length, 0)
   } finally {
     db.close()
@@ -443,7 +445,7 @@ test("the fixture is dense enough to attract the wrong plan, so dropping the NOT
   }
 })
 
-test("the literal word keeps its hits and an unfiltered recall keeps its ids and scores", () => {
+test("the literal word keeps its hits and recall reports the scored order with the lesson boost", () => {
   const db = openMemoryDb(":memory:")
   try {
     const memory = createSqliteAgentMemory({ db })
@@ -467,15 +469,15 @@ test("the literal word keeps its hits and an unfiltered recall keeps its ids and
       "the literal word still finds both rows",
     )
 
+    const before = new Map(searchMemoriesScored(db, "lesson", { limit: 30 }).map((entry) => [entry.row.id, entry.score]))
     const unfiltered = memory.recall({ text: "lesson", limit: 10 })
     assert.deepEqual(unfiltered.map((hit) => hit.entry.id).sort(), [lesson.id, skill.id].sort())
-    const scored = searchMemoriesScored(db, "lesson", { limit: 30 })
     for (const hit of unfiltered) {
-      const base = scored.find((entry) => entry.row.id === hit.entry.id)
-      const expected = (base?.score ?? 0) * (base?.row.kind === "lesson" ? LESSON_RECALL_BOOST : 1)
+      const base = before.get(hit.entry.id) ?? 0
+      const expected = base * (hit.entry.kind === "lesson" ? LESSON_RECALL_BOOST : 1)
       assert.ok(
-        Math.abs(hit.score - expected) < 1e-6 * Math.max(1, expected),
-        `score for ${hit.entry.id} must stay untouched`,
+        Math.abs(hit.score - expected) < 1e-9 * Math.max(1, expected),
+        `score for ${hit.entry.id} is the pre-recall score times the kind boost`,
       )
     }
   } finally {
@@ -516,19 +518,19 @@ function capturedLightQuery(db: DatabaseSync, query: string): LightQuery {
   return first
 }
 
-test("the reverted LIKE branch orders candidates by importance, as 062030a did, so a crowded pool can drop the row that actually answers", () => {
+test("the LIKE branch orders candidates by matched terms, so a crowded pool keeps the row that actually answers", () => {
   const db = openMemoryDb(":memory:")
   try {
     const capture = capturedLightQuery(db, "缓存为什么不生效")
-    assert.match(capture.sql, /ORDER BY importance DESC, updated_at DESC LIMIT \?/, capture.sql)
-    assert.doesNotMatch(capture.sql, /relevance/, "the reverted SQL has no relevance column")
-    assert.doesNotMatch(capture.sql, /CASE WHEN/, "the reverted SQL does not weigh body or tag hits")
+    assert.match(capture.sql, /ORDER BY \(\(text LIKE \? ESCAPE /, capture.sql)
+    assert.match(capture.sql, /\) DESC, importance DESC, updated_at DESC LIMIT \?/, capture.sql)
+    assert.ok(capture.args.length > 4, `every term feeds both the filter and the ranking: ${capture.args.length} args`)
   } finally {
     db.close()
   }
 })
 
-test("the reverted importance-ordered cap drops a low-importance row that matches every term, as 062030a did", () => {
+test("relevance outranks a blind importance cap, so the low-importance answer is recalled", () => {
   const db = openMemoryDb(":memory:")
   try {
     const at = "2026-11-20T08:00:00.000Z"
@@ -542,10 +544,12 @@ test("the reverted importance-ordered cap drops a low-importance row that matche
     insert.run("mem-answer", "lesson", "缓存 生效 问题 根因是每请求都新建 Session", JSON.stringify([]), 0.1, 0.8, at, at, null)
     const memory = createSqliteAgentMemory({ db, now: () => new Date("2026-11-20T09:00:00.000Z") })
     const hits = memory.recall({ text: "缓存 生效 问题", limit: 3 })
-    const ids = hits.map((hit) => hit.entry.id)
-    assert.equal(ids.includes("mem-answer"), false, `the importance cap drops the low-importance row: ${JSON.stringify(ids)}`)
-    assert.equal(hits[0]?.entry.id, "mem-noise-0")
-    assert.ok((hits[0]?.score ?? 0) > 2.5, `the reverted score is hits times weight: ${hits[0]?.score}`)
+    assert.deepEqual(
+      hits.map((hit) => hit.entry.id),
+      ["mem-answer"],
+      "the row that covers all three terms wins, and the one-term noise falls under the relative gate",
+    )
+    assert.ok((hits[0]?.score ?? 0) > 0)
   } finally {
     db.close()
   }
@@ -565,24 +569,25 @@ test("two rows that match the question are both returned, strongest first, with 
   }
 })
 
-test("the far tail rides along: the reverted ranking has no floor to drop it", () => {
+test("a one-term row no longer rides along: the relative relevance gate drops it", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
     const strong = addMemory(db, { text: "alpha beta gamma", importance: 0.9, now }).memory
-    const stale = addMemory(db, { text: "alpha only", importance: 0.5, now: new Date("2025-11-20T09:00:00.000Z") }).memory
+    addMemory(db, { text: "alpha only", importance: 0.5, now: new Date("2025-11-20T09:00:00.000Z") }).memory
     const memory = createSqliteAgentMemory({ db, now: () => now })
     const hits = memory.recall({ text: "alpha beta gamma", limit: 8 })
-    assert.equal(hits.length, 2, `the stale one-term row rides along: ${JSON.stringify(hits.map((hit) => hit.entry.id))}`)
-    assert.equal(hits[0]?.entry.id, strong.id)
-    assert.equal(hits[1]?.entry.id, stale.id)
-    assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0), "the stale row keeps its tiny score")
+    assert.deepEqual(
+      hits.map((hit) => hit.entry.id),
+      [strong.id],
+      "one of three terms is half the best row's coverage, so the stale row is gated out",
+    )
   } finally {
     db.close()
   }
 })
 
-test("a sliver match is still returned: the reverted ranking has no coverage floor", () => {
+test("a sliver match survives the relative gate when it is the best match available", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
@@ -591,8 +596,11 @@ test("a sliver match is still returned: the reverted ranking has no coverage flo
     const memory = createSqliteAgentMemory({ db, now: () => now })
     const query = "哪个环节让整个季度报表的生成速度变得如此之慢呢到底是哪里出了问题"
     const hits = memory.recall({ text: query, limit: 8 })
-    assert.deepEqual(hits.map((hit) => hit.entry.id).sort(), [one.id, two.id].sort(), "a two-character sliver is admitted again")
-    assert.equal(hits[0]?.score, 3)
+    assert.deepEqual(hits.map((hit) => hit.entry.id).sort(), [one.id, two.id].sort(), "both two-character slivers are admitted")
+    for (const hit of hits) {
+      assert.ok((hit.score ?? 0) > 0, "a sliver scores what it covers, never zero")
+      assert.ok((hit.score ?? 0) < 3, "the score is a coverage share, not a raw character count")
+    }
   } finally {
     db.close()
   }
@@ -751,7 +759,7 @@ const SCAFFOLD_ONLY_QUESTIONS = [
   "任务为什么被杀了没输出",
 ]
 
-test("importance multiplies into the score again, as 062030a did, so equal coverage no longer ties", () => {
+test("importance multiplies into the score, so equal coverage no longer ties", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
@@ -762,9 +770,7 @@ test("importance multiplies into the score again, as 062030a did, so equal cover
     const a = picked(low.id)
     const b = picked(high.id)
     assert.ok(a !== undefined && b !== undefined, `both rows cover 缓存 and 生效: ${JSON.stringify(scored.map((e) => e.row.id))}`)
-    assert.equal(a.score, 2.2, "four matched characters times the low row's weight")
-    assert.equal(b.score, 6, "four matched characters times the high row's weight")
-    assert.ok(b.score > a.score, "importance is a multiplier again")
+    assert.ok(b.score > a.score * 2, `importance is a multiplier again: ${a.score} vs ${b.score}`)
     const order = scored.map((entry) => entry.row.id)
     assert.ok(order.indexOf(high.id) < order.indexOf(low.id), `the heavier row is first: ${JSON.stringify(order)}`)
   } finally {
@@ -772,57 +778,60 @@ test("importance multiplies into the score again, as 062030a did, so equal cover
   }
 })
 
-test("the reverted score is hits times weight, so the same matched characters score the same inside a longer question", () => {
+test("the score is a coverage share, so a longer question dilutes instead of inflating", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
     addMemory(db, { text: "缓存要查实例生命周期，配置才生效", importance: 0.5, now }).memory
     const short = searchMemoriesScored(db, "缓存生效", { limit: 8, now })
     const long = searchMemoriesScored(db, "缓存为什么不生效", { limit: 8, now })
-    assert.equal(short[0]?.score, 4)
-    assert.equal(long[0]?.score, 4)
-    assert.equal(short[0]?.score, long[0]?.score, "the reverted ranking does not dilute by query length")
+    const shortScore = short[0]?.score ?? 0
+    const longScore = long[0]?.score ?? 0
+    assert.ok(shortScore > 0 && longScore > 0)
+    assert.ok(shortScore > longScore, "four of four characters beats four of eight")
+    assert.ok(Math.abs(longScore - shortScore / 2) < 1e-9, `the longer question halves the same coverage: ${shortScore} vs ${longScore}`)
   } finally {
     db.close()
   }
 })
 
-test("the reverted ranking admits a row that covers two of eleven characters, as 062030a did", () => {
+test("a row that covers two of eleven characters is admitted without a character-count score", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
     const row = addMemory(db, { text: "窄屏错位要查 flex 与 viewport", importance: 1, now }).memory
     const memory = createSqliteAgentMemory({ db, now: () => now })
     const hits = memory.recall({ text: "为什么界面在手机上错位", limit: 8 })
-    assert.equal(hits.length, 1, `the two-character row is admitted again: ${JSON.stringify(hits.map((hit) => hit.entry.id))}`)
+    assert.equal(hits.length, 1, `the two-character row is admitted: ${JSON.stringify(hits.map((hit) => hit.entry.id))}`)
     assert.equal(hits[0]?.entry.id, row.id)
-    assert.equal(hits[0]?.score, 3)
+    assert.ok((hits[0]?.score ?? 0) > 0)
+    assert.ok((hits[0]?.score ?? 0) < 3, "two matched characters no longer score three")
     const scored = searchMemoriesScored(db, "为什么界面在手机上错位", { limit: 8, now })
     assert.equal(scored.length, 1)
-    assert.equal(scored[0]?.score, 3)
   } finally {
     db.close()
   }
 })
 
-test("the reverted ranking is the 062030a hits-times-weight with no floor and no length normalization", () => {
+test("the score is coverage times bm25, length normalisation and decay, not hits times weight", () => {
   const source = readFileSync(new URL("../../src/memory/memories.ts", import.meta.url), "utf8")
-  assert.equal(source.includes("RELEVANCE_FLOOR"), false, "the absolute floor is gone with the revert")
-  assert.equal(source.includes("admitRelevant"), false, "no gate trims the ranking")
-  assert.equal(source.includes("coverageScale"), false, "no coverage scale is computed")
-  assert.equal(source.includes("COVERAGE_QUERY_CAP"), false, "the cap constant is gone")
-  assert.match(source, /score: hits \* weight\(row, now\)/, "the score is hits times weight again")
+  assert.match(source, /export const MIN_RELEVANCE = /, "a relative relevance gate exists")
+  assert.match(source, /const floor = Math\.max\(Math\.min\(MIN_MATCHED_UNITS/, "the gate has an absolute floor")
+  assert.match(source, /Math\.log1p\(charLength\(row\.text\)\) \/ LENGTH_NORMALIZATION/, "long rows are normalised by length")
+  assert.match(source, /bm25\(memories_fts\)/, "bm25 feeds the candidate query")
+  assert.equal(source.includes("score: hits * weight(row, now)"), false, "the character-count score is gone")
 })
 
-test("the reverted ranking double counts overlapping terms, as 062030a did, so 退出状态 scores 16", () => {
+test("overlapping n-grams no longer double count, so 退出状态 does not score by n-gram length", () => {
   const db = openMemoryDb(":memory:")
   try {
     const now = new Date("2026-11-20T09:00:00.000Z")
     const row = addMemory(db, { text: "管道退出状态记错就会误报通过", importance: 0.5, now }).memory
     const scored = searchMemoriesScored(db, "退出状态", { limit: 8, now })
     assert.equal(scored[0]?.row.id, row.id)
-    assert.equal(scored[0]?.score, 16, "every overlapping term is counted again")
-    assert.ok((scored[0]?.score ?? 0) > 4, "the score is not clamped to the four characters of the question")
+    const score = scored[0]?.score ?? 0
+    assert.ok(score > 0, `the row still scores: ${score}`)
+    assert.ok(score < 4, `four matched characters cannot become sixteen: ${score}`)
   } finally {
     db.close()
   }
@@ -840,7 +849,7 @@ function longPrompt(): { query: string; phrases: string[] } {
   return { query: `${phrases.join("。")}。${body}`, phrases }
 }
 
-test("a thousand-character input still returns what it covers because the reverted ranking has no floor", () => {
+test("a thousand-character input still returns what it covers through the relative gate", () => {
   const db = openMemoryDb(":memory:")
   try {
     const { query } = longPrompt()
@@ -850,8 +859,9 @@ test("a thousand-character input still returns what it covers because the revert
     const hits = memory.recall({ text: query, limit: 8 })
     assert.ok(hits.length >= 1, "a long brief must keep recalling, not return nothing")
     assert.equal(hits[0]?.entry.id, kept.id, `the row the brief covers must survive: ${JSON.stringify(hits.map((h) => h.entry.id))}`)
-    assert.ok((hits[0]?.score ?? 0) >= 0.5)
-    assert.ok((hits[0]?.score ?? 0) > 1, "the reverted score is not clamped to one")
+    const score = hits[0]?.score ?? 0
+    assert.ok(score > 0, "the covered row keeps a positive score")
+    assert.ok(score <= 1, `the score is a coverage share times the decayed weight, never a raw character count: ${score}`)
   } finally {
     db.close()
   }

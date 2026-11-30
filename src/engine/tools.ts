@@ -37,7 +37,7 @@ const tools: ToolSpec[] = [
     parameters: schema({
       kind: {
         type: "string",
-        enum: ["fact", "preference", "event", "skill", "lesson"],
+        enum: ["fact", "preference", "decision", "event", "skill", "lesson"],
         description:
           "fact | preference | event | skill | lesson. Use lesson for lessons learned: what went wrong, pitfalls, " +
           "and how to do it better next time. Use skill only for reusable procedures with no failure story.",
@@ -83,7 +83,7 @@ const tools: ToolSpec[] = [
     parameters: schema({
       text: { type: "string" },
       limit: { type: "integer", minimum: 1 },
-      kinds: { type: "array", items: { type: "string", enum: ["fact", "preference", "event", "skill", "lesson"] } },
+      kinds: { type: "array", items: { type: "string", enum: ["fact", "preference", "decision", "event", "skill", "lesson"] } },
     }, ["text"]),
     async execute(args, ctx) {
       if (!ctx.recall) return { ok: false, output: "memory unavailable" }
@@ -257,7 +257,14 @@ function positiveInteger(value: number | undefined, fallback: number): number {
 }
 
 function isMemoryKind(value: unknown): value is MemoryKind {
-  return value === "fact" || value === "preference" || value === "event" || value === "skill" || value === "lesson"
+  return (
+    value === "fact" ||
+    value === "preference" ||
+    value === "decision" ||
+    value === "event" ||
+    value === "skill" ||
+    value === "lesson"
+  )
 }
 
 function stringArray(value: unknown): string[] | undefined {

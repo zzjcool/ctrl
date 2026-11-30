@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../server/slow-op.ts"
+import { activation, decayFactor, reinforceMemory } from "./decay.ts"
+import { cosineSimilarity, deleteEmbedding, loadEmbeddings, rrfScore, type QueryEmbedder } from "./embeddings.ts"
 import { charLength, clipChars, errorMessage, isRecord } from "./events.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
@@ -15,15 +18,33 @@ export const MAX_MEMORY_LIMIT = 100
 
 export const TOMBSTONE_PREFIX = "deleted:"
 
-const RECENCY_HALF_LIFE_DAYS = 30
-
 export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
 export const TRIGRAM_MIN_CHARS = 3
 
 export const MAX_SEARCH_TERMS = 64
 
+export const MIN_RELEVANCE = 0.5
+
+export const MIN_MATCHED_UNITS = 2
+
+export const MAX_COVERAGE_UNITS = 48
+
+export const MIN_VECTOR_SIMILARITY = 0.5
+
+export const BM25_RELEVANCE_WEIGHT = 0.2
+
+export const RRF_RELEVANCE_WEIGHT = 12
+
+export const LENGTH_NORMALIZATION = 40
+
+export const CONFIDENCE_FLOOR = 0.2
+
+export const MAX_SUPERSEDE_CHAIN = 64
+
 const TERM_CANDIDATES = 40
+
+const CJK_RUN = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u
 
 const QUERY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   lesson: ["经验", "教训"],
@@ -40,6 +61,9 @@ export interface MemoryRow {
   confidence: number
   createdAt: string
   updatedAt: string
+  accessCount: number
+  pinned: boolean
+  lastRecalledAt?: string
 
   supersededBy?: string
   sourceFrom?: number
@@ -74,6 +98,9 @@ export interface ListMemoriesOptions {
 
   includeSuperseded?: boolean
   now?: Date
+
+  reinforce?: boolean
+  embedder?: QueryEmbedder
 }
 
 export function isMemoryKind(value: unknown): value is MemoryKindName {
@@ -95,6 +122,12 @@ export function normalizeMemoryText(text: string): string {
     .trim()
 }
 
+export function memoryHash(text: string): string {
+  const normalized = normalizeMemoryText(text)
+  if (normalized === "") return ""
+  return createHash("sha256").update(normalized).digest("hex")
+}
+
 export function newMemoryId(now: Date = new Date()): string {
   const stamp = Math.max(0, now.getTime()).toString(36)
   const random = Math.floor(Math.random() * 36 ** 4)
@@ -111,17 +144,28 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
   const kind = isMemoryKind(input.kind) ? input.kind : DEFAULT_MEMORY_KIND
   const tags = cleanTags(input.tags)
   const importance = clamp01(input.importance, DEFAULT_IMPORTANCE)
+  const confidence = clamp01(input.confidence, DEFAULT_CONFIDENCE)
   const seqs = cleanSeqs(input.sourceSeqs)
+  const hash = memoryHash(text)
 
-  const duplicate = findDuplicate(db, text)
+  const duplicate = findDuplicate(db, hash)
   if (duplicate !== undefined) {
-
     const mergedTags = cleanTags([...duplicate.tags, ...tags])
     const mergedImportance = Math.max(duplicate.importance, importance)
-    db.prepare("UPDATE memories SET tags = ?, importance = ?, updated_at = ? WHERE id = ?").run(
+    const mergedConfidence = Math.max(duplicate.confidence, confidence)
+    const mergedFrom = minSeq(duplicate.sourceFrom, seqs[0])
+    const mergedTo = maxSeq(duplicate.sourceTo, seqs[1])
+    db.prepare(
+      "UPDATE memories SET tags = ?, importance = ?, confidence = ?, updated_at = ?, normalized_hash = ?, " +
+        "source_from = ?, source_to = ? WHERE id = ?",
+    ).run(
       JSON.stringify(mergedTags),
       mergedImportance,
+      mergedConfidence,
       stamp,
+      hash,
+      mergedFrom ?? null,
+      mergedTo ?? null,
       duplicate.id,
     )
 
@@ -133,19 +177,21 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
   const requestedId = typeof input.id === "string" ? input.id.trim() : ""
   const id = requestedId !== "" ? requestedId : newMemoryId(now)
   db.prepare(
-    "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, superseded_by, source_from, source_to) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+    "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, superseded_by, " +
+      "source_from, source_to, normalized_hash, access_count, last_recalled_at, pinned) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL, 0)",
   ).run(
     id,
     kind,
     text,
     JSON.stringify(tags),
     importance,
-    clamp01(input.confidence, DEFAULT_CONFIDENCE),
+    confidence,
     stamp,
     stamp,
     seqs[0] ?? null,
     seqs[1] ?? null,
+    hash,
   )
   reindexMemory(db, id)
   return { memory: getMemory(db, id) as MemoryRow, created: true }
@@ -162,7 +208,7 @@ export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): 
   const kind = (opts.kind ?? "").trim()
   const wanted = kind === "" ? undefined : kind
   const rows = selectRows(db, opts.includeSuperseded === true).filter((row) => wanted === undefined || row.kind === wanted)
-  if (query === "") {
+  if (query === "" || queryUnits(normalizeMemoryText(query)).length === 0) {
     return sortByWeight(rows, opts.now ?? new Date()).slice(0, limit)
   }
   return matchRows(rows, query, opts.now ?? new Date()).slice(0, limit)
@@ -177,19 +223,64 @@ export function searchMemoriesScored(
   const trimmed = query.trim()
   const now = opts.now ?? new Date()
   const includeSuperseded = opts.includeSuperseded === true
-  if (trimmed === "") {
+  const scored = scoredFor(db, trimmed, opts, now, limit, includeSuperseded)
+  if (opts.reinforce === true) reinforceMemory(db, scored.map((entry) => entry.row.id), now)
+  return scored
+}
+
+function scoredFor(
+  db: DatabaseSync,
+  trimmed: string,
+  opts: ListMemoriesOptions,
+  now: Date,
+  limit: number,
+  includeSuperseded: boolean,
+): Array<{ row: MemoryRow; score: number }> {
+  const units = trimmed === "" ? [] : queryUnits(normalizeMemoryText(trimmed))
+  if (units.length === 0) {
     return sortByWeight(selectRows(db, includeSuperseded), now)
       .slice(0, limit)
       .map((row) => ({ row, score: weight(row, now) }))
   }
-
   const terms = searchTerms(trimmed)
-  if (terms.length === 0) return []
-
   const indexed = ensureMemoryIndex(db)
-
   const candidates = candidateRows(db, terms, includeSuperseded, indexed)
-  return rankScored(candidates, terms, now).slice(0, limit)
+  const vectors = vectorContext(db, trimmed, opts.embedder)
+  if (vectors !== undefined) mergeVectorTopK(db, candidates.rows, vectors, includeSuperseded)
+  return rankScored(candidates.rows, units, now, {
+    bm25: candidates.bm25,
+    ...(vectors !== undefined ? { vectors } : {}),
+  }).slice(0, limit)
+}
+
+function mergeVectorTopK(
+  db: DatabaseSync,
+  rows: MemoryRow[],
+  context: { query: number[]; store: Map<string, number[]> },
+  includeSuperseded: boolean,
+): void {
+  const known = new Set(rows.map((row) => row.id))
+  const top = [...context.store.keys()]
+    .filter((id) => !known.has(id))
+    .map((id) => ({ id, cosine: cosineSimilarity(context.query, context.store.get(id) ?? []) }))
+    .sort((a, b) => b.cosine - a.cosine || a.id.localeCompare(b.id))
+    .slice(0, TERM_CANDIDATES)
+    .filter((entry) => entry.cosine > 0)
+  if (top.length === 0) return
+  try {
+    const sql =
+      "SELECT * FROM memories WHERE " +
+      (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
+      `id IN (${top.map(() => "?").join(", ")})`
+    for (const raw of db.prepare(sql).all(...top.map((entry) => entry.id)) as unknown[]) {
+      const row = mapRow(raw)
+      if (known.has(row.id)) continue
+      known.add(row.id)
+      rows.push(row)
+    }
+  } catch {
+
+  }
 }
 
 export function searchMemories(db: DatabaseSync, query: string, opts: ListMemoriesOptions = {}): MemoryRow[] {
@@ -207,10 +298,40 @@ export function liveMemoryCount(db: DatabaseSync): number {
 
 export function supersedeMemory(db: DatabaseSync, oldId: string, newId: string, now: Date = new Date()): boolean {
   if (oldId === "" || newId === "" || oldId === newId) return false
-  const result = db
-    .prepare("UPDATE memories SET superseded_by = ?, updated_at = ? WHERE id = ? AND superseded_by IS NULL")
-    .run(newId, now.toISOString(), oldId)
-  return asInteger(result.changes) !== undefined && (asInteger(result.changes) ?? 0) > 0
+  let begun = false
+  try {
+    db.exec("SAVEPOINT supersede_memory")
+    begun = true
+    if (!isLiveMemory(db, newId) || !isLiveMemory(db, oldId) || supersedeChainReaches(db, newId, oldId)) {
+      db.exec("RELEASE supersede_memory")
+      return false
+    }
+    const result = db
+      .prepare(
+        "UPDATE memories SET superseded_by = ?, updated_at = ? " +
+          "WHERE id = ? AND superseded_by IS NULL " +
+          "AND EXISTS (SELECT 1 FROM memories WHERE id = ? AND superseded_by IS NULL)",
+      )
+      .run(newId, now.toISOString(), oldId, newId)
+    if (Number(result.changes ?? 0) === 0) {
+      db.exec("RELEASE supersede_memory")
+      return false
+    }
+    unindexMemory(db, oldId)
+    deleteEmbedding(db, oldId)
+    db.exec("RELEASE supersede_memory")
+    return true
+  } catch {
+    if (begun) {
+      try {
+        db.exec("ROLLBACK TO supersede_memory")
+        db.exec("RELEASE supersede_memory")
+      } catch {
+
+      }
+    }
+    return false
+  }
 }
 
 export function tombstoneMemory(db: DatabaseSync, id: string, now: Date = new Date()): MemoryRow | undefined {
@@ -221,13 +342,15 @@ export function tombstoneMemory(db: DatabaseSync, id: string, now: Date = new Da
     now.toISOString(),
     id,
   )
+  unindexMemory(db, id)
+  deleteEmbedding(db, id)
   return getMemory(db, id)
 }
 
 export function updateMemory(
   db: DatabaseSync,
   id: string,
-  patch: { text?: string; tags?: string[]; importance?: number; kind?: string },
+  patch: { text?: string; tags?: string[]; importance?: number; kind?: string; pinned?: boolean },
   now: Date = new Date(),
 ): MemoryRow | undefined {
   const existing = getMemory(db, id)
@@ -237,16 +360,43 @@ export function updateMemory(
   const tags = patch.tags === undefined ? existing.tags : cleanTags(patch.tags)
   const importance = patch.importance === undefined ? existing.importance : clamp01(patch.importance, existing.importance)
   const kind = isMemoryKind(patch.kind) ? patch.kind : existing.kind
-  db.prepare("UPDATE memories SET text = ?, tags = ?, importance = ?, kind = ?, updated_at = ? WHERE id = ?").run(
+  const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned
+  db.prepare(
+    "UPDATE memories SET text = ?, tags = ?, importance = ?, kind = ?, normalized_hash = ?, pinned = ?, updated_at = ? WHERE id = ?",
+  ).run(
     text,
     JSON.stringify(tags),
     importance,
     kind,
+    memoryHash(text),
+    pinned === true ? 1 : 0,
     now.toISOString(),
     id,
   )
   reindexMemory(db, id, { text: existing.text, tags: existing.tags })
+  if (text !== existing.text) deleteEmbedding(db, id)
   return getMemory(db, id)
+}
+
+function isLiveMemory(db: DatabaseSync, id: string): boolean {
+  const row = db.prepare("SELECT superseded_by FROM memories WHERE id = ?").get(id)
+  if (row === undefined) return false
+  return row.superseded_by === null || row.superseded_by === undefined
+}
+
+function supersedeChainReaches(db: DatabaseSync, startId: string, targetId: string): boolean {
+  let cursor: string | undefined = startId
+  const seen = new Set<string>()
+  const lookup = db.prepare("SELECT superseded_by FROM memories WHERE id = ?")
+  for (let step = 0; step < MAX_SUPERSEDE_CHAIN; step += 1) {
+    if (cursor === undefined) return false
+    if (cursor === targetId) return true
+    if (seen.has(cursor)) return true
+    seen.add(cursor)
+    const next: unknown = lookup.get(cursor)?.superseded_by
+    cursor = typeof next === "string" && next !== "" ? next : undefined
+  }
+  return true
 }
 
 function selectRows(db: DatabaseSync, includeSuperseded: boolean): MemoryRow[] {
@@ -257,33 +407,200 @@ function selectRows(db: DatabaseSync, includeSuperseded: boolean): MemoryRow[] {
   return rows.map((row) => mapRow(row))
 }
 
-function findDuplicate(db: DatabaseSync, text: string): MemoryRow | undefined {
-  const wanted = normalizeMemoryText(text)
-  if (wanted === "") return undefined
-  for (const row of selectRows(db, false)) {
-    if (normalizeMemoryText(row.text) === wanted) return row
+function findDuplicate(db: DatabaseSync, hash: string): MemoryRow | undefined {
+  if (hash === "") return undefined
+  try {
+    const row = db
+      .prepare("SELECT * FROM memories WHERE superseded_by IS NULL AND normalized_hash = ? LIMIT 1")
+      .get(hash)
+    if (row !== undefined) return mapRow(row)
+    const unhashed = db
+      .prepare("SELECT * FROM memories WHERE superseded_by IS NULL AND normalized_hash IS NULL LIMIT 64")
+      .all()
+    for (const raw of unhashed) {
+      const candidate = mapRow(raw)
+      if (memoryHash(candidate.text) === hash) return candidate
+    }
+  } catch {
+    return findDuplicateByText(db, hash)
   }
   return undefined
 }
 
-function rankScored(rows: MemoryRow[], terms: string[], now: Date): Array<{ row: MemoryRow; score: number }> {
-  const scored: Array<{ row: MemoryRow; score: number }> = []
+function findDuplicateByText(db: DatabaseSync, hash: string): MemoryRow | undefined {
+  try {
+    for (const row of selectRows(db, false)) {
+      if (memoryHash(row.text) === hash) return row
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+export interface QueryUnit {
+  alternatives: string[]
+  credit: number
+}
+
+function queryUnits(normalized: string): QueryUnit[] {
+  const units: QueryUnit[] = []
+  const seen = new Set<string>()
+  const push = (alternatives: string[], credit: number): void => {
+    const key = alternatives[0] ?? ""
+    if (key === "" || seen.has(key)) return
+    seen.add(key)
+    units.push({ alternatives, credit })
+  }
+  for (const part of normalized.split(/[^\p{L}\p{N}_]+/u)) {
+    if (part === "") continue
+    if (CJK_RUN.test(part)) {
+      const points = Array.from(part)
+      for (const char of points) push([char], 1)
+      const synonyms = QUERY_SYNONYMS[part] ?? []
+      if (synonyms.length > 0) push([part, ...synonyms], Math.max(1, points.length))
+      continue
+    }
+    const synonyms = QUERY_SYNONYMS[part] ?? []
+    push(synonyms.length > 0 ? [part, ...synonyms] : [part], 1)
+  }
+  return units
+}
+
+function unitHits(unit: QueryUnit, haystack: string): number {
+  for (const alternative of unit.alternatives) {
+    if (haystack.includes(alternative)) return unit.credit
+  }
+  return 0
+}
+
+interface RankHints {
+  bm25?: Map<string, number>
+  vectors?: { query: number[]; store: Map<string, number[]> }
+}
+
+function rankScored(
+  rows: MemoryRow[],
+  units: QueryUnit[],
+  now: Date,
+  hints: RankHints = {},
+): Array<{ row: MemoryRow; score: number }> {
+  if (rows.length === 0 || units.length === 0) return []
+  const bm25 = hints.bm25 ?? new Map<string, number>()
+  const bm25Rank = ranksBy(bm25, rows, (value, other) => value - other)
+  const cosines =
+    hints.vectors === undefined
+      ? undefined
+      : vectorCosines(rows, hints.vectors.query, hints.vectors.store)
+  const vectorRank = cosines === undefined ? undefined : vectorRanks(rows, cosines)
+  const bm25Rel = relativeScore(bm25)
+  let possible = 0
+  for (const unit of units) possible += unit.credit
+  const coverageUnits = Math.max(1, Math.min(possible, MAX_COVERAGE_UNITS))
+  const matched = new Map<string, number>()
+  let best = 0
   for (const row of rows) {
     const haystack = haystackOf(row)
     let hits = 0
-    for (const term of terms) {
-      if (term !== "" && haystack.includes(normalizeMemoryText(term))) hits += charLength(term)
+    for (const unit of units) hits += unitHits(unit, haystack)
+    const similarity = cosines?.get(row.id) ?? 0
+    if (similarity >= MIN_VECTOR_SIMILARITY) {
+      hits = Math.max(hits, Math.max(1, Math.round(similarity * coverageUnits)))
     }
-    if (hits === 0) continue
-    scored.push({ row, score: hits * weight(row, now) })
+    matched.set(row.id, hits)
+    if (hits > best) best = hits
   }
-  scored.sort((a, b) => b.score - a.score || b.row.importance - a.row.importance || b.row.updatedAt.localeCompare(a.row.updatedAt))
+  const floor = Math.max(Math.min(MIN_MATCHED_UNITS, coverageUnits), Math.ceil(best * MIN_RELEVANCE))
+  const scored: Array<{ row: MemoryRow; score: number }> = []
+  for (const row of rows) {
+    const hits = matched.get(row.id) ?? 0
+    const similarity = cosines?.get(row.id) ?? 0
+    if (hits < floor && similarity < MIN_VECTOR_SIMILARITY) continue
+    const coverage = Math.min(1, hits / coverageUnits)
+    const lengthFactor = 1 / (1 + Math.log1p(charLength(row.text)) / LENGTH_NORMALIZATION)
+    let relevance = coverage * (1 + BM25_RELEVANCE_WEIGHT * bm25Rel(row.id))
+    if (vectorRank !== undefined) {
+      const lexical = bm25Rank.get(row.id) ?? rows.length + 1
+      const semantic = vectorRank.get(row.id) ?? rows.length + 1
+      relevance += RRF_RELEVANCE_WEIGHT * rrfScore(lexical, semantic)
+    }
+    scored.push({ row, score: relevance * lengthFactor * weight(row, now) })
+  }
+  scored.sort(
+    (a, b) => b.score - a.score || b.row.importance - a.row.importance || b.row.updatedAt.localeCompare(a.row.updatedAt),
+  )
   return scored
 }
 
+function ranksBy(
+  values: Map<string, number>,
+  rows: MemoryRow[],
+  compare: (value: number, other: number) => number,
+): Map<string, number> {
+  const present = rows.filter((row) => values.has(row.id))
+  present.sort((a, b) => compare(values.get(a.id) ?? 0, values.get(b.id) ?? 0) || a.id.localeCompare(b.id))
+  const ranks = new Map<string, number>()
+  for (let index = 0; index < present.length; index += 1) ranks.set(present[index]!.id, index + 1)
+  return ranks
+}
+
+function vectorCosines(rows: MemoryRow[], query: number[], store: Map<string, number[]>): Map<string, number> {
+  const cosines = new Map<string, number>()
+  for (const row of rows) {
+    const vector = store.get(row.id)
+    if (vector === undefined) continue
+    cosines.set(row.id, cosineSimilarity(query, vector))
+  }
+  return cosines
+}
+
+function vectorRanks(rows: MemoryRow[], cosines: Map<string, number>): Map<string, number> {
+  const present = rows.filter((row) => cosines.has(row.id))
+  present.sort((a, b) => (cosines.get(b.id) ?? 0) - (cosines.get(a.id) ?? 0) || a.id.localeCompare(b.id))
+  const ranks = new Map<string, number>()
+  for (let index = 0; index < present.length; index += 1) ranks.set(present[index]!.id, index + 1)
+  return ranks
+}
+
+function relativeScore(values: Map<string, number>): (id: string) => number {
+  const all = [...values.values()]
+  if (all.length === 0) return () => 0
+  let min = Number.POSITIVE_INFINITY
+  let max = Number.NEGATIVE_INFINITY
+  for (const value of all) {
+    if (value < min) min = value
+    if (value > max) max = value
+  }
+  return (id: string): number => {
+    const value = values.get(id)
+    if (value === undefined) return 0
+    if (max === min) return 1
+    return (max - value) / (max - min)
+  }
+}
+
+function vectorContext(
+  db: DatabaseSync,
+  query: string,
+  embedder: QueryEmbedder | undefined,
+): RankHints["vectors"] {
+  if (embedder === undefined) return undefined
+  let vector: number[] | undefined
+  try {
+    vector = embedder(query)
+  } catch {
+    return undefined
+  }
+  if (vector === undefined || vector.length === 0) return undefined
+  const store = loadEmbeddings(db)
+  if (store.size === 0) return undefined
+  return { query: vector, store }
+}
+
 function matchRows(rows: MemoryRow[], query: string, now: Date): MemoryRow[] {
-  const terms = searchTerms(query)
-  return terms.length === 0 ? [] : rankScored(rows, terms, now).map((entry) => entry.row)
+  const units = queryUnits(normalizeMemoryText(query))
+  if (units.length === 0) return []
+  return rankScored(rows, units, now).map((entry) => entry.row)
 }
 
 function haystackOf(row: MemoryRow): string {
@@ -340,7 +657,7 @@ export function ensureMemoryIndex(db: DatabaseSync): boolean {
   try {
     const columns = memoryIndexColumns(db)
     const indexed = memoryIndexCount(db)
-    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories").get()?.n) ?? 0
+    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories WHERE superseded_by IS NULL").get()?.n) ?? 0
     const healthy = columns === "body" && indexed === rows && !memoryIndexDirty(db)
     if (healthy) return true
     return rebuildMemoryIndex(db)
@@ -384,7 +701,9 @@ export function rebuildMemoryIndex(db: DatabaseSync): boolean {
   try {
     db.exec("DROP TABLE IF EXISTS memories_fts")
     db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
-    const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories").all() as unknown[]
+    const all = db
+      .prepare("SELECT rowid AS rid, text, tags FROM memories WHERE superseded_by IS NULL")
+      .all() as unknown[]
     const insert = db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)")
     for (const raw of all) {
       const row = isRecord(raw) ? raw : {}
@@ -438,32 +757,51 @@ function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; 
   }
 }
 
+function unindexMemory(db: DatabaseSync, id: string): void {
+  try {
+    const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
+    const rid = asInteger(row?.rid)
+    if (row === undefined || rid === undefined) return
+    const indexed = db.prepare("SELECT 1 AS n FROM memories_fts WHERE rowid = ?").get(rid)
+    if (indexed === undefined) return
+    db.prepare("INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', ?, ?)").run(
+      rid,
+      memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
+    )
+  } catch {
+    markMemoryIndexDirty(db)
+  }
+}
+
 function candidateRows(
   db: DatabaseSync,
   terms: string[],
   includeSuperseded: boolean,
   indexed: boolean,
-): MemoryRow[] {
+): { rows: MemoryRow[]; bm25: Map<string, number> } {
   const found = new Map<string, MemoryRow>()
+  const bm25 = new Map<string, number>()
   const heavy = terms.filter((term) => charLength(term) >= TRIGRAM_MIN_CHARS)
   const light = terms.filter((term) => charLength(term) < TRIGRAM_MIN_CHARS)
-  let heavyNeedsLike = !indexed && heavy.length > 0
-  if (heavyNeedsLike) {
+  let heavyNeedsLike = (!indexed || includeSuperseded) && heavy.length > 0
+  if (!indexed && heavy.length > 0) {
     process.stderr.write(
       `ctrl: memories_fts is unavailable — falling back to LIKE for ${heavy.length} heavy term(s)\n`,
     )
   }
   if (indexed && heavy.length > 0) {
     try {
-      const match = heavy.map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ")
+      const match = heavy.map((term) => `"${term.replace(/\0/g, "").replace(/"/g, '""')}"`).join(" OR ")
       const sql =
-        "SELECT m.* FROM memories_fts JOIN memories m NOT INDEXED ON m.rowid = memories_fts.rowid " +
+        "SELECT m.*, bm25(memories_fts) AS rank_score FROM memories_fts JOIN memories m NOT INDEXED ON m.rowid = memories_fts.rowid " +
         "WHERE memories_fts MATCH ?" +
         (includeSuperseded ? "" : " AND m.superseded_by IS NULL") +
         " ORDER BY bm25(memories_fts) LIMIT ?"
       for (const raw of timed("memories.search", () => db.prepare(sql).all(match, TERM_CANDIDATES) as unknown[])) {
         const row = mapRow(raw)
         found.set(row.id, row)
+        const score = asNumber(isRecord(raw) ? raw.rank_score : undefined)
+        if (score !== undefined) bm25.set(row.id, score)
       }
     } catch (error) {
       heavyNeedsLike = true
@@ -474,7 +812,7 @@ function candidateRows(
   }
   if (heavyNeedsLike) collectLikeRows(db, found, heavy, includeSuperseded)
   if (light.length > 0) collectLikeRows(db, found, light, includeSuperseded)
-  return [...found.values()]
+  return { rows: [...found.values()], bm25 }
 }
 
 function collectLikeRows(
@@ -489,11 +827,12 @@ function collectLikeRows(
       const one = likePattern(term)
       return [one, one]
     })
+    const relevance = terms.map(() => "(text LIKE ? ESCAPE '\\') + (tags LIKE ? ESCAPE '\\')").join(" + ")
     const sql =
       "SELECT * FROM memories WHERE " +
       (includeSuperseded ? "" : "superseded_by IS NULL AND ") +
-      `(${clauses}) ORDER BY importance DESC, updated_at DESC LIMIT ?`
-    for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, TERM_CANDIDATES) as unknown[])) {
+      `(${clauses}) ORDER BY (${relevance}) DESC, importance DESC, updated_at DESC LIMIT ?`
+    for (const raw of timed("memories.search", () => db.prepare(sql).all(...pattern, ...pattern, TERM_CANDIDATES) as unknown[])) {
       const row = mapRow(raw)
       found.set(row.id, row)
     }
@@ -511,14 +850,9 @@ function sortByWeight(rows: MemoryRow[], now: Date): MemoryRow[] {
 }
 
 function weight(row: MemoryRow, now: Date): number {
-  return (0.5 + row.importance) * recency(row.updatedAt, now)
-}
-
-function recency(iso: string, now: Date): number {
-  const at = Date.parse(iso)
-  if (!Number.isFinite(at)) return 1
-  const days = Math.max(0, (now.getTime() - at) / 86_400_000)
-  return Math.pow(0.5, days / RECENCY_HALF_LIFE_DAYS)
+  const importance = 0.5 + row.importance
+  const confidence = CONFIDENCE_FLOOR + row.confidence
+  return importance * confidence * decayFactor(row, now) * activation(row, now)
 }
 
 export function keywords(query: string): string[] {
@@ -527,9 +861,10 @@ export function keywords(query: string): string[] {
     .filter((word) => word !== "")
 }
 
-function mapRow(raw: unknown): MemoryRow {
+export function mapRow(raw: unknown): MemoryRow {
   const row = isRecord(raw) ? raw : {}
   const created = asString(row.created_at) ?? ""
+  const lastRecalled = asString(row.last_recalled_at)
   return {
     id: asString(row.id) ?? "",
     kind: asString(row.kind) ?? DEFAULT_MEMORY_KIND,
@@ -539,6 +874,9 @@ function mapRow(raw: unknown): MemoryRow {
     confidence: asNumber(row.confidence) ?? DEFAULT_CONFIDENCE,
     createdAt: created,
     updatedAt: asString(row.updated_at) ?? created,
+    accessCount: asInteger(row.access_count) ?? 0,
+    pinned: (asInteger(row.pinned) ?? 0) === 1,
+    ...(lastRecalled !== undefined ? { lastRecalledAt: lastRecalled } : {}),
     ...(asString(row.superseded_by) !== undefined ? { supersededBy: asString(row.superseded_by) as string } : {}),
     ...(asInteger(row.source_from) !== undefined ? { sourceFrom: asInteger(row.source_from) as number } : {}),
     ...(asInteger(row.source_to) !== undefined ? { sourceTo: asInteger(row.source_to) as number } : {}),
@@ -575,6 +913,18 @@ function cleanSeqs(seqs: number[] | undefined): number[] {
   const clean = seqs.filter((seq) => Number.isFinite(seq)).map((seq) => Math.trunc(seq))
   if (clean.length === 0) return []
   return [Math.min(...clean), Math.max(...clean)]
+}
+
+function minSeq(left: number | undefined, right: number | undefined): number | undefined {
+  if (left === undefined) return right
+  if (right === undefined) return left
+  return Math.min(left, right)
+}
+
+function maxSeq(left: number | undefined, right: number | undefined): number | undefined {
+  if (left === undefined) return right
+  if (right === undefined) return left
+  return Math.max(left, right)
 }
 
 function clampLimit(value: unknown): number {

@@ -16,7 +16,9 @@ import {
 } from "./focus.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
+import { reinforceMemory } from "./decay.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
+import type { QueryEmbedder } from "./embeddings.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
 export function formatEventTime(ts: string): string {
@@ -54,6 +56,8 @@ export interface SearchContextOptions {
   defaultLimit?: number
 
   memoryLimit?: number
+
+  embedder?: QueryEmbedder
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -123,7 +127,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
       const before = integerArg(args.before)
       const seen = new Set<string>()
-      const lines: string[] = []
+      const entries: Array<{ line: string; memoryId?: string }> = []
       const empty: string[] = []
       let cursor: number | undefined
 
@@ -135,15 +139,25 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         const memories =
           opts.db === undefined || (before !== undefined && before >= 0)
             ? []
-            : searchMemories(opts.db, query, { limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT) })
+            : searchMemories(opts.db, query, {
+                limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT),
+                ...(opts.embedder !== undefined ? { embedder: opts.embedder } : {}),
+              })
         if (hits.length === 0 && memories.length === 0) {
           empty.push(query)
           continue
         }
-        for (const line of [...memories.map(renderMemoryHit), ...hits.map(renderHit)]) {
+        for (const row of memories) {
+          const line = renderMemoryHit(row)
           if (seen.has(line)) continue
           seen.add(line)
-          lines.push(line)
+          entries.push({ line, memoryId: row.id })
+        }
+        for (const hit of hits) {
+          const line = renderHit(hit)
+          if (seen.has(line)) continue
+          seen.add(line)
+          entries.push({ line })
         }
         if (hits.length >= limit) {
           const smallest = Math.min(...hits.map((hit) => hit.seq))
@@ -151,20 +165,23 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         }
       }
 
-      if (lines.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
+      if (entries.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
       const capped: string[] = []
+      const reinforcedIds: string[] = []
       const searchChars = getIntSetting("maxSearchChars")
       let used = 0
-      for (const line of lines) {
+      for (const entry of entries) {
         if (capped.length >= MAX_SEARCH_LINES) break
-        if (used + line.length > searchChars && capped.length > 0) break
-        capped.push(line.slice(0, searchChars))
-        used += line.length + 1
+        if (used + entry.line.length > searchChars && capped.length > 0) break
+        capped.push(entry.line.slice(0, searchChars))
+        if (entry.memoryId !== undefined) reinforcedIds.push(entry.memoryId)
+        used += entry.line.length + 1
       }
+      if (opts.db !== undefined && reinforcedIds.length > 0) reinforceMemory(opts.db, reinforcedIds)
       const included = capped.length
       if (cursor !== undefined) capped.push(pagingHint(cursor))
       if (empty.length > 0) capped.push(`no matches for ${empty.map((query) => `"${query}"`).join(", ")}`)
-      if (lines.length > included) capped.push("(more hits withheld — narrow the query or page with before=)")
+      if (entries.length > included) capped.push("(more hits withheld — narrow the query or page with before=)")
       return { ok: true, output: capped.join("\n") }
     },
   }

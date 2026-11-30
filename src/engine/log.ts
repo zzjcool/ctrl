@@ -168,6 +168,7 @@ interface LogCacheEntry {
 
 interface LogRead<T> extends ReadResult<T> {
   lineCount: number
+  hasTornTail: boolean
 }
 
 interface RegionParse {
@@ -177,6 +178,7 @@ interface RegionParse {
   keepBytes: number
   tailRecord: unknown
   hasTail: boolean
+  hasTornTail: boolean
 }
 
 const NEWLINE = 0x0a
@@ -204,7 +206,7 @@ export function readRecords<T = unknown>(file: string): T[] {
 }
 
 function emptyLog<T>(): LogRead<T> {
-  return { records: [], repaired: false, skipped: 0, bytes: 0, lineCount: 0 }
+  return { records: [], repaired: false, skipped: 0, bytes: 0, lineCount: 0, hasTornTail: false }
 }
 
 function forgetLog(key: string): void {
@@ -313,7 +315,7 @@ function parseRegion(buffer: Buffer): RegionParse {
     skipped++
   }
 
-  return { records, skipped, bodyBytes, keepBytes, tailRecord, hasTail }
+  return { records, skipped, bodyBytes, keepBytes, tailRecord, hasTail, hasTornTail: !tailBlank && !hasTail }
 }
 
 function truncateTo(file: string, bytes: number): void {
@@ -356,7 +358,7 @@ function assembleLog<T>(
     size: stats.size,
     ino: stats.ino,
   })
-  return { records: all as T[], repaired, skipped, bytes, lineCount: all.length + skipped }
+  return { records: all as T[], repaired, skipped, bytes, lineCount: all.length + skipped, hasTornTail: parsed.hasTornTail }
 }
 
 function loadLog<T = unknown>(file: string, key: string): LogRead<T> {
@@ -397,6 +399,7 @@ function readLog<T = unknown>(file: string): LogRead<T> {
         skipped: cached.skipped,
         bytes: stats.size,
         lineCount: cached.lineCount,
+        hasTornTail: false,
       }
     }
     if (stats.size > cached.offset) return extendLog<T>(file, key, cached, stats.size)
@@ -753,9 +756,10 @@ function round2(value: number): number {
 }
 
 function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
+  const stored = Number(row.seq)
   return {
     id: String(row.id),
-    seq,
+    seq: Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq,
     ts: String(row.ts),
     type: String(row.type),
     data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
@@ -828,8 +832,8 @@ export function readSessionEventsWindow(
         ).get(sessionId)
         total = Number(counted?.n ?? 0)
         rows = handle.db.prepare(
-          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq LIMIT ? OFFSET ?",
-        ).all(sessionId, limit, from)
+          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?",
+        ).all(sessionId, from, limit)
         sqlMs = performance.now() - started
         return rows
       },
@@ -895,10 +899,11 @@ function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): Session
     const created = handle.db.prepare(
       "SELECT ts, data_json FROM events WHERE session_id = ? AND type = 'session_created' ORDER BY seq LIMIT 1",
     ).get(sessionId)
-    const last = handle.db.prepare("SELECT ts FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId)
+    const last = handle.db.prepare("SELECT seq, ts FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId)
     const data = parseJsonRecord(created?.data_json)
     const firstTs = typeof first?.ts === "string" ? first.ts : new Date(0).toISOString()
     const lastTs = typeof last?.ts === "string" ? last.ts : firstTs
+    const lastSeq = typeof last?.seq === "number" && Number.isFinite(last.seq) ? Math.trunc(last.seq) : eventCount - 1
     return {
       sessionId,
       createdAt: typeof created?.ts === "string" ? created.ts : firstTs,
@@ -906,7 +911,7 @@ function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): Session
       cwd: typeof data?.cwd === "string" ? data.cwd : process.cwd(),
       model: typeof data?.model === "string" ? data.model : fallbackModel(),
       eventCount,
-      lastSeq: eventCount - 1,
+      lastSeq,
     }
   } catch {
     return undefined
@@ -1066,7 +1071,7 @@ function readSource(paths: DurablePaths): {
   } catch {  }
   for (const sessionId of sessionDirs) {
     const raw = readRecordsWithStats<unknown>(paths.eventsFile(sessionId)).records
-    const events = raw.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
+    const events = raw.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) }))
     if (events.length === 0) continue
     sessions.push({ sessionId, events })
     eventCount += events.length
@@ -1085,10 +1090,15 @@ export function isMemoryEntry(value: unknown): value is MemoryEntry {
   if (value === null || typeof value !== "object") return false
   const entry = value as Partial<MemoryEntry>
   return typeof entry.id === "string" && typeof entry.seq === "number" && typeof entry.ts === "string" &&
-    (entry.kind === "fact" || entry.kind === "preference" || entry.kind === "event" || entry.kind === "skill" ||
-      entry.kind === "lesson") &&
+    (entry.kind === "fact" || entry.kind === "preference" || entry.kind === "decision" || entry.kind === "event" ||
+      entry.kind === "skill" || entry.kind === "lesson") &&
     typeof entry.text === "string" && Array.isArray(entry.tags) && entry.tags.every((tag) => typeof tag === "string") &&
     typeof entry.salience === "number" && (entry.supersededBy === undefined || typeof entry.supersededBy === "string")
+}
+
+function seqOfRecord(event: { seq?: unknown }, slot: number): number {
+  const seq = Number(event.seq)
+  return Number.isFinite(seq) && seq >= 0 ? Math.trunc(seq) : slot
 }
 
 function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): void {
@@ -1096,7 +1106,7 @@ function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): vo
     "INSERT INTO events(session_id, seq, id, ts, type, data_json) VALUES (?, ?, ?, ?, ?, ?) " +
     "ON CONFLICT(session_id, seq) DO UPDATE SET id=excluded.id, ts=excluded.ts, type=excluded.type, data_json=excluded.data_json",
   ).run(sessionId, event.seq, event.id, event.ts, event.type, JSON.stringify(event.data))
-  const existing = db.prepare("SELECT created_at, cwd, model, event_count FROM sessions WHERE session_id = ?").get(sessionId)
+  const existing = db.prepare("SELECT created_at, cwd, model, event_count, last_seq FROM sessions WHERE session_id = ?").get(sessionId)
   const created = event.type === "session_created" ? event : undefined
   const data = created?.data as { cwd?: string; model?: string } | undefined
   db.prepare(
@@ -1110,7 +1120,7 @@ function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): vo
     data?.cwd ?? String(existing?.cwd ?? process.cwd()),
     data?.model ?? String(existing?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa"),
     Math.max(Number(existing?.event_count ?? 0), event.seq + 1),
-    event.seq,
+    Math.max(Number(existing?.last_seq ?? -1), event.seq),
   )
 }
 
@@ -1124,7 +1134,7 @@ function writeSessionMeta(db: SqlDatabase, sessionId: string, events: SessionEve
     "INSERT INTO sessions(session_id, created_at, updated_at, cwd, model, event_count, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?) " +
     "ON CONFLICT(session_id) DO UPDATE SET created_at=excluded.created_at, updated_at=excluded.updated_at, " +
     "cwd=excluded.cwd, model=excluded.model, event_count=excluded.event_count, last_seq=excluded.last_seq",
-  ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", events.length, events.length - 1)
+  ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", Math.max(events.length, (events.at(-1)?.seq ?? -1) + 1), events.at(-1)?.seq ?? events.length - 1)
 }
 
 function sourceManifest(paths: DurablePaths): string {
@@ -1193,7 +1203,13 @@ export class Session {
   }
 
   private appendOnce(event: EventDraft): SessionEvent {
-    const seq = physicalLineCount(this.eventsFile)
+    const read = readLog<Record<string, unknown>>(this.eventsFile)
+    let maxSeq = -1
+    for (const raw of read.records) {
+      const candidate = Number(raw?.seq)
+      if (Number.isFinite(candidate) && candidate > maxSeq) maxSeq = Math.trunc(candidate)
+    }
+    const seq = Math.max(read.lineCount + (read.hasTornTail ? 1 : 0), maxSeq + 1)
     const record = { ...event, seq } as SessionEvent
     appendRecord(this.eventsFile, record)
     syncEvent(this.paths, this.sessionId, record)
@@ -1259,14 +1275,14 @@ export class Session {
     if (!Number.isInteger(limit) || limit <= 0) return undefined
     const cached = this.liveEventsCache()
     if (cached !== undefined) {
-      const events = cached.slice(from, from + limit)
+      const events = sliceEventsFromSeq(cached, from, limit)
       countRead("hit", events.length, 0, 0)
       return { events, total: cached.length, read: "hit" }
     }
     const grown = this.growEventsCache()
-    if (grown !== undefined) return { events: grown.slice(from, from + limit), total: grown.length, read: "incr" }
+    if (grown !== undefined) return { events: sliceEventsFromSeq(grown, from, limit), total: grown.length, read: "incr" }
     const repaired = this.repairEventsCache()
-    if (repaired !== undefined) return { events: repaired.slice(from, from + limit), total: repaired.length, read: "full" }
+    if (repaired !== undefined) return { events: sliceEventsFromSeq(repaired, from, limit), total: repaired.length, read: "full" }
     return readSessionEventsWindow(this.paths, this.sessionId, from, limit)
   }
 
@@ -1321,7 +1337,6 @@ export class Session {
     const maxTableSeq = read.maxTableSeq
     if (maxTableSeq === undefined) return undefined
     const fresh = read.events.filter(isSessionEvent)
-      .map((event, index) => ({ ...event, seq: cache.events.length + index }))
     if (fresh.length === 0) {
       this.eventsCache = { ...cache, store, rebuild, source, dataVersion }
       return cache.events
@@ -1361,13 +1376,13 @@ export class Session {
     const indexed = readSessionEvents(this.paths, this.sessionId, cache)
     if (indexed !== undefined) {
       return {
-        events: indexed.events.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+        events: indexed.events.filter(isSessionEvent),
         maxTableSeq: indexed.maxTableSeq,
       }
     }
     const records = readRecordsWithStats<unknown>(this.eventsFile).records
     return {
-      events: records.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+      events: records.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) })),
       maxTableSeq: undefined,
     }
   }
@@ -1381,7 +1396,7 @@ export class Session {
       cwd: created?.data.cwd ?? process.cwd(),
       model: created?.data.model ?? fallbackModel(),
       eventCount: events.length,
-      lastSeq: events.length - 1,
+      lastSeq: events.at(-1)?.seq ?? -1,
     })
   }
 
@@ -1439,6 +1454,17 @@ export function listSessions(opts: SessionOptions = {}): SessionMeta[] {
 export function continueRecentSession(opts: SessionOptions = {}): Session {
   const recent = listSessions(opts)[0]
   return recent ? openSession(recent.sessionId, opts) : createSession(opts)
+}
+
+function sliceEventsFromSeq(events: readonly SessionEvent[], from: number, limit: number): SessionEvent[] {
+  let lo = 0
+  let hi = events.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (events[mid]!.seq < from) lo = mid + 1
+    else hi = mid
+  }
+  return events.slice(lo, lo + limit)
 }
 
 export function physicalLineCount(file: string): number {

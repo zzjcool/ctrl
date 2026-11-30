@@ -16,6 +16,14 @@ export const MAX_SEARCH_LIMIT = 20
 
 export const INDEX_BODY_LIMIT = 2_000
 
+export const INDEX_BODY_TOTAL = 40_000
+
+export const INDEX_CHUNK_OVERLAP = 200
+
+const CHUNK_STRIDE = 1_024
+
+const MAX_FTS_TERMS = 16
+
 export const SNIPPET_LIMIT = 400
 export const SNIPPET_LEAD = 120
 
@@ -72,7 +80,6 @@ interface RawEvent {
 }
 
 interface FileCursor {
-  size: number
   mtimeMs: number
   ino: number
   offset: number
@@ -84,8 +91,6 @@ interface FileCursor {
 interface ImportStatements {
   select: StatementSync
   upsert: StatementSync
-  indexRow: StatementSync
-  unindex: StatementSync
   stale: StatementSync
   remove: StatementSync
 }
@@ -132,8 +137,44 @@ export function eventBody(type: string, data: unknown): string | undefined {
       body = undefined
   }
   if (body === undefined) return undefined
-  const clipped = clipChars(body, INDEX_BODY_LIMIT).trim()
+  const clipped = clipChars(body, INDEX_BODY_TOTAL).trim()
   return clipped === "" ? undefined : clipped
+}
+
+export function eventChunks(body: string): string[] {
+  const points = Array.from(body)
+  if (points.length <= INDEX_BODY_LIMIT) return [body]
+  const chunks: string[] = []
+  const step = Math.max(1, INDEX_BODY_LIMIT - INDEX_CHUNK_OVERLAP)
+  for (let start = 0; start < points.length; start += step) {
+    chunks.push(points.slice(start, start + INDEX_BODY_LIMIT).join(""))
+    if (start + INDEX_BODY_LIMIT >= points.length) break
+  }
+  return chunks.length === 0 ? [body] : chunks
+}
+
+export function ftsTerms(query: string): string[] {
+  const terms: string[] = []
+  for (const part of query.split(/[\s,;，。；、:：!?！？"'“”‘’()（）[\]【】{}]+/u)) {
+    const term = part.trim()
+    if (term === "" || terms.includes(term)) continue
+    terms.push(term)
+    if (terms.length >= MAX_FTS_TERMS) break
+  }
+  return terms
+}
+
+export function quoteFtsTerm(term: string): string {
+  return `"${term.replace(/\0/g, "").replace(/"/g, '""')}"`
+}
+
+export function chunkRowid(seq: number, chunk: number): number {
+  return seq * CHUNK_STRIDE + chunk
+}
+
+export function rowidSeq(rowid: number): { seq: number; chunk: number } {
+  const chunk = rowid % CHUNK_STRIDE
+  return { seq: (rowid - chunk) / CHUNK_STRIDE, chunk }
 }
 
 export function snippet(body: string, query: string, opts: { limit?: number; lead?: number } = {}): string {
@@ -172,6 +213,14 @@ export class MemoryIndex {
 
   private failure: string | undefined
 
+  private failureAt = 0
+
+  private failureAttempts = 0
+
+  private closed = false
+
+  private eventsIndexChecked = false
+
   private readonly warned = new Set<string>()
 
   private readonly cursors = new Map<string, FileCursor>()
@@ -190,7 +239,7 @@ export class MemoryIndex {
   }
 
   get available(): boolean {
-    return this.db !== undefined && this.failure === undefined
+    return this.recover() !== undefined
   }
 
   get error(): string | undefined {
@@ -198,8 +247,8 @@ export class MemoryIndex {
   }
 
   importEvents(): ImportResult | undefined {
-    const db = this.db
-    if (db === undefined || this.failure !== undefined) return undefined
+    const db = this.recover()
+    if (db === undefined) return undefined
 
     const result: ImportResult = { scanned: 0, added: 0, updated: 0, unchanged: 0, skipped: 0, lastSeq: -1 }
     try {
@@ -209,8 +258,15 @@ export class MemoryIndex {
         return result
       }
 
+      this.ensureEventsIndex(db)
+
       const cached = this.cursors.get(this.eventsFile)
-      if (cached !== undefined && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+      if (
+        cached !== undefined &&
+        cached.offset === info.size &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.ino === info.ino
+      ) {
         importEventsStats.skipped += 1
         result.unchanged = cached.known
         result.lastSeq = cached.lastSeq
@@ -218,22 +274,25 @@ export class MemoryIndex {
       }
 
       const rebuild =
-        cached === undefined || cached.ino !== info.ino || info.size <= cached.size || cached.offset > info.size
+        cached === undefined ||
+        cached.ino !== info.ino ||
+        cached.offset > info.size ||
+        (cached.offset === info.size && cached.mtimeMs !== info.mtimeMs)
       const from = rebuild ? 0 : cached.offset
       const startSlot = rebuild ? 0 : cached.slot
 
-      let chunk: string
+      let raw: Buffer
       try {
-        chunk = readRange(this.eventsFile, from, info.size)
+        raw = readRangeBuffer(this.eventsFile, from, info.size)
       } catch {
         this.cursors.delete(this.eventsFile)
         return result
       }
 
-      const complete = chunk.lastIndexOf("\n") + 1
-      const parsed = parseEventsText(chunk.slice(0, complete), startSlot)
-      const torn = chunk.slice(complete)
-      const offset = from + Buffer.byteLength(chunk.slice(0, complete), "utf8")
+      const completeBytes = raw.lastIndexOf(0x0a) + 1
+      const parsed = parseEventsText(raw.subarray(0, completeBytes).toString("utf8"), startSlot)
+      const torn = raw.subarray(completeBytes).toString("utf8")
+      const offset = from + completeBytes
 
       result.unchanged = rebuild ? 0 : cached.known
       result.scanned = parsed.scanned
@@ -270,8 +329,7 @@ export class MemoryIndex {
 
           begin()
           if (existing !== undefined) {
-            const oldBody = eventBody(asString(existing.type) ?? "", parseJson(asString(existing.data)))
-            if (oldBody !== undefined) statements.unindex.run(event.seq, oldBody)
+            this.unindexEvent(db, event.seq)
             result.updated += 1
           } else {
             result.added += 1
@@ -279,7 +337,7 @@ export class MemoryIndex {
 
           statements.upsert.run(event.seq, event.ts, event.type, data)
           const body = eventBody(event.type, event.data)
-          if (body !== undefined) statements.indexRow.run(event.seq, body)
+          if (body !== undefined) this.indexEvent(db, event.seq, body)
           if (event.seq > maxSeq) maxSeq = event.seq
         }
 
@@ -288,8 +346,7 @@ export class MemoryIndex {
             const seq = asInteger(row.seq)
             if (seq === undefined) continue
             begin()
-            const body = eventBody(asString(row.type) ?? "", parseJson(asString(row.data)))
-            if (body !== undefined) statements.unindex.run(seq, body)
+            this.unindexEvent(db, seq)
             statements.remove.run(seq)
           }
         }
@@ -315,7 +372,6 @@ export class MemoryIndex {
       else importEventsStats.incremental += 1
 
       this.cursors.set(this.eventsFile, {
-        size: info.size,
         mtimeMs: info.mtimeMs,
         ino: info.ino,
         offset,
@@ -338,8 +394,6 @@ export class MemoryIndex {
     const statements: ImportStatements = {
       select: db.prepare("SELECT ts, type, data FROM events WHERE seq = ?"),
       upsert: db.prepare("INSERT OR REPLACE INTO events(seq, ts, type, data) VALUES (?, ?, ?, ?)"),
-      indexRow: db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)"),
-      unindex: db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)"),
       stale: db.prepare("SELECT seq, type, data FROM events WHERE seq > ?"),
       remove: db.prepare("DELETE FROM events WHERE seq = ?"),
     }
@@ -347,13 +401,108 @@ export class MemoryIndex {
     return statements
   }
 
+  private ensureEventsIndex(db: DatabaseSync): boolean {
+    if (this.eventsIndexChecked) return true
+    try {
+      const columns = db.prepare("PRAGMA table_info(events_fts)").all() as Array<Record<string, unknown>>
+      const bodyOnly = columns.length === 1 && String(columns[0]?.name ?? "") === "body"
+      const indexed = asInteger(db.prepare("SELECT count(*) AS n FROM events_fts").get()?.n) ?? 0
+      const chunks = asInteger(db.prepare("SELECT count(*) AS n FROM event_chunks").get()?.n) ?? 0
+      const indexable = asInteger(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM events WHERE type IN " +
+              "('user_message','assistant_message','tool_call','tool_result','error','memory_write','compaction')",
+          )
+          .get()?.n,
+      ) ?? 0
+      if (indexable === 0) {
+        const ok = bodyOnly ? true : this.rebuildEventIndex(db)
+        if (ok) this.eventsIndexChecked = true
+        return ok
+      }
+      if (bodyOnly && indexed > 0 && chunks > 0 && indexed === chunks) {
+        this.eventsIndexChecked = true
+        return true
+      }
+      const rebuilt = this.rebuildEventIndex(db)
+      if (rebuilt) this.eventsIndexChecked = true
+      return rebuilt
+    } catch {
+      return false
+    }
+  }
+
+  private rebuildEventIndex(db: DatabaseSync): boolean {
+    let begun = false
+    try {
+      db.exec("SAVEPOINT events_fts_rebuild")
+      begun = true
+      db.exec("DROP TABLE IF EXISTS events_fts")
+      db.exec("CREATE VIRTUAL TABLE events_fts USING fts5(body, tokenize='trigram', content='')")
+      db.exec("DELETE FROM event_chunks")
+      const rows = db.prepare("SELECT seq, type, data FROM events ORDER BY seq").all() as Array<Record<string, SQLValue>>
+      const insertChunk = db.prepare("INSERT OR REPLACE INTO event_chunks(seq, chunk, body) VALUES (?, ?, ?)")
+      const insertFts = db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)")
+      for (const row of rows) {
+        const seq = asInteger(row.seq)
+        if (seq === undefined) continue
+        const body = eventBody(asString(row.type) ?? "", parseJson(asString(row.data)))
+        if (body === undefined) continue
+        const chunks = eventChunks(body)
+        for (let index = 0; index < chunks.length; index += 1) {
+          const chunk = chunks[index] as string
+          insertChunk.run(seq, index, chunk)
+          insertFts.run(chunkRowid(seq, index), chunk)
+        }
+      }
+      db.exec("RELEASE events_fts_rebuild")
+      return true
+    } catch {
+      if (begun) {
+        try {
+          db.exec("ROLLBACK TO events_fts_rebuild")
+          db.exec("RELEASE events_fts_rebuild")
+        } catch {
+
+        }
+      }
+      return false
+    }
+  }
+
+  private indexEvent(db: DatabaseSync, seq: number, body: string): void {
+    const chunks = eventChunks(body)
+    const insertChunk = db.prepare("INSERT OR REPLACE INTO event_chunks(seq, chunk, body) VALUES (?, ?, ?)")
+    const insertFts = db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)")
+    for (let index = 0; index < chunks.length; index += 1) {
+      const chunk = chunks[index] as string
+      insertChunk.run(seq, index, chunk)
+      insertFts.run(chunkRowid(seq, index), chunk)
+    }
+  }
+
+  private unindexEvent(db: DatabaseSync, seq: number): void {
+    const rows = db.prepare("SELECT chunk, body FROM event_chunks WHERE seq = ?").all(seq) as Array<
+      Record<string, SQLValue>
+    >
+    const remove = db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)")
+    for (const row of rows) {
+      const chunk = asInteger(row.chunk)
+      const body = asString(row.body)
+      if (chunk === undefined || body === undefined) continue
+      remove.run(chunkRowid(seq, chunk), body)
+    }
+    db.prepare("DELETE FROM event_chunks WHERE seq = ?").run(seq)
+  }
+
   search(query: string, opts: SearchOptions = {}): MemoryHit[] {
     const q = query.trim()
     if (q === "") return []
 
-    if (!this.available) return []
-    const db = this.db
+    const db = this.recover()
     if (db === undefined) return []
+    this.ensureEventsIndex(db)
     const limit = clampLimit(opts.limit)
     const before = normaliseBefore(opts.beforeSeq)
     try {
@@ -373,23 +522,25 @@ export class MemoryIndex {
   }
 
   stats(): { available: boolean; events: number; indexed: number; lastSeq: number; error?: string } {
-    const db = this.db
+    const db = this.recover()
     const reason = this.failure !== undefined ? { error: this.failure } : {}
     if (db === undefined) return { available: false, events: 0, indexed: 0, lastSeq: -1, ...reason }
     try {
       const events = asInteger(db.prepare("SELECT count(*) AS n FROM events").get()?.n) ?? 0
       const indexed = asInteger(db.prepare("SELECT count(*) AS n FROM events_fts").get()?.n) ?? 0
-      return { available: this.available, events, indexed, lastSeq: lastIndexedSeq(db), ...reason }
+      return { available: this.db !== undefined, events, indexed, lastSeq: lastIndexedSeq(db), ...reason }
     } catch (error) {
       return { available: false, events: 0, indexed: 0, lastSeq: -1, error: errorMessage(error) }
     }
   }
 
   handle(): DatabaseSync | undefined {
-    return this.db
+    return this.recover()
   }
 
   close(): void {
+    this.closed = true
+    this.eventsIndexChecked = false
     const db = this.db
     this.db = undefined
     this.statements = undefined
@@ -403,31 +554,62 @@ export class MemoryIndex {
   }
 
   private searchFts(db: DatabaseSync, query: string, limit: number, before: number | undefined): MemoryHit[] {
+    const terms = ftsTerms(query)
+    if (terms.length === 0) return []
+    const longTerms = terms.filter((term) => codePointLength(term) >= TRIGRAM_MIN_CHARS)
+    const shortTerms = terms.filter((term) => codePointLength(term) < TRIGRAM_MIN_CHARS).map((term) => term.toLowerCase())
+    if (longTerms.length === 0) return this.searchSubstring(db, query, limit, before)
+    const scanLimit = Math.min(limit * 8, 200)
+    const phrases = longTerms.map(quoteFtsTerm)
+    const conjunctive = this.runFts(db, phrases.join(" "), scanLimit, before)
+    const conjunctiveRanked = rankFtsRows(conjunctive)
+    const ranked =
+      conjunctiveRanked.length >= limit || phrases.length === 1
+        ? conjunctiveRanked
+        : rankFtsRows([...conjunctive, ...this.runFts(db, phrases.join(" OR "), scanLimit, before)])
+    if (shortTerms.length === 0) return this.hydrate(db, ranked.slice(0, limit), query)
+    const hydrated = this.hydrate(db, ranked.slice(0, scanLimit), query)
+    const matched = hydrated.filter((hit) => {
+      const lower = hit.body.toLowerCase()
+      return shortTerms.every((term) => lower.includes(term))
+    })
+    return (matched.length > 0 ? matched : hydrated).slice(0, limit)
+  }
 
-    const match = `"${query.replace(/"/g, '""')}"`
+  private runFts(
+    db: DatabaseSync,
+    match: string,
+    limit: number,
+    before: number | undefined,
+  ): Array<{ seq: number; chunk: number; score: number }> {
     const rows = timed("recall.select", () =>
       before === undefined
         ? db
             .prepare(
-              "SELECT rowid AS seq, bm25(events_fts) AS score FROM events_fts " +
-                "WHERE events_fts MATCH ? ORDER BY score ASC, seq DESC LIMIT ?",
+              "SELECT rowid AS rid, bm25(events_fts) AS score FROM events_fts " +
+                "WHERE events_fts MATCH ? ORDER BY score ASC, rowid DESC LIMIT ?",
             )
             .all(match, limit)
         : db
             .prepare(
-              "SELECT rowid AS seq, bm25(events_fts) AS score FROM events_fts " +
-                "WHERE events_fts MATCH ? AND rowid < ? ORDER BY score ASC, seq DESC LIMIT ?",
+              "SELECT rowid AS rid, bm25(events_fts) AS score FROM events_fts " +
+                "WHERE events_fts MATCH ? AND rowid < ? ORDER BY score ASC, rowid DESC LIMIT ?",
             )
-            .all(match, before, limit),
+            .all(match, chunkRowid(before, 0), limit),
     )
-    const ranked = rows
-      .map((row) => ({ seq: asInteger(row.seq), score: asNumber(row.score) ?? 0 }))
-      .filter((row): row is { seq: number; score: number } => row.seq !== undefined)
-    return this.hydrate(db, ranked, query)
+    const hits: Array<{ seq: number; chunk: number; score: number }> = []
+    for (const row of rows) {
+      const rid = asInteger(row.rid)
+      if (rid === undefined) continue
+      const { seq, chunk } = rowidSeq(rid)
+      hits.push({ seq, chunk, score: asNumber(row.score) ?? 0 })
+    }
+    return hits
   }
 
   private searchSubstring(db: DatabaseSync, query: string, limit: number, before: number | undefined): MemoryHit[] {
     const needle = query.toLowerCase()
+    const terms = ftsTerms(query).map((term) => term.toLowerCase())
     const hits: MemoryHit[] = []
     let cursor = before
     let scanned = 0
@@ -450,7 +632,9 @@ export class MemoryIndex {
         const body = eventBody(type, parseJson(asString(row.data)))
         cursor = seq
         if (body === undefined) continue
-        if (!body.toLowerCase().includes(needle)) continue
+        const lowered = body.toLowerCase()
+        const matched = lowered.includes(needle) || (terms.length > 1 && terms.every((term) => lowered.includes(term)))
+        if (!matched) continue
         hits.push({ seq, ts: asString(row.ts) ?? "", type, body: snippet(body, query), score: 0 })
         if (hits.length >= limit) return hits
       }
@@ -458,26 +642,42 @@ export class MemoryIndex {
     }
   }
 
-  private hydrate(db: DatabaseSync, ranked: Array<{ seq: number; score: number }>, query: string): MemoryHit[] {
+  private hydrate(db: DatabaseSync, ranked: Array<{ seq: number; chunk: number; score: number }>, query: string): MemoryHit[] {
     if (ranked.length === 0) return []
-    const placeholders = ranked.map(() => "?").join(", ")
-    const rows = timed("recall.hydrate", () =>
+    const seqs = [...new Set(ranked.map((row) => row.seq))]
+    const placeholders = seqs.map(() => "?").join(", ")
+    const chunkRows = timed("recall.hydrate", () =>
+      db
+        .prepare(`SELECT seq, chunk, body FROM event_chunks WHERE seq IN (${placeholders})`)
+        .all(...seqs) as unknown[],
+    )
+    const bodies = new Map<string, string>()
+    for (const raw of chunkRows) {
+      const row = isRecord(raw) ? raw : {}
+      const seq = asInteger(row.seq)
+      const chunk = asInteger(row.chunk)
+      const body = asString(row.body)
+      if (seq === undefined || chunk === undefined || body === undefined) continue
+      bodies.set(`${seq}:${chunk}`, body)
+    }
+    const eventRows = timed("recall.hydrate", () =>
       db
         .prepare(`SELECT seq, ts, type, data FROM events WHERE seq IN (${placeholders})`)
-        .all(...ranked.map((row) => row.seq)),
+        .all(...seqs) as unknown[],
     )
-    const bySeq = new Map<number, Record<string, SQLValue>>()
-    for (const row of rows as Array<Record<string, SQLValue>>) {
+    const events = new Map<number, Record<string, SQLValue>>()
+    for (const raw of eventRows) {
+      const row = isRecord(raw) ? raw : {}
       const seq = asInteger(row.seq)
-      if (seq !== undefined) bySeq.set(seq, row)
+      if (seq !== undefined) events.set(seq, row as Record<string, SQLValue>)
     }
     const hits: MemoryHit[] = []
-    for (const { seq, score } of ranked) {
-      const row = bySeq.get(seq)
+    for (const { seq, chunk, score } of ranked) {
+      const row = events.get(seq)
       if (row === undefined) continue
       const type = asString(row.type) ?? ""
-      const body = eventBody(type, parseJson(asString(row.data)))
-
+      const body =
+        bodies.get(`${seq}:${chunk}`) ?? eventBody(type, parseJson(asString(row.data))) ?? undefined
       if (body === undefined) continue
       hits.push({ seq, ts: asString(row.ts) ?? "", type, body: snippet(body, query), score })
     }
@@ -486,7 +686,38 @@ export class MemoryIndex {
 
   private degrade(reason: string): void {
     this.failure = reason
-    this.warnOnce(`degrade:${reason}`, reason)
+    this.failureAt = Date.now()
+    this.failureAttempts += 1
+    this.warnOnce("degrade", reason)
+  }
+
+  private recover(): DatabaseSync | undefined {
+    if (this.closed) return undefined
+    if (this.failure === undefined) return this.db
+    if (Date.now() - this.failureAt < this.cooldownMs()) return undefined
+    this.failure = undefined
+    try {
+      this.db?.close()
+    } catch {
+
+    }
+    this.db = undefined
+    this.statements = undefined
+    this.cursors.clear()
+    this.eventsIndexChecked = false
+    try {
+      this.db = openMemoryDb(this.dbPath)
+      this.failureAttempts = 0
+      this.warned.delete("degrade")
+      return this.db
+    } catch (error) {
+      this.degrade(`memory index disabled (${this.dbPath}): ${errorMessage(error)}`)
+      return undefined
+    }
+  }
+
+  private cooldownMs(): number {
+    return Math.min(60_000, 250 * 2 ** Math.min(Math.max(0, this.failureAttempts - 1), 8))
   }
 
   private warnOnce(key: string, message: string): void {
@@ -504,6 +735,17 @@ const SUBSTRING_CHUNK = 500
 
 const SUBSTRING_MAX_SCAN = 50_000
 
+function rankFtsRows(
+  rows: Array<{ seq: number; chunk: number; score: number }>,
+): Array<{ seq: number; chunk: number; score: number }> {
+  const best = new Map<number, { seq: number; chunk: number; score: number }>()
+  for (const row of rows) {
+    const seen = best.get(row.seq)
+    if (seen === undefined || row.score < seen.score) best.set(row.seq, row)
+  }
+  return [...best.values()].sort((a, b) => a.score - b.score || b.seq - a.seq)
+}
+
 interface ParsedEvents {
   events: RawEvent[]
   scanned: number
@@ -520,9 +762,9 @@ function statFile(file: string): Stats | undefined {
   }
 }
 
-function readRange(file: string, from: number, to: number): string {
+function readRangeBuffer(file: string, from: number, to: number): Buffer {
   const length = to - from
-  if (length <= 0) return ""
+  if (length <= 0) return Buffer.alloc(0)
   const fd = openSync(file, "r")
   try {
     const buffer = Buffer.allocUnsafe(length)
@@ -532,7 +774,7 @@ function readRange(file: string, from: number, to: number): string {
       if (size <= 0) break
       read += size
     }
-    return buffer.subarray(0, read).toString("utf8")
+    return buffer.subarray(0, read)
   } finally {
     closeSync(fd)
   }
