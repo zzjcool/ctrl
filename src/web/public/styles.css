@@ -1983,6 +1983,23 @@ body {
   border-top: 0;
 }
 
+.side-update {
+  display: grid;
+  gap: 4px;
+  padding: 4px 12px 8px;
+}
+
+.side-update-line {
+  margin: 0;
+  color: var(--fg-mute);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+}
+
+.side-update .side-row {
+  padding: 8px 0;
+}
+
 .composer {
   padding: var(--space-3) var(--space-gutter);
   border-top: 1px solid var(--line);

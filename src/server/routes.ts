@@ -29,6 +29,10 @@ import {
 } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
+import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
+import type { Scheduler } from "./scheduler.ts"
+import type { TurnRegistry } from "./turns.ts"
+import type { Waker } from "./wake.ts"
 
 export {
   JOB_MESSAGE_KIND,
@@ -146,6 +150,11 @@ export async function handleApiRequest(
 
     if (url.pathname === SETTINGS_PATH) {
       await handleSettingsRoute(request, response, ctx, url, method)
+      return true
+    }
+
+    if (url.pathname === UPDATE_API_PATH) {
+      await handleUpdateRoute(request, response, method, ctx.env)
       return true
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "pi-ctrl",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "A durable agent console: conversation and memory stay local, execution runs on any machine herdr core can reach.",
   "type": "module",

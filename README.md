@@ -16,6 +16,22 @@
                       └─────────────────────────┘
 ```
 
+## 安装
+
+macOS 或 Linux，复制这一条。不需要 sudo。装到 `~/.ctrl`，命令是 `~/.local/bin/ctrl`，对话和记忆留在 `~/.ctrl/agents`。再跑一次是升级，不会清掉已有的 agent。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.sh | sh
+```
+
+本机没有 Node 22.19 或更新的，脚本会自己装一份到 `~/.ctrl/node`。页面要给别的机器开，安装时带上那个地址（不带则只听 `127.0.0.1`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.sh | CTRL_HOST=100.64.0.7 sh
+```
+
+装好之后侧栏会显示当前版本。有新版本时可以在那里直接安装，也可以 `ctrl update --yes`。`ctrl update` 不带 `--yes` 只提示，不下载。
+
 ## 它解决什么
 
 - **记忆不丢**：对话写在本地的 append-only 日志里，进程崩了、标签页关了，回来接着说。
@@ -106,15 +122,12 @@
 
 ## 运行
 
-```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.ctrl.serve.plist   # 起
-launchctl kickstart -k gui/$(id -u)/dev.ctrl.serve                              # 重启
-launchctl bootout   gui/$(id -u)/dev.ctrl.serve                                 # 停
-```
+安装脚本会写好用户级服务并拉起来：macOS 是 `~/Library/LaunchAgents/dev.ctrl.serve.plist`，Linux 是 `systemctl --user` 的 `ctrl.service`。它调 `~/.local/bin/ctrl-supervise.sh`，日志在 `~/Library/Logs/ctrl-serve.log`（Linux 是 `~/.local/state/ctrl-serve.log`）。
 
-launchd 调的是 `~/.local/bin/ctrl-supervise.sh`（不在仓库里）：起服务、20 秒内
-`/api/health` 不通就丢掉未提交改动重试，还不行回滚到 `~/.ctrl/known-good`，
-再不行就停下。日志：`~/Library/Logs/ctrl-serve.log`。
+```bash
+launchctl kickstart -k gui/$(id -u)/dev.ctrl.serve   # 重启
+launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
+```
 
 ## 启动自检
 
