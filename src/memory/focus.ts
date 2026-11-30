@@ -73,10 +73,24 @@ export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
-  blocked: ["doing", "review", "dropped"],
+  blocked: ["doing", "dropped"],
   review: ["done", "open", "blocked"],
-  done: ["open", "review", "blocked"],
+  done: ["open"],
   dropped: ["open"],
+}
+
+export type FocusSyncOrigin = "applied" | "closed"
+
+export const SYNC_FOCUS_EDGES: Record<FocusSyncOrigin, Partial<Record<FocusState, FocusState[]>>> = {
+  applied: { blocked: ["review"], done: ["review"] },
+  closed: { done: ["blocked"] },
+}
+
+function allowedMoves(from: FocusState, sync: FocusSyncOrigin | undefined): FocusState[] {
+  const allowed = FOCUS_TRANSITIONS[from]
+  if (sync === undefined) return allowed
+  const added = SYNC_FOCUS_EDGES[sync][from] ?? []
+  return [...allowed, ...added.filter((state) => !allowed.includes(state))]
 }
 
 export const SYSTEM_FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
@@ -1326,6 +1340,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
 export interface TransitionFocusInput extends UpsertFocusInput {
   system?: boolean
   systemReason?: string
+  sync?: FocusSyncOrigin
 }
 
 export type BlockedTicketTarget = "done" | "open"
@@ -1353,7 +1368,7 @@ export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): 
   if (landing) {
     const allowed = system
       ? SYSTEM_FOCUS_TRANSITIONS[existing?.state ?? DEFAULT_FOCUS_STATE]
-      : FOCUS_TRANSITIONS[existing?.state ?? DEFAULT_FOCUS_STATE]
+      : allowedMoves(existing?.state ?? DEFAULT_FOCUS_STATE, input.sync)
     if (existing !== undefined && !allowed.includes(state)) {
       throw new FocusError(
         "illegal-transition",
@@ -1405,8 +1420,12 @@ export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): 
   })
 }
 
-export function upsertFocusStrict(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
-  return transitionFocus(db, input)
+export function upsertFocusStrict(
+  db: DatabaseSync,
+  input: UpsertFocusInput,
+  sync?: FocusSyncOrigin,
+): FocusItem {
+  return transitionFocus(db, { ...input, ...(sync === undefined ? {} : { sync }) })
 }
 
 export function noteFocusExhausted(db: DatabaseSync, id: string, why: string): FocusItem | undefined {

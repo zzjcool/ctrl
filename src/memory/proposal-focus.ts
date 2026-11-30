@@ -32,12 +32,16 @@ export function syncFocusOnApplied(
   for (const item of items) {
     try {
       const released = item.state === "blocked" || item.state === "done"
-      upsertFocusStrict(db, {
-        id: item.id,
-        state: "review",
-        evidence: appendEvidence(item, note),
-        ...(released ? { clearWhy: true, clearBlockedBy: true } : {}),
-      })
+      upsertFocusStrict(
+        db,
+        {
+          id: item.id,
+          state: "review",
+          evidence: appendEvidence(item, note),
+          ...(released ? { clearWhy: true, clearBlockedBy: true } : {}),
+        },
+        "applied",
+      )
     } catch (error) {
       refused.push(error)
     }
@@ -72,13 +76,17 @@ export function syncFocusOnClosed(
   const refused: unknown[] = []
   for (const item of items) {
     try {
-      upsertFocusStrict(db, {
-        id: item.id,
-        state: "blocked",
-        why,
-        evidence: appendEvidence(item, note),
-        blockedBy: closedRefs(item, state, proposalId),
-      })
+      upsertFocusStrict(
+        db,
+        {
+          id: item.id,
+          state: "blocked",
+          why,
+          evidence: appendEvidence(item, note),
+          blockedBy: closedRefs(item, state, proposalId),
+        },
+        "closed",
+      )
     } catch (error) {
       refused.push(error)
     }

@@ -395,8 +395,8 @@ test("a parked item is still reachable: the agent can move it out of blocked", (
     assert.deepEqual(settled[0]?.refs.map((ref) => [ref.kind, ref.met, ref.detail]), [["job", false, "exit=7"]])
     assert.deepEqual(
       FOCUS_TRANSITIONS.blocked,
-      ["doing", "review", "dropped"],
-      "blocked is not a dead end",
+      ["doing", "dropped"],
+      "blocked is not a dead end, and a retry is the caller's way out",
     )
 
     const revived = upsertFocusStrict(h.db, {
