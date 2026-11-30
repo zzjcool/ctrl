@@ -753,9 +753,10 @@ function round2(value: number): number {
 }
 
 function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
+  const stored = Number(row.seq)
   return {
     id: String(row.id),
-    seq,
+    seq: Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq,
     ts: String(row.ts),
     type: String(row.type),
     data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
@@ -1066,7 +1067,7 @@ function readSource(paths: DurablePaths): {
   } catch {  }
   for (const sessionId of sessionDirs) {
     const raw = readRecordsWithStats<unknown>(paths.eventsFile(sessionId)).records
-    const events = raw.filter(isSessionEvent).map((event, seq) => ({ ...event, seq }))
+    const events = raw.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) }))
     if (events.length === 0) continue
     sessions.push({ sessionId, events })
     eventCount += events.length
@@ -1085,10 +1086,15 @@ export function isMemoryEntry(value: unknown): value is MemoryEntry {
   if (value === null || typeof value !== "object") return false
   const entry = value as Partial<MemoryEntry>
   return typeof entry.id === "string" && typeof entry.seq === "number" && typeof entry.ts === "string" &&
-    (entry.kind === "fact" || entry.kind === "preference" || entry.kind === "event" || entry.kind === "skill" ||
-      entry.kind === "lesson") &&
+    (entry.kind === "fact" || entry.kind === "preference" || entry.kind === "decision" || entry.kind === "event" ||
+      entry.kind === "skill" || entry.kind === "lesson") &&
     typeof entry.text === "string" && Array.isArray(entry.tags) && entry.tags.every((tag) => typeof tag === "string") &&
     typeof entry.salience === "number" && (entry.supersededBy === undefined || typeof entry.supersededBy === "string")
+}
+
+function seqOfRecord(event: { seq?: unknown }, slot: number): number {
+  const seq = Number(event.seq)
+  return Number.isFinite(seq) && seq >= 0 ? Math.trunc(seq) : slot
 }
 
 function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): void {
@@ -1124,7 +1130,7 @@ function writeSessionMeta(db: SqlDatabase, sessionId: string, events: SessionEve
     "INSERT INTO sessions(session_id, created_at, updated_at, cwd, model, event_count, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?) " +
     "ON CONFLICT(session_id) DO UPDATE SET created_at=excluded.created_at, updated_at=excluded.updated_at, " +
     "cwd=excluded.cwd, model=excluded.model, event_count=excluded.event_count, last_seq=excluded.last_seq",
-  ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", events.length, events.length - 1)
+  ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", Math.max(events.length, (events.at(-1)?.seq ?? -1) + 1), events.at(-1)?.seq ?? events.length - 1)
 }
 
 function sourceManifest(paths: DurablePaths): string {
@@ -1321,7 +1327,6 @@ export class Session {
     const maxTableSeq = read.maxTableSeq
     if (maxTableSeq === undefined) return undefined
     const fresh = read.events.filter(isSessionEvent)
-      .map((event, index) => ({ ...event, seq: cache.events.length + index }))
     if (fresh.length === 0) {
       this.eventsCache = { ...cache, store, rebuild, source, dataVersion }
       return cache.events
@@ -1361,13 +1366,13 @@ export class Session {
     const indexed = readSessionEvents(this.paths, this.sessionId, cache)
     if (indexed !== undefined) {
       return {
-        events: indexed.events.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+        events: indexed.events.filter(isSessionEvent),
         maxTableSeq: indexed.maxTableSeq,
       }
     }
     const records = readRecordsWithStats<unknown>(this.eventsFile).records
     return {
-      events: records.filter(isSessionEvent).map((event, seq) => ({ ...event, seq })),
+      events: records.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) })),
       maxTableSeq: undefined,
     }
   }
@@ -1381,7 +1386,7 @@ export class Session {
       cwd: created?.data.cwd ?? process.cwd(),
       model: created?.data.model ?? fallbackModel(),
       eventCount: events.length,
-      lastSeq: events.length - 1,
+      lastSeq: events.at(-1)?.seq ?? -1,
     })
   }
 

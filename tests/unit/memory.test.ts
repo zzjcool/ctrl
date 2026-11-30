@@ -8,11 +8,13 @@ import { SCHEMA_VERSION, lastIndexedSeq, memoryDbPath, openMemoryDb, schemaVersi
 import {
   DEFAULT_SEARCH_LIMIT,
   INDEX_BODY_LIMIT,
+  INDEX_BODY_TOTAL,
   MAX_SEARCH_LIMIT,
   SNIPPET_LEAD,
   SNIPPET_LIMIT,
   createMemoryIndex,
   eventBody,
+  eventChunks,
   snippet,
   type MemoryIndex,
 } from "../../src/memory/index.ts"
@@ -431,7 +433,10 @@ test("eventBody: one body per event type, and none for lifecycle noise", () => {
   assert.equal(eventBody("user_message", {}), undefined)
 
   const long = eventBody("tool_result", { output: "x".repeat(5_000) }) ?? ""
-  assert.equal(Array.from(long).length, INDEX_BODY_LIMIT)
+  assert.equal(Array.from(long).length, 5_000, "a body is kept whole so the indexer can split it into chunks")
+  const huge = eventBody("tool_result", { output: "x".repeat(INDEX_BODY_TOTAL + 5_000) }) ?? ""
+  assert.equal(Array.from(huge).length, INDEX_BODY_TOTAL, "only a pathological body is clipped, far above one chunk")
+  assert.ok(Array.from(eventChunks(long)).length > 1, "a body over INDEX_BODY_LIMIT is split into windows")
 })
 
 test("search_context renders one line per hit with time, seq and kind", async () => {

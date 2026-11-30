@@ -17,6 +17,7 @@ import {
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
+import type { QueryEmbedder } from "./embeddings.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
 export function formatEventTime(ts: string): string {
@@ -54,6 +55,8 @@ export interface SearchContextOptions {
   defaultLimit?: number
 
   memoryLimit?: number
+
+  embedder?: QueryEmbedder
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -135,7 +138,11 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         const memories =
           opts.db === undefined || (before !== undefined && before >= 0)
             ? []
-            : searchMemories(opts.db, query, { limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT) })
+            : searchMemories(opts.db, query, {
+                limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT),
+                reinforce: true,
+                ...(opts.embedder !== undefined ? { embedder: opts.embedder } : {}),
+              })
         if (hits.length === 0 && memories.length === 0) {
           empty.push(query)
           continue

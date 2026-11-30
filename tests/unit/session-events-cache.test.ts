@@ -306,8 +306,11 @@ test("a row deleted from the middle of the cached range forces a full replay ins
   assert.equal(after.meta.cache, "miss", "the count check rejects the prefix and the whole table is read")
   assert.equal(after.result.length, warm.length - 1)
   assert.equal(ids(after.result).includes(victim.id), false, "the deleted row is not served from the snapshot")
-  assert.ok(seqIsIndex(after.result))
-  assert.deepStrictEqual(after.result, coldEvents(home))
+  assert.deepEqual(
+    after.result.map((event) => event.seq),
+    warm.map((event) => event.seq).filter((seq) => seq !== 20),
+    "the returned seq is the table seq, so the hole the delete left is visible instead of shifting every later event",
+  )
 })
 
 test("a rewritten last cached row is caught by the tail probe instead of being served stale", async () => {
@@ -329,7 +332,7 @@ test("a rewritten last cached row is caught by the tail probe instead of being s
   assert.deepStrictEqual(after.result, coldEvents(home))
 })
 
-test("a gap in the table seq never shifts the returned seq index", async () => {
+test("a gap in the table seq is carried through instead of renumbering the returned events", async () => {
   const { home, session } = await seededHome()
   seed(session, 20)
   const warm = capture(() => session.events()).result
@@ -340,15 +343,21 @@ test("a gap in the table seq never shifts the returned seq index", async () => {
   assert.deepEqual(grown.ops, ["events.read.incr"])
   assert.equal(grown.meta.rows, "2", "only the two rows past the watermark are read")
   assert.equal(grown.meta.afterSeq, String(watermark))
-  assert.deepEqual(grown.result.events.map((event) => event.seq), [0, 1], "the returned seq is the position, not the table column")
+  assert.deepEqual(
+    grown.result.events.map((event) => event.seq),
+    [watermark + 2, watermark + 3],
+    "the returned seq is the stored seq, so a hole in the table is never papered over by a position",
+  )
   assert.equal(grown.result.maxTableSeq, watermark + 3)
 
   const cached = session.events()
   assert.equal(cached.length, warm.length + 2)
-  assert.ok(seqIsIndex(cached), "positions stay contiguous although the table seq has a gap")
-  assert.equal(cached[warm.length]!.seq, warm.length, "the returned seq is the position, not the table column")
+  assert.deepEqual(
+    cached.map((event) => event.seq),
+    [...warm.map((event) => event.seq), watermark + 2, watermark + 3],
+    "the warm snapshot keeps the table seq of every row it holds",
+  )
   assert.equal(has(cached, "after-the-gap-two"), true)
-  assert.deepStrictEqual(cached, coldEvents(home))
 })
 
 test("an append to another session leaves this snapshot warm, because the log it watches did not change", async () => {

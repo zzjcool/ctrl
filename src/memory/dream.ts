@@ -3,6 +3,12 @@ import { basename, dirname, join, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
+import { addMemoryEdge } from "./edges.ts"
+import {
+  createHttpEmbedder,
+  embeddingConfig,
+  indexMemoryEmbeddings,
+} from "./embeddings.ts"
 import {
   addMemory,
   cleanKindHint,
@@ -66,7 +72,7 @@ export const DREAM_BATCH_SCALE_FLOOR = 1
 
 export const DREAM_BATCH_SCALE_FULL = 100
 
-export const DREAM_PAYLOAD_KEYS = ["memories", "focus", "profileRewrite"]
+export const DREAM_PAYLOAD_KEYS = ["memories", "focus", "profileRewrite", "edges"]
 
 export const CONFIG_FILENAME = "config.json"
 
@@ -106,9 +112,16 @@ export interface DreamFocusDraft {
   accept?: string
 }
 
+export interface DreamEdgeDraft {
+  from: string
+  to: string
+  kind?: string
+}
+
 export interface DreamPayload {
   memories: DreamMemoryDraft[]
   focus: DreamFocusDraft[]
+  edges: DreamEdgeDraft[]
   profileRewrite?: string
 }
 
@@ -282,12 +295,16 @@ export const DREAM_INSTRUCTIONS =
   "Reply with ONE JSON object and nothing else — no prose, no code fence:\n" +
   '{"memories":[{"kind":"fact|preference|decision|event|skill","text":"...","tags":["..."],' +
   '"importance":0.0,"sourceSeqs":[1,2],"supersedes":["mem-id"]}],' +
+  '"edges":[{"from":"mem-id","to":"mem-id","kind":"refines|contradicts|supports|derives|related"}],' +
   '"profileRewrite":"..."}\n' +
   "Rules:\n" +
   "- One memory is one durable statement, in the language the user writes in. No narration of what happened, " +
   "no speculation, no secrets that were not asked to be kept.\n" +
   "- Before writing a memory, check the existing memories listed: if one says the same thing, do not repeat it; " +
   "if one is now wrong, put its id in `supersedes`.\n" +
+  "- `edges` record how memories relate: `refines` (a sharper restatement), `contradicts` (both cannot be true), " +
+  "`supports` (one is evidence for the other), `derives` (one was inferred from the other), `related` (otherwise " +
+  "connected). Both ends must be ids that already exist; omit ids you did not see above.\n" +
   "- `profileRewrite` only when a stable preference or habit changed; omit it otherwise. When you do send it, " +
   "rewrite the whole `profile.md` starting from the current profile shown below: keep every long-term preference " +
   "it already states, drop nothing that is still true, and only add or correct what the new events justify.\n" +
@@ -377,10 +394,21 @@ export function parseDreamPayload(text: string): DreamPayload | undefined {
     })
   }
 
+  const edges: DreamEdgeDraft[] = []
+  for (const draft of asArray(parsed.edges)) {
+    if (!isRecord(draft)) continue
+    const from = typeof draft.from === "string" ? draft.from.trim() : ""
+    const to = typeof draft.to === "string" ? draft.to.trim() : ""
+    if (from === "" || to === "" || from === to) continue
+    const kind = typeof draft.kind === "string" && draft.kind.trim() !== "" ? draft.kind.trim() : undefined
+    edges.push({ from, to, ...(kind !== undefined ? { kind } : {}) })
+  }
+
   const rewrite = typeof parsed.profileRewrite === "string" ? parsed.profileRewrite.trim() : ""
   return {
     memories,
     focus,
+    edges,
     ...(rewrite !== "" ? { profileRewrite: clipChars(rewrite, 8_000) } : {}),
   }
 }
@@ -619,8 +647,21 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
             warn(ctx, `dream: ignored supersedes ${oldId} — not one of the existing memories shown to the model`)
             continue
           }
-          if (supersedeMemory(ctx.db, oldId, written.memory.id, now())) result.superseded += 1
+          if (supersedeMemory(ctx.db, oldId, written.memory.id, now())) {
+            result.superseded += 1
+            addMemoryEdge(ctx.db, written.memory.id, oldId, "refines", now())
+          }
         }
+      }
+      for (const edge of payload.edges) {
+        if (!allowedSupersedes.has(edge.from) || !allowedSupersedes.has(edge.to)) {
+          warn(
+            ctx,
+            `dream: ignored edge ${edge.from}->${edge.to} — both ends must be existing memories shown to the model`,
+          )
+          continue
+        }
+        addMemoryEdge(ctx.db, edge.from, edge.to, edge.kind ?? "related", now())
       }
       result.endedAt = now().toISOString()
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
@@ -648,7 +689,25 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   }
 
   await runRetro(ctx, batch, result, now, reasoningEffort, attempts)
+  await refreshDreamEmbeddings(ctx, now)
   return result
+}
+
+async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promise<void> {
+  const config = embeddingConfig()
+  if (config === undefined) return
+  try {
+    const rows = ctx.db
+      .prepare("SELECT id, text FROM memories WHERE superseded_by IS NULL LIMIT 500")
+      .all() as Array<Record<string, unknown>>
+    const texts: Array<{ id: string; text: string }> = []
+    for (const row of rows) {
+      if (typeof row.id === "string" && typeof row.text === "string") texts.push({ id: row.id, text: row.text })
+    }
+    await indexMemoryEmbeddings(ctx.db, texts, { embedder: createHttpEmbedder(config), model: config.model, now: now() })
+  } catch {
+
+  }
 }
 
 async function runRetro(
