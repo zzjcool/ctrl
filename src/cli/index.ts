@@ -26,6 +26,9 @@ import {
 } from "../server/heartbeat.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
+import type { AuthManager } from "../server/auth.ts"
+import { isLoopbackHost } from "../server/auth.ts"
+import { renderQr } from "../server/qr.ts"
 import {
   DEFAULT_HOST,
   DEFAULT_MAX_STEPS,
@@ -566,10 +569,12 @@ export function createSignalShutdown(
 }
 
 export function serveServerConfig(flags: Flags, root: string, workspace: string, restart: () => void): ServerConfig {
+  const effectiveHost = flags.host?.trim() || (process.env.CTRL_HOST ?? "").trim() || DEFAULT_HOST
   return {
     root,
     agent: flags.agent,
     port: flags.port,
+    requireAuth: !isLoopbackHost(effectiveHost),
     ...(flags.host !== undefined ? { host: flags.host } : {}),
     workspace,
     piBin: flags.piBin,
@@ -632,6 +637,7 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  job timeout: ${running.ctx.jobTimeoutMinutes > 0 ? `${running.ctx.jobTimeoutMinutes}m (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "none"}\n` +
       `  stall guard: ${running.ctx.jobs.stallMinutes > 0 ? `${running.ctx.jobs.stallMinutes}m without new output (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "off"}\n` +
       `  heartbeat: ${heartbeatLine(running.ctx.heartbeat)}\n` +
+      authLine(running.ctx.auth, running.url) +
       `  directory: ${running.ctx.agentHome}\n`,
   )
 
@@ -646,6 +652,20 @@ async function serveCommand(flags: Flags): Promise<number> {
 function heartbeatLine(heartbeat: Heartbeat): string {
   if (heartbeat.idleMinutes <= 0 || heartbeat.maxPerDay <= 0) return "off"
   return `after ${heartbeat.idleMinutes}m idle, max ${heartbeat.maxPerDay}/day, ${heartbeat.dailyTokenBudget} tokens/day`
+}
+
+export function authLine(auth: AuthManager | undefined, base: string): string {
+  if (auth === undefined || !auth.required) return ""
+  const pair = auth.pairUrl(base)
+  const qr = renderQr(pair)
+    .map((line) => `  ${line}`)
+    .join("\n")
+  return (
+    `  auth: required (this server is not on loopback) — pair a phone with this one-time link, valid 15m:\n` +
+    `    ${pair}\n` +
+    `  token file: ${auth.tokenPath}\n` +
+    `${qr}\n`
+  )
 }
 
 function isPortInUse(error: unknown): boolean {

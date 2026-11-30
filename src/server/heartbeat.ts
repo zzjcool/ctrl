@@ -77,6 +77,7 @@ export interface HeartbeatDeps {
   writeCounter: (date: string, count: number) => void
   schedulerLastDispatchAt?: () => number | null
   limits?: () => HeartbeatLimits
+  paused?: () => boolean
 }
 
 export interface HeartbeatOptions {
@@ -276,6 +277,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
 
   const tick = (): boolean => {
     if (stopped) return false
+    if (deps.paused?.() === true) return false
     try {
       lastCheckAt = deps.now()
       const limits = currentLimits()
