@@ -66,7 +66,7 @@ function pillHeightFrom(block: string): number {
   return Math.ceil(vertical + lineBox + border * 2)
 }
 
-const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX", "JUMP_PILL_MIN_ROWS"].map(constantOf).join("\n")
+const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_SLACK_PX", "JUMP_PILL_MIN_ROWS"].map(constantOf).join("\n")
 const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")

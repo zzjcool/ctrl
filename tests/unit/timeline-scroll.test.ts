@@ -26,7 +26,7 @@ const appendSource = sliceFrom("function appendEvents", "function prependEvents"
 const tailSource = sliceFrom("async function loadTail", "async function loadEarlier")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")
-const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_UP_PX"].map(constantOf).join("\n")
+const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_SLACK_PX"].map(constantOf).join("\n")
 const bootConstantsSource = ["POLL_RUNNING_MS", "POLL_IDLE_MS", "BOOT_REVEAL_FALLBACK_MS"].map(constantOf).join("\n")
 
 type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }
@@ -518,40 +518,39 @@ test("scrolling back to the bottom re-arms the stick", () => {
   assert.equal(scroller.els.timeline.scrollTop, 9000, "the re-armed stick follows the next growth")
 })
 
-test("a single 20px upward scroll drops the stick", () => {
+test("a single 20px upward scroll stays inside the slack, so the stick survives it", () => {
   const scroller = harness({
     resizeObserver: true,
-    timeline: { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 },
-    state: { stickToBottom: true, lastTimelineScrollTop: 5000 },
+    timeline: { scrollTop: 8359, scrollHeight: 9000, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 8359 },
   })
 
-  scroller.els.timeline.scrollTop = 4980
+  scroller.els.timeline.scrollTop = 8339
   scroller.noteTimelineScroll()
-  assert.equal(scroller.state.stickToBottom, false, "20px of upward travel is far past STICK_UP_PX")
-  assert.equal(scroller.state.lastTimelineScrollTop, 4980, "the new position becomes the next anchor")
+  assert.equal(scroller.state.stickToBottom, true, "a 20px gap is still inside STICK_SLACK_PX")
+  assert.equal(scroller.state.lastTimelineScrollTop, 8339, "the new position becomes the next anchor")
 })
 
-test("slow 1px upward creeps add up, so a trackpad can never stay stuck to the bottom", () => {
+test("a slow 1px upward creep detaches exactly once the gap opens past the slack", () => {
   const scroller = harness({
     resizeObserver: true,
-    timeline: { scrollTop: 5000, scrollHeight: 9000, clientHeight: 641 },
-    state: { stickToBottom: true, lastTimelineScrollTop: 5000 },
+    timeline: { scrollTop: 8359, scrollHeight: 9000, clientHeight: 641 },
+    state: { stickToBottom: true, lastTimelineScrollTop: 8359 },
   })
+  const timeline = scroller.els.timeline
 
-  scroller.els.timeline.scrollTop = 4999
-  scroller.noteTimelineScroll()
-  assert.equal(scroller.state.stickToBottom, true, "one 1px nudge is still under STICK_UP_PX")
-
-  scroller.els.timeline.scrollTop = 4998
-  scroller.noteTimelineScroll()
-  assert.equal(scroller.state.stickToBottom, false, "two separate 1px deltas add up to STICK_UP_PX")
-
-  for (let step = 0; step < 18; step += 1) {
-    scroller.els.timeline.scrollTop -= 1
+  for (let step = 0; step < 24; step += 1) {
+    timeline.scrollTop -= 1
     scroller.noteTimelineScroll()
   }
-  assert.equal(scroller.els.timeline.scrollTop, 4980, "twenty 1px steps are 20px of history")
-  assert.equal(scroller.state.stickToBottom, false, "20 x 1px up must never re-arm the stick")
+  assert.equal(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop, 24, "twenty-four 1px steps leave a 24px gap")
+  assert.equal(scroller.state.stickToBottom, true, "a gap that has not passed STICK_SLACK_PX keeps following")
+
+  timeline.scrollTop -= 1
+  scroller.noteTimelineScroll()
+  assert.equal(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop, 25, "one more pixel opens the gap past the slack")
+  assert.equal(scroller.state.stickToBottom, false, "a creep past STICK_SLACK_PX detaches the reader")
+  assert.equal(scroller.state.lastTimelineScrollTop, 8334, "the new position becomes the next anchor")
 })
 
 test("a 75px gap left by four upward swipes is not re-armed by the next zero-delta scroll", () => {

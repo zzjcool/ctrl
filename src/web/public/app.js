@@ -35,7 +35,7 @@ const POLL_CATCHUP_MS = 60
 const OPTIMISTIC_USER_TTL_MS = 60_000
 const RESTICK_GAP_PX = 4
 const STICK_POLL_MS = 200
-const STICK_UP_PX = 2
+const STICK_SLACK_PX = 24
 const JUMP_PILL_MIN_ROWS = 2
 const MAX_INPUT_HEIGHT = 200
 
@@ -1920,7 +1920,6 @@ function prependEvents(events) {
 }
 
 let stickObserver = null
-let upwardDrift = 0
 let stickPoll = 0
 let stickFrame = 0
 let booting = true
@@ -2048,7 +2047,6 @@ function stopStickToBottom() {
 function jumpToLatest() {
   state.pendingNewCount = 0
   state.stickToBottom = true
-  upwardDrift = 0
   scrollToBottom()
   watchTimelineGrowth()
   updateJumpPill()
@@ -2070,15 +2068,10 @@ function scheduleStickToBottom() {
 function noteTimelineScroll() {
   const top = els.timeline.scrollTop
   const delta = top - state.lastTimelineScrollTop
-  if (delta < 0) {
-    upwardDrift += -delta
-  } else if (delta > 0) {
-    upwardDrift = 0
-  }
-  if (upwardDrift >= STICK_UP_PX) {
+  const gap = timelineGap()
+  if (delta < 0 && gap > STICK_SLACK_PX) {
     stopStickToBottom()
-  } else if (!state.stickToBottom && delta > 0 && timelineGap() <= RESTICK_GAP_PX) {
-    upwardDrift = 0
+  } else if (!state.stickToBottom && delta > 0 && gap <= RESTICK_GAP_PX) {
     state.stickToBottom = true
     state.pendingNewCount = 0
     watchTimelineGrowth()
@@ -4415,7 +4408,6 @@ async function sendMessage() {
   state.sending = true
   updateComposer()
   state.stickToBottom = true
-  upwardDrift = 0
   const optimistic = insertOptimisticUser(text)
   try {
     await api("/messages", { method: "POST", body: { text } })
@@ -4424,7 +4416,6 @@ async function sendMessage() {
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
     state.stickToBottom = true
-    upwardDrift = 0
     scheduleStickToBottom()
     syncPending()
     updateComposer()
