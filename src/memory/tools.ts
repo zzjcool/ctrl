@@ -5,8 +5,10 @@ import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
   FOCUS_DISPATCH_KINDS,
+  FOCUS_KINDS,
   FOCUS_STATES,
   getFocus,
+  isFocusKind,
   isFocusState,
   normalizeBlockedRefs,
   transitionFocus,
@@ -14,6 +16,7 @@ import {
   type FocusEvidence,
   type FocusItem,
 } from "./focus.ts"
+import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { reinforceMemory } from "./decay.ts"
@@ -249,9 +252,14 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       "the chain oldest first. `parent` is a permanent belonging, not a wait: it is independent of `blocked_by`. " +
       "An evidence entry that is exactly a job id or a proposal id is stored as a {kind,id} reference. " +
       "`blocked_by` is what the item is waiting on: focus (another item id), job (a job id), proposal (a " +
-      "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp). " +
+      "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp), or " +
+      "condition (a check plus a target: signal, file, http or command). " +
       "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
       "`evidence` that unblocked you. " +
+      "`kind` marks a goal container: the scheduler never dispatches a goal that still has unsettled children, " +
+      "and the goal converges by itself once every child is done or dropped. " +
+      "`schedule` makes the item repeat: a standard 5-field cron (分 时 日 月 周, in UTC), a @hourly/@daily/@weekly " +
+      "alias, or `every 30m`. A done item with a schedule re-arms as blocked until the next run. " +
       "The scheduler hands `text` to the worker that picks this item up, so open it with a declaration of how the " +
       "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
       "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
@@ -299,7 +307,8 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           type: "array",
           description:
             "What the item is waiting on. Each entry is {kind:'focus',id}, {kind:'job',id}, " +
-            "{kind:'proposal',id}, {kind:'user',note} or {kind:'signal',name,until}.",
+            "{kind:'proposal',id}, {kind:'user',note}, {kind:'signal',name,until}, or " +
+            "{kind:'condition',check,target,expect}.",
           items: {
             type: "object",
             properties: {
@@ -308,6 +317,22 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
               note: { type: "string", description: "What you are waiting for from the user (kind user)." },
               name: { type: "string", description: "Signal name (kind signal)." },
               until: { type: "string", description: "ISO timestamp the signal is due at (kind signal)." },
+              check: {
+                type: "string",
+                enum: ["signal", "file", "http", "command"],
+                description:
+                  "How a condition is settled (kind condition): a pushed signal, an existing file, an HTTP GET, " +
+                  "or a whitelisted command that exits 0.",
+              },
+              target: {
+                type: "string",
+                description: "Signal name, file path, URL, or command line (kind condition).",
+              },
+              expect: {
+                type: "string",
+                description:
+                  "Optional expectation: a file content regex, an HTTP status/JSON field/regex, or nothing (kind condition).",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -324,6 +349,22 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           description:
             "How the scheduler should dispatch this item: delegate for a read-only or manual-merge item, " +
             "self-edit for a code change. Defaults to what the text declares.",
+        },
+        kind: {
+          type: "string",
+          enum: [...FOCUS_KINDS],
+          description:
+            "goal marks a parent container that converges on its children and is never dispatched while one of " +
+            "them is unsettled. task marks an ordinary unit of work.",
+        },
+        schedule: {
+          type: "string",
+          description:
+            "Repeat this item: a 5-field cron in UTC ('0 9 * * 1'), @hourly/@daily/@weekly, or 'every 30m'.",
+        },
+        clear_schedule: {
+          type: "boolean",
+          description: "Set true to drop the schedule so a done item stays done.",
         },
         repo: {
           type: "string",
@@ -346,6 +387,17 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       const rawState = typeof args.state === "string" ? args.state.trim() : undefined
       if (rawState !== undefined && rawState !== "" && !isFocusState(rawState)) {
         return { ok: true, output: `unknown state "${rawState}": use one of ${FOCUS_STATES.join(", ")}` }
+      }
+      const rawKind = typeof args.kind === "string" ? args.kind.trim() : undefined
+      if (rawKind !== undefined && rawKind !== "" && !isFocusKind(rawKind)) {
+        return { ok: true, output: `unknown kind "${rawKind}": use one of ${FOCUS_KINDS.join(", ")}` }
+      }
+      const rawSchedule = typeof args.schedule === "string" ? args.schedule.trim() : undefined
+      if (rawSchedule !== undefined && rawSchedule !== "" && !isValidSchedule(rawSchedule)) {
+        return {
+          ok: true,
+          output: `focus_set failed: unknown schedule "${rawSchedule}" (5-field cron in UTC, @hourly/@daily/@weekly, or every 30m)`,
+        }
       }
       try {
         const evidence = Array.isArray(args.evidence) ? (args.evidence as FocusEvidence[]) : undefined
@@ -375,6 +427,9 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(reason !== undefined ? { reason } : {}),
           ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
           ...(typeof args.dispatch_kind === "string" ? { dispatchKind: args.dispatch_kind } : {}),
+          ...(rawKind !== undefined && rawKind !== "" ? { kind: rawKind } : {}),
+          ...(rawSchedule !== undefined && rawSchedule !== "" ? { schedule: rawSchedule } : {}),
+          ...(args.clear_schedule === true ? { clearSchedule: true } : {}),
           ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),

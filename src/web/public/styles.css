@@ -1715,6 +1715,49 @@ body {
   color: var(--fg-faint);
 }
 
+.focus-goal {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.focus-goal-count {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+}
+
+.focus-chain-toggle {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.focus-chain-toggle:hover {
+  color: var(--fg-body);
+  border-color: var(--accent);
+}
+
+.focus-schedule {
+  grid-column: 2 / -1;
+  padding-top: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+  word-break: break-word;
+}
+
 .focus-blocked,
 .focus-why {
   grid-column: 2 / -1;
