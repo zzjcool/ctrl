@@ -242,7 +242,15 @@ it moves nothing. Same-language buttons are one column, not 19 (§8.1).
    `src/web/public/icons.js` so the client has no runtime icon dependency; the generator is
    documented in that file's commit.
 2. The icon body is 18x18 inside a transparent 24x24 frame (`span.icon`), stroke weight 1.5,
-   `currentColor` only. An icon never stands in for text, and never appears alone as decoration.
+   `currentColor` only, and never alone as decoration. A short status label may be carried by its
+   icon instead of by the word itself. Where a pointer can hover, the icon stands there and the
+   word returns as the hover hint. On a touch screen, where no hint can be summoned, the icon still
+   stands there alone and the word becomes the icon's accessible name — a label that comes back as
+   text on a phone is a defect, because the phone would then draw the icon and the word together.
+   The hint lives in one block, `@media (hover: hover) and (pointer: fine)`, so a device that
+   cannot summon it never renders its surface. Only a label short enough to be a name may become
+   an icon: a long sentence — a message body, a thought, a proposal explanation, an input
+   placeholder, the empty-state line — never does.
 3. No text glyphs as icons: `☰ ✕ × ＋ ↑ ⊙ ⌄` in markup are a defect, not a shortcut.
 
 ## 7. Tokens (the enforced contract)
