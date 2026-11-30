@@ -106,6 +106,8 @@ interface Harness {
   pendingText: () => string
   pendingIcon: () => string
   pendingElapsed: () => string
+  pendingRate: () => string
+  pendingRatePresent: () => boolean
   pendingPhase: () => string
   advance: (ms: number) => void
   intervalCount: () => number
@@ -187,7 +189,7 @@ function harness(): Harness {
     applyTurn: (turn: unknown) => void
     applyStreamFrame: (frame: unknown) => void
     TURN_PHASES: Record<string, { label: string; icon: string }>
-    pendingLine: () => { root: FakeNode; icon: FakeNode; text: FakeNode; elapsed: FakeNode } | null
+    pendingLine: () => { root: FakeNode; icon: FakeNode; text: FakeNode; elapsed: FakeNode; rate: FakeNode } | null
   }
 
   const api = factory(
@@ -232,6 +234,8 @@ function harness(): Harness {
     pendingText: () => line()?.text.textContent ?? "",
     pendingIcon: () => line()?.icon.innerHTML ?? "",
     pendingElapsed: () => line()?.elapsed.textContent ?? "",
+    pendingRate: () => line()?.rate.textContent ?? "",
+    pendingRatePresent: () => rows.find("pending-rate") !== null,
     pendingPhase: () => line()?.root.dataset.phase ?? "",
     normalize: (turn: unknown) => api.normalizeTurn(turn),
     advance: (ms: number) => {
@@ -448,4 +452,97 @@ test("switching phase keeps the same row and a fast transition instead of a flas
   const iconBlock = /\.pending-icon \{[^}]*\}/.exec(styles)
   assert.ok(iconBlock !== null)
   assert.match(iconBlock[0], /transition: color var\(--motion-fast\) ease;/)
+})
+
+test("a completed step's tokens over its own generating window reads as a real rate", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingElapsed(), "0s", "the duration keeps its own node")
+  assert.equal(ui.pendingRate(), "· 38 tok/s", "380 tokens over 10s is 38 tok/s")
+  assert.equal(ui.pendingRatePresent(), true)
+
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 421, generatingMs: 10_000, steps: 3 },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingRate(), "· 42 tok/s", "the next step replaces the reading instead of adding to it")
+  assert.equal(ui.rows.children.length, 1, "one row carries the duration and the rate together")
+})
+
+test("no generating window means no rate segment in the row at all", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 380, generatingMs: 0, steps: 0 },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingElapsed(), "0s", "the duration still stands on its own")
+  assert.equal(ui.pendingRatePresent(), false, "a zero window draws nothing, not 0 and not a dash")
+
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" }
+  ui.syncPending()
+  assert.equal(ui.pendingRatePresent(), false, "a turn that never streamed carries no rate")
+  assert.equal(ui.pendingText(), "等模型返回", "the seven labels are untouched")
+  assert.equal(ui.rows.find("pending-rate"), null)
+})
+
+test("the rate is tabular so a rising number does not shake the line", () => {
+  const block = /\.pending-rate \{[^}]*\}/.exec(styles)
+  assert.ok(block !== null, "the rate has a rule of its own")
+  assert.match(block[0], /font-variant-numeric: tabular-nums;/, "§3: numerals do not jitter")
+  assert.match(block[0], /color: var\(--fg-dim\);/, "it reads as the duration beside it")
+  const clientside = sliceFrom("function pendingRateOf(", "function isTurnUsage(")
+  assert.match(clientside, /Math\.round\(usage\.outputTokens \/ \(usage\.generatingMs \/ 1000\)\)/, "the reading is tokens over seconds")
+})
+
+test("a settled turn leaves no rate behind", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingRatePresent(), true)
+
+  ui.state.turn = { running: false, phase: "done" }
+  ui.syncPending()
+  assert.equal(ui.rows.children.length, 0, "the row leaves with the turn")
+  assert.equal(ui.pendingRatePresent(), false, "and so does its rate")
+  assert.equal(domText(ui.rows).includes("tok/s"), false, "nothing in the transcript keeps counting")
+})
+
+function domText(node: FakeNode): string {
+  return [node.textContent, ...node.children.map(domText)].join(" ")
+}
+
+test("usage is whitelisted on the way in and only a running turn keeps it", () => {
+  const ui = harness()
+  const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2 }
+  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage }), {
+    running: true,
+    phase: "writing",
+    usage,
+  }, "a live reading survives the client whitelist")
+  assert.deepEqual(ui.normalize({ running: false, phase: "done", usage }), { running: false }, "a settled turn drops it")
+  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 380, generatingMs: 0, steps: 1 } }), {
+    running: true,
+    phase: "writing",
+  }, "a zero window is not a reading")
+  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage: { outputTokens: "380", generatingMs: 10_000, steps: 1 } }), {
+    running: true,
+    phase: "writing",
+  }, "a string is not a token count")
 })

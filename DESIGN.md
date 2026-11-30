@@ -446,6 +446,13 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 8. Time on screen is a display value, not a network value. A running duration ticks locally every
    second from the timestamp the server already sent, while the reconcile poll keeps its own floor;
    the poll's interval is a cost decision and must never be mistaken for the display's precision.
+   The running line may also carry the turn's real output rate, right after that duration. It is a
+   measured value, not a display tick: the client draws it only when the server sent both a token
+   count and the window those tokens were generated in, it covers finished steps only, and it
+   stands still between them — a number that decays while the next step warms up is a guess wearing
+   a decimal point. With no window, or one of zero, the segment is not drawn at all: no `0` and no
+   `—`. It takes the duration's own grey and `tabular-nums`, so a rising count does not shake the
+   line it stands on.
 
 ## 9. Acceptance
 

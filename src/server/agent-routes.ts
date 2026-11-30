@@ -607,6 +607,9 @@ async function runTurnBody(
       onPhase: (phase, tool) => {
         ctx.turns.setPhase(LOG_ID, phase, tool)
       },
+      onTurnUsage: (usage) => {
+        ctx.turns.setUsage(LOG_ID, usage)
+      },
       onLogAppend: () => {
         ctx.eventBus?.publish("events.append", { seq: log.events().length })
       },

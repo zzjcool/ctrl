@@ -1197,6 +1197,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.pending-rate {
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .thinking {
   padding-left: var(--space-3);
 }
