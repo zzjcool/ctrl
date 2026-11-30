@@ -389,9 +389,12 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    disclosure onto base. Every duration outside the `prefers-reduced-motion` block is one of these
    tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms`, and a
    bare `120ms` anywhere else inside a rule fails `tests/unit/design-guard.test.ts`.
-6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot and a
-   loading skeleton breathe at it. It is a period, not a third one-shot register — nothing is
-   revealed at that speed.
+6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot, the
+   phase mark on the running turn and a loading skeleton breathe at it. It is a period, not a third
+   one-shot register — nothing is revealed at that speed. The running turn's line is the one place a
+   turn stage is spoken: its phase mark (an icon, §6) always stands beside the words for the stage the
+   turn is in, so the mark never carries the message alone, and the words change at `--motion-fast`
+   rather than flashing from one stage to the next.
 7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
    `--line-strong`, breathing at `--motion-pulse`. Four rules:
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that
