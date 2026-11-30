@@ -35,7 +35,7 @@ async function mustGit(repo: string, args: string[]): Promise<string> {
 }
 
 const APP = "src/web/public/app.js"
-const SERVER = "src/server/server.ts"
+const SERVER = "src/server/routes.ts"
 const TEST_FILE = "tests/unit/x.test.ts"
 
 async function makeRepo(): Promise<string> {
@@ -161,7 +161,7 @@ test("a branch whose tree already matches main is no_changes, not green", async 
     new RegExp(`self-edit ${proposal.id}: .*same tree as main at ${mainSha}`),
   )
   assert.match(warnings.join("\n"), /no_changes \(duplicate\)/)
-  assert.equal(await readFile(path.join(repo, "src/server/server.ts"), "utf8"), "export const server = 1\n")
+  assert.equal(await readFile(path.join(repo, SERVER), "utf8"), "export const server = 1\n")
 })
 
 test("a branch with a real change against main still turns green", async () => {
@@ -178,7 +178,7 @@ test("a branch with a real change against main still turns green", async () => {
   assert.equal(proposal.status, "open")
   assert.equal(proposal.reason, "green")
   assert.equal(proposal.error, undefined)
-  assert.match(String(proposal.diffstat), /src\/server\/server\.ts/)
+  assert.match(String(proposal.diffstat), /src\/server\/routes\.ts/)
   assert.doesNotMatch(warnings.join("\n"), /duplicate/)
 })
 

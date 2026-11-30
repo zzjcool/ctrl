@@ -201,9 +201,16 @@ test("the protected list keeps directory prefixes and exact files apart", () => 
   assert.deepEqual(PROTECTED_DIRS, ["src/selfedit/", ".pi/"])
   assert.deepEqual(PROTECTED_FILES, [
     "scripts/experience.mjs",
+    "scripts/verify-boot.mjs",
+    "src/cli/index.ts",
     "src/jobs/runner.ts",
+    "src/jobs/store.ts",
+    "src/memory/merge-audit.ts",
+    "src/memory/pending-edits.ts",
+    "src/memory/post-boot-failed.ts",
     "src/memory/proposals.ts",
     "src/server/auto-apply.ts",
+    "src/server/server.ts",
     "src/server/ui-only-scope.ts",
   ])
 
@@ -221,8 +228,8 @@ test("the protected list keeps directory prefixes and exact files apart", () => 
   }
 
   const neighbours = [
-    "src/jobs/store.ts",
     "src/jobs/runner-helper.ts",
+    "src/jobs/store-old.ts",
     "src/jobs/runner.ts.bak",
     "src/jobs/runner.ts/extra.ts",
     "src/server/auto-apply-extra.ts",
@@ -254,7 +261,7 @@ test("paths are normalized before matching so hand written and diff forms agree"
   assert.equal(normalizePath("  ./src//jobs/runner.ts  "), "src/jobs/runner.ts")
   assert.equal(normalizePath(""), "")
 
-  const listing = "M\t./src/jobs/runner.ts\nA\ta/src/server/auto-apply.ts\nM\tsrc/jobs/store.ts\n"
+  const listing = "M\t./src/jobs/runner.ts\nA\ta/src/server/auto-apply.ts\nM\tsrc/jobs/runner-helper.ts\n"
   assert.deepEqual(
     protectedHits(parseNameStatus(listing)).map((hit) => hit.file),
     ["src/jobs/runner.ts", "src/server/auto-apply.ts"],
@@ -268,13 +275,28 @@ test("paths are normalized before matching so hand written and diff forms agree"
     "touches src/jobs/runner.ts, which the gate depends on (manual merge required, not apply_proposal)",
     "touches .pi/** (.pi/settings.json)",
   ])
-  assert.equal(protectedViolations(parseNameStatus("M\tsrc/jobs/store.ts\n")).length, 0)
+  assert.equal(protectedViolations(parseNameStatus("M\tsrc/jobs/runner-helper.ts\n")).length, 0)
 
-  const plain = manualMergeDecision(parseNameStatus("M\tsrc/jobs/store.ts\n"))
-  assert.deepEqual(plain, { manual: false, files: [], notice: "" })
+  const plain = manualMergeDecision(parseNameStatus("M\tsrc/jobs/runner-helper.ts\n"))
+  assert.deepEqual(plain, { manual: false, files: [], notice: "", tier: 1 })
+
+  const uiOnly = manualMergeDecision(parseNameStatus("M\tsrc/web/public/app.js\n"))
+  assert.deepEqual(uiOnly, { manual: false, files: [], notice: "", tier: 0 })
+
+  const freshTests = manualMergeDecision(parseNameStatus("A\ttests/unit/brand-new.test.ts\n"))
+  assert.equal(freshTests.tier, 0)
+
+  const editedTests = manualMergeDecision(parseNameStatus("M\ttests/unit/markdown.test.ts\n"))
+  assert.equal(editedTests.tier, 1)
+
+  const protectedStore = manualMergeDecision(parseNameStatus("M\tsrc/jobs/store.ts\n"))
+  assert.equal(protectedStore.manual, true)
+  assert.equal(protectedStore.tier, 2)
+  assert.deepEqual(protectedStore.files, ["src/jobs/store.ts"])
 
   const both = manualMergeDecision(parseNameStatus("M\tsrc/jobs/runner.ts\nM\t.pi/x.json\n"))
   assert.equal(both.manual, true)
+  assert.equal(both.tier, 2)
   assert.deepEqual(both.files, ["src/jobs/runner.ts", ".pi/x.json"])
 
   const scripts = manualMergeDecision(
@@ -363,7 +385,7 @@ test("a diff that edits src/jobs/runner.ts is manual, and the wake text names th
   assert.equal(getProposal(db, proposal.id)?.status, "open")
 })
 
-test("a diff that edits src/jobs/store.ts is not manual and still merges", async () => {
+test("the completed tier 2 set turns src/jobs/store.ts into a manual merge", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = new SelfEditGate({
@@ -380,11 +402,38 @@ test("a diff that edits src/jobs/store.ts is not manual and still merges", async
   await seedBranch(repo, "self/store", { "src/jobs/store.ts": "export const store = 2\n" })
   seedProposal(db, "store", "self/store")
 
-  assert.equal(manualMergeDecision(parseNameStatus("M\tsrc/jobs/store.ts\n")).manual, false)
+  const decision = manualMergeDecision(parseNameStatus("M\tsrc/jobs/store.ts\n"))
+  assert.equal(decision.manual, true)
+  assert.equal(decision.tier, 2)
   const reply = await tool.execute({ id: "store" }, toolContext(repo))
+  assert.equal(reply.ok, false)
+  assert.ok(reply.output.includes("src/jobs/store.ts"), reply.output)
+  assert.ok(reply.output.includes(MANUAL_MERGE_NOTE), reply.output)
+  assert.equal(await mainCommits(repo), 1)
+  assert.equal(await readFile(path.join(repo, "src", "jobs", "store.ts"), "utf8"), BASE["src/jobs/store.ts"])
+})
+
+test("an unprotected neighbour still merges", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const gate = new SelfEditGate({
+    repoRoot: repo,
+    runner: fakeRunner(),
+    db,
+    verifyCommands: ["true"],
+    worktree: false,
+    now: () => NOW,
+    restart: () => {},
+    warn: () => {},
+  })
+  const tool = createApplyProposalTool({ gate })
+  await seedBranch(repo, "self/helper", { "src/jobs/runner-helper.ts": "export const helper = 2\n" })
+  seedProposal(db, "helper", "self/helper")
+
+  const reply = await tool.execute({ id: "helper" }, toolContext(repo))
   assert.equal(reply.ok, true, reply.output)
   assert.equal(await mainCommits(repo), 2)
-  assert.equal(await readFile(path.join(repo, "src", "jobs", "store.ts"), "utf8"), "export const store = 2\n")
+  assert.equal(await readFile(path.join(repo, "src", "jobs", "runner-helper.ts"), "utf8"), "export const helper = 2\n")
 })
 
 test("only the exact file is protected, so close neighbours still merge", async () => {
@@ -394,7 +443,7 @@ test("only the exact file is protected, so close neighbours still merge", async 
     repoRoot: repo,
     runner: fakeRunner(),
     db,
-    verifyCommands: ["true"],
+    verifyCommands: ["true", "true", "true", "true"],
     worktree: false,
     now: () => NOW,
     restart: () => {},
@@ -427,7 +476,7 @@ test("each of the five gate dependencies is refused with its own path", async ()
     repoRoot: repo,
     runner: fakeRunner(),
     db,
-    verifyCommands: ["true"],
+    verifyCommands: ["true", "true", "true", "true"],
     worktree: false,
     now: () => NOW,
     restart: () => {},

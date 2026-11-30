@@ -8,15 +8,36 @@ export const PROTECTED_DIRS = ["src/selfedit/", ".pi/"]
 
 export const PROTECTED_FILES = [
   "scripts/experience.mjs",
+  "scripts/verify-boot.mjs",
+  "src/cli/index.ts",
   "src/jobs/runner.ts",
+  "src/jobs/store.ts",
+  "src/memory/merge-audit.ts",
+  "src/memory/pending-edits.ts",
+  "src/memory/post-boot-failed.ts",
   "src/memory/proposals.ts",
   "src/server/auto-apply.ts",
+  "src/server/server.ts",
   "src/server/ui-only-scope.ts",
 ]
 
 export const MANUAL_MERGE_NOTE = "manual merge required, not apply_proposal"
 
 export const TESTS_PREFIX = "tests/"
+
+export const TIER0_DIRS = ["src/web/public/"]
+
+export const TIER0_NEW_TESTS_PREFIX = "tests/"
+
+export const AUTONOMY_TIERS: readonly AutonomyTier[] = [0, 1, 2]
+
+export type AutonomyTier = 0 | 1 | 2
+
+export const TIER_NOTES: Record<AutonomyTier, string> = {
+  0: "tier 0: src/web/public/**, root Markdown and newly added files under tests/** merge automatically after four green slots plus the experience run",
+  1: "tier 1: every other non-protected path needs an independent reviewer before the merge queue will take it",
+  2: "tier 2: the protected self-bootstrap paths stay a manual outer merge",
+}
 
 export interface DiffEntry {
   status: string
@@ -35,6 +56,7 @@ export interface ManualMergeDecision {
   manual: boolean
   files: string[]
   notice: string
+  tier: AutonomyTier
 }
 
 export function normalizePath(file: string): string {
@@ -88,6 +110,14 @@ export function protectedHits(entries: DiffEntry[]): ProtectedHit[] {
   return hits
 }
 
+export function protectedListText(): string {
+  return [...PROTECTED_DIRS.map((dir) => `${dir}**`), ...PROTECTED_FILES].join(", ")
+}
+
+export function autonomyTierHint(): string {
+  return AUTONOMY_TIERS.map((tier) => TIER_NOTES[tier]).join("; ")
+}
+
 export function manualMergeDecision(
   entries: DiffEntry[],
   before?: string,
@@ -98,7 +128,43 @@ export function manualMergeDecision(
   if (scripts) reasons.push("changes the package.json scripts field")
   const files = protectedHits(entries).map((hit) => hit.file)
   if (scripts && !files.includes(PACKAGE_JSON)) files.push(PACKAGE_JSON)
-  return { manual: reasons.length > 0, files, notice: reasons.join("; ") }
+  const manual = reasons.length > 0
+  return { manual, files, notice: reasons.join("; "), tier: manual ? 2 : nonManualTier(entries) }
+}
+
+export function classifyAutonomyTier(
+  entries: DiffEntry[],
+  before?: string,
+  after?: string,
+): AutonomyTier {
+  return manualMergeDecision(entries, before, after).tier
+}
+
+export function rootMarkdown(file: string): boolean {
+  const normalized = normalizePath(file)
+  if (!normalized.endsWith(".md")) return false
+  return !normalized.includes("/")
+}
+
+export function tier0Entry(entry: DiffEntry): boolean {
+  const from = normalizePath(entry.from)
+  const to = normalizePath(entry.to)
+  if (entry.status.startsWith("A") && from.startsWith(TIER0_NEW_TESTS_PREFIX) && to.startsWith(TIER0_NEW_TESTS_PREFIX)) {
+    return true
+  }
+  if (entry.status.startsWith("D")) return false
+  for (const file of [from, to]) {
+    if (file === "") continue
+    if (TIER0_DIRS.some((dir) => file.startsWith(dir))) continue
+    if (rootMarkdown(file)) continue
+    return false
+  }
+  return true
+}
+
+function nonManualTier(entries: DiffEntry[]): AutonomyTier {
+  if (entries.length === 0) return 1
+  return entries.every(tier0Entry) ? 0 : 1
 }
 
 export function parseNameStatus(text: string): DiffEntry[] {
@@ -171,6 +237,8 @@ export function scriptsChanged(before: string | undefined, after: string | undef
 
 export const APPLY_PROPOSAL_TOOL = "apply_proposal"
 
+export const REVERIFY_PROPOSAL_TOOL = "reverify_proposal"
+
 export interface ApplyProposalToolOptions {
   gate: SelfEditGate
 }
@@ -179,18 +247,23 @@ function schema(properties: Record<string, unknown>, required: string[] = []): J
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+function protectedDescription(): string {
+  return (
+    "It only merges a proposal that is still open, whose typecheck/unit/e2e/contract results are all green and " +
+    `whose diff stays out of the protected paths (${protectedListText()}), the package.json scripts ` +
+    "field and deletions under tests/**, on a clean workspace. A diff that touches a gate dependency is a manual " +
+    "merge for the outer layer, not an apply_proposal merge. "
+  )
+}
+
 export function createApplyProposalTool(opts: ApplyProposalToolOptions): ToolSpec {
   const { gate } = opts
   return {
     name: APPLY_PROPOSAL_TOOL,
     description:
       "Apply one of your own self-edit proposals: merge its branch into the base branch with a merge commit and " +
-      "restart ctrl, so the change becomes the running code. It only merges a proposal that is still open, whose " +
-      "typecheck/unit/e2e/contract results are all green and whose diff stays out of the protected paths " +
-      "(src/selfedit/**, .pi/** and the gate dependencies scripts/experience.mjs, src/jobs/runner.ts, " +
-      "src/memory/proposals.ts, src/server/auto-apply.ts, src/server/ui-only-scope.ts, the package.json scripts " +
-      "field and deletions under tests/**) on a clean workspace. A diff that touches a gate dependency is a manual " +
-      "merge for the outer layer, not an apply_proposal merge. " +
+      "restart ctrl, so the change becomes the running code. " +
+      protectedDescription() +
       "Anything else is refused with the reason. Proposals come from self_edit.",
     parameters: schema(
       {
@@ -208,6 +281,36 @@ export function createApplyProposalTool(opts: ApplyProposalToolOptions): ToolSpe
         const proposal = await gate.apply(id)
         gate.scheduleRestart()
         return { ok: true, output: `applied ${proposal.id} — restarting` }
+      } catch (error) {
+        return { ok: false, output: errorMessage(error) }
+      }
+    },
+  }
+}
+
+export function createReverifyProposalTool(opts: ApplyProposalToolOptions): ToolSpec {
+  const { gate } = opts
+  return {
+    name: REVERIFY_PROPOSAL_TOOL,
+    description:
+      "Re-run the four verification slots for one of your self-edit proposals in a fresh temporary worktree, so a " +
+      "proposal that failed once because of a flaky suite can become open again without touching the base branch. " +
+      "It answers the refreshed proposal and never merges anything.",
+    parameters: schema(
+      {
+        id: {
+          type: "string",
+          description: "Id of the proposal to re-verify, as listed by the console.",
+        },
+      },
+      ["id"],
+    ),
+    async execute(args): Promise<ToolResult> {
+      const id = typeof args.id === "string" ? args.id.trim() : ""
+      if (id === "") return { ok: false, output: "reverify_proposal requires a non-empty proposal id" }
+      try {
+        const proposal = await gate.reverify(id)
+        return { ok: true, output: `reverified ${proposal.id}: ${proposal.status}` }
       } catch (error) {
         return { ok: false, output: errorMessage(error) }
       }

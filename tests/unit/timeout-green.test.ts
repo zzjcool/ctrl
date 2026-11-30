@@ -255,7 +255,7 @@ test("a timeout_green ui-only proposal is merged without anyone calling apply", 
   const started = await rig.gate.start("recolor the composer pill")
   assert.equal(started.ok, true, started.output)
   await writeFile(path.join(rig.repo, "src", "web", "public", "app.js"), "export const style = 2\n", "utf8")
-  await writeFile(path.join(rig.repo, "tests", "unit", "x.test.ts"), "export const x = 2\n", "utf8")
+  await writeFile(path.join(rig.repo, "tests", "unit", "added.test.ts"), "export const x = 2\n", "utf8")
 
   const proposal = await rig.gate.handleExit({ id: started.jobId ?? "", code: 143 })
   assert.ok(proposal)
@@ -267,10 +267,8 @@ test("a timeout_green ui-only proposal is merged without anyone calling apply", 
   assert.equal((await gitStatusPorcelain(rig.repo)).stdout.trim(), "")
   assert.equal(await readFile(path.join(rig.repo, "src", "web", "public", "app.js"), "utf8"), "export const style = 2\n")
   assert.match(await mustGit(rig.repo, ["log", "-1", "--pretty=%s"]), /self-edit: merge self\//)
-  assert.match(
-    await mustGit(rig.repo, ["log", "-1", "--pretty=%s", proposal.branch]),
-    /\(worker timed out, green\)\n$/,
-  )
+  const mergedLog = await mustGit(rig.repo, ["log", "-1", "--pretty=%s", "HEAD^2"])
+  assert.match(mergedLog, /\(worker timed out, green\)\n$/, "the deleted self branch still shows its timeout marker in the merge history")
   assert.deepEqual(
     listProposals(rig.db).map((item) => [item.status, item.reason]),
     [["applied", "auto_applied"]],
@@ -303,7 +301,7 @@ test("a timeout_green proposal outside the ui-only scope stays open", async () =
   const rig = await autoApplyRig()
   const started = await rig.gate.start("rewrite the server")
   assert.equal(started.ok, true, started.output)
-  await writeFile(path.join(rig.repo, "src", "server", "server.ts"), "export const server = 2\n", "utf8")
+  await writeFile(path.join(rig.repo, "src", "server", "routes.ts"), "export const server = 2\n", "utf8")
 
   const proposal = await rig.gate.handleExit({ id: started.jobId ?? "", code: 143 })
   assert.ok(proposal)
@@ -311,7 +309,7 @@ test("a timeout_green proposal outside the ui-only scope stays open", async () =
   assert.equal(proposal.reason, "timeout_green")
   assert.equal(proposal.mergedCommit, undefined)
   assert.equal(await gitBranch(rig.repo), "main")
-  assert.equal(await readFile(path.join(rig.repo, "src", "server", "server.ts"), "utf8"), "export const server = 1\n")
-  assert.match(rig.warnings.join("\n"), /auto-apply .* skipped: touches src\/server\/server\.ts/)
+  assert.equal((await git(rig.repo, ["show", "main:src/server/routes.ts"])).ok, false)
+  assert.match(rig.warnings.join("\n"), /auto-apply .* skipped: tier 1 requires reviewer/)
   assert.equal(listProposals(rig.db).length, 1)
 })

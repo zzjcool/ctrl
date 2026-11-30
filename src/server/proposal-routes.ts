@@ -61,6 +61,13 @@ export async function handleProposalRoutes(
     return
   }
 
+  if (action === "reverify") {
+    const proposal = await guard(() => ctx.selfEdit.reverify(id))
+    notifyScheduler(ctx, "proposal")
+    sendJson(response, 200, { proposal })
+    return
+  }
+
   if (action === "discard") {
     const proposal = await guard(() => ctx.selfEdit.discard(id))
     try {
