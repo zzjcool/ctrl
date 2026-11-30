@@ -63,6 +63,7 @@ function panel(reply: { status: number; body: unknown } = { status: 200, body: {
     functionSource("messageOf"),
     'const FOCUS_API = "/api/focus"',
     functionSource("request"),
+    functionSource("parseFocusInput"),
     functionSource("addFocus"),
     "return { addFocus }",
   ].join("\n\n")
@@ -225,4 +226,80 @@ test("a declared accept survives, and an update never overwrites the stored one"
   } finally {
     h.close()
   }
+})
+
+test("a line ending in 等到 posts a blocked signal the server parks until that time", async () => {
+  const view = panel()
+  await view.add("整理周报，等到明天9点")
+  const post = view.sent[0]
+  assert.ok(post !== undefined)
+  const body = post.body as Record<string, any>
+  assert.equal(body.text, "整理周报")
+  assert.equal(body.state, "blocked")
+  assert.equal(body.blocked_by.length, 1)
+  assert.equal(body.blocked_by[0].kind, "signal")
+  assert.equal(body.blocked_by[0].name, "wait")
+  const due = Date.parse(body.blocked_by[0].until)
+  assert.ok(Number.isFinite(due) && due > Date.now(), "the wait lands in the future")
+  assert.equal(view.input.value, "", "a parsed line clears the input")
+
+  const h = harness()
+  try {
+    const created = await call(h, "POST", body)
+    assert.equal(created.status, 200, JSON.stringify(created.json))
+    assert.equal(created.json.item.state, "blocked")
+    assert.equal(created.json.item.ready, false)
+    assert.equal(created.json.item.blockedBy[0].kind, "signal")
+    assert.equal(created.json.item.blockedBy[0].met, false)
+  } finally {
+    h.close()
+  }
+})
+
+test("等确认、等 job and 定时 ride the same line and reach the same fields the tool writes", async () => {
+  const confirm = panel()
+  await confirm.add("发版，等用户确认")
+  assert.deepEqual((confirm.sent[0] as Sent).body, {
+    text: "发版",
+    state: "blocked",
+    blocked_by: [{ kind: "user", note: "用户" }],
+  })
+
+  const job = panel()
+  await job.add("跟进构建 等 job 20261130T100102Z-104cd5")
+  assert.deepEqual((job.sent[0] as Sent).body, {
+    text: "跟进构建",
+    state: "blocked",
+    blocked_by: [{ kind: "job", id: "20261130T100102Z-104cd5" }],
+  })
+
+  const proposal = panel()
+  await proposal.add("合入后回归，等提案 20261130-180102")
+  assert.deepEqual((proposal.sent[0] as Sent).body, {
+    text: "合入后回归",
+    state: "blocked",
+    blocked_by: [{ kind: "proposal", id: "20261130-180102" }],
+  })
+
+  const repeat = panel()
+  await repeat.add("每日巡检，定时 @daily")
+  assert.deepEqual((repeat.sent[0] as Sent).body, { text: "每日巡检", schedule: "@daily" })
+
+  const h = harness()
+  try {
+    const stored = await call(h, "POST", (repeat.sent[0] as Sent).body)
+    assert.equal(stored.status, 200, JSON.stringify(stored.json))
+    assert.equal(stored.json.item.schedule, "@daily")
+    assert.equal(stored.json.item.state, "open")
+  } finally {
+    h.close()
+  }
+})
+
+test("a wait the panel cannot read never leaves the box", async () => {
+  const view = panel()
+  await view.add("整理周报，等到下下周")
+  assert.equal(view.sent.length, 0, "an unreadable time is not posted")
+  assert.equal(view.toasts.length, 1)
+  assert.match(view.toasts[0] ?? "", /看不懂/u)
 })

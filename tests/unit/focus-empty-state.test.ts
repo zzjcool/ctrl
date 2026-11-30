@@ -54,7 +54,12 @@ test("the empty state is plain faint copy, never a second button or a glyph stan
     assert.equal(text.includes(glyph), false, `the empty state must not draw ${glyph} as an icon`)
   }
   const around = html.slice(Math.max(0, html.indexOf('id="focus-empty"') - 400), html.indexOf('id="focus-empty"'))
-  assert.equal(around.includes("<button"), false, "the guidance points at the field above, it does not add an entry point")
+  const buttons = around.match(/<button\b[^>]*>/gu) ?? []
+  assert.deepEqual(
+    buttons,
+    ['<button class="focus-submit" type="submit">'],
+    "the only control above the empty line is the field's own submit, clipped out of sight so a phone return key can use it",
+  )
   assert.equal(appJs.includes("focusEmpty.textContent"), false, "the copy lives in the markup, js only toggles visibility")
   assert.ok(appJs.includes("els.focusEmpty.hidden"), "the panel hides the empty state once a row exists")
 })

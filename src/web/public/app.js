@@ -2585,7 +2585,8 @@ function readFocusBlocked(value) {
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     if (!kind || !id) continue
-    refs.push({ kind, id, met: entry.met === true })
+    const detail = kind === "signal" && typeof entry.detail === "string" ? entry.detail.trim() : ""
+    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}) })
   }
   return refs
 }
@@ -2726,9 +2727,26 @@ function focusItemEl(item, depth) {
   }
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
   if (refs.length > 0) {
-    const waiting = refs
-      .map((ref) => (ref.kind === "condition" ? `条件 ${shortJobId(ref.id)}` : `${ref.kind} ${shortJobId(ref.id)}`))
-      .join(" · ")
+    const labelOf = (ref) => {
+      if (ref.kind === "condition") return `条件 ${shortJobId(ref.id)}`
+      if (ref.kind === "signal") {
+        const wait = /^in (\d+)ms$/u.exec(typeof ref.detail === "string" ? ref.detail : "")
+        if (wait) {
+          const ms = Number(wait[1])
+          const when =
+            ms < 3_600_000
+              ? `${Math.max(1, Math.round(ms / 60_000))} 分钟后`
+              : ms < 86_400_000
+                ? `${Math.round(ms / 3_600_000)} 小时后`
+                : `${Math.round(ms / 86_400_000)} 天后`
+          return when
+        }
+        return shortJobId(ref.id)
+      }
+      if (ref.kind === "user") return `${shortJobId(ref.id)} 确认`
+      return `${ref.kind} ${shortJobId(ref.id)}`
+    }
+    const waiting = refs.map((ref) => labelOf(ref)).join(" · ")
     row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
   }
   const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
@@ -2878,11 +2896,106 @@ async function cycleFocus(id) {
   }
 }
 
+function parseFocusInput(raw, now) {
+  const stamp = (date) => {
+    const two = (value) => String(value).padStart(2, "0")
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:00`
+  }
+  const waitDate = (text, base) => {
+    const day = /^(\d{1,2})(?:号|日)(?:\s*(\d{1,2})(?:点|时|:|：)(\d{2})?)?$/u.exec(text)
+    const clock = /^(?:今天|明天|后天)?\s*(\d{1,2})(?:点|时|:|：)(\d{2})?$/u.exec(text)
+    const match = day || clock
+    if (!match) return null
+    const date = new Date(base.getTime())
+    date.setSeconds(0, 0)
+    if (day) {
+      const wanted = Number(day[1])
+      date.setDate(1)
+      if (wanted < base.getDate()) date.setMonth(date.getMonth() + 1)
+      date.setDate(wanted)
+    } else if (text.startsWith("明天")) {
+      date.setDate(date.getDate() + 1)
+    } else if (text.startsWith("后天")) {
+      date.setDate(date.getDate() + 2)
+    }
+    date.setHours(Number(match[day ? 2 : 1] ?? 9), Number(match[day ? 3 : 2] ?? 0), 0, 0)
+    if (date.getTime() <= base.getTime()) date.setDate(date.getDate() + 1)
+    return date
+  }
+  const clean = oneLine(raw)
+  if (!clean) return null
+  const split = /^(.*?)(?:，|,|\s+)等到\s*(\S.*?)$/u.exec(clean)
+  if (split) {
+    const date = waitDate(split[2].trim(), now instanceof Date ? now : new Date())
+    if (!date) return { error: `看不懂「${split[2].trim()}」：用 3号、明天9点 或 18:30` }
+    return {
+      text: split[1].trim(),
+      state: "blocked",
+      blocked_by: [{ kind: "signal", name: "wait", until: stamp(date) }],
+    }
+  }
+  const confirm = /^(.*?)(?:，|,|\s+)等\s*(\S.*?)确认$/u.exec(clean)
+  if (confirm) {
+    return { text: confirm[1].trim(), state: "blocked", blocked_by: [{ kind: "user", note: confirm[2].trim() }] }
+  }
+  const ref = /^(.*?)(?:，|,|\s+)等\s*(job|focus|提案|proposal)\s+(\S+)$/u.exec(clean)
+  if (ref) {
+    const kind = ref[2] === "job" ? "job" : ref[2] === "focus" ? "focus" : "proposal"
+    return { text: ref[1].trim(), state: "blocked", blocked_by: [{ kind, id: ref[3] }] }
+  }
+  const repeat = /^(.*?)(?:，|,|\s+)定时\s+(\S+)$/u.exec(clean)
+  if (repeat) return { text: repeat[1].trim(), schedule: repeat[2] }
+  return { text: clean }
+}
+
+let focusEnterHandled = false
+let focusComposedEnter = false
+
+function focusEnterKey(event) {
+  return event.key === "Enter" || event.keyCode === 13
+}
+
+function submitFocusForm(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault()
+  focusEnterHandled = true
+  void addFocus(els.focusInput.value)
+}
+
+function noteFocusComposition(event) {
+  if (focusEnterKey(event) && (event.isComposing || event.keyCode === 229)) focusComposedEnter = true
+}
+
+function focusFieldKey(event) {
+  if (!focusEnterKey(event)) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (focusComposedEnter) {
+    focusComposedEnter = false
+    return
+  }
+  if (focusEnterHandled) {
+    focusEnterHandled = false
+    return
+  }
+  if (els.focusForm && typeof els.focusForm.requestSubmit === "function") els.focusForm.requestSubmit()
+}
+
 async function addFocus(text) {
-  const clean = oneLine(text)
-  if (!clean) return
+  const parsed = parseFocusInput(text, new Date())
+  if (!parsed) return
+  if (parsed.error) {
+    toast(parsed.error)
+    return
+  }
+  if (!parsed.text) {
+    toast("先写要做什么，再写等到什么时候")
+    return
+  }
+  const body = { text: parsed.text }
+  if (parsed.state) body.state = parsed.state
+  if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
+  if (parsed.schedule) body.schedule = parsed.schedule
   try {
-    await request(FOCUS_API, { method: "POST", body: { text: clean } })
+    await request(FOCUS_API, { method: "POST", body })
     els.focusInput.value = ""
     await refreshFocus()
   } catch (error) {
@@ -4499,16 +4612,9 @@ function bind() {
     setPanelOpen(false)
   })
 
-  els.focusForm.addEventListener("submit", (event) => {
-    event.preventDefault()
-    void addFocus(els.focusInput.value)
-  })
-
-  els.focusInput.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return
-    event.preventDefault()
-    void addFocus(els.focusInput.value)
-  })
+  els.focusForm.addEventListener("submit", submitFocusForm)
+  els.focusInput.addEventListener("keydown", noteFocusComposition)
+  els.focusInput.addEventListener("keyup", focusFieldKey)
 
   const activateFocus = (target) => {
     if (target.closest("[data-job-id]")) return

@@ -45,10 +45,12 @@
                   id="focus-input"
                   type="text"
                   maxlength="200"
-                  placeholder="加一条，Enter 保存"
+                  placeholder="加一条，Enter 保存；等到、等确认、定时写在后面"
                   aria-label="新建 focus"
                   autocomplete="off"
+                  enterkeyhint="done"
                 />
+                <button class="focus-submit" type="submit">保存</button>
               </form>
               <ul class="focus-list" id="focus-list"></ul>
               <p class="panel-note" id="focus-more" hidden></p>
