@@ -666,6 +666,7 @@ function normalizeTurn(turn) {
     ...(phase === "tool" && typeof turn.tool === "string" && turn.tool !== "" ? { tool: turn.tool } : {}),
     ...(running && typeof turn.partial === "string" && turn.partial !== "" ? { partial: turn.partial } : {}),
     ...(running && typeof turn.thinking === "string" && turn.thinking !== "" ? { thinking: turn.thinking } : {}),
+    ...(running && isTurnUsage(turn.usage) ? { usage: turn.usage } : {}),
     ...(typeof turn.error === "string" && turn.error ? { error: turn.error } : {}),
     ...(turn.aborted === true ? { aborted: true } : {}),
   }
@@ -2111,10 +2112,11 @@ function buildPending() {
   icon.setAttribute("aria-hidden", "true")
   const text = el("span", "pending-text", "")
   const elapsed = el("span", "pending-elapsed", "")
+  const rate = el("span", "pending-rate", "")
   line.append(icon, text, elapsed)
   body.appendChild(line)
   row.append(time, body)
-  pendingLine = { root: line, icon, text, elapsed, phase: "", tool: "" }
+  pendingLine = { root: line, icon, text, elapsed, rate, phase: "", tool: "" }
   return row
 }
 
@@ -2129,6 +2131,8 @@ const TURN_PHASES = {
 }
 
 const PENDING_TICK_MS = 1000
+
+const PENDING_RATE_UNIT = "tok/s"
 
 let pendingTicker = 0
 
@@ -2158,6 +2162,23 @@ function pendingElapsedOf(turn, now) {
   return `${hours}h${String(minutes % 60).padStart(2, "0")}m`
 }
 
+function pendingRateOf(turn) {
+  const usage = turn && typeof turn.usage === "object" ? turn.usage : null
+  if (!usage || !isTurnUsage(usage)) return ""
+  return `${Math.round(usage.outputTokens / (usage.generatingMs / 1000))} ${PENDING_RATE_UNIT}`
+}
+
+function isTurnUsage(usage) {
+  if (!usage || typeof usage !== "object") return false
+  const tokens = usage.outputTokens
+  const generatingMs = usage.generatingMs
+  const steps = usage.steps
+  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return false
+  if (typeof generatingMs !== "number" || !Number.isFinite(generatingMs) || generatingMs <= 0) return false
+  if (typeof steps !== "number" || !Number.isFinite(steps) || steps < 1) return false
+  return true
+}
+
 function applyPendingLine() {
   if (!pendingLine) return
   const turn = state.turn && typeof state.turn === "object" ? state.turn : {}
@@ -2175,6 +2196,14 @@ function applyPendingLine() {
   }
   const elapsed = pendingElapsedOf(turn, Date.now())
   if (line.elapsed.textContent !== elapsed) line.elapsed.textContent = elapsed
+  const rate = pendingRateOf(turn)
+  if (rate === "") {
+    if (line.rate.parentNode !== null) line.rate.remove()
+    return
+  }
+  const rateLabel = `· ${rate}`
+  if (line.rate.textContent !== rateLabel) line.rate.textContent = rateLabel
+  if (line.rate.parentNode === null) line.root.appendChild(line.rate)
 }
 
 function stopPendingTicker() {

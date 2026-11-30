@@ -2,6 +2,7 @@ import { registerTask } from "./task-registry.ts"
 import { isTurnPhase, TURN_PHASES } from "./turn-phase.ts"
 import type { TurnPhase } from "./turn-phase.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
+import type { TurnUsage } from "../engine/turn-usage.ts"
 
 export { isTurnPhase, TURN_PHASES }
 export type { TurnPhase }
@@ -13,6 +14,7 @@ export interface TurnState {
   thinking?: string
   phase?: TurnPhase
   tool?: string
+  usage?: TurnUsage
   error?: string
   aborted?: boolean
 }
@@ -31,6 +33,7 @@ interface TurnEntry {
   thinking: string
   phase: TurnPhase
   tool: string
+  usage?: TurnUsage
   error?: string
   aborted: boolean
   abortReason: TurnAbortReason
@@ -98,6 +101,7 @@ export class TurnRegistry {
         entry.running = false
         entry.partial = ""
         entry.thinking = ""
+        entry.usage = undefined
         task.unregister()
         for (const hook of this.settledHooks) {
           try {
@@ -130,6 +134,20 @@ export class TurnRegistry {
     return true
   }
 
+  setUsage(sessionId: string, usage: TurnUsage): boolean {
+    const entry = this.entries.get(sessionId)
+    if (entry === undefined || !entry.running) return false
+    if (!Number.isFinite(usage.outputTokens) || !Number.isFinite(usage.generatingMs) || usage.generatingMs <= 0) {
+      return false
+    }
+    entry.usage = {
+      outputTokens: Math.max(0, Math.round(usage.outputTokens)),
+      generatingMs: Math.round(usage.generatingMs),
+      steps: Math.max(1, Math.round(usage.steps)),
+    }
+    return true
+  }
+
   abort(sessionId: string, reason: TurnAbortReason = DEFAULT_ABORT_REASON): boolean {
     const entry = this.entries.get(sessionId)
     if (!entry?.running) return false
@@ -158,6 +176,7 @@ export class TurnRegistry {
         ...(entry.tool !== "" ? { tool: entry.tool } : {}),
         ...(entry.partial !== "" ? { partial: entry.partial } : {}),
         ...(entry.thinking !== "" ? { thinking: entry.thinking } : {}),
+        ...(entry.usage !== undefined ? { usage: entry.usage } : {}),
       }
     }
     return {

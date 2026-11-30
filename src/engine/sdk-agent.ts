@@ -36,6 +36,8 @@ import type { TurnPhase } from "../server/turn-phase.ts"
 import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
+import { createTurnMeter } from "./turn-usage.ts"
+import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
 import type {
   LlmClient,
   LlmCompleteRequest,
@@ -123,6 +125,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   maxRecall?: number
   onDelta?: LlmDelta
   onPhase?: (phase: TurnPhase, tool?: string) => void
+  onTurnUsage?: (usage: TurnUsage) => void
   onLogAppend?: () => void
   onCompaction?: (record: CompactionRecord) => void
   signal?: AbortSignal
@@ -175,6 +178,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   const seqByEntry = new Map<string, number>()
   const pendingWrites: PendingLogWrite[] = []
   let usage: LlmUsage = zeroUsage()
+  const meter = createTurnMeter()
   let steps = 0
   let toolCalls = 0
   let compacted = false
@@ -254,12 +258,14 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
             if (info?.reset === true) resetStream(live)
             else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
             else pushStreamText(stream, live, text)
+            if (text !== "") meter.delta()
             opts.onPhase?.(info?.reset === true ? "retrying" : info?.kind === "thinking" ? "thinking" : "writing")
             opts.onDelta?.(text, info)
           })
         : opts.llm.complete(request)
     let response = await runOnce()
     usage = addUsage(usage, response.usage)
+    noteCompletedStep(meter, response.usage, opts.onTurnUsage)
     if (!compacting) {
       let attempts = 0
       while (attempts < MAX_EMPTY_ATTEMPTS - 1 && isEmptyAnswer(response)) {
@@ -270,6 +276,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
         opts.onDelta?.("", { reset: true })
         response = await runOnce()
         usage = addUsage(usage, response.usage)
+        noteCompletedStep(meter, response.usage, opts.onTurnUsage)
       }
       if (live !== undefined) pushStreamTextEnd(stream, live)
       if (isEmptyAnswer(response)) session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
@@ -1324,6 +1331,11 @@ export function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
     totalTokens: left.totalTokens + right.totalTokens,
     cacheReadTokens: (left.cacheReadTokens ?? 0) + (right.cacheReadTokens ?? 0),
   }
+}
+
+function noteCompletedStep(meter: TurnMeter, usage: LlmUsage, sink: ((usage: TurnUsage) => void) | undefined): void {
+  const rate = meter.finish(usage)
+  if (rate !== undefined) sink?.(rate)
 }
 
 function zeroUsage(): LlmUsage {
