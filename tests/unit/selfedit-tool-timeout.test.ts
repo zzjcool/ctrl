@@ -36,7 +36,17 @@ test("self_edit and apply_proposal carry a long timeout instead of the shared te
       selfEdit: fakeGate(),
     })
 
-    for (const name of ["self_edit", "apply_proposal", "reverify_proposal", "job_status", "delegate"]) {
+    const LONG_TOOLS = [
+      "self_edit",
+      "apply_proposal",
+      "reverify_proposal",
+      "job_status",
+      "delegate",
+      "job_continue",
+      "job_diff",
+      "job_cleanup",
+    ]
+    for (const name of LONG_TOOLS) {
       const tool = tools.find((candidate) => candidate.name === name)
       assert.ok(tool, `${name} must be advertised to the model`)
       assert.ok(
@@ -48,7 +58,7 @@ test("self_edit and apply_proposal carry a long timeout instead of the shared te
     const blocking = tools.find((tool) => tool.name === "job_status")
     assert.ok(blocking !== undefined && (blocking.timeoutMs ?? 0) >= 120_000, "job_status must be able to block for two minutes")
 
-    const short = tools.filter((tool) => !["self_edit", "apply_proposal", "reverify_proposal", "job_status", "delegate"].includes(tool.name))
+    const short = tools.filter((tool) => !LONG_TOOLS.includes(tool.name))
     for (const tool of short) {
       assert.equal(tool.timeoutMs, undefined, `${tool.name} should keep the shared timeout`)
     }

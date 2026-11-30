@@ -18,7 +18,7 @@ import {
   readJobLog,
   readJobMeta,
   readJobOutcome,
-  recordDelegateWorktree,
+  recordDelegateRefs,
 } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
@@ -440,7 +440,11 @@ export function createSchedulerDispatch(
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
       }
-      for (const warning of recordDelegateWorktree(wiring.agentHome, reply.id, isolation.worktree)) {
+      for (const warning of recordDelegateRefs(wiring.agentHome, reply.id, {
+        worktree: isolation.worktree,
+        branch: isolation.branch,
+        repoRoot: isolation.root,
+      })) {
         warn(`scheduler ${warning}`)
       }
       warn(
@@ -623,6 +627,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     agentHome: ensured.home,
     piBin: config.piBin ?? DEFAULT_PI_BIN,
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
+    usageDb: () => memory.handle(),
   })
 
   const stopSettingsPump = pumpQueueOnSettingsChange(runner)
@@ -1262,7 +1267,7 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
 
 const WAKE_AUDIT_SHOW = 5
 
-const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler"]
+const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker"]
 
 function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"

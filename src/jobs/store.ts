@@ -21,6 +21,36 @@ export const DEFAULT_STATUS_LIST = 10
 
 export type JobState = "queued" | "running" | "exited" | "failed" | "killed" | "lost"
 
+export interface JobUsage {
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  model?: string
+}
+
+export function countTokens(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.trunc(value))
+  if (typeof value === "bigint") return Math.max(0, Number(value))
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
+  return 0
+}
+
+export function normalizeJobUsage(value: unknown): JobUsage | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const candidate = value as Record<string, unknown>
+  const usage: JobUsage = {
+    calls: countTokens(candidate.calls),
+    promptTokens: countTokens(candidate.promptTokens),
+    completionTokens: countTokens(candidate.completionTokens),
+    cachedTokens: countTokens(candidate.cachedTokens),
+  }
+  const model = typeof candidate.model === "string" ? candidate.model.trim() : ""
+  if (model !== "") usage.model = model
+  if (usage.calls === 0 && usage.promptTokens + usage.completionTokens === 0) return undefined
+  return usage
+}
+
 export interface JobMeta {
   id: string
   task: string
@@ -35,6 +65,16 @@ export interface JobMeta {
   focusId?: string
 
   worktree?: string
+
+  branch?: string
+
+  repoRoot?: string
+
+  continuedFrom?: string
+
+  usageFrom?: number
+
+  usage?: JobUsage
 
   exitedAt?: string
   code?: number | null
@@ -150,6 +190,14 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
   if (typeof meta.worktree === "string" && meta.worktree !== "") record.worktree = meta.worktree
+  if (typeof meta.branch === "string" && meta.branch !== "") record.branch = meta.branch
+  if (typeof meta.repoRoot === "string" && meta.repoRoot !== "") record.repoRoot = meta.repoRoot
+  if (typeof meta.continuedFrom === "string" && meta.continuedFrom !== "") record.continuedFrom = meta.continuedFrom
+  if (typeof meta.usageFrom === "number" && Number.isFinite(meta.usageFrom) && meta.usageFrom >= 0) {
+    record.usageFrom = Math.floor(meta.usageFrom)
+  }
+  const usage = normalizeJobUsage(meta.usage)
+  if (usage !== undefined) record.usage = usage
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
@@ -194,6 +242,16 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId
     if (typeof candidate.worktree === "string" && candidate.worktree !== "") meta.worktree = candidate.worktree
+    if (typeof candidate.branch === "string" && candidate.branch !== "") meta.branch = candidate.branch
+    if (typeof candidate.repoRoot === "string" && candidate.repoRoot !== "") meta.repoRoot = candidate.repoRoot
+    if (typeof candidate.continuedFrom === "string" && candidate.continuedFrom !== "") {
+      meta.continuedFrom = candidate.continuedFrom
+    }
+    if (typeof candidate.usageFrom === "number" && Number.isFinite(candidate.usageFrom) && candidate.usageFrom >= 0) {
+      meta.usageFrom = Math.floor(candidate.usageFrom)
+    }
+    const usage = normalizeJobUsage(candidate.usage)
+    if (usage !== undefined) meta.usage = usage
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
@@ -224,6 +282,68 @@ export function recordDelegateWorktree(agentHome: string, id: string, worktree: 
     return [`could not record the worktree in the job meta: ${error instanceof Error ? error.message : String(error)}`]
   }
   return []
+}
+
+export interface DelegateRefs {
+  worktree?: string
+  branch?: string
+  repoRoot?: string
+}
+
+export function recordDelegateRefs(agentHome: string, id: string, refs: DelegateRefs): string[] {
+  if (refs.worktree === undefined) return []
+  const patch: Partial<Omit<JobMeta, "id">> = { worktree: refs.worktree }
+  if (refs.branch !== undefined) patch.branch = refs.branch
+  if (refs.repoRoot !== undefined) patch.repoRoot = refs.repoRoot
+  if (Object.keys(patch).length === 0) return []
+  try {
+    updateJobMeta(agentHome, id, patch)
+  } catch (error) {
+    return [`could not record the worktree refs in the job meta: ${error instanceof Error ? error.message : String(error)}`]
+  }
+  return []
+}
+
+export function jobSessionFiles(agentHome: string, id: string): string[] {
+  if (!isJobId(id)) return []
+  const dir = jobPaths(agentHome, id).piDir
+  let names: string[]
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
+  } catch {
+    return []
+  }
+  return names.map((name) => path.join(dir, name)).sort()
+}
+
+export function latestJobSession(agentHome: string, id: string): string | undefined {
+  let newest: { file: string; mtime: number } | undefined
+  for (const file of jobSessionFiles(agentHome, id)) {
+    let mtime: number
+    try {
+      mtime = statSync(file).mtimeMs
+    } catch {
+      continue
+    }
+    if (newest === undefined || mtime > newest.mtime) newest = { file, mtime }
+  }
+  return newest?.file
+}
+
+export function resolveJobSession(
+  agentHome: string,
+  id: string,
+  depth: number = 0,
+  visited: Set<string> = new Set(),
+): string | undefined {
+  if (visited.has(id)) return undefined
+  visited.add(id)
+  const own = latestJobSession(agentHome, id)
+  if (own !== undefined) return own
+  if (depth >= 64) return undefined
+  const parent = readJobMeta(agentHome, id)?.continuedFrom
+  if (parent === undefined || !isJobId(parent)) return undefined
+  return resolveJobSession(agentHome, parent, depth + 1, visited)
 }
 
 export function jobStart(meta: JobMeta): string {

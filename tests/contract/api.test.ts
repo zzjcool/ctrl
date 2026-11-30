@@ -695,6 +695,20 @@ test("GET /api/usage answers a zeroed window on a fresh ledger", async () => {
   assert.equal(week.json.days.length, 7)
 })
 
+test("GET /api/usage only adds the byKind split when the query asks for it", async () => {
+  const plain = await api("GET", "/api/usage?days=2")
+  assert.equal(plain.status, 200, plain.text)
+  assert.deepEqual(Object.keys(plain.json).sort(), ["days", "today", "total"])
+
+  const split = await api("GET", "/api/usage?days=2&byKind=1")
+  assert.equal(split.status, 200, split.text)
+  assert.deepEqual(Object.keys(split.json).sort(), ["byKind", "days", "today", "total"])
+  assert.deepEqual(split.json.byKind, { worker: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 } })
+  assert.deepEqual(split.json.today, plain.json.today)
+  assert.deepEqual(split.json.total, plain.json.total)
+  assert.deepEqual(split.json.days, plain.json.days)
+})
+
 test("GET /api/usage only accepts days between 1 and 90", async () => {
   for (const bad of ["abc", "0", "91", "-3", "1.5", "7days"]) {
     const reply = await api("GET", `/api/usage?days=${bad}`)
@@ -862,8 +876,20 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered eight tools with dev mode off and eleven once it is on", async () => {
-  const shared = ["delegate", "focus_set", "job_status", "job_stop", "recall", "remember", "search_context", "view_image"]
+test("the model is offered eleven tools with dev mode off and fourteen once it is on", async () => {
+  const shared = [
+    "delegate",
+    "focus_set",
+    "job_status",
+    "job_stop",
+    "job_continue",
+    "job_diff",
+    "job_cleanup",
+    "recall",
+    "remember",
+    "search_context",
+    "view_image",
+  ]
 
   const off = await api("POST", "/api/dev-mode", { devMode: false })
   assert.equal(off.status, 200, off.text)
@@ -875,8 +901,8 @@ test("the model is offered eight tools with dev mode off and eleven once it is o
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 8)
-  assert.deepEqual(offNames.slice().sort(), shared)
+  assert.equal(offNames.length, 11)
+  assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
   assert.equal(on.status, 200, on.text)
@@ -888,20 +914,26 @@ test("the model is offered eight tools with dev mode off and eleven once it is o
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 11)
-  assert.deepEqual(names.slice().sort(), [
-    "apply_proposal",
-    "delegate",
-    "focus_set",
-    "job_status",
-    "job_stop",
-    "recall",
-    "remember",
-    "reverify_proposal",
-    "search_context",
-    "self_edit",
-    "view_image",
-  ])
+  assert.equal(names.length, 14)
+  assert.deepEqual(
+    names.slice().sort(),
+    [
+      "apply_proposal",
+      "delegate",
+      "focus_set",
+      "job_cleanup",
+      "job_continue",
+      "job_diff",
+      "job_status",
+      "job_stop",
+      "recall",
+      "remember",
+      "reverify_proposal",
+      "search_context",
+      "self_edit",
+      "view_image",
+    ].sort(),
+  )
 
   const reset = await api("POST", "/api/dev-mode", { devMode: false })
   assert.equal(reset.status, 200, reset.text)

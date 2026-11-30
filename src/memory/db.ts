@@ -149,7 +149,8 @@ CREATE TABLE IF NOT EXISTS usage (
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   ms INTEGER NOT NULL DEFAULT 0,
   ok INTEGER NOT NULL DEFAULT 1,
-  cached_tokens INTEGER NOT NULL DEFAULT 0
+  cached_tokens INTEGER NOT NULL DEFAULT 0,
+  job_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
@@ -353,6 +354,9 @@ export function migrateUsageColumns(db: DatabaseSync): void {
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("cached_tokens")) db.exec("ALTER TABLE usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0")
+  if (!existing.has("job_id")) db.exec("ALTER TABLE usage ADD COLUMN job_id TEXT")
+  db.exec("CREATE INDEX IF NOT EXISTS usage_job ON usage(job_id)")
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS usage_job_kind_unique ON usage(job_id, kind) WHERE job_id IS NOT NULL")
 }
 
 export function ensureMergeAuditTable(db: DatabaseSync): void {

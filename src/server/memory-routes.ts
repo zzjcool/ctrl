@@ -27,7 +27,7 @@ import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
-import { USAGE_MAX_DAYS, usageSummary } from "../memory/usage.ts"
+import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
@@ -334,6 +334,11 @@ function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method
   }
   const raw = (url.searchParams.get("days") ?? "").trim()
   const days = raw === "" ? undefined : usageDays(raw)
+  if (url.searchParams.get("byKind") === "1") {
+    const db = requireMemoryDb(ctx)
+    sendJson(response, 200, usageSummaryByKind(db, days !== undefined ? { days } : {}))
+    return
+  }
   const db = requireMemoryDb(ctx)
   sendJson(response, 200, usageSummary(db, days !== undefined ? { days } : {}))
 }

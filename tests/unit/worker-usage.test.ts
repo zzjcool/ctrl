@@ -1,0 +1,213 @@
+import assert from "node:assert/strict"
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, test } from "node:test"
+import { DatabaseSync } from "node:sqlite"
+import { jobPaths } from "../../src/jobs/store.ts"
+import {
+  WORKER_USAGE_KIND,
+  collectJobUsage,
+  parseWorkerUsage,
+  readUsageSegment,
+  recordWorkerUsage,
+  usageEventOf,
+} from "../../src/jobs/usage.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { recordUsage, usageSummary, usageSummaryByKind } from "../../src/memory/usage.ts"
+
+const scratch: string[] = []
+const dbs: DatabaseSync[] = []
+
+after(async () => {
+  for (const db of dbs.splice(0)) {
+    try {
+      db.close()
+    } catch {
+
+    }
+  }
+  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+async function makeHome(): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "ctrl-worker-usage-"))
+  scratch.push(dir)
+  return dir
+}
+
+async function makeDb(home: string): Promise<DatabaseSync> {
+  const db = openMemoryDb(memoryDbPath(home))
+  dbs.push(db)
+  return db
+}
+
+function message(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    role: "assistant",
+    model: "deepseek-v4.1-flash",
+    usage: { input: 100, output: 20, cacheRead: 40, cacheWrite: 0, totalTokens: 160 },
+    ...overrides,
+  }
+}
+
+function line(event: Record<string, unknown>): string {
+  return JSON.stringify(event)
+}
+
+test("one assistant response is counted once even though turn_end repeats its usage", () => {
+  const body = message()
+  const text = [
+    line({ type: "session", id: "s" }),
+    line({ type: "message_start", message: body }),
+    line({ type: "message_end", message: body }),
+    line({ type: "turn_end", message: body, toolResults: [] }),
+    "not json at all",
+    '{"type":"message_end","message":',
+    line({ type: "message_end", message: message({ usage: { input: 0, output: 0, cacheRead: 0 } }) }),
+    line({ type: "message_end", message: { role: "toolResult", usage: { input: 5, output: 1 } } }),
+    line({ type: "agent_end", messages: [] }),
+  ].join("\n")
+  assert.deepEqual(parseWorkerUsage(text), {
+    calls: 1,
+    promptTokens: 100,
+    completionTokens: 20,
+    cachedTokens: 40,
+    model: "deepseek-v4.1-flash",
+  })
+  assert.equal(usageEventOf(line({ type: "turn_end", message: body })), undefined)
+  assert.deepEqual(usageEventOf(line({ type: "message_end", message: body })), {
+    calls: 1,
+    promptTokens: 100,
+    completionTokens: 20,
+    cachedTokens: 40,
+    model: "deepseek-v4.1-flash",
+  })
+})
+
+test("two turns add up, and a turn_end without a message_end still counts once", () => {
+  const first = message({ usage: { input: 10, output: 2, cacheRead: 1 } })
+  const second = message({ usage: { input: 30, output: 4, cacheRead: 0 }, responseModel: "response-model" })
+  const both = [
+    line({ type: "turn_start" }),
+    line({ type: "message_end", message: first }),
+    line({ type: "turn_end", message: first }),
+    line({ type: "turn_start" }),
+    line({ type: "message_end", message: second }),
+    line({ type: "turn_end", message: second }),
+  ].join("\n")
+  assert.deepEqual(parseWorkerUsage(both), {
+    calls: 2,
+    promptTokens: 40,
+    completionTokens: 6,
+    cachedTokens: 1,
+    model: "response-model",
+  })
+
+  const onlyTurnEnd = [
+    line({ type: "turn_start" }),
+    line({ type: "turn_end", message: message({ usage: { input: 7, output: 1, cacheRead: 0 } }) }),
+  ].join("\n")
+  assert.deepEqual(parseWorkerUsage(onlyTurnEnd), {
+    calls: 1,
+    promptTokens: 7,
+    completionTokens: 1,
+    cachedTokens: 0,
+    model: "deepseek-v4.1-flash",
+  })
+})
+
+test("a continuation only parses the new byte range of its own log", async () => {
+  const home = await makeHome()
+  const id = "20260303T000000Z-offset"
+  const paths = jobPaths(home, id)
+  await mkdir(paths.dir, { recursive: true })
+  const first = `${line({ type: "message_end", message: message({ usage: { input: 10, output: 1, cacheRead: 0 } }) })}\n`
+  await writeFile(paths.logPath, first)
+
+  const head = readUsageSegment(paths.logPath, 0)
+  assert.deepEqual(head.usage, { calls: 1, promptTokens: 10, completionTokens: 1, cachedTokens: 0, model: "deepseek-v4.1-flash" })
+  assert.equal(head.from, Buffer.byteLength(first, "utf8"))
+
+  await appendFile(paths.logPath, line({ type: "message_end", message: message({ usage: { input: 4, output: 2, cacheRead: 1 } }) }))
+  const partial = readUsageSegment(paths.logPath, head.from)
+  assert.equal(partial.usage, undefined, "an unfinished line is never counted")
+  assert.equal(partial.from, head.from)
+
+  await appendFile(paths.logPath, "\n")
+  const tail = collectJobUsage(home, id, head.from)
+  assert.deepEqual(tail.usage, { calls: 1, promptTokens: 4, completionTokens: 2, cachedTokens: 1, model: "deepseek-v4.1-flash" })
+  assert.ok(tail.from > head.from)
+})
+
+test("worker usage lands in the usage table once per job and kind", async () => {
+  const home = await makeHome()
+  const db = await makeDb(home)
+  const usage = { calls: 1, promptTokens: 100, completionTokens: 20, cachedTokens: 40, model: "m" }
+  recordWorkerUsage(db, "20260303T000000Z-usage1", usage)
+  recordWorkerUsage(db, "20260303T000000Z-usage1", usage)
+  recordUsage(db, { kind: "turn", promptTokens: 5, completionTokens: 1 })
+  recordUsage(db, { kind: "turn", jobId: "20260303T000000Z-usage1", promptTokens: 5, completionTokens: 1 })
+
+  const rows = db
+    .prepare("SELECT kind, job_id, prompt_tokens, completion_tokens, cached_tokens, model FROM usage ORDER BY kind")
+    .all() as Array<Record<string, unknown>>
+  assert.equal(rows.length, 3)
+  const worker = rows.filter((row) => row.kind === WORKER_USAGE_KIND)
+  assert.equal(worker.length, 1, "the same job is never billed twice")
+  assert.equal(worker[0]?.job_id, "20260303T000000Z-usage1")
+  assert.equal(worker[0]?.prompt_tokens, 100)
+  assert.equal(worker[0]?.completion_tokens, 20)
+  assert.equal(worker[0]?.cached_tokens, 40)
+  assert.equal(worker[0]?.model, "m")
+  assert.equal(WORKER_USAGE_KIND, "worker")
+})
+
+test("an older usage table gains job_id without losing its rows", async () => {
+  const home = await makeHome()
+  const file = memoryDbPath(home)
+  mkdirSync(path.dirname(file), { recursive: true })
+  const legacy = new DatabaseSync(file)
+  legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+  legacy.exec(
+    "CREATE TABLE usage (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, model TEXT, " +
+      "prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, " +
+      "ms INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1)",
+  )
+  legacy
+    .prepare("INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run("old-1", new Date().toISOString(), "turn", "m", 7, 1, 3, 1)
+  legacy.close()
+
+  const db = openMemoryDb(file)
+  dbs.push(db)
+  const columns = (db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>).map((row) => row.name)
+  assert.ok(columns.includes("job_id"))
+  assert.ok(columns.includes("cached_tokens"))
+  const kept = db.prepare("SELECT prompt_tokens FROM usage WHERE id = 'old-1'").get() as Record<string, unknown>
+  assert.equal(kept.prompt_tokens, 7)
+
+  recordWorkerUsage(db, "20260303T000000Z-legacy", { calls: 1, promptTokens: 4, completionTokens: 2, cachedTokens: 0 })
+  const worker = db.prepare("SELECT job_id FROM usage WHERE kind = 'worker'").get() as Record<string, unknown>
+  assert.equal(worker.job_id, "20260303T000000Z-legacy")
+})
+
+test("byKind splits the usage without changing the default summary shape", async () => {
+  const home = await makeHome()
+  const db = await makeDb(home)
+  recordUsage(db, { kind: "turn", promptTokens: 10, completionTokens: 2 })
+  recordUsage(db, { kind: "worker", jobId: "20260303T000000Z-bykind", promptTokens: 50, completionTokens: 5 })
+  recordWorkerUsage(db, "20260303T000000Z-bykind2", { calls: 1, promptTokens: 20, completionTokens: 1, cachedTokens: 0 })
+
+  const plain = usageSummary(db, { days: 3 })
+  assert.deepEqual(Object.keys(plain).sort(), ["days", "today", "total"])
+  assert.equal(plain.total.calls, 3)
+
+  const split = usageSummaryByKind(db, { days: 3 })
+  assert.deepEqual(Object.keys(split).sort(), ["byKind", "days", "today", "total"])
+  assert.deepEqual(Object.keys(split.byKind).sort(), ["turn", "worker"])
+  assert.equal(split.byKind.turn?.promptTokens, 10)
+  assert.equal(split.byKind.worker?.promptTokens, 70)
+  assert.equal(split.byKind.worker?.calls, 2)
+})
