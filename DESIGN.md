@@ -48,7 +48,7 @@ in the commit message — do not quietly break it.
    position and its own scroll; inline on a phone the rows have no scroll box of their own and the
    rail scrolls once.
    Tapping 设置 on a phone does not append a block under memory: the sheet changes what it shows.
-   The rail takes `data-view="settings"`, the four sections and the three footer rows leave the flow,
+   The rail takes `data-view="settings"`, the four sections and the four footer rows leave the flow,
    the rows take their place from just under `.side-head` down to the sheet's bottom edge, and 返回 —
    the view's first row, a button carrying `aria-label="返回菜单"` — puts the menu back. Closing the
    sheet does the same, so the next open is the menu, never a settings view the user did not ask for.
@@ -135,7 +135,16 @@ optical offsets inside icons are the only exceptions.
 Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
 controls take under 620px), sections stack with a 4px gap, and footer rows are 44px with no gap
-between them: the row is the target, so a gap would only push two tappable boxes apart. The rail
+between them: the row is the target, so a gap would only push two tappable boxes apart. The footer
+holds the menu's own controls — 记忆, 设置, dev and 自治 — and `自治` is the row under `dev` rather
+than a chip at the header's right end, because both rows are switches about what the agent may do
+by itself, while the header's right end belongs to the counters: on a phone that one 30px line
+already carries the connection words, the panel control and `workers N/M`, so a chip beside them
+would have to be words the line has no room for. The row is the same 44px target the other three
+are, its words read `冻结自治` until the freeze is on and `已冻结` after it, and a 6px mark at that
+row's right end turns from the faint grey to the neutral warn grey — the state is carried by the
+word and the weight, not by a hue of its own (§2.2). The row appears once the server has told the
+page what that state is; a menu that cannot read it draws no switch rather than a dead one. The rail
 fills its own height: the scroll area is the one box that grows, so the footer lands on the rail's
 bottom pad (16px) instead of hanging 202.23px above it on a 390×844 phone. The last section takes
 the leftover height as a `margin-top: auto`, which is what keeps the footer's `--space-6` step at
@@ -144,7 +153,7 @@ keep their 4px rhythm rather than being spread down the rail. A rail whose foote
 row, with the slack pooling underneath it, leaves a hole at the bottom of the column; a rail whose
 sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
 either — a rule in the middle of that step decorates the footer (§1.2). The update notice is not a
-fourth row: it sits above the footer as its own block, because the three rows are the menu's fixed
+fifth row: it sits above the footer as its own block, because the four rows are the menu's fixed
 shape while a notice exists only until its update is installed. A section that is collapsed
 shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
 itself once the sections outgrow it.

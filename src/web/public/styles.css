@@ -4706,35 +4706,7 @@ body {
   }
 }
 
-.autonomy-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 0 0 auto;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-faint);
-  font-family: inherit;
-  font-size: var(--text-micro);
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.autonomy-toggle:hover,
-.autonomy-toggle:focus-visible {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.autonomy-toggle[data-paused="true"] {
-  border-color: var(--warn);
-  color: var(--fg);
-}
-
-.autonomy-mark {
+.side-autonomy .autonomy-mark {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
@@ -4742,8 +4714,12 @@ body {
   background: var(--fg-faint);
 }
 
-.autonomy-toggle[data-paused="true"] .autonomy-mark {
+.side-autonomy[data-paused="true"] .autonomy-mark {
   background: var(--warn);
+}
+
+.side-autonomy[data-paused="true"] .autonomy-label {
+  font-weight: 500;
 }
 
 .proposal-box {
@@ -5005,15 +4981,6 @@ body {
 }
 
 @media (max-width: 620px) {
-  .autonomy-toggle {
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-  }
-
-  .autonomy-mark {
-    display: none;
-  }
-
   .proposal-views {
     padding: var(--space-2) var(--space-3);
   }

@@ -263,7 +263,7 @@ test("the phone meta line clips at 48px so the 详情 hit band survives", () => 
   assert.equal(box - 2 * space, 24, "the row still lays out 24px, so 38 rows keep the height they had")
 })
 
-test("the phone drawer keeps its sheet shape and its three footer rows", () => {
+test("the phone drawer keeps its sheet shape and its four footer rows", () => {
   const sheet = declared(phone, ".page .aside")
   assert.equal(sheet.get("width"), "100%", "the sheet is as wide as the viewport")
   assert.equal(sheet.get("border-radius"), "var(--radius-sheet) var(--radius-sheet) 0 0", "only the top corners are cut")
@@ -275,9 +275,9 @@ test("the phone drawer keeps its sheet shape and its three footer rows", () => {
   assert.equal(px(grab.get("height"), ".aside::before height"), 4)
   assert.equal(grab.get("left"), "50%")
   assert.equal(grab.get("transform"), "translateX(-50%)")
-  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
-    assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
+  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle", "autonomy-toggle"]) {
+    assert.ok(html.includes(`id="${id}"`), `${id} is one of the four footer rows`)
   }
   const foot = html.slice(html.indexOf('<div class="aside-foot">'), html.indexOf("</aside>"))
-  assert.equal((foot.match(/class="side-row/g) ?? []).length, 3, "the footer stays three rows")
+  assert.equal((foot.match(/class="side-row/g) ?? []).length, 4, "the footer stays four rows")
 })

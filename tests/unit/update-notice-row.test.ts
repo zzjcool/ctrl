@@ -40,7 +40,7 @@ function declarations(source: string, selector: string): Map<string, string> {
   return found
 }
 
-test("the update notice is a block above the footer, never a fourth footer row", () => {
+test("the update notice is a block above the footer, never a fifth footer row", () => {
   const notice = html.indexOf('<div class="side-update" id="update-row"')
   const foot = html.indexOf('<div class="aside-foot">')
   const noticeEnd = html.indexOf("</div>", notice)
@@ -48,12 +48,12 @@ test("the update notice is a block above the footer, never a fourth footer row",
   assert.ok(foot > notice, "the notice sits above the footer")
   assert.ok(
     noticeEnd > notice && noticeEnd < foot,
-    "the notice closes before the footer opens; a notice inside .aside-foot is a fourth row and the three footer rows are the menu's fixed shape",
+    "the notice closes before the footer opens; a notice inside .aside-foot is a fifth row and the four footer rows are the menu's fixed shape",
   )
   assert.equal(
     (html.slice(foot, html.indexOf("</aside>")).match(/class="side-row/g) ?? []).length,
-    3,
-    "记忆 · 设置 · dev are the footer's only rows",
+    4,
+    "记忆 · 设置 · dev · 自治 are the footer's only rows",
   )
 })
 
