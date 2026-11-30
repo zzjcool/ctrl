@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import type { DatabaseSync } from "node:sqlite"
 import { detectResumePoint, isSessionEvent, resolvePaths, storeFile } from "../engine/durable.ts"
@@ -95,6 +95,97 @@ export function readAgentSnapshotAt(home: string | undefined, sessionId: string)
     } catch {
 
     }
+  }
+}
+
+export const SNAPSHOT_POOL_MAX = 4
+
+interface PooledHandle {
+  db: DatabaseSync
+  identity: string
+}
+
+export class SnapshotPool {
+  private readonly handles = new Map<string, PooledHandle>()
+
+  open(file: string): DatabaseSync | undefined {
+    const identity = fileIdentity(file)
+    if (identity === undefined) {
+      this.evict(file)
+      return undefined
+    }
+    const cached = this.handles.get(file)
+    if (cached !== undefined && cached.identity === identity) {
+      this.handles.delete(file)
+      this.handles.set(file, cached)
+      return cached.db
+    }
+    if (cached !== undefined) {
+      this.evict(file)
+      try {
+        cached.db.close()
+      } catch {
+
+      }
+    }
+    const db = openSnapshotDb(file)
+    if (db === undefined) return undefined
+    while (this.handles.size >= SNAPSHOT_POOL_MAX) {
+      const oldest = this.handles.keys().next()
+      if (oldest.done === true) break
+      this.evict(oldest.value)
+    }
+    this.handles.set(file, { db, identity })
+    return db
+  }
+
+  close(): void {
+    for (const handle of [...this.handles.values()]) {
+      try {
+        handle.db.close()
+      } catch {
+        continue
+      }
+    }
+    this.handles.clear()
+  }
+
+  size(): number {
+    return this.handles.size
+  }
+
+  private evict(file: string): void {
+    const handle = this.handles.get(file)
+    if (handle === undefined) return
+    this.handles.delete(file)
+    try {
+      handle.db.close()
+    } catch {
+
+    }
+  }
+}
+
+function fileIdentity(file: string): string | undefined {
+  try {
+    const info = statSync(file)
+    return `${info.ino}:${info.size}:${Math.floor(info.mtimeMs)}`
+  } catch {
+    return undefined
+  }
+}
+
+export function readAgentSnapshotWith(
+  pool: SnapshotPool,
+  home: string | undefined,
+  sessionId: string,
+): AgentSnapshot | undefined {
+  const db = pool.open(storeFile(resolvePaths(home)))
+  if (db === undefined) return undefined
+  try {
+    return readAgentSnapshot(db, sessionId)
+  } catch {
+    return undefined
   }
 }
 

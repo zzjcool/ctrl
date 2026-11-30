@@ -1,11 +1,12 @@
+import { statSync } from "node:fs"
 import type { ServerResponse } from "node:http"
-import { listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
+import { jobPaths, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
-import type { AppContext } from "./route-shared.ts"
+import type { AppContext, SummaryCache } from "./route-shared.ts"
 
 const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000
@@ -14,6 +15,53 @@ const TRUNCATION_MARK = "…"
 export const DETAIL_MAX_CHARS = 60_000
 
 export const DETAIL_TAIL_CHARS = 400
+
+export const JOB_SUMMARY_CACHE_MAX = 512
+
+export class JobSummaryStore implements SummaryCache {
+  private readonly entries = new Map<string, Record<string, unknown>>()
+
+  private readonly limit: number
+
+  constructor(limit: number = JOB_SUMMARY_CACHE_MAX) {
+    this.limit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : JOB_SUMMARY_CACHE_MAX
+  }
+
+  get(key: string): Record<string, unknown> | undefined {
+    const hit = this.entries.get(key)
+    if (hit === undefined) return undefined
+    this.entries.delete(key)
+    this.entries.set(key, hit)
+    return hit
+  }
+
+  set(key: string, value: Record<string, unknown>): void {
+    this.entries.delete(key)
+    while (this.entries.size >= this.limit) {
+      const oldest = this.entries.keys().next()
+      if (oldest.done === true) break
+      this.entries.delete(oldest.value)
+    }
+    this.entries.set(key, value)
+  }
+
+  size(): number {
+    return this.entries.size
+  }
+
+  clear(): void {
+    this.entries.clear()
+  }
+}
+
+function logStamp(agentHome: string, id: string): string {
+  try {
+    const info = statSync(jobPaths(agentHome, id).logPath)
+    return `${info.size}:${Math.floor(info.mtimeMs)}`
+  } catch {
+    return ""
+  }
+}
 
 export function clampListLimit(raw: string | null): number {
   const parsed = intParam(raw)
@@ -53,7 +101,7 @@ export async function handleJobsRoute(
   const limit = clampListLimit(url?.searchParams.get("limit") ?? null)
   const offset = clampListOffset(url?.searchParams.get("offset") ?? null)
   sendJson(response, 200, {
-    jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome)),
+    jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome, ctx.jobSummaries)),
   })
 }
 
@@ -120,7 +168,7 @@ function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string):
   })
 }
 
-export function jobSummary(job: JobView, agentHome?: string): Record<string, unknown> {
+export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache): Record<string, unknown> {
   const summary: Record<string, unknown> = {
     id: job.id,
     state: job.state,
@@ -132,14 +180,25 @@ export function jobSummary(job: JobView, agentHome?: string): Record<string, unk
     focusId: typeof job.focusId === "string" && job.focusId !== "" ? job.focusId : null,
   }
 
-  const full =
-    agentHome === undefined
-      ? ""
-      : renderStream(readJobLogRaw(agentHome, job.id, 64 * 1024), { maxLines: 0 }).trimEnd()
+  if (agentHome === undefined) {
+    summary.output = ""
+    return summary
+  }
+  const stamp = logStamp(agentHome, job.id)
+  const key = `${job.id}\u0000${stamp}`
+  if (cache !== undefined && stamp !== "") {
+    const hit = cache.get(key)
+    if (hit !== undefined && typeof hit.output === "string") {
+      summary.output = hit.output
+      return summary
+    }
+  }
+  const full = renderStream(readJobLogRaw(agentHome, job.id, 64 * 1024), { maxLines: 0 }).trimEnd()
   const lines = full === "" ? [] : full.split("\n")
   const byLines = lines.length > SUMMARY_MAX_LINES ? lines.slice(-SUMMARY_MAX_LINES).join("\n") : full
   const byChars = byLines.length > SUMMARY_MAX_CHARS ? byLines.slice(-SUMMARY_MAX_CHARS) : byLines
   const truncated = lines.length > SUMMARY_MAX_LINES || byChars.length < byLines.length
   summary.output = truncated && !byChars.startsWith(TRUNCATION_MARK) ? `${TRUNCATION_MARK}${byChars}` : byChars
+  if (cache !== undefined && stamp !== "") cache.set(key, { output: summary.output })
   return summary
 }

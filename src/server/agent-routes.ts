@@ -24,13 +24,14 @@ import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-ta
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
 import { LOG_ID } from "./agents.ts"
-import { readAgentSnapshotAt, readAgentSnapshotFromLog } from "./agent-snapshot.ts"
+import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readBody, readJson, sendJson } from "./http.ts"
 import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./route-shared.ts"
 import type { AppContext, EventPage, EventQuery } from "./route-shared.ts"
 import { createAbortableLlm } from "./turns.ts"
 import type { TurnAbortReason } from "./turns.ts"
+import type { AgentSnapshot } from "./agent-snapshot.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
@@ -78,6 +79,7 @@ export function __setAgentSessionCacheForTests(value: boolean): void {
 }
 
 interface CachedSession {
+  home: string
   session: Session
   stamp: string
 }
@@ -102,14 +104,32 @@ export function openSessionCached(home: string, sessionId: string): Session {
   while (sessionCache.size >= CACHED_SESSIONS_MAX) {
     const oldest = sessionCache.keys().next()
     if (oldest.done === true) break
+    const evicted = sessionCache.get(oldest.value)
     sessionCache.delete(oldest.value)
+    if (evicted !== undefined) closeStore(resolvePaths(evicted.home))
   }
-  sessionCache.set(key, { session, stamp: storeIdentity(paths) })
+  sessionCache.set(key, { home, session, stamp: storeIdentity(paths) })
   return session
 }
 
+export function resetAgentSessionCache(home?: string): void {
+  const closedHomes = new Set<string>()
+  for (const [key, entry] of [...sessionCache.entries()]) {
+    if (home !== undefined && entry.home !== home) continue
+    sessionCache.delete(key)
+    if (!closedHomes.has(entry.home)) {
+      closedHomes.add(entry.home)
+      try {
+        closeStore(resolvePaths(entry.home))
+      } catch {
+        continue
+      }
+    }
+  }
+}
+
 export function __resetAgentSessionCacheForTests(): void {
-  sessionCache.clear()
+  resetAgentSessionCache()
 }
 
 export function __cachedAgentSessionCountForTests(): number {
@@ -257,7 +277,7 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
 }
 
 function describeAgent(ctx: AppContext): Record<string, unknown> {
-  const state = readAgentSnapshotAt(ctx.agentHome, LOG_ID) ?? readAgentSnapshotFromLog(ctx.agentHome, LOG_ID)
+  const state = describeSnapshot(ctx) ?? readAgentSnapshotFromLog(ctx.agentHome, LOG_ID)
   if (state === undefined) throw new Error(`Session not found: ${LOG_ID}`)
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
   const db = ctx.memory.handle()
@@ -402,6 +422,12 @@ function safeCount(read: () => number): number {
   }
 }
 
+function describeSnapshot(ctx: AppContext): AgentSnapshot | undefined {
+  const pool = ctx.snapshots
+  if (pool === undefined) return readAgentSnapshotAt(ctx.agentHome, LOG_ID)
+  return readAgentSnapshotWith(pool, ctx.agentHome, LOG_ID)
+}
+
 function safeMeta(read: () => string | undefined): string | undefined {
   try {
     return read()
@@ -432,7 +458,7 @@ export async function runTurn(
   } finally {
     noteSettledTurn(ctx, log, text, origin, before, signal.aborted)
     importAfterTurn(ctx)
-    ctx.wake?.drain()
+    ctx.eventBus?.publish("events.append", { seq: before })
     notifyScheduler(ctx, "turn")
   }
 }

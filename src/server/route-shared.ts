@@ -9,9 +9,18 @@ import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import type { Heartbeat } from "./heartbeat.ts"
+import type { SnapshotPool } from "./agent-snapshot.ts"
+import type { EventBus, StreamHub } from "./event-bus.ts"
 import { sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
+import type { TurnQueue } from "./turn-queue.ts"
 import type { TurnRegistry } from "./turns.ts"
+
+export interface SummaryCache {
+  get(key: string): Record<string, unknown> | undefined
+
+  set(key: string, value: Record<string, unknown>): void
+}
 
 export interface Waker {
   notify(job: JobView): void
@@ -50,6 +59,13 @@ export interface AppContext {
   stopSettingsPump?: () => void
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
+  defaultLogId?: string
+  eventBus?: EventBus
+  streams?: StreamHub
+  turnQueue?: TurnQueue
+  jobSummaries?: SummaryCache
+  snapshots?: SnapshotPool
+  retryLoop?: { stop: () => void }
 }
 
 export const MAX_EVENTS_PER_CALL = 200

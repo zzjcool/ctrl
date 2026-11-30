@@ -93,10 +93,16 @@ import {
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
+import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
+import { EventBus, StreamHub } from "./event-bus.ts"
+import { JobSummaryStore } from "./job-routes.ts"
+import { SnapshotPool } from "./agent-snapshot.ts"
+import { TurnQueue } from "./turn-queue.ts"
 
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
+import { resetAgentSessionCache } from "./agent-routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
@@ -168,6 +174,7 @@ export interface ServerConfig {
   closeTimeoutMs?: number
   publicDir?: string
   selfEdit?: SelfEditConfig
+  defaultLogId?: string
   env?: NodeJS.ProcessEnv
 
   createLlm?: (model: string, kind?: UsageKind) => LlmClient
@@ -197,85 +204,8 @@ export interface RunningServer {
   close(): Promise<void>
 }
 
-export const DEFAULT_CLOSE_TIMEOUT_MS = 10_000
-
-export interface TurnShutdown {
-  shutdown(): Promise<void>
-}
-
-export async function shutdownTurnsWithin(
-  turns: TurnShutdown,
-  timeoutMs: number,
-  warn: (message: string) => void,
-): Promise<void> {
-  const wait = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 0
-  if (wait === 0) {
-    await turns.shutdown()
-    return
-  }
-  let timer: NodeJS.Timeout | undefined
-  let expired = false
-  const deadline = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => {
-      expired = true
-      resolve("timeout")
-    }, wait)
-  })
-  const closing = turns.shutdown().then(
-    () => "closed" as const,
-    (error: unknown) => {
-      if (!expired) throw error
-      warn(`turn shutdown failed after the ${wait}ms timeout: ${errorMessage(error)}`)
-      return "closed" as const
-    },
-  )
-  try {
-    const outcome = await Promise.race([closing, deadline])
-    if (outcome === "timeout") warn(`turn shutdown did not finish within ${wait}ms — closing anyway`)
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
-}
-
-export interface CloseStep {
-  label: string
-  run: () => Promise<void>
-}
-
-export async function closeStepWithin(
-  step: CloseStep,
-  timeoutMs: number,
-  warn: (message: string) => void,
-): Promise<void> {
-  const wait = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 0
-  if (wait === 0) {
-    try {
-      await step.run()
-    } catch (error) {
-      warn(`${step.label} failed: ${errorMessage(error)} — closing anyway`)
-    }
-    return
-  }
-  let timer: NodeJS.Timeout | undefined
-  const work = (async () => {
-    try {
-      await step.run()
-      return "done" as const
-    } catch (error) {
-      warn(`${step.label} failed: ${errorMessage(error)} — closing anyway`)
-      return "failed" as const
-    }
-  })()
-  const deadline = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), wait)
-  })
-  try {
-    const outcome = await Promise.race([work, deadline])
-    if (outcome === "timeout") warn(`${step.label} did not finish within ${wait}ms — closing anyway`)
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
-}
+export { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
+export type { CloseStep, TurnShutdown } from "./lifecycle.ts"
 
 type Seed = readonly [string, number]
 
@@ -370,6 +300,7 @@ async function repoRootOf(dir: string): Promise<string | undefined> {
 
 export interface JobExitWiring {
   handleExit: (job: JobView) => Promise<Proposal | undefined>
+  publish?: (job: JobView) => void
   settleProposalFocus?: (proposal: Proposal | undefined) => void
   settleFocus?: (job: JobView) => void
   notifyScheduler: () => void
@@ -537,6 +468,11 @@ export function createSchedulerDispatch(
 export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise<Proposal | undefined> {
   return async (job) => {
     const quiet = job.neverStarted === true && wiring.isSelfEdit?.(job.id) !== true
+    try {
+      wiring.publish?.(job)
+    } catch {
+      wiring.warn(`ctrl: could not publish the update for job ${job.id}`)
+    }
     let proposal: Proposal | undefined
     try {
       proposal = await wiring.handleExit(job)
@@ -691,6 +627,14 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   const stopSettingsPump = pumpQueueOnSettingsChange(runner)
 
+  const defaultLogId =
+    config.defaultLogId !== undefined && config.defaultLogId.trim() !== "" ? config.defaultLogId.trim() : LOG_ID
+  const eventBus = new EventBus()
+  const streams = new StreamHub(eventBus)
+  const turnQueue = new TurnQueue()
+  const jobSummaries = new JobSummaryStore()
+  const snapshots = new SnapshotPool()
+
   const ctx: AppContext = {
     root,
     agent: agentName,
@@ -720,6 +664,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     selfEdit: undefined as unknown as SelfEditGate,
     attachments: new ImageAttachments(),
     tools: [],
+    defaultLogId,
+    eventBus,
+    streams,
+    turnQueue,
+    jobSummaries,
+    snapshots,
     env,
     createLlm:
       config.createLlm ??
@@ -1137,18 +1087,34 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     )
   }
 
-  retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
+  const retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
   retryTimer.unref?.()
+  ctx.retryLoop = {
+    stop: () => {
+      clearInterval(retryTimer)
+    },
+  }
+  ctx.turns.setDeltaSink((sessionId, text, info) => {
+    ctx.eventBus?.publish("turn.delta", {
+      sessionId,
+      text,
+      kind: info?.kind === "thinking" ? "thinking" : "assistant",
+      reset: info?.reset === true,
+    })
+  })
   ctx.turns.onSettled(() => {
     flushPendingWake({
       db: () => ctx.memory.handle(),
       inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
     })
-    ctx.wake?.drain()
+    ctx.turnQueue?.enqueue({ source: "wake", run: () => ctx.wake?.drain() })
+    ctx.turnQueue?.drain()
+    ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(defaultLogId) })
   })
 
   const retryPendingTurn = (): void => {
-    ctx.wake?.drain()
+    ctx.turnQueue?.enqueue({ source: "wake", run: () => ctx.wake?.drain() })
+    ctx.turnQueue?.drain()
     if (ctx.turns.isRunning(LOG_ID)) return
     let turn
     try {
@@ -1196,6 +1162,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         process.stderr.write(`ctrl: could not settle the focus of job ${job.id}: ${errorMessage(error)}\n`)
       }
     },
+    publish: (job) => ctx.eventBus?.publish("job.update", { id: job.id, state: job.state, code: job.code ?? null }),
     notifyScheduler: () => notifyScheduler(ctx, "job"),
     wake: (job) => ctx.wake.notify(job),
     isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId),
@@ -1295,8 +1262,6 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
 
 const WAKE_AUDIT_SHOW = 5
 
-let retryTimer: ReturnType<typeof setInterval> | undefined
-
 const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler"]
 
 function usageKindOf(value: string): UsageKind {
@@ -1358,12 +1323,14 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.stopSettingsPump?.()
       if (sweepTimer !== undefined) {
         clearInterval(sweepTimer)
-        if (retryTimer !== undefined) {
-          clearInterval(retryTimer)
-          retryTimer = undefined
-        }
         sweepTimer = undefined
       }
+      ctx.retryLoop?.stop()
+      ctx.turnQueue?.clear()
+      ctx.streams?.closeAll()
+      ctx.snapshots?.close()
+      resetAgentSessionCache(ctx.agentHome)
+      ctx.eventBus?.clear()
 
       ctx.dreams.stopTimer()
       try {

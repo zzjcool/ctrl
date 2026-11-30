@@ -7,11 +7,14 @@ import {
   SettingsError,
   deleteSetting,
   describeSettings,
+  getIntSetting,
   resetSettings,
   setSettings,
 } from "../settings/settings.ts"
+import { listJobs } from "../jobs/store.ts"
 import { createTools } from "../tools/index.ts"
 import { LOG_ID } from "./agents.ts"
+import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -79,6 +82,15 @@ export async function handleApiRequest(
       return true
     }
 
+    if (url.pathname === SSE_PATH) {
+      if (method !== "GET") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      handleStreamRoute(request, response, ctx)
+      return true
+    }
+
     if (url.pathname === "/api/events/stats") {
       if (method !== "GET") {
         methodNotAllowed(response, method)
@@ -135,6 +147,32 @@ export async function handleApiRequest(
     sendJson(response, status, { error: errorMessage(error) })
     return true
   }
+}
+
+function handleStreamRoute(request: IncomingMessage, response: ServerResponse, ctx: AppContext): void {
+  const streams = ctx.streams
+  if (streams === undefined) {
+    sendJson(response, 503, { error: "the event stream is not available" })
+    return
+  }
+  const logId = ctx.defaultLogId ?? LOG_ID
+  streams.open(request, response, () => ({
+    hello: {
+      ok: true,
+      at: new Date().toISOString(),
+      heartbeatMs: SSE_HEARTBEAT_MS,
+      topics: BUS_TOPICS,
+      logId,
+    },
+    snapshot: {
+      turn: ctx.turns.state(logId),
+      jobs: listJobs(ctx.agentHome, { limit: getIntSetting("jobsListLimit") }).map((job) => ({
+        id: job.id,
+        state: job.state,
+        focusId: job.focusId ?? null,
+      })),
+    },
+  }))
 }
 
 async function handleDevModeRoute(

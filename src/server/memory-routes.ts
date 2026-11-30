@@ -127,6 +127,7 @@ async function handleFocus(
     }
     if (item === undefined) throw new HttpError(404, "focus item not found")
     notifyScheduler(ctx, "focus")
+    ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
       item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
     })
@@ -209,6 +210,7 @@ async function handleFocusRoot(
       throw error
     }
     notifyScheduler(ctx, "focus")
+    ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
       item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
     })

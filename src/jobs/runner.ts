@@ -10,6 +10,7 @@ import type { LedgerOptions } from "./repo-ledger.ts"
 import {
   countRunning,
   createJobPaths,
+  isFinalizing,
   isJobId,
   isProcessGroupAlive,
   jobPaths,
@@ -117,6 +118,10 @@ export class JobRunner {
 
   private readonly children = new Map<string, number>()
 
+  private readonly finalizeWait = new Map<string, Promise<void>>()
+
+  private readonly abandoned = new Set<string>()
+
   constructor(config: RunnerConfig) {
     this.agentHome = config.agentHome
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
@@ -221,7 +226,7 @@ export class JobRunner {
 
   private queuedJobs(): JobView[] {
     return listJobs(this.agentHome, { limit: 0 })
-      .filter((job) => job.state === "queued")
+      .filter((job) => job.state === "queued" && !isFinalizing(job) && !this.abandoned.has(job.id))
       .sort(queuedFirst)
   }
 
@@ -351,11 +356,11 @@ export class JobRunner {
     if (pid > 0) this.children.set(input.id, pid)
 
     child.on("exit", (code, signal) => {
-      this.finalize(input.id, { code: code ?? null, signal: signal ?? null })
+      void this.finalize(input.id, { code: code ?? null, signal: signal ?? null }).catch((error: unknown) => warnExit(error))
     })
     child.on("error", (error) => {
       appendNote(paths.logPath, `ctrl: failed to start ${this.piBin}: ${errorMessage(error)}`)
-      this.finalize(input.id, { code: 127, signal: null })
+      void this.finalize(input.id, { code: 127, signal: null }).catch((cause: unknown) => warnExit(cause))
     })
     child.unref()
 
@@ -376,6 +381,7 @@ export class JobRunner {
     } catch (error) {
       if (pid > 0) {
         this.children.delete(input.id)
+        this.abandoned.add(input.id)
         signalGroup(pid, "SIGKILL")
       }
       return { ok: false, output: `started pid ${pid} but could not write meta.json: ${errorMessage(error)}` }
@@ -396,7 +402,7 @@ export class JobRunner {
     while (Date.now() < deadline) {
       if (!isProcessGroupAlive(job.pid)) {
 
-        this.finalize(id, { code: null, signal: "SIGTERM" })
+        await this.finalize(id, { code: null, signal: "SIGTERM" })
         return { ok: true, output: `stopped ${id}` }
       }
       await sleep(STOP_POLL_MS)
@@ -405,7 +411,7 @@ export class JobRunner {
     const hardDeadline = Date.now() + 2_000
     while (Date.now() < hardDeadline) {
       if (!isProcessGroupAlive(job.pid)) {
-        this.finalize(id, { code: null, signal: "SIGKILL" })
+        await this.finalize(id, { code: null, signal: "SIGKILL" })
         return { ok: true, output: `stopped ${id} (SIGKILL)` }
       }
       await sleep(STOP_POLL_MS)
@@ -436,24 +442,37 @@ export class JobRunner {
     if (job !== undefined) this.emitExit(job)
   }
 
-  private finalize(id: string, exit: { code: number | null; signal: string | null }): void {
+  private finalize(id: string, exit: { code: number | null; signal: string | null }): Promise<void> {
     this.children.delete(id)
+    const inflight = this.finalizeWait.get(id)
+    if (inflight !== undefined) return inflight
+    const run = this.finalizeAsync(id, exit).finally(() => {
+      this.finalizeWait.delete(id)
+    })
+    this.finalizeWait.set(id, run)
+    return run
+  }
+
+  private async finalizeAsync(id: string, exit: { code: number | null; signal: string | null }): Promise<void> {
     try {
       const meta = readJobMeta(this.agentHome, id)
       if (meta === undefined) return
       if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return
-      const repoExit = this.repoLedger.finish(id, meta.cwd)
+      updateJobMeta(this.agentHome, id, { finalizingAt: new Date().toISOString() })
+      const repoExit = await this.repoLedger.finishAsync(id, meta.cwd)
       if (repoExit.warning !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: ${repoExit.warning}`)
-      if (repoExit.alert !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, repoExit.alert)
+      if (repoExit.alert !== undefined) appendNote(jobPaths(this.agentHome, id).logPath, `ctrl: ${repoExit.alert}`)
       updateJobMeta(this.agentHome, id, {
         exitedAt: new Date().toISOString(),
         code: exit.code,
         signal: exit.signal,
+        finalizingAt: undefined,
         ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
 
       this.notifyExit(id)
     } finally {
+      this.abandoned.delete(id)
       this.resumeQueue()
     }
   }
@@ -519,7 +538,7 @@ export class JobRunner {
 }
 
 export function countQueuedJobs(agentHome: string, now: number = Date.now()): number {
-  return listJobs(agentHome, { limit: 0, now }).filter((job) => job.state === "queued").length
+  return listJobs(agentHome, { limit: 0, now }).filter((job) => job.state === "queued" && !isFinalizing(job, now)).length
 }
 
 function queuedFirst(a: JobView, b: JobView): number {
