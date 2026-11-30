@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { FocusError, getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { FocusError, getFocus, upsertFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
 import type { Proposal } from "../../src/memory/proposals.ts"
 import type { ServerResponse } from "node:http"
@@ -224,6 +224,54 @@ test("applying a proposal refuses an abandoned focus and still syncs the rest", 
     )
     assert.equal(read(db, "foc-abandoned").state, "dropped", "an abandoned focus is never resurrected into review")
     assert.equal(read(db, "foc-inflight").state, "review", "one refused item does not keep the others out of review")
+  } finally {
+    db.close()
+  }
+})
+
+test("the two sync edges stay shut to a hand move and open to the real sync", () => {
+  const db = fresh()
+  try {
+    upsertFocus(db, {
+      id: "foc-parked",
+      text: "focus foc-parked follows the proposal",
+      state: "blocked",
+      evidence: [`${PROPOSAL_ID} waiting on the merge`],
+      why: "worker 20261121T101010Z-abc123 失败：exit=143",
+      blockedBy: [{ kind: "job", id: "20261121T101010Z-abc123" }],
+    })
+    assert.throws(
+      () =>
+        upsertFocusStrict(db, {
+          id: "foc-parked",
+          state: "review",
+          evidence: ["hand moved"],
+          clearWhy: true,
+          clearBlockedBy: true,
+        }),
+      (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
+      "a hand move cannot release a park into review",
+    )
+    assert.equal(read(db, "foc-parked").state, "blocked", "the refused move leaves the park where it was")
+    syncFocusOnApplied(db, PROPOSAL_ID, "0123456789abcdef")
+    assert.equal(read(db, "foc-parked").state, "review", "the applied sync still releases the park")
+
+    const other = "prop-20261121-fedcba"
+    seedIn(db, "foc-settled", "done", [`${other} shipped`, "exit 0"])
+    assert.throws(
+      () =>
+        upsertFocusStrict(db, {
+          id: "foc-settled",
+          state: "blocked",
+          why: "手写阻塞",
+          blockedBy: [{ kind: "user", note: "等拍板" }],
+        }),
+      (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
+      "a hand move cannot park a done focus",
+    )
+    assert.equal(read(db, "foc-settled").state, "done", "done stays put for a hand move")
+    syncFocusOnClosed(db, other, "failed", "gate went red")
+    assert.equal(read(db, "foc-settled").state, "blocked", "the closed sync still reopens the done claim")
   } finally {
     db.close()
   }
