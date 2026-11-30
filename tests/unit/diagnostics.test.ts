@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +16,7 @@ import {
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
 import { collectDiagnostics } from "../../src/server/diagnostics.ts"
+import { git } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -275,6 +276,32 @@ test("collectDiagnostics aggregates all eight health sections", async () => {
   } finally {
     rmSync(home, { recursive: true, force: true })
     db.close()
+  }
+})
+
+test("git hygiene counts stray worktrees but not the main checkout", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-git-"))
+  const repo = join(home, "repo")
+  const db = openMemoryDb(":memory:")
+  try {
+    mkdirSync(repo)
+    seedAll(db)
+    assert.equal((await git(repo, ["init", "-q", "-b", "main"])).ok, true)
+    await git(repo, ["config", "user.email", "diagnostics@example.com"])
+    await git(repo, ["config", "user.name", "diagnostics"])
+    writeFileSync(join(repo, "a.txt"), "a\n")
+    await git(repo, ["add", "a.txt"])
+    const committed = await git(repo, ["commit", "-qm", "init"])
+    assert.equal(committed.ok, true, committed.stderr)
+    const added = await git(repo, ["worktree", "add", "-q", "--detach", join(home, "stray")])
+    assert.equal(added.ok, true, added.stderr)
+    const exact = await collectDiagnostics({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+    assert.equal(exact.git.worktrees, 1)
+    const slashed = await collectDiagnostics({ db, agentHome: home, repoRoot: `${repo}/`, baseBranch: "main", now: NOW })
+    assert.equal(slashed.git.worktrees, 1)
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
   }
 })
 

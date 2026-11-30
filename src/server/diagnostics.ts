@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs"
+import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
@@ -272,7 +274,7 @@ async function readGitHygiene(db: DatabaseSync, repoRoot: string): Promise<GitHy
 
   }
   const entries = await gitWorktreeList(repoRoot).catch(() => undefined)
-  const worktrees = (entries ?? []).filter((entry) => !entry.bare && entry.path !== repoRoot).length
+  const worktrees = (entries ?? []).filter((entry) => !entry.bare && !samePath(entry.path, repoRoot)).length
   const [selfBranches, workerBranches] = await Promise.all([
     countBranches(repoRoot, SELF_BRANCH_PREFIX),
     countBranches(repoRoot, WORKER_BRANCH_PREFIX),
@@ -287,6 +289,14 @@ async function countBranches(repoRoot: string, prefix: string): Promise<number> 
     return result.stdout.split("\n").filter((line) => line.trim() !== "").length
   } catch {
     return 0
+  }
+}
+
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return resolve(a) === resolve(b)
   }
 }
 
