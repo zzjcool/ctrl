@@ -3302,6 +3302,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding-bottom: 0;
   }
 
+  .boot-skeleton {
+    grid-row: 1 / 2;
+  }
+
   .composer .composer-box {
     border: 0;
     background: color-mix(in srgb, var(--fg) 5%, var(--bg));
