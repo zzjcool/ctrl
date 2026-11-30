@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { errorMessage } from "./events.ts"
+import { clipChars, errorMessage } from "./events.ts"
 import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
@@ -140,16 +140,23 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           : `[${formatEventTime(fetched.ts)} seq ${fetched.seq} ${eventKind(fetched.type)}] ${fetched.body}`
       if (queries.length === 0) {
         if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
-        return { ok: true, output: fetchedLine.slice(0, getIntSetting("maxSearchChars")) }
+        const cap = getIntSetting("maxSearchChars")
+        if (fetchedLine.length <= cap) return { ok: true, output: fetchedLine }
+        const total = Array.from(fetchedLine).length
+        const footer = `\n…(truncated; shown ${Math.max(1, cap - 40)} of ${total} chars)`
+        const kept = clipChars(fetchedLine, Math.max(1, cap - footer.length))
+        return { ok: true, output: `${kept}${footer}` }
       }
 
       const requested = integerArg(args.limit)
       const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
       const before = integerArg(args.before)
       const seen = new Set<string>()
+      const seenSeqs = new Set<number>()
       const entries: Array<{ line: string; memoryId?: string }> = []
-      if (fetchedLine !== undefined) {
+      if (fetchedLine !== undefined && fetched !== undefined) {
         seen.add(fetchedLine)
+        seenSeqs.add(fetched.seq)
         entries.push({ line: fetchedLine })
       }
       const empty: string[] = []
@@ -178,9 +185,11 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           entries.push({ line, memoryId: row.id })
         }
         for (const hit of hits) {
+          if (seenSeqs.has(hit.seq)) continue
           const line = renderHit(hit)
           if (seen.has(line)) continue
           seen.add(line)
+          seenSeqs.add(hit.seq)
           entries.push({ line })
         }
         if (hits.length >= limit) {

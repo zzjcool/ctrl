@@ -35,6 +35,9 @@ const dirs: string[] = []
 
 after(() => {
   closeStore()
+  patched.readdirSync = readdir
+  patched.statSync = stat
+  patched.writeFileSync = write
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
 })
 

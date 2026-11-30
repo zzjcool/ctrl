@@ -106,18 +106,53 @@ test("enough window summaries merge into one epoch summary that keeps the chain"
   try {
     fill(db, 0, SUMMARY_EPOCH_THRESHOLD - 1)
     assert.equal(latestSummary(db, SUMMARY_LEVEL_EPOCH), undefined, "under the threshold nothing merges")
-    const head = activeSummaryHead(db)
-    windowAt(db, SUMMARY_EPOCH_THRESHOLD - 1)
+    const sixth = recordCompactionSummary(db, {
+      summary: `WINDOW-${SUMMARY_EPOCH_THRESHOLD - 1} the story so far`,
+      firstKeptSeq: (SUMMARY_EPOCH_THRESHOLD - 1) * 10 + 10,
+      fromSeq: (SUMMARY_EPOCH_THRESHOLD - 1) * 10,
+      toSeq: (SUMMARY_EPOCH_THRESHOLD - 1) * 10 + 9,
+      at: at(SUMMARY_EPOCH_THRESHOLD - 1),
+    })
     const epoch = latestSummary(db, SUMMARY_LEVEL_EPOCH)
     assert.ok(epoch !== undefined, "the threshold produces an epoch summary")
     assert.equal(epoch.level, SUMMARY_LEVEL_EPOCH)
-    assert.equal(epoch.supersedes, head?.id, "the epoch closes the window chain instead of forking it")
+    assert.equal(epoch.supersedes, sixth?.id, "the epoch closes the sixth window instead of forking the chain")
+    const tips = db
+      .prepare("SELECT id FROM summaries s WHERE NOT EXISTS (SELECT 1 FROM summaries n WHERE n.supersedes = s.id)")
+      .all() as Array<{ id: string }>
+    assert.deepEqual(
+      tips.map((row) => row.id),
+      [epoch.id],
+      "only one unsuperseded tip exists after epoch rollup",
+    )
     for (let index = 0; index < SUMMARY_EPOCH_THRESHOLD; index += 1) {
       assert.match(epoch.text, new RegExp(`WINDOW-${index}`, "u"))
     }
     assert.equal(activeSummaryHead(db)?.id, epoch.id, "the active head is the epoch")
     const after = recordCompactionSummary(db, { summary: "AFTER", firstKeptSeq: 90, fromSeq: 80, toSeq: 89, at: at(50) })
     assert.equal(after?.supersedes, epoch.id, "a later window chains onto the epoch")
+  } finally {
+    db.close()
+  }
+})
+
+test("epoch rollup keeps newest unmerged summaries under the size budget", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    for (let index = 0; index < SUMMARY_EPOCH_THRESHOLD; index += 1) {
+      recordCompactionSummary(db, {
+        summary: `BIG-${index} ${"z".repeat(8_000)}`,
+        firstKeptSeq: index * 10 + 10,
+        fromSeq: index * 10,
+        toSeq: index * 10 + 9,
+        at: at(index),
+      })
+    }
+    const epoch = latestSummary(db, SUMMARY_LEVEL_EPOCH)
+    assert.ok(epoch !== undefined)
+    assert.ok(epoch.text.length <= 24_000, `epoch text stays within 24000 chars, got ${epoch.text.length}`)
+    assert.match(epoch.text, new RegExp(`BIG-${SUMMARY_EPOCH_THRESHOLD - 1}`, "u"), "newest window is kept")
+    assert.match(epoch.text, /earlier window summaries omitted/u)
   } finally {
     db.close()
   }

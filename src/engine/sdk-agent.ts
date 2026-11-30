@@ -831,7 +831,7 @@ export function compactionSummaryTemplate(): string {
 
 export function structureCompactionSummary(summary: string): string {
   const text = summary.trim()
-  if (text === "" || /^#{1,3}\s?\S/mu.test(text)) return text
+  if (text === "" || /^#{1,3}\s+\S/mu.test(text)) return text
   const rest = COMPACTION_SUMMARY_SECTIONS.slice(1).map((section) => `## ${section}`).join("\n")
   return `## ${COMPACTION_SUMMARY_SECTIONS[0]}\n${text}\n\n${rest}`
 }
@@ -933,6 +933,7 @@ export function compactRecallReference(memoryIds: unknown): string {
 
 export function replayToolResult(output: string, seq: number, age: number, name: string, ok: boolean): string {
   const cap = getIntSetting("replayToolChars")
+  if (!Number.isFinite(seq) || Math.trunc(seq) < 0) return replayToolOutput(output, cap)
   if (age < POINTER_KEEP_TURNS) return replayToolOutput(output, cap)
   if (output.length <= POINTER_MIN_CHARS && output.length <= cap) return replayToolOutput(output, cap)
   return toolResultPointer({ seq, name, ok, bytes: Buffer.byteLength(output, "utf8") })
@@ -940,7 +941,8 @@ export function replayToolResult(output: string, seq: number, age: number, name:
 
 export function toolResultPointer(hit: { seq: number; name: string; ok: boolean; bytes: number }): string {
   const seq = Math.trunc(hit.seq)
-  const name = hit.name.trim() === "" ? "tool" : hit.name.trim()
+  const rawName = typeof hit.name === "string" ? hit.name.trim() : ""
+  const name = rawName === "" ? "tool" : rawName
   return `[tool_result seq=${seq} ${name} ok=${hit.ok} ${hit.bytes} bytes — use search_context(query="", seq=${seq}) to retrieve the full output]`
 }
 
@@ -1230,15 +1232,18 @@ export function sdkUsage(usage: LlmUsage): Usage {
 
 export function sourceSeqOf(hit: MemoryHit): number | undefined {
   if (typeof hit.sourceSeq === "number" && Number.isFinite(hit.sourceSeq)) return Math.trunc(hit.sourceSeq)
-  if (hit.source === "event") return hit.entry.seq
+  if (hit.source === "event" && typeof hit.entry.seq === "number" && Number.isFinite(hit.entry.seq)) {
+    return Math.trunc(hit.entry.seq)
+  }
   return undefined
 }
 
 export function withoutCurrentTurn(hits: MemoryHit[], currentSeq?: number): MemoryHit[] {
-  if (currentSeq === undefined) return hits
+  if (currentSeq === undefined || !Number.isFinite(currentSeq)) return hits
+  const cutoff = Math.trunc(currentSeq)
   return hits.filter((hit) => {
     const seq = sourceSeqOf(hit)
-    return seq === undefined || seq < currentSeq
+    return seq === undefined || seq < cutoff
   })
 }
 

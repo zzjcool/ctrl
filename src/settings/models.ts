@@ -81,7 +81,8 @@ export function contextWindowForModel(model: string | undefined): number {
 function modelKeyMatches(name: string, key: string): boolean {
   if (name === key) return true
   if (key.length > SHORT_MODEL_KEY) return name.includes(key)
-  return new RegExp(`(^|[-_/:. ])${key}([-_/:. ]|$)`, "u").test(name)
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  return new RegExp(`(^|[-_/:. ])${escaped}([-_/:. ]|$)`, "u").test(name)
 }
 
 export function compactionBudgetFor(model: string | undefined, reserveOverride?: number): CompactionBudget {
@@ -91,7 +92,7 @@ export function compactionBudgetFor(model: string | undefined, reserveOverride?:
     COMPACTION_KEEP_RECENT_MIN,
     COMPACTION_KEEP_RECENT_MAX,
   )
-  const reserveTokens = reserveFor(contextWindow, reserveOverride)
+  const reserveTokens = reserveFor(contextWindow, reserveOverride, keepRecentTokens)
   return {
     model: (model ?? "").trim(),
     contextWindow,
@@ -101,11 +102,11 @@ export function compactionBudgetFor(model: string | undefined, reserveOverride?:
   }
 }
 
-function reserveFor(contextWindow: number, reserveOverride: number | undefined): number {
-  const ceiling = Math.max(1, contextWindow - 1)
+function reserveFor(contextWindow: number, reserveOverride: number | undefined, keepRecentTokens: number): number {
+  const ceiling = Math.max(1, contextWindow - keepRecentTokens - 1)
   if (typeof reserveOverride === "number" && Number.isFinite(reserveOverride)) {
     const requested = Math.trunc(reserveOverride)
-    if (requested > 0 && requested < contextWindow) return requested
+    if (requested >= COMPACTION_RESERVE_MIN && requested <= ceiling) return requested
   }
   return clampInteger(Math.round(contextWindow * COMPACTION_RESERVE_RATIO), COMPACTION_RESERVE_MIN, ceiling)
 }

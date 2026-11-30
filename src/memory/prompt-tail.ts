@@ -1,6 +1,7 @@
 import type { PromptTailNote } from "../engine/types.ts"
 import { zeroPromptTailNote } from "../engine/types.ts"
-import { isFocusOmissionLine, stripFocusPromptBlock } from "./focus-prompt.ts"
+import { clipChars } from "./events.ts"
+import { stripFocusPromptBlock } from "./focus-prompt.ts"
 
 export const PROMPT_TAIL_DELIMITER = "---"
 
@@ -60,7 +61,10 @@ export function stripProfilePromptBlock(text: string): string {
 }
 
 export function composePromptTail(blocks: readonly string[], maxChars?: number): string {
-  const budget = maxChars === undefined ? DEFAULT_PROMPT_TAIL_MAX_CHARS : Math.max(0, Math.floor(maxChars))
+  const budget =
+    typeof maxChars === "number" && Number.isFinite(maxChars)
+      ? Math.max(0, Math.floor(maxChars))
+      : DEFAULT_PROMPT_TAIL_MAX_CHARS
   const trimmed = blocks.map((block) => block.trim()).filter((block) => block !== "")
   const fitted: string[] = []
   let used = 0
@@ -75,10 +79,12 @@ export function composePromptTail(blocks: readonly string[], maxChars?: number):
 }
 
 export function fitPromptTailBlock(block: string, room: number): string {
-  if (room <= 0) return ""
-  if (block.length <= room) return block
-  if (block.startsWith(PROFILE_PROMPT_OPEN)) return clipProfileBlock(block, Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS))
-  return clipFocusBlock(block, room)
+  const isProfile = block.startsWith(PROFILE_PROMPT_OPEN)
+  const limit = isProfile ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS) : room
+  if (limit <= 0) return ""
+  if (block.length <= limit) return block
+  if (isProfile) return clipProfileBlock(block, limit)
+  return clipFocusBlock(block, limit)
 }
 
 function clipProfileBlock(block: string, room: number): string {
@@ -86,8 +92,10 @@ function clipProfileBlock(block: string, room: number): string {
   const head = block.slice(0, PROFILE_PROMPT_OPEN.length)
   const body = block.slice(PROFILE_PROMPT_OPEN.length, bodyEnd)
   const closing = block.slice(bodyEnd)
-  const available = room - head.length - closing.length - PROMPT_TAIL_PROFILE_TRUNCATION_MARK.length - 1
-  if (available <= 0) return room >= head.length + closing.length ? `${head}${closing}` : ""
+  const minWithMark = head.length + PROMPT_TAIL_PROFILE_TRUNCATION_MARK.length + closing.length
+  if (room < minWithMark) return ""
+  const available = room - minWithMark - 1
+  if (available <= 0) return `${head}${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
   const kept = clipLinesFromTail(body, available)
   if (kept === "") return `${head}${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
   return `${head}${kept}\n${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
@@ -101,7 +109,7 @@ function clipFocusBlock(block: string, room: number): string {
     if (items.length === 0 && (line.startsWith("- [") === false)) header.push(line)
     else items.push(line)
   }
-  if (items.length === 0) return block.slice(0, room)
+  if (items.length === 0) return ""
   const head = header.join("\n")
   const prefix = `${head}\n`
   const markerReserve = focusOmissionMark(items.length).length + 1
@@ -110,27 +118,28 @@ function clipFocusBlock(block: string, room: number): string {
   for (const item of items) {
     const cost = item.length + 1
     const reserve = kept.length === items.length - 1 ? 0 : markerReserve
-    if (kept.length > 0 && used + cost + reserve > room - prefix.length) break
-    if (kept.length === 0 && used + cost + reserve > room - prefix.length) break
+    if (used + cost + reserve > room - prefix.length) break
     kept.push(item)
     used += cost
   }
-  if (kept.length === 0) return prefix.length <= room ? prefix.trimEnd() : ""
+  if (kept.length === 0) return ""
   const dropped = items.length - kept.length
   if (dropped === 0) return `${prefix}${kept.join("\n")}`
   return `${prefix}${kept.join("\n")}\n${focusOmissionMark(dropped)}`
 }
 
 function clipLinesFromTail(body: string, room: number): string {
+  if (room <= 0) return ""
   const lines = body.split("\n")
   const kept: string[] = []
   let used = 0
   for (const line of lines) {
-    const cost = line.length + 1
+    const cost = kept.length === 0 ? line.length : line.length + 1
     if (used + cost > room) break
     kept.push(line)
     used += cost
   }
+  if (kept.length === 0) return clipChars(lines[0] ?? "", room).trimEnd()
   return kept.join("\n").replace(/\n+$/u, "")
 }
 

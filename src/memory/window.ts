@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { sessionChars, type LogEvent } from "./events.ts"
+import { clipChars, sessionChars, type LogEvent } from "./events.ts"
 
 export interface WindowInfo {
   windowStart: number
@@ -87,16 +87,17 @@ export function recordCompactionSummary(db: DatabaseSync | undefined, input: Com
   const toSeq = Math.max(fromSeq, normaliseSeq(input.toSeq))
   const head = activeSummaryHead(db)
   const id = `sum-window-${firstKeptSeq}-${at.getTime().toString(36)}`
+  const supersedes = head !== undefined && head.id !== id ? head.id : undefined
   try {
     db.prepare(
       "INSERT OR REPLACE INTO summaries(id, level, from_seq, to_seq, text, created_at, supersedes, first_kept_seq) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, SUMMARY_LEVEL_WINDOW, fromSeq, toSeq, input.summary, at.toISOString(), head?.id ?? null, firstKeptSeq)
+    ).run(id, SUMMARY_LEVEL_WINDOW, fromSeq, toSeq, input.summary, at.toISOString(), supersedes ?? null, firstKeptSeq)
   } catch {
     return undefined
   }
-  const record: SummaryRecord = { id, level: SUMMARY_LEVEL_WINDOW, supersedes: head?.id, firstKeptSeq }
-  mergeSummaryChain(db, { at, ...(head !== undefined ? { head: head.id } : {}) })
+  const record: SummaryRecord = { id, level: SUMMARY_LEVEL_WINDOW, supersedes, firstKeptSeq }
+  mergeSummaryChain(db, { at, head: id })
   return record
 }
 
@@ -105,28 +106,28 @@ export function mergeSummaryChain(
   opts: { at?: Date; head?: string } = {},
 ): SummaryRow | undefined {
   if (db === undefined) return undefined
-  let pending: number
   let windows: SummaryRow[]
   try {
-    const counted = db
+    const raw = db
       .prepare(
-        "SELECT count(*) AS n FROM summaries WHERE level = ? AND rowid > " +
-          "COALESCE((SELECT MAX(rowid) FROM summaries WHERE level = ?), 0)",
+        "SELECT * FROM summaries WHERE level = ? AND rowid > " +
+          "COALESCE((SELECT MAX(rowid) FROM summaries WHERE level = ?), 0) " +
+          "ORDER BY rowid ASC",
       )
-      .get(SUMMARY_LEVEL_WINDOW, SUMMARY_LEVEL_EPOCH) as Record<string, unknown> | undefined
-    pending = asSeq(counted?.n) ?? 0
-    windows = listSummaries(db, { level: SUMMARY_LEVEL_WINDOW })
+      .all(SUMMARY_LEVEL_WINDOW, SUMMARY_LEVEL_EPOCH) as Array<Record<string, unknown>>
+    windows = raw.map(mapSummaryRow)
   } catch {
     return undefined
   }
-  if (pending < SUMMARY_EPOCH_THRESHOLD) return undefined
+  if (windows.length < SUMMARY_EPOCH_THRESHOLD) return undefined
   const ordered = [...windows].sort((left, right) => left.fromSeq - right.fromSeq || left.id.localeCompare(right.id))
   const text = epochText(ordered)
   const at = opts.at ?? new Date()
   const toSeq = Math.max(...ordered.map((row) => row.toSeq))
   const fromSeq = Math.min(...ordered.map((row) => row.fromSeq))
-  const supersedes = opts.head ?? activeSummaryHead(db)?.id
   const id = `sum-epoch-${toSeq}-${at.getTime().toString(36)}`
+  const candidateHead = opts.head ?? activeSummaryHead(db)?.id
+  const supersedes = candidateHead !== undefined && candidateHead !== id ? candidateHead : undefined
   try {
     db.prepare(
       "INSERT OR REPLACE INTO summaries(id, level, from_seq, to_seq, text, created_at, supersedes, first_kept_seq) " +
@@ -139,17 +140,28 @@ export function mergeSummaryChain(
 }
 
 function epochText(rows: readonly SummaryRow[]): string {
-  const parts: string[] = []
+  const footerReserve = `…(${rows.length} earlier window summaries omitted)`.length + 1
+  const kept: string[] = []
   let used = 0
-  for (const row of rows) {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!
     const block = `- seq ${row.fromSeq}-${row.toSeq}: ${row.text.replace(/\s+/gu, " ").trim()}`
-    if (used + block.length > SUMMARY_EPOCH_TEXT_MAX_CHARS) break
-    parts.push(block)
-    used += block.length + 1
+    const reserve = index > 0 ? footerReserve : 0
+    const cost = kept.length === 0 ? block.length : block.length + 1
+    if (used + cost + reserve > SUMMARY_EPOCH_TEXT_MAX_CHARS) {
+      if (kept.length === 0) {
+        const room = Math.max(1, SUMMARY_EPOCH_TEXT_MAX_CHARS - reserve)
+        kept.push(clipChars(block, room))
+      }
+      break
+    }
+    kept.push(block)
+    used += cost
   }
-  const dropped = rows.length - parts.length
-  if (dropped > 0) parts.push(`…(${dropped} earlier window summaries omitted)`)
-  return parts.join("\n")
+  kept.reverse()
+  const dropped = rows.length - kept.length
+  if (dropped > 0) kept.unshift(`…(${dropped} earlier window summaries omitted)`)
+  return kept.join("\n")
 }
 
 export function listSummaries(db: DatabaseSync | undefined, opts: ListSummariesOptions = {}): SummaryRow[] {
