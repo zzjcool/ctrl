@@ -61,19 +61,32 @@ export const META_DREAM_FAIL_COUNT = "dream_fail_count"
 export const META_DREAM_FAIL_FROM_SEQ = "dream_fail_from_seq"
 export const META_DREAM_RETRY_AFTER = "dream_retry_after"
 export const META_DREAM_BATCH_SCALE = "dream_batch_scale"
+export const META_DREAM_FAIL_KIND = "dream_fail_kind"
 
 export const DREAM_FAILURE_META_KEYS = [
   META_DREAM_FAIL_COUNT,
   META_DREAM_FAIL_FROM_SEQ,
   META_DREAM_RETRY_AFTER,
   META_DREAM_BATCH_SCALE,
+  META_DREAM_FAIL_KIND,
 ]
 
 export const DREAM_BACKOFF_MS = [5 * 60_000, 30 * 60_000, 2 * 60 * 60_000]
 
+export const DREAM_FAST_BACKOFF_MS = 60_000
+
 export const DREAM_SCALE_AFTER_FAILS = 2
 
 export const DREAM_POISON_FAIL_LIMIT = 5
+
+export const DREAM_FAILURE_KINDS = ["unusable-json", "permanent", "transient"] as const
+
+export type DreamFailureKind = (typeof DREAM_FAILURE_KINDS)[number]
+
+export const DREAM_POISON_FAST_FAIL_LIMIT = 2
+
+export const DREAM_CONTEXT_OVERFLOW =
+  /maximum context length|context window|too many tokens|prompt is too long|reduce the length/i
 
 export const DREAM_BATCH_SCALE_FLOOR = 1
 
@@ -225,6 +238,7 @@ export interface DreamFailureState {
   fromSeq?: number
   retryAfter?: string
   scale: number
+  kind?: DreamFailureKind
 }
 
 function integerMeta(db: DatabaseSync, key: string): number | undefined {
@@ -243,12 +257,45 @@ export function dreamFailureState(db: DatabaseSync): DreamFailureState {
       ? DREAM_BATCH_SCALE_FULL
       : Math.min(DREAM_BATCH_SCALE_FULL, Math.max(DREAM_BATCH_SCALE_FLOOR, rawScale))
   const retryAfter = readMeta(db, META_DREAM_RETRY_AFTER)
+  const kind = cleanDreamFailureKind(readMeta(db, META_DREAM_FAIL_KIND))
   return {
     count,
     ...(fromSeq !== undefined ? { fromSeq } : {}),
     ...(retryAfter !== undefined && retryAfter !== "" ? { retryAfter } : {}),
     scale,
+    ...(kind !== undefined ? { kind } : {}),
   }
+}
+
+function cleanDreamFailureKind(raw: string | undefined): DreamFailureKind | undefined {
+  if (raw === undefined) return undefined
+  const text = raw.trim()
+  return (DREAM_FAILURE_KINDS as readonly string[]).includes(text) ? (text as DreamFailureKind) : undefined
+}
+
+function isPermanentDreamFailure(kind: DreamFailureKind): boolean {
+  return kind !== "transient"
+}
+
+export function dreamErrorKind(error: unknown): DreamFailureKind {
+  const failure = httpFailureIn(error)
+  if (failure === undefined || failure.retryable) return "transient"
+  if (DREAM_CONTEXT_OVERFLOW.test(failure.text)) return "transient"
+  return "permanent"
+}
+
+function httpFailureIn(error: unknown): { retryable: boolean; text: string } | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (!isRecord(current)) return undefined
+    if (typeof current.retryable === "boolean") {
+      const message = typeof current.message === "string" ? current.message : ""
+      const body = typeof current.body === "string" ? current.body : ""
+      return { retryable: current.retryable, text: `${message} ${body}` }
+    }
+    current = current.cause
+  }
+  return undefined
 }
 
 export function clearDreamFailure(db: DatabaseSync): void {
@@ -920,11 +967,25 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     payload = parseDreamPayload(typeof response?.text === "string" ? response.text : "")
   } catch (error) {
     const scale = promptScale(systemPrompt, userPrompt, batch.events.length)
-    return recordDreamFailure(ctx, result, `dream model call failed: ${errorMessage(error)} ${scale}`, now, poisonTo)
+    return recordDreamFailure(
+      ctx,
+      result,
+      `dream model call failed: ${errorMessage(error)} ${scale}`,
+      now,
+      poisonTo,
+      dreamErrorKind(error),
+    )
   }
   if (payload === undefined) {
     const scale = promptScale(systemPrompt, userPrompt, batch.events.length)
-    return recordDreamFailure(ctx, result, `the model did not return a usable JSON object ${scale}`, now, poisonTo)
+    return recordDreamFailure(
+      ctx,
+      result,
+      `the model did not return a usable JSON object ${scale}`,
+      now,
+      poisonTo,
+      "unusable-json",
+    )
   }
 
   if (payload.focus.length > 0) {
@@ -989,7 +1050,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     }
   } catch (error) {
 
-    return recordDreamFailure(ctx, result, `dream write failed: ${errorMessage(error)}`, now, poisonTo)
+    return recordDreamFailure(ctx, result, `dream write failed: ${errorMessage(error)}`, now, poisonTo, "transient")
   }
 
   if (profilePlan !== undefined) {
@@ -1105,6 +1166,7 @@ function recordDreamFailure(
   message: string,
   now: () => Date,
   poisonTo: number,
+  kind: DreamFailureKind,
 ): DreamResult {
   const at = now()
   result.error = message
@@ -1114,25 +1176,30 @@ function recordDreamFailure(
   let retryAfter: string | undefined
   let deadLettered = false
   const skipTo = Math.max(result.toSeq, poisonTo)
+  const permanent = isPermanentDreamFailure(kind)
+  const limit = permanent ? DREAM_POISON_FAST_FAIL_LIMIT : DREAM_POISON_FAIL_LIMIT
   try {
     const previous = dreamFailureState(ctx.db)
     count = previous.count + 1
     scale = nextDreamScale(previous.scale, count)
-    if (count >= DREAM_POISON_FAIL_LIMIT) {
+    const repeated = previous.kind === kind && count >= DREAM_POISON_FAST_FAIL_LIMIT
+    if (count >= DREAM_POISON_FAIL_LIMIT || (permanent && repeated)) {
       deadLettered = true
       result.poisonSkipped = true
       result.error =
         `${message}; dead-letter: skipped poison range seq ${result.fromSeq}..${skipTo} ` +
-        `after ${count} consecutive failures`
+        `after ${count} consecutive ${kind} failures`
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(skipTo))
       writeMeta(ctx.db, META_LAST_DREAM_AT, at.toISOString())
       clearDreamFailure(ctx.db)
     } else {
-      retryAfter = new Date(at.getTime() + dreamBackoffMs(count)).toISOString()
+      const waitMs = permanent ? DREAM_FAST_BACKOFF_MS : dreamBackoffMs(count)
+      retryAfter = new Date(at.getTime() + waitMs).toISOString()
       writeMeta(ctx.db, META_DREAM_FAIL_COUNT, String(count))
       writeMeta(ctx.db, META_DREAM_FAIL_FROM_SEQ, String(result.fromSeq))
       writeMeta(ctx.db, META_DREAM_RETRY_AFTER, retryAfter)
       writeMeta(ctx.db, META_DREAM_BATCH_SCALE, String(scale))
+      writeMeta(ctx.db, META_DREAM_FAIL_KIND, kind)
       result.failures = count
       result.retryAfter = retryAfter
       result.batchScale = scale
@@ -1149,13 +1216,13 @@ function recordDreamFailure(
     warn(
       ctx,
       `dream: dead-letter — skipping poison range seq ${result.fromSeq}..${skipTo} after ${count} ` +
-        `consecutive failures, the watermark moved past it: ${message}`,
+        `consecutive ${kind} failures, the watermark moved past it: ${message}`,
     )
   } else {
     warn(
       ctx,
-      `dream: batch seq ${result.fromSeq}..${result.toSeq} failed ${count}/${DREAM_POISON_FAIL_LIMIT} ` +
-        `(batch scale ${scale}%, next retry after ${String(retryAfter)}): ${message}`,
+      `dream: batch seq ${result.fromSeq}..${result.toSeq} failed ${count}/${limit} (${kind}, ` +
+        `batch scale ${scale}%, next retry after ${String(retryAfter)}): ${message}`,
     )
   }
   return result

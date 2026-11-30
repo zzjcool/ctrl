@@ -5,6 +5,7 @@ import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import {
+  DREAM_FAST_BACKOFF_MS,
   DREAM_IDLE_MS,
   DreamController,
   dreamBackoffMs,
@@ -130,7 +131,7 @@ test("five ticks inside the backoff never dead-letter a transient failure", asyn
   }
 })
 
-test("an unusable model reply gets the same retry ladder instead of an immediate dead-letter", async () => {
+test("an unusable model reply takes the quick lane instead of the 275 minute ladder", async () => {
   const r = await rig()
   try {
     r.failure = undefined
@@ -138,13 +139,25 @@ test("an unusable model reply gets the same retry ladder instead of an immediate
     for (let tick = 0; tick < 5; tick += 1) await r.tick()
 
     assert.equal(r.calls, 1, "an unparseable reply is recorded as a failure, not retried on the next tick")
-    assert.equal(dreamFailureState(r.db).count, 1)
-    assert.match(String(listDreamRuns(r.db)[0]?.error), /did not return a usable JSON object/)
+    const state = dreamFailureState(r.db)
+    assert.equal(state.count, 1)
+    assert.equal(state.kind, "unusable-json", "the failure is classified, not lumped in with rate limits")
+    const run = listDreamRuns(r.db)[0]
+    assert.match(String(run?.error), /did not return a usable JSON object/)
     assert.equal(lastDreamSeq(r.db), -1, "the events are still waiting, not skipped")
+    assert.equal(
+      Date.parse(String(state.retryAfter)) - Date.parse(String(run?.endedAt)),
+      DREAM_FAST_BACKOFF_MS,
+      "the quick lane retries in a minute, not the five minute first rung",
+    )
+    assert.ok(
+      Date.parse(String(state.retryAfter)) - Date.parse(String(run?.endedAt)) < dreamBackoffMs(1),
+      "the unusable reply never waits on the transient ladder",
+    )
     assert.equal(
       r.warns.some((message) => message.includes("dead-letter")),
       false,
-      `an unusable reply must not dead-letter: ${JSON.stringify(r.warns)}`,
+      `one unusable reply is a soft failure: ${JSON.stringify(r.warns)}`,
     )
   } finally {
     await r.close()

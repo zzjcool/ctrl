@@ -81,6 +81,8 @@ export interface Flags {
   purge: boolean
 
   yes: boolean
+
+  force: boolean
 }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
@@ -92,7 +94,7 @@ Usage:
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
-  ctrl dream [--agent <name>] [--root <dir>] [--json]
+  ctrl dream [--agent <name>] [--root <dir>] [--json] [--force]
   ctrl update [--yes] [--json]
 
 Serve options:
@@ -132,6 +134,8 @@ Serve options:
 Dream:
   ctrl dream         run one consolidation pass now (MEMORY.md §7): read the new
                      events, write memories/focus, rewrite profile.md if needed
+  --force            skip the retry backoff a failed batch left behind: the
+                     manual escape hatch, same as POST /api/dream {force:true}
 
 Agent commands:
   list               every agent under <root>/agents
@@ -153,6 +157,7 @@ export function parseArgs(argv: string[]): Flags {
     json: false,
     purge: false,
     yes: false,
+    force: false,
   }
   const rest = [...argv]
 
@@ -266,6 +271,10 @@ export function parseArgs(argv: string[]): Flags {
         noValue(name, inline)
         flags.yes = true
         break
+      case "--force":
+        noValue(name, inline)
+        flags.force = true
+        break
       default:
         throw new UsageError(`unknown option: ${raw}`)
     }
@@ -282,10 +291,12 @@ export function parseArgs(argv: string[]): Flags {
     }
     if (flags.json && flags.mode === "agent-rm") throw new UsageError("--json is not a thing for agent rm")
     if (flags.purge && flags.mode !== "agent-rm") throw new UsageError("--purge is only for agent rm")
+    if (flags.force) throw new UsageError("--force is only for dream")
   } else {
     if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
     if (flags.purge) throw new UsageError("--purge is only for agent rm")
     if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
+    if (flags.force && flags.mode !== "dream") throw new UsageError("--force is only for dream")
   }
   return flags
 }
@@ -539,13 +550,23 @@ async function dreamCommand(flags: Flags): Promise<number> {
       events: log.events(),
       llm,
       ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
+      ...(flags.force ? { force: true } : {}),
     })
     if (flags.json) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
     } else if (result.error !== undefined) {
       process.stderr.write(`ctrl: dream failed: ${result.error}\n`)
     } else if (result.skipped === true) {
-      process.stdout.write(`nothing new since seq ${result.fromSeq} — no dream needed\n`)
+      const failures = result.failures ?? 0
+      if (failures > 0 || result.retryAfter !== undefined) {
+        const until = result.retryAfter === undefined ? "its next retry" : result.retryAfter
+        process.stdout.write(
+          `a failed dream batch is waiting out its backoff (${failures} consecutive failure(s), retry after ${until}) ` +
+            `— ctrl dream --force runs it now\n`,
+        )
+      } else {
+        process.stdout.write(`nothing new since seq ${result.fromSeq} — no dream needed\n`)
+      }
     } else {
       process.stdout.write(
         `dream ${result.id}\n` +
