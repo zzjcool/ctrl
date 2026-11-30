@@ -15,9 +15,10 @@
       <aside class="aside" id="aside" aria-label="导航和 focus">
         <div class="side-head">
           <p class="side-brand"><span class="side-word">ctrl</span></p>
-          <p class="side-conn">
+          <p class="side-conn icon-host" data-tip="连接中">
             <span class="dot" id="conn-dot" aria-hidden="true"></span>
-            <span class="status-value" id="conn-text">连接中</span>
+            <span class="icon" data-icon="link" aria-hidden="true"></span>
+            <span class="status-value icon-label" id="conn-text">连接中</span>
           </p>
           <button class="side-close" id="side-close" type="button" aria-label="关闭导航" title="关闭导航">
             <span class="icon" data-icon="x" aria-hidden="true"></span>
@@ -132,7 +133,10 @@
             aria-expanded="false"
             title="设置"
           >
-            <span>设置</span>
+            <span class="icon-host" data-tip="设置">
+              <span class="icon" data-icon="settings" aria-hidden="true"></span>
+              <span class="icon-label">设置</span>
+            </span>
           </button>
           <button
             class="side-row side-dev"

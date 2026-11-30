@@ -363,6 +363,24 @@ function el(tag, className, text) {
   return node
 }
 
+function iconLabel(host, name) {
+  const label = host.textContent
+  const frame = el("span", "icon-host")
+  frame.dataset.tip = label
+  frame.innerHTML = iconMarkup(name)
+  frame.append(el("span", "icon-label", label))
+  host.replaceChildren(frame)
+  return host
+}
+
+function blockedIconName(kind) {
+  if (kind === "condition") return "filter"
+  if (kind === "proposal") return "file"
+  if (kind === "user") return "user"
+  if (kind === "signal") return "clock"
+  return "link"
+}
+
 function sleep(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
@@ -630,6 +648,7 @@ function setConnected(ok) {
   els.connText.textContent = ok ? "已连接" : "连接断开"
   els.connText.classList.toggle("is-fail", !ok)
   els.barConn.textContent = ok ? "已连接" : "连接断开"
+  if (els.connText.parentElement) els.connText.parentElement.dataset.tip = els.connText.textContent
   document.body.classList.toggle("is-conn-fail", !ok)
 }
 
@@ -2775,6 +2794,7 @@ function focusItemEl(item, depth) {
   text.title = item.text
   const running = item.state === "doing"
   const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
+  if (running && typeof iconLabel === "function") iconLabel(stateEl, "play")
   stateEl.title = running ? "doing · 在跑" : item.state
   row.append(dot, text, stateEl)
   const kids = Array.isArray(item.children) ? item.children : []
@@ -2838,10 +2858,16 @@ function focusItemEl(item, depth) {
       return `${ref.kind} ${shortJobId(ref.id)}`
     }
     const waiting = refs.map((ref) => labelOf(ref)).join(" · ")
-    row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
+    const blocked = el("div", "focus-blocked", `等 ${waiting}`)
+    if (typeof iconLabel === "function") iconLabel(blocked, blockedIconName(refs[0]?.kind))
+    row.appendChild(blocked)
   }
   const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
-  if (schedule !== "") row.appendChild(el("div", "focus-schedule", `定时 ${schedule}`))
+  if (schedule !== "") {
+    const timed = el("div", "focus-schedule", `定时 ${schedule}`)
+    if (typeof iconLabel === "function") iconLabel(timed, "clock")
+    row.appendChild(timed)
+  }
   const auto = {
     "agent-in-progress": "agent 自己在做",
     "in-flight": "worker 在跑",
@@ -3168,7 +3194,7 @@ function workerItemEl(job) {
   idEl.title = job.id
   const taskEl = el("span", "worker-task", shortTask(job.task))
   if (job.task) taskEl.title = oneLine(job.task)
-  const stop = el("button", "worker-stop", "停止")
+  const stop = iconLabel(el("button", "worker-stop", "停止"), "stop")
   stop.type = "button"
   stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
   row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
