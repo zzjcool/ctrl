@@ -1500,6 +1500,20 @@ body {
   text-overflow: ellipsis;
 }
 
+.bar-items .status-key-icon {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  height: 18px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bar-items .status-workers:hover::after {
+    content: "workers";
+    color: var(--fg-faint);
+  }
+}
+
 .side-conn {
   display: flex;
   align-items: center;
