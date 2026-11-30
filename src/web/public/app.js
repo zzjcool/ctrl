@@ -120,6 +120,10 @@ const state = {
 
   workerCount: 0,
 
+  workersLoaded: false,
+
+  workerJobs: [],
+
   jobs: new Map(),
 
   jobCards: [],
@@ -784,6 +788,8 @@ async function toggleDevMode() {
   )
 }
 
+const countText = (ready, value) => (ready ? String(value) : "—")
+
 function updateHead() {
   els.name.textContent = state.name || "—"
   document.title = state.name ? `${state.name} · ctrl` : "ctrl"
@@ -792,13 +798,14 @@ function updateHead() {
 
   const workers = Math.max(0, state.workerCount)
   const workersMax = state.workersMax
-  els.workers.textContent = workersMax === null ? String(workers) : `${workers}/${workersMax}`
-  els.workers.title =
+  els.workers.textContent = countText(state.workersLoaded, workersMax === null ? workers : `${workers}/${workersMax}`)
+  const workersTitle =
     workersMax === null
       ? workers
         ? `${workers} 个 pi worker 正在跑`
         : "眼下没有 worker 在跑"
       : `${workers} / ${workersMax} 个 pi worker 在跑`
+  els.workers.title = state.workersLoaded ? workersTitle : ""
 
   const devMode = state.devMode === true
   els.devModeToggle.className = devMode ? "status-item status-switch is-on" : "status-item status-switch"
@@ -936,12 +943,16 @@ function readJobs(data) {
     if (!item || typeof item !== "object") continue
     const id = typeof item.id === "string" ? item.id.trim() : ""
     if (!id) continue
+    const startedAt = typeof item.startedAt === "string" ? item.startedAt : ""
+    const elapsedMs = numberOf(item.elapsedMs)
+    const started = startedAt ? toDate(startedAt) : null
     jobs.push({
       id,
       state: normalizeJobState(item.state, numberOf(item.code)),
       task: typeof item.task === "string" ? item.task : "",
-      startedAt: typeof item.startedAt === "string" ? item.startedAt : "",
-      elapsedMs: numberOf(item.elapsedMs),
+      startedAt,
+      elapsedMs,
+      elapsedDrift: started && elapsedMs !== null ? Date.now() - started.getTime() - elapsedMs : null,
       code: numberOf(item.code),
 
       output: typeof item.output === "string" ? item.output : "",
@@ -965,6 +976,7 @@ function applyJobs(data) {
     for (const card of cards) applyJobToCard(card, job)
   }
   state.workerCount = running
+  state.workersLoaded = true
 
   renderWorkers(alive)
   updateHead()
@@ -2849,8 +2861,9 @@ function renderFocus() {
 
   els.focusEmpty.hidden = shown.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
-  const count = state.focusError && state.focusOpen !== null ? state.focusOpen : visible.length
-  els.focusCount.textContent = String(Math.max(0, count))
+  const count = state.focusOpen !== null && (!state.focusLoaded || state.focusError) ? state.focusOpen : visible.length
+  const known = state.focusLoaded || state.focusOpen !== null
+  els.focusCount.textContent = countText(known, Math.max(0, count ?? 0))
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
     if (!live.has(id)) expandedFocusJobs.delete(id)
@@ -3020,10 +3033,56 @@ function shortTask(text) {
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 
-function jobElapsed(job) {
-  if (job.elapsedMs !== null) return formatDuration(job.elapsedMs)
-  const started = toDate(job.startedAt)
-  return started ? formatDuration(Date.now() - started.getTime()) : ""
+function jobElapsed(job, now = Date.now()) {
+  const started = startedAtOf(job)
+  if (started) {
+    const local = Math.max(0, now - started.getTime())
+    const drift = job.elapsedDrift
+    const corrected = typeof drift === "number" && Number.isFinite(drift) ? Math.max(0, local - drift) : local
+    return formatDuration(corrected)
+  }
+  return formatDuration(job.elapsedMs)
+}
+
+function startedAtOf(job) {
+  return job.startedAt ? toDate(job.startedAt) : null
+}
+
+const WORKER_TICK_MS = 1000
+
+let workerTicker = 0
+
+function stopWorkerTicker() {
+  if (!workerTicker) return
+  window.clearInterval(workerTicker)
+  workerTicker = 0
+}
+
+function tickWorkerDurations() {
+  const rows = els.workerList.children
+  if (!rows || rows.length === 0) {
+    stopWorkerTicker()
+    return
+  }
+  const now = Date.now()
+  const byId = new Map(state.workerJobs.map((job) => [String(job.id), job]))
+  for (const row of rows) {
+    const dur = row.querySelector(".worker-dur")
+    if (!dur) continue
+    const job = byId.get(row.dataset.id)
+    if (!job) continue
+    const text = jobElapsed(job, now)
+    if (dur.textContent !== text) dur.textContent = text
+  }
+}
+
+function syncWorkerTicker() {
+  if (state.workerJobs.length === 0) {
+    stopWorkerTicker()
+    return
+  }
+  if (workerTicker) return
+  workerTicker = window.setInterval(tickWorkerDurations, WORKER_TICK_MS)
 }
 
 function workerItemEl(job) {
@@ -3042,10 +3101,12 @@ function workerItemEl(job) {
 
 function renderWorkers(jobs) {
   const list = jobs || []
+  state.workerJobs = list
   els.workerList.textContent = ""
   for (const job of list) els.workerList.appendChild(workerItemEl(job))
   els.workerEmpty.hidden = list.length > 0
-  els.workerCount.textContent = String(list.length)
+  els.workerCount.textContent = countText(state.workersLoaded, list.length)
+  syncWorkerTicker()
 }
 
 function renderDream() {
@@ -3333,7 +3394,7 @@ function renderProposals() {
   els.proposalList.textContent = ""
   for (const proposal of state.proposals) els.proposalList.appendChild(proposalItemEl(proposal))
   const count = state.proposals.length
-  els.proposalCount.textContent = String(Math.max(0, count))
+  els.proposalCount.textContent = countText(state.proposalsLoaded, Math.max(0, count))
   els.proposalEmpty.hidden = !(state.proposalsLoaded && !state.proposalsError && count === 0)
   els.proposalError.hidden = !state.proposalsError
 }

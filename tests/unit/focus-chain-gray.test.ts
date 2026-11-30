@@ -122,6 +122,7 @@ const sandboxSource = [
   constSource("const FOCUS_FINISHED"),
   constSource("const expandedFocusJobs"),
   constSource("let focusBusy"),
+  constSource("const countText"),
   functionSource("el"),
   functionSource("oneLine"),
   functionSource("numberOf"),

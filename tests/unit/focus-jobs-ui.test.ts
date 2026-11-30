@@ -8,6 +8,12 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
+function constSource(head: string): string {
+  const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)
+  assert.ok(match !== null, `app.js is missing ${head}`)
+  return match[0]
+}
+
 function functionSource(name: string): string {
   const start = appJs.indexOf(`function ${name}(`)
   assert.ok(start >= 0, `app.js is missing function ${name}`)
@@ -350,6 +356,7 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("oneLine"),
     functionSource("shortJobId"),
     functionSource("shortTask"),
+    constSource("const countText"),
     functionSource("isFocusFinished"),
     functionSource("focusJobsEl"),
     functionSource("focusItemEl"),

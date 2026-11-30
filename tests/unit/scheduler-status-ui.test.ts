@@ -20,6 +20,9 @@ const numberOfSource = sliceFrom("function numberOf(value) {", "const pad2")
 const schedulerSource = sliceFrom("function applySchedulerMeta(data) {", "function applyContextMeta")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
+const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
+assert.ok(countTextLine.startsWith("const countText"), "app.js needs the shared counter guard that updateHead calls")
+
 type Node = { hidden?: boolean; title?: string; textContent?: string; className?: string }
 
 type HeadEls = {
@@ -73,6 +76,7 @@ function headHarness() {
     eventCount: 3,
     lastActivity: "",
     workerCount: 0,
+    workersLoaded: true,
     resumePoint: null,
     memoryCount: null,
     windowChars: null,
@@ -93,7 +97,7 @@ function headHarness() {
     "resumeKind",
     "timeAgo",
     "absoluteTime",
-    `${numberOfSource}\n${schedulerSource}\n${headSource}\nreturn { applySchedulerMeta, updateHead }`,
+    `${numberOfSource}\n${schedulerSource}\n${countTextLine}\n${headSource}\nreturn { applySchedulerMeta, updateHead }`,
   ) as (
     els: HeadEls,
     state: Record<string, unknown>,

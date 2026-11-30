@@ -35,7 +35,7 @@
               aria-controls="focus-panel"
             >
               <span>focus</span>
-              <span class="side-count is-mono" id="focus-count">0</span>
+              <span class="side-count is-mono" id="focus-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
             <div class="side-menu-panel" id="focus-panel" data-menu-panel="focus" tabindex="-1" hidden>
@@ -68,7 +68,7 @@
               aria-controls="worker-panel"
             >
               <span>worker</span>
-              <span class="side-count is-mono" id="worker-count">0</span>
+              <span class="side-count is-mono" id="worker-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
             <div class="side-menu-panel" id="worker-panel" data-menu-panel="worker" tabindex="-1" hidden>
@@ -86,7 +86,7 @@
               aria-controls="proposal-panel"
             >
               <span>变更</span>
-              <span class="side-count is-mono" id="proposal-count">0</span>
+              <span class="side-count is-mono" id="proposal-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
             <div class="side-menu-panel" id="proposal-panel" data-menu-panel="proposal" tabindex="-1" hidden>
@@ -114,15 +114,16 @@
           </section>
         </div>
 
+        <div class="side-update" id="update-row" hidden>
+          <p class="side-update-line" id="update-line"></p>
+          <button class="side-row" id="update-install" type="button" hidden>安装更新</button>
+        </div>
+
         <div class="aside-foot">
           <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
             <span>记忆</span>
             <span class="side-count is-mono" id="memory-btn-count"></span>
           </button>
-          <div class="side-update" id="update-row" hidden>
-            <p class="side-update-line" id="update-line"></p>
-            <button class="side-row" id="update-install" type="button" hidden>安装更新</button>
-          </div>
           <button
             class="side-row"
             id="settings-toggle"
@@ -178,7 +179,7 @@
             </span>
             <span class="status-item" title="正在跑的 pi worker 数量 / 上限">
               <span class="status-key">workers</span>
-              <span class="status-value is-mono" id="status-workers">0</span>
+              <span class="status-value is-mono" id="status-workers">—</span>
             </span>
             <span class="status-item" hidden id="status-selfedit-item">
               <span class="status-key">self_edit</span>
