@@ -479,3 +479,158 @@ test("ctrl dream --force reaches the model while the backoff is still running", 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+const LLM_ENDPOINT = "http://llm/v1/chat/completions"
+
+function insufficientQuota(status: number): LlmHttpError {
+  return new LlmHttpError(
+    status,
+    LLM_ENDPOINT,
+    JSON.stringify({ error: { message: "You exceeded your current quota", type: "insufficient_quota" } }),
+  )
+}
+
+test("a spent quota keeps the whole batch on the long ladder", async () => {
+  const r = await rig()
+  try {
+    const quota = insufficientQuota(429)
+    const llm = scripted([{ fail: quota }])
+    const first = await r.dream(llm.llm)
+    assert.equal(first.poisonSkipped, undefined)
+    assert.equal(first.batchEvents, EVENTS.length, "the first failure still had the whole batch")
+    assert.equal(
+      Date.parse(String(first.retryAfter)) - Date.parse(String(first.endedAt)),
+      dreamBackoffMs(1),
+      "a spent quota waits on the transient ladder, not the 60 second quick lane",
+    )
+
+    r.advance(dreamBackoffMs(1))
+    const second = await r.dream(llm.llm)
+    assert.equal(second.poisonSkipped, undefined, "a repeated quota failure must never dead-letter the batch")
+    assert.equal(second.failures, 2)
+    assert.equal(second.batchEvents, EVENTS.length, "the second failure still had the whole batch")
+    assert.equal(
+      Date.parse(String(second.retryAfter)) - Date.parse(String(second.endedAt)),
+      dreamBackoffMs(2),
+      "the second quota failure climbs the ladder instead of dropping to the quick lane",
+    )
+    assert.equal(lastDreamSeq(r.db), -1, "the watermark did not move, every event is still pending")
+    assert.equal(
+      r.warns.some((message) => message.includes("dead-letter")),
+      false,
+      `a spent quota must not drop the range: ${JSON.stringify(r.warns)}`,
+    )
+
+    r.advance(dreamBackoffMs(2))
+    const healed = scripted([{ text: "{}" }])
+    const after = await r.dream(healed.llm)
+    assert.equal(after.error, undefined, "topping the account up lets the same batch through")
+    assert.equal(after.batchEvents, EVENTS.length, "the batch was still there to consolidate, all of it")
+    assert.equal(after.poisonSkipped, undefined)
+    assert.equal(lastDreamSeq(r.db), EVENTS.length - 1)
+
+    assert.equal(
+      dreamErrorKind(quota),
+      "transient",
+      "quota exhaustion heals when the account is topped up, so it is not permanent",
+    )
+    assert.equal(
+      dreamErrorKind(new LlmHttpError(402, LLM_ENDPOINT, "额度已用尽，请充值后再试")),
+      "transient",
+      "the body marker is the same signal as the engine's quota kind",
+    )
+    assert.equal(
+      dreamErrorKind({ retryable: false, kind: "quota", message: "HTTP 429 from x", body: "" }),
+      "transient",
+      "the quota kind outranks the 429 default even after the body was clipped away",
+    )
+  } finally {
+    r.close()
+  }
+})
+
+test("a rate limit is still transient after the quota carve-out", async () => {
+  const r = await rig()
+  try {
+    const limited = new LlmHttpError(
+      429,
+      LLM_ENDPOINT,
+      JSON.stringify({ error: { message: "Rate limit reached", type: "rate_limit_error" } }),
+    )
+    assert.equal(dreamErrorKind(limited), "transient")
+    const llm = scripted([{ fail: limited }])
+    const first = await r.dream(llm.llm)
+    assert.equal(dreamFailureState(r.db).kind, "transient")
+    assert.equal(Date.parse(String(first.retryAfter)) - Date.parse(String(first.endedAt)), dreamBackoffMs(1))
+
+    r.advance(dreamBackoffMs(1))
+    const second = await r.dream(llm.llm)
+    assert.equal(second.poisonSkipped, undefined)
+    assert.equal(second.failures, 2)
+    assert.equal(lastDreamSeq(r.db), -1, "a rate limit leaves the batch pending")
+  } finally {
+    r.close()
+  }
+})
+
+test("an unparseable reply or body is still permanent", async () => {
+  assert.equal(
+    dreamErrorKind(new LlmHttpError(400, LLM_ENDPOINT, "upstream said no")),
+    "permanent",
+    "an error body that is not quota and not retryable cannot heal on its own",
+  )
+
+  const r = await rig()
+  try {
+    const llm = scripted([{ text: "not json at all" }])
+    const first = await r.dream(llm.llm)
+    assert.equal(dreamFailureState(r.db).kind, "unusable-json")
+    assert.equal(Date.parse(String(first.retryAfter)) - Date.parse(String(first.endedAt)), DREAM_FAST_BACKOFF_MS)
+
+    r.advance(DREAM_FAST_BACKOFF_MS)
+    const second = await r.dream(llm.llm)
+    assert.equal(second.poisonSkipped, true, "the permanent lane still clears an unusable reply")
+    assert.match(String(second.error), /after 2 consecutive unusable-json failures/)
+    assert.match(String(second.error), new RegExp(`\\(${EVENTS.length} event\\(s\\) dropped`))
+    assert.equal(lastDreamSeq(r.db), EVENTS.length - 1)
+  } finally {
+    r.close()
+  }
+})
+
+test("a dead token still converges: 401 and 403 stay permanent", async () => {
+  const badKey = JSON.stringify({
+    error: { message: "Invalid API key", type: "invalid_request_error", code: "invalid_api_key" },
+  })
+  for (const status of [401, 403]) {
+    assert.equal(
+      dreamErrorKind(new LlmHttpError(status, LLM_ENDPOINT, badKey)),
+      "permanent",
+      `HTTP ${status} must converge instead of retrying a dead token forever`,
+    )
+  }
+
+  const r = await rig()
+  try {
+    const llm = scripted([{ fail: new LlmHttpError(401, LLM_ENDPOINT, badKey) }])
+    const first = await r.dream(llm.llm)
+    assert.equal(dreamFailureState(r.db).kind, "permanent")
+    assert.equal(Date.parse(String(first.retryAfter)) - Date.parse(String(first.endedAt)), DREAM_FAST_BACKOFF_MS)
+
+    r.advance(DREAM_FAST_BACKOFF_MS)
+    const second = await r.dream(llm.llm)
+    assert.equal(second.poisonSkipped, true, "the permanent quick lane still dead-letters, it was not gutted")
+    assert.match(String(second.error), /after 2 consecutive permanent failures/)
+    assert.match(
+      String(second.error),
+      new RegExp(
+        `skipped poison range seq 0\\.\\.${EVENTS.length - 1} after 2 consecutive permanent failures ` +
+          `\\(${EVENTS.length} event\\(s\\) dropped`,
+      ),
+      "the detail names how many events went and the seq range they covered",
+    )
+    assert.equal(lastDreamSeq(r.db), EVENTS.length - 1)
+  } finally {
+    r.close()
+  }
+})

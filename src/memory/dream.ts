@@ -30,7 +30,7 @@ import type { DreamBatch, DreamEvent } from "./dream-json.ts"
 
 export { extractJsonObject } from "./dream-json.ts"
 export type { DreamBatch, DreamEvent } from "./dream-json.ts"
-import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
+import { REASONING_EFFORT_VALUES, isQuotaBody } from "../engine/llm.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DEFAULT_DREAM_REASONING_EFFORT } from "../settings/defaults.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
@@ -277,21 +277,40 @@ function isPermanentDreamFailure(kind: DreamFailureKind): boolean {
   return kind !== "transient"
 }
 
+interface DreamHttpFailure {
+  retryable: boolean
+  text: string
+  body: string
+  kind: string | undefined
+}
+
 export function dreamErrorKind(error: unknown): DreamFailureKind {
   const failure = httpFailureIn(error)
-  if (failure === undefined || failure.retryable) return "transient"
+  if (failure === undefined) return "transient"
+  if (isSpentQuota(failure)) return "transient"
+  if (failure.retryable) return "transient"
   if (DREAM_CONTEXT_OVERFLOW.test(failure.text)) return "transient"
   return "permanent"
 }
 
-function httpFailureIn(error: unknown): { retryable: boolean; text: string } | undefined {
+function isSpentQuota(failure: DreamHttpFailure): boolean {
+  if (failure.kind === "quota") return true
+  return isQuotaBody(failure.body)
+}
+
+function httpFailureIn(error: unknown): DreamHttpFailure | undefined {
   let current: unknown = error
   for (let depth = 0; depth < 4; depth += 1) {
     if (!isRecord(current)) return undefined
     if (typeof current.retryable === "boolean") {
       const message = typeof current.message === "string" ? current.message : ""
       const body = typeof current.body === "string" ? current.body : ""
-      return { retryable: current.retryable, text: `${message} ${body}` }
+      return {
+        retryable: current.retryable,
+        text: `${message} ${body}`,
+        body,
+        kind: typeof current.kind === "string" ? current.kind : undefined,
+      }
     }
     current = current.cause
   }
@@ -974,6 +993,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
       now,
       poisonTo,
       dreamErrorKind(error),
+      full.events.length,
     )
   }
   if (payload === undefined) {
@@ -985,6 +1005,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
       now,
       poisonTo,
       "unusable-json",
+      full.events.length,
     )
   }
 
@@ -1050,7 +1071,15 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     }
   } catch (error) {
 
-    return recordDreamFailure(ctx, result, `dream write failed: ${errorMessage(error)}`, now, poisonTo, "transient")
+    return recordDreamFailure(
+      ctx,
+      result,
+      `dream write failed: ${errorMessage(error)}`,
+      now,
+      poisonTo,
+      "transient",
+      full.events.length,
+    )
   }
 
   if (profilePlan !== undefined) {
@@ -1167,6 +1196,7 @@ function recordDreamFailure(
   now: () => Date,
   poisonTo: number,
   kind: DreamFailureKind,
+  skipped: number,
 ): DreamResult {
   const at = now()
   result.error = message
@@ -1188,7 +1218,8 @@ function recordDreamFailure(
       result.poisonSkipped = true
       result.error =
         `${message}; dead-letter: skipped poison range seq ${result.fromSeq}..${skipTo} ` +
-        `after ${count} consecutive ${kind} failures`
+        `after ${count} consecutive ${kind} failures (${skipped} event(s) dropped; no replay tool exists, ` +
+        `this line is the only record of that range)`
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(skipTo))
       writeMeta(ctx.db, META_LAST_DREAM_AT, at.toISOString())
       clearDreamFailure(ctx.db)
@@ -1215,7 +1246,7 @@ function recordDreamFailure(
   if (deadLettered) {
     warn(
       ctx,
-      `dream: dead-letter — skipping poison range seq ${result.fromSeq}..${skipTo} after ${count} ` +
+      `dream: dead-letter — skipping poison range seq ${result.fromSeq}..${skipTo} (${skipped} event(s)) after ${count} ` +
         `consecutive ${kind} failures, the watermark moved past it: ${message}`,
     )
   } else {
