@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { ensureFocusConditionsTable } from "./conditions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { ensureMemoryIndex, memoryHash } from "./memories.ts"
 
@@ -300,6 +301,7 @@ export function migrate(db: DatabaseSync): void {
   ensureMemoryIndex(db)
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
+  ensureFocusConditionsTable(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
   if (stored === undefined) {
     writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
@@ -394,6 +396,8 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
   if (!existing.has("dispatch_kind")) db.exec("ALTER TABLE focus ADD COLUMN dispatch_kind TEXT")
   if (!existing.has("repo")) db.exec("ALTER TABLE focus ADD COLUMN repo TEXT")
+  if (!existing.has("kind")) db.exec("ALTER TABLE focus ADD COLUMN kind TEXT")
+  if (!existing.has("schedule")) db.exec("ALTER TABLE focus ADD COLUMN schedule TEXT")
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
 }
 

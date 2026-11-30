@@ -150,6 +150,8 @@ const state = {
 
   focusError: false,
 
+  focusCollapsed: new Set(),
+
   memoryCount: null,
   focusOpen: null,
   lastDreamAt: "",
@@ -2448,6 +2450,9 @@ function readFocus(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || !text) continue
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
+    const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     items.push({
       id,
       text,
@@ -2458,6 +2463,18 @@ function readFocus(data) {
       children: readFocusIds(entry.children),
       blockedBy: readFocusBlocked(entry.blockedBy),
       jobs: readFocusJobs(entry.jobs),
+      kind,
+      schedule,
+      ...(progress === null
+        ? {}
+        : {
+            childProgress: {
+              total: numberOf(progress.total),
+              done: numberOf(progress.done),
+              dropped: numberOf(progress.dropped),
+              active: numberOf(progress.active),
+            },
+          }),
     })
   }
   items.sort(compareFocus)
@@ -2519,11 +2536,54 @@ function focusItemEl(item, depth) {
   const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
   stateEl.title = running ? "doing · 在跑" : item.state
   row.append(dot, text, stateEl)
+  const kids = Array.isArray(item.children) ? item.children : []
+  if (kids.length > 0) {
+    const goal = el("div", "focus-goal")
+    const stored = item.childProgress && typeof item.childProgress === "object" ? item.childProgress : null
+    const pool = typeof state === "undefined" || !Array.isArray(state.focus) ? null : state.focus
+    let done = 0
+    let dropped = 0
+    if (pool === null) {
+      done = Number(stored === null ? 0 : stored.done) || 0
+      dropped = Number(stored === null ? 0 : stored.dropped) || 0
+    } else {
+      for (const kidId of kids) {
+        const kid = pool.find((entry) => entry && entry.id === kidId)
+        if (!kid) continue
+        if (kid.state === "done") done += 1
+        if (kid.state === "dropped") dropped += 1
+      }
+    }
+    const total = pool === null && stored !== null ? Number(stored.total) || kids.length : kids.length
+    const count = el("span", "focus-goal-count", `${done}/${total}`)
+    count.title = `${done} 完成，${dropped} 放弃，共 ${total} 个子任务`
+    goal.append(count)
+    if (typeof state !== "undefined" && state !== null) {
+      if (!(state.focusCollapsed instanceof Set)) state.focusCollapsed = new Set()
+      const collapsed = state.focusCollapsed
+      const open = !collapsed.has(item.id)
+      const toggle = el("button", "focus-chain-toggle", open ? "收起" : "展开")
+      toggle.type = "button"
+      toggle.setAttribute("aria-expanded", open ? "true" : "false")
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation()
+        if (collapsed.has(item.id)) collapsed.delete(item.id)
+        else collapsed.add(item.id)
+        if (typeof renderFocus === "function") renderFocus()
+      })
+      goal.append(toggle)
+    }
+    row.appendChild(goal)
+  }
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
   if (refs.length > 0) {
-    const waiting = refs.map((ref) => `${ref.kind} ${shortJobId(ref.id)}`).join(" · ")
+    const waiting = refs
+      .map((ref) => (ref.kind === "condition" ? `条件 ${shortJobId(ref.id)}` : `${ref.kind} ${shortJobId(ref.id)}`))
+      .join(" · ")
     row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
   }
+  const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
+  if (schedule !== "") row.appendChild(el("div", "focus-schedule", `定时 ${schedule}`))
   const auto = {
     "agent-in-progress": "agent 自己在做",
     "in-flight": "worker 在跑",
@@ -2548,6 +2608,7 @@ function focusChainMoreEl(depth) {
 function focusChainRows(items) {
   const byId = new Map()
   for (const item of items) byId.set(item.id, item)
+  const collapsed = typeof state === "undefined" || !(state.focusCollapsed instanceof Set) ? null : state.focusCollapsed
   const kids = new Map()
   const link = (parentId, child) => {
     const list = kids.get(parentId)
@@ -2577,6 +2638,10 @@ function focusChainRows(items) {
     rows.push({ item, depth: level })
     const children = kids.get(item.id) || []
     if (children.length === 0) return
+    if (collapsed !== null && collapsed.has(item.id)) {
+      for (const child of children) mark(child)
+      return
+    }
     if (level >= FOCUS_CHAIN_DEPTH) {
       rows.push({ more: true, depth: level })
       for (const child of children) mark(child)

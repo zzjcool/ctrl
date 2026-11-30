@@ -4,6 +4,7 @@ import {
   isAgentOwnedFocusState,
   isPumpableFocusState,
   isSchedulableFocusState,
+  isSettledFocusState,
   isTerminalFocusState,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
@@ -105,6 +106,7 @@ export interface SchedulerDeps {
   writeDispatches?: (focusId: string, day: string, n: number) => void
   clearExhausted?: (focusId: string) => void
   settleDependencies?: () => void
+  probeConditions?: () => void | Promise<void>
 }
 
 export interface SchedulerOptions {
@@ -277,8 +279,10 @@ export function focusOutcomeTaskLines(): string[] {
   ]
 }
 
-export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = []): string {
+export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [], parent?: FocusItem): string {
   const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`]
+  const goal = parent === undefined ? "" : oneLine(parent.text)
+  if (goal !== "") lines.push(`所属目标：${goal}`)
   const why = item.why === undefined ? "" : item.why.trim()
   if (why !== "") lines.push(`为什么现在做：${why}`)
   const accept = item.accept === undefined ? "" : item.accept.trim()
@@ -307,10 +311,15 @@ export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
   return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
 }
 
-export function schedulerPumpMessage(item: FocusItem, slots: SchedulerSlots, unlocked: FocusItem[] = []): string {
+export function schedulerPumpMessage(
+  item: FocusItem,
+  slots: SchedulerSlots,
+  unlocked: FocusItem[] = [],
+  parent?: FocusItem,
+): string {
   const free = Math.max(0, Math.trunc(slots.max) - Math.trunc(slots.running))
   const head = `${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 ${free}/${Math.max(0, Math.trunc(slots.max))}，worker 起不来，这一条由你自己推进。`
-  return [head, "", schedulerWorkerTask(item, unlocked)].join("\n")
+  return [head, "", schedulerWorkerTask(item, unlocked, parent)].join("\n")
 }
 
 export function schedulerTidyMessage(reason: SchedulerPumpReason, ready: number): string {
@@ -360,11 +369,52 @@ export interface SchedulerReadiness {
 }
 
 function readyCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
-  return items.filter((item) => schedulableState(item.state) && isReady(item, resolve))
+  const held = goalsHeldByChildren(items)
+  return items.filter((item) => schedulableState(item.state) && !held.has(item.id) && isReady(item, resolve))
 }
 
 function pumpCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
-  return items.filter((item) => pumpableState(item.state) && isReady(item, resolve))
+  const held = goalsHeldByChildren(items)
+  return items.filter((item) => pumpableState(item.state) && !held.has(item.id) && isReady(item, resolve))
+}
+
+export function goalsHeldByChildren(items: FocusItem[]): Set<string> {
+  const children = new Map<string, FocusItem[]>()
+  for (const item of items) {
+    const parent = item.parent
+    if (parent === undefined) continue
+    const bucket = children.get(parent)
+    if (bucket === undefined) children.set(parent, [item])
+    else bucket.push(item)
+  }
+  const held = new Set<string>()
+  for (const item of items) {
+    if (item.kind !== "goal") continue
+    const kids = children.get(item.id)
+    if (kids === undefined || kids.length === 0) continue
+    if (kids.some((kid) => !isSettledFocusState(kid.state))) held.add(item.id)
+  }
+  return held
+}
+
+export function parentOf(items: FocusItem[], item: FocusItem): FocusItem | undefined {
+  const parent = item.parent
+  if (parent === undefined) return undefined
+  return items.find((entry) => entry.id === parent)
+}
+
+export function earliestSignalDue(items: FocusItem[], now: number = Date.now()): number | null {
+  let due: number | null = null
+  for (const item of items) {
+    if (isTerminalFocusState(item.state)) continue
+    for (const ref of item.blockedBy ?? []) {
+      if (ref.kind !== "signal") continue
+      const at = Date.parse(ref.until)
+      if (!Number.isFinite(at) || at <= now) continue
+      if (due === null || at < due) due = at
+    }
+  }
+  return due
 }
 
 export function schedulerReadiness(
@@ -502,6 +552,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipReason: SchedulerSkipReason | null = null
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
+  let wakeTimer: ReturnType<typeof setTimeout> | undefined
 
   function fire(): void {
     timer = undefined
@@ -519,6 +570,44 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
   }
 
+  function probeConditions(): void {
+    const probe = deps.probeConditions
+    if (probe === undefined) return
+    try {
+      const pending = probe()
+      if (typeof pending === "object" && pending !== null && "catch" in pending) {
+        void (pending as Promise<unknown>).catch((error: unknown) => {
+          deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
+        })
+      }
+    } catch (error) {
+      deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
+    }
+  }
+
+  function armSignalWake(): void {
+    if (stopped) return
+    if (wakeTimer !== undefined) {
+      clearTimeout(wakeTimer)
+      wakeTimer = undefined
+    }
+    let due: number | null = null
+    try {
+      due = earliestSignalDue(deps.listFocus(), currentMs())
+    } catch (error) {
+      deps.log(`scheduler could not read the pending signal deadlines: ${errorMessage(error)}`)
+      return
+    }
+    if (due === null) return
+    const cap = tickMs > 0 ? tickMs : DEFAULT_SCHEDULER_TICK_MS
+    const delay = Math.max(0, Math.min(due - currentMs(), cap))
+    wakeTimer = setTimeout(() => {
+      wakeTimer = undefined
+      tick()
+    }, delay)
+    wakeTimer.unref?.()
+  }
+
   function tick(): boolean {
     if (stopped) return false
     const source: SchedulerTickSource = pendingSource ?? "ticker"
@@ -533,10 +622,19 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       lastTickAt = now
       ticksBySource[source] += 1
       settleDependencies()
+      probeConditions()
       const pumped = pumpOnce(now, source)
-      if (pumped !== "none") return true
-      if (awaitingWorker > 0) return false
-      return dispatchOnce(now, source)
+      if (pumped !== "none") {
+        armSignalWake()
+        return true
+      }
+      if (awaitingWorker > 0) {
+        armSignalWake()
+        return false
+      }
+      const dispatched = dispatchOnce(now, source)
+      armSignalWake()
+      return dispatched
     } catch (error) {
       deps.log(`scheduler tick failed: ${errorMessage(error)}`)
       return false
@@ -738,7 +836,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     pumpable = Math.max(0, Math.trunc(free))
     const blocked = slotBlocker(slots)
     if (blocked === undefined) {
-      const task = schedulerWorkerTask(item, unlocked)
+      const task = schedulerWorkerTask(item, unlocked, parentOf(items, item))
       const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
       if (typeof attempt === "string") {
         return startWorker(now, source, day, item, attempt, slots, used, ready)
@@ -860,7 +958,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       return "none"
     }
     const maxAttempts = currentMaxAttempts()
-    const text = schedulerPumpMessage(item, slots, unlocked)
+    const text = schedulerPumpMessage(item, slots, unlocked, parentOf(deps.listFocus(), item))
     claims.set(item.id, { at: now, wake: true })
     pumping = true
     pumpStartedAt = now
@@ -1172,6 +1270,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     stop() {
       stopped = true
       pending = false
+      if (wakeTimer !== undefined) {
+        clearTimeout(wakeTimer)
+        wakeTimer = undefined
+      }
       if (ticker !== undefined) {
         clearInterval(ticker)
         ticker = undefined

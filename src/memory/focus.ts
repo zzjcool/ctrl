@@ -2,9 +2,12 @@ import type { DatabaseSync } from "node:sqlite"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobState } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
+import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
+import type { ConditionCheck } from "./conditions.ts"
 import { isRecord } from "./events.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
 import { getProposal } from "./proposals.ts"
+import { nextScheduleAt } from "./schedule.ts"
 
 export const FOCUS_STATES = ["open", "doing", "blocked", "review", "done", "dropped"] as const
 export type FocusState = (typeof FOCUS_STATES)[number]
@@ -49,6 +52,23 @@ export type FocusDispatchKind = (typeof FOCUS_DISPATCH_KINDS)[number]
 export function isFocusDispatchKind(value: unknown): value is FocusDispatchKind {
   return typeof value === "string" && (FOCUS_DISPATCH_KINDS as readonly string[]).includes(value)
 }
+
+export const FOCUS_KINDS = ["goal", "task"] as const
+export type FocusKind = (typeof FOCUS_KINDS)[number]
+
+export function isFocusKind(value: unknown): value is FocusKind {
+  return typeof value === "string" && (FOCUS_KINDS as readonly string[]).includes(value)
+}
+
+export const GOAL_SETTLED_REASON = "all child tasks settled"
+
+export const SCHEDULE_REARM_REASON = "schedule re-arm"
+
+export const SCHEDULE_SIGNAL_NAME = "schedule"
+
+export const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
+
+export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
 
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -95,7 +115,7 @@ export class FocusError extends Error {
   }
 }
 
-export const BLOCKED_REF_KINDS = ["focus", "job", "proposal", "user", "signal"] as const
+export const BLOCKED_REF_KINDS = ["focus", "job", "proposal", "user", "signal", "condition"] as const
 
 export type BlockedRef =
   | { kind: "focus"; id: string }
@@ -103,6 +123,7 @@ export type BlockedRef =
   | { kind: "proposal"; id: string }
   | { kind: "user"; note: string }
   | { kind: "signal"; name: string; until: string }
+  | { kind: "condition"; id: string; check: ConditionCheck; target: string; expect?: string }
 
 export interface ResolvedRef {
   kind: BlockedRef["kind"]
@@ -165,6 +186,7 @@ export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: numbe
 function blockedRefLabel(ref: BlockedRef): string {
   if (ref.kind === "user") return `user ${ref.note}`
   if (ref.kind === "signal") return `signal ${ref.name}`
+  if (ref.kind === "condition") return `condition ${ref.check} ${ref.target}`
   return `${ref.kind} ${ref.id}`
 }
 
@@ -249,6 +271,10 @@ export interface FocusItem {
 
   dispatchKind?: FocusDispatchKind
 
+  kind?: FocusKind
+
+  schedule?: string
+
   repo?: string
 
   attempts?: number
@@ -288,6 +314,12 @@ export interface UpsertFocusInput {
 
   dispatchKind?: string
 
+  kind?: string
+
+  schedule?: string
+
+  clearSchedule?: boolean
+
   repo?: string
 
   agentHome?: string
@@ -326,6 +358,7 @@ export function mergeTicketEvidence(
 function refKey(ref: BlockedRef): string {
   if (ref.kind === "user") return `user:${ref.note}`
   if (ref.kind === "signal") return `signal:${ref.name}`
+  if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
   return `${ref.kind}:${ref.id}`
 }
 
@@ -663,6 +696,34 @@ export function openFocusCount(db: DatabaseSync): number {
   return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
 }
 
+export interface GoalChildProgress {
+  total: number
+  done: number
+  dropped: number
+  active: number
+}
+
+export function goalChildStates(db: DatabaseSync, goalId: string): FocusState[] {
+  const rows = db
+    .prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id")
+    .all(goalId) as unknown[]
+  return rows.map((raw) => {
+    const row = isRecord(raw) ? raw : {}
+    return isFocusState(row.state) ? row.state : DEFAULT_FOCUS_STATE
+  })
+}
+
+export function goalChildProgress(db: DatabaseSync, goalId: string): GoalChildProgress {
+  const states = goalChildStates(db, goalId)
+  let done = 0
+  let dropped = 0
+  for (const state of states) {
+    if (state === "done") done += 1
+    else if (state === "dropped") dropped += 1
+  }
+  return { total: states.length, done, dropped, active: Math.max(0, states.length - done - dropped) }
+}
+
 export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Date.now()): ResolvedRef {
   const { db, agentHome } = refSource(source)
   if (ref.kind === "focus") {
@@ -692,6 +753,15 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
     return { kind: ref.kind, id: ref.id, met, detail: `status=${proposal.status}` }
   }
   if (ref.kind === "user") return { kind: ref.kind, id: ref.note, met: false, detail: ref.note }
+  if (ref.kind === "condition") {
+    const cached = readConditionState(db, conditionKey(ref))
+    return {
+      kind: ref.kind,
+      id: ref.target,
+      met: cached?.met === true,
+      detail: cached?.detail ?? CONDITION_UNCHECKED,
+    }
+  }
   const at = Date.parse(ref.until)
   if (!Number.isFinite(at)) return { kind: ref.kind, id: ref.name, met: false, detail: "invalid-until" }
   if (now >= at) return { kind: ref.kind, id: ref.name, met: true, detail: "due" }
@@ -768,7 +838,7 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
   return settled
 }
 
-export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled"] as const
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled", "goal-settled", "schedule-rearm"] as const
 export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
 
 export interface TicketReconcileChange {
@@ -789,53 +859,137 @@ export interface TicketReconcileInput {
   now?: Date
 }
 
+const RECONCILE_PASSES = 2
+
 export function reconcileTickets(input: TicketReconcileInput): TicketReconcileResult {
   const { db, agentHome } = input
   const now = input.now ?? new Date()
   const source: RefContext = { db, agentHome }
-  const rows = db
-    .prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
-    .all() as unknown[]
   const changed: TicketReconcileChange[] = []
   let whyFilled = 0
-  for (const raw of rows) {
-    const item = mapRow(raw)
-    if (item.state === "doing") {
-      const settled = reconcileExitedTicket(db, agentHome, item, now)
-      if (settled !== undefined) changed.push(settled)
-      continue
-    }
-    if (item.state !== "blocked") continue
-    const refs = item.blockedBy ?? []
-    const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
-    const jobs = refs.flatMap((ref) => (ref.kind === "job" ? [readJobRef(agentHome, ref.id)] : []))
-    const target = blockedTicketTarget({ refs, resolved, jobs })
-    if (target === "done") {
-      const succeeded = jobs.filter((reading) => reading.outcome === "succeeded")
-      const evidence = mergeEvidence(item.evidence, [
-        ...refs.filter((ref) => ref.kind === "job").map((ref) => ({ kind: "job" as const, id: ref.id })),
-        ...succeeded.map(() => "exit=0"),
-      ])
-      if (writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) {
-        changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "done" })
+  for (let pass = 0; pass < RECONCILE_PASSES; pass += 1) {
+    const rows = db
+      .prepare("SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+      .all() as unknown[]
+    let touched = 0
+    for (const raw of rows) {
+      const item = mapRow(raw)
+      if (item.state === "doing") {
+        const settled = reconcileExitedTicket(db, agentHome, item, now)
+        if (settled !== undefined) {
+          touched += 1
+          changed.push(settled)
+        }
+        continue
       }
-      continue
-    }
-    if (target === "open") {
-      const evidence = mergeEvidence(item.evidence, ["dependencies met"])
-      if (writeReconciledTicket(db, item, { state: "open", why: null, evidence }, now)) {
-        changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "open" })
+      if (item.state !== "blocked") continue
+      const refs = item.blockedBy ?? []
+      const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
+      const jobs = refs.flatMap((ref) => (ref.kind === "job" ? [readJobRef(agentHome, ref.id)] : []))
+      const target = blockedTicketTarget({ refs, resolved, jobs })
+      if (target === "done") {
+        const succeeded = jobs.filter((reading) => reading.outcome === "succeeded")
+        const evidence = mergeEvidence(item.evidence, [
+          ...refs.filter((ref) => ref.kind === "job").map((ref) => ({ kind: "job" as const, id: ref.id })),
+          ...succeeded.map(() => "exit=0"),
+        ])
+        if (writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) {
+          touched += 1
+          changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "done" })
+        }
+        continue
       }
-      continue
+      if (target === "open") {
+        const evidence = mergeEvidence(item.evidence, ["dependencies met"])
+        if (writeReconciledTicket(db, item, { state: "open", why: null, evidence }, now)) {
+          touched += 1
+          changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "open" })
+        }
+        continue
+      }
+      if (cleanFocusField(item.why) !== undefined) continue
+      const note = blockedWhyNote(source, refs, now.getTime())
+      if (writeReconciledTicket(db, item, { state: "blocked", why: note, evidence: item.evidence ?? [] }, now)) {
+        whyFilled += 1
+        touched += 1
+        changed.push({ id: item.id, rule: "why-filled", from: "blocked", to: "blocked" })
+      }
     }
-    if (cleanFocusField(item.why) !== undefined) continue
-    const note = blockedWhyNote(source, refs, now.getTime())
-    if (writeReconciledTicket(db, item, { state: "blocked", why: note, evidence: item.evidence ?? [] }, now)) {
-      whyFilled += 1
-      changed.push({ id: item.id, rule: "why-filled", from: "blocked", to: "blocked" })
-    }
+    changed.push(...rearmScheduledFocus(db, now))
+    const goals = settleGoalFocus(db, now)
+    changed.push(...goals)
+    if (touched === 0 && goals.length === 0) break
   }
   return { changed, whyFilled }
+}
+
+function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
+  const rows = db
+    .prepare("SELECT * FROM focus WHERE state = 'done' AND schedule IS NOT NULL AND trim(schedule) <> ''")
+    .all() as unknown[]
+  const changes: TicketReconcileChange[] = []
+  for (const raw of rows) {
+    const item = mapRow(raw)
+    const schedule = item.schedule
+    if (schedule === undefined) continue
+    const nextRunAt = nextScheduleAt(schedule, now.getTime())
+    if (nextRunAt === undefined) continue
+    const until = new Date(nextRunAt).toISOString()
+    transitionFocus(db, {
+      id: item.id,
+      state: "blocked",
+      why: `定时重臂：下次 ${until}`,
+      blockedBy: [{ kind: "signal", name: SCHEDULE_SIGNAL_NAME, until }],
+      system: true,
+      systemReason: SCHEDULE_REARM_REASON,
+      now,
+    })
+    changes.push({ id: item.id, rule: "schedule-rearm", from: "done", to: "blocked" })
+  }
+  return changes
+}
+
+function settleGoalFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM focus WHERE kind = 'goal' AND (state IS NULL OR (state <> 'done' AND state <> 'dropped' AND state <> 'review'))",
+    )
+    .all() as unknown[]
+  const changes: TicketReconcileChange[] = []
+  for (const raw of rows) {
+    const goal = mapRow(raw)
+    const states = goalChildStates(db, goal.id)
+    if (states.length === 0) continue
+    if (!states.every((state) => isSettledFocusState(state))) continue
+    const done = states.filter((state) => state === "done").length
+    if (done > 0) {
+      transitionFocus(db, {
+        id: goal.id,
+        state: "review",
+        evidence: [`children ${done}/${states.length} done`],
+        system: true,
+        systemReason: GOAL_SETTLED_REASON,
+        now,
+      })
+      changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "review" })
+      continue
+    }
+    const alreadyParked =
+      goal.state === "blocked" &&
+      (goal.blockedBy ?? []).some((ref) => ref.kind === "user" && ref.note === GOAL_CHILD_DROPPED_NOTE)
+    if (alreadyParked) continue
+    transitionFocus(db, {
+      id: goal.id,
+      state: "blocked",
+      why: GOAL_CHILD_DROPPED_WHY,
+      blockedBy: [{ kind: "user", note: GOAL_CHILD_DROPPED_NOTE }],
+      system: true,
+      systemReason: GOAL_SETTLED_REASON,
+      now,
+    })
+    changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "blocked" })
+  }
+  return changes
 }
 
 function reconcileExitedTicket(
@@ -981,12 +1135,20 @@ function toBlockedRef(value: unknown): BlockedRef | undefined {
     const until = cleanFocusField(value.until)
     return name === undefined || until === undefined ? undefined : { kind: "signal", name, until }
   }
+  if (value.kind === "condition") {
+    if (!isConditionCheck(value.check)) return undefined
+    const target = cleanFocusField(value.target)
+    if (target === undefined) return undefined
+    const expect = cleanFocusField(value.expect)
+    return { kind: "condition", id: target, check: value.check, target, ...(expect === undefined ? {} : { expect }) }
+  }
   return undefined
 }
 
 function blockedRefKey(ref: BlockedRef): string {
   if (ref.kind === "user") return `user:${ref.note}`
   if (ref.kind === "signal") return `signal:${ref.name}:${ref.until}`
+  if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
   return `${ref.kind}:${ref.id}`
 }
 
@@ -1048,6 +1210,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         dispatchKind: inputDispatchKind(input),
         repo: cleanFocusField(input.repo) ?? null,
         parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+        kind: inputKind(input),
+        schedule: scheduleValue(input),
       })
       return getFocus(db, id) as FocusItem
     }
@@ -1098,6 +1262,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       dispatchKind: inputDispatchKind(input),
       repo: cleanFocusField(input.repo) ?? null,
       parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+      kind: inputKind(input),
+      schedule: scheduleText(input.schedule, input.clearSchedule === true),
     })
     return getFocus(db, id) as FocusItem
   }
@@ -1151,6 +1317,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     dispatchKind: inputDispatchKind(input),
     repo: cleanFocusField(input.repo) ?? null,
     parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+    kind: inputKind(input),
+    schedule: scheduleText(input.schedule, input.clearSchedule === true),
   })
   return getFocus(db, fresh) as FocusItem
 }
@@ -1409,6 +1577,8 @@ function reuseFocus(
     dispatchKind: inputDispatchKind(next.input),
     repo: cleanFocusField(next.input.repo) ?? null,
     parentProposalId: cleanFocusField(next.input.parentProposalId) ?? null,
+    kind: inputKind(next.input),
+    schedule: scheduleValue(next.input),
   })
   return getFocus(db, twin.id) as FocusItem
 }
@@ -1429,6 +1599,8 @@ interface FocusRowInput {
   dispatchKind: string | null
   repo: string | null
   parentProposalId: string | null
+  kind: string | null
+  schedule: string | null
 }
 
 const parentProposalDbs = new WeakSet<DatabaseSync>()
@@ -1461,6 +1633,8 @@ function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     "parent",
     "dispatch_kind",
     "repo",
+    "kind",
+    "schedule",
   ]
   const values: Array<string | number | null> = [
     row.id,
@@ -1477,6 +1651,8 @@ function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     row.parent,
     row.dispatchKind,
     row.repo,
+    row.kind,
+    row.schedule,
   ]
   if (hasParentProposalColumn(db)) {
     columns.push("parent_proposal_id")
@@ -1501,6 +1677,8 @@ function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     "parent = ?",
     "dispatch_kind = COALESCE(?, dispatch_kind)",
     "repo = COALESCE(?, repo)",
+    "kind = COALESCE(?, kind)",
+    "schedule = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), schedule) END",
   ]
   const values: Array<string | number | null> = [
     row.text,
@@ -1516,6 +1694,9 @@ function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     row.parent,
     row.dispatchKind,
     row.repo,
+    row.kind,
+    row.schedule,
+    row.schedule,
   ]
   if (hasParentProposalColumn(db)) {
     assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
@@ -1538,7 +1719,18 @@ function parseBlockedBy(raw: unknown): BlockedRef[] {
 }
 
 function blockedByJson(refs: BlockedRef[]): string | null {
-  return refs.length === 0 ? null : JSON.stringify(refs)
+  if (refs.length === 0) return null
+  return JSON.stringify(refs.map(publicRef))
+}
+
+function publicRef(ref: BlockedRef): unknown {
+  if (ref.kind !== "condition") return ref
+  return {
+    kind: "condition",
+    check: ref.check,
+    target: ref.target,
+    ...(ref.expect === undefined ? {} : { expect: ref.expect }),
+  }
 }
 
 function parseFocusEvidence(raw: unknown): FocusEvidence[] {
@@ -1608,6 +1800,20 @@ function inputDispatchKind(input: UpsertFocusInput): string | null {
   return isFocusDispatchKind(input.dispatchKind) ? input.dispatchKind : null
 }
 
+function inputKind(input: UpsertFocusInput): string | null {
+  return isFocusKind(input.kind) ? input.kind : null
+}
+
+function scheduleValue(input: UpsertFocusInput): string | null {
+  if (input.clearSchedule === true) return ""
+  return cleanFocusField(input.schedule) ?? null
+}
+
+function scheduleText(value: unknown, clear: boolean): string | null {
+  if (clear) return null
+  return cleanFocusField(value) ?? null
+}
+
 function cleanFocusField(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
@@ -1644,6 +1850,8 @@ function mapRow(raw: unknown): FocusItem {
   const attempts =
     typeof row.attempts === "number" ? row.attempts : typeof row.attempts === "bigint" ? Number(row.attempts) : 0
   const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
+  const kind = isFocusKind(row.kind) ? row.kind : undefined
+  const schedule = cleanFocusField(row.schedule)
   const repo = cleanFocusField(row.repo)
   return {
     id: typeof row.id === "string" ? row.id : "",
@@ -1660,6 +1868,8 @@ function mapRow(raw: unknown): FocusItem {
     ...(reason !== undefined ? { reason } : {}),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
     ...(dispatchKind !== undefined ? { dispatchKind } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(schedule !== undefined ? { schedule } : {}),
     ...(repo !== undefined ? { repo } : {}),
     attempts,
   }
