@@ -1254,7 +1254,7 @@ export class SelfEditGate {
     const experience = await this.experience()
     if (!experience.ok) {
       this.warn(`auto-apply ${proposal.id} skipped: ${experience.reason ?? "the experience script did not pass"}`)
-      return updateProposal(db, proposal.id, { reason: "experience_failed" }) ?? proposal
+      return updateProposal(db, proposal.id, { reason: "pre_merge_experience_failed" }) ?? proposal
     }
     const applied = await this.apply(proposal.id, { ownJobId: pending.jobId })
     try {

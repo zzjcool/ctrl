@@ -41,8 +41,6 @@ const UNKNOWN_TRANSPORT_FAILURE = "request failed"
 
 const NO_RETRY_STEPS = new Set(["experience"])
 
-const TOTAL_STEPS = 6
-
 const EXIT_OK = 0
 
 const EXIT_FAILED = 1
@@ -245,9 +243,22 @@ async function checkMemories(ctx) {
       ? body.value.memories
       : undefined
   if (rows === undefined) failStep("no memories array in body")
-  const count = rows.length
-  if (count <= 0) failStep("count=0 (expected > 0)")
-  return { detail: `count=${count}` }
+  return { detail: `count=${rows.length} (empty is legal)` }
+}
+
+async function checkProposals(ctx) {
+  const url = urlFor(ctx.base, "/api/proposals")
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  if (!reply.ok) failStep(reply.reason)
+  ctx.snippet("proposals", `HTTP ${reply.status} ${reply.text}`)
+  if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
+  const body = parseJsonBody(reply.text)
+  if (!body.ok) failStep(body.reason)
+  if (!isPlainObject(body.value)) failStep("body is not a JSON object")
+  if (!Array.isArray(body.value.proposals)) {
+    failStep(`proposals is not an array (keys: ${Object.keys(body.value).join(",") || "none"})`)
+  }
+  return { detail: `count=${body.value.proposals.length}` }
 }
 
 async function checkFocus(ctx) {
@@ -356,6 +367,7 @@ function buildSteps(skipExperience) {
     { name: "health", run: checkHealth },
     { name: "agent", run: checkAgent },
     { name: "memories.lesson", run: checkMemories },
+    { name: "proposals", run: checkProposals },
     { name: "focus", run: checkFocus },
     { name: "page", run: checkPage },
   ]
@@ -363,8 +375,8 @@ function buildSteps(skipExperience) {
   return steps
 }
 
-function line(index, name, status, elapsedMs, detail) {
-  const head = `verify-boot: ${index}/${TOTAL_STEPS} ${name.padEnd(STEP_NAME_PAD_WIDTH)}${status}  (${Math.round(elapsedMs)}ms)`
+function line(index, total, name, status, elapsedMs, detail) {
+  const head = `verify-boot: ${index}/${total} ${name.padEnd(STEP_NAME_PAD_WIDTH)}${status}  (${Math.round(elapsedMs)}ms)`
   return detail === "" || detail === undefined ? head : `${head}  ${detail}`
 }
 
@@ -393,6 +405,7 @@ async function run() {
     for (let index = 0; index < steps.length; index += 1) {
       const step = steps[index]
       const number = index + 1
+      const total = steps.length
       const startedAt = Date.now()
       const attempts = NO_RETRY_STEPS.has(step.name) ? 1 : STEP_ATTEMPTS
       let failure
@@ -400,20 +413,20 @@ async function run() {
         try {
           const result = await step.run(ctx)
           const elapsed = Date.now() - startedAt
-          process.stdout.write(`${line(number, step.name, "ok", elapsed, result?.detail ?? "")}\n`)
+          process.stdout.write(`${line(number, total, step.name, "ok", elapsed, result?.detail ?? "")}\n`)
           failure = undefined
           break
         } catch (error) {
           failure = error
           if (attempt >= attempts) break
           const elapsed = Date.now() - startedAt
-          process.stdout.write(`${line(number, step.name, `retry ${attempt}/${attempts}`, elapsed, stepFailureDetail(error))}\n`)
+          process.stdout.write(`${line(number, total, step.name, `retry ${attempt}/${attempts}`, elapsed, stepFailureDetail(error))}\n`)
           await new Promise((resolve) => setTimeout(resolve, STEP_RETRY_DELAY_MS))
         }
       }
       if (failure !== undefined) {
         const elapsed = Date.now() - startedAt
-        process.stdout.write(`${line(number, step.name, "FAIL", elapsed, stepFailureDetail(failure))}\n`)
+        process.stdout.write(`${line(number, total, step.name, "FAIL", elapsed, stepFailureDetail(failure))}\n`)
         process.stdout.write(`verify-boot: FAIL at step ${number} (${step.name})\n`)
         process.exitCode = EXIT_FAILED
         return

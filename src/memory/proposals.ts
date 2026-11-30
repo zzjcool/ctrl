@@ -18,6 +18,8 @@ export type ProposalReason =
   | "settle_refused"
   | "post_boot_failed"
   | "experience_failed"
+  | "pre_merge_experience_failed"
+  | "post_boot_experience_failed"
   | "timeout_green"
   | "auto_applied"
   | "manual"
@@ -32,6 +34,8 @@ export const PROPOSAL_REASONS: ProposalReason[] = [
   "settle_refused",
   "post_boot_failed",
   "experience_failed",
+  "pre_merge_experience_failed",
+  "post_boot_experience_failed",
   "timeout_green",
   "auto_applied",
   "manual",
@@ -68,6 +72,7 @@ export interface Proposal {
   appliedAt?: string
   mergedCommit?: string
   verifiedHeadSha?: string
+  revertedAt?: string
   tests?: ProposalTests
   error?: string
   reason?: ProposalReason | null
@@ -97,11 +102,12 @@ export interface ProposalPatch {
   summary?: string
   diffstat?: string
   endedAt?: string
-  appliedAt?: string
-  mergedCommit?: string
+  appliedAt?: string | null
+  mergedCommit?: string | null
   verifiedHeadSha?: string
+  revertedAt?: string | null
   tests?: ProposalTests
-  error?: string
+  error?: string | null
   reason?: ProposalReason | null
 }
 
@@ -154,20 +160,21 @@ export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatc
   const current = getProposal(db, id)
   if (current === undefined) return undefined
   db.prepare(
-    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ?, verified_head_sha = ? WHERE id = ?",
+    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ?, verified_head_sha = ?, reverted_at = ? WHERE id = ?",
   ).run(
     patch.status ?? current.status,
-    patch.summary ?? current.summary ?? null,
-    patch.diffstat ?? current.diffstat ?? null,
-    patch.endedAt ?? current.endedAt ?? null,
+    patchOrCurrent(patch.summary, current.summary),
+    patchOrCurrent(patch.diffstat, current.diffstat),
+    patchOrCurrent(patch.endedAt, current.endedAt),
     patch.tests === undefined ? (current.tests === undefined ? null : JSON.stringify(current.tests)) : JSON.stringify(patch.tests),
-    patch.error ?? current.error ?? null,
-    patch.appliedAt ?? current.appliedAt ?? null,
-    patch.mergedCommit ?? current.mergedCommit ?? null,
-    patch.jobId ?? current.jobId ?? null,
-    patch.focusId ?? current.focusId ?? null,
+    patchOrCurrent(patch.error, current.error),
+    patchOrCurrent(patch.appliedAt, current.appliedAt),
+    patchOrCurrent(patch.mergedCommit, current.mergedCommit),
+    patchOrCurrent(patch.jobId, current.jobId),
+    patchOrCurrent(patch.focusId, current.focusId),
     patch.reason !== undefined ? (patch.reason ?? null) : (current.reason ?? null),
-    patch.verifiedHeadSha ?? current.verifiedHeadSha ?? null,
+    patchOrCurrent(patch.verifiedHeadSha, current.verifiedHeadSha),
+    patchOrCurrent(patch.revertedAt, current.revertedAt),
     id,
   )
   return getProposal(db, id)
@@ -287,6 +294,7 @@ function toProposal(raw: unknown): Proposal | undefined {
   const appliedAt = text(row.applied_at)
   const mergedCommit = text(row.merged_commit)
   const verifiedHeadSha = text(row.verified_head_sha)
+  const revertedAt = text(row.reverted_at)
   const error = text(row.error)
   const reason = proposalReason(row.reason)
   const tests = parseProposalTests(row.tests)
@@ -305,6 +313,7 @@ function toProposal(raw: unknown): Proposal | undefined {
     ...(appliedAt !== undefined ? { appliedAt } : {}),
     ...(mergedCommit !== undefined ? { mergedCommit } : {}),
     ...(verifiedHeadSha !== undefined ? { verifiedHeadSha } : {}),
+    ...(revertedAt !== undefined ? { revertedAt } : {}),
     ...(error !== undefined ? { error } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(tests !== undefined ? { tests } : {}),
@@ -319,6 +328,11 @@ function proposalStatus(value: unknown): ProposalStatus | undefined {
 
 function proposalReason(value: unknown): ProposalReason | undefined {
   return PROPOSAL_REASONS.find((reason) => reason === value)
+}
+
+function patchOrCurrent(patch: string | null | undefined, current: string | undefined): string | null {
+  if (patch === undefined) return current === undefined ? null : current
+  return patch
 }
 
 function text(value: unknown): string | undefined {

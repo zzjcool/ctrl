@@ -1,16 +1,21 @@
-import { existsSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
+import { markMergeReverted } from "./merge-audit.ts"
 import { getProposal, updateProposal } from "./proposals.ts"
 import { errorMessage } from "../selfedit/git.ts"
 
 export const POST_BOOT_MARKER = "post-boot-failed"
 
-export const POST_BOOT_REASONS = ["post_boot_failed", "experience_failed"] as const
+export const REJECTED_MARKER = "post-boot-failed.rejected"
+
+export const POST_BOOT_REASONS = ["post_boot_failed", "experience_failed", "post_boot_experience_failed"] as const
 
 export type PostBootReason = (typeof POST_BOOT_REASONS)[number]
 
-export const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/
+export const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/
+
+export const POST_BOOT_MATCH_LIMIT = 2
 
 export interface PostBootMarker {
   sha: string
@@ -21,6 +26,7 @@ export interface PostBootMarker {
 export interface PostBootFailure extends PostBootMarker {
   path: string
   proposalId?: string
+  revertedAt?: string
 }
 
 export interface PostBootFailureOptions {
@@ -28,6 +34,7 @@ export interface PostBootFailureOptions {
   agentHome?: string
   root?: string
   warn?: (message: string) => void
+  now?: () => Date
 }
 
 export function postBootMarkerPaths(opts: { agentHome?: string; root?: string }): string[] {
@@ -40,6 +47,10 @@ export function postBootMarkerPaths(opts: { agentHome?: string; root?: string })
   return paths
 }
 
+export function rejectedMarkerPath(markerPath: string): string {
+  return join(dirname(markerPath), REJECTED_MARKER)
+}
+
 export function parsePostBootMarker(text: string): PostBootMarker | undefined {
   const fields = text.trim().split(/\s+/).filter((field) => field !== "")
   const first = fields[0] ?? ""
@@ -50,65 +61,149 @@ export function parsePostBootMarker(text: string): PostBootMarker | undefined {
   return { sha, reason: prefix ?? "post_boot_failed", note: rest.join(" ") }
 }
 
+export function markerLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+}
+
+interface Landed {
+  id: string
+  revertedAt: string
+}
+
 export function consumePostBootFailure(opts: PostBootFailureOptions): PostBootFailure[] {
   const warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
+  const now = (): string => (opts.now?.() ?? new Date()).toISOString()
   const consumed: PostBootFailure[] = []
   for (const path of postBootMarkerPaths(opts)) {
     if (!existsSync(path)) continue
-    let text: string | undefined
+    let text: string
     try {
       text = readFileSync(path, "utf8")
     } catch (error) {
-      warn(`could not read the post-boot failure marker ${path}: ${errorMessage(error)}`)
-    }
-    removeMarker(path, warn)
-    if (text === undefined) continue
-    const marker = parsePostBootMarker(text)
-    if (marker === undefined) {
-      warn(`ignoring the post-boot failure marker ${path}: "${oneLine(text, 120)}" has no 40-hex commit`)
+      warn(`could not read the post-boot failure marker ${path}: ${errorMessage(error)} — keeping it for the next boot`)
       continue
     }
-    const proposalId = markFailed(opts.db, marker, warn)
-    consumed.push({ path, ...marker, ...(proposalId !== undefined ? { proposalId } : {}) })
+    const lines = markerLines(text)
+    if (lines.length === 0) {
+      removeMarker(path, warn)
+      continue
+    }
+    if (opts.db === undefined) {
+      warn(`no memory database — keeping the post-boot failure marker ${path} for the next boot`)
+      continue
+    }
+    const at = now()
+    const rejected: string[] = []
+    const unlanded: string[] = []
+    for (const line of lines) {
+      const marker = parsePostBootMarker(line)
+      if (marker === undefined) {
+        rejected.push(line)
+        continue
+      }
+      const landed = markFailed(opts.db, marker, warn, at)
+      if (landed === undefined) {
+        unlanded.push(line)
+        continue
+      }
+      consumed.push({ path, ...marker, proposalId: landed.id, revertedAt: landed.revertedAt })
+    }
+    if (rejected.length > 0 && !archiveRejected(path, rejected, warn)) {
+      unlanded.push(...rejected)
+    }
+    if (unlanded.length === 0) removeMarker(path, warn)
+    else keepMarker(path, unlanded, warn)
   }
   return consumed
 }
 
-function markFailed(db: DatabaseSync | undefined, marker: PostBootMarker, warn: (message: string) => void): string | undefined {
-  if (db === undefined) {
-    warn(`no memory database — the post-boot failure of ${marker.sha} was not recorded`)
-    return undefined
-  }
-  let id: string | undefined
+function markFailed(
+  db: DatabaseSync,
+  marker: PostBootMarker,
+  warn: (message: string) => void,
+  at: string,
+): Landed | undefined {
+  let rows: Array<Record<string, unknown>>
   try {
-    const row = db
+    rows = db
       .prepare(
-        "SELECT id FROM proposals WHERE merged_commit = ? AND status = 'applied' ORDER BY applied_at DESC, created_at DESC LIMIT 1",
+        "SELECT id, merged_commit FROM proposals WHERE status = 'applied' AND (" +
+          "merged_commit = ? OR (length(merged_commit) >= 7 AND ? LIKE merged_commit || '%') OR merged_commit LIKE ? || '%'" +
+          ") ORDER BY applied_at DESC, created_at DESC, id DESC LIMIT ?",
       )
-      .get(marker.sha)
-    const value = typeof row === "object" && row !== null ? (row as Record<string, unknown>).id : undefined
-    id = typeof value === "string" && value !== "" ? value : undefined
+      .all(marker.sha, marker.sha, marker.sha, POST_BOOT_MATCH_LIMIT) as Array<Record<string, unknown>>
   } catch (error) {
-    warn(`could not look up the applied proposal for ${marker.sha}: ${errorMessage(error)}`)
+    warn(`could not look up the applied proposal for ${marker.sha}: ${errorMessage(error)} — keeping the marker`)
     return undefined
   }
+  if (rows.length === 0) {
+    warn(
+      `the post-boot failure names ${marker.sha}, but no applied proposal has that merged commit (exact or prefix) — keeping the marker`,
+    )
+    return undefined
+  }
+  if (rows.length > 1) {
+    warn(
+      `the post-boot failure names ${marker.sha}, but ${rows.length} applied proposals match that merged commit — ambiguous, keeping the marker`,
+    )
+    return undefined
+  }
+  const row = rows[0] as Record<string, unknown>
+  const id = typeof row.id === "string" && row.id !== "" ? row.id : undefined
   if (id === undefined) {
-    warn(`the post-boot failure names ${marker.sha}, but no applied proposal has that merged commit`)
+    warn(`the post-boot failure names ${marker.sha}, but the matched row has no id — keeping the marker`)
     return undefined
   }
+  const mergedCommit = typeof row.merged_commit === "string" && row.merged_commit !== "" ? row.merged_commit : undefined
+  const reverted = mergedCommit ?? marker.sha
   try {
     const current = getProposal(db, id)
-    const error = [current?.error, marker.note].filter((part): part is string => part !== undefined && part.trim() !== "").join("; ")
+    const error = [current?.error, `reverted ${reverted}`, marker.note]
+      .filter((part): part is string => part !== undefined && part.trim() !== "")
+      .join("; ")
     updateProposal(db, id, {
       status: "failed",
       reason: marker.reason,
+      revertedAt: at,
+      mergedCommit: null,
+      appliedAt: null,
       ...(error !== "" ? { error } : {}),
     })
-    warn(`proposal ${id} failed the post-boot check (${marker.reason}) — marked failed`)
-    return id
   } catch (caught) {
-    warn(`could not mark proposal ${id} as failed after the post-boot check: ${errorMessage(caught)}`)
+    warn(`could not mark proposal ${id} as failed after the post-boot check: ${errorMessage(caught)} — keeping the marker`)
     return undefined
+  }
+  try {
+    markMergeReverted(db, reverted, at)
+  } catch (caught) {
+    warn(`could not record the revert of ${reverted} in the merge audit: ${errorMessage(caught)}`)
+  }
+  warn(`proposal ${id} failed the post-boot check (${marker.reason}) — marked failed, its merged commit was cleared`)
+  return { id, revertedAt: at }
+}
+
+function archiveRejected(markerPath: string, lines: string[], warn: (message: string) => void): boolean {
+  const target = rejectedMarkerPath(markerPath)
+  try {
+    writeFileSync(target, `${lines.join("\n")}\n`, { flag: "a" })
+  } catch (error) {
+    warn(`could not archive ${lines.length} unparseable post-boot marker line(s) to ${target}: ${errorMessage(error)}`)
+    return false
+  }
+  for (const line of lines) {
+    warn(`archiving the unparseable post-boot marker line "${oneLine(line, 120)}" to ${target}`)
+  }
+  return true
+}
+
+function keepMarker(path: string, lines: string[], warn: (message: string) => void): void {
+  try {
+    writeFileSync(path, `${lines.join("\n")}\n`)
+  } catch (error) {
+    warn(`could not rewrite the post-boot failure marker ${path}: ${errorMessage(error)}`)
   }
 }
 

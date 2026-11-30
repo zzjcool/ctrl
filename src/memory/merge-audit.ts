@@ -30,6 +30,7 @@ export interface MergeAuditRecord {
   mergedBy: string
   reason?: ProposalReason
   branchDeletedAt?: string
+  revertedAt?: string
   verifyResult?: string
 }
 
@@ -95,6 +96,38 @@ export function mergeAuditFor(db: DatabaseSync, mergedSha: string): MergeAuditRe
   const key = mergedSha.trim().toLowerCase()
   if (key === "") return undefined
   return toMergeAudit(db.prepare("SELECT * FROM self_merge_audit WHERE merged_sha = ?").get(key))
+}
+
+export function markMergeReverted(db: DatabaseSync, mergedSha: string, at?: string): MergeAuditRecord | undefined {
+  const key = mergedSha.trim().toLowerCase()
+  if (key === "") return undefined
+  const target = resolveAuditRow(db, key)
+  if (target === undefined) return undefined
+  db.prepare("UPDATE self_merge_audit SET reverted_at = ? WHERE merged_sha = ?").run(
+    at ?? new Date().toISOString(),
+    target,
+  )
+  return mergeAuditFor(db, target)
+}
+
+function resolveAuditRow(db: DatabaseSync, key: string): string | undefined {
+  const exact = db.prepare("SELECT merged_sha FROM self_merge_audit WHERE merged_sha = ?").get(key)
+  const exactSha = shaOf(exact)
+  if (exactSha !== undefined) return exactSha
+  if (!/^[0-9a-f]{7,40}$/.test(key)) return undefined
+  const prefixed = db
+    .prepare(
+      "SELECT merged_sha FROM self_merge_audit WHERE (length(merged_sha) >= 7 AND ? LIKE merged_sha || '%') OR merged_sha LIKE ? || '%' ORDER BY merged_at DESC LIMIT 2",
+    )
+    .all(key, key) as Array<Record<string, unknown>>
+  if (prefixed.length !== 1) return undefined
+  return shaOf(prefixed[0])
+}
+
+function shaOf(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const value = (raw as Record<string, unknown>).merged_sha
+  return typeof value === "string" && value !== "" ? value : undefined
 }
 
 export async function countMergedWithoutAudit(
@@ -235,6 +268,7 @@ function toMergeAudit(raw: unknown): MergeAuditRecord | undefined {
   if (mergedAt === undefined || mergedBy === undefined) return undefined
   const reason = reasonValue(row.reason)
   const branchDeletedAt = text(row.branch_deleted_at)
+  const revertedAt = text(row.reverted_at)
   const verifyResult = text(row.verify_result)
   return {
     mergedSha,
@@ -244,6 +278,7 @@ function toMergeAudit(raw: unknown): MergeAuditRecord | undefined {
     mergedBy,
     ...(reason !== undefined ? { reason } : {}),
     ...(branchDeletedAt !== undefined ? { branchDeletedAt } : {}),
+    ...(revertedAt !== undefined ? { revertedAt } : {}),
     ...(verifyResult !== undefined ? { verifyResult } : {}),
   }
 }
