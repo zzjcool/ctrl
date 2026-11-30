@@ -21,6 +21,9 @@ const numberOfSource = sliceFrom("function numberOf(value) {", "const pad2")
 const queueSource = sliceFrom("function applyQueueMeta(data) {", "function applyContextMeta")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
+const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
+assert.ok(countTextLine.startsWith("const countText"), "app.js needs the shared counter guard that updateHead calls")
+
 const statusesSource = /const PROPOSAL_STATUSES = \[[^\]]*\]/.exec(appJs)
 assert.ok(statusesSource, "app.js is missing the PROPOSAL_STATUSES constant")
 
@@ -62,6 +65,7 @@ type HeadState = {
   eventCount: number
   lastActivity: string
   workerCount: number
+  workersLoaded: boolean
   resumePoint: unknown
   memoryCount: number | null
   windowChars: number | null
@@ -102,6 +106,7 @@ function headHarness(options: { devMode?: boolean } = {}) {
     eventCount: 7,
     lastActivity: "",
     workerCount: 0,
+    workersLoaded: true,
     resumePoint: null,
     memoryCount: null,
     windowChars: null,
@@ -122,7 +127,7 @@ function headHarness(options: { devMode?: boolean } = {}) {
     "resumeKind",
     "timeAgo",
     "absoluteTime",
-    `${numberOfSource}\n${queueSource}\n${headSource}\nreturn { applyQueueMeta, updateHead }`,
+    `${numberOfSource}\n${queueSource}\n${countTextLine}\n${headSource}\nreturn { applyQueueMeta, updateHead }`,
   ) as (
     els: HeadEls,
     state: HeadState,

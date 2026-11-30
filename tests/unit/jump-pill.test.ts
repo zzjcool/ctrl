@@ -71,6 +71,9 @@ const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlie
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
+const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
+assert.ok(countTextLine.startsWith("const countText"), "app.js needs the shared counter guard that updateHead calls")
+
 type Rect = { top: number; height: number; bottom: number }
 
 type Timeline = {
@@ -501,7 +504,7 @@ function headHarness() {
     "resumeKind",
     "timeAgo",
     "absoluteTime",
-    `${headSource}\nreturn updateHead`,
+    `${countTextLine}\n${headSource}\nreturn updateHead`,
   ) as (
     els: HeadEls,
     state: HeadState,

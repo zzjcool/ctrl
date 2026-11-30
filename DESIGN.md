@@ -29,6 +29,11 @@ in the commit message — do not quietly break it.
    and "this failed" are not the same voice: an empty state carries `.panel-empty` (the faintest
    ink, a looser line, no failure class), while a failure keeps `.panel-note.is-fail`. A
    placeholder, an empty state, a clamp hint and an error must be distinguishable at a glance.
+   A counter that has not loaded says `—`, never `0`: `0` is a measurement, `—` is the absence of
+   one. A phone that shows `workers 0` while the job list is still in flight tells the user
+   something false. The same `—` carries "not known yet" for every counter in the status bar and the
+   side panel; only a value the client has actually received may be rendered as a number, and each
+   counter follows its own source rather than waiting on the slowest one.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
@@ -414,6 +419,13 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    visible, and it contributes no height to the box it covers. This is §8.1's `must never shift
    layout` carrying over from a hover-revealed control to a list that fills in behind a load.
    There is no spinner: a rotating box is not a line, and the client has no `.spin` rule to revive.
+   A counter is a value, not a region: it takes `—`, never a skeleton. A skeleton says the shape of
+   a region is known and its content is not, and a counter has no shape to stand in for. An 8px bar
+   under a two-digit number would break this item's own `never shifts layout` promise and read as a
+   fault instead of as waiting.
+8. Time on screen is a display value, not a network value. A running duration ticks locally every
+   second from the timestamp the server already sent, while the reconcile poll keeps its own floor;
+   the poll's interval is a cost decision and must never be mistaken for the display's precision.
 
 ## 9. Acceptance
 

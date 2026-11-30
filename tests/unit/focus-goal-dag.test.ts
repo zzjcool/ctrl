@@ -471,6 +471,12 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 
+function constSource(head: string): string {
+  const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)
+  assert.ok(match !== null, `app.js is missing ${head}`)
+  return match[0]
+}
+
 function functionSource(name: string): string {
   const start = appJs.indexOf(`function ${name}(`)
   assert.ok(start >= 0, `app.js is missing function ${name}`)
@@ -575,6 +581,7 @@ function panel(): Panel {
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
     "const expandedFocusJobs = new Set()",
+    constSource("const countText"),
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("numberOf"),
