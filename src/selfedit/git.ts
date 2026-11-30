@@ -4,7 +4,15 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 600_000
 
 export const GIT_NEUTRAL_HOOKS_PATH = "/dev/null"
 
-export const GIT_HARDENING_ARGS: readonly string[] = ["-c", `core.hooksPath=${GIT_NEUTRAL_HOOKS_PATH}`, "-c", "core.fsmonitor=false"]
+export const GIT_QUOTE_PATH_ARGS: readonly string[] = ["-c", "core.quotePath=false"]
+
+export const GIT_HARDENING_ARGS: readonly string[] = [
+  "-c",
+  `core.hooksPath=${GIT_NEUTRAL_HOOKS_PATH}`,
+  "-c",
+  "core.fsmonitor=false",
+  ...GIT_QUOTE_PATH_ARGS,
+]
 
 export interface CommandResult {
   ok: boolean

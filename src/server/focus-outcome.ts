@@ -45,6 +45,9 @@ export function applyFocusOutcome(
   const detail = reading.detail
   const evidence: FocusEvidence[] = [...(item.evidence ?? []), { kind: "job", id: target.jobId }]
   if (detail !== "") evidence.push(detail)
+  if (item.state === "blocked") {
+    return upsertFocus(db, { id: item.id, evidence, source: "agent", now })
+  }
   if (reading.outcome === "done") {
     return upsertFocus(db, { id: item.id, state: "done", evidence, source: "agent", now })
   }

@@ -67,6 +67,7 @@ export interface Proposal {
   endedAt?: string
   appliedAt?: string
   mergedCommit?: string
+  verifiedHeadSha?: string
   tests?: ProposalTests
   error?: string
   reason?: ProposalReason | null
@@ -84,6 +85,7 @@ export interface ProposalDraft {
   diffstat?: string
   status?: ProposalStatus
   tests?: ProposalTests
+  verifiedHeadSha?: string
   error?: string
   reason?: ProposalReason | null
 }
@@ -97,6 +99,7 @@ export interface ProposalPatch {
   endedAt?: string
   appliedAt?: string
   mergedCommit?: string
+  verifiedHeadSha?: string
   tests?: ProposalTests
   error?: string
   reason?: ProposalReason | null
@@ -106,8 +109,8 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
   const createdAt = draft.createdAt ?? new Date().toISOString()
   const status = draft.status ?? "open"
   db.prepare(
-    "INSERT INTO proposals(id, branch, base, task, summary, diffstat, status, created_at, ended_at, tests, error, applied_at, merged_commit, job_id, focus_id, reason) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO proposals(id, branch, base, task, summary, diffstat, status, created_at, ended_at, tests, error, applied_at, merged_commit, job_id, focus_id, reason, verified_head_sha) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     draft.id,
     draft.branch,
@@ -125,6 +128,7 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     draft.jobId ?? null,
     draft.focusId ?? null,
     draft.reason ?? null,
+    draft.verifiedHeadSha ?? null,
   )
   const stored = getProposal(db, draft.id)
   if (stored !== undefined) return stored
@@ -139,6 +143,7 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     ...(draft.focusId !== undefined ? { focusId: draft.focusId } : {}),
     ...(draft.summary !== undefined ? { summary: draft.summary } : {}),
     ...(draft.diffstat !== undefined ? { diffstat: draft.diffstat } : {}),
+    ...(draft.verifiedHeadSha !== undefined ? { verifiedHeadSha: draft.verifiedHeadSha } : {}),
     ...(draft.tests !== undefined ? { tests: draft.tests } : {}),
     ...(draft.error !== undefined ? { error: draft.error } : {}),
     ...(draft.reason !== undefined && draft.reason !== null ? { reason: draft.reason } : {}),
@@ -149,7 +154,7 @@ export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatc
   const current = getProposal(db, id)
   if (current === undefined) return undefined
   db.prepare(
-    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ? WHERE id = ?",
+    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ?, verified_head_sha = ? WHERE id = ?",
   ).run(
     patch.status ?? current.status,
     patch.summary ?? current.summary ?? null,
@@ -162,6 +167,7 @@ export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatc
     patch.jobId ?? current.jobId ?? null,
     patch.focusId ?? current.focusId ?? null,
     patch.reason !== undefined ? (patch.reason ?? null) : (current.reason ?? null),
+    patch.verifiedHeadSha ?? current.verifiedHeadSha ?? null,
     id,
   )
   return getProposal(db, id)
@@ -280,6 +286,7 @@ function toProposal(raw: unknown): Proposal | undefined {
   const endedAt = text(row.ended_at)
   const appliedAt = text(row.applied_at)
   const mergedCommit = text(row.merged_commit)
+  const verifiedHeadSha = text(row.verified_head_sha)
   const error = text(row.error)
   const reason = proposalReason(row.reason)
   const tests = parseProposalTests(row.tests)
@@ -297,6 +304,7 @@ function toProposal(raw: unknown): Proposal | undefined {
     ...(endedAt !== undefined ? { endedAt } : {}),
     ...(appliedAt !== undefined ? { appliedAt } : {}),
     ...(mergedCommit !== undefined ? { mergedCommit } : {}),
+    ...(verifiedHeadSha !== undefined ? { verifiedHeadSha } : {}),
     ...(error !== undefined ? { error } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(tests !== undefined ? { tests } : {}),

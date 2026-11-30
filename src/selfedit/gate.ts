@@ -7,7 +7,19 @@ import { resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
 import { recordMerge } from "../memory/merge-audit.ts"
 import type { MergeAuditInput } from "../memory/merge-audit.ts"
-import { claimPendingEdit, getPendingEdit, releasePendingEdit } from "../memory/pending-edits.ts"
+import {
+  claimPendingEdit,
+  getPendingEdit,
+  isStartingJobId,
+  listPendingEdits,
+  pendingEditPhase,
+  releasePendingEdit,
+  renamePendingEdit,
+  setPendingEditPhase,
+  startingJobId,
+} from "../memory/pending-edits.ts"
+import type { PendingEditPhase, PendingEditRow } from "../memory/pending-edits.ts"
+import { recordProposalEvidence, syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import {
   DEFAULT_PROPOSAL_LIMIT,
   NO_CHANGES_ERROR,
@@ -23,6 +35,7 @@ import {
 import type {
   Proposal,
   ProposalFailure,
+  ProposalPatch,
   ProposalReason,
   ProposalStatus,
   ProposalTestResult,
@@ -112,6 +125,10 @@ export const APPLY_MERGED_BY = "apply_proposal"
 
 export const RESTART_RETRY_MS = 5_000
 
+export const MERGING_LABEL = "a proposal merge"
+
+export const STARTING_PLACEHOLDER_GRACE_MS = 60_000
+
 export const MAX_RESTART_DEFERRALS = 60
 
 export interface RestartState {
@@ -195,6 +212,17 @@ interface PendingEdit {
   task: string
   createdAt: string
   worktree?: string
+  phase?: PendingEditPhase
+}
+
+export interface ApplyOptions {
+  ownJobId?: string
+}
+
+export interface PendingReconcile {
+  settled: string[]
+  cleared: string[]
+  skipped: string[]
 }
 
 export const SETTLE_REFUSED_CODE = "settle_refused"
@@ -261,6 +289,11 @@ export class SelfEditGate {
   private readonly audit: MergeRecorder
   private readonly experience: ExperienceRunner
   private readonly pending = new Map<string, PendingEdit>()
+  private readonly settling = new Map<string, PendingEdit>()
+  private readonly starting = new Set<string>()
+  private mergeTail: Promise<unknown> = Promise.resolve()
+  private mergeWaiters = 0
+  private startTail: Promise<unknown> = Promise.resolve()
   private restartQueued = false
   private restartDeferrals = 0
 
@@ -312,11 +345,40 @@ export class SelfEditGate {
   }
 
   get busy(): boolean {
-    return this.pending.size > 0
+    return this.busySource() !== undefined
+  }
+
+  isBusyForRestart(): boolean {
+    return this.busy
+  }
+
+  private get merging(): boolean {
+    return this.mergeWaiters > 0
+  }
+
+  private busySource(opts: { ignoreJobId?: string; ignoreMerging?: boolean } = {}): string | undefined {
+    for (const jobId of this.pending.keys()) {
+      if (jobId !== opts.ignoreJobId) return jobId
+    }
+    for (const jobId of this.settling.keys()) {
+      if (jobId !== opts.ignoreJobId) return jobId
+    }
+    for (const jobId of this.starting) {
+      if (jobId !== opts.ignoreJobId) return jobId
+    }
+    if (opts.ignoreMerging !== true && this.merging) return MERGING_LABEL
+    const db = this.db
+    if (db === undefined) return undefined
+    try {
+      return listPendingEdits(db).find((row) => row.jobId !== opts.ignoreJobId)?.jobId
+    } catch (error) {
+      this.warn(`could not read self_edit_pending: ${errorMessage(error)}`)
+      return undefined
+    }
   }
 
   activeJobId(): string | undefined {
-    return this.pending.keys().next().value
+    return this.pending.keys().next().value ?? this.settling.keys().next().value
   }
 
   list(): Proposal[] {
@@ -337,10 +399,23 @@ export class SelfEditGate {
   }
 
   async start(task: string, opts: SelfEditStartOptions = {}): Promise<SelfEditStart> {
+    const next = this.startTail.then(
+      () => this.startOnce(task, opts),
+      () => this.startOnce(task, opts),
+    )
+    this.startTail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  private async startOnce(task: string, opts: SelfEditStartOptions = {}): Promise<SelfEditStart> {
     const trimmed = task.trim()
     if (trimmed === "") return { ok: false, output: "self_edit requires a non-empty task" }
-    if (this.busy) {
-      return { ok: false, output: `a self-edit job is still running (${this.activeJobId() ?? "unknown"}) — wait for its proposal` }
+    const busy = this.busySource()
+    if (busy !== undefined) {
+      return { ok: false, output: `a self-edit job is still running (${busy}) — wait for its proposal` }
     }
 
     const status = await gitStatusPorcelain(this.repoRoot)
@@ -349,8 +424,14 @@ export class SelfEditGate {
 
     const current = await gitBranch(this.repoRoot)
     if (current === undefined) return { ok: false, output: `cannot read the current branch of ${this.repoRoot}` }
-    if (current.startsWith(SELF_BRANCH_PREFIX)) {
-      return { ok: false, output: `already on ${current} — return to ${this.baseBranch} before self_edit` }
+    if (current !== this.baseBranch) {
+      if (current.startsWith(SELF_BRANCH_PREFIX)) {
+        return { ok: false, output: `already on ${current} — return to ${this.baseBranch} before self_edit` }
+      }
+      return {
+        ok: false,
+        output: `self_edit starts from ${this.baseBranch}, but ${this.repoRoot} is on ${current} — return to ${this.baseBranch} first`,
+      }
     }
 
     const attribution = resolveDelegateFocus(this.db, opts.focusId?.trim() ?? "")
@@ -379,28 +460,40 @@ export class SelfEditGate {
       this.linkSupport(worktree)
     }
 
-    const reply = this.runner.delegate(
-      { task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd, ...(focusId === undefined ? {} : { focusId }) },
-      workerCwd,
-    )
-    if (!reply.ok || reply.id === undefined) {
-      if (workerCwd !== this.repoRoot && worktree !== undefined) await gitWorktreeRemove(this.repoRoot, worktree)
-      else await gitCheckout(this.repoRoot, current)
-      await gitDeleteBranch(this.repoRoot, branch)
-      return { ok: false, output: reply.output }
-    }
-
-    const pending: PendingEdit = {
+    const placeholder = startingJobId(proposalId)
+    const claim: PendingEdit = {
       proposalId,
-      jobId: reply.id,
+      jobId: placeholder,
       branch,
       base: current,
       task: trimmed,
       createdAt: timestamp.toISOString(),
+      phase: "starting",
       ...(workerCwd === this.repoRoot ? {} : { worktree: workerCwd }),
     }
+    this.starting.add(placeholder)
+    this.claimPending(claim)
+
+    let reply: { ok: boolean; output: string; id?: string }
+    try {
+      reply = this.runner.delegate(
+        { task: workerTask(trimmed, workerCwd, branch), cwd: workerCwd, ...(focusId === undefined ? {} : { focusId }) },
+        workerCwd,
+      )
+    } catch (error) {
+      reply = { ok: false, output: errorMessage(error) }
+    } finally {
+      this.starting.delete(placeholder)
+    }
+
+    if (!reply.ok || reply.id === undefined) {
+      await this.rollbackStart(claim, workerCwd, worktree, created.ok === true)
+      return { ok: false, output: reply.output }
+    }
+
+    const pending: PendingEdit = { ...claim, jobId: reply.id, phase: "running" }
+    this.promotePending(placeholder, pending)
     this.pending.set(reply.id, pending)
-    this.claimPending(pending)
 
     return {
       ok: true,
@@ -412,20 +505,150 @@ export class SelfEditGate {
   }
 
   async handleExit(exit: SelfEditExit): Promise<Proposal | undefined> {
+    if (this.settling.has(exit.id)) {
+      this.warn(`self-edit job ${exit.id} is already settling — the second exit is ignored`)
+      return undefined
+    }
     const pending = this.pending.get(exit.id) ?? this.recoverPending(exit.id)
     if (pending === undefined) return undefined
     const task = registerTask("selfedit")
+    this.pending.delete(exit.id)
+    this.settling.set(exit.id, pending)
+    this.markSettling(pending)
     try {
       return await this.settle(pending, exit)
     } catch (error) {
       const refused = isSettleRefused(error)
       return this.recordFailure(pending, exit, errorMessage(error), refused)
     } finally {
-      this.pending.delete(exit.id)
-      this.releasePending(exit.id)
-      await this.returnToBase()
-      task.unregister()
+      try {
+        await this.returnToBase()
+      } finally {
+        this.settling.delete(exit.id)
+        this.releasePending(exit.id)
+        task.unregister()
+      }
     }
+  }
+
+  async reconcilePending(): Promise<PendingReconcile> {
+    const result: PendingReconcile = { settled: [], cleared: [], skipped: [] }
+    const db = this.db
+    if (db === undefined) return result
+    let rows: PendingEditRow[]
+    try {
+      rows = listPendingEdits(db)
+    } catch (error) {
+      this.warn(`could not read self_edit_pending: ${errorMessage(error)}`)
+      return result
+    }
+    for (const row of rows) {
+      try {
+        await this.reconcileRow(row, result)
+      } catch (error) {
+        this.warn(`could not reconcile the pending self-edit ${row.jobId}: ${errorMessage(error)}`)
+        result.skipped.push(row.jobId)
+      }
+    }
+    return result
+  }
+
+  private async reconcileRow(row: PendingEditRow, result: PendingReconcile): Promise<void> {
+    if (this.starting.has(row.jobId) || this.pending.has(row.jobId) || this.settling.has(row.jobId)) {
+      result.skipped.push(row.jobId)
+      return
+    }
+    if (this.knownProposal(row.proposalId) !== undefined) {
+      this.releasePending(row.jobId)
+      result.cleared.push(row.jobId)
+      return
+    }
+    if (pendingEditPhase(row) === "starting" || isStartingJobId(row.jobId)) {
+      if (this.placeholderIsFresh(row)) {
+        result.skipped.push(row.jobId)
+        return
+      }
+      this.releasePending(row.jobId)
+      await this.dropStaleStart(row)
+      result.cleared.push(row.jobId)
+      return
+    }
+    if (this.jobStillRunning(row.jobId)) {
+      result.skipped.push(row.jobId)
+      return
+    }
+    await this.handleExit({ id: row.jobId })
+    result.settled.push(row.jobId)
+  }
+
+  private placeholderIsFresh(row: PendingEditRow): boolean {
+    const created = Date.parse(row.createdAt)
+    if (!Number.isFinite(created)) return false
+    return this.now().getTime() - created < STARTING_PLACEHOLDER_GRACE_MS
+  }
+
+  private knownProposal(proposalId: string): Proposal | undefined {
+    const db = this.db
+    if (db === undefined) return undefined
+    try {
+      return getProposal(db, proposalId)
+    } catch (error) {
+      this.warn(`could not read proposal ${proposalId}: ${errorMessage(error)}`)
+      return undefined
+    }
+  }
+
+  private jobStillRunning(jobId: string): boolean {
+    const agentHome = this.agentHome
+    if (agentHome === undefined) return false
+    try {
+      const meta = readJobMeta(agentHome, jobId)
+      return meta !== undefined && meta.exitedAt === undefined
+    } catch {
+      return false
+    }
+  }
+
+  private async dropStaleStart(row: PendingEditRow): Promise<void> {
+    await this.removeWorktreeFor(row.branch)
+    if (!(await gitBranchExists(this.repoRoot, row.branch))) return
+    const deleted = await gitDeleteBranch(this.repoRoot, row.branch)
+    if (!deleted.ok) this.warn(`could not delete ${row.branch}: ${clip(deleted.stderr)}`)
+  }
+
+  private markSettling(pending: PendingEdit): void {
+    const db = this.db
+    if (db === undefined) return
+    try {
+      setPendingEditPhase(db, pending.jobId, "settling")
+    } catch (error) {
+      this.warn(`could not mark self-edit ${pending.jobId} as settling: ${errorMessage(error)}`)
+    }
+  }
+
+  private async rollbackStart(
+    claim: PendingEdit,
+    workerCwd: string,
+    worktree: string,
+    created: boolean,
+  ): Promise<void> {
+    this.releasePending(claim.jobId)
+    if (created && workerCwd !== this.repoRoot) await gitWorktreeRemove(this.repoRoot, worktree)
+    else await gitCheckout(this.repoRoot, claim.base)
+    const deleted = await gitDeleteBranch(this.repoRoot, claim.branch)
+    if (!deleted.ok) this.warn(`could not delete ${claim.branch}: ${clip(deleted.stderr)}`)
+  }
+
+  private promotePending(fromJobId: string, pending: PendingEdit): void {
+    const db = this.db
+    if (db === undefined) return
+    try {
+      if (renamePendingEdit(db, fromJobId, pending.jobId, "running")) return
+    } catch (error) {
+      this.warn(`could not rename the pending self-edit ${fromJobId} to ${pending.jobId}: ${errorMessage(error)}`)
+    }
+    this.releasePending(fromJobId)
+    this.claimPending(pending)
   }
 
   private claimPending(pending: PendingEdit): void {
@@ -445,6 +668,7 @@ export class SelfEditGate {
           task: pending.task,
           createdAt: pending.createdAt,
           ...(pending.worktree !== undefined ? { worktree: pending.worktree } : {}),
+          ...(pending.phase !== undefined ? { phase: pending.phase } : {}),
         },
         { warn: (message) => this.warn(message) },
       )
@@ -467,6 +691,7 @@ export class SelfEditGate {
         task: row.task,
         createdAt: row.createdAt,
         ...(row.worktree ? { worktree: row.worktree } : {}),
+        ...(row.phase !== undefined ? { phase: row.phase } : {}),
       }
       this.pending.set(jobId, pending)
       return pending
@@ -486,16 +711,29 @@ export class SelfEditGate {
     }
   }
 
-  async apply(id: string): Promise<Proposal> {
+  async apply(id: string, opts: ApplyOptions = {}): Promise<Proposal> {
     const task = registerTask("promote")
     try {
-      return await this.merge(id)
+      return await this.serializeMerge(() => this.merge(id, opts))
     } finally {
       task.unregister()
     }
   }
 
-  private async merge(id: string): Promise<Proposal> {
+  private serializeMerge<T>(run: () => Promise<T>): Promise<T> {
+    this.mergeWaiters += 1
+    const next = this.mergeTail.then(run, run)
+    this.mergeTail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    void this.mergeTail.then(() => {
+      this.mergeWaiters -= 1
+    })
+    return next
+  }
+
+  private async merge(id: string, opts: ApplyOptions = {}): Promise<Proposal> {
     const db = this.requireDb()
     const proposal = this.requireProposal(id)
     if (proposal.status !== "open") {
@@ -513,7 +751,17 @@ export class SelfEditGate {
           : `proposal ${id} failed ${failing.join(", ")} — it cannot be applied`,
       )
     }
-    if (this.busy) throw new GateError(409, `a self-edit job is still running (${this.activeJobId() ?? "unknown"})`)
+    if (proposal.base !== this.baseBranch) {
+      throw new GateError(
+        409,
+        `proposal ${id} was built on ${proposal.base}, but this gate merges into ${this.baseBranch} — it cannot be applied`,
+      )
+    }
+    const running = this.busySource({
+      ...(opts.ownJobId !== undefined ? { ignoreJobId: opts.ownJobId } : {}),
+      ignoreMerging: true,
+    })
+    if (running !== undefined) throw new GateError(409, `a self-edit job is still running (${running})`)
 
     await this.requireGitGuard(id)
 
@@ -523,6 +771,17 @@ export class SelfEditGate {
 
     if (!(await gitBranchExists(this.repoRoot, proposal.branch))) {
       throw new GateError(409, `branch ${proposal.branch} no longer exists`)
+    }
+
+    if (proposal.verifiedHeadSha !== undefined) {
+      const head = await gitRevParse(this.repoRoot, proposal.branch)
+      if (head === undefined) throw new GateError(409, `cannot resolve the head of ${proposal.branch}`)
+      if (head !== proposal.verifiedHeadSha) {
+        throw new GateError(
+          409,
+          `branch ${proposal.branch} moved after verification: ${head} is not ${proposal.verifiedHeadSha} — discard it and run the self-edit again`,
+        )
+      }
     }
 
     const violation = await this.protection(proposal)
@@ -605,6 +864,7 @@ export class SelfEditGate {
     const db = this.requireDb()
     const proposal = this.requireProposal(id)
     if (proposal.status === "applied") throw new GateError(409, `proposal ${id} is already applied`)
+    if (this.merging) throw new GateError(409, `a proposal merge is in progress — ${id} cannot be discarded right now`)
     for (const pending of this.pending.values()) {
       if (pending.branch === proposal.branch) throw new GateError(409, `the worker for ${proposal.branch} is still running`)
     }
@@ -755,6 +1015,8 @@ export class SelfEditGate {
       if (!commit.ok) commitError = `commit failed: ${clip(commit.stderr)}`
     }
 
+    const verifiedHeadSha = green && commitError === undefined ? await gitRevParse(root, pending.branch) : undefined
+
     const settled = checkoutError === undefined && commitError === undefined
     if (settled) await this.dropWorktree(root)
     const branchError = checkoutError === undefined ? undefined : this.keptWorktreeNote(root, checkoutError)
@@ -807,6 +1069,7 @@ export class SelfEditGate {
       reason: outcome.reason,
       summary: this.jobSummary(pending.jobId),
       ...(diffstat !== undefined ? { diffstat } : {}),
+      ...(verifiedHeadSha !== undefined ? { verifiedHeadSha } : {}),
       ...(outcome.error !== "" ? { error: outcome.error } : {}),
     })
     if (recorded === undefined || outcome.status !== "open") return recorded
@@ -846,8 +1109,12 @@ export class SelfEditGate {
       this.warn(`auto-apply ${proposal.id} skipped: ${experience.reason ?? "the experience script did not pass"}`)
       return updateProposal(db, proposal.id, { reason: "experience_failed" }) ?? proposal
     }
-    this.pending.delete(pending.jobId)
-    const applied = await this.apply(proposal.id)
+    const applied = await this.apply(proposal.id, { ownJobId: pending.jobId })
+    try {
+      syncFocusOnApplied(db, applied.id, applied.mergedCommit)
+    } catch (error) {
+      this.warn(`could not sync the focus of auto-applied ${applied.id}: ${errorMessage(error)}`)
+    }
     this.warn(`auto-apply ${proposal.id} (ui-only, four-green)`)
     this.scheduleRestart()
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
@@ -964,6 +1231,7 @@ export class SelfEditGate {
     reason?: ProposalReason
     summary?: string
     diffstat?: string
+    verifiedHeadSha?: string
     error?: string
   }): Proposal | undefined {
     const db = this.db
@@ -974,24 +1242,74 @@ export class SelfEditGate {
     const status = input.status ?? proposalStatusFor(input.tests)
     const focusId = this.jobFocus(input.pending.jobId)
     try {
-      return createProposal(db, {
-        id: input.pending.proposalId,
-        branch: input.pending.branch,
-        base: input.pending.base,
-        task: input.pending.task,
-        status,
-        jobId: input.pending.jobId,
-        createdAt: input.pending.createdAt,
-        tests: input.tests,
-        ...(focusId !== undefined ? { focusId } : {}),
-        ...(input.summary !== undefined ? { summary: input.summary } : {}),
-        ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
-        ...(input.error !== undefined ? { error: input.error } : {}),
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
-      })
+      const existing = getProposal(db, input.pending.proposalId)
+      const stored = existing === undefined
+        ? createProposal(db, {
+            id: input.pending.proposalId,
+            branch: input.pending.branch,
+            base: input.pending.base,
+            task: input.pending.task,
+            status,
+            jobId: input.pending.jobId,
+            createdAt: input.pending.createdAt,
+            tests: input.tests,
+            ...(focusId !== undefined ? { focusId } : {}),
+            ...(input.summary !== undefined ? { summary: input.summary } : {}),
+            ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
+            ...(input.verifiedHeadSha !== undefined ? { verifiedHeadSha: input.verifiedHeadSha } : {}),
+            ...(input.error !== undefined ? { error: input.error } : {}),
+            ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          })
+        : updateProposal(db, existing.id, this.recordPatch(existing, status, input, focusId)) ?? existing
+      this.linkProposalEvidence(db, stored.id, focusId)
+      return stored
     } catch (error) {
       this.warn(`could not record proposal ${input.pending.proposalId}: ${errorMessage(error)}`)
       return undefined
+    }
+  }
+
+  private recordPatch(
+    existing: Proposal,
+    status: ProposalStatus,
+    input: {
+      pending: PendingEdit
+      tests: ProposalTests
+      summary?: string
+      diffstat?: string
+      verifiedHeadSha?: string
+      error?: string
+      reason?: ProposalReason
+    },
+    focusId: string | undefined,
+  ): ProposalPatch {
+    if (existing.status === "applied" || existing.status === "discarded") return {}
+    if (existing.status === "open" && status === "failed") {
+      return {
+        ...(focusId !== undefined ? { focusId } : {}),
+        ...(input.summary !== undefined ? { summary: input.summary } : {}),
+        ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
+        ...(input.verifiedHeadSha !== undefined ? { verifiedHeadSha: input.verifiedHeadSha } : {}),
+      }
+    }
+    return {
+      status,
+      ...(focusId !== undefined ? { focusId } : {}),
+      ...(input.summary !== undefined ? { summary: input.summary } : {}),
+      ...(input.diffstat !== undefined ? { diffstat: input.diffstat } : {}),
+      ...(input.verifiedHeadSha !== undefined ? { verifiedHeadSha: input.verifiedHeadSha } : {}),
+      ...(input.error !== undefined ? { error: input.error } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      endedAt: this.now().toISOString(),
+    }
+  }
+
+  private linkProposalEvidence(db: DatabaseSync, proposalId: string, focusId: string | undefined): void {
+    if (focusId === undefined) return
+    try {
+      recordProposalEvidence(db, proposalId, focusId)
+    } catch (error) {
+      this.warn(`could not link proposal ${proposalId} to ${focusId}: ${errorMessage(error)}`)
     }
   }
 
