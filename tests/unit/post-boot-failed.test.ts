@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { existsSync, readFileSync } from "node:fs"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -10,6 +10,7 @@ import { createProposal, getProposal, updateProposal } from "../../src/memory/pr
 import type { ProposalTests } from "../../src/memory/proposals.ts"
 import {
   POST_BOOT_MARKER,
+  REJECTED_MARKER,
   consumePostBootFailure,
   parsePostBootMarker,
 } from "../../src/memory/post-boot-failed.ts"
@@ -112,25 +113,29 @@ test("a marker that names an applied proposal fails it and deletes the marker", 
   assert.equal(proposal?.status, "failed")
   assert.equal(proposal?.reason, "post_boot_failed")
   assert.match(proposal?.error ?? "", /quickcheck: verify-boot FAIL at step 3 \(memories\.lesson\)/)
+  assert.match(proposal?.error ?? "", new RegExp(`reverted ${SHA}`), "the error names the reverted commit")
+  assert.equal(proposal?.mergedCommit, undefined, "a reverted commit must not stay on the row")
+  assert.equal(proposal?.appliedAt, undefined, "a reverted apply time must not stay on the row")
+  assert.equal(typeof proposal?.revertedAt, "string", "the revert is dated")
   assert.equal(existsSync(file), false)
 })
 
-test("a marker with no matching applied proposal keeps the proposal and still deletes the marker", async () => {
+test("a marker with no matching applied proposal keeps its evidence for the next boot", async () => {
   const target = await rig()
   const id = appliedProposal(target.db)
   const file = await writeMarker(target.home, `${OTHER_SHA} quickcheck: verify-boot FAIL at step 2\n`)
 
-  assert.equal(consume(target).length, 1)
+  assert.deepEqual(consume(target), [])
 
-  assert.equal(existsSync(file), false)
+  assert.equal(existsSync(file), true, "an unlanded marker is the only evidence left, so it stays")
   assert.equal(target.warns.length, 1)
-  assert.match(target.warns[0] ?? "", /no applied proposal has that merged commit/)
+  assert.match(target.warns[0] ?? "", /no applied proposal has that merged commit \(exact or prefix\) — keeping the marker/)
   const proposal = getProposal(target.db, id)
   assert.equal(proposal?.status, "applied")
   assert.equal(proposal?.reason, undefined)
 })
 
-test("a marker without a 40-hex commit is dropped with a warning", async () => {
+test("an unparseable marker line is archived, warned about, and then cleared", async () => {
   const target = await rig()
   const id = appliedProposal(target.db)
   const file = await writeMarker(target.home, "everything is on fire\n")
@@ -139,7 +144,10 @@ test("a marker without a 40-hex commit is dropped with a warning", async () => {
 
   assert.equal(existsSync(file), false)
   assert.equal(target.warns.length, 1)
-  assert.match(target.warns[0] ?? "", /no 40-hex commit/)
+  assert.match(target.warns[0] ?? "", /archiving the unparseable post-boot marker line "everything is on fire"/)
+  const rejected = path.join(target.home, REJECTED_MARKER)
+  assert.equal(existsSync(rejected), true, "the rejected line must survive the marker")
+  assert.equal(readFileSync(rejected, "utf8"), "everything is on fire\n")
   assert.equal(getProposal(target.db, id)?.status, "applied")
 })
 
@@ -189,10 +197,9 @@ test("a proposal that is not applied keeps its own state even when the commit ma
   const file = await writeMarker(target.home, `${SHA} quickcheck: verify-boot FAIL at step 3\n`)
 
   const consumed = consume(target)
-  assert.equal(consumed.length, 1)
-  assert.equal(consumed[0]?.proposalId, undefined)
+  assert.deepEqual(consumed, [])
 
-  assert.equal(existsSync(file), false)
+  assert.equal(existsSync(file), true, "nothing was landed, so the marker stays as evidence")
   assert.match(target.warns[0] ?? "", /no applied proposal has that merged commit/)
   const proposal = getProposal(target.db, "20261121-160000")
   assert.equal(proposal?.status, "failed")
@@ -226,21 +233,136 @@ test("the markers parser takes a bare sha and an optional reason prefix", () => 
     reason: "experience_failed",
     note: "experience: composer overlaps",
   })
+  assert.deepEqual(parsePostBootMarker(`post_boot_experience_failed ${SHA} experience: boot regression`), {
+    sha: SHA,
+    reason: "post_boot_experience_failed",
+    note: "experience: boot regression",
+  })
   assert.deepEqual(parsePostBootMarker(`  ${SHA}  \n`), { sha: SHA, reason: "post_boot_failed", note: "" })
   assert.deepEqual(parsePostBootMarker(`post_boot_failed ${SHA} quickcheck\n`), {
     sha: SHA,
     reason: "post_boot_failed",
     note: "quickcheck",
   })
+  assert.deepEqual(parsePostBootMarker("af44a93 quickcheck"), {
+    sha: "af44a93",
+    reason: "post_boot_failed",
+    note: "quickcheck",
+  })
+  assert.deepEqual(parsePostBootMarker(`${SHA.slice(0, 39)} short-by-one`), {
+    sha: SHA.slice(0, 39),
+    reason: "post_boot_failed",
+    note: "short-by-one",
+  })
   for (const bad of [
     "",
     "   ",
-    "af44a93 quickcheck",
+    "af44a9 quickcheck",
     "experience_failed",
     "experience_failed not-a-sha",
     "zz44a938e7c3b6588687051f985d49852d550a65 quickcheck",
-    "af44a938e7c3b6588687051f985d49852d550a6 quickcheck",
+    `${SHA}a quickcheck`,
   ]) {
     assert.equal(parsePostBootMarker(bad), undefined, `expected no marker for ${JSON.stringify(bad)}`)
   }
+})
+
+test("a marker that cannot be read is kept instead of being dropped", async () => {
+  const target = await rig()
+  const id = appliedProposal(target.db)
+  const file = path.join(target.home, POST_BOOT_MARKER)
+  await mkdir(file)
+
+  assert.deepEqual(consume(target), [])
+
+  assert.equal(existsSync(file), true, "an unreadable marker is still evidence")
+  assert.match(target.warns[0] ?? "", /could not read the post-boot failure marker/)
+  assert.equal(getProposal(target.db, id)?.status, "applied")
+})
+
+test("a database that is not ready keeps the marker for the next boot", async () => {
+  const target = await rig()
+  const id = appliedProposal(target.db)
+  const file = await writeMarker(target.home, `${SHA} quickcheck: verify-boot FAIL at step 3\n`)
+
+  const consumed = consumePostBootFailure({ agentHome: target.home, warn: (message) => target.warns.push(message) })
+
+  assert.deepEqual(consumed, [])
+  assert.equal(existsSync(file), true, "no database means the evidence must wait for the next boot")
+  assert.match(target.warns[0] ?? "", /no memory database — keeping the post-boot failure marker/)
+  assert.equal(getProposal(target.db, id)?.status, "applied")
+
+  const next = consume(target)
+  assert.equal(next.length, 1, "the kept marker lands once a database is available")
+  assert.equal(existsSync(file), false)
+  assert.equal(getProposal(target.db, id)?.status, "failed")
+})
+
+test("every line of a multi-line marker is consumed and the bad ones are archived", async () => {
+  const target = await rig()
+  const first = appliedProposal(target.db, "20261121-155859", SHA)
+  const second = appliedProposal(target.db, "20261121-160001", OTHER_SHA)
+  const file = await writeMarker(
+    target.home,
+    `${SHA} quickcheck: first failure\nnot a marker at all\n${OTHER_SHA} quickcheck: second failure\n`,
+  )
+
+  const consumed = consume(target)
+
+  assert.deepEqual(
+    consumed.map((failure) => failure.proposalId),
+    [first, second],
+    "two restarts in a row must both land",
+  )
+  assert.equal(getProposal(target.db, first)?.status, "failed")
+  assert.equal(getProposal(target.db, second)?.status, "failed")
+  assert.equal(existsSync(file), false, "every line landed or was archived, so the marker is done")
+  const rejected = path.join(target.home, REJECTED_MARKER)
+  assert.equal(readFileSync(rejected, "utf8"), "not a marker at all\n")
+  assert.equal(target.warns.filter((line) => line.includes("archiving the unparseable")).length, 1)
+})
+
+test("a short marker finds the full merged commit and a full marker finds the short one", async () => {
+  const target = await rig()
+  const full = appliedProposal(target.db, "20261121-155859", SHA)
+  const short = appliedProposal(target.db, "20261121-160001", OTHER_SHA.slice(0, 7))
+  const file = await writeMarker(
+    target.home,
+    `${SHA.slice(0, 7)} quickcheck: stored as forty\n${OTHER_SHA} quickcheck: stored as seven\n`,
+  )
+
+  const consumed = consume(target)
+
+  assert.deepEqual(consumed.map((failure) => failure.proposalId).sort(), [full, short].sort())
+  assert.equal(getProposal(target.db, full)?.status, "failed")
+  assert.equal(getProposal(target.db, short)?.status, "failed")
+  assert.equal(existsSync(file), false)
+})
+
+test("an ambiguous prefix touches nothing and keeps the marker", async () => {
+  const target = await rig()
+  const prefix = SHA.slice(0, 7)
+  const exact = appliedProposal(target.db, "20261121-155859", prefix)
+  const longer = appliedProposal(target.db, "20261121-160001", `${prefix}${SHA.slice(7)}`)
+  const file = await writeMarker(target.home, `${prefix} quickcheck: ambiguous\n`)
+
+  assert.deepEqual(consume(target), [])
+
+  assert.equal(existsSync(file), true)
+  assert.equal(getProposal(target.db, exact)?.status, "applied")
+  assert.equal(getProposal(target.db, longer)?.status, "applied")
+  assert.equal(target.warns.length, 1)
+  assert.match(target.warns[0] ?? "", /2 applied .* match that merged commit — ambiguous, keeping the marker/)
+})
+
+test("a database that throws while updating keeps the marker", async () => {
+  const target = await rig()
+  appliedProposal(target.db)
+  const file = await writeMarker(target.home, `${SHA} quickcheck: verify-boot FAIL at step 3\n`)
+  target.db.close()
+
+  assert.deepEqual(consume(target), [])
+
+  assert.equal(existsSync(file), true)
+  assert.match(target.warns[0] ?? "", /could not look up the applied proposal for/)
 })

@@ -40,6 +40,8 @@ test("every reason code has a console label", () => {
     "settle_refused",
     "post_boot_failed",
     "experience_failed",
+    "pre_merge_experience_failed",
+    "post_boot_experience_failed",
     "timeout_green",
     "auto_applied",
     "manual",
@@ -52,11 +54,13 @@ test("every reason code has a console label", () => {
   assert.equal(api.proposalReasonText("worker_failed"), "worker 失败")
   assert.equal(api.proposalReasonText("post_boot_failed"), "启动自检失败")
   assert.equal(api.proposalReasonText("experience_failed"), "体验自检失败")
+  assert.equal(api.proposalReasonText("pre_merge_experience_failed"), "合入前体验自检失败，尚未合入")
+  assert.equal(api.proposalReasonText("post_boot_experience_failed"), "启动自检体验失败，已回滚")
   assert.equal(api.proposalReasonText("timeout_green"), "超时但全绿")
   assert.equal(api.proposalReasonText("auto_applied"), "自动合入")
   assert.equal(api.proposalReasonText("manual"), "需在仓库外合并")
   assert.equal(api.proposalReasonText("manual_merged"), "手工合入")
-  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 12)
+  assert.equal(new Set(Object.values(api.PROPOSAL_REASON_TEXT)).size, 14)
 })
 
 test("the settle refusal badge names the worktree and asks for a human", () => {

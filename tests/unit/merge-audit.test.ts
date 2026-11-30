@@ -163,6 +163,7 @@ test("opening a database creates an empty self_merge_audit table", async () => {
     "reason",
     "branch_deleted_at",
     "verify_result",
+    "reverted_at",
   ])
   const indexes = db.prepare("PRAGMA index_list(self_merge_audit)").all() as Array<Record<string, unknown>>
   const unique = indexes.filter((index) => index.unique === 1).map((index) => String(index.name ?? ""))

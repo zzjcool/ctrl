@@ -116,6 +116,7 @@ function healthyBody(pathname: string): string {
   if (pathname === "/api/health") return JSON.stringify({ status: "ok" })
   if (pathname === "/api/agent") return JSON.stringify({ turn: { running: false } })
   if (pathname === "/api/memories") return JSON.stringify({ memories: [{ id: "m1", text: "记一条" }] })
+  if (pathname === "/api/proposals") return JSON.stringify({ proposals: [] })
   if (pathname === "/api/focus") return JSON.stringify({ items: [] })
   return '<!doctype html><html><body><div id="timeline"></div></body></html>'
 }

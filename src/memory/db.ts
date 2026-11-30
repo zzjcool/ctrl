@@ -117,7 +117,8 @@ CREATE TABLE IF NOT EXISTS proposals (
   merged_commit TEXT,
   job_id TEXT,
   focus_id TEXT,
-  verified_head_sha TEXT
+  verified_head_sha TEXT,
+  reverted_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS proposals_created ON proposals(created_at);
@@ -162,6 +163,7 @@ CREATE TABLE IF NOT EXISTS self_merge_audit (
   reason TEXT,
   branch_deleted_at TEXT,
   verify_result TEXT,
+  reverted_at TEXT,
   UNIQUE(merged_sha)
 );
 
@@ -249,6 +251,7 @@ export function migrateProposalsColumns(db: DatabaseSync): void {
   if (!existing.has("merged_commit")) db.exec("ALTER TABLE proposals ADD COLUMN merged_commit TEXT")
   if (!existing.has("job_id")) db.exec("ALTER TABLE proposals ADD COLUMN job_id TEXT")
   if (!existing.has("verified_head_sha")) db.exec("ALTER TABLE proposals ADD COLUMN verified_head_sha TEXT")
+  if (!existing.has("reverted_at")) db.exec("ALTER TABLE proposals ADD COLUMN reverted_at TEXT")
 }
 
 export function migrateProposalFocusId(db: DatabaseSync): void {
@@ -322,6 +325,14 @@ export function migrateUsageColumns(db: DatabaseSync): void {
 
 export function ensureMergeAuditTable(db: DatabaseSync): void {
   db.exec(MERGE_AUDIT_DDL)
+  migrateMergeAuditColumns(db)
+}
+
+export function migrateMergeAuditColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(self_merge_audit)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  if (columns.some((row) => String(row.name ?? "") === "reverted_at")) return
+  db.exec("ALTER TABLE self_merge_audit ADD COLUMN reverted_at TEXT")
 }
 
 export function ensureDreamLessonsColumn(db: DatabaseSync): void {

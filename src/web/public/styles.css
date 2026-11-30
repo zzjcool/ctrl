@@ -2387,6 +2387,16 @@ body {
   color: var(--warn);
 }
 
+.proposal-reason[data-reason="pre_merge_experience_failed"] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.proposal-reason[data-reason="post_boot_experience_failed"] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
 .proposal-reason[data-reason="timeout_green"] {
   border-color: var(--warn);
   border-style: dashed;

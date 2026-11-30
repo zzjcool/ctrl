@@ -27,6 +27,10 @@ const REASON_WAKE_TEXT: Record<ProposalReason, string> = {
     "settle 被闸门拒绝了：找不到这个分支的 worktree，主仓库没被碰过；改动可能还在磁盘上，得人工看一下再处理。",
   post_boot_failed: "合进去之后启动自检没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
   experience_failed: "合进去之后 experience 脚本没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
+  pre_merge_experience_failed:
+    "四项全绿，但自动合入前的 experience 没过，所以根本还没合进去，提案仍然开着；experience 修好后再 apply_proposal，或写一句理由 discard。",
+  post_boot_experience_failed:
+    "启动自检的 experience 没过，supervisor 已经回滚到 known-good，提案标了 failed 并清空了合并记录；别当它生效，查一下再 self_edit。",
   timeout_green:
     "worker 被超时杀掉了，但四项验证全绿；可以直接 apply_proposal 合入（UI-only 会自动合），合完再跑一遍验证。",
   auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",

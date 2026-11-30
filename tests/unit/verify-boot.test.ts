@@ -70,8 +70,13 @@ function healthyBody(pathname: string): string {
   if (pathname === "/api/health") return JSON.stringify({ status: "ok" })
   if (pathname === "/api/agent") return JSON.stringify({ turn: { running: false } })
   if (pathname === "/api/memories") return JSON.stringify({ memories: [{ id: "m1", text: "记一条" }] })
+  if (pathname === "/api/proposals") return JSON.stringify({ proposals: [] })
   if (pathname === "/api/focus") return JSON.stringify({ items: [] })
   return '<!doctype html><html><body><div id="timeline"></div></body></html>'
+}
+
+function contentTypeFor(pathname: string): string {
+  return pathname.startsWith("/api/") ? "application/json" : "text/html"
 }
 
 test("verify-boot gives up on a black hole instead of waiting it out", async () => {
@@ -138,6 +143,68 @@ test("a step that fails once is retried and then passes", async () => {
     assert.match(run.stdout, /^verify-boot: 1\/6 health\s+retry 1\/2/m, "the retry left no trace in the log")
     assert.match(run.stdout, /^verify-boot: 1\/6 health\s+ok/m)
     assert.match(run.stdout, /^verify-boot: PASS$/m)
+  } finally {
+    await server.stop()
+  }
+})
+
+test("the step counter uses the number of steps it actually runs", async () => {
+  const source = readFileSync(verifyScript, "utf8")
+  assert.ok(!/const TOTAL_STEPS/.test(source), "a hardcoded total drifts away from buildSteps")
+  assert.match(source, /const total = steps\.length/, "the denominator must come from the step list")
+  const server = await probe((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    response.writeHead(200, { "content-type": contentTypeFor(pathname) })
+    response.end(healthyBody(pathname), "utf8")
+  })
+  try {
+    const run = await runVerify(server.base)
+    assert.equal(run.code, 0, `a healthy server must pass: ${run.stdout}`)
+    const denominators = new Set([...run.stdout.matchAll(/^verify-boot: \d+\/(\d+) /gm)].map((match) => match[1]))
+    assert.deepEqual([...denominators], ["6"], `every step must share one denominator: ${run.stdout}`)
+    assert.match(run.stdout, /^verify-boot: 6\/6 page\s+ok/m, "the last step of six must print 6/6")
+  } finally {
+    await server.stop()
+  }
+})
+
+test("an empty lesson library is a legal memories answer", async () => {
+  const server = await probe((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    if (pathname === "/api/memories") {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end("[]", "utf8")
+      return
+    }
+    response.writeHead(200, { "content-type": contentTypeFor(pathname) })
+    response.end(healthyBody(pathname), "utf8")
+  })
+  try {
+    const run = await runVerify(server.base)
+    assert.equal(run.code, 0, `a fresh agent with no lessons must still boot: ${run.stdout}`)
+    assert.match(run.stdout, /^verify-boot: 3\/6 memories\.lesson\s+ok/m)
+    assert.match(run.stdout, /count=0 \(empty is legal\)/)
+  } finally {
+    await server.stop()
+  }
+})
+
+test("a proposals endpoint that is not an array fails the boot check", async () => {
+  const server = await probe((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    if (pathname === "/api/proposals") {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ proposals: "not-an-array" }), "utf8")
+      return
+    }
+    response.writeHead(200, { "content-type": contentTypeFor(pathname) })
+    response.end(healthyBody(pathname), "utf8")
+  })
+  try {
+    const run = await runVerify(server.base)
+    assert.notEqual(run.code, 0, `a broken proposals endpoint must not pass: ${run.stdout}`)
+    assert.match(run.stdout, /^verify-boot: FAIL at step 4 \(proposals\)$/m)
+    assert.match(run.stdout, /proposals is not an array/)
   } finally {
     await server.stop()
   }
