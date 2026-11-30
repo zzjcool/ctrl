@@ -4,22 +4,27 @@ import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
 import type { FocusJobRef } from "../jobs/store.ts"
+import { markConditionSignal } from "../memory/conditions.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamTrigger, DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_DISPATCH_KINDS,
+  FOCUS_KINDS,
   FOCUS_STATES,
   FocusError,
   PANEL_FOCUS_ACCEPT,
   completeFocus,
   focusChildren,
   getFocus,
+  goalChildProgress,
   isFocusDispatchKind,
+  isFocusKind,
   isFocusState,
   listFocus,
   normalizeBlockedRefs,
   normalizeEvidenceEntry,
+  reconcileTickets,
   resolveBlocked,
   upsertFocusStrict,
 } from "../memory/focus.ts"
@@ -28,6 +33,7 @@ import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
+import { isValidSchedule } from "../memory/schedule.ts"
 import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
@@ -41,7 +47,12 @@ import { notifyScheduler } from "./scheduler-hook.ts"
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage", "/api/sops"])
 
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
-  return MEMORY_ROOT_PATHS.has(pathname) || segments[1] === "focus" || segments[1] === "memories"
+  return (
+    MEMORY_ROOT_PATHS.has(pathname) ||
+    segments[1] === "focus" ||
+    segments[1] === "focus-signals" ||
+    segments[1] === "memories"
+  )
 }
 
 export async function handleMemoryRoutes(
@@ -70,6 +81,10 @@ export async function handleMemoryRoutes(
   }
   if (url.pathname === "/api/sops") {
     handleSops(response, ctx, method)
+    return
+  }
+  if (segments[1] === "focus-signals") {
+    await handleFocusSignals(response, ctx, method, segments)
     return
   }
   if (segments[1] === "focus") {
@@ -216,6 +231,15 @@ async function handleFocusRoot(
     if (body.dispatch_kind !== undefined && !isFocusDispatchKind(body.dispatch_kind)) {
       throw new HttpError(400, `dispatch_kind must be one of ${FOCUS_DISPATCH_KINDS.join(", ")}`)
     }
+    if (body.kind !== undefined && body.kind !== "" && !isFocusKind(body.kind)) {
+      throw new HttpError(400, `kind must be one of ${FOCUS_KINDS.join(", ")}`)
+    }
+    if (body.schedule !== undefined && body.schedule !== "" && !isValidSchedule(body.schedule)) {
+      throw new HttpError(
+        400,
+        "schedule must be a 5-field cron in UTC, an @hourly/@daily/@weekly alias, or 'every 30m'",
+      )
+    }
     const blockedBy = routeBlockedBy(body.blocked_by)
     const landsNew = updateId === undefined || updateId === "" ? true : getFocus(db, updateId) === undefined
     const landsOpen = body.state === undefined || body.state === DEFAULT_FOCUS_STATE
@@ -237,6 +261,9 @@ async function handleFocusRoot(
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
         ...(typeof body.parent === "string" ? { parent: body.parent } : {}),
         ...(typeof body.dispatch_kind === "string" ? { dispatchKind: body.dispatch_kind } : {}),
+        ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
+        ...(typeof body.schedule === "string" ? { schedule: body.schedule } : {}),
+        ...(body.clear_schedule === true ? { clearSchedule: true } : {}),
         ...(typeof body.repo === "string" ? { repo: body.repo } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
@@ -264,10 +291,51 @@ function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
   if (!Array.isArray(value)) throw new HttpError(400, "blocked_by must be an array of refs")
   for (const entry of value) {
     if (normalizeBlockedRefs([entry]).length === 0) {
-      throw new HttpError(400, "blocked_by entries need kind plus id, note, or name and until")
+      throw new HttpError(400, "blocked_by entries need kind plus id, note, name and until, or a condition check and target")
     }
   }
   return normalizeBlockedRefs(value)
+}
+
+function handleFocusSignals(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  segments: string[],
+): void {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const name = typeof segments[2] === "string" ? safeSegment(segments[2]).trim() : ""
+  if (name === "" || segments[3] !== undefined) throw new HttpError(400, "POST /api/focus-signals/:name needs one signal name")
+  const db = requireMemoryDb(ctx)
+  const states = markConditionSignal(db, name)
+  let changed: Array<{ id: string; from: string; to: string }> = []
+  try {
+    changed = reconcileTickets({ db, agentHome: ctx.agentHome }).changed.map((entry) => ({
+      id: entry.id,
+      from: entry.from,
+      to: entry.to,
+    }))
+  } catch (error) {
+    process.stderr.write(`ctrl: focus signal ${name} could not reconcile: ${errorMessage(error)}\n`)
+  }
+  notifyScheduler(ctx, "focus")
+  for (const entry of changed) ctx.eventBus?.publish("focus.update", { id: entry.id, state: entry.to })
+  sendJson(response, 200, { signal: name, met: true, conditions: states, changed })
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function safeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 async function handleMemories(
@@ -418,6 +486,7 @@ function focusView(
   const blocked = resolveBlocked({ db, agentHome }, item)
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
+  const kids = children.get(item.id) ?? []
   return {
     id: item.id,
     text: item.text,
@@ -426,7 +495,10 @@ function focusView(
     seq: item.seq ?? null,
     parent: item.parent ?? null,
     source: item.source ?? null,
-    children: children.get(item.id) ?? [],
+    children: kids,
+    ...(item.kind !== undefined ? { kind: item.kind } : {}),
+    ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
+    ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
     ...(item.why !== undefined ? { why: item.why } : {}),
