@@ -144,8 +144,17 @@ export async function gitWorktreeAddDetached(
   return await git(repo, ["worktree", "add", "--detach", worktree, ref], opts)
 }
 
-export async function gitWorktreeRemove(repo: string, worktree: string, opts: GitOptions = {}): Promise<CommandResult> {
-  return await git(repo, ["worktree", "remove", "--force", worktree], opts)
+export interface WorktreeRemoveOptions extends GitOptions {
+  force?: boolean
+}
+
+export async function gitWorktreeRemove(
+  repo: string,
+  worktree: string,
+  opts: WorktreeRemoveOptions = {},
+): Promise<CommandResult> {
+  const force = opts.force ?? true
+  return await git(repo, ["worktree", "remove", ...(force ? ["--force"] : []), worktree], opts)
 }
 
 export async function gitWorktreePrune(repo: string, opts: GitOptions = {}): Promise<CommandResult> {

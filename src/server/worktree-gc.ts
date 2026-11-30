@@ -184,8 +184,12 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("missing")
       continue
     }
-    if (found !== undefined && (real === found || isUnderPath(found, real))) {
+    if (found !== undefined && real === found) {
       skip("main")
+      continue
+    }
+    if (found !== undefined && isUnderPath(found, real)) {
+      skip("inside-repo")
       continue
     }
     if (!roots.some((root) => isUnderPath(root, real))) {
@@ -230,9 +234,11 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("unmerged")
       continue
     }
-    const removed = await gitWorktreeRemove(input.repoRoot, real)
+    const removed = await gitWorktreeRemove(input.repoRoot, real, { force: false })
     if (!removed.ok) {
-      skip("remove-failed")
+      const why = clip(removed.stderr)
+      warn(`worktree gc left ${real} in place: ${why === "" ? "git refused to remove the worktree" : why}`)
+      skip("remove-refused")
       continue
     }
     result.reclaimed.push(real)

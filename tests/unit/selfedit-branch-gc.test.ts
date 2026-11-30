@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -12,7 +12,15 @@ import { createProposal } from "../../src/memory/proposals.ts"
 import type { ProposalTests } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
-import { git, gitBranch, gitBranchExists, gitWorktreeForBranch, gitWorktreeList } from "../../src/selfedit/git.ts"
+import {
+  git,
+  gitBranch,
+  gitBranchExists,
+  gitStatusPorcelain,
+  gitWorktreeForBranch,
+  gitWorktreeList,
+  gitWorktreeRemove,
+} from "../../src/selfedit/git.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -45,7 +53,10 @@ async function mustGit(repo: string, args: string[]): Promise<string> {
 }
 
 async function makeRepo(): Promise<string> {
-  const repo = await scratch("ctrl-gc-repo-")
+  return await initRepo(await scratch("ctrl-gc-repo-"))
+}
+
+async function initRepo(repo: string): Promise<string> {
   await mustGit(repo, ["init", "-q", "-b", "main"])
   await mustGit(repo, ["config", "user.email", "gc@example.com"])
   await mustGit(repo, ["config", "user.name", "gc"])
@@ -361,4 +372,100 @@ test("worktree gc leaves the worktree of a running job alone", async () => {
   assert.equal(skipReason(result, real), "in-flight")
   assert.equal(existsSync(path.join(real, "job.txt")), true, "a running job keeps its tree")
   assert.equal(await gitBranchExists(repo, "self/wt-job"), true)
+})
+
+test("worktree gc leaves a worktree that only holds an untracked file alone", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const gate = makeGate(repo, db)
+  await commitOnly(repo, "self/wt-untracked", "tracked.txt", "committed\n")
+  await mergeBranch(repo, "self/wt-untracked")
+  const dir = path.join(await scratchUnderTmp("ctrl-gc-wt-"), "tree")
+  const real = await attachWorktree(repo, dir, "self/wt-untracked")
+  await writeFile(path.join(real, "only-copy.txt"), "the only copy\n", "utf8")
+
+  const result = await gate.gcBranches()
+  assert.deepEqual(result.reclaimed, [])
+  assert.equal(skipReason(result, real), "dirty")
+  assert.equal(await readFile(path.join(real, "only-copy.txt"), "utf8"), "the only copy\n")
+  assert.equal(await gitBranchExists(repo, "self/wt-untracked"), true)
+})
+
+test("git refuses to remove a worktree that holds an untracked file unless it is forced", async () => {
+  const repo = await makeRepo()
+  await commitOnly(repo, "self/wt-refuse", "kept.txt", "kept\n")
+  const dir = path.join(await scratchUnderTmp("ctrl-gc-wt-"), "tree")
+  const real = await attachWorktree(repo, dir, "self/wt-refuse")
+  await writeFile(path.join(real, "only-copy.txt"), "the only copy\n", "utf8")
+
+  const refused = await gitWorktreeRemove(repo, real, { force: false })
+  assert.equal(refused.ok, false, "git itself refuses the removal, without any help from the gc")
+  assert.equal(refused.stderr.includes("use --force"), true, refused.stderr)
+  assert.equal(await readFile(path.join(real, "only-copy.txt"), "utf8"), "the only copy\n", "git deleted nothing")
+  assert.equal(
+    (await gitWorktreeList(repo))?.some((entry) => entry.path === real),
+    true,
+    "the refused worktree stays registered",
+  )
+
+  const forced = await gitWorktreeRemove(repo, real)
+  assert.equal(forced.ok, true, "the default keeps the old forced behaviour for the callers that rely on it")
+  assert.equal(existsSync(real), false)
+})
+
+test("the worktree removal only carries --force when it is asked to", async () => {
+  const seen: string[][] = []
+  const run = async (_command: string, args: string[]) => {
+    seen.push(args)
+    return { ok: true, code: 0, signal: null, stdout: "", stderr: "", timedOut: false }
+  }
+  await gitWorktreeRemove("/tmp", "/tmp/gc-flags", { run })
+  await gitWorktreeRemove("/tmp", "/tmp/gc-flags", { run, force: false })
+  assert.equal(seen[0]?.includes("--force"), true, "the default is unchanged for the existing callers")
+  assert.equal(seen[1]?.includes("--force"), false, "the collector asks git to veto a dirty removal")
+  assert.deepEqual(seen[1]?.slice(-2), ["remove", "/tmp/gc-flags"])
+})
+
+test("worktree gc records remove-refused when git itself cannot delete a clean worktree", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const warnings: string[] = []
+  const gate = recordingGate(repo, db, warnings)
+  await commitOnly(repo, "self/wt-refused", "kept.txt", "kept\n")
+  await mergeBranch(repo, "self/wt-refused")
+  const dir = path.join(await scratchUnderTmp("ctrl-gc-wt-"), "tree")
+  await mustGit(repo, ["worktree", "add", "--detach", dir, "main"])
+  const real = realpathSync(dir)
+  await chmod(real, 0o555)
+  try {
+    const status = await gitStatusPorcelain(real)
+    assert.equal(status.stdout.trim(), "", "the status predicate waves the tree through; only git can veto the removal")
+    const result = await gate.gcBranches()
+    assert.deepEqual(result.reclaimed, [])
+    assert.equal(skipReason(result, real), "remove-refused")
+    assert.equal(existsSync(path.join(real, "kept.txt")), true, "the tree stays where git left it")
+    assert.equal(await readFile(path.join(real, "kept.txt"), "utf8"), "kept\n")
+    assert.equal(
+      warnings.some((line) => line.includes(real) && line.includes("in place")),
+      true,
+      warnings.join("\n"),
+    )
+  } finally {
+    await chmod(real, 0o755)
+  }
+})
+
+test("worktree gc skips a worktree that lives inside the repository root", async () => {
+  const repo = await initRepo(await scratchUnderTmp("ctrl-gc-repo-inside-"))
+  const db = await makeDb()
+  const gate = makeGate(repo, db)
+  await commitOnly(repo, "self/wt-inside", "inside.txt", "inside\n")
+  await mergeBranch(repo, "self/wt-inside")
+  const real = await attachWorktree(repo, path.join(repo, "nested", "tree"), "self/wt-inside")
+
+  const result = await gate.gcBranches()
+  assert.deepEqual(result.reclaimed, [])
+  assert.equal(skipReason(result, real), "inside-repo")
+  assert.equal(existsSync(path.join(real, "inside.txt")), true, "a tree inside the repo is never reclaimed")
+  assert.equal(await gitBranchExists(repo, "self/wt-inside"), true)
 })
