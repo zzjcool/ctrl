@@ -32,6 +32,7 @@ const POLL_RUNNING_MS = 700
 const POLL_IDLE_MS = 2500
 
 const POLL_CATCHUP_MS = 60
+const OPTIMISTIC_USER_TTL_MS = 60_000
 const RESTICK_GAP_PX = 4
 const STICK_POLL_MS = 200
 const STICK_UP_PX = 2
@@ -135,6 +136,7 @@ const state = {
   tools: new Map(),
   pendingEl: null,
   partialEl: null,
+  optimisticRows: [],
   thinkingEl: null,
   loaded: false,
   exhausted: false,
@@ -1819,7 +1821,9 @@ function appendEvents(events) {
   const records = []
   for (const event of events) {
     const record = recordOf(event)
-    if (record) records.push(record)
+    if (!record) continue
+    if (claimOptimisticUser(event, record)) continue
+    records.push(record)
   }
   noteCursors(events)
   if (!records.length) return
@@ -1843,6 +1847,33 @@ function appendEvents(events) {
   }
   scheduleTaskMeasure()
   scheduleStickToBottom()
+}
+
+function claimOptimisticUser(event, record) {
+  const queue = Array.isArray(state.optimisticRows) ? state.optimisticRows : []
+  if (!queue.length) return false
+  const node = record && record.el
+  if (!node || !node.classList || !node.classList.contains("row-user")) return false
+  const data = event.data && typeof event.data === "object" ? event.data : {}
+  const entry = queue[0]
+  if (!entry || entry.text !== String(data.text ?? "")) return false
+  queue.shift()
+  if (entry.timer) window.clearTimeout(entry.timer)
+  const at = state.rows.indexOf(entry.record)
+  if (at >= 0) state.rows.splice(at, 1)
+  if (entry.record.el.parentNode !== els.rows) {
+    const sep = entry.sep
+    if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
+    return false
+  }
+  if (at >= 0) state.rows.splice(at, 0, record)
+  else state.rows.push(record)
+  els.rows.insertBefore(node, entry.record.el)
+  entry.record.el.remove()
+  invalidatePillAnchor()
+  scheduleTaskMeasure()
+  scheduleStickToBottom()
+  return true
 }
 
 function prependEvents(events) {
@@ -1889,6 +1920,7 @@ function pillRowCount() {
     const node = record && record.el
     if (!node || node.parentNode !== els.rows) continue
     if (node.classList && node.classList.contains("row-pending")) continue
+    if (node.classList && node.classList.contains("row-optimistic")) continue
     count += 1
   }
   if (state.partialEl && state.partialEl.row.parentNode === els.rows) count += 1
@@ -2089,6 +2121,50 @@ function syncPending() {
   if (els.rows.lastElementChild !== state.pendingEl) els.rows.appendChild(state.pendingEl)
   syncPartial()
   syncThinking()
+}
+
+function optimisticUserRows() {
+  if (!Array.isArray(state.optimisticRows)) state.optimisticRows = []
+  return state.optimisticRows
+}
+
+function insertOptimisticUser(text) {
+  if (!text || text.startsWith("[ctrl]")) return null
+  const record = buildRow({ type: "user_message", data: { text }, ts: new Date().toISOString() })
+  if (!record || !record.el) return null
+  record.el.classList.add("row-optimistic")
+  const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
+  const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)
+  const anchor = state.pendingEl && state.pendingEl.parentNode === els.rows ? state.pendingEl : null
+  if (sep) els.rows.insertBefore(sep, anchor)
+  els.rows.insertBefore(record.el, anchor)
+  state.rows.push(record)
+  const entry = { text, record, sep, timer: 0 }
+  optimisticUserRows().push(entry)
+  entry.timer = window.setTimeout(() => dropOptimisticUser(entry), OPTIMISTIC_USER_TTL_MS)
+  invalidatePillAnchor()
+  scheduleTaskMeasure()
+  scheduleStickToBottom()
+  return entry
+}
+
+function dropOptimisticUser(entry) {
+  if (!entry) return false
+  const queue = optimisticUserRows()
+  const at = queue.indexOf(entry)
+  if (at < 0) return false
+  queue.splice(at, 1)
+  if (entry.timer) window.clearTimeout(entry.timer)
+  const rowAt = state.rows.indexOf(entry.record)
+  if (rowAt >= 0) state.rows.splice(rowAt, 1)
+  if (entry.record.el.parentNode === els.rows) entry.record.el.remove()
+  const sep = entry.sep
+  if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
+  invalidatePillAnchor()
+  updateJumpPill()
+  scheduleTaskMeasure()
+  scheduleStickToBottom()
+  return true
 }
 
 const THINKING_LABEL_LIVE = "正在思考"
@@ -4182,6 +4258,9 @@ async function sendMessage() {
   }
   state.sending = true
   updateComposer()
+  state.stickToBottom = true
+  upwardDrift = 0
+  const optimistic = insertOptimisticUser(text)
   try {
     await api("/messages", { method: "POST", body: { text } })
     els.input.value = ""
@@ -4196,6 +4275,7 @@ async function sendMessage() {
     updateHead()
     schedulePoll(0)
   } catch (error) {
+    dropOptimisticUser(optimistic)
     if (error && error.status === 409) {
       toast("还在跑，等它结束或先点停止。")
       state.turn = normalizeTurn({ ...(state.turn || {}), running: true })

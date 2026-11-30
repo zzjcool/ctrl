@@ -1,0 +1,453 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { pruneTimeline } from "../../src/web/public/timeline-window.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const timelineWindowJs = readFileSync(path.join(repoRoot, "src/web/public/timeline-window.js"), "utf8")
+
+function functionSource(name: string): string {
+  const marker = `function ${name}(`
+  const at = appJs.indexOf(marker)
+  assert.ok(at >= 0, `app.js is missing function ${name}`)
+  const open = appJs.indexOf("{", at)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(at, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+interface Classes {
+  contains: (name: string) => boolean
+  add: (name: string) => void
+  remove: (name: string) => void
+}
+
+interface FakeNode {
+  tag: string
+  className: string
+  dataset: Record<string, string>
+  textContent: string
+  children: FakeNode[]
+  parent: FakeNode | null
+  fragment: boolean
+  classList: Classes
+  appendChild: (node: FakeNode) => FakeNode
+  insertBefore: (node: FakeNode, anchor: FakeNode | null) => FakeNode
+  remove: () => void
+  readonly parentNode: FakeNode | null
+  readonly lastElementChild: FakeNode | null
+  readonly nextElementSibling: FakeNode | null
+}
+
+function fake(tag: string): FakeNode {
+  const node = {
+    tag,
+    className: "",
+    dataset: {} as Record<string, string>,
+    textContent: "",
+    children: [] as FakeNode[],
+    parent: null as FakeNode | null,
+    fragment: false,
+    classList: {
+      contains: (name: string) => node.className.split(/\s+/).filter(Boolean).includes(name),
+      add: (name: string) => {
+        if (node.classList.contains(name)) return
+        node.className = [node.className, name].filter(Boolean).join(" ")
+      },
+      remove: (name: string) => {
+        node.className = node.className
+          .split(/\s+/)
+          .filter((item) => item && item !== name)
+          .join(" ")
+      },
+    },
+    appendChild(child: FakeNode): FakeNode {
+      if (child.fragment) {
+        for (const item of child.children.splice(0)) {
+          item.remove()
+          item.parent = node
+          node.children.push(item)
+        }
+        return child
+      }
+      child.remove()
+      child.parent = node
+      node.children.push(child)
+      return child
+    },
+    insertBefore(child: FakeNode, anchor: FakeNode | null): FakeNode {
+      if (anchor !== null && anchor.parent === node) {
+        child.remove()
+        child.parent = node
+        node.children.splice(node.children.indexOf(anchor), 0, child)
+        return child
+      }
+      return node.appendChild(child)
+    },
+    remove(): void {
+      const parent = node.parent
+      if (parent === null) return
+      const at = parent.children.indexOf(node)
+      if (at >= 0) parent.children.splice(at, 1)
+      node.parent = null
+    },
+    get parentNode(): FakeNode | null {
+      return node.parent
+    },
+    get lastElementChild(): FakeNode | null {
+      return node.children[node.children.length - 1] ?? null
+    },
+    get nextElementSibling(): FakeNode | null {
+      const parent = node.parent
+      if (parent === null) return null
+      const at = parent.children.indexOf(node)
+      return at < 0 ? null : (parent.children[at + 1] ?? null)
+    },
+  } as FakeNode
+  return node
+}
+
+type Row = {
+  seq?: number | undefined
+  date: string
+  day: string
+  el: FakeNode
+  callIds?: string[]
+}
+
+type Entry = { text: string; record: Row; sep: FakeNode | null; timer: number }
+
+type Event = { seq?: number; type?: string; data?: { text?: string } }
+
+interface Ui {
+  node: FakeNode
+  state: {
+    rows: Row[]
+    pendingEl: FakeNode | null
+    partialEl: { row: FakeNode } | null
+    optimisticRows: Entry[]
+  }
+  insert: (text: string) => Entry | null
+  drop: (entry: Entry | null) => boolean
+  append: (events: Event[]) => void
+  claim: (event: Event, record: Row) => boolean
+  pillRowCount: () => number
+  builtTexts: string[]
+  classes: () => string[]
+  elapse: (ms: number) => void
+  queued: () => number
+}
+
+function ui(): Ui {
+  const rows = fake("div")
+  const state = {
+    rows: [] as Row[],
+    pendingEl: null as FakeNode | null,
+    partialEl: null as { row: FakeNode } | null,
+    optimisticRows: [] as Entry[],
+  }
+  const els = { rows, jumpPill: null, jumpPillCount: null }
+  const timers = new Map<number, { at: number; handler: () => void }>()
+  let clock = 0
+  let nextTimer = 1
+  const fakeWindow = {
+    setTimeout: (handler: () => void, ms: number) => {
+      const id = nextTimer
+      nextTimer += 1
+      timers.set(id, { at: clock + ms, handler })
+      return id
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id)
+    },
+  }
+  const document = {
+    createDocumentFragment: () => {
+      const node = fake("#fragment")
+      node.fragment = true
+      return node
+    },
+  }
+  const builtTexts: string[] = []
+  const buildRow = (event: Event): Row => {
+    const text = String(event.data?.text ?? "")
+    builtTexts.push(text)
+    const node = fake("div")
+    node.className = "row row-user"
+    node.dataset.type = "user_message"
+    node.dataset.text = text
+    return { seq: undefined, date: "2026-11-21", day: "2026-11-21", el: node }
+  }
+  const separator = (date: string, day: string) => {
+    const node = fake("div")
+    node.className = "sep"
+    node.dataset.sep = day
+    node.dataset.date = date
+    return node
+  }
+  const recordOf = (event: Event): Row | null => {
+    const text = String(event.data?.text ?? "")
+    const node = fake("div")
+    node.className = text.startsWith("[ctrl]") ? "row row-system" : "row row-user"
+    node.dataset.type = String(event.type ?? "")
+    node.dataset.text = text
+    node.dataset.seq = String(event.seq ?? "")
+    return { seq: event.seq, date: "2026-11-21", day: "2026-11-21", el: node }
+  }
+  const body = [
+    functionSource("optimisticUserRows"),
+    functionSource("insertOptimisticUser"),
+    functionSource("dropOptimisticUser"),
+    functionSource("claimOptimisticUser"),
+    functionSource("appendEvents"),
+    functionSource("pillRowCount"),
+    "return { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }",
+  ].join("\n\n")
+  const build = new Function(
+    "state",
+    "els",
+    "window",
+    "document",
+    "buildRow",
+    "separator",
+    "recordOf",
+    "noteCursors",
+    "clearPartial",
+    "invalidatePillAnchor",
+    "updateJumpPill",
+    "scheduleTaskMeasure",
+    "scheduleStickToBottom",
+    "OPTIMISTIC_USER_TTL_MS",
+    body,
+  ) as (
+    state: unknown,
+    els: unknown,
+    window: unknown,
+    document: unknown,
+    buildRow: unknown,
+    separator: unknown,
+    recordOf: unknown,
+    noteCursors: unknown,
+    clearPartial: unknown,
+    invalidatePillAnchor: unknown,
+    updateJumpPill: unknown,
+    scheduleTaskMeasure: unknown,
+    scheduleStickToBottom: unknown,
+    ttl: number,
+  ) => {
+    insertOptimisticUser: (text: string) => Entry | null
+    dropOptimisticUser: (entry: Entry | null) => boolean
+    claimOptimisticUser: (event: Event, record: Row) => boolean
+    appendEvents: (events: Event[]) => void
+    pillRowCount: () => number
+  }
+  const api = build(
+    state,
+    els,
+    fakeWindow,
+    document,
+    buildRow,
+    separator,
+    recordOf,
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    60_000,
+  )
+  return {
+    node: rows,
+    state,
+    insert: api.insertOptimisticUser,
+    drop: api.dropOptimisticUser,
+    append: api.appendEvents,
+    claim: api.claimOptimisticUser,
+    pillRowCount: api.pillRowCount,
+    builtTexts,
+    classes: () => rows.children.map((node) => node.className),
+    queued: () => state.optimisticRows.length,
+    elapse: (ms: number) => {
+      const target = clock + ms
+      for (;;) {
+        let due: [number, { at: number; handler: () => void }] | null = null
+        for (const item of timers) {
+          if (item[1].at > target) continue
+          if (due === null || item[1].at < due[1].at) due = item
+        }
+        if (due === null) break
+        timers.delete(due[0])
+        clock = due[1].at
+        due[1].handler()
+      }
+      clock = target
+    },
+  }
+}
+
+test("a sent message is already on the timeline before the server copy exists", () => {
+  const page = ui()
+  const entry = page.insert("把这句话先画出来")
+
+  assert.ok(entry, "a send has to hand back the optimistic entry so the caller can roll it back")
+  assert.deepEqual(page.builtTexts, ["把这句话先画出来"], "the optimistic row is built from the text that was just sent")
+  assert.deepEqual(
+    page.classes(),
+    ["sep", "row row-user row-optimistic"],
+    "the sent line is in the timeline, marked as not yet confirmed, before any event arrives",
+  )
+  assert.equal(page.state.rows.length, 1, "the optimistic row is part of the timeline model, not just the DOM")
+  assert.equal(page.queued(), 1)
+})
+
+test("the server copy replaces the optimistic row instead of adding a second one", () => {
+  const page = ui()
+  page.insert("只留一条")
+  page.append([{ seq: 7, type: "user_message", data: { text: "只留一条" } }])
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user"], "one sent line stays one line once the log carries it")
+  assert.equal(page.node.children[1]?.dataset.seq, "7", "the row left in place is the confirmed one")
+  assert.equal(page.queued(), 0, "a reconciled entry may not stay queued and wait to eat a later message")
+  assert.equal(page.state.rows.length, 1)
+  assert.equal(page.state.rows[0]?.seq, 7)
+})
+
+test("a system line whose type is also user_message never eats an optimistic row", () => {
+  const page = ui()
+  page.insert("普通消息")
+  page.append([{ seq: 8, type: "user_message", data: { text: "[ctrl] 系统行" } }])
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic", "row row-system"], "the ctrl line renders as its own row")
+  assert.equal(page.queued(), 1, "a different text leaves the entry queued for the copy that is still coming")
+
+  const systemRow = fake("div")
+  systemRow.className = "row row-system"
+  systemRow.dataset.type = "user_message"
+  assert.equal(
+    page.claim({ seq: 9, type: "user_message", data: { text: "普通消息" } }, { seq: 9, date: "2026-11-21", day: "2026-11-21", el: systemRow }),
+    false,
+    "a row whose class says system may not claim the sent line, because dataset.type alone is user_message for both",
+  )
+  assert.equal(page.queued(), 1, "the entry survives a row that is not a user row")
+})
+
+test("identical texts are reconciled oldest first, never by scanning the whole timeline", () => {
+  const page = ui()
+  page.insert("同一句")
+  page.insert("同一句")
+  assert.equal(page.queued(), 2)
+
+  page.append([{ seq: 11, type: "user_message", data: { text: "同一句" } }])
+  assert.equal(page.queued(), 1)
+  assert.deepEqual(
+    page.classes(),
+    ["sep", "row row-user", "row row-user row-optimistic"],
+    "the first copy is confirmed first, because the log appends in the order the server wrote it",
+  )
+  assert.equal(page.node.children[1]?.dataset.seq, "11")
+
+  page.append([{ seq: 12, type: "user_message", data: { text: "同一句" } }])
+  assert.equal(page.queued(), 0)
+  assert.deepEqual(page.classes(), ["sep", "row row-user", "row row-user"])
+  assert.equal(page.node.children[2]?.dataset.seq, "12")
+})
+
+test("the optimistic row lands above the running placeholder, never under it", () => {
+  const page = ui()
+  const pending = fake("div")
+  pending.className = "row row-pending"
+  page.node.appendChild(pending)
+  page.state.pendingEl = pending
+
+  page.insert("先画我")
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic", "row row-pending"], "the placeholder keeps the last slot")
+  assert.equal(page.pillRowCount(), 0, "an unconfirmed row is not one of the N new messages the pill counts")
+})
+
+test("a send that never comes back leaves the timeline instead of staying forever", () => {
+  const page = ui()
+  page.insert("发丢了")
+  page.elapse(60_000)
+
+  assert.deepEqual(page.classes(), [], "nothing redraws the timeline wholesale, so the optimistic row has to remove itself")
+  assert.equal(page.queued(), 0)
+  assert.equal(page.state.rows.length, 0)
+})
+
+test("a rolled back send takes its row with it and keeps the queue clean", () => {
+  const page = ui()
+  const entry = page.insert("被 409 挡下")
+  assert.equal(page.drop(entry), true)
+
+  assert.deepEqual(page.classes(), [], "a message the server refused is not in the log, so it may not stay on screen")
+  assert.equal(page.queued(), 0)
+  assert.equal(page.drop(entry), false, "dropping twice is a no-op rather than a second splice")
+  assert.equal(page.drop(null), false)
+})
+
+test("a copy that arrives after the drawn row is gone is still appended once", () => {
+  const page = ui()
+  const entry = page.insert("迟到的确认")
+  assert.ok(entry)
+  entry.record.el.remove()
+
+  page.append([{ seq: 21, type: "user_message", data: { text: "迟到的确认" } }])
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user"], "the log stays the only source of truth when the drawn row is no longer on screen")
+  assert.equal(page.node.children[1]?.dataset.seq, "21")
+  assert.equal(page.state.rows.length, 1, "the stale model row is dropped instead of leaving a second copy behind")
+  assert.equal(page.queued(), 0)
+})
+
+test("dropping an unconfirmed row keeps the day header that still heads the rows after it", () => {
+  const page = ui()
+  page.insert("孤零零")
+  page.append([{ seq: 31, type: "assistant_message", data: { text: "在" } }])
+  page.elapse(60_000)
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user"], "the header belongs to the day, not to the row that happened to open it")
+  assert.equal(page.state.rows.length, 1)
+})
+
+test("the send path draws the row before it awaits the server and rolls it back on every failure", () => {
+  const send = functionSource("sendMessage")
+  const drawn = send.indexOf("insertOptimisticUser(text)")
+  const sent = send.indexOf('await api("/messages"')
+  const pending = send.indexOf("syncPending()")
+  const rollback = send.indexOf("dropOptimisticUser(optimistic)")
+  const conflict = send.indexOf("error.status === 409")
+
+  assert.ok(drawn > 0, "sendMessage has to draw the sent line")
+  assert.ok(drawn < sent, "the line is drawn before the POST, otherwise a slow POST is the same blank timeline as a lost message")
+  assert.ok(drawn < pending, "a row added after syncPending would read as running-then-my-message instead of my-message-then-running")
+  assert.ok(rollback > 0, "a failed send has to take its row back")
+  assert.ok(rollback < conflict, "the 409 branch is a failure too, so the rollback sits before both branches and not inside one of them")
+})
+
+test("an optimistic row without a seq cannot poison the paging cursor", () => {
+  const rows: Array<{ seq?: number; day: string; callIds: string[]; el: object }> = [
+    { seq: undefined, day: "2026-11-21", callIds: [], el: {} },
+  ]
+  for (let seq = 12; seq <= 412; seq += 1) {
+    rows.push({ seq, day: "2026-11-21", callIds: [], el: {} })
+  }
+  const state = { rows, seen: new Set<number>(), tools: new Map<string, unknown>(), oldest: null as number | null, exhausted: false }
+  pruneTimeline(state, 400)
+
+  assert.equal(state.oldest, 13, "the cursor must stay a real seq; undefined would make the pager ask for a window it cannot name")
+  assert.match(
+    timelineWindowJs,
+    /typeof first\.seq === "number"/,
+    "the cleared window takes its cursor only from a numeric seq, because the row left at the front may be one the client drew itself",
+  )
+})
