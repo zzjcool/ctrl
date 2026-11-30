@@ -39,6 +39,8 @@ export interface AppContext {
   agent: string
   agentHome: string
   workspace: string
+  repoRoot?: string
+  baseBranch?: string
   maxSteps: number
   defaultModel: string
   jobs: JobRunner

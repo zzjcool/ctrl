@@ -68,6 +68,7 @@ export interface Proposal {
   createdAt: string
   jobId?: string
   focusId?: string
+  parentProposalId?: string
   summary?: string
   diffstat?: string
   endedAt?: string
@@ -88,6 +89,7 @@ export interface ProposalDraft {
   createdAt?: string
   jobId?: string
   focusId?: string
+  parentProposalId?: string
   summary?: string
   diffstat?: string
   status?: ProposalStatus
@@ -116,10 +118,27 @@ export interface ProposalPatch {
 export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal {
   const createdAt = draft.createdAt ?? new Date().toISOString()
   const status = draft.status ?? "open"
-  db.prepare(
-    "INSERT INTO proposals(id, branch, base, task, summary, diffstat, status, created_at, ended_at, tests, error, applied_at, merged_commit, job_id, focus_id, reason, verified_head_sha) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(
+  const parentProposalId = cleanId(draft.parentProposalId)
+  const columns = [
+    "id",
+    "branch",
+    "base",
+    "task",
+    "summary",
+    "diffstat",
+    "status",
+    "created_at",
+    "ended_at",
+    "tests",
+    "error",
+    "applied_at",
+    "merged_commit",
+    "job_id",
+    "focus_id",
+    "reason",
+    "verified_head_sha",
+  ]
+  const values: Array<string | null> = [
     draft.id,
     draft.branch,
     draft.base,
@@ -137,7 +156,13 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     draft.focusId ?? null,
     draft.reason ?? null,
     draft.verifiedHeadSha ?? null,
-  )
+  ]
+  if (parentProposalId !== undefined && hasParentProposalColumn(db)) {
+    columns.push("parent_proposal_id")
+    values.push(parentProposalId)
+  }
+  const placeholders = columns.map(() => "?").join(", ")
+  db.prepare(`INSERT INTO proposals(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
   const stored = getProposal(db, draft.id)
   if (stored !== undefined) return stored
   return {
@@ -149,6 +174,7 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
     createdAt,
     ...(draft.jobId !== undefined ? { jobId: draft.jobId } : {}),
     ...(draft.focusId !== undefined ? { focusId: draft.focusId } : {}),
+    ...(parentProposalId !== undefined ? { parentProposalId } : {}),
     ...(draft.summary !== undefined ? { summary: draft.summary } : {}),
     ...(draft.diffstat !== undefined ? { diffstat: draft.diffstat } : {}),
     ...(draft.verifiedHeadSha !== undefined ? { verifiedHeadSha: draft.verifiedHeadSha } : {}),
@@ -292,6 +318,7 @@ function toProposal(raw: unknown): Proposal | undefined {
   if (status === undefined || createdAt === undefined) return undefined
   const jobId = text(row.job_id)
   const focusId = text(row.focus_id)
+  const parentProposalId = text(row.parent_proposal_id)
   const summary = text(row.summary)
   const diffstat = text(row.diffstat)
   const endedAt = text(row.ended_at)
@@ -311,6 +338,7 @@ function toProposal(raw: unknown): Proposal | undefined {
     createdAt,
     ...(jobId !== undefined ? { jobId } : {}),
     ...(focusId !== undefined ? { focusId } : {}),
+    ...(parentProposalId !== undefined ? { parentProposalId } : {}),
     ...(summary !== undefined ? { summary } : {}),
     ...(diffstat !== undefined ? { diffstat } : {}),
     ...(endedAt !== undefined ? { endedAt } : {}),
@@ -337,6 +365,22 @@ function proposalReason(value: unknown): ProposalReason | undefined {
 function patchOrCurrent(patch: string | null | undefined, current: string | undefined): string | null {
   if (patch === undefined) return current === undefined ? null : current
   return patch
+}
+
+function cleanId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function hasParentProposalColumn(db: DatabaseSync): boolean {
+  try {
+    const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
+    if (columns.length === 0) return false
+    return columns.some((row) => String(row.name ?? "") === "parent_proposal_id")
+  } catch {
+    return false
+  }
 }
 
 function text(value: unknown): string | undefined {

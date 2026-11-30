@@ -236,6 +236,8 @@ export interface FocusItem {
 
   parent?: string
 
+  parentProposalId?: string
+
   seq?: number
 
   source?: string
@@ -272,6 +274,8 @@ export interface UpsertFocusInput {
   reason?: string
 
   parent?: string
+
+  parentProposalId?: string
 
   blockedBy?: BlockedRef[]
 
@@ -1020,17 +1024,16 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         : evidence === undefined
           ? evidenceJson(existing.evidence ?? [])
           : evidenceJson(evidence)
-      db.prepare(
-        "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ?, dispatch_kind = COALESCE(?, dispatch_kind), repo = COALESCE(?, repo) WHERE id = ?",
-      ).run(
-        text !== undefined && text !== "" ? text : existing.text,
-        state ?? existing.state,
+      updateFocusRow(db, {
+        id,
+        text: text !== undefined && text !== "" ? text : existing.text,
+        state: state ?? existing.state,
         stamp,
-        input.source ?? existing.source ?? "agent",
-        input.seq ?? existing.seq ?? null,
-        nextEvidence,
-        mergeFocusField(accept, existing.accept),
-        blockedTicketWhy({
+        source: input.source ?? existing.source ?? "agent",
+        seq: input.seq ?? existing.seq ?? null,
+        evidence: nextEvidence,
+        accept: mergeFocusField(accept, existing.accept),
+        why: blockedTicketWhy({
           db,
           agentHome: input.agentHome,
           state: state ?? existing.state,
@@ -1039,13 +1042,13 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
           existingWhy: landsDone || clearWhy ? undefined : existing.why,
           now,
         }),
-        mergeFocusField(reason, existing.reason),
-        blockedByJson(refs),
-        parent ?? existing.parent ?? null,
-        inputDispatchKind(input),
-        cleanFocusField(input.repo) ?? null,
-        id,
-      )
+        reason: mergeFocusField(reason, existing.reason),
+        blockedBy: blockedByJson(refs),
+        parent: parent ?? existing.parent ?? null,
+        dispatchKind: inputDispatchKind(input),
+        repo: cleanFocusField(input.repo) ?? null,
+        parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+      })
       return getFocus(db, id) as FocusItem
     }
 
@@ -1071,18 +1074,16 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
     const freshRefs = landing === "done" ? [] : blockedBy ?? []
     assertNoFocusCycle(db, id, freshRefs)
     assertFocusParent(db, id, parent)
-    db.prepare(
-      "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent, dispatch_kind, repo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
+    insertFocusRow(db, {
       id,
       text,
-      landing,
+      state: landing,
       stamp,
-      input.source ?? "agent",
-      input.seq ?? null,
-      evidenceJson(evidence ?? []),
-      accept ?? null,
-      blockedTicketWhy({
+      source: input.source ?? "agent",
+      seq: input.seq ?? null,
+      evidence: evidenceJson(evidence ?? []),
+      accept: accept ?? null,
+      why: blockedTicketWhy({
         db,
         agentHome: input.agentHome,
         state: landing,
@@ -1091,12 +1092,13 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         existingWhy: undefined,
         now,
       }),
-      reason ?? null,
-      blockedByJson(freshRefs),
-      parent ?? null,
-      inputDispatchKind(input),
-      cleanFocusField(input.repo) ?? null,
-    )
+      reason: reason ?? null,
+      blockedBy: blockedByJson(freshRefs),
+      parent: parent ?? null,
+      dispatchKind: inputDispatchKind(input),
+      repo: cleanFocusField(input.repo) ?? null,
+      parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+    })
     return getFocus(db, id) as FocusItem
   }
 
@@ -1125,18 +1127,16 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
   const freshRefs = landing === "done" ? [] : blockedBy ?? []
   assertNoFocusCycle(db, fresh, freshRefs)
   assertFocusParent(db, fresh, parent)
-  db.prepare(
-    "INSERT INTO focus(id, text, state, updated_at, source, seq, evidence, accept, why, reason, blocked_by, parent, dispatch_kind, repo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(
-    fresh,
+  insertFocusRow(db, {
+    id: fresh,
     text,
-    landing,
+    state: landing,
     stamp,
-    input.source ?? "agent",
-    input.seq ?? null,
-    evidenceJson(evidence ?? []),
-    accept ?? null,
-    blockedTicketWhy({
+    source: input.source ?? "agent",
+    seq: input.seq ?? null,
+    evidence: evidenceJson(evidence ?? []),
+    accept: accept ?? null,
+    why: blockedTicketWhy({
       db,
       agentHome: input.agentHome,
       state: landing,
@@ -1145,12 +1145,13 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
       existingWhy: undefined,
       now,
     }),
-    reason ?? null,
-    blockedByJson(freshRefs),
-    parent ?? null,
-    inputDispatchKind(input),
-    cleanFocusField(input.repo) ?? null,
-  )
+    reason: reason ?? null,
+    blockedBy: blockedByJson(freshRefs),
+    parent: parent ?? null,
+    dispatchKind: inputDispatchKind(input),
+    repo: cleanFocusField(input.repo) ?? null,
+    parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
+  })
   return getFocus(db, fresh) as FocusItem
 }
 
@@ -1384,17 +1385,16 @@ function reuseFocus(
     : next.evidence === undefined
       ? evidenceJson(twin.evidence ?? [])
       : evidenceJson(mergeEvidence(twin.evidence, next.evidence))
-  db.prepare(
-    "UPDATE focus SET text = ?, state = ?, updated_at = ?, source = ?, seq = ?, evidence = ?, accept = ?, why = ?, reason = ?, blocked_by = ?, parent = ?, dispatch_kind = COALESCE(?, dispatch_kind), repo = COALESCE(?, repo) WHERE id = ?",
-  ).run(
-    next.text,
-    next.state ?? twin.state,
-    next.stamp,
-    next.input.source ?? "agent",
-    next.input.seq ?? twin.seq ?? null,
+  updateFocusRow(db, {
+    id: twin.id,
+    text: next.text,
+    state: next.state ?? twin.state,
+    stamp: next.stamp,
+    source: next.input.source ?? "agent",
+    seq: next.input.seq ?? twin.seq ?? null,
     evidence,
-    mergeFocusField(next.accept, twin.accept),
-    blockedTicketWhy({
+    accept: mergeFocusField(next.accept, twin.accept),
+    why: blockedTicketWhy({
       db,
       agentHome: next.input.agentHome,
       state: landing,
@@ -1403,14 +1403,125 @@ function reuseFocus(
       existingWhy: landing === "done" || next.clearWhy ? undefined : twin.why,
       now: new Date(next.stamp),
     }),
-    mergeFocusField(next.reason, twin.reason),
-    blockedByJson(refs),
-    next.parent ?? twin.parent ?? null,
-    inputDispatchKind(next.input),
-    cleanFocusField(next.input.repo) ?? null,
-    twin.id,
-  )
+    reason: mergeFocusField(next.reason, twin.reason),
+    blockedBy: blockedByJson(refs),
+    parent: next.parent ?? twin.parent ?? null,
+    dispatchKind: inputDispatchKind(next.input),
+    repo: cleanFocusField(next.input.repo) ?? null,
+    parentProposalId: cleanFocusField(next.input.parentProposalId) ?? null,
+  })
   return getFocus(db, twin.id) as FocusItem
+}
+
+interface FocusRowInput {
+  id: string
+  text: string
+  state: FocusState
+  stamp: string
+  source: string
+  seq: number | null
+  evidence: string | null
+  accept: string | null
+  why: string | null
+  reason: string | null
+  blockedBy: string | null
+  parent: string | null
+  dispatchKind: string | null
+  repo: string | null
+  parentProposalId: string | null
+}
+
+const parentProposalDbs = new WeakSet<DatabaseSync>()
+
+function hasParentProposalColumn(db: DatabaseSync): boolean {
+  if (parentProposalDbs.has(db)) return true
+  try {
+    const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
+    if (!columns.some((row) => String(row.name ?? "") === "parent_proposal_id")) return false
+    parentProposalDbs.add(db)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
+  const columns = [
+    "id",
+    "text",
+    "state",
+    "updated_at",
+    "source",
+    "seq",
+    "evidence",
+    "accept",
+    "why",
+    "reason",
+    "blocked_by",
+    "parent",
+    "dispatch_kind",
+    "repo",
+  ]
+  const values: Array<string | number | null> = [
+    row.id,
+    row.text,
+    row.state,
+    row.stamp,
+    row.source,
+    row.seq,
+    row.evidence,
+    row.accept,
+    row.why,
+    row.reason,
+    row.blockedBy,
+    row.parent,
+    row.dispatchKind,
+    row.repo,
+  ]
+  if (hasParentProposalColumn(db)) {
+    columns.push("parent_proposal_id")
+    values.push(row.parentProposalId)
+  }
+  const placeholders = columns.map(() => "?").join(", ")
+  db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+}
+
+function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
+  const assignments = [
+    "text = ?",
+    "state = ?",
+    "updated_at = ?",
+    "source = ?",
+    "seq = ?",
+    "evidence = ?",
+    "accept = ?",
+    "why = ?",
+    "reason = ?",
+    "blocked_by = ?",
+    "parent = ?",
+    "dispatch_kind = COALESCE(?, dispatch_kind)",
+    "repo = COALESCE(?, repo)",
+  ]
+  const values: Array<string | number | null> = [
+    row.text,
+    row.state,
+    row.stamp,
+    row.source,
+    row.seq,
+    row.evidence,
+    row.accept,
+    row.why,
+    row.reason,
+    row.blockedBy,
+    row.parent,
+    row.dispatchKind,
+    row.repo,
+  ]
+  if (hasParentProposalColumn(db)) {
+    assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
+    values.push(row.parentProposalId)
+  }
+  db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
 }
 
 function parseBlockedBy(raw: unknown): BlockedRef[] {
@@ -1529,6 +1640,7 @@ function mapRow(raw: unknown): FocusItem {
   const reason = typeof row.reason === "string" ? row.reason : undefined
   const blockedBy = parseBlockedBy(row.blocked_by)
   const parent = cleanFocusField(row.parent)
+  const parentProposalId = cleanFocusField(row.parent_proposal_id)
   const attempts =
     typeof row.attempts === "number" ? row.attempts : typeof row.attempts === "bigint" ? Number(row.attempts) : 0
   const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
@@ -1540,6 +1652,7 @@ function mapRow(raw: unknown): FocusItem {
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
     evidence: parseFocusEvidence(row.evidence),
     ...(parent !== undefined ? { parent } : {}),
+    ...(parentProposalId !== undefined ? { parentProposalId } : {}),
     ...(seq !== undefined ? { seq } : {}),
     ...(typeof row.source === "string" ? { source: row.source } : {}),
     ...(accept !== undefined ? { accept } : {}),

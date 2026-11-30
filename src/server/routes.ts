@@ -16,6 +16,7 @@ import { createTools } from "../tools/index.ts"
 import { LOG_ID } from "./agents.ts"
 import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
+import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
@@ -63,6 +64,8 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
 
 export const DEV_MODE_PATH = "/api/dev-mode"
 
+export const DIAGNOSTICS_PATH = "/api/diagnostics"
+
 const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "event", "skill"])
 
 
@@ -97,6 +100,11 @@ export async function handleApiRequest(
         return true
       }
       sendJson(response, 200, { eventsReads: eventsReadStats(), sessionCache: agentSessionCacheEnabled() })
+      return true
+    }
+
+    if (url.pathname === DIAGNOSTICS_PATH) {
+      await handleDiagnosticsRoute(response, ctx, url, method)
       return true
     }
 
@@ -173,6 +181,39 @@ function handleStreamRoute(request: IncomingMessage, response: ServerResponse, c
       })),
     },
   }))
+}
+
+async function handleDiagnosticsRoute(
+  response: ServerResponse,
+  ctx: AppContext,
+  url: URL,
+  method: string,
+): Promise<void> {
+  if (method !== "GET") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const days = diagnosticsDays(url)
+  const db = ctx.memory.handle()
+  if (db === undefined) throw new HttpError(503, "memory database unavailable")
+  const snapshot = await collectDiagnostics({
+    db,
+    agentHome: ctx.agentHome,
+    repoRoot: ctx.repoRoot ?? process.cwd(),
+    baseBranch: ctx.baseBranch ?? "main",
+    days,
+  })
+  sendJson(response, 200, snapshot)
+}
+
+function diagnosticsDays(url: URL): number {
+  const raw = (url.searchParams.get("days") ?? "").trim()
+  if (raw === "") return DIAGNOSTICS_DEFAULT_DAYS
+  const invalid = new HttpError(400, `days must be an integer between 1 and ${DIAGNOSTICS_MAX_DAYS}`)
+  if (!/^\d+$/.test(raw)) throw invalid
+  const parsed = Number.parseInt(raw, 10)
+  if (parsed < 1 || parsed > DIAGNOSTICS_MAX_DAYS) throw invalid
+  return parsed
 }
 
 async function handleDevModeRoute(

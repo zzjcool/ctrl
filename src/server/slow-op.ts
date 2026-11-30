@@ -20,6 +20,83 @@ export interface SlowSpan {
   end: (meta?: SlowMeta) => number
 }
 
+export interface SlowOpBucket {
+  op: string
+  count: number
+  totalMs: number
+  avgMs: number
+  maxMs: number
+  lastMs: number
+  lastAt: string
+}
+
+export interface SlowOpSnapshot {
+  enabled: boolean
+  thresholdMs: number
+  total: number
+  ops: SlowOpBucket[]
+}
+
+export const SLOW_OP_TOP_N = 10
+
+export const SLOW_OP_MAX_OPS = 64
+
+interface SlowAggregate {
+  op: string
+  count: number
+  totalMs: number
+  maxMs: number
+  lastMs: number
+  lastAt: string
+}
+
+const aggregates = new Map<string, SlowAggregate>()
+
+export function slowOpSnapshot(limit: number = SLOW_OP_TOP_N): SlowOpSnapshot {
+  const top = Math.max(1, Math.min(Math.trunc(limit), SLOW_OP_MAX_OPS))
+  let total = 0
+  const ops: SlowOpBucket[] = []
+  for (const entry of aggregates.values()) {
+    total += entry.count
+    ops.push({
+      op: entry.op,
+      count: entry.count,
+      totalMs: round(entry.totalMs),
+      avgMs: round(entry.totalMs / entry.count),
+      maxMs: round(entry.maxMs),
+      lastMs: round(entry.lastMs),
+      lastAt: entry.lastAt,
+    })
+  }
+  ops.sort((a, b) => b.maxMs - a.maxMs || b.count - a.count || a.op.localeCompare(b.op))
+  return { enabled, thresholdMs: threshold, total, ops: ops.slice(0, top) }
+}
+
+function aggregateSlow(op: string, ms: number): void {
+  const existing = aggregates.get(op)
+  const lastAt = new Date().toISOString()
+  if (existing !== undefined) {
+    existing.count += 1
+    existing.totalMs += ms
+    existing.maxMs = Math.max(existing.maxMs, ms)
+    existing.lastMs = ms
+    existing.lastAt = lastAt
+    return
+  }
+  if (aggregates.size >= SLOW_OP_MAX_OPS) {
+    let oldest: SlowAggregate | undefined
+    for (const entry of aggregates.values()) {
+      if (oldest === undefined || entry.lastAt < oldest.lastAt) oldest = entry
+    }
+    if (oldest !== undefined) aggregates.delete(oldest.op)
+  }
+  aggregates.set(op, { op, count: 1, totalMs: ms, maxMs: ms, lastMs: ms, lastAt })
+}
+
+function round(ms: number): number {
+  return Math.round(ms * 10) / 10
+}
+
 interface SlowRecord {
   op: string
   ms: number
@@ -98,6 +175,7 @@ export function flushSlowOps(): string[] {
 export function __resetSlowOpForTests(): void {
   buffer.splice(0, buffer.length)
   lastHighWater.clear()
+  aggregates.clear()
   threshold = SLOW_MS
   enabled = process.env[SLOW_OP_ENV] === "1"
   sink = (line) => {
@@ -112,6 +190,7 @@ export function __resetSlowOpForTests(): void {
 function record(op: string, ms: number, meta?: () => SlowMeta): void {
   if (!enabled) return
   if (!Number.isFinite(ms) || ms < threshold) return
+  aggregateSlow(op, ms)
   const now = Date.now()
   const last = lastHighWater.get(op)
   if (last !== undefined && now - last < RATE_LIMIT_MS) return
