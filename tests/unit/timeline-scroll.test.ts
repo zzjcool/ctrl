@@ -374,6 +374,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "revealTimeline",
     "revealSealBoot",
     "loadSettings",
+    "loadUpdateStatus",
   ]
   const factory = new Function("els", "state", "window", "ResizeObserver", ...stubbed, body) as (
     els: Observed["els"],
@@ -413,6 +414,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     () => calls.push("revealTimeline"),
     () => calls.push("revealSealBoot"),
     async () => calls.push("loadSettings"),
+    () => calls.push("loadUpdateStatus"),
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)
