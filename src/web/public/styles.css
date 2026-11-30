@@ -1182,6 +1182,21 @@ body {
   color: var(--fg-faint);
 }
 
+.pending-icon {
+  animation: job-pulse var(--motion-pulse) ease-in-out infinite;
+  color: var(--fg-muted);
+  transition: color var(--motion-fast) ease;
+}
+
+.pending-text {
+  transition: color var(--motion-fast) ease;
+}
+
+.pending-elapsed {
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .thinking {
   padding-left: var(--space-3);
 }
@@ -3822,6 +3837,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .skeleton-line {
+    animation: none;
+  }
+
+  .pending-icon {
     animation: none;
   }
 }

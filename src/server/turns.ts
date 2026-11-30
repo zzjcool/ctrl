@@ -1,11 +1,18 @@
 import { registerTask } from "./task-registry.ts"
+import { isTurnPhase, TURN_PHASES } from "./turn-phase.ts"
+import type { TurnPhase } from "./turn-phase.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
+
+export { isTurnPhase, TURN_PHASES }
+export type { TurnPhase }
 
 export interface TurnState {
   running: boolean
   startedAt?: string
   partial?: string
   thinking?: string
+  phase?: TurnPhase
+  tool?: string
   error?: string
   aborted?: boolean
 }
@@ -22,6 +29,8 @@ interface TurnEntry {
   running: boolean
   partial: string
   thinking: string
+  phase: TurnPhase
+  tool: string
   error?: string
   aborted: boolean
   abortReason: TurnAbortReason
@@ -59,6 +68,8 @@ export class TurnRegistry {
       running: true,
       partial: "",
       thinking: "",
+      phase: "waiting",
+      tool: "",
       aborted: false,
       abortReason: DEFAULT_ABORT_REASON,
       done: Promise.resolve(),
@@ -82,6 +93,8 @@ export class TurnRegistry {
 
         entry.error = errorMessage(error)
       } finally {
+        entry.phase = "done"
+        entry.tool = ""
         entry.running = false
         entry.partial = ""
         entry.thinking = ""
@@ -108,6 +121,15 @@ export class TurnRegistry {
     }
   }
 
+  setPhase(sessionId: string, phase: TurnPhase, tool?: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (entry === undefined || !entry.running) return false
+    if (!isTurnPhase(phase)) return false
+    entry.phase = phase
+    entry.tool = phase === "tool" && typeof tool === "string" ? tool : ""
+    return true
+  }
+
   abort(sessionId: string, reason: TurnAbortReason = DEFAULT_ABORT_REASON): boolean {
     const entry = this.entries.get(sessionId)
     if (!entry?.running) return false
@@ -132,12 +154,15 @@ export class TurnRegistry {
       return {
         running: true,
         startedAt: entry.startedAt,
+        phase: entry.phase,
+        ...(entry.tool !== "" ? { tool: entry.tool } : {}),
         ...(entry.partial !== "" ? { partial: entry.partial } : {}),
         ...(entry.thinking !== "" ? { thinking: entry.thinking } : {}),
       }
     }
     return {
       running: false,
+      phase: entry.phase,
       ...(entry.error !== undefined ? { error: entry.error } : {}),
       ...(entry.aborted ? { aborted: true } : {}),
     }

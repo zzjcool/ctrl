@@ -658,9 +658,12 @@ function pickName(data) {
 function normalizeTurn(turn) {
   if (!turn || typeof turn !== "object") return { running: false }
   const running = turn.running === true
+  const phase = running && typeof turn.phase === "string" && typeof TURN_PHASES[turn.phase] === "object" ? turn.phase : ""
   return {
     running,
     ...(typeof turn.startedAt === "string" ? { startedAt: turn.startedAt } : {}),
+    ...(phase !== "" ? { phase } : {}),
+    ...(phase === "tool" && typeof turn.tool === "string" && turn.tool !== "" ? { tool: turn.tool } : {}),
     ...(running && typeof turn.partial === "string" && turn.partial !== "" ? { partial: turn.partial } : {}),
     ...(running && typeof turn.thinking === "string" && turn.thinking !== "" ? { thinking: turn.thinking } : {}),
     ...(typeof turn.error === "string" && turn.error ? { error: turn.error } : {}),
@@ -2111,11 +2114,99 @@ function buildPending() {
   time.textContent = timeLabel(new Date())
   const body = el("div", "row-body")
   const line = el("div", "pending")
-  line.appendChild(el("span", "spin", ""))
-  line.appendChild(el("span", "pending-text", "运行中…"))
+  const icon = el("span", "pending-icon")
+  icon.setAttribute("aria-hidden", "true")
+  const text = el("span", "pending-text", "")
+  const elapsed = el("span", "pending-elapsed", "")
+  line.append(icon, text, elapsed)
   body.appendChild(line)
   row.append(time, body)
+  pendingLine = { root: line, icon, text, elapsed, phase: "", tool: "" }
   return row
+}
+
+const TURN_PHASES = {
+  waiting: { label: "等模型返回", icon: "clock" },
+  thinking: { label: "正在思考", icon: "book" },
+  writing: { label: "正在写正文", icon: "pencil" },
+  tool: { label: "正在调用工具", icon: "settings" },
+  compacting: { label: "正在压缩上下文", icon: "compress" },
+  retrying: { label: "正在重试模型", icon: "refresh" },
+  done: { label: "这一轮已经跑完", icon: "check" },
+}
+
+const PENDING_TICK_MS = 1000
+
+let pendingTicker = 0
+
+let pendingLine = null
+
+function turnPhaseOf(turn) {
+  const phase = turn && typeof turn.phase === "string" ? turn.phase : ""
+  return typeof TURN_PHASES[phase] === "object" ? phase : "waiting"
+}
+
+function pendingLabelOf(phase, tool) {
+  const entry = TURN_PHASES[phase]
+  const name = typeof tool === "string" ? tool.trim() : ""
+  if (phase !== "tool" || name === "") return entry.label
+  return `正在调用 ${name}`
+}
+
+function pendingElapsedOf(turn, now) {
+  const stamp = turn && typeof turn.startedAt === "string" ? turn.startedAt : ""
+  const started = stamp === "" ? Number.NaN : Date.parse(stamp)
+  if (!Number.isFinite(started)) return ""
+  const seconds = Math.max(0, Math.floor((now - started) / 1000))
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 1) return `${seconds}s`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 1) return `${minutes}m${String(seconds % 60).padStart(2, "0")}s`
+  return `${hours}h${String(minutes % 60).padStart(2, "0")}m`
+}
+
+function applyPendingLine() {
+  if (!pendingLine) return
+  const turn = state.turn && typeof state.turn === "object" ? state.turn : {}
+  const phase = turnPhaseOf(turn)
+  const tool = typeof turn.tool === "string" ? turn.tool : ""
+  const line = pendingLine
+  if (line.phase !== phase || line.tool !== tool) {
+    line.phase = phase
+    line.tool = tool
+    line.root.dataset.phase = phase
+    if (tool !== "") line.root.dataset.tool = tool
+    else delete line.root.dataset.tool
+    line.icon.innerHTML = iconMarkup(TURN_PHASES[phase].icon)
+    line.text.textContent = pendingLabelOf(phase, tool)
+  }
+  const elapsed = pendingElapsedOf(turn, Date.now())
+  if (line.elapsed.textContent !== elapsed) line.elapsed.textContent = elapsed
+}
+
+function stopPendingTicker() {
+  if (!pendingTicker) return
+  window.clearInterval(pendingTicker)
+  pendingTicker = 0
+}
+
+function tickPendingElapsed() {
+  if (!pendingLine) {
+    stopPendingTicker()
+    return
+  }
+  const elapsed = pendingElapsedOf(state.turn, Date.now())
+  if (pendingLine.elapsed.textContent !== elapsed) pendingLine.elapsed.textContent = elapsed
+}
+
+function syncPendingTicker(running) {
+  if (!running || !pendingLine) {
+    stopPendingTicker()
+    return
+  }
+  if (pendingTicker) return
+  if (typeof window.setInterval !== "function") return
+  pendingTicker = window.setInterval(tickPendingElapsed, PENDING_TICK_MS)
 }
 
 function syncPending() {
@@ -2125,12 +2216,16 @@ function syncPending() {
       state.pendingEl.remove()
       state.pendingEl = null
     }
+    pendingLine = null
+    syncPendingTicker(false)
     syncPartial()
     syncThinking()
     return
   }
   if (!state.pendingEl) state.pendingEl = buildPending()
   if (els.rows.lastElementChild !== state.pendingEl) els.rows.appendChild(state.pendingEl)
+  applyPendingLine()
+  syncPendingTicker(true)
   syncPartial()
   syncThinking()
 }
@@ -4475,15 +4570,23 @@ function applyStreamTurn(data) {
   updateComposer()
 }
 
+function streamPayload(frame) {
+  const parsed = frame ? frame.data : null
+  if (!parsed || typeof parsed !== "object") return parsed
+  if (parsed.topic !== frame.topic) return parsed
+  return Object.prototype.hasOwnProperty.call(parsed, "data") ? parsed.data : parsed
+}
+
 function applyStreamFrame(frame) {
   if (!frame || typeof frame.topic !== "string") return
   if (!STREAM_TOPICS.includes(frame.topic)) return
+  const payload = streamPayload(frame)
   if (frame.topic === "turn.delta") {
-    applyStreamDelta(frame.data)
+    applyStreamDelta(payload)
     return
   }
   if (frame.topic === "turn.state") {
-    applyStreamTurn(frame.data)
+    applyStreamTurn(payload)
     schedulePoll(POLL_CATCHUP_MS, true)
     return
   }
