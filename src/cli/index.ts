@@ -37,9 +37,10 @@ import {
 } from "../server/server.ts"
 import type { ServerConfig } from "../server/server.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
+import { applyUpdate, checkForUpdate } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 
-export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "help" | "version"
+export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "update" | "help" | "version"
 
 export interface Flags {
   mode: Mode
@@ -74,6 +75,8 @@ export interface Flags {
   json: boolean
 
   purge: boolean
+
+  yes: boolean
 }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
@@ -86,6 +89,7 @@ Usage:
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
   ctrl dream [--agent <name>] [--root <dir>] [--json]
+  ctrl update [--yes] [--json]
 
 Serve options:
   --agent <name>     the agent to serve (default ${DEFAULT_AGENT}); its directory
@@ -144,6 +148,7 @@ export function parseArgs(argv: string[]): Flags {
     maxSteps: DEFAULT_MAX_STEPS,
     json: false,
     purge: false,
+    yes: false,
   }
   const rest = [...argv]
 
@@ -161,6 +166,9 @@ export function parseArgs(argv: string[]): Flags {
   } else if (first === "dream") {
     rest.shift()
     flags.mode = "dream"
+  } else if (first === "update") {
+    rest.shift()
+    flags.mode = "update"
   } else if (first !== undefined && !first.startsWith("-")) {
 
     if (first !== "serve") throw new UsageError(`unknown command: ${first}`)
@@ -249,6 +257,11 @@ export function parseArgs(argv: string[]): Flags {
         noValue(name, inline)
         flags.purge = true
         break
+      case "--yes":
+      case "-y":
+        noValue(name, inline)
+        flags.yes = true
+        break
       default:
         throw new UsageError(`unknown option: ${raw}`)
     }
@@ -268,6 +281,7 @@ export function parseArgs(argv: string[]): Flags {
   } else {
     if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
     if (flags.purge) throw new UsageError("--purge is only for agent rm")
+    if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
   }
   return flags
 }
@@ -349,9 +363,48 @@ async function main(argv: string[]): Promise<number> {
       return removeCommand(flags)
     case "dream":
       return await dreamCommand(flags)
+    case "update":
+      return await updateCommand(flags)
     case "serve":
       return serveCommand(flags)
   }
+}
+
+async function updateCommand(flags: Flags): Promise<number> {
+  const status = await checkForUpdate()
+  if (!flags.yes) {
+    process.stdout.write(flags.json ? `${JSON.stringify(status, null, 2)}\n` : formatUpdateStatus(status))
+    return status.error !== undefined && status.latest === null ? 1 : 0
+  }
+  if (!status.installed) {
+    process.stderr.write("ctrl: this checkout is not an installed release; run scripts/install.sh first\n")
+    return 1
+  }
+  if (!status.updateAvailable || status.latest === null) {
+    process.stdout.write(flags.json ? `${JSON.stringify(status, null, 2)}\n` : `ctrl ${status.current} is current\n`)
+    return 0
+  }
+  try {
+    const applied = await applyUpdate()
+    process.stdout.write(
+      flags.json
+        ? `${JSON.stringify(applied, null, 2)}\n`
+        : `updated ${applied.from} -> ${applied.to}${applied.restarted ? "" : " (service was not restarted)"}\n`,
+    )
+    return 0
+  } catch (error) {
+    process.stderr.write(`ctrl: ${errorMessage(error)}\n`)
+    return 1
+  }
+}
+
+function formatUpdateStatus(status: Awaited<ReturnType<typeof checkForUpdate>>): string {
+  const lines = [`ctrl ${status.current}`]
+  if (status.error !== undefined && status.latest === null) lines.push(`update check failed: ${status.error}`)
+  else if (status.updateAvailable && status.latest !== null) lines.push(`update available: ${status.latest} (ctrl update --yes)`)
+  else lines.push("up to date")
+  if (!status.installed) lines.push("not an installed release; panel install and ctrl update --yes stay off")
+  return `${lines.join("\n")}\n`
 }
 
 function rootOf(flags: Flags): string {
