@@ -138,7 +138,9 @@ both ends of the range: the memory group sits one step above the footer, and the
 keep their 4px rhythm rather than being spread down the rail. A rail whose footer follows the last
 row, with the slack pooling underneath it, leaves a hole at the bottom of the column; a rail whose
 sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
-either — a rule in the middle of that step decorates the footer (§1.2). A section that is collapsed
+either — a rule in the middle of that step decorates the footer (§1.2). The update notice is not a
+fourth row: it sits above the footer as its own block, because the three rows are the menu's fixed
+shape while a notice exists only until its update is installed. A section that is collapsed
 shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
 itself once the sections outgrow it.
 

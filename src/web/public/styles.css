@@ -1986,7 +1986,7 @@ body {
 .side-update {
   display: grid;
   gap: 4px;
-  padding: 4px 12px 8px;
+  padding: var(--space-1) calc(var(--space-2) + var(--space-3)) var(--space-2);
 }
 
 .side-update-line {
@@ -3283,6 +3283,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding: var(--space-3) var(--space-4) var(--space-4);
   }
 
+  .aside .side-update {
+    padding: var(--space-1) var(--space-4) var(--space-2);
+  }
+
   .aside .aside-foot::before {
     content: "";
     position: absolute;
@@ -3456,6 +3460,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .aside[data-view="settings"] .aside-scroll > .side-block,
+  .aside[data-view="settings"] .side-update,
   .aside[data-view="settings"] .aside-foot {
     display: none;
   }
