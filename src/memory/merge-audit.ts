@@ -110,6 +110,27 @@ export function markMergeReverted(db: DatabaseSync, mergedSha: string, at?: stri
   return mergeAuditFor(db, target)
 }
 
+export interface ListMergeAuditsOptions {
+  limit?: number
+}
+
+export function listMergeAudits(db: DatabaseSync, opts: ListMergeAuditsOptions = {}): MergeAuditRecord[] {
+  const requested = opts.limit
+  const limit =
+    requested === undefined || !Number.isFinite(requested) || requested <= 0
+      ? MERGE_AUDIT_RECENT_WINDOW
+      : Math.min(Math.floor(requested), 500)
+  const rows = db
+    .prepare("SELECT * FROM self_merge_audit ORDER BY merged_at DESC, merged_sha DESC LIMIT ?")
+    .all(limit) as unknown[]
+  const found: MergeAuditRecord[] = []
+  for (const row of rows) {
+    const audit = toMergeAudit(row)
+    if (audit !== undefined) found.push(audit)
+  }
+  return found
+}
+
 function resolveAuditRow(db: DatabaseSync, key: string): string | undefined {
   const exact = db.prepare("SELECT merged_sha FROM self_merge_audit WHERE merged_sha = ?").get(key)
   const exactSha = shaOf(exact)

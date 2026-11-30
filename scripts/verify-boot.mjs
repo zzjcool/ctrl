@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -73,6 +74,29 @@ function parsePositiveInt(text) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
+function stateDir() {
+  const configured = String(process.env.CTRL_STATE ?? "").trim() || String(process.env.CTRL_ROOT ?? "").trim()
+  return configured === "" ? path.join(homedir(), ".ctrl") : configured
+}
+
+async function tokenFromFile() {
+  try {
+    const text = readFileSync(path.join(stateDir(), "auth-token"), "utf8").trim()
+    return text === "" ? "" : text
+  } catch {
+    return ""
+  }
+}
+
+function tokenForRequest(token, url) {
+  if (token === "") return ""
+  try {
+    return new URL(url).pathname === "/api/health" ? "" : token
+  } catch {
+    return ""
+  }
+}
+
 function parseArgs(argv) {
   const envBase = String(process.env.CTRL_VERIFY_BASE ?? "").trim()
   const opts = {
@@ -80,6 +104,7 @@ function parseArgs(argv) {
     skipExperience: false,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     verbose: false,
+    token: String(process.env.CTRL_AUTH_TOKEN ?? "").trim(),
   }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
@@ -87,6 +112,13 @@ function parseArgs(argv) {
       const value = String(argv[index + 1] ?? "").trim()
       if (value === "") throw new Error(`--base needs a value, e.g. --base ${derivedBase(process.env)}`)
       opts.base = value
+      index += 1
+      continue
+    }
+    if (flag === "--token") {
+      const value = String(argv[index + 1] ?? "").trim()
+      if (value === "") throw new Error("--token needs a value (or use CTRL_AUTH_TOKEN / <state>/auth-token)")
+      opts.token = value
       index += 1
       continue
     }
@@ -132,14 +164,19 @@ function describeTransportFailure(error, timeoutMs) {
   return errorMessage(error) || UNKNOWN_TRANSPORT_FAILURE
 }
 
-async function requestWithTransportRetry(url, timeoutMs) {
+async function requestWithTransportRetry(url, timeoutMs, token = "") {
   let reason = UNKNOWN_TRANSPORT_FAILURE
+  const auth = tokenForRequest(token, url)
   for (let attempt = 1; attempt <= TRANSPORT_ATTEMPTS_PER_REQUEST; attempt += 1) {
     try {
       const response = await fetch(url, {
         method: "GET",
         redirect: "manual",
-        headers: { accept: "*/*", "user-agent": "ctrl-verify-boot" },
+        headers: {
+          accept: "*/*",
+          "user-agent": "ctrl-verify-boot",
+          ...(auth === "" ? {} : { authorization: `Bearer ${auth}` }),
+        },
         signal: AbortSignal.timeout(timeoutMs),
       })
       const text = await response.text()
@@ -204,7 +241,7 @@ function stepFailureDetail(error) {
 
 async function checkHealth(ctx) {
   const url = urlFor(ctx.base, "/api/health")
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("health", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -218,7 +255,7 @@ async function checkHealth(ctx) {
 
 async function checkAgent(ctx) {
   const url = urlFor(ctx.base, "/api/agent")
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("agent", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -231,7 +268,7 @@ async function checkAgent(ctx) {
 
 async function checkMemories(ctx) {
   const url = urlFor(ctx.base, "/api/memories?kind=lesson")
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("memories.lesson", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -248,7 +285,7 @@ async function checkMemories(ctx) {
 
 async function checkProposals(ctx) {
   const url = urlFor(ctx.base, "/api/proposals")
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("proposals", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -263,7 +300,7 @@ async function checkProposals(ctx) {
 
 async function checkFocus(ctx) {
   const url = urlFor(ctx.base, "/api/focus")
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("focus", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -274,7 +311,7 @@ async function checkFocus(ctx) {
 
 async function checkPage(ctx) {
   const url = baseOf(ctx.base)
-  const reply = await requestWithTransportRetry(url, ctx.timeoutMs)
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
   if (!reply.ok) failStep(reply.reason)
   ctx.snippet("page", `HTTP ${reply.status} ${reply.text}`)
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
@@ -294,6 +331,7 @@ function runExperience(ctx) {
     baseOf(ctx.base),
     "--out",
     ctx.experienceOut,
+    ...(ctx.token === "" ? [] : ["--token", ctx.token]),
   ]
   return new Promise((resolve) => {
     const chunks = []
@@ -386,10 +424,12 @@ async function prepareExperienceOut() {
 
 async function run() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.token === "") opts.token = await tokenFromFile()
   const ctx = {
     base: opts.base,
     timeoutMs: opts.timeoutMs,
     verbose: opts.verbose,
+    token: opts.token,
     experienceOut: "",
     snippet(label, body) {
       if (!this.verbose) return

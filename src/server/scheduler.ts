@@ -107,6 +107,7 @@ export interface SchedulerDeps {
   clearExhausted?: (focusId: string) => void
   settleDependencies?: () => void
   probeConditions?: () => void | Promise<void>
+  paused?: () => boolean
 }
 
 export interface SchedulerOptions {
@@ -610,6 +611,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
 
   function tick(): boolean {
     if (stopped) return false
+    if (deps.paused?.() === true) return false
     const source: SchedulerTickSource = pendingSource ?? "ticker"
     pendingSource = undefined
     pending = false

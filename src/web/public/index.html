@@ -6,12 +6,6 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />
     <title>ctrl</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
-    />
     <script src="/theme.js"></script>
     <script src="/rail.js"></script>
     <link rel="stylesheet" href="/styles.css" />
@@ -94,6 +88,7 @@
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
             <div class="side-menu-panel" id="proposal-panel" data-menu-panel="proposal" tabindex="-1" hidden>
+              <button class="proposal-timeline-open" id="proposal-timeline-open" type="button">进化时间线</button>
               <ul class="proposal-list" id="proposal-list"></ul>
               <p class="panel-empty" id="proposal-empty" hidden>没有提案</p>
               <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
@@ -200,6 +195,16 @@
             </span>
           </p>
           <span class="bar-spacer"></span>
+          <button
+            class="autonomy-toggle"
+            id="autonomy-toggle"
+            type="button"
+            hidden
+            title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
+          >
+            <span class="autonomy-mark" aria-hidden="true"></span>
+            <span class="autonomy-label" id="autonomy-label">冻结自治</span>
+          </button>
           <span class="status-resume" id="status-resume" hidden>已恢复</span>
         </header>
 
@@ -320,12 +325,65 @@
               <span class="icon" data-icon="x" aria-hidden="true"></span>
             </button>
           </div>
+          <div class="proposal-views" role="tablist" aria-label="提案视图">
+            <button
+              class="proposal-view"
+              id="proposal-view-detail"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-view="detail"
+            >
+              详情
+            </button>
+            <button
+              class="proposal-view"
+              id="proposal-view-timeline"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-view="timeline"
+            >
+              进化时间线
+            </button>
+          </div>
+          <div class="proposal-timeline" id="proposal-timeline" hidden></div>
           <div class="proposal-body" id="proposal-body"></div>
           <div class="proposal-foot">
             <button class="btn-apply" id="proposal-apply" type="button" disabled>应用</button>
             <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
             <span class="proposal-note" id="proposal-note"></span>
           </div>
+        </div>
+      </div>
+
+      <div
+        class="drawer drawer-auth"
+        id="auth-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="解锁 ctrl"
+        hidden
+      >
+        <div class="drawer-box auth-box">
+          <div class="drawer-head">
+            <span class="drawer-title">解锁 ctrl</span>
+          </div>
+          <p class="auth-note">这台 ctrl 不在 loopback 上，先输入 token 才能继续。</p>
+          <form class="auth-form" id="auth-form" autocomplete="off">
+            <input
+              class="auth-input is-mono"
+              id="auth-token"
+              type="password"
+              placeholder="粘贴 token"
+              aria-label="访问 token"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button class="btn-apply auth-submit" id="auth-submit" type="submit">解锁</button>
+          </form>
+          <p class="panel-note is-fail" id="auth-error" role="alert" hidden></p>
+          <p class="auth-hint">token 在服务器的 state/auth-token 文件里，也可以扫启动日志给出的一次性配对链接。</p>
         </div>
       </div>
 

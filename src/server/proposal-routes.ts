@@ -1,7 +1,7 @@
-import type { ServerResponse } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { errorMessage } from "../memory/events.ts"
 import { GateError } from "../selfedit/gate.ts"
-import { HttpError, sendJson } from "./http.ts"
+import { HttpError, readJson, sendJson } from "./http.ts"
 import { syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -16,11 +16,37 @@ export async function handleProposalRoutes(
   ctx: AppContext,
   method: string,
   segments: string[],
+  request?: IncomingMessage,
 ): Promise<void> {
   const id = segments[2]
   const action = segments[3]
   if (segments[4] !== undefined) {
     notFound(response)
+    return
+  }
+
+  if (id === "timeline") {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const timeline = await guard(() => ctx.selfEdit.timeline())
+    sendJson(response, 200, timeline)
+    return
+  }
+
+  if (id === "rollback") {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return
+    }
+    if (request === undefined) throw new HttpError(400, "rollback needs a JSON body")
+    const body = await readJson(request)
+    if (typeof body.sha !== "string") throw new HttpError(400, "sha must be a string")
+    const result = await guard(() => ctx.selfEdit.rollbackToCheckpoint(body.sha as string))
+    notifyScheduler(ctx, "proposal")
+    ctx.eventBus?.publish("proposal.update", { id: "rollback", status: "applied" })
+    sendJson(response, 200, { rolledBack: true, sha: result.sha, reverted: result.reverted, restarting: true })
     return
   }
 

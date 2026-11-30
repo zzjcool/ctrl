@@ -5,10 +5,21 @@ import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import type { WorkerRole } from "../jobs/roles.ts"
 import { resolveDelegateFocus } from "../jobs/tools.ts"
-import { META_PENDING_WAKE, writeMeta } from "../memory/db.ts"
+import { META_PENDING_WAKE, listProposalReviewResults, writeMeta, writeProposalReviewResult } from "../memory/db.ts"
 import { getFocus } from "../memory/focus.ts"
-import { markBranchDeleted, recordMerge } from "../memory/merge-audit.ts"
-import type { MergeAuditInput } from "../memory/merge-audit.ts"
+import {
+  KNOWN_GOOD_FILE,
+  KNOWN_GOOD_PREV_FILE,
+  findCheckpoint,
+  isValidSha,
+  listCheckpoints,
+  readKnownGood,
+  recordCheckpoint,
+  writeKnownGood,
+} from "../memory/checkpoints.ts"
+import type { KnownGoodCheckpoint } from "../memory/checkpoints.ts"
+import { listMergeAudits, markBranchDeleted, markMergeReverted, recordMerge } from "../memory/merge-audit.ts"
+import type { MergeAuditInput, MergeAuditRecord } from "../memory/merge-audit.ts"
 import {
   claimPendingEdit,
   getPendingEdit,
@@ -21,9 +32,10 @@ import {
   startingJobId,
 } from "../memory/pending-edits.ts"
 import type { PendingEditPhase, PendingEditRow } from "../memory/pending-edits.ts"
-import { recordProposalEvidence, syncFocusOnApplied } from "../memory/proposal-focus.ts"
+import { recordProposalEvidence, syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.ts"
 import {
   DEFAULT_PROPOSAL_LIMIT,
+  MAX_PROPOSAL_LIMIT,
   NO_CHANGES_ERROR,
   createProposal,
   failingTests,
@@ -197,6 +209,8 @@ export interface SelfEditGateOptions {
   reviewer?: ProposalReviewer
   maxReviewReworkRounds?: number
   rework?: ReviewReworker
+  autonomyPaused?: () => boolean
+  root?: string
 }
 
 export interface ProposalReviewInput {
@@ -287,6 +301,32 @@ export interface ApplyOptions {
   ownJobId?: string
 }
 
+export interface EvolutionTimelineEntry {
+  sha: string
+  subject: string
+  at: string
+  proposalId?: string
+  branch?: string
+  diffstat?: string
+  tests?: ProposalTests
+  reviewResult?: string
+  audit?: MergeAuditRecord
+  checkpoint: boolean
+}
+
+export interface EvolutionTimeline {
+  head: string
+  knownGood: string | null
+  knownGoodPrev: string | null
+  checkpoints: KnownGoodCheckpoint[]
+  entries: EvolutionTimelineEntry[]
+}
+
+export interface RollbackResult {
+  sha: string
+  reverted: string[]
+}
+
 export interface PendingReconcile {
   settled: string[]
   cleared: string[]
@@ -367,6 +407,8 @@ export class SelfEditGate {
   private readonly reviewer: ProposalReviewer | undefined
   private readonly maxReviewReworkRounds: number
   private readonly rework: ReviewReworker | undefined
+  private readonly autonomyPaused: (() => boolean) | undefined
+  private readonly root: string | undefined
   private readonly pending = new Map<string, PendingEdit>()
   private readonly settling = new Map<string, PendingEdit>()
   private readonly starting = new Set<string>()
@@ -409,6 +451,8 @@ export class SelfEditGate {
     this.reviewer = opts.reviewer
     this.maxReviewReworkRounds = reviewReworkRounds(opts.maxReviewReworkRounds)
     this.rework = opts.rework
+    this.autonomyPaused = opts.autonomyPaused
+    this.root = opts.root
   }
 
   private relevantSops(task: string): SopRow[] {
@@ -1148,6 +1192,13 @@ export class SelfEditGate {
         reason: proposal.reason ?? null,
         verifyResult: integration.verifyResult ?? verifySummary(proposal.tests),
       })
+      recordCheckpoint(db, {
+        sha: mergedCommit,
+        recordedAt: at,
+        source: "apply",
+        subject: checkpointSubject(proposal),
+        proposalId: id,
+      })
     }
     const stored =
       updateProposal(db, id, {
@@ -1343,6 +1394,202 @@ export class SelfEditGate {
     return { pending: true, deferred: { count: this.restartDeferrals, max: MAX_RESTART_DEFERRALS } }
   }
 
+  async syncKnownGood(): Promise<number> {
+    const db = this.db
+    if (db === undefined) return 0
+    let recorded = 0
+    if (this.root !== undefined) {
+      for (const name of [KNOWN_GOOD_FILE, KNOWN_GOOD_PREV_FILE]) {
+        const sha = readKnownGood(this.root, name)
+        if (sha === undefined) continue
+        recordCheckpoint(db, { sha, recordedAt: this.now().toISOString(), source: "boot", subject: name })
+        recorded += 1
+      }
+    }
+    for (const audit of listMergeAudits(db, { limit: 500 })) {
+      if (audit.revertedAt !== undefined) continue
+      recordCheckpoint(db, {
+        sha: audit.mergedSha,
+        recordedAt: audit.mergedAt,
+        source: "audit",
+        subject: `merge ${audit.branch}`,
+        proposalId: audit.proposalId,
+      })
+      recorded += 1
+    }
+    return recorded
+  }
+
+  async timeline(): Promise<EvolutionTimeline> {
+    const db = this.requireDb()
+    const head = (await gitRevParse(this.repoRoot, "HEAD")) ?? ""
+    const knownGood = this.root === undefined ? undefined : readKnownGood(this.root, KNOWN_GOOD_FILE)
+    const knownGoodPrev = this.root === undefined ? undefined : readKnownGood(this.root, KNOWN_GOOD_PREV_FILE)
+    const checkpoints = listCheckpoints(db, { limit: 100 })
+    const checkpointBySha = new Map(checkpoints.map((entry) => [entry.sha.toLowerCase(), entry]))
+    const audits = listMergeAudits(db, { limit: 100 })
+    const auditBySha = new Map(audits.map((entry) => [entry.mergedSha.toLowerCase(), entry]))
+    const reviews = listProposalReviewResults(db)
+    const entries = new Map<string, EvolutionTimelineEntry>()
+    for (const proposal of listProposals(db, { status: "applied", limit: MAX_PROPOSAL_LIMIT })) {
+      const merged = proposal.mergedCommit?.toLowerCase()
+      if (merged === undefined) continue
+      entries.set(merged, {
+        sha: merged,
+        subject: checkpointSubject(proposal),
+        at: proposal.endedAt ?? proposal.appliedAt ?? proposal.createdAt,
+        proposalId: proposal.id,
+        branch: proposal.branch,
+        ...(proposal.diffstat !== undefined ? { diffstat: proposal.diffstat } : {}),
+        ...(proposal.tests !== undefined ? { tests: proposal.tests } : {}),
+        checkpoint: checkpointBySha.has(merged),
+      })
+    }
+    for (const audit of audits) {
+      const sha = audit.mergedSha.toLowerCase()
+      if (entries.has(sha)) continue
+      entries.set(sha, {
+        sha,
+        subject: checkpointBySha.get(sha)?.subject ?? `merge ${audit.branch}`,
+        at: audit.mergedAt,
+        proposalId: audit.proposalId,
+        branch: audit.branch,
+        checkpoint: checkpointBySha.has(sha),
+      })
+    }
+    for (const checkpoint of checkpoints) {
+      const sha = checkpoint.sha.toLowerCase()
+      if (entries.has(sha)) continue
+      entries.set(sha, {
+        sha,
+        subject: checkpoint.subject ?? `checkpoint ${checkpoint.source}`,
+        at: checkpoint.recordedAt,
+        ...(checkpoint.proposalId !== undefined ? { proposalId: checkpoint.proposalId } : {}),
+        checkpoint: true,
+      })
+    }
+    const ordered = [...entries.values()]
+      .map((entry) => {
+        const audit = auditBySha.get(entry.sha)
+        const reviewResult = entry.proposalId === undefined ? undefined : reviews.get(entry.proposalId)
+        return {
+          ...entry,
+          ...(audit !== undefined ? { audit } : {}),
+          ...(reviewResult !== undefined ? { reviewResult } : {}),
+          checkpoint: checkpointBySha.has(entry.sha),
+        }
+      })
+      .sort((left, right) => right.at.localeCompare(left.at))
+    return {
+      head,
+      knownGood: knownGood ?? null,
+      knownGoodPrev: knownGoodPrev ?? null,
+      checkpoints,
+      entries: ordered,
+    }
+  }
+
+  rollbackToCheckpoint(targetSha: string): Promise<RollbackResult> {
+    const task = registerTask("promote")
+    try {
+      return this.serializeMerge(() => this.rollbackOnce(targetSha))
+    } finally {
+      task.unregister()
+    }
+  }
+
+  private async rollbackOnce(targetSha: string): Promise<RollbackResult> {
+    const db = this.requireDb()
+    const key = targetSha.trim().toLowerCase()
+    if (!isValidSha(key)) throw new GateError(400, `rollback needs a commit sha, got "${targetSha}"`)
+    let pendingRows: PendingEditRow[] = []
+    try {
+      pendingRows = listPendingEdits(db)
+    } catch {
+      pendingRows = []
+    }
+    if (pendingRows.length > 0 || this.pending.size > 0) {
+      throw new GateError(409, "a self-edit is still running — it cannot be rolled back right now")
+    }
+    const full = await gitRevParse(this.repoRoot, key)
+    if (full === undefined) throw new GateError(404, `commit ${key} does not exist in ${this.repoRoot}`)
+    const registered = findCheckpoint(db, full) ?? findCheckpoint(db, key) ?? this.fileCheckpoint(full)
+    if (registered === undefined) {
+      throw new GateError(403, `refusing to roll back to ${full}: it is not a registered known-good checkpoint`)
+    }
+    const status = await gitStatusPorcelain(this.repoRoot)
+    if (!status.ok) throw new GateError(409, `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
+    if (status.stdout.trim() !== "") {
+      throw new GateError(409, "the workspace is not clean — commit or stash the changes before rolling back")
+    }
+    const branch = (await git(this.repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim()
+    if (branch !== this.baseBranch) {
+      const checkout = await gitCheckout(this.repoRoot, this.baseBranch)
+      if (!checkout.ok) throw new GateError(409, `could not check out ${this.baseBranch}: ${clip(checkout.stderr)}`)
+    }
+    const crossed: Proposal[] = []
+    for (const proposal of listProposals(db, { status: "applied", limit: MAX_PROPOSAL_LIMIT })) {
+      const merged = proposal.mergedCommit?.toLowerCase()
+      if (merged === undefined || merged === full) continue
+      const contained = await gitIsAncestor(this.repoRoot, merged, full)
+      if (contained === true) continue
+      crossed.push(proposal)
+    }
+    const reset = await git(this.repoRoot, ["reset", "--hard", full])
+    if (!reset.ok) throw new GateError(409, `git reset --hard ${full} failed: ${clip(reset.stderr)}`)
+    const at = this.now().toISOString()
+    const reverted: string[] = []
+    for (const proposal of crossed) {
+      const merged = proposal.mergedCommit as string
+      const note = `reverted by rollback to ${full.slice(0, 12)}`
+      updateProposal(db, proposal.id, {
+        status: "failed",
+        revertedAt: at,
+        mergedCommit: null,
+        appliedAt: null,
+        error: note,
+      })
+      try {
+        markMergeReverted(db, merged, at)
+      } catch (error) {
+        this.warn(`could not mark merge ${merged} reverted: ${errorMessage(error)}`)
+      }
+      try {
+        syncFocusOnClosed(db, proposal.id, "failed", note)
+      } catch (error) {
+        this.warn(`could not sync the focus of reverted ${proposal.id}: ${errorMessage(error)}`)
+      }
+      reverted.push(proposal.id)
+    }
+    if (this.root !== undefined) {
+      try {
+        writeKnownGood(this.root, full)
+      } catch (error) {
+        this.warn(`could not update known-good: ${errorMessage(error)}`)
+      }
+    }
+    recordCheckpoint(db, {
+      sha: full,
+      recordedAt: at,
+      source: "rollback",
+      subject: `rollback to ${full.slice(0, 12)}`,
+    })
+    this.scheduleRestart()
+    return { sha: full, reverted }
+  }
+
+  private fileCheckpoint(full: string): KnownGoodCheckpoint | undefined {
+    if (this.root === undefined) return undefined
+    for (const name of [KNOWN_GOOD_FILE, KNOWN_GOOD_PREV_FILE]) {
+      const sha = readKnownGood(this.root, name)
+      if (sha === undefined) continue
+      if (sha === full || full.startsWith(sha)) {
+        return { sha: full, recordedAt: this.now().toISOString(), source: "file", subject: name }
+      }
+    }
+    return undefined
+  }
+
   private async dropWorktree(root: string): Promise<void> {
     if (sameDirectory(root, this.repoRoot)) return
     if (!existsSync(root)) return
@@ -1510,6 +1757,10 @@ export class SelfEditGate {
   }
 
   private async maybeAutoApply(proposal: Proposal, pending: PendingEdit, tests: ProposalTests): Promise<Proposal> {
+    if (this.autonomyPaused?.() === true) {
+      this.warn(`auto-apply ${proposal.id} skipped: autonomy is frozen`)
+      return proposal
+    }
     const agentHome = this.agentHome
     if (agentHome === undefined) return proposal
     try {
@@ -1591,6 +1842,11 @@ export class SelfEditGate {
         if (reDecision.manual || reDecision.tier !== 1) return skip(reDecision.notice || `rework changed tier to ${reDecision.tier}`)
         reviewed = await this.runReviewer(reviewer, { proposal, entries, tier })
       }
+      writeProposalReviewResult(
+        db,
+        proposal.id,
+        reviewed.ok ? "approved" : `refused: ${reviewed.reason ?? "no reason"}`,
+      )
       if (!reviewed.ok) {
         const updated = this.recordReviewRefusal(proposal, reviewed, rounds)
         this.warn(`auto-apply ${proposal.id} skipped: tier 1 reviewer refused: ${reviewed.reason ?? "no reason"}`)
@@ -2066,6 +2322,13 @@ function jobFailure(exit: SelfEditExit): string | undefined {
   if (typeof exit.signal === "string" && exit.signal !== "") return `worker exited on signal ${exit.signal}`
   if (typeof exit.code === "number" && exit.code !== 0) return `worker exited with code ${exit.code}`
   return undefined
+}
+
+function checkpointSubject(proposal: Proposal): string {
+  const summary = (proposal.summary ?? "").split("\n")[0]?.trim() ?? ""
+  if (summary !== "") return summary.slice(0, 120)
+  const task = proposal.task.split("\n")[0]?.trim() ?? ""
+  return task === "" ? proposal.id : task.slice(0, 120)
 }
 
 export function verifySummary(tests: ProposalTests | undefined): string {

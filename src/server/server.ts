@@ -24,7 +24,7 @@ import {
 } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
-import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
+import { lastIndexedSeq, readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
 import {
@@ -66,6 +66,7 @@ import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
 import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
+import { createAuth, handleAuthRoutes, isLoopbackHost, requiresAuthentication, resolveAuthToken } from "./auth.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
 import { runDailyCheckup } from "./diagnostics-checkup.ts"
 import {
@@ -184,6 +185,8 @@ export interface ServerConfig {
   env?: NodeJS.ProcessEnv
 
   createLlm?: (model: string, kind?: UsageKind) => LlmClient
+  requireAuth?: boolean
+  authToken?: string
 }
 
 export interface SchedulerConfig {
@@ -649,6 +652,15 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
 
+  const authHost = config.host?.trim() || DEFAULT_HOST
+  const authRequired = config.requireAuth === true || config.authToken !== undefined || !isLoopbackHost(authHost)
+  const authToken = resolveAuthToken({
+    root,
+    env,
+    ...(config.authToken !== undefined ? { configToken: config.authToken } : {}),
+  })
+  const auth = createAuth({ required: authRequired, token: authToken.token, tokenPath: authToken.path })
+
   writeSidecar(ensured.home, LOG_ID, {
     cwd: workspace,
     createdAt: readSidecar(ensured.home, LOG_ID)?.createdAt ?? ensured.meta.createdAt,
@@ -657,6 +669,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const defaultModel = ensured.session.meta().model || model
 
   const memory = createMemoryIndex({ agentHome: ensured.home, eventsFile: logPath(ensured.home) })
+  const autonomyPaused = (): boolean => readAutonomyPaused(memory.handle())
 
   loadSettings(memory.handle())
 
@@ -689,6 +702,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     maxSteps,
     defaultModel,
     allowedHosts: hostNamesAllowed([config.host], env),
+    auth,
     stopSettingsPump,
     jobs: runner,
     get jobTimeoutMinutes(): number {
@@ -791,6 +805,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   ctx.selfEdit = new SelfEditGate({
     repoRoot,
+    root,
     runner,
     db: memory.handle(),
     agentHome: ensured.home,
@@ -798,6 +813,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.maxReviewReworkRounds === undefined
       ? {}
       : { maxReviewReworkRounds: config.selfEdit.maxReviewReworkRounds }),
+    autonomyPaused,
     ...(config.selfEdit?.verifyCommands !== undefined ? { verifyCommands: config.selfEdit.verifyCommands } : {}),
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
     ...(config.selfEdit?.baseBranch !== undefined ? { baseBranch: config.selfEdit.baseBranch } : {}),
@@ -936,6 +952,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     intervalMs: settingOverride("dreamTickMs") ?? dreamIntervalBase,
     warn: (message) => process.stderr.write(`${message}\n`),
+    paused: autonomyPaused,
   })
 
   ctx.wake = createWaker(ctx)
@@ -1066,6 +1083,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           )
         }
       },
+      paused: autonomyPaused,
     },
     {
       tickMs: settingOverride("heartbeatTickMs") ?? heartbeatTickBase,
@@ -1206,6 +1224,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         },
         selfEditBusy: () => ctx.selfEdit.devSlotsFull,
         jobAlive: (jobId) => runner.liveJobIds().has(jobId) || isJobActiveOnDisk(ensured.home, jobId),
+        paused: autonomyPaused,
       },
       {
         debounceMs: () =>
@@ -1421,6 +1440,13 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
   const address = server.address()
   const port = typeof address === "object" && address !== null ? address.port : requestedPort
 
+  try {
+    const registered = await ctx.selfEdit.syncKnownGood()
+    if (registered > 0) process.stderr.write(`ctrl: registered ${registered} known-good checkpoint(s)\n`)
+  } catch (error) {
+    process.stderr.write(`ctrl: could not register the known-good checkpoints: ${errorMessage(error)}\n`)
+  }
+
   flushPendingWake({
     db: () => ctx.memory.handle(),
     inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
@@ -1503,8 +1529,20 @@ async function handleRequest(
 ): Promise<void> {
   try {
     applySecurityHeaders(response)
-    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    const url = new URL(request.url ?? "/", "http://127.0.0.1")
+    const pathname = url.pathname
     if (refuseUnsafeRequest(request, response, pathname, ctx.allowedHosts)) return
+    const method = (request.method ?? "GET").toUpperCase()
+    if (ctx.auth !== undefined && (await handleAuthRoutes(request, response, ctx.auth, url, method))) return
+    if (
+      ctx.auth !== undefined &&
+      ctx.auth.required &&
+      requiresAuthentication(pathname) &&
+      !ctx.auth.isAuthenticated(request)
+    ) {
+      sendJson(response, 401, { error: "unauthorized" })
+      return
+    }
     if (await handleApiRequest(request, response, ctx)) return
 
     if (pathname.startsWith(MEDIA_PREFIX)) {

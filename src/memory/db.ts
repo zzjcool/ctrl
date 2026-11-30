@@ -246,6 +246,8 @@ export const META_PENDING_WAKE = "pending_wake"
 
 export const META_DEV_MODE = "dev_mode"
 
+export const META_AUTONOMY_PAUSED = "autonomy_paused"
+
 export function readDevMode(db: DatabaseSync | undefined): boolean {
   if (db === undefined) return false
   try {
@@ -257,6 +259,19 @@ export function readDevMode(db: DatabaseSync | undefined): boolean {
 
 export function writeDevMode(db: DatabaseSync, on: boolean): void {
   writeMeta(db, META_DEV_MODE, on ? "1" : "0")
+}
+
+export function readAutonomyPaused(db: DatabaseSync | undefined): boolean {
+  if (db === undefined) return false
+  try {
+    return readMeta(db, META_AUTONOMY_PAUSED) === "1"
+  } catch {
+    return false
+  }
+}
+
+export function writeAutonomyPaused(db: DatabaseSync, paused: boolean): void {
+  writeMeta(db, META_AUTONOMY_PAUSED, paused ? "1" : "0")
 }
 
 export function openMemoryDb(file: string): DatabaseSync {
@@ -291,6 +306,8 @@ export function migrate(db: DatabaseSync): void {
   ensureUsageTable(db)
   migrateUsageColumns(db)
   ensureMergeAuditTable(db)
+  ensureKnownGoodCheckpointsTable(db)
+  migrateProposalReviewColumn(db)
   ensureJobsTable(db)
   ensureSopsTable(db)
   ensureDreamLessonsColumn(db)
@@ -426,6 +443,58 @@ export function migrateUsageColumns(db: DatabaseSync): void {
 export function ensureMergeAuditTable(db: DatabaseSync): void {
   db.exec(MERGE_AUDIT_DDL)
   migrateMergeAuditColumns(db)
+}
+
+const KNOWN_GOOD_DDL = `
+CREATE TABLE IF NOT EXISTS known_good_checkpoints (
+  sha TEXT PRIMARY KEY,
+  recorded_at TEXT NOT NULL,
+  source TEXT NOT NULL,
+  subject TEXT,
+  proposal_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS known_good_recorded ON known_good_checkpoints(recorded_at);
+`
+
+export function ensureKnownGoodCheckpointsTable(db: DatabaseSync): void {
+  db.exec(KNOWN_GOOD_DDL)
+}
+
+export function migrateProposalReviewColumn(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  if (columns.some((row) => String(row.name ?? "") === "review_result")) return
+  db.exec("ALTER TABLE proposals ADD COLUMN review_result TEXT")
+}
+
+export function hasProposalReviewColumn(db: DatabaseSync): boolean {
+  try {
+    const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
+    return columns.some((row) => String(row.name ?? "") === "review_result")
+  } catch {
+    return false
+  }
+}
+
+export function writeProposalReviewResult(db: DatabaseSync, id: string, value: string): boolean {
+  if (!hasProposalReviewColumn(db)) return false
+  db.prepare("UPDATE proposals SET review_result = ? WHERE id = ?").run(value, id)
+  return true
+}
+
+export function listProposalReviewResults(db: DatabaseSync): Map<string, string> {
+  const found = new Map<string, string>()
+  if (!hasProposalReviewColumn(db)) return found
+  const rows = db.prepare("SELECT id, review_result FROM proposals WHERE review_result IS NOT NULL").all() as Array<
+    Record<string, unknown>
+  >
+  for (const row of rows) {
+    const id = row.id
+    const value = row.review_result
+    if (typeof id === "string" && id !== "" && typeof value === "string" && value !== "") found.set(id, value)
+  }
+  return found
 }
 
 export function migrateMergeAuditColumns(db: DatabaseSync): void {

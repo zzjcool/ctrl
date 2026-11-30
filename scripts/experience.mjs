@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import {
   CHROME_PATH,
@@ -47,7 +48,14 @@ function parseWidths(text) {
 }
 
 function parseArgs(argv) {
-  const opts = { url: "", out: "", widths: [...DEFAULT_WIDTHS], chrome: CHROME_PATH, readyTimeoutMs: READY_TIMEOUT_MS }
+  const opts = {
+    url: "",
+    out: "",
+    widths: [...DEFAULT_WIDTHS],
+    chrome: CHROME_PATH,
+    readyTimeoutMs: READY_TIMEOUT_MS,
+    token: String(process.env.CTRL_AUTH_TOKEN ?? "").trim(),
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
     const value = argv[index + 1]
@@ -58,6 +66,11 @@ function parseArgs(argv) {
     }
     if (flag === "--out") {
       opts.out = String(value ?? "").trim()
+      index += 1
+      continue
+    }
+    if (flag === "--token") {
+      opts.token = String(value ?? "").trim()
       index += 1
       continue
     }
@@ -82,6 +95,35 @@ function parseArgs(argv) {
   if (opts.url === "") throw new Error("usage: node scripts/experience.mjs --url http://host:7333/ --out /tmp/exp [--widths 390,1280]")
   if (opts.out === "") throw new Error("usage: node scripts/experience.mjs --url http://host:7333/ --out /tmp/exp [--widths 390,1280]")
   return opts
+}
+
+function stateDir() {
+  const configured = String(process.env.CTRL_STATE ?? "").trim() || String(process.env.CTRL_ROOT ?? "").trim()
+  return configured === "" ? path.join(homedir(), ".ctrl") : configured
+}
+
+function tokenFromFile() {
+  try {
+    const text = readFileSync(path.join(stateDir(), "auth-token"), "utf8").trim()
+    return text === "" ? "" : text
+  } catch {
+    return ""
+  }
+}
+
+async function loginCookie(url, token) {
+  const response = await fetch(new URL("/api/auth/login", url), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ token }),
+  })
+  if (!response.ok) throw new Error(`auth login failed: HTTP ${response.status}`)
+  const raw = typeof response.headers.getSetCookie === "function" ? (response.headers.getSetCookie()[0] ?? "") : ""
+  const header = raw === "" ? String(response.headers.get("set-cookie") ?? "") : raw
+  const pair = header.split(";")[0] ?? ""
+  const equals = pair.indexOf("=")
+  if (equals <= 0) throw new Error("auth login answered no session cookie")
+  return { name: pair.slice(0, equals), value: pair.slice(equals + 1) }
 }
 
 async function freePort() {
@@ -325,6 +367,7 @@ function buildReport(url, startedAt, widths) {
 
 async function run() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.token === "") opts.token = tokenFromFile()
   await mkdir(opts.out, { recursive: true })
   const profile = await mkdtemp(path.join(tmpdir(), "ctrl-experience-"))
   const port = await freePort()
@@ -360,6 +403,17 @@ async function run() {
   try {
     const socketUrl = await waitForDevtools(port, DEVTOOLS_TIMEOUT_MS, () => (spawnFailure !== "" ? spawnFailure : chrome.exitCode))
     await devtools.open(socketUrl)
+    if (opts.token !== "") {
+      const cookie = await loginCookie(opts.url, opts.token)
+      await devtools.send("Network.setCookie", {
+        name: cookie.name,
+        value: cookie.value,
+        url: opts.url,
+        path: "/",
+        httpOnly: true,
+        sameSite: "Strict",
+      })
+    }
     const widths = []
     for (const width of opts.widths) widths.push(await measureWidth(devtools, opts, width))
     const report = buildReport(opts.url, new Date().toISOString(), widths)

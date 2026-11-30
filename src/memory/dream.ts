@@ -1256,6 +1256,7 @@ export interface DreamControllerOptions {
   intervalMs?: number
   now?: () => number
   warn?: (message: string) => void
+  paused?: () => boolean
 }
 
 export class DreamController {
@@ -1305,6 +1306,7 @@ export class DreamController {
   }
 
   tick(): boolean {
+    if (this.opts.paused?.() === true) return false
     if (this.running) return false
     if (this.opts.busy?.() === true) return false
     if (this.opts.hasWork !== undefined && !this.opts.hasWork()) return false

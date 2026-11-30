@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { appendRecord, createMemoryStore, eventsReadStats, resolvePaths } from "../engine/durable.ts"
 import type { MemoryKind, ToolSpec } from "../engine/durable.ts"
-import { readDevMode, writeDevMode } from "../memory/db.ts"
+import { readAutonomyPaused, readDevMode, writeAutonomyPaused, writeDevMode } from "../memory/db.ts"
 import {
   SETTINGS_PATH,
   SettingsError,
@@ -65,6 +65,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
 export const DEV_MODE_PATH = "/api/dev-mode"
 
 export const DIAGNOSTICS_PATH = "/api/diagnostics"
+export const AUTONOMY_PATH = "/api/autonomy"
 
 const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "event", "skill"])
 
@@ -119,7 +120,7 @@ export async function handleApiRequest(
     }
 
     if (isProposalPath(url.pathname, segments)) {
-      await handleProposalRoutes(response, ctx, method, segments)
+      await handleProposalRoutes(response, ctx, method, segments, request)
       return true
     }
 
@@ -135,6 +136,11 @@ export async function handleApiRequest(
 
     if (url.pathname === DEV_MODE_PATH) {
       await handleDevModeRoute(request, response, ctx, method)
+      return true
+    }
+
+    if (url.pathname === AUTONOMY_PATH) {
+      await handleAutonomyRoute(request, response, ctx, method)
       return true
     }
 
@@ -236,6 +242,30 @@ async function handleDevModeRoute(
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
   writeDevMode(db, body.devMode)
   sendJson(response, 200, { devMode: readDevMode(db) })
+}
+
+async function handleAutonomyRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+): Promise<void> {
+  const db = ctx.memory.handle()
+  if (method === "GET") {
+    sendJson(response, 200, { paused: readAutonomyPaused(db) })
+    return
+  }
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const body = await readJson(request)
+  if (typeof body.paused !== "boolean") throw new HttpError(400, "paused must be a boolean")
+  if (db === undefined) throw new HttpError(503, "memory database unavailable")
+  writeAutonomyPaused(db, body.paused)
+  const paused = readAutonomyPaused(db)
+  ctx.eventBus?.publish("focus.update", { source: "autonomy", paused })
+  sendJson(response, 200, { paused })
 }
 
 async function handleSettingsRoute(

@@ -21,6 +21,11 @@ const DEV_MODE_API = "/api/dev-mode"
 const SETTINGS_API = "/api/settings"
 const HEALTH_API = "/api/health"
 const UPLOAD_API = "/api/agent/images"
+const AUTH_STATUS_API = "/api/auth/status"
+const AUTH_LOGIN_API = "/api/auth/login"
+const AUTONOMY_API = "/api/autonomy"
+const TIMELINE_API = `${PROPOSALS_API}/timeline`
+const ROLLBACK_API = `${PROPOSALS_API}/rollback`
 
 const TAIL = 100
 const POLL_RUNNING_MS = 700
@@ -105,6 +110,9 @@ const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
 
 const state = {
   name: "",
+  auth: { required: false, authenticated: true, checked: false, locked: false, busy: false },
+  autonomyPaused: null,
+  autonomyBusy: false,
   turn: { running: false },
   resumePoint: null,
   eventCount: 0,
@@ -197,6 +205,22 @@ const state = {
   proposalApplyState: "",
 
   proposalNote: "",
+
+  proposalView: "detail",
+
+  timeline: null,
+
+  timelineLoaded: false,
+
+  timelineError: "",
+
+  timelineBusy: false,
+
+  rollbackArmed: "",
+
+  rollbackBusy: false,
+
+  rollbackNote: "",
 
   settingsOpen: false,
 
@@ -298,6 +322,17 @@ const els = {
   proposalApply: document.getElementById("proposal-apply"),
   proposalDiscard: document.getElementById("proposal-discard"),
   proposalNote: document.getElementById("proposal-note"),
+  proposalViewDetail: document.getElementById("proposal-view-detail"),
+  proposalViewTimeline: document.getElementById("proposal-view-timeline"),
+  proposalTimeline: document.getElementById("proposal-timeline"),
+  proposalTimelineOpen: document.getElementById("proposal-timeline-open"),
+  authDrawer: document.getElementById("auth-drawer"),
+  authForm: document.getElementById("auth-form"),
+  authToken: document.getElementById("auth-token"),
+  authError: document.getElementById("auth-error"),
+  authSubmit: document.getElementById("auth-submit"),
+  autonomyToggle: document.getElementById("autonomy-toggle"),
+  autonomyLabel: document.getElementById("autonomy-label"),
   settingsToggle: document.getElementById("settings-toggle"),
   settingsDrawer: document.getElementById("settings-drawer"),
   settingsClose: document.getElementById("settings-close"),
@@ -491,6 +526,7 @@ async function request(fullPath, options) {
   if (!response.ok) {
     const serverMessage =
       data && typeof data === "object" && typeof data.error === "string" ? data.error : ""
+    if (response.status === 401 && !String(fullPath).startsWith("/api/auth/")) lockForAuth()
     const error = new Error(serverMessage || `HTTP ${response.status}`)
     error.status = response.status
     error.data = data
@@ -505,6 +541,78 @@ function api(path, options) {
 
 function apiRoot(path, options) {
   return request(API_ROOT + path, options)
+}
+
+function lockForAuth() {
+  state.auth.required = true
+  state.auth.authenticated = false
+  if (state.auth.locked) {
+    renderAuth()
+    return
+  }
+  state.auth.locked = true
+  window.clearTimeout(pollTimer)
+  stopStream()
+  renderAuth()
+}
+
+function unlockForAuth() {
+  state.auth.locked = false
+  state.auth.authenticated = true
+  renderAuth()
+}
+
+function applyAuth(status) {
+  state.auth.checked = true
+  const required = Boolean(status) && status.required === true
+  const authenticated = !required || (Boolean(status) && status.authenticated === true)
+  state.auth.required = required
+  state.auth.authenticated = authenticated
+  if (required && !authenticated) lockForAuth()
+  else unlockForAuth()
+}
+
+function renderAuth() {
+  if (!els.authDrawer) return
+  const locked = state.auth.locked && state.auth.required
+  els.authDrawer.hidden = !locked
+  if (els.authSubmit) els.authSubmit.disabled = state.auth.busy === true && locked
+}
+
+async function refreshAuth() {
+  try {
+    applyAuth(await request(AUTH_STATUS_API))
+  } catch (error) {
+    state.auth.checked = true
+    if (error && error.status === 401) lockForAuth()
+  }
+}
+
+async function submitAuth(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault()
+  if (!els.authToken) return
+  const token = els.authToken.value.trim()
+  if (token === "") {
+    if (els.authError) {
+      els.authError.hidden = false
+      els.authError.textContent = "先填 token"
+    }
+    return
+  }
+  state.auth.busy = true
+  renderAuth()
+  if (els.authError) els.authError.hidden = true
+  try {
+    await request(AUTH_LOGIN_API, { method: "POST", body: { token } })
+    window.location.reload()
+  } catch (error) {
+    state.auth.busy = false
+    renderAuth()
+    if (els.authError) {
+      els.authError.hidden = false
+      els.authError.textContent = error && error.status === 401 ? "token 不对" : `解锁失败：${messageOf(error)}`
+    }
+  }
 }
 
 function setConnected(ok) {
@@ -750,6 +858,47 @@ function updateHead() {
       : state.windowStart !== null
         ? `这个窗口从 seq ${state.windowStart} 开始，一共 ${chars} 字`
         : `这个窗口里一共 ${chars} 字`
+}
+
+function applyAutonomy(data) {
+  if (!data || typeof data.paused !== "boolean") return
+  state.autonomyPaused = data.paused
+  renderAutonomy()
+}
+
+function renderAutonomy() {
+  if (!els.autonomyToggle) return
+  const paused = state.autonomyPaused
+  els.autonomyToggle.hidden = paused === null
+  if (paused === null) return
+  els.autonomyToggle.dataset.paused = paused ? "true" : "false"
+  els.autonomyToggle.setAttribute("aria-pressed", paused ? "true" : "false")
+  els.autonomyToggle.disabled = state.autonomyBusy === true
+  if (els.autonomyLabel) els.autonomyLabel.textContent = paused ? "已冻结" : "冻结自治"
+  els.autonomyToggle.title = paused
+    ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了，点一下恢复"
+    : "冻结自治：暂停自动派单、自动合入、心跳和 dream"
+}
+
+async function refreshAutonomy() {
+  try {
+    applyAutonomy(await request(AUTONOMY_API))
+  } catch {}
+}
+
+async function toggleAutonomy() {
+  if (state.autonomyPaused === null || state.autonomyBusy) return
+  state.autonomyBusy = true
+  renderAutonomy()
+  try {
+    applyAutonomy(await request(AUTONOMY_API, { method: "POST", body: { paused: !state.autonomyPaused } }))
+    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了" : "自治已恢复")
+  } catch (error) {
+    toast(`自治开关没切动：${messageOf(error)}`)
+  } finally {
+    state.autonomyBusy = false
+    renderAutonomy()
+  }
 }
 
 function updateEmpty() {
@@ -3242,7 +3391,12 @@ function syncProposalFoot() {
 
 function renderProposalDrawer() {
   const proposal = currentProposal()
-  els.proposalTitle.textContent = proposal ? `提案 ${proposal.id}` : "提案"
+  const timeline = state.proposalView === "timeline"
+  els.proposalTitle.textContent = timeline ? "进化时间线" : proposal ? `提案 ${proposal.id}` : "提案"
+  if (timeline) {
+    renderTimeline()
+    return
+  }
   renderProposalBody(proposal)
   syncProposalFoot()
 }
@@ -3274,10 +3428,174 @@ function openProposalDrawer(id) {
   state.proposalDetailError = ""
   state.proposalApplyState = ""
   state.proposalNote = ""
+  state.proposalView = "detail"
+  proposalViewSelected("detail")
   stopHealthWatch()
   els.proposalDrawer.hidden = false
   renderProposalDrawer()
   void loadProposalDetail(id)
+}
+
+function openTimelineDrawer() {
+  if (state.drawerOpen) closeDrawer()
+  if (state.settingsOpen) closeSettingsDrawer()
+  state.proposalDrawerOpen = true
+  state.proposalDetailId = ""
+  state.proposalDetail = null
+  state.proposalDiff = ""
+  state.proposalDetailError = ""
+  state.proposalApplyState = ""
+  state.proposalNote = ""
+  state.proposalView = "timeline"
+  state.rollbackArmed = ""
+  proposalViewSelected("timeline")
+  stopHealthWatch()
+  els.proposalDrawer.hidden = false
+  renderProposalDrawer()
+  void loadTimeline()
+}
+
+function proposalViewSelected(view) {
+  const timeline = view === "timeline"
+  state.proposalView = timeline ? "timeline" : "detail"
+  if (els.proposalDrawer) els.proposalDrawer.classList.toggle("is-timeline", timeline)
+  if (els.proposalViewDetail) els.proposalViewDetail.setAttribute("aria-selected", timeline ? "false" : "true")
+  if (els.proposalViewTimeline) els.proposalViewTimeline.setAttribute("aria-selected", timeline ? "true" : "false")
+  if (els.proposalTimeline) els.proposalTimeline.hidden = !timeline
+  if (els.proposalBody) els.proposalBody.hidden = timeline
+}
+
+function setProposalView(view) {
+  proposalViewSelected(view)
+  if (view === "timeline") {
+    renderProposalDrawer()
+    void loadTimeline()
+    return
+  }
+  renderProposalDrawer()
+  if (state.proposalDetailId) void loadProposalDetail(state.proposalDetailId)
+}
+
+async function loadTimeline() {
+  if (state.timelineBusy) return
+  state.timelineBusy = true
+  state.timelineError = ""
+  renderTimeline()
+  try {
+    state.timeline = await request(TIMELINE_API)
+    state.timelineLoaded = true
+  } catch (error) {
+    state.timelineError = messageOf(error)
+  } finally {
+    state.timelineBusy = false
+    renderTimeline()
+  }
+}
+
+function timelineSummary() {
+  const timeline = state.timeline
+  const box = el("div", "timeline-head")
+  const line = (key, value) => {
+    const row = el("div")
+    row.append(el("span", "timeline-key", key), el("span", "timeline-value", value))
+    return row
+  }
+  box.append(
+    line("head", String((timeline && timeline.head) || "—").slice(0, 12)),
+    line("known-good", String((timeline && timeline.knownGood) || "—").slice(0, 12)),
+    line("known-good-prev", String((timeline && timeline.knownGoodPrev) || "—").slice(0, 12)),
+  )
+  return box
+}
+
+function timelineCard(entry) {
+  const card = el("article", "timeline-card")
+  card.dataset.known = entry.checkpoint === true ? "true" : "false"
+  const reverted = Boolean(entry.audit && entry.audit.revertedAt)
+  const head = el("div", "timeline-card-head")
+  head.append(el("span", "timeline-sha", String(entry.sha || "").slice(0, 12)))
+  head.append(el("span", "timeline-badge", reverted ? "已回退" : entry.checkpoint === true ? "known-good" : "升级"))
+  card.appendChild(head)
+  card.appendChild(el("p", "timeline-subject", entry.subject || "（没有说明）"))
+  const meta = el("div", "timeline-meta")
+  if (entry.at) meta.appendChild(el("span", "", absoluteTime(entry.at)))
+  if (entry.proposalId) meta.appendChild(el("span", "", `提案 ${entry.proposalId}`))
+  if (entry.branch) meta.appendChild(el("span", "", entry.branch))
+  if (meta.childElementCount > 0) card.appendChild(meta)
+  if (entry.diffstat) card.appendChild(el("pre", "timeline-diffstat", String(entry.diffstat).trim()))
+  if (entry.tests) {
+    const tests = el("div", "timeline-tests")
+    for (const key of PROPOSAL_TEST_KEYS) {
+      const stateName = proposalTestState(entry.tests[key])
+      const chip = el("span", "timeline-test", `${key} ${proposalStateText(stateName)}`)
+      chip.dataset.ok = stateName === "ok" ? "true" : "false"
+      tests.appendChild(chip)
+    }
+    card.appendChild(tests)
+  }
+  if (entry.reviewResult) card.appendChild(el("p", "timeline-note", `reviewer: ${entry.reviewResult}`))
+  if (entry.checkpoint === true && !reverted) {
+    const armed = state.rollbackArmed === entry.sha
+    const button = el("button", "timeline-rollback", armed ? "确认回退" : "回退到此检查点")
+    button.type = "button"
+    button.dataset.armed = armed ? "true" : "false"
+    button.disabled = state.rollbackBusy
+    button.title = armed ? `再点一次，把服务回退到 ${String(entry.sha).slice(0, 12)} 并重启` : `把服务回退到 ${String(entry.sha).slice(0, 12)}`
+    button.addEventListener("click", () => {
+      void rollbackToCheckpoint(entry.sha)
+    })
+    card.appendChild(button)
+  }
+  return card
+}
+
+function renderTimeline() {
+  if (!els.proposalTimeline) return
+  els.proposalTimeline.textContent = ""
+  if (state.timeline) els.proposalTimeline.appendChild(timelineSummary())
+  if (state.rollbackNote) els.proposalTimeline.appendChild(el("p", "timeline-note", state.rollbackNote))
+  if (state.timelineBusy && !state.timeline) {
+    els.proposalTimeline.appendChild(el("p", "timeline-note", "加载中…"))
+    return
+  }
+  if (state.timelineError) {
+    els.proposalTimeline.appendChild(el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`))
+    return
+  }
+  const timeline = state.timeline
+  if (!timeline || !Array.isArray(timeline.entries)) return
+  if (timeline.entries.length === 0) {
+    els.proposalTimeline.appendChild(el("p", "timeline-note", "还没有已知的升级记录"))
+    return
+  }
+  for (const entry of timeline.entries) els.proposalTimeline.appendChild(timelineCard(entry))
+}
+
+async function rollbackToCheckpoint(sha) {
+  const target = typeof sha === "string" ? sha : ""
+  if (target === "" || state.rollbackBusy) return
+  if (state.rollbackArmed !== target) {
+    state.rollbackArmed = target
+    state.rollbackNote = `再点一次确认回退到 ${target.slice(0, 12)}；会丢掉之后的合入`
+    renderTimeline()
+    return
+  }
+  state.rollbackBusy = true
+  state.rollbackNote = "正在回退…"
+  renderTimeline()
+  try {
+    const result = await request(ROLLBACK_API, { method: "POST", body: { sha: target } })
+    const landed = result && typeof result.sha === "string" ? result.sha : target
+    state.rollbackArmed = ""
+    state.rollbackNote = `已回退到 ${landed.slice(0, 12)}，服务正在重启`
+    toast("已回退，服务正在重启")
+  } catch (error) {
+    state.rollbackNote = `回退失败：${messageOf(error)}`
+  } finally {
+    state.rollbackBusy = false
+    state.timelineLoaded = false
+    renderTimeline()
+  }
 }
 
 function closeProposalDrawer() {
@@ -3288,6 +3606,9 @@ function closeProposalDrawer() {
   state.proposalDetailError = ""
   state.proposalApplyState = ""
   state.proposalNote = ""
+  state.proposalView = "detail"
+  state.rollbackArmed = ""
+  proposalViewSelected("detail")
   stopHealthWatch()
   els.proposalDrawer.hidden = true
 }
@@ -3982,16 +4303,18 @@ function schedulePoll(delay, urgent = false) {
 
 async function pollOnce() {
   if (polling) return
+  if (state.auth.locked) return
   polling = true
   const since = state.since
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
   try {
-    const [data, jobsData, proposalsData, devModeData] = await Promise.all([
+    const [data, jobsData, proposalsData, devModeData, autonomyData] = await Promise.all([
       api(`/events?since=${since}&view=conversation`),
       request(JOBS_API).catch(() => null),
       request(PROPOSALS_API).catch(() => null),
       request(DEV_MODE_API).catch(() => null),
+      request(AUTONOMY_API).catch(() => null),
     ])
     state.errors = 0
     setConnected(true)
@@ -4010,6 +4333,8 @@ async function pollOnce() {
     applyJobs(jobsData)
 
     applyDevMode(devModeData)
+
+    applyAutonomy(autonomyData)
 
     if (proposalsData) applyProposals(proposalsData)
     else noteProposalsFailure()
@@ -4109,6 +4434,9 @@ function bind() {
   els.devModeToggle.addEventListener("click", () => {
     void toggleDevMode()
   })
+
+  renderAutonomy()
+  renderAuth()
 
   els.composer.addEventListener("submit", submitComposer)
 
@@ -4265,6 +4593,26 @@ function bind() {
 
   els.proposalList.addEventListener("click", (event) => {
     openProposalFrom(event.target)
+  })
+
+  els.proposalTimelineOpen?.addEventListener("click", () => {
+    openTimelineDrawer()
+  })
+
+  els.proposalViewDetail?.addEventListener("click", () => {
+    setProposalView("detail")
+  })
+
+  els.proposalViewTimeline?.addEventListener("click", () => {
+    setProposalView("timeline")
+  })
+
+  els.autonomyToggle?.addEventListener("click", () => {
+    void toggleAutonomy()
+  })
+
+  els.authForm?.addEventListener("submit", (event) => {
+    void submitAuth(event)
   })
 
   els.proposalList.addEventListener("keydown", (event) => {
@@ -4957,10 +5305,20 @@ async function boot() {
   renderWorkers([])
   renderProposals()
   renderDream()
+  renderAutonomy()
   updateHead()
   updateEmpty()
   updateLoadEarlier()
   updateComposer()
+
+  await refreshAuth()
+  if (state.auth.locked) {
+    booting = false
+    if (state.stickToBottom) scrollToBottom()
+    revealTimeline()
+    renderAuth()
+    return
+  }
 
   void loadSettings()
 

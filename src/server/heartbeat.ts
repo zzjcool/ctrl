@@ -78,6 +78,7 @@ export interface HeartbeatDeps {
   schedulerLastDispatchAt?: () => number | null
   limits?: () => HeartbeatLimits
   onDailyCheckup?: (date: string) => void | Promise<void>
+  paused?: () => boolean
 }
 
 export interface HeartbeatOptions {
@@ -277,6 +278,7 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
 
   const tick = (): boolean => {
     if (stopped) return false
+    if (deps.paused?.() === true) return false
     runDailyCheckup(deps)
     try {
       lastCheckAt = deps.now()

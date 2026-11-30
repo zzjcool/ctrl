@@ -10,6 +10,7 @@ import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import type { Heartbeat } from "./heartbeat.ts"
 import type { SnapshotPool } from "./agent-snapshot.ts"
+import type { AuthManager } from "./auth.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
 import { sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
@@ -58,6 +59,7 @@ export interface AppContext {
   tools: ToolSpec[]
   toolsForTurn?: () => ToolSpec[]
   allowedHosts?: readonly string[]
+  auth?: AuthManager
   stopSettingsPump?: () => void
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
