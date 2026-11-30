@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { createRequire } from "node:module"
+import { createRequire, syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -21,6 +21,7 @@ fs.readSync = ((fd, buffer, offset, length, position) => {
   rangeBytes += length
   return readBytes(fd, buffer, offset, length, position)
 }) as typeof fs.readSync
+syncBuiltinESMExports()
 
 const log = await import("../../src/engine/log.ts")
 const { appendRecord, physicalLineCount, readRecords, readRecordsWithStats } = log
