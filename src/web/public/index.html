@@ -143,6 +143,18 @@
             <span>dev</span>
             <span class="side-count is-mono" id="dev-mode-value">关</span>
           </button>
+          <button
+            class="side-row side-autonomy"
+            id="autonomy-toggle"
+            type="button"
+            hidden
+            aria-label="冻结自治"
+            aria-pressed="false"
+            title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
+          >
+            <span class="autonomy-label" id="autonomy-label">冻结自治</span>
+            <span class="autonomy-mark" aria-hidden="true"></span>
+          </button>
         </div>
       </aside>
 
@@ -202,16 +214,6 @@
             </span>
           </p>
           <span class="bar-spacer"></span>
-          <button
-            class="autonomy-toggle"
-            id="autonomy-toggle"
-            type="button"
-            hidden
-            title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
-          >
-            <span class="autonomy-mark" aria-hidden="true"></span>
-            <span class="autonomy-label" id="autonomy-label">冻结自治</span>
-          </button>
           <span class="status-resume" id="status-resume" hidden>已恢复</span>
         </header>
 
