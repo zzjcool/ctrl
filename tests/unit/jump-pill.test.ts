@@ -129,13 +129,35 @@ type TimelineEls = {
   jumpPillCount: TextNode
 }
 
+type Switch = { className: string; title: string; classList: { toggle: (name: string, force: boolean) => void } }
+
+function switchNode(): Switch {
+  const names = new Set(["side-row", "side-dev"])
+  return {
+    title: "",
+    classList: {
+      toggle(name: string, force: boolean) {
+        if (force) names.add(name)
+        else names.delete(name)
+      },
+    },
+    get className() {
+      return [...names].join(" ")
+    },
+    set className(value: string) {
+      names.clear()
+      for (const name of value.split(/\s+/)) if (name !== "") names.add(name)
+    },
+  }
+}
+
 type HeadEls = {
   name: TextNode
   events: TextNode
   workers: TextNode & { title: string }
   last: TextNode & { title: string }
   resume: { hidden: boolean; title: string }
-  devModeToggle: { className: string; title: string }
+  devModeToggle: Switch
   devModeValue: TextNode
   proposalBlock: { hidden: boolean }
   memoryItem: { hidden: boolean }
@@ -463,7 +485,7 @@ function headHarness() {
     workers: { textContent: "", title: "" },
     last: { textContent: "", title: "" },
     resume: { hidden: true, title: "" },
-    devModeToggle: { className: "status-item status-switch", title: "" },
+    devModeToggle: switchNode(),
     devModeValue: { textContent: "" },
     proposalBlock: { hidden: true },
     memoryItem: { hidden: true },
