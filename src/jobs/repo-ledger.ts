@@ -25,6 +25,9 @@ export const REPO_LEDGER_MEMORY_DB = "memory.db"
 export const REPO_LEDGER_APPLIED_QUERY =
   "SELECT merged_commit, branch FROM proposals WHERE status = 'applied' AND merged_commit IS NOT NULL AND merged_commit <> ''"
 
+export const REPO_LEDGER_PENDING_BRANCH_QUERY =
+  "SELECT branch FROM proposals WHERE status <> 'discarded' AND (merged_commit IS NULL OR merged_commit = '') AND branch IS NOT NULL AND branch <> ''"
+
 const FIELD_SEPARATOR = "\u001f"
 
 export const REPO_LEDGER_IGNORED_UNTRACKED = ["node_modules"]
@@ -84,6 +87,8 @@ export interface AppliedMerge {
 
 export type AppliedMergeReader = (agentHome: string) => AppliedMerge[]
 
+export type PendingBranchReader = (agentHome: string) => string[]
+
 export interface CommitWindow {
   commits: WindowCommit[]
   truncated: boolean
@@ -115,6 +120,12 @@ export interface LedgerOptions {
   now?: () => number
   timeoutMs?: number
   appliedMerges?: AppliedMergeReader
+  pendingBranches?: PendingBranchReader
+}
+
+export interface CommitAttribution {
+  changes: RepoChange[]
+  pending: string[]
 }
 
 export interface AsyncSnapshotOptions {
@@ -459,6 +470,34 @@ export function readAppliedMerges(agentHome: string): AppliedMerge[] {
   }
 }
 
+export function readPendingProposalBranches(agentHome: string): string[] {
+  const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
+  if (!existsSync(file)) return []
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    const rows = db.prepare(REPO_LEDGER_PENDING_BRANCH_QUERY).all() as Array<Record<string, unknown>>
+    const branches: string[] = []
+    for (const row of rows) {
+      const branch = typeof row.branch === "string" ? row.branch.trim() : ""
+      if (branch === "") continue
+      if (branches.includes(branch)) continue
+      branches.push(branch)
+    }
+    return branches
+  } catch {
+    return []
+  } finally {
+    if (db !== undefined) {
+      try {
+        db.close()
+      } catch {
+
+      }
+    }
+  }
+}
+
 export function readLedger(agentHome: string): RepoLedgerFile {
   const empty: RepoLedgerFile = { version: REPO_LEDGER_VERSION, repos: {} }
   let raw: string
@@ -549,11 +588,19 @@ export class RepoLedger {
       const previous = ledger.repos[snapshot.root]
       const mine = previous !== undefined && previous.jobId === jobId
       const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
-      const changes =
+      const attribution =
         previous === undefined
-          ? rawChanges
-          : attributeCommits(rawChanges, previous.head, snapshot.head, run, snapshot.root, this.applied())
-      return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
+          ? { changes: rawChanges, pending: [] }
+          : attributeCommits(
+              rawChanges,
+              previous.head,
+              snapshot.head,
+              run,
+              snapshot.root,
+              this.applied(),
+              this.pendingBranches(),
+            )
+      return withPendingNote(storeSample(this.agentHome, jobId, phase, snapshot, previous, attribution.changes), attribution.pending)
     } catch (error) {
       return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
     }
@@ -574,11 +621,19 @@ export class RepoLedger {
       const previous = ledger.repos[snapshot.root]
       const mine = previous !== undefined && previous.jobId === jobId
       const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
-      const changes =
+      const attribution =
         previous === undefined
-          ? rawChanges
-          : await attributeCommitsAsync(rawChanges, previous.head, snapshot.head, run, snapshot.root, this.applied())
-      return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
+          ? { changes: rawChanges, pending: [] }
+          : await attributeCommitsAsync(
+              rawChanges,
+              previous.head,
+              snapshot.head,
+              run,
+              snapshot.root,
+              this.applied(),
+              this.pendingBranches(),
+            )
+      return withPendingNote(storeSample(this.agentHome, jobId, phase, snapshot, previous, attribution.changes), attribution.pending)
     } catch (error) {
       return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
     }
@@ -586,6 +641,15 @@ export class RepoLedger {
 
   private applied(): AppliedMerge[] {
     const read = this.options.appliedMerges ?? readAppliedMerges
+    try {
+      return read(this.agentHome)
+    } catch {
+      return []
+    }
+  }
+
+  private pendingBranches(): string[] {
+    const read = this.options.pendingBranches ?? readPendingProposalBranches
     try {
       return read(this.agentHome)
     } catch {
@@ -641,11 +705,15 @@ function attributeCommits(
   run: GitRunner,
   cwd: string,
   applied: readonly AppliedMerge[],
-): RepoChange[] {
-  if (!changes.some((change) => change.kind === "commit")) return changes
+  branches: readonly string[],
+): CommitAttribution {
+  if (!changes.some((change) => change.kind === "commit")) return { changes, pending: [] }
   const window = firstParentWindow(run, cwd, before, after)
-  const accepted = window === undefined ? undefined : appliedAttribution(run, cwd, after, window, applied)
-  return applyWindow(changes, window, accepted)
+  if (window === undefined) return { changes, pending: [] }
+  const accepted = appliedAttribution(run, cwd, after, window, applied)
+  const pending = pendingBranchAttribution(run, cwd, window, branches)
+  for (const sha of pending) accepted.add(sha)
+  return { changes: applyWindow(changes, window, accepted), pending: [...pending] }
 }
 
 async function attributeCommitsAsync(
@@ -655,11 +723,74 @@ async function attributeCommitsAsync(
   run: GitRunnerAsync,
   cwd: string,
   applied: readonly AppliedMerge[],
-): Promise<RepoChange[]> {
-  if (!changes.some((change) => change.kind === "commit")) return changes
+  branches: readonly string[],
+): Promise<CommitAttribution> {
+  if (!changes.some((change) => change.kind === "commit")) return { changes, pending: [] }
   const window = await firstParentWindowAsync(run, cwd, before, after)
-  const accepted = window === undefined ? undefined : await appliedAttributionAsync(run, cwd, after, window, applied)
-  return applyWindow(changes, window, accepted)
+  if (window === undefined) return { changes, pending: [] }
+  const accepted = await appliedAttributionAsync(run, cwd, after, window, applied)
+  const pending = await pendingBranchAttributionAsync(run, cwd, window, branches)
+  for (const sha of pending) accepted.add(sha)
+  return { changes: applyWindow(changes, window, accepted), pending: [...pending] }
+}
+
+function pendingBranchAttribution(
+  run: GitRunner,
+  cwd: string,
+  window: CommitWindow,
+  branches: readonly string[],
+): Set<string> {
+  const accepted = new Set<string>()
+  const merges = window.commits.filter((commit) => commit.parents >= 2)
+  if (branches.length === 0 || merges.length === 0) return accepted
+  for (const branch of branches) {
+    if (branch === "") continue
+    let tip: string | undefined
+    for (const commit of merges) {
+      if (accepted.has(commit.sha)) continue
+      if (mentionsBranch(commit, branch)) {
+        accepted.add(commit.sha)
+        continue
+      }
+      if (tip === undefined) tip = branchTip(run, cwd, branch)
+      if (broughtBranch(run, cwd, commit, tip)) accepted.add(commit.sha)
+    }
+  }
+  return accepted
+}
+
+async function pendingBranchAttributionAsync(
+  run: GitRunnerAsync,
+  cwd: string,
+  window: CommitWindow,
+  branches: readonly string[],
+): Promise<Set<string>> {
+  const accepted = new Set<string>()
+  const merges = window.commits.filter((commit) => commit.parents >= 2)
+  if (branches.length === 0 || merges.length === 0) return accepted
+  for (const branch of branches) {
+    if (branch === "") continue
+    let tip: string | undefined
+    for (const commit of merges) {
+      if (accepted.has(commit.sha)) continue
+      if (mentionsBranch(commit, branch)) {
+        accepted.add(commit.sha)
+        continue
+      }
+      if (tip === undefined) tip = await branchTipAsync(run, cwd, branch)
+      if (await broughtBranchAsync(run, cwd, commit, tip)) accepted.add(commit.sha)
+    }
+  }
+  return accepted
+}
+
+function withPendingNote(notice: LedgerNotice, pending: readonly string[]): LedgerNotice {
+  if (pending.length === 0) return notice
+  const shown = pending.slice(0, REPO_LEDGER_MAX_COMMITS).map(shortSha).join(", ")
+  const note =
+    `repo ledger: ${String(pending.length)} 个 commit 按提案分支在途归因（${shown}）——` +
+    `对应提案的 merged_commit 还没回写，先当在途登记，不计入告警`
+  return notice.warning === undefined ? { ...notice, warning: note } : { ...notice, warning: `${notice.warning} ${note}` }
 }
 
 function appliedAttribution(
