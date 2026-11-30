@@ -242,14 +242,7 @@ it moves nothing. Same-language buttons are one column, not 19 (§8.1).
    `src/web/public/icons.js` so the client has no runtime icon dependency; the generator is
    documented in that file's commit.
 2. The icon body is 18x18 inside a transparent 24x24 frame (`span.icon`), stroke weight 1.5,
-   `currentColor` only, and never alone as decoration. An icon may stand in for a short status
-   label, but only where the pointer can summon the label back: the words survive in the DOM as the
-   label and as the accessible name, a tooltip returns them to a hoverable pointer, and they stay
-   visible on a touch screen, where a tooltip that cannot be summoned is a label that was deleted.
-   The tooltip and the hiding live in one block, `@media (hover: hover) and (pointer: fine)`, so no
-   other device pays for a surface it cannot summon; outside that block the words are just there.
-   A long sentence — a message body, a thought, a proposal explanation, an input placeholder, the
-   empty-state line — never becomes an icon.
+   `currentColor` only. An icon never stands in for text, and never appears alone as decoration.
 3. No text glyphs as icons: `☰ ✕ × ＋ ↑ ⊙ ⌄` in markup are a defect, not a shortcut.
 
 ## 7. Tokens (the enforced contract)

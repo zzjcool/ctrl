@@ -4086,48 +4086,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   display: block;
 }
 
-.icon-host {
-  position: relative;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .icon-host .icon-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .icon-host:hover::after,
-  .icon-host:focus-within::after {
-    content: attr(data-tip);
-    position: absolute;
-    top: 100%;
-    left: 0;
-    z-index: 30;
-    margin-top: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    background: var(--panel);
-    color: var(--fg);
-    font-size: var(--text-micro);
-    line-height: 1.5;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-
-  .aside-foot .icon-host:hover::after,
-  .aside-foot .icon-host:focus-within::after {
-    top: auto;
-    bottom: 100%;
-    margin-top: 0;
-    margin-bottom: var(--space-1);
-  }
-}
-
 .icon-btn,
 .drawer-close,
 .job-drawer-close {
