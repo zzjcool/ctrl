@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
 
 export const REPO_LEDGER_FILENAME = "repo-ledger.json"
@@ -18,6 +19,11 @@ export const REPO_LEDGER_MAX_COMMITS = 6
 export const REPO_LEDGER_WINDOW_LIMIT = 200
 
 export const REPO_LEDGER_SELF_EDIT_MERGE_PREFIX = "self-edit: merge "
+
+export const REPO_LEDGER_MEMORY_DB = "memory.db"
+
+export const REPO_LEDGER_APPLIED_QUERY =
+  "SELECT merged_commit, branch FROM proposals WHERE status = 'applied' AND merged_commit IS NOT NULL AND merged_commit <> ''"
 
 const FIELD_SEPARATOR = "\u001f"
 
@@ -67,8 +73,16 @@ export interface RepoChange {
 export interface WindowCommit {
   sha: string
   parents: number
+  parentShas: string[]
   subject: string
 }
+
+export interface AppliedMerge {
+  sha: string
+  branch: string
+}
+
+export type AppliedMergeReader = (agentHome: string) => AppliedMerge[]
 
 export interface CommitWindow {
   commits: WindowCommit[]
@@ -100,6 +114,7 @@ export interface LedgerOptions {
   run?: GitRunner
   now?: () => number
   timeoutMs?: number
+  appliedMerges?: AppliedMergeReader
 }
 
 export interface AsyncSnapshotOptions {
@@ -349,9 +364,11 @@ function parseCommitWindow(text: string): CommitWindow {
     const sha = (fields[0] ?? "").trim()
     if (sha === "") continue
     const parentField = (fields[1] ?? "").trim()
+    const parentShas = parentField === "" ? [] : parentField.split(/\s+/u)
     commits.push({
       sha,
-      parents: parentField === "" ? 0 : parentField.split(/\s+/u).length,
+      parents: parentShas.length,
+      parentShas,
       subject: fields.slice(2).join(FIELD_SEPARATOR),
     })
   }
@@ -359,12 +376,13 @@ function parseCommitWindow(text: string): CommitWindow {
   return { commits: truncated ? commits.slice(0, REPO_LEDGER_WINDOW_LIMIT) : commits, truncated }
 }
 
-export function isSelfEditMerge(commit: WindowCommit): boolean {
-  return commit.parents >= 2 && commit.subject.startsWith(REPO_LEDGER_SELF_EDIT_MERGE_PREFIX)
+export function isSelfEditMerge(commit: WindowCommit, accepted?: ReadonlySet<string>): boolean {
+  if (commit.parents >= 2 && commit.subject.startsWith(REPO_LEDGER_SELF_EDIT_MERGE_PREFIX)) return true
+  return accepted !== undefined && accepted.has(commit.sha)
 }
 
-export function unattributedCommits(window: CommitWindow): WindowCommit[] {
-  return window.commits.filter((commit) => !isSelfEditMerge(commit))
+export function unattributedCommits(window: CommitWindow, accepted?: ReadonlySet<string>): WindowCommit[] {
+  return window.commits.filter((commit) => !isSelfEditMerge(commit, accepted))
 }
 
 export function repoAlertBanner(changes: RepoChange[], context: { root: string; cause: RepoAlertCause }): string {
@@ -382,7 +400,8 @@ export function repoAlertBanner(changes: RepoChange[], context: { root: string; 
   }
   lines.push(
     `先归因: git -C ${context.root} log --oneline -10 和 git -C ${context.root} reflog -10 看清每个 commit 的来路；` +
-      `\`${REPO_LEDGER_SELF_EDIT_MERGE_PREFIX.trim()}\` 开头且有两个 parent 的 commit 是 apply_proposal 的自查合入，不是 worker；` +
+      `\`${REPO_LEDGER_SELF_EDIT_MERGE_PREFIX.trim()}\` 开头且有两个 parent 的 commit 是 apply_proposal 的自查合入；` +
+      `status=applied 且 merged_commit 命中的提案（含用户手工合入）也不是 worker；` +
       `确认归属之后：先把当前 HEAD 存成分支 git -C ${context.root} branch ledger-rescue HEAD，` +
       `再用 git -C ${context.root} status 看清清单，确认是 worker 留下的再决定怎么处理`,
   )
@@ -410,6 +429,34 @@ export function stripRepoAlertLines(text: string, job: { repoAlert?: string; rep
 
 export function ledgerPath(agentHome: string): string {
   return path.join(agentHome, REPO_LEDGER_FILENAME)
+}
+
+export function readAppliedMerges(agentHome: string): AppliedMerge[] {
+  const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
+  if (!existsSync(file)) return []
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    const rows = db.prepare(REPO_LEDGER_APPLIED_QUERY).all() as Array<Record<string, unknown>>
+    const merges: AppliedMerge[] = []
+    for (const row of rows) {
+      const sha = typeof row.merged_commit === "string" ? row.merged_commit.trim() : ""
+      if (sha === "") continue
+      const branch = typeof row.branch === "string" ? row.branch.trim() : ""
+      merges.push({ sha, branch })
+    }
+    return merges
+  } catch {
+    return []
+  } finally {
+    if (db !== undefined) {
+      try {
+        db.close()
+      } catch {
+
+      }
+    }
+  }
 }
 
 export function readLedger(agentHome: string): RepoLedgerFile {
@@ -503,7 +550,9 @@ export class RepoLedger {
       const mine = previous !== undefined && previous.jobId === jobId
       const rawChanges = phase === "start" ? compare(previous, snapshot) : mine ? compare(previous, snapshot) : []
       const changes =
-        previous === undefined ? rawChanges : attributeCommits(rawChanges, previous.head, snapshot.head, run, snapshot.root)
+        previous === undefined
+          ? rawChanges
+          : attributeCommits(rawChanges, previous.head, snapshot.head, run, snapshot.root, this.applied())
       return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
     } catch (error) {
       return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
@@ -528,10 +577,19 @@ export class RepoLedger {
       const changes =
         previous === undefined
           ? rawChanges
-          : await attributeCommitsAsync(rawChanges, previous.head, snapshot.head, run, snapshot.root)
+          : await attributeCommitsAsync(rawChanges, previous.head, snapshot.head, run, snapshot.root, this.applied())
       return storeSample(this.agentHome, jobId, phase, snapshot, previous, changes)
     } catch (error) {
       return { warning: `repo ledger ${phase} sampling failed: ${errorMessage(error)}` }
+    }
+  }
+
+  private applied(): AppliedMerge[] {
+    const read = this.options.appliedMerges ?? readAppliedMerges
+    try {
+      return read(this.agentHome)
+    } catch {
+      return []
     }
   }
 }
@@ -582,9 +640,12 @@ function attributeCommits(
   after: string,
   run: GitRunner,
   cwd: string,
+  applied: readonly AppliedMerge[],
 ): RepoChange[] {
   if (!changes.some((change) => change.kind === "commit")) return changes
-  return applyWindow(changes, firstParentWindow(run, cwd, before, after))
+  const window = firstParentWindow(run, cwd, before, after)
+  const accepted = window === undefined ? undefined : appliedAttribution(run, cwd, after, window, applied)
+  return applyWindow(changes, window, accepted)
 }
 
 async function attributeCommitsAsync(
@@ -593,16 +654,124 @@ async function attributeCommitsAsync(
   after: string,
   run: GitRunnerAsync,
   cwd: string,
+  applied: readonly AppliedMerge[],
 ): Promise<RepoChange[]> {
   if (!changes.some((change) => change.kind === "commit")) return changes
-  return applyWindow(changes, await firstParentWindowAsync(run, cwd, before, after))
+  const window = await firstParentWindowAsync(run, cwd, before, after)
+  const accepted = window === undefined ? undefined : await appliedAttributionAsync(run, cwd, after, window, applied)
+  return applyWindow(changes, window, accepted)
 }
 
-function applyWindow(changes: RepoChange[], window: CommitWindow | undefined): RepoChange[] {
+function appliedAttribution(
+  run: GitRunner,
+  cwd: string,
+  after: string,
+  window: CommitWindow,
+  applied: readonly AppliedMerge[],
+): Set<string> {
+  const accepted = new Set<string>()
+  if (applied.length === 0) return accepted
+  const windowShas = new Set(window.commits.map((commit) => commit.sha))
+  const merges = window.commits.filter((commit) => commit.parents >= 2)
+  for (const entry of applied) {
+    if (entry.sha === "") continue
+    const landed =
+      entry.sha === after || windowShas.has(entry.sha) || merges.some((commit) => mentionsBranch(commit, entry.branch))
+    if (!landed) continue
+    accepted.add(entry.sha)
+    if (entry.branch === "") continue
+    let tip: string | undefined
+    for (const commit of merges) {
+      if (accepted.has(commit.sha)) continue
+      if (mentionsBranch(commit, entry.branch)) {
+        accepted.add(commit.sha)
+        continue
+      }
+      if (tip === undefined) tip = branchTip(run, cwd, entry.branch)
+      if (broughtBranch(run, cwd, commit, tip)) accepted.add(commit.sha)
+    }
+  }
+  return accepted
+}
+
+async function appliedAttributionAsync(
+  run: GitRunnerAsync,
+  cwd: string,
+  after: string,
+  window: CommitWindow,
+  applied: readonly AppliedMerge[],
+): Promise<Set<string>> {
+  const accepted = new Set<string>()
+  if (applied.length === 0) return accepted
+  const windowShas = new Set(window.commits.map((commit) => commit.sha))
+  const merges = window.commits.filter((commit) => commit.parents >= 2)
+  for (const entry of applied) {
+    if (entry.sha === "") continue
+    const landed =
+      entry.sha === after || windowShas.has(entry.sha) || merges.some((commit) => mentionsBranch(commit, entry.branch))
+    if (!landed) continue
+    accepted.add(entry.sha)
+    if (entry.branch === "") continue
+    let tip: string | undefined
+    for (const commit of merges) {
+      if (accepted.has(commit.sha)) continue
+      if (mentionsBranch(commit, entry.branch)) {
+        accepted.add(commit.sha)
+        continue
+      }
+      if (tip === undefined) tip = await branchTipAsync(run, cwd, entry.branch)
+      if (await broughtBranchAsync(run, cwd, commit, tip)) accepted.add(commit.sha)
+    }
+  }
+  return accepted
+}
+
+function mentionsBranch(commit: WindowCommit, branch: string): boolean {
+  return branch !== "" && commit.subject.includes(branch)
+}
+
+function branchTip(run: GitRunner, cwd: string, branch: string): string {
+  const call = callGit(run, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`], cwd)
+  return call.ok ? call.stdout.trim() : ""
+}
+
+async function branchTipAsync(run: GitRunnerAsync, cwd: string, branch: string): Promise<string> {
+  const call = await callGitAsync(run, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`], cwd)
+  return call.ok ? call.stdout.trim() : ""
+}
+
+function broughtBranch(run: GitRunner, cwd: string, commit: WindowCommit, tip: string): boolean {
+  if (tip === "") return false
+  for (const parent of commit.parentShas.slice(1)) {
+    if (parent === tip) return true
+    if (callGit(run, ["merge-base", "--is-ancestor", parent, tip], cwd).ok) return true
+  }
+  return false
+}
+
+async function broughtBranchAsync(
+  run: GitRunnerAsync,
+  cwd: string,
+  commit: WindowCommit,
+  tip: string,
+): Promise<boolean> {
+  if (tip === "") return false
+  for (const parent of commit.parentShas.slice(1)) {
+    if (parent === tip) return true
+    if ((await callGitAsync(run, ["merge-base", "--is-ancestor", parent, tip], cwd)).ok) return true
+  }
+  return false
+}
+
+function applyWindow(
+  changes: RepoChange[],
+  window: CommitWindow | undefined,
+  accepted: ReadonlySet<string> | undefined,
+): RepoChange[] {
   const index = changes.findIndex((change) => change.kind === "commit")
   if (index < 0) return changes
   if (window === undefined || window.truncated) return changes
-  const unknown = unattributedCommits(window)
+  const unknown = unattributedCommits(window, accepted)
   if (unknown.length > 0) {
     const next = [...changes]
     next[index] = { kind: "commit", detail: commitList(unknown), files: [] }
