@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
+import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 
 export const MAX_BODY_BYTES = 1_048_576
@@ -83,11 +84,15 @@ export function bodyContentTypeAllowed(pathname: string, header: string | undefi
   return raw !== undefined && raw.includes(type)
 }
 
-export function originAllowed(request: IncomingMessage, allowedHosts: readonly string[] = []): boolean {
+export function originAllowed(
+  request: IncomingMessage,
+  allowedHosts: readonly string[] = [],
+  local: LocalHostIdentity = defaultLocalHost(),
+): boolean {
   const origin = headerValue(request, "origin")
   if (origin === undefined) return true
   const host = (headerValue(request, "host") ?? "").trim().toLowerCase()
-  if (host === "" || !hostHeaderAllowed(host, allowedHosts)) return false
+  if (host === "" || !hostHeaderAllowed(host, allowedHosts, local)) return false
   let parsed: URL
   try {
     parsed = new URL(origin)
@@ -119,21 +124,80 @@ export function hostNamesAllowed(configured: readonly (string | undefined)[], en
   return [...names]
 }
 
-export function hostnameAllowed(hostname: string, allowedHosts: readonly string[] = []): boolean {
+export interface LocalHostIdentity {
+  readonly short: string
+  readonly names: readonly string[]
+}
+
+export const TAILNET_SUFFIX = ".ts.net"
+
+const LOCAL_SUFFIX = ".local"
+
+export function localHostIdentity(hostname: string = systemHostname()): LocalHostIdentity {
+  const raw = hostname.trim().toLowerCase().replace(/\.+$/, "")
+  if (raw === "") return { short: "", names: [] }
+  const short = raw.endsWith(LOCAL_SUFFIX) ? raw.slice(0, -LOCAL_SUFFIX.length) : raw
+  if (short === "") return { short: "", names: [] }
+  return { short, names: [...new Set([raw, short, `${short}${LOCAL_SUFFIX}`])] }
+}
+
+let cachedLocalHost: LocalHostIdentity | undefined
+
+export function defaultLocalHost(): LocalHostIdentity {
+  if (cachedLocalHost === undefined) {
+    try {
+      cachedLocalHost = localHostIdentity()
+    } catch {
+      cachedLocalHost = { short: "", names: [] }
+    }
+  }
+  return cachedLocalHost
+}
+
+export function magicDnsName(hostname: string, short: string): boolean {
+  if (short === "" || !hostname.endsWith(TAILNET_SUFFIX)) return false
+  const rest = hostname.slice(0, -TAILNET_SUFFIX.length)
+  const dot = rest.indexOf(".")
+  if (dot <= 0 || dot >= rest.length - 1) return false
+  if (rest.indexOf(".", dot + 1) !== -1) return false
+  return rest.slice(0, dot) === short
+}
+
+export function hostnameAllowed(
+  hostname: string,
+  allowedHosts: readonly string[] = [],
+  local: LocalHostIdentity = defaultLocalHost(),
+): boolean {
   if (hostname === "") return false
   if (hostname === "localhost" || hostname.endsWith(".localhost")) return true
   if (isIP(hostname) !== 0) return true
+  if (local.names.includes(hostname)) return true
+  if (magicDnsName(hostname, local.short)) return true
   return allowedHosts.some((allowed) => hostnameOf(allowed) === hostname)
 }
 
-export function hostHeaderAllowed(hostHeader: string, allowedHosts: readonly string[] = []): boolean {
+export function hostHeaderAllowed(
+  hostHeader: string,
+  allowedHosts: readonly string[] = [],
+  local: LocalHostIdentity = defaultLocalHost(),
+): boolean {
   const hostname = hostnameOf(hostHeader)
-  return hostname === undefined ? false : hostnameAllowed(hostname, allowedHosts)
+  return hostname === undefined ? false : hostnameAllowed(hostname, allowedHosts, local)
 }
 
-export function requestHostAllowed(request: IncomingMessage, allowedHosts: readonly string[] = []): boolean {
+export function requestHostAllowed(
+  request: IncomingMessage,
+  allowedHosts: readonly string[] = [],
+  local: LocalHostIdentity = defaultLocalHost(),
+): boolean {
   const host = headerValue(request, "host")
-  return host !== undefined && hostHeaderAllowed(host, allowedHosts)
+  return host !== undefined && hostHeaderAllowed(host, allowedHosts, local)
+}
+
+export function hostRefusalDetail(host: string, local: LocalHostIdentity): string {
+  const names = [...local.names, "localhost"]
+  const tailnet = local.short === "" ? "" : `, ${local.short}.<tailnet>${TAILNET_SUFFIX}`
+  return `ctrl does not answer to the host "${host}"; it answers to ${names.join(", ")}${tailnet} and to ip literals. set CTRL_HOST to the name you use to reach it`
 }
 
 export function refuseUnsafeRequest(
@@ -141,13 +205,17 @@ export function refuseUnsafeRequest(
   response: ServerResponse,
   pathname: string,
   allowedHosts: readonly string[] = [],
+  local: LocalHostIdentity = defaultLocalHost(),
 ): boolean {
   if (pathname === HEALTH_PATH) return false
-  if (!requestHostAllowed(request, allowedHosts)) {
-    sendJson(response, 403, { error: "host not allowed" })
+  if (!requestHostAllowed(request, allowedHosts, local)) {
+    const host = (headerValue(request, "host") ?? "").trim()
+    const detail = hostRefusalDetail(host, local)
+    if (pathname.startsWith("/api/")) sendJson(response, 403, { error: "host not allowed", host, hint: detail })
+    else sendText(response, 403, detail)
     return true
   }
-  if (!originAllowed(request, allowedHosts)) {
+  if (!originAllowed(request, allowedHosts, local)) {
     sendJson(response, 403, { error: "cross-origin request refused" })
     return true
   }

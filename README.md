@@ -82,6 +82,28 @@
 判据在 `tests/unit/security-headers.test.ts`：四条路径都必须带这三个头，且
 `vendor/mermaid` 的 `.mjs` 必须是 JS 类型。
 
+### Host 白名单（DNS Rebinding 防护）
+
+`src/server/http.ts` 的 `hostnameAllowed` 是唯一判据，`Host` 和 `Origin` 都过它。默认放行：
+
+| 放行 | 说明 |
+| --- | --- |
+| IP 字面量 | `127.0.0.1`、`100.115.91.57`、`[::1]` |
+| `localhost` / `*.localhost` | 本机回环名 |
+| 本机自己的名字 | `os.hostname()` 的短名与 `.local` 名：`zzjs-macbook-pro`、`zzjs-macbook-pro.local` |
+| 本机自己的 MagicDNS 名 | `<短名>.<tailnet>.ts.net`，第一段必须等于本机短名 |
+| `CTRL_HOST` | 用户显式配置的额外名字（或直接写进 `hostNamesAllowed` 的参数） |
+
+其余一律 403：`/api/*` 回 `{error, host, hint}`，页面回纯文本，直接说清被拒的主机名和
+可以用的名字——之前只回一句 `host not allowed`，用户看不出该怎么修。
+
+`.ts.net` 之所以能按短名匹配：这个域由 Tailscale 托管，解析结果只会是 tailnet 节点的地址，
+任何外部人无法让 `<短名>.<任意 tailnet>.ts.net` 解析到对方回环，所以它不是 rebinding 通道；
+反过来，为 MagicDNS 名再要求用户设一次 `CTRL_HOST`，等于把防护的代价推给使用者。
+
+判据在 `tests/unit/csrf-rebind.test.ts`：本机名（短名、`.local`、`<短名>.<tailnet>.ts.net`）
+放行，`evil.example`、`<短名>.evil.example`、`evil-<短名>.<tailnet>.ts.net` 仍拒。
+
 ## 运行
 
 ```bash
