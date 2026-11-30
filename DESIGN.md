@@ -400,12 +400,14 @@ so that a new ceiling has to be argued for instead of typed into a rule.
      out on the timeline row's own grid (`--time-col` plus a body, `--space-2` above and below,
      `--space-3` between columns), its bars the same `.skeleton-line`s, its row count taken from the
      timeline's measured height and capped rather than fixed. It is a sibling of the timeline that
-     the stage places over row 2 — outside the scroll container, not merely out of the flow inside
-     it. That is what makes it safe: it is never part of `scrollHeight`, so the pin that runs before
-     the reveal measures the real rows and nothing else, and it does not travel with the timeline, so
-     the pin cannot carry it out of view. `revealTimeline()` removes it in the same task that clears
-     `is-booting`, so no frame is painted with the placeholder and the content at once and `scrollTop`
-     does not move.
+     the stage places over the row the timeline occupies at that breakpoint — row 2 above 900px,
+     row 1 below it, where the composer takes row 2 — outside the scroll container, not merely
+     out of the flow inside it. A placeholder pinned to a hardcoded row number paints over the
+     composer the moment the stage re-orders. That is what makes it safe: it is never part of
+     `scrollHeight`, so the pin that runs before the reveal measures the real rows and nothing
+     else, and it does not travel with the timeline, so the pin cannot carry it out of view.
+     `revealTimeline()` removes it in the same task that clears `is-booting`, so no frame is painted
+     with the placeholder and the content at once and `scrollTop` does not move.
    A skeleton never shifts layout: the placeholder is gone before the content it stood in for is
    visible, and it contributes no height to the box it covers. This is §8.1's `must never shift
    layout` carrying over from a hover-revealed control to a list that fills in behind a load.
