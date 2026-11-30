@@ -39,6 +39,7 @@ type State = {
   pendingNewCount?: number
   pendingEl?: unknown
   rows?: { day: string | null; date: string; el: object }[]
+  auth?: { locked: boolean; required?: boolean; checked?: boolean; busy?: boolean }
 }
 
 type FakeResizeObserver = {
@@ -137,6 +138,7 @@ function fakes(options: { timeline?: Partial<Timeline>; state?: Partial<State> }
     lastTimelineScrollTop: 0,
     pendingNewCount: 0,
     rows: [],
+    auth: { locked: false },
     ...(options.state || {}),
   }
 
@@ -358,6 +360,9 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "renderWorkers",
     "renderProposals",
     "renderDream",
+    "renderAutonomy",
+    "renderAuth",
+    "refreshAuth",
     "updateHead",
     "updateEmpty",
     "updateLoadEarlier",
@@ -386,6 +391,9 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     () => calls.push("renderWorkers"),
     () => calls.push("renderProposals"),
     () => calls.push("renderDream"),
+    () => calls.push("renderAutonomy"),
+    () => calls.push("renderAuth"),
+    async () => calls.push("refreshAuth"),
     () => calls.push("updateHead"),
     () => calls.push("updateEmpty"),
     () => calls.push("updateLoadEarlier"),

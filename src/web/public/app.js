@@ -5249,6 +5249,7 @@ async function boot() {
   await refreshAuth()
   if (state.auth.locked) {
     booting = false
+    if (state.stickToBottom) scrollToBottom()
     revealTimeline()
     renderAuth()
     return

@@ -4605,27 +4605,6 @@ body {
   }
 }
 
-@media (max-width: 620px) {
-  .setting-main {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-1);
-  }
-
-  .setting-meta {
-    gap: var(--space-1);
-  }
-
-  .bar {
-    min-height: 30px;
-    padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
-  }
-
-  .settings-body {
-    padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
-  }
-}
-
 .autonomy-toggle {
   display: inline-flex;
   align-items: center;
@@ -4948,6 +4927,25 @@ body {
 
   .auth-submit {
     width: 100%;
+  }
+
+  .setting-main {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-1);
+  }
+
+  .setting-meta {
+    gap: var(--space-1);
+  }
+
+  .bar {
+    min-height: 30px;
+    padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .settings-body {
+    padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
   }
 }
 
