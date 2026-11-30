@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { getFocus, upsertFocus } from "../memory/focus.ts"
+import { getFocus, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { FOCUS_OUTCOME_MARKER } from "./scheduler.ts"
 
@@ -19,16 +19,31 @@ export interface FocusOutcomeTarget {
   jobId: string
 }
 
+export const FOCUS_OUTCOME_TEMPLATE_DETAILS = [
+  "一句话证据（改了哪些文件、跑了什么命令、输出是什么）",
+  "还差什么",
+  "为什么做不了",
+] as const
+
 const OUTCOME_LINE = new RegExp(`${FOCUS_OUTCOME_MARKER}\\s*[:：]?\\s*(done|partial|dropped)\\b(.*)$`, "iu")
 
 const DETAIL_PREFIX = /^[\s—–\-:：*]+/u
+
+export function isTemplateOutcomeLine(line: string): boolean {
+  const match = OUTCOME_LINE.exec(line)
+  if (match === null) return false
+  const detail = outcomeDetail(match[2] ?? "")
+  return (FOCUS_OUTCOME_TEMPLATE_DETAILS as readonly string[]).includes(detail)
+}
 
 export function parseFocusOutcome(text: string): FocusOutcomeReading | undefined {
   let reading: FocusOutcomeReading | undefined
   for (const line of text.split("\n")) {
     const match = OUTCOME_LINE.exec(line)
     if (match === null) continue
-    reading = { outcome: match[1].toLowerCase() as FocusOutcome, detail: outcomeDetail(match[2] ?? "") }
+    const candidate = { outcome: match[1].toLowerCase() as FocusOutcome, detail: outcomeDetail(match[2] ?? "") }
+    if (isTemplateOutcomeLine(line)) continue
+    reading = candidate
   }
   return reading
 }
@@ -46,22 +61,48 @@ export function applyFocusOutcome(
   const evidence: FocusEvidence[] = [...(item.evidence ?? []), { kind: "job", id: target.jobId }]
   if (detail !== "") evidence.push(detail)
   if (item.state === "blocked") {
-    return upsertFocus(db, { id: item.id, evidence, source: "agent", now })
+    return transitionFocus(db, {
+      id: item.id,
+      evidence,
+      source: "agent",
+      now,
+      system: true,
+      systemReason: `worker ${target.jobId} reported an outcome on a parked focus`,
+    })
   }
   if (reading.outcome === "done") {
-    return upsertFocus(db, { id: item.id, state: "done", evidence, source: "agent", now })
+    return transitionFocus(db, {
+      id: item.id,
+      state: "done",
+      evidence,
+      source: "agent",
+      now,
+      system: true,
+      systemReason: `worker ${target.jobId} reported done`,
+    })
   }
   if (reading.outcome === "dropped") {
     const reason = detail === "" ? `worker ${target.jobId} 报告做不了` : detail
-    return upsertFocus(db, { id: item.id, state: "dropped", reason, evidence, source: "agent", now })
+    return transitionFocus(db, {
+      id: item.id,
+      state: "dropped",
+      reason,
+      evidence,
+      source: "agent",
+      now,
+      system: true,
+      systemReason: `worker ${target.jobId} reported dropped`,
+    })
   }
   const text = partialText(item.text, detail)
-  return upsertFocus(db, {
+  return transitionFocus(db, {
     id: item.id,
     state: "open",
     evidence,
     source: "agent",
     now,
+    system: true,
+    systemReason: `worker ${target.jobId} reported partial`,
     ...(text === item.text ? {} : { text }),
   })
 }

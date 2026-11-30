@@ -636,7 +636,7 @@ test("focus_set creates, edits and never throws", async () => {
     assert.ok(id, `unexpected output: ${created.output}`)
     assert.match(created.output, /修窗口$/)
 
-    const moved = await tool.execute({ id, state: "doing" }, context)
+    const moved = await tool.execute({ id, state: "doing", evidence: ["开工了"] }, context)
     assert.match(moved.output, /^\[doing\] /)
     assert.equal(getFocus(opened.db, id ?? "")?.state, "doing")
 

@@ -1,0 +1,149 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import {
+  FocusError,
+  completeFocus,
+  getFocus,
+  transitionFocus,
+  upsertFocusStrict,
+} from "../../src/memory/focus.ts"
+import { createFocusSetTool } from "../../src/memory/tools.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+const context = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
+
+function db() {
+  return openMemoryDb(":memory:")
+}
+
+function review(db: ReturnType<typeof openMemoryDb>, id = "foc-review"): void {
+  upsertFocusStrict(db, { id, text: "活干完了等复核", accept: "复核通过", state: "open" })
+  upsertFocusStrict(db, { id, state: "review" })
+}
+
+function parked(db: ReturnType<typeof openMemoryDb>, id = "foc-parked"): void {
+  upsertFocusStrict(db, {
+    id,
+    text: "等前置",
+    accept: "前置做完",
+    state: "blocked",
+    why: "等前置",
+    blockedBy: [{ kind: "signal", name: "deploy", until: "2026-11-01T00:00:00.000Z" }],
+  })
+}
+
+function codeOf(run: () => unknown): { code?: string; message?: string } {
+  try {
+    run()
+  } catch (error) {
+    if (error instanceof FocusError) return { code: error.code, message: error.message }
+    return { code: "unexpected", message: error instanceof Error ? error.message : String(error) }
+  }
+  return {}
+}
+
+test("an agent caller cannot skip the transition table", () => {
+  const opened = db()
+  try {
+    review(opened)
+    const skipped = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "doing" }))
+    assert.equal(skipped.code, "illegal-transition", skipped.message)
+    assert.match(String(skipped.message), /from review to doing/u)
+    assert.equal(getFocus(opened, "foc-review")?.state, "review", "a refused move writes nothing")
+
+    const bare = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "done" }))
+    assert.equal(bare.code, "missing-field", "done still needs evidence")
+    assert.match(String(bare.message), /evidence/u)
+  } finally {
+    opened.close()
+  }
+})
+
+test("a system caller passes only when it states why, and keeps the same table otherwise", () => {
+  const opened = db()
+  try {
+    review(opened)
+    const unnamed = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "done", system: true }))
+    assert.equal(unnamed.code, "missing-field", "system without a reason is not a bypass")
+    assert.equal(getFocus(opened, "foc-review")?.state, "review")
+
+    const settled = transitionFocus(opened, {
+      id: "foc-review",
+      state: "done",
+      system: true,
+      systemReason: "worker job-1 reported done",
+    })
+    assert.equal(settled.state, "done")
+    assert.equal(settled.why, undefined, "landing done clears the park note")
+    assert.deepEqual(settled.blockedBy, undefined, "landing done clears the refs")
+  } finally {
+    opened.close()
+  }
+})
+
+test("clearing a blockage needs evidence, whatever shape the empty list takes", () => {
+  const opened = db()
+  try {
+    parked(opened)
+    const bare = codeOf(() => transitionFocus(opened, { id: "foc-parked", blockedBy: [] }))
+    assert.equal(bare.code, "missing-field", "an explicit empty list is a clear")
+    assert.match(String(bare.message), /evidence/u)
+    assert.equal(getFocus(opened, "foc-parked")?.blockedBy?.length, 1, "the refused clear keeps the ref")
+
+    const flagged = codeOf(() => transitionFocus(opened, { id: "foc-parked", clearBlockedBy: true }))
+    assert.equal(flagged.code, "missing-field")
+
+    const cleared = transitionFocus(opened, {
+      id: "foc-parked",
+      clearBlockedBy: true,
+      evidence: ["deploy 已经上线"],
+    })
+    assert.deepEqual(cleared.blockedBy, undefined)
+    assert.equal(cleared.state, "blocked", "clearing the refs is not a state move")
+  } finally {
+    opened.close()
+  }
+})
+
+test("focus_set goes through the same machine as the rest of the tooling", async () => {
+  const opened = db()
+  try {
+    review(opened)
+    const tool = createFocusSetTool({ db: opened })
+    const skipped = await tool.execute({ id: "foc-review", state: "doing" }, context)
+    assert.match(String(skipped.output), /cannot move focus foc-review from review to doing/u)
+    assert.equal(getFocus(opened, "foc-review")?.state, "review")
+
+    const done = await tool.execute(
+      { id: "foc-review", state: "done", evidence: ["npm test 全绿"] },
+      context,
+    )
+    assert.match(String(done.output), /^\[done\] /u, done.output)
+    assert.deepEqual(getFocus(opened, "foc-review")?.evidence, ["npm test 全绿"])
+  } finally {
+    opened.close()
+  }
+})
+
+test("every state-changing path in focus.ts and focus_set funnels through transitionFocus", () => {
+  const source = readFileSync(path.join(repoRoot, "src/memory/focus.ts"), "utf8")
+  const tools = readFileSync(path.join(repoRoot, "src/memory/tools.ts"), "utf8")
+  const body = (name: string): string => {
+    const start = source.indexOf(`function ${name}(`)
+    assert.ok(start >= 0, `${name} must exist`)
+    const rest = source.slice(start + 1)
+    const next = rest.indexOf("\nfunction ")
+    return next < 0 ? rest : rest.slice(0, next)
+  }
+  for (const name of ["completeFocus", "settleDispatchTicket", "settleDeadDependencies", "writeReconciledTicket"]) {
+    assert.match(body(name), /transitionFocus\(/u, `${name} must go through transitionFocus`)
+  }
+  assert.match(body("reconcileTickets"), /writeReconciledTicket\(/u, "reconcileTickets writes through the same funnel")
+  assert.match(tools, /transitionFocus/u, "focus_set routes its updates through transitionFocus")
+  assert.equal(source.includes("UPDATE focus SET state"), false, "no raw state write is left in focus.ts")
+})

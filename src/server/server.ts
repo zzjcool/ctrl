@@ -9,15 +9,23 @@ import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.t
 import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
+import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
-import { countRunning, listJobs, readJobLog, readJobMeta, recordDelegateWorktree } from "../jobs/store.ts"
+import {
+  countRunning,
+  isJobActiveOnDisk,
+  listJobs,
+  readJobLog,
+  readJobMeta,
+  readJobOutcome,
+  recordDelegateWorktree,
+} from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
 import {
-  MAX_FOCUS_LIMIT,
   attachTicketJob,
   backfillDispatchTickets,
   claimTicketForDispatch,
@@ -27,6 +35,7 @@ import {
   isStale,
   listFocus,
   listFocusForPrompt,
+  listSchedulableFocus,
   noteFocusExhausted,
   openFocusCount,
   reconcileTickets,
@@ -566,7 +575,13 @@ export interface JobFocusSettleInput {
 export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefined {
   const { db, agentHome, job } = input
   const focusId = job.focusId
-  if (db === undefined || focusId === undefined || focusId.trim() === "") return undefined
+  if (db === undefined) return undefined
+  syncJobRecord(db, jobRecordFromView(job))
+  if (focusId === undefined || focusId.trim() === "") return undefined
+  const outcome = readJobOutcome(agentHome, job.id)
+  if (outcome !== undefined) {
+    return applyFocusOutcome(db, { focusId, jobId: job.id }, { outcome: outcome.state, detail: outcome.detail })
+  }
   const log = readJobLog(agentHome, job.id, { full: true })
   const reading = parseFocusOutcome(log.text)
   if (reading !== undefined) return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
@@ -976,7 +991,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ctx.scheduler = createScheduler(
       {
         now: () => Date.now(),
-        listFocus: () => withDb(memory, [] as FocusItem[], (db) => listFocus(db, { limit: MAX_FOCUS_LIMIT })),
+        listFocus: () => withDb(memory, [] as FocusItem[], (db) => listSchedulableFocus(db)),
         resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
         turnRunning: () => ctx.turns.isRunning(LOG_ID),
         jobRunning: () => {
@@ -1102,7 +1117,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           })
         },
         selfEditBusy: () => ctx.selfEdit.busy,
-        jobAlive: (jobId) => runner.liveJobIds().has(jobId),
+        jobAlive: (jobId) => runner.liveJobIds().has(jobId) || isJobActiveOnDisk(ensured.home, jobId),
       },
       {
         debounceMs: () =>

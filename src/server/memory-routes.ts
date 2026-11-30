@@ -181,6 +181,8 @@ async function handleFocusRoot(
         ...(typeof body.why === "string" ? { why: body.why } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
         ...(typeof body.parent === "string" ? { parent: body.parent } : {}),
+        ...(typeof body.dispatch_kind === "string" ? { dispatchKind: body.dispatch_kind } : {}),
+        ...(typeof body.repo === "string" ? { repo: body.repo } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
         source: "user",
