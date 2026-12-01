@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, test } from "node:test"
 import {
   MAX_PENDING_ATTEMPTS,
@@ -206,4 +208,11 @@ test("a successful retry clears its entry even though it ran with the replay lab
   enqueuePendingTurn(home, { text: "网络断了那条", origin: "turn", error: "fetch failed" })
   dropPendingTurn(home, replayText("网络断了那条"))
   assert.equal(listPendingTurns(home).length, 0)
+})
+
+test("the retry loop is the one place that labels a replay", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+  const server = readFileSync(path.join(root, "src/server/server.ts"), "utf8")
+  assert.match(server, /runTurn\(ctx, log, replayText\(turn\.text\)/, "a retried turn is delivered through replayText")
+  assert.doesNotMatch(server, /runTurn\(ctx, log, turn\.text,/, "no path hands the stored text over unlabelled")
 })
