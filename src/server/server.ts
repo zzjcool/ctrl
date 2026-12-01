@@ -1463,6 +1463,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
 
   try {
     const log = openSession(LOG_ID, { home: ctx.agentHome })
+    if (log.turnAck() === undefined) log.markTurnAck(log.lastSeq())
     const lost = lostTurn({ ack: log.turnAck(), lastUser: log.lastUserEvent(), queued: listPendingTurns(ctx.agentHome) })
     if (lost !== undefined) {
       const queued = enqueueInterruptedTurn(ctx.agentHome, { text: lost.text, origin: "turn", error: LOST_TURN_ERROR })
