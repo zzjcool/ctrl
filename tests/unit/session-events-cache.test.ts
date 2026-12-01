@@ -767,7 +767,7 @@ test("the repaired page matches the window statement at every cursor and still s
   assert.equal(eventsReadStats().window.reads, 1, "no cursor here needed the window statement")
 })
 
-test("a page read that keeps missing the snapshot is throttled, so an outside writer cannot turn every poll into a whole-table replay", async () => {
+test("an outside writer cannot turn every poll into a whole-table replay", async () => {
   const { home, session } = await seededHome()
   seed(session, 20)
   __resetAgentSessionCacheForTests()
@@ -783,7 +783,8 @@ test("a page read that keeps missing the snapshot is throttled, so an outside wr
   const stats = eventsReadStats()
   const allowed = 1 + Math.floor(elapsed / 1000)
   assert.ok(stats.full.reads <= allowed, `${stats.full.reads} whole-table replays in ${elapsed}ms, so a repair happened more than once per second`)
-  assert.ok(stats.window.reads >= 2, `the throttled polls answer through the window statement, saw ${stats.window.reads}`)
+  assert.equal(stats.window.reads, 1, "an outside touch never sends a poll back to the window statement")
+  assert.ok(stats.full.reads + stats.window.reads <= 1 + allowed, "the polls are answered from the snapshot")
 })
 
 test("the shared Session map is bounded so a process that reads many session ids cannot grow its snapshot cache without limit", async () => {

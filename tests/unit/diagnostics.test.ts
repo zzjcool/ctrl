@@ -214,7 +214,7 @@ test("the slow op snapshot keeps a bounded top list per op", () => {
   assert.equal(slowOpSnapshot().total, 0)
 })
 
-test("collectDiagnostics aggregates all eight health sections", async () => {
+test("collectDiagnostics aggregates every health section", async () => {
   const db = openMemoryDb(":memory:")
   const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-"))
   try {
@@ -232,6 +232,7 @@ test("collectDiagnostics aggregates all eight health sections", async () => {
     assert.deepEqual(Object.keys(snapshot).sort(), [
       "days",
       "dreams",
+      "eventReads",
       "flakes",
       "generatedAt",
       "git",
