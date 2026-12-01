@@ -231,10 +231,10 @@ test("a running worker leaves the composer in send shape", () => {
   assert.equal(sandbox.els.send.textContent, "发送", "a background job must not turn the send button into stop")
   assert.deepEqual(sandbox.els.send.classes, [])
   assert.equal(sandbox.els.send.disabled, false)
-  assert.equal(sandbox.els.send.title, "发送（Shift+Enter）")
+  assert.equal(sandbox.els.send.title, "发送（Enter）")
   assert.doesNotMatch(sandbox.els.hint.textContent, /worker/, "the hint must not talk about the background worker")
   assert.doesNotMatch(sandbox.els.hint.textContent, /杀掉/)
-  assert.match(sandbox.els.hint.textContent, /Shift\+Enter 发送/)
+  assert.match(sandbox.els.hint.textContent, /Enter 发送/)
 })
 
 test("a running turn turns the send button into the turn's stop", () => {

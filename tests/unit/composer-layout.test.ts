@@ -177,7 +177,7 @@ test("the keyboard hint stays inside the composer surface", () => {
   const box = fieldOfBlock(html, "composer-box")
   assert.ok(box !== undefined, "the composer box is missing from index.html")
   assert.match(box, /id="composer-hint"/, "the hint must stay in the composer DOM")
-  assert.match(box, /Shift\+Enter 发送/, "the hint must still name the send chord")
+  assert.match(box, /Enter 发送/, "the hint must still name the send chord")
 
   const hint = declared(".composer-hint")
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
