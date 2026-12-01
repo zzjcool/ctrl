@@ -278,7 +278,7 @@ function renderAssistant(
     const empty = new FakeNode("div")
     return { row: empty, body: empty, painted: () => false }
   }
-  const body = record.el.children[1] ?? new FakeNode("div")
+  const body = record.el.children.find((child) => child.className.split(" ").includes("row-body")) ?? new FakeNode("div")
   return {
     row: record.el,
     body,
