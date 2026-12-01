@@ -483,8 +483,12 @@ a code fence gives its text (`--space-3`, on the embed box, never on the page), 
 gets no client chrome — no border around the frame, no heading, no second surface. The reader's
 markup therefore starts at the first container level inside `.row-body`, so a page that draws its
 own boxes does not nest a box in a box (§1.1) — the client has not drawn the outer one. The frame
-opens one 64px row tall (`--space-8`) so the transcript does not jump when the first height report
-arrives.
+opens one 64px row tall (`--space-8`), invisible until the document reports a height of its own, and
+settles into that height at `--motion-base` while it fades in at `--motion-fast` (§8.5). A full
+card is several hundred pixels taller than the opening row and its report lands a few frames after
+the frame is created, so writing the number in one assignment dropped the transcript below it by
+that distance between two frames. The settling row covers that distance at the structural register
+instead, and the frame is never shown holding a document that is still arriving.
 
 The source is the message text and nothing else. There is no route that serves embedded HTML, no
 column that stores it, and no second fetch: `markdown.js` recognises a *closed* fence and emits a
@@ -518,7 +522,9 @@ The sandbox is fixed and the payload cannot reach it:
    writes it on that one frame, capped at 12000px, and only when the message comes from that frame's
    own `contentWindow` and token. A height that follows content is measured, not designed, so it is
    the one length in the client allowed off the 4px grid (§5). It is written on the `iframe` element
-   as an inline property and never becomes a token, a padding or a margin.
+   as an inline property and never becomes a token, a padding or a margin. The frame carries
+   `data-html-measured` from the first number onward, and that attribute is what ends the invisible
+   opening state above.
 4. `srcdoc` is the one markup-string sink in the client, and it is written down as one:
    `tests/unit/design-guard.test.ts` scans `html.js` for `innerHTML`, `outerHTML`,
    `insertAdjacentHTML`, `document.write` and `srcdoc`, and only a literal entry with a written

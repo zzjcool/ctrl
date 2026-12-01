@@ -12,6 +12,7 @@ const HTML_CACHE_LIMIT = 200
 const HTML_NOTE_CLASS = "fence-note disclosure-label"
 const HTML_REFUSED_NOTE = "这个内嵌页面没有拿到沙箱，已按原文显示"
 const HTML_FRAME_CLASS = "html-frame"
+const HTML_MEASURED = "data-html-measured"
 const HTML_CSS_VALUE = /^[#A-Za-z0-9(),.%\s"'+-]{1,160}$/
 
 const HTML_POLICY = [
@@ -181,6 +182,7 @@ function htmlResize(frame, value) {
   if (htmlLastHeight.get(frame) === applied) return false
   htmlLastHeight.set(frame, applied)
   frame.style.height = `${applied}px`
+  frame.setAttribute(HTML_MEASURED, "true")
   return true
 }
 

@@ -859,6 +859,40 @@ test("the skeleton line stands still under prefers-reduced-motion", () => {
   )
 })
 
+test("an embedded card settles into its measured height instead of snapping the transcript", () => {
+  const declarations = scanCssDeclarations(requirePublic("styles.css"))
+  const own = (selector: string, property: string, inside?: string) =>
+    declarations
+      .filter((declaration) => declaration.property === property)
+      .filter((declaration) => (declaration.ancestors[declaration.ancestors.length - 1] ?? "") === selector)
+      .filter((declaration) =>
+        inside === undefined
+          ? !declaration.ancestors.some((ancestor) => ancestor.startsWith(MOTION_OFF_SWITCH))
+          : declaration.ancestors.includes(inside),
+      )
+      .map((declaration) => declaration.value)
+  const frame = ".fence-html .html-frame"
+  assert.deepEqual(
+    own(frame, "transition"),
+    ["height var(--motion-base) ease-out, opacity var(--motion-fast) ease"],
+    "§8.5: a row settling is the structural register and the fade in is the fast one",
+  )
+  assert.deepEqual(own(frame, "opacity"), ["0"], "a frame its document has not measured is not shown")
+  assert.deepEqual(own(frame, "pointer-events"), ["none"], "an invisible frame must not eat a click")
+  assert.deepEqual(own(`${frame}[data-html-measured="true"]`, "opacity"), ["1"])
+  assert.deepEqual(own(`${frame}[data-html-measured="true"]`, "pointer-events"), ["auto"])
+  assert.deepEqual(
+    own(frame, "transition", "@media (prefers-reduced-motion: reduce)"),
+    ["none"],
+    "the row settles in one step when the user asks for less motion",
+  )
+  assert.match(
+    requirePublic("html.js"),
+    /const HTML_HEIGHT_LIMIT = 12000\n/,
+    "the cap on a document's own height is a safety bound, not part of the reveal",
+  )
+})
+
 test("a text glyph standing in for an icon is reported with its line", () => {
   const markup = fixtureSource(
     "icons.html",

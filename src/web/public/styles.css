@@ -838,6 +838,14 @@ body {
   width: 100%;
   height: var(--space-8);
   border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: height var(--motion-base) ease-out, opacity var(--motion-fast) ease;
+}
+
+.fence-html .html-frame[data-html-measured="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .fence-html[data-html-state="invalid"] {
@@ -3947,6 +3955,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .pending-icon {
     animation: none;
+  }
+
+  .fence-html .html-frame {
+    transition: none;
   }
 }
 
