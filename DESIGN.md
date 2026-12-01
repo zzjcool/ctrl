@@ -114,12 +114,13 @@ panels 16, mobile sheets 20, drawers and dialogs 24, full-page overlays 40. No
 half-circle avatars, no `50%` pills, no value outside the scale.
 
 The composer is 24 (`--radius-lg`) above 900px, not 40. It was a 40px capsule while it held one
-line of text and a floating pair of buttons; it now holds three stacked bands — the run panel, the
-input row and the queue — and a 40px corner on a box whose first band is 38px tall draws a capsule
-with a lid, not a field. 24 is the drawer's rung, and the drawer is the same shape: a surface that
-arrived over the page and has three things stacked in it. The ring the spinner draws is `--radius-lg`
-on a 12px box: radius clamps to half the side, which is how a circle is stated with a token — a
-literal `50%` is what this section forbids, and the guard reads the declaration, not the box.
+line of text and a floating pair of buttons; it now holds three stacked bands — the run panel,
+the field with its toolbar under it and the queue — and a 40px corner on a box whose first band is
+38px tall draws a capsule with a lid, not a field. 24 is the drawer's rung, and the drawer is the
+same shape: a surface that arrived over the page and has three things stacked in it. The ring the
+spinner draws is `--radius-lg` on a 12px box: radius clamps to half the side, which is how a circle
+is stated with a token — a literal `50%` is what this section forbids, and the guard reads the
+declaration, not the box.
 
 Below 900px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
 not a control (8) and not a row (12); it is not 24 either, because the reasoning above borrows the
@@ -154,13 +155,24 @@ control floating in 5px bands, 36 would crop it, and the height the user signed 
 (§8.5). The control is measured by its band, not by the grid: its `min-height` is the 30px that
 makes the panel's arithmetic come out.
 
+The toolbar is the second band that is stated instead of gridded: 42px, the 40px image control and
+the 40px send control on one line with 1px of air above and below. 40 would sit the controls flush
+against both of the band's edges, and 44 is the phone's number (below 620px the band takes the same
+44 its own controls do, and the panel grows to 42 so the field, the toolbar and the 44px controls
+agree). The bands carry the inset — the field band is `--space-3` on all four sides, the box itself
+writes `padding: 0` — which is why nothing inside the box needs a number that reserves room for
+something else. The phone drops the field band to `--space-2`; the field is close enough to the
+box's edge there that a 12px inset would read as a second frame.
+
 The send button's 76px is a floor, not a width. Its content is a 24px arrow, one 4px gap and the
-word, so 12px padding and a 1px edge on each side leave a 50px content box against the 56px that
+word, so 12px padding leaves a 50px content box against the 56px that
 排队 needs — which is how the word ended up painted across the button's own padding. So the rule is `min-width`
 and the label carries `2.5em` of its own — 35px against the 28px both words take — which makes the
-button 89px in either state and 发送 → 排队 not a jump. The input's right padding is what pays for
-it: 152px, the 141px strip (12px inset, 89px button, two 4px gaps, the 32px image control) with 11px
-to spare, so typed text still stops before the buttons.
+button 89px in either state and 发送 → 排队 not a jump. The floor costs the field nothing: the
+toolbar is its own band under the field (§5), so typed text stops where the field's own 4px inset
+stops and the send control closes the band's right end with `margin-left: auto`. Under 620px the
+label leaves the button, which is what lets the control be the same 44x44 square as the image
+control beside it.
 
 Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
@@ -356,7 +368,7 @@ control (详情, 收起, 恢复默认) may carry its word at micro. The row rese
 actions (§5), and 14px body text does not fit a 24px box with room to breathe; the box is the
 affordance and the word is its name, not a label for data elsewhere on the row. The other is the
 composer's run panel and its queue bar: those are machine status lines — a stage name, a duration, a
-rate, a queued line — read as one status line rather than as prose, on one 38px row beside the
+rate, a queued line — read as one status line rather than as prose, on one 38px row above the
 input, and 12px is what keeps them from competing with the message being typed under them. They are
 set in `--font-sans` at `--fg-muted`, not in mono at the faintest grey: these words are the interface
 telling you what it is doing, and mono at `--fg-faint` reads as a terminal log that leaked into the
