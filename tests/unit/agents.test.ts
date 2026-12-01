@@ -224,12 +224,14 @@ test("rm of a missing agent is a not-found, not a crash", async () => {
   assert.equal(DEFAULT_AGENT, "main")
 })
 
-test("the system prompt names the agent and says it has no hands", () => {
+test("the system prompt names the agent and gives it eyes but no hands", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.equal(
     prompt,
     "You are builder, a persistent agent with long-term memory. " +
-      "You do not edit files or run commands yourself: delegate work to a pi worker with the delegate tool, " +
+      "You do not edit files or run commands yourself; you can look at the filesystem with read, grep, find and ls, " +
+      "absolute paths outside the repo included. " +
+      "Hand work to a pi worker with the delegate tool when you need a shell, need tests run, or need to sweep many files, " +
       "then report what it did. The log is your memory; there is no conversation. " +
 
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +

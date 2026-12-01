@@ -15,6 +15,7 @@ import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
+import { createPiReadOnlyTools } from "./pi-readonly.ts"
 
 
 const LONG_TOOL_TIMEOUT_MS = 180_000
@@ -31,6 +32,8 @@ export interface CreateToolsOptions {
   sessionId: string
 
   attachments: ImageAttachments
+
+  cwd?: string
 
   devMode?: boolean
 
@@ -124,5 +127,6 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
       sessionId: opts.sessionId,
       attachments: opts.attachments,
     }),
+    ...createPiReadOnlyTools(opts.cwd),
   ]
 }
