@@ -469,3 +469,42 @@ test("the composer input stays at 16px above the narrow breakpoint too", () => {
     `.composer-input is ${fontSize}px outside the narrow media query; iPhone landscape is wider than the breakpoint, so iOS zooms below 16px`,
   )
 })
+
+test("the running placeholder fits one line in the phone's field", () => {
+  const phone = 390
+  const fontSize = firstPx(baseDeclarationsFor(".composer-input"), "font-size")
+  assert.equal(fontSize, 16, `a full-width character is one em of the field's type, and the field is ${fontSize}px`)
+  const pageEdge = firstPx(narrowDeclarationsFor(".composer"), "padding-left")
+  const bandEdge = firstPx(narrowDeclarationsFor(".composer-line"), "padding")
+  const fieldEdge = firstPx(baseDeclarationsFor(".composer-input"), "padding")
+  assert.ok(
+    pageEdge !== undefined && bandEdge !== undefined && fieldEdge !== undefined,
+    `the phone field's three insets are ${pageEdge}x${bandEdge}x${fieldEdge}px`,
+  )
+  const contentWidth = phone - 2 * (pageEdge + bandEdge + fieldEdge)
+  const room = Math.floor(contentWidth / fontSize)
+  assert.equal(contentWidth, 334, `the phone field's content box is ${contentWidth}px wide; the measured field is 334px`)
+  assert.equal(room, 20, `a ${contentWidth}px field holds ${room} full-width characters; one line is 20 characters`)
+  const match = /els\.input\.placeholder\s*=\s*running\s*\?\s*"([^"]*)"/.exec(appJs)
+  assert.ok(match, "app.js must set the running placeholder")
+  const runningText = String(match[1])
+  const length = [...runningText].length
+  assert.ok(
+    length <= room,
+    `the running placeholder is ${length} characters and the phone's field holds ${room}: "${runningText}" wraps, and the second line lands on a field only one line tall`,
+  )
+})
+
+test("the phone toolbar sits under the field in the flow, not over it", () => {
+  const pinned: string[] = []
+  for (const declaration of narrowDeclarationsFor(".composer-row")) {
+    for (const match of declaration.matchAll(/(?:^|;)\s*(position|top|left|right|bottom)\s*:\s*([^;]+)/g)) {
+      pinned.push(`${match[1]}: ${String(match[2]).trim()}`)
+    }
+  }
+  assert.deepEqual(
+    pinned,
+    [],
+    `the phone toolbar is offset out of the flow (${pinned.join(", ")}); a toolbar lifted over the field paints across its second line`,
+  )
+})
