@@ -113,13 +113,20 @@ in the commit message — do not quietly break it.
 panels 16, mobile sheets 20, drawers and dialogs 24, full-page overlays 40. No
 half-circle avatars, no `50%` pills, no value outside the scale.
 
-The composer is 24 (`--radius-lg`), not 40. It was a 40px capsule while it held one line of text
-and a floating pair of buttons; it now holds three stacked bands — the run panel, the input row and
-the queue — and a 40px corner on a box whose first band is 38px tall draws a capsule with a lid,
-not a field. 24 is the drawer's rung, and the drawer is the same shape: a surface that arrived over
-the page and has three things stacked in it. The ring the spinner draws is `--radius-lg` on a 12px
-box: radius clamps to half the side, which is how a circle is stated with a token — a literal `50%`
-is what this section forbids, and the guard reads the declaration, not the box.
+The composer is 24 (`--radius-lg`) above 900px, not 40. It was a 40px capsule while it held one
+line of text and a floating pair of buttons; it now holds three stacked bands — the run panel, the
+input row and the queue — and a 40px corner on a box whose first band is 38px tall draws a capsule
+with a lid, not a field. 24 is the drawer's rung, and the drawer is the same shape: a surface that
+arrived over the page and has three things stacked in it. The ring the spinner draws is `--radius-lg`
+on a 12px box: radius clamps to half the side, which is how a circle is stated with a token — a
+literal `50%` is what this section forbids, and the guard reads the declaration, not the box.
+
+Below 900px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
+not a control (8) and not a row (12); it is not 24 either, because the reasoning above borrows the
+drawer's rung for a surface that arrived over the page, and the phone composer never arrives — it
+is the page (§1). §1.1 already strips its border, its shadow and its blur at that width; a 24px
+corner on a fill is the drawer's shape drawn around a box that no longer floats, and the rung has to
+move with the material or the corner claims an elevation nothing else in the rule provides.
 
 20 is the one rung added for the phone sheet (`--radius-sheet`). It is not 16 because the sheet is
 full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
@@ -202,10 +209,14 @@ its own icon.
 
 The composer on a phone is a filled field, not an outlined one: `border: 0` and
 `color-mix(in srgb, var(--fg) 5%, var(--bg))`, deepening to 7% on `:focus-within`, with the
-composer's own `border-top` removed so the field sits on the page. §1.1 forbids a container inside a
-container, and a bordered input inside a bordered composer inside the page is exactly that; §1.4 says
-hierarchy does not come from borders or backgrounds. A 5% mix is one soft step of lightness — it
-marks where to type without drawing a second box and without spending the accent on a surface.
+composer's own `border-top` removed so the field sits on the page. The same rule drops the card
+with the corner: no `box-shadow`, no `backdrop-filter`, and no `transition` either, because the two
+properties that transition used to carry — `border-color` and `box-shadow` — are the ones the rule
+just took away, and the corner falls to the panel's 16 in that same breath (§4). §1.1 forbids a
+container inside a container, and a bordered input inside a bordered composer inside the page is
+exactly that; §1.4 says hierarchy does not come from borders or backgrounds. A 5% mix is one soft
+step of lightness — it marks where to type without drawing a second box and without spending the
+accent on a surface.
 
 An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
 phone, never five: the label and its control share one line (a two column grid, control on the

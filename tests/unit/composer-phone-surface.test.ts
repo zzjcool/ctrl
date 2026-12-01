@@ -1,0 +1,185 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const design = readFileSync(path.join(repoRoot, "DESIGN.md"), "utf8")
+
+type Block = { query: string; body: string }
+type Rule = { selectors: string[]; declarations: string }
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "")
+}
+
+function normalize(selector: string): string {
+  return selector.replace(/\s+/g, " ").trim()
+}
+
+function mediaBlocks(source: string): Block[] {
+  const blocks: Block[] = []
+  const opener = /@media\s*([^{]+)\{/g
+  for (let match = opener.exec(source); match; match = opener.exec(source)) {
+    let depth = 1
+    let index = opener.lastIndex
+    while (index < source.length && depth > 0) {
+      if (source[index] === "{") depth += 1
+      else if (source[index] === "}") depth -= 1
+      index += 1
+    }
+    blocks.push({ query: match[1].trim(), body: source.slice(opener.lastIndex, index - 1) })
+    opener.lastIndex = index
+  }
+  return blocks
+}
+
+function withoutMediaBlocks(source: string): string {
+  let out = ""
+  let cursor = 0
+  const opener = /@media\s*[^{]+\{/g
+  for (let match = opener.exec(source); match; match = opener.exec(source)) {
+    let depth = 1
+    let index = opener.lastIndex
+    while (index < source.length && depth > 0) {
+      if (source[index] === "{") depth += 1
+      else if (source[index] === "}") depth -= 1
+      index += 1
+    }
+    out += source.slice(cursor, match.index)
+    cursor = index
+    opener.lastIndex = index
+  }
+  return out + source.slice(cursor)
+}
+
+function rules(body: string): Rule[] {
+  const parsed: Rule[] = []
+  const rule = /([^{}]+)\{([^{}]*)\}/g
+  for (let match = rule.exec(body); match; match = rule.exec(body)) {
+    const declarations = match[2]
+    if (declarations === undefined) continue
+    parsed.push({
+      selectors: match[1].split(",").map(normalize).filter((selector) => selector.length > 0),
+      declarations,
+    })
+  }
+  return parsed
+}
+
+function mediaBlock(query: string): Block {
+  const wanted = query.replace(/\s+/g, "")
+  const block = mediaBlocks(stripComments(styles)).find(
+    (entry) => entry.query.replace(/\s+/g, "") === wanted,
+  )
+  assert.ok(block !== undefined, `the @media ${query} block is missing`)
+  return block
+}
+
+function declarationsFor(selector: string, body: string): string[] {
+  const found: string[] = []
+  for (const rule of rules(body)) {
+    if (rule.selectors.includes(selector)) found.push(rule.declarations.replace(/\s+/g, " ").trim())
+  }
+  return found
+}
+
+function baseDeclarationsFor(selector: string): string[] {
+  return declarationsFor(selector, withoutMediaBlocks(stripComments(styles)))
+}
+
+function declarationValue(declarations: string[], property: string): string | undefined {
+  const pattern = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`)
+  for (const declaration of declarations) {
+    const match = pattern.exec(declaration)
+    if (match?.[1] !== undefined) return match[1].trim()
+  }
+  return undefined
+}
+
+const radiusTokens = (() => {
+  const found = new Map<string, number>()
+  for (const match of stripComments(styles).matchAll(/(--radius-[a-z0-9-]+)\s*:\s*(\d+(?:\.\d+)?)px\s*;/g)) {
+    found.set(match[1], Number(match[2]))
+  }
+  return found
+})()
+
+const RADIUS_STEPS = [8, 12, 16, 20, 24, 40]
+
+function resolvedRadius(declarations: string[]): number | undefined {
+  const value = declarationValue(declarations, "border-radius")
+  if (value === undefined) return undefined
+  const token = /var\((--radius-[a-z0-9-]+)\)/.exec(value)
+  if (token !== null) return radiusTokens.get(token[1])
+  const px = /(\d+(?:\.\d+)?)px/.exec(value)
+  return px?.[1] === undefined ? undefined : Number(px[1])
+}
+
+function composerBoxSelectorsIn(block: Block): Rule[] {
+  return rules(block.body).filter((rule) =>
+    rule.selectors.some((selector) => selector.includes(".composer-box")),
+  )
+}
+
+const phoneBox = declarationsFor(".composer .composer-box", mediaBlock("(max-width: 900px)").body)
+
+test("the phone composer is one flat surface, stated in one rule", () => {
+  assert.equal(phoneBox.length, 1, `.composer .composer-box must be declared once inside @media (max-width: 900px), got: ${phoneBox.join(" | ")}`)
+
+  const flat: Array<[string, string]> = [
+    ["border", "0"],
+    ["box-shadow", "none"],
+    ["backdrop-filter", "none"],
+    ["-webkit-backdrop-filter", "none"],
+    ["transition", "none"],
+  ]
+  for (const [property, expected] of flat) {
+    const value = declarationValue(phoneBox, property)
+    assert.equal(value, expected, `phone .composer-box must declare ${property}: ${expected} — a field with no elevation keeps no elevated affordance, got: ${phoneBox.join(" | ")}`)
+  }
+})
+
+test("the phone composer's corner drops with the card instead of outliving it", () => {
+  const phone = resolvedRadius(phoneBox)
+  const desktop = resolvedRadius(baseDeclarationsFor(".composer-box"))
+
+  assert.equal(desktop, 24, `the composer above 900px keeps the drawer rung, got: ${baseDeclarationsFor(".composer-box").join(" | ")}`)
+  assert.ok(phone !== undefined, `phone .composer-box must state its own border-radius, got: ${phoneBox.join(" | ")}`)
+  assert.ok(RADIUS_STEPS.includes(phone), `phone .composer-box radius ${phone}px must stay on the radius scale ${RADIUS_STEPS.join("/")}`)
+  assert.notEqual(phone, desktop, "a box that gave up its border, shadow and blur cannot keep the drawer's corner")
+  assert.ok(phone < desktop, `the phone field takes a rung below the card's ${desktop}px, got: ${phone}px`)
+  assert.equal(phone, 16, `the phone field is the panel rung (--radius-md), got: ${phone}px`)
+  assert.match(phoneBox.join(" "), /border-radius:\s*var\(--radius-md\)/, `the phone radius must be the token, not a literal, got: ${phoneBox.join(" | ")}`)
+})
+
+test("nothing inside the 900px block hands the composer its card back", () => {
+  const block = mediaBlock("(max-width: 900px)")
+  const offenders: string[] = []
+  for (const rule of composerBoxSelectorsIn(block)) {
+    for (const declaration of rule.declarations.split(";").map((entry) => entry.trim()).filter((entry) => entry.length > 0)) {
+      const [property = "", rawValue = ""] = declaration.split(":")
+      const name = property.trim()
+      const value = rawValue.trim()
+      const elevated = /^(?:-webkit-)?(?:box-shadow|backdrop-filter)$/.test(name)
+      const drawnBorder = /^border(?:-(?:top|right|bottom|left|width|color|style))?$/.test(name)
+      if (elevated && value !== "none") offenders.push(`${rule.selectors.join(", ")} { ${declaration} }`)
+      if (drawnBorder && !/^0(?:px)?$/.test(value)) offenders.push(`${rule.selectors.join(", ")} { ${declaration} }`)
+      if (name === "border-radius" && !/^var\(--radius-[a-z0-9-]+\)$/.test(value)) offenders.push(`${rule.selectors.join(", ")} { ${declaration} }`)
+    }
+  }
+  assert.deepEqual(offenders, [], `the phone composer may only be flat: ${offenders.join(" | ")}`)
+
+  const focus = declarationsFor(".composer-box:focus-within", block.body)
+  assert.ok(focus.length > 0, ".composer-box:focus-within has no phone rule")
+  assert.equal(declarationValue(focus, "outline"), "0", `focus on a phone marks the field with its fill, not an accent ring, got: ${focus.join(" | ")}`)
+  assert.match(focus.join(" "), /background:\s*color-mix\(in srgb, var\(--fg\) 7%, var\(--bg\)\)/, `focus on a phone deepens the fill to 7%, got: ${focus.join(" | ")}`)
+})
+
+test("DESIGN.md states the phone composer's corner rule this change implements", () => {
+  assert.match(design, /The composer is 24 \(`--radius-lg`\) above 900px, not 40\./)
+  assert.match(design, /Below 900px the composer is 16 \(`--radius-md`\) instead\./)
+  assert.match(design, /The same rule drops the card\nwith the corner: no `box-shadow`, no `backdrop-filter`, and no `transition` either/)
+})
