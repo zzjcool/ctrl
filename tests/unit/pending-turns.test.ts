@@ -11,7 +11,6 @@ import {
   PENDING_TURNS_FILE,
   RESUME_TEXT,
   dropPendingTurn,
-  lostTurn,
   enqueuePendingTurn,
   listPendingTurns,
   takeRetryableTurn,
@@ -206,19 +205,4 @@ test("the retry loop resumes the turn and never re-appends the message", () => {
   assert.match(server, /runTurn\(ctx, log, RESUME_TEXT, signal/, "a retried turn is delivered as a continuation")
   assert.match(server, /pendingKey: turn\.text/, "the queue entry is still cleared by the text it was stored under")
   assert.doesNotMatch(server, /runTurn\(ctx, log, turn\.text,/, "no path re-appends the interrupted message")
-})
-
-test("a message in the log that no turn ever acked is resumed, not re-appended", () => {
-  const lastUser = { seq: 42, text: "[ctrl] worker abc finished" }
-  assert.deepEqual(lostTurn({ ack: 40, lastUser, queued: [] }), lastUser, "the work in the log still needs doing")
-  assert.equal(lostTurn({ ack: 42, lastUser, queued: [] }), undefined, "an acked message has been handed to a turn")
-  assert.equal(lostTurn({ ack: 45, lastUser, queued: [] }), undefined, "an ack past it means it ran")
-  assert.equal(lostTurn({ ack: undefined, lastUser, queued: [] }), undefined, "without an ack nobody can tell what ran, so nothing is invented")
-  assert.equal(lostTurn({ ack: 40, lastUser: undefined, queued: [] }), undefined, "an empty log has nothing to resume")
-  assert.equal(lostTurn({ ack: 40, lastUser: { seq: 42, text: "   " }, queued: [] }), undefined)
-  assert.equal(
-    lostTurn({ ack: 40, lastUser, queued: [{ text: lastUser.text, origin: "wake", attempts: 1, at: "", lastError: "" }] }),
-    undefined,
-    "the retry queue already holds it, so it must not be queued twice",
-  )
 })

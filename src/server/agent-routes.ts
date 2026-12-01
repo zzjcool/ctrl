@@ -478,12 +478,9 @@ function noteSettledTurn(
   aborted: boolean,
 ): void {
   if (aborted) {
-    const reason = ctx.turns.abortReason(LOG_ID)
     noteInterruptedTurn(ctx, text, origin)
-    if (reason !== "shutdown") log.markTurnAck(log.lastSeq())
     return
   }
-  log.markTurnAck(log.lastSeq())
   noteFailedTurn(ctx, log, text, origin, before)
 }
 

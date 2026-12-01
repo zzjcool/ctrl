@@ -113,14 +113,7 @@ import { resetAgentSessionCache } from "./agent-routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
-import {
-  enqueueInterruptedTurn,
-  listPendingTurns,
-  LOST_TURN_ERROR,
-  lostTurn,
-  RESUME_TEXT,
-  takeRetryableTurn,
-} from "./pending-turns.ts"
+import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -1460,20 +1453,6 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     db: () => ctx.memory.handle(),
     inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
   })
-
-  try {
-    const log = openSession(LOG_ID, { home: ctx.agentHome })
-    if (log.turnAck() === undefined) log.markTurnAck(log.lastSeq())
-    const lost = lostTurn({ ack: log.turnAck(), lastUser: log.lastUserEvent(), queued: listPendingTurns(ctx.agentHome) })
-    if (lost !== undefined) {
-      const queued = enqueueInterruptedTurn(ctx.agentHome, { text: lost.text, origin: "turn", error: LOST_TURN_ERROR })
-      if (queued !== undefined) {
-        process.stderr.write(`ctrl: log message ${lost.seq} was never acked — queued a continuation instead of re-appending it\n`)
-      }
-    }
-  } catch (error) {
-    process.stderr.write(`ctrl: could not check for an unacked turn: ${errorMessage(error)}\n`)
-  }
 
   if (config.dream !== false) {
     ctx.dreams.startTimer()

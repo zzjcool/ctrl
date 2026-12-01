@@ -14,9 +14,8 @@ export const ABORTED_TURN_ERROR = "turn aborted before it finished"
 export const SHUTDOWN_TURN_ERROR = "turn interrupted by shutdown"
 
 export const RESUME_TEXT =
-  "[继续] 上一轮被打断了，接着处理上一条消息：先确认它已经做到哪一步，做过的不要再做一遍。"
+  "[继续] 上一轮被打断了：把那轮没做完的事做完，已经做过的不要再做一遍。"
 
-export const LOST_TURN_ERROR = "the turn never finished (the process went down)"
 
 export interface PendingTurn {
   text: string
@@ -120,21 +119,6 @@ function pruneSpent(agentHome: string): PendingTurn[] {
   for (const turn of turns) if (isSpent(turn, maxAttempts)) warnDrop(turn)
   writeAll(agentHome, kept)
   return kept
-}
-
-export interface TurnAckView {
-  ack: number | undefined
-  lastUser: { seq: number; text: string } | undefined
-  queued: PendingTurn[]
-}
-
-export function lostTurn(view: TurnAckView): { seq: number; text: string } | undefined {
-  const { ack, lastUser } = view
-  if (ack === undefined || lastUser === undefined) return undefined
-  if (lastUser.seq <= ack) return undefined
-  if (lastUser.text.trim() === "") return undefined
-  if (view.queued.some((turn) => turn.text === lastUser.text)) return undefined
-  return lastUser
 }
 
 export function listPendingTurns(agentHome: string): PendingTurn[] {
