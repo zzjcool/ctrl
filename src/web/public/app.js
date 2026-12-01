@@ -4891,11 +4891,11 @@ async function tryLoadAgent() {
     setConnected(true)
     state.loaded = true
     updateHead()
+    void refreshQuestions()
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()
-    void refreshQuestions()
     renderDream()
     updateHead()
     updateEmpty()

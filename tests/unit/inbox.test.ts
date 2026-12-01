@@ -237,3 +237,126 @@ test("ask_user announces the new question", async () => {
   )
   assert.deepEqual(asked, ["要不要现在花这笔钱"])
 })
+
+function appFunctionSource(name: string): string {
+  const source = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+  const start = source.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `app.js is missing function ${name}`)
+  const open = source.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1
+    if (source[index] === "}") depth -= 1
+    if (depth === 0) return source.slice(start, index + 1)
+  }
+  assert.fail(`function ${name} never closes`)
+}
+
+class FakeNode {
+  tagName: string
+  className = ""
+  textContent = ""
+  hidden = false
+  type = ""
+  value = ""
+  dataset: Record<string, string> = {}
+  children: FakeNode[] = []
+  constructor(tagName: string) {
+    this.tagName = tagName
+  }
+  appendChild(child: FakeNode): FakeNode {
+    this.children.push(child)
+    return child
+  }
+  append(...nodes: FakeNode[]): void {
+    for (const node of nodes) this.children.push(node)
+  }
+  addEventListener(): void {}
+  setAttribute(): void {}
+}
+
+function inboxRender(token: string) {
+  const els = {
+    inboxBlock: new FakeNode("section"),
+    inboxCount: new FakeNode("span"),
+    inboxEmpty: new FakeNode("p"),
+    inboxError: new FakeNode("p"),
+    inboxList: new FakeNode("ul"),
+    statusInbox: new FakeNode("span"),
+    statusInboxItem: new FakeNode("span"),
+  }
+  const state: Record<string, unknown> = { questions: [], questionsLoaded: true, questionsError: false }
+  const document = { createElement: (tag: string) => new FakeNode(tag) }
+  const body = [
+    appFunctionSource("readQuestions"),
+    appFunctionSource("renderQuestions"),
+    appFunctionSource("inboxItemEl"),
+    "return { renderQuestions, readQuestions }",
+  ].join("\n\n")
+  const build = new Function(
+    "document",
+    "els",
+    "state",
+    "el",
+    "countText",
+    "shortJobId",
+    "timeAgo",
+    body,
+  ) as (
+    document: unknown,
+    els: unknown,
+    state: unknown,
+    el: (tag: string, className?: string, text?: string) => FakeNode,
+    countText: (known: boolean, value: number) => string,
+    shortJobId: (id: string) => string,
+    timeAgo: (value: string) => string,
+  ) => { renderQuestions: () => void; readQuestions: (payload: unknown) => unknown[] | null }
+  return {
+    els,
+    state,
+    ...build(
+      document,
+      els,
+      state,
+      (tag: string, className?: string, text?: string) => {
+        const node = new FakeNode(tag)
+        if (className) node.className = className
+        if (text !== undefined) node.textContent = String(text)
+        return node
+      },
+      (known: boolean, value: number) => (known ? String(value) : "—"),
+      (id: string) => id,
+      () => "刚刚",
+    ),
+  }
+}
+
+test("an open question reaches the rail list, the empty line steps aside, and the bar shows the count", () => {
+  const view = inboxRender("x")
+  view.state.questions = [{ id: "ask-1", text: "选 A 还是 B？", options: ["A", "B"], askedAt: new Date().toISOString() }]
+  view.renderQuestions()
+  assert.equal(view.els.inboxList.children.length, 1, "the question is in the rail")
+  assert.equal(view.els.inboxList.children[0]?.children[0]?.textContent, "选 A 还是 B？")
+  assert.equal(view.els.inboxCount.textContent, "1")
+  assert.equal(view.els.inboxEmpty.hidden, true, "no empty line while something waits")
+  assert.equal(view.els.statusInboxItem.hidden, false, "the bar carries the count on a phone")
+  assert.equal(view.els.statusInbox.textContent, "1")
+  assert.equal(view.els.inboxBlock.hidden, false, "the rail block is a place, it never disappears")
+})
+
+test("an empty inbox keeps the block, says so, and hides the bar badge", () => {
+  const view = inboxRender("x")
+  view.state.questions = []
+  view.renderQuestions()
+  assert.equal(view.els.inboxList.children.length, 0)
+  assert.equal(view.els.inboxBlock.hidden, false, "an empty inbox is still a place you can look at")
+  assert.equal(view.els.inboxEmpty.hidden, false, "and it says it is empty")
+  assert.equal(view.els.statusInboxItem.hidden, true, "no badge for zero")
+})
+
+test("the payload reader drops anything without an id", () => {
+  const view = inboxRender("x")
+  const items = view.readQuestions({ open: [{ id: "ask-1", text: "a" }, null, { text: "no id" }], count: 1 })
+  assert.deepEqual(items?.map((item) => (item as { id: string }).id), ["ask-1"])
+  assert.equal(view.readQuestions({}), null, "a payload without a list is not an empty inbox")
+})
