@@ -110,8 +110,16 @@ in the commit message — do not quietly break it.
 ## 4. Radius
 
 `8 · 12 · 16 · 24 · 40` px, chosen by the size of the thing: controls 8, inputs and rows 12,
-panels 16, mobile sheets 20, drawers and dialogs 24, the composer and full-page overlays 40. No
+panels 16, mobile sheets 20, drawers and dialogs 24, full-page overlays 40. No
 half-circle avatars, no `50%` pills, no value outside the scale.
+
+The composer is 24 (`--radius-lg`), not 40. It was a 40px capsule while it held one line of text
+and a floating pair of buttons; it now holds three stacked bands — the run panel, the input row and
+the queue — and a 40px corner on a box whose first band is 38px tall draws a capsule with a lid,
+not a field. 24 is the drawer's rung, and the drawer is the same shape: a surface that arrived over
+the page and has three things stacked in it. The ring the spinner draws is `--radius-lg` on a 12px
+box: radius clamps to half the side, which is how a circle is stated with a token — a literal `50%`
+is what this section forbids, and the guard reads the declaration, not the box.
 
 20 is the one rung added for the phone sheet (`--radius-sheet`). It is not 16 because the sheet is
 full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
@@ -131,6 +139,21 @@ be bigger, the box stays 24 and a pseudo element grows the hit area (§5, §7).
 Base unit 4px. Every padding, margin, gap, offset and size that is a spacing decision is a
 multiple of 4 (`0 4 8 12 16 20 24 32 40 48 64 80 96`). 1px hairlines, 1.5px icon strokes and
 optical offsets inside icons are the only exceptions.
+
+The composer's run panel is the one size that is not on that grid and is not a hairline: 38px, a
+30px 停止 control held between two 4px bands. It is written here once instead of being argued for in
+a rule, so the next person reading `.run-panel` knows the number is deliberate. 40 would leave the
+control floating in 5px bands, 36 would crop it, and the height the user signed off against is 38
+(§8.5). The control is measured by its band, not by the grid: its `min-height` is the 30px that
+makes the panel's arithmetic come out.
+
+The send button's 76px is a floor, not a width. Its content is a 24px arrow, one 4px gap and the
+word, so 12px padding and a 1px edge on each side leave a 50px content box against the 56px that
+排队 needs — which is how the word ended up painted across the button's own padding. So the rule is `min-width`
+and the label carries `2.5em` of its own — 35px against the 28px both words take — which makes the
+button 89px in either state and 发送 → 排队 not a jump. The input's right padding is what pays for
+it: 152px, the 141px strip (12px inset, 89px button, two 4px gaps, the 32px image control) with 11px
+to spare, so typed text still stops before the buttons.
 
 Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
@@ -298,6 +321,7 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--motion-fast` / `--motion-base` | `120ms` / `170ms` |
 | `--motion-slow` | `240ms` |
 | `--motion-pulse` | `1.5s` |
+| `--motion-spin` | `900ms` | the run panel's ring, one turn per second of a turn |
 | `--ease-out` | `cubic-bezier(0.2, 0.7, 0.3, 1)` |
 | `--font-sans` | `Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | `--font-mono` | `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace` |
@@ -319,7 +343,13 @@ back onto the accent value or picks up a hue of its own.
 sentence. One exception, stated so the pair of rules stops contradicting each other: a 24px inline
 control (详情, 收起, 恢复默认) may carry its word at micro. The row reserves a 24px line for those
 actions (§5), and 14px body text does not fit a 24px box with room to breathe; the box is the
-affordance and the word is its name, not a label for data elsewhere on the row.
+affordance and the word is its name, not a label for data elsewhere on the row. The other is the
+composer's run panel and its queue bar: those are machine status lines — a stage name, a duration, a
+rate, a queued line — read as one status line rather than as prose, on one 38px row beside the
+input, and 12px is what keeps them from competing with the message being typed under them. They are
+set in `--font-sans` at `--fg-muted`, not in mono at the faintest grey: these words are the interface
+telling you what it is doing, and mono at `--fg-faint` reads as a terminal log that leaked into the
+composer.
 
 `--text-read` is the size of what the user reads: `.row-body`, which carries the user's own
 message, the markdown prose, the lists, the quotes and the tables inside it. It is 16px on a wide
@@ -422,27 +452,42 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    restart its fade on every chunk. The card register is the one deviation in the parameters: a card
    fades and scales slightly (0.975) at `--motion-slow` while an embedded page (§10) only fades and
    lifts, because a scale puts the frame on a compositing layer its document would repaint behind.
-6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot, the
-   phase mark on the running turn and a loading skeleton breathe at it. It is a period, not a third
-   one-shot register — nothing is revealed at that speed. The running turn's line is the one place a
-   turn stage is spoken: its phase mark (an icon, §6) always stands beside the words for the stage the
-   turn is in, so the mark never carries the message alone, and the words change at `--motion-fast`
-   rather than flashing from one stage to the next.
-   That line does not live in the transcript. It is an overlay anchored to the composer's own box
-   (`position: relative` on `.composer-box`, `position: absolute` on the line, one `--space-2` step
-   above it, the box's own width, `pointer-events: none`), because a line that sits in the flow
-   below a row whose prose is still arriving is pushed down one wrapped line at a time — a step of
-   roughly 26px per line, the steepest jitter the transcript can show. Out of the flow it also
-   shifts nothing when it appears or leaves: the composer it floats over never moves, so the input
-   is typed at the same x and y for the whole turn. The band above the composer holds one overlay at
-   a time, and the jump pill wins it: a reader who has scrolled away from the newest row is reading
-   history, and that is exactly the moment the line would be covering text instead of standing in
-   the transcript's reserved bottom padding. So while `回到最新` is up the running line is not drawn,
-   and it comes back with the pill (`:has`, one rule, no state of its own). The transcript's own
-   bottom padding is the room the overlay stands in — no row is ever pushed down to make space for it.
+6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot and a
+   loading skeleton breathe at it. It is a period, not a third one-shot register — nothing is
+   revealed at that speed.
+   The one thing that does not breathe is the run panel's ring. A ring that pulses says "something is
+   happening in here" and stops there; a ring that turns says "this is still in flight" for as long
+   as the turn lasts, which is what the panel actually knows. So the mark is a spinner, 12px square,
+   a 1.5px `--line` ring with one `--fg-muted` arc, turning once every `--motion-spin` (900ms) on a
+   linear curve — linear because a rotation that accelerates has a beat in it, and an ambient mark
+   with a beat reads as progress toward a known end. It carries no per-phase icon: the words beside
+   it are the stage, and a mark that changed with the stage would say the same thing twice.
+   The words are that stage, from the server's own `phase` (`waiting`, `thinking`, `writing`, `tool`,
+   `compacting`, `retrying`), and they change at `--motion-fast` rather than flashing from one stage
+   to the next. Beside them, one `·` and the duration the turn has run (`12s`, `1:05`, `1:01:05`,
+   tabular so a rising number does not shake the row), then the token rate when the turn has a
+   generating window to measure.
+   That line does not live in the transcript. It is the composer's first row, inside the box and
+   above the input, sharing the box's own border, radius and shadow, separated from the input by one
+   1px hairline, with 停止 as a plain text control at its right end. The row is 38px — a 30px control
+   in two 4px bands — and that is the one size in §5 that is not a multiple of 4; rounding it to 40
+   would leave the control floating in 5px bands, and the height the user signed off on is 38.
+   The price is a shift, and it is paid on purpose. While the panel is hidden the box holds the
+   input row alone; the moment a turn starts it shifts the input by one row — 38px down, and 38px
+   back when the turn settles, which the CDP measurement reads against the box's own offsetHeight.
+   An earlier design put this line in an overlay above the box for exactly that reason, so that the
+   input never moved; the fused box gives that up, because a status line that floats over the
+   transcript and an input typed at one fixed y read as two unrelated objects, and the jitter the
+   overlay was built to avoid was per-wrapped-line — this is once per turn.
+   The queue rides under the input, inside the same box: a message sent while the turn is running is
+   held there, one line at a time, and sent by itself when the turn ends. Cancelling it puts the
+   text back in the input, under whatever draft is already there. It is memory, not storage — a
+   reload drops the queue, and the box is the whole of it.
+   The band above the composer now belongs to the jump pill alone: the panel is inside the box, so
+   no rule has to hide it while `回到最新` is up, and that `:has` rule is gone with the overlay.
    A reply in progress carries no clock. Its row is a stage, not a moment: the timestamp belongs to
    the message, so it is drawn once `assistant_message` has landed and the row is settled, and both
-   the running line and the partial bubble draw none. A clock that appears under a reply that is
+   the running panel and the partial bubble draw none. A clock that appears under a reply that is
    still growing, and is then replaced by the logged message's own time one line lower, is two
    values for one event — and the first of them sits in a grid column that the row below is still
    moving. A row that draws no clock is a single track, not an empty clock column plus a body: the
@@ -473,7 +518,9 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    A skeleton never shifts layout: the placeholder is gone before the content it stood in for is
    visible, and it contributes no height to the box it covers. This is §8.1's `must never shift
    layout` carrying over from a hover-revealed control to a list that fills in behind a load.
-   There is no spinner: a rotating box is not a line, and the client has no `.spin` rule to revive.
+   There is no spinner standing in for a line: a rotating box is not a line, so a region that is
+   waiting draws bars. The one ring on the page is the run panel's (§8.5), which marks a turn in
+   flight above the input and never stands in for content that has a shape.
    A counter is a value, not a region: it takes `—`, never a skeleton. A skeleton says the shape of
    a region is known and its content is not, and a counter has no shape to stand in for. An 8px bar
    under a two-digit number would break this item's own `never shifts layout` promise and read as a

@@ -325,10 +325,10 @@ test("the placeholder stays bare and the keyboard hint lives on the hint line on
     /matchMedia\(\s*["']\(max-width:\s*620px\)["']\s*\)/,
     "app.js must branch on a (max-width: 620px) media query",
   )
-  assert.match(appJs, /["'`]说点什么…["'`]/, "the placeholder must be the bare 说点什么…")
+  assert.match(appJs, /["'`]输入消息…["'`]/, "the placeholder must be the bare 输入消息…")
   assert.doesNotMatch(
     appJs,
-    /说点什么…（Enter/,
+    /输入消息…（Enter/,
     "the placeholder must not repeat the keyboard hint that the hint line already shows",
   )
   assert.match(html, /composer-hint[^>]*>[^<]*Enter 发送/, "the hint line keeps the keyboard hint")

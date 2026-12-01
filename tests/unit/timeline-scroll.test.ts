@@ -304,7 +304,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     "updateHead",
     "updateEmpty",
     "updateLoadEarlier",
-    "syncPending",
+    "syncRunPanel",
     "updateComposer",
     "setConnected",
   ]
@@ -336,7 +336,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     () => calls.push("updateHead"),
     () => calls.push("updateEmpty"),
     () => calls.push("updateLoadEarlier"),
-    () => calls.push("syncPending"),
+    () => calls.push("syncRunPanel"),
     () => calls.push("updateComposer"),
     () => calls.push("setConnected"),
   ]

@@ -9,7 +9,6 @@ import { TURN_PHASES } from "../../src/server/turns.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-const icons = readFileSync(path.join(repoRoot, "src/web/public/icons.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -19,124 +18,76 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const pendingSource = sliceFrom("function buildPending()", "function optimisticUserRows()")
+const pendingSource = sliceFrom("const TURN_PHASES = {", "function optimisticUserRows()")
 const normalizeSource = sliceFrom("function normalizeTurn(", "const RESUME_TITLE")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
 
 const POLL_CATCHUP_MS = 60
 
-interface FakeNode {
-  tag: string
-  className: string
+interface PanelEl {
+  hidden: boolean
   textContent: string
-  innerHTML: string
+  value: string
   dataset: Record<string, string>
-  attributes: Record<string, string>
-  children: FakeNode[]
-  parent: FakeNode | null
-  setAttribute(name: string, value: string): void
-  getAttribute(name: string): string
-  appendChild(node: FakeNode): FakeNode
-  append(...nodes: FakeNode[]): void
-  remove(): void
-  find(className: string): FakeNode | null
-  readonly lastElementChild: FakeNode | null
-  readonly parentNode: FakeNode | null
-}
-
-function fakeNode(tag: string): FakeNode {
-  const node = {
-    tag,
-    className: "",
-    textContent: "",
-    innerHTML: "",
-    dataset: {} as Record<string, string>,
-    attributes: {} as Record<string, string>,
-    children: [] as FakeNode[],
-    parent: null as FakeNode | null,
-    setAttribute(name: string, value: string): void {
-      node.attributes[name] = value
-    },
-    getAttribute(name: string): string {
-      return node.attributes[name] ?? ""
-    },
-    appendChild(child: FakeNode): FakeNode {
-      child.remove()
-      child.parent = node
-      node.children.push(child)
-      return child
-    },
-    append(...nodes: FakeNode[]): void {
-      for (const item of nodes) node.appendChild(item)
-    },
-    remove(): void {
-      const parent = node.parent
-      if (parent === null) return
-      const at = parent.children.indexOf(node)
-      if (at >= 0) parent.children.splice(at, 1)
-      node.parent = null
-    },
-    find(className: string): FakeNode | null {
-      for (const child of node.children) {
-        if (child.className.split(" ").includes(className)) return child
-        const nested = child.find(className)
-        if (nested !== null) return nested
-      }
-      return null
-    },
-    get lastElementChild(): FakeNode | null {
-      return node.children[node.children.length - 1] ?? null
-    },
-    get parentNode(): FakeNode | null {
-      return node.parent
-    },
-  } as FakeNode
-  return node
+  focus: () => void
 }
 
 interface Harness {
   state: Record<string, unknown>
-  rows: FakeNode
-  host: FakeNode
+  els: {
+    runPanel: PanelEl
+    statusTitle: PanelEl
+    statusClock: PanelEl
+    statusRate: PanelEl
+    timer: PanelEl
+    queueBar: PanelEl
+    queueText: PanelEl
+    input: PanelEl
+  }
   polls: Array<{ wait: number; urgent: boolean }>
   frame: (bus: unknown) => void
   raw: (frame: unknown) => void
-  syncPending: () => void
-  pendingLine: () => FakeNode | null
-  pendingText: () => string
-  pendingIcon: () => string
-  pendingElapsed: () => string
-  pendingRate: () => string
-  pendingRatePresent: () => boolean
-  pendingPhase: () => string
+  syncPanel: () => void
+  panelHidden: () => boolean
+  title: () => string
+  timerText: () => string
+  clockHidden: () => boolean
+  rate: () => string
+  ratePresent: () => boolean
+  phase: () => string
   advance: (ms: number) => void
   intervalCount: () => number
   normalize: (turn: unknown) => Record<string, unknown>
-  phases: Record<string, { label: string; icon: string }>
+  phases: Record<string, { label: string }>
+}
+
+function panelEl(): PanelEl {
+  return { hidden: false, textContent: "", value: "", dataset: {}, focus: () => {} }
 }
 
 function harness(): Harness {
-  const rows = fakeNode("div")
-  const composerBox = fakeNode("div")
+  const els = {
+    runPanel: { ...panelEl(), hidden: true },
+    statusTitle: panelEl(),
+    statusClock: { ...panelEl(), hidden: true },
+    statusRate: { ...panelEl(), hidden: true },
+    timer: panelEl(),
+    queueBar: { ...panelEl(), hidden: true },
+    queueText: panelEl(),
+    input: panelEl(),
+  }
   const state: Record<string, unknown> = {
     turn: { running: false },
-    pendingEl: null,
+    queued: null,
     rows: [],
     stickToBottom: true,
   }
-  const els = { rows, composerBox }
   let clock = Date.parse("2026-11-30T12:00:00.000Z")
   const intervals = new Map<number, { every: number; run: () => void }>()
   let nextInterval = 1
   const polls: Array<{ wait: number; urgent: boolean }> = []
   const frames: unknown[] = []
-  const el = (tag: string, className?: string, text?: string): FakeNode => {
-    const node = fakeNode(tag)
-    if (className) node.className = className
-    if (text !== undefined && text !== null) node.textContent = String(text)
-    return node
-  }
   const fakeWindow = {
     setInterval: (run: () => void, every: number) => {
       const id = nextInterval
@@ -163,63 +114,54 @@ function harness(): Harness {
       return Date.parse(value)
     }
   }
-  const document = { createElement: (tag: string) => fakeNode(tag) }
-  const iconMarkup = (name: string): string =>
-    `<span class="icon" data-icon-name="${name}" aria-hidden="true"></span>`
 
   const factory = new Function(
     "state",
     "els",
     "window",
-    "document",
-    "el",
-    "timeLabel",
-    "iconMarkup",
     "syncPartial",
     "syncThinking",
+    "updateComposer",
+    "updateHead",
+    "sendMessage",
+    "autosize",
+    "stopWork",
+    "schedulePoll",
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
-    "schedulePoll",
-    "updateHead",
-    "updateComposer",
     `${pendingSource}\n${normalizeSource}\n${applyTurnSource}\n${streamSource}\n` +
-      "return { syncPending, normalizeTurn, applyTurn, applyStreamFrame, TURN_PHASES, pendingLine: () => pendingLine }",
+      "return { syncRunPanel, normalizeTurn, applyTurn, applyStreamFrame, TURN_PHASES }",
   ) as (...args: unknown[]) => {
-    syncPending: () => void
+    syncRunPanel: () => void
     normalizeTurn: (turn: unknown) => Record<string, unknown>
     applyTurn: (turn: unknown) => void
     applyStreamFrame: (frame: unknown) => void
-    TURN_PHASES: Record<string, { label: string; icon: string }>
-    pendingLine: () => { root: FakeNode; icon: FakeNode; text: FakeNode; elapsed: FakeNode; rate: FakeNode } | null
+    TURN_PHASES: Record<string, { label: string }>
   }
 
   const api = factory(
     state,
     els,
     fakeWindow,
-    document,
-    el,
-    () => "12:00",
-    iconMarkup,
     () => {},
     () => {},
-    FakeDate,
-    STREAM_TOPICS,
-    POLL_CATCHUP_MS,
+    () => {},
+    () => {},
+    () => {},
+    () => {},
+    () => {},
     (wait: number, urgent = false) => {
       polls.push({ wait, urgent })
     },
-    () => {},
-    () => {},
+    FakeDate,
+    STREAM_TOPICS,
+    POLL_CATCHUP_MS,
   )
-
-  const line = () => api.pendingLine()
 
   return {
     state,
-    rows,
-    host: composerBox,
+    els,
     polls,
     phases: api.TURN_PHASES,
     frame: (bus: unknown) => {
@@ -229,17 +171,14 @@ function harness(): Harness {
     raw: (frame: unknown) => {
       api.applyStreamFrame(frame)
     },
-    syncPending: () => api.syncPending(),
-    pendingLine: () => {
-      const found = composerBox.find("pending")
-      return found === null ? null : found.parent === null ? null : found.parent.parent
-    },
-    pendingText: () => line()?.text.textContent ?? "",
-    pendingIcon: () => line()?.icon.innerHTML ?? "",
-    pendingElapsed: () => line()?.elapsed.textContent ?? "",
-    pendingRate: () => line()?.rate.textContent ?? "",
-    pendingRatePresent: () => composerBox.find("pending-rate") !== null,
-    pendingPhase: () => line()?.root.dataset.phase ?? "",
+    syncPanel: () => api.syncRunPanel(),
+    panelHidden: () => els.runPanel.hidden,
+    title: () => els.statusTitle.textContent,
+    timerText: () => els.timer.textContent,
+    clockHidden: () => els.statusClock.hidden,
+    rate: () => els.statusRate.textContent,
+    ratePresent: () => !els.statusRate.hidden,
+    phase: () => els.runPanel.dataset.phase ?? "",
     normalize: (turn: unknown) => api.normalizeTurn(turn),
     advance: (ms: number) => {
       const target = clock + ms
@@ -326,25 +265,24 @@ test("any other stream frame asks for a catch-up poll instead of waiting out the
   assert.deepEqual(ui.polls, [{ wait: POLL_CATCHUP_MS, urgent: true }])
 })
 
-test("the running line names its phase, its tool and the icon that phase owns", () => {
+test("the running line names its phase and its tool in words", () => {
   const ui = harness()
-  const expectations: Array<[string, string, string]> = [
-    ["waiting", "等模型返回", "clock"],
-    ["thinking", "正在思考", "book"],
-    ["writing", "正在写正文", "pencil"],
-    ["tool", "正在调用 recall", "settings"],
-    ["compacting", "正在压缩上下文", "compress"],
-    ["retrying", "正在重试模型", "refresh"],
+  const expectations: Array<[string, string]> = [
+    ["waiting", "等模型返回"],
+    ["thinking", "正在思考"],
+    ["writing", "正在写正文"],
+    ["tool", "正在调用 recall"],
+    ["compacting", "正在压缩上下文"],
+    ["retrying", "正在重试模型"],
   ]
-  for (const [phase, label, icon] of expectations) {
+  for (const [phase, label] of expectations) {
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall" }
-    ui.syncPending()
-    assert.equal(ui.pendingText(), label, `phase ${phase} must read as its own words`)
-    assert.equal(ui.pendingPhase(), phase, `the row carries phase ${phase}`)
-    assert.match(ui.pendingIcon(), new RegExp(`data-icon-name="${icon}"`), `phase ${phase} takes the ${icon} icon`)
-    assert.equal(ui.host.children.length, 1, "one turn holds one running row")
+    ui.syncPanel()
+    assert.equal(ui.title(), label, `phase ${phase} must read as its own words`)
+    assert.equal(ui.phase(), phase, `the panel carries phase ${phase}`)
+    assert.equal(ui.panelHidden(), false, "one turn holds one running row")
   }
-  assert.equal(ui.pendingText().includes("运行中"), false, "the old running line is gone")
+  assert.equal(ui.title().includes("运行中"), false, "the old running line is gone")
 })
 
 test("the phase table is total over the declared phases and the old label never comes back", () => {
@@ -359,43 +297,43 @@ test("the phase table is total over the declared phases and the old label never 
     assert.equal(typeof entry?.label, "string", `${phase} needs words`)
     assert.ok((entry?.label ?? "").length > 0, `${phase} needs non-empty words`)
     assert.equal(entry?.label.includes("…"), false, `${phase} names the stage instead of trailing off`)
-    assert.match(icons, new RegExp(`^\\s{2}"${entry?.icon}":`, "m"), `${phase}'s icon ${entry?.icon} must be vendored`)
-    assert.match(icons, new RegExp(`^\\s{2}"${entry?.icon}":`, "m"))
+    assert.equal("icon" in (entry ?? {}), false, `${phase} carries no per-phase mark: one ring speaks for all of them`)
   }
   assert.equal(appJs.includes("运行中…"), false, "no running line falls back to the old words")
-  assert.equal(appJs.includes('"spin"'), false, "the client no longer asks for a spinner element")
-  assert.equal(/\.spin\b/.test(styles), false, "and there is no spinner rule to revive")
+  assert.equal(appJs.includes("pending-icon"), false, "the per-phase mark left with its icon sheet lookup")
+  assert.match(styles, /^\.spinner \{/m, "the one mark on the panel is the ring")
+  assert.equal(appJs.includes("data-icon-name=\"clock\""), false, "no clock glyph stands in for the ring")
 })
 
 test("the running duration ticks locally every second from the timestamp the server sent", () => {
   const ui = harness()
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing" }
-  ui.syncPending()
-  assert.equal(ui.pendingElapsed(), "0s")
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "0s")
   assert.equal(ui.intervalCount(), 1, "the clock is armed once, not once per sync")
 
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(ui.intervalCount(), 1, "a second sync does not arm a second clock")
 
   ui.advance(3000)
-  assert.equal(ui.pendingElapsed(), "3s")
+  assert.equal(ui.timerText(), "3s")
   ui.advance(62_000)
-  assert.equal(ui.pendingElapsed(), "1m05s")
+  assert.equal(ui.timerText(), "1:05", "past the minute the clock reads minutes and seconds")
   ui.advance(3_600_000)
-  assert.equal(ui.pendingElapsed(), "1h01m", "past the hour the seconds fold into minutes")
+  assert.equal(ui.timerText(), "1:01:05", "past the hour the minutes fold into the clock too")
 
   ui.state.turn = { running: false, phase: "done" }
-  ui.syncPending()
-  assert.equal(ui.host.children.length, 0, "a settled turn leaves no running row")
+  ui.syncPanel()
+  assert.equal(ui.panelHidden(), true, "a settled turn leaves no running row")
   assert.equal(ui.intervalCount(), 0, "and no clock keeps ticking behind it")
 })
 
 test("a turn that never reported a timestamp shows no duration at all", () => {
   const ui = harness()
   ui.state.turn = { running: true, phase: "waiting" }
-  ui.syncPending()
-  assert.equal(ui.pendingElapsed(), "")
-  assert.equal(ui.pendingText(), "等模型返回")
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "")
+  assert.equal(ui.title(), "等模型返回")
 })
 
 test("the phase is whitelisted on the way in and only a tool phase carries a tool", () => {
@@ -414,47 +352,34 @@ test("the phase is whitelisted on the way in and only a tool phase carries a too
   assert.deepEqual(ui.normalize({ running: true, phase: "waiting" }), { running: true, phase: "waiting" })
 })
 
-test("the phase mark breathes at the ambient period and stands still under reduced motion", () => {
+test("the ring turns on the spin period and the off switch slows it to one millisecond", () => {
   const reduceAt = styles.indexOf("@media (prefers-reduced-motion: reduce)")
   assert.ok(reduceAt > 0, "styles.css carries the off switch")
 
   const before = styles.slice(0, reduceAt)
-  const breathing = /\.pending-icon \{[^}]*\}/.exec(before)
-  assert.ok(breathing !== null, "the phase mark has a rule outside the off switch")
-  assert.match(
-    breathing[0],
-    /animation: job-pulse var\(--motion-pulse\) ease-in-out infinite;/,
-    "it breathes at the one ambient period, with the job dot's own keyframes",
-  )
-  assert.equal(/rotate/.test(breathing[0]), false, "a breathing mark never rotates")
-  assert.equal(/spin/.test(breathing[0]), false, "a breathing mark is not a spinner")
+  const ring = /\.spinner \{[^}]*\}/.exec(before)
+  assert.ok(ring !== null, "the ring has a rule outside the off switch")
+  assert.match(ring[0], /animation: spin var\(--motion-spin\) linear infinite;/, "it turns on the one spin period, linearly")
+  assert.equal(/job-pulse/.test(ring[0]), false, "the in-flight mark is a turn, not a breath")
 
   const after = styles.slice(reduceAt)
-  assert.match(after, /\.pending-icon \{\s*animation: none;/, "reduced motion stops the mark but keeps it readable")
-  assert.equal(/job-pulse/.test(after), false, "the off switch removes the animation instead of re-timing it")
-
-  const pendingBlock = styles.slice(styles.indexOf(".pending {"), styles.indexOf(".thinking {"))
-  assert.equal(/rotate\(/.test(pendingBlock), false)
-  assert.equal(/@keyframes/.test(pendingBlock), false, "no one-off register is introduced for the running line")
+  assert.match(after, /\* \{\s*animation-duration: 1ms !important;/, "reduced motion squeezes the ring rather than re-timing it")
+  assert.equal(/\.spinner \{[^}]*animation: none/.test(after), false, "the off switch leaves the ring at one millisecond, not zero")
 })
 
 test("switching phase keeps the same row and a fast transition instead of a flash", () => {
   const ui = harness()
+  const panel = ui.els.runPanel
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" }
-  ui.syncPending()
-  const row = ui.host.lastElementChild
-  assert.ok(row !== null)
+  ui.syncPanel()
   for (const phase of ["thinking", "writing", "tool", "compacting", "retrying"]) {
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall" }
-    ui.syncPending()
-    assert.equal(ui.host.lastElementChild, row, `phase ${phase} updates the row in place`)
+    ui.syncPanel()
+    assert.equal(ui.els.runPanel, panel, `phase ${phase} updates the panel in place`)
   }
-  const block = /\.pending-text \{[^}]*\}/.exec(styles)
+  const block = /\.status-title \{[^}]*\}/.exec(styles)
   assert.ok(block !== null, "the words have a rule")
   assert.match(block[0], /transition: color var\(--motion-fast\) ease;/, "§8.5: a label changing its own state is the fast register")
-  const iconBlock = /\.pending-icon \{[^}]*\}/.exec(styles)
-  assert.ok(iconBlock !== null)
-  assert.match(iconBlock[0], /transition: color var\(--motion-fast\) ease;/)
 })
 
 test("a completed step's tokens over its own generating window reads as a real rate", () => {
@@ -465,10 +390,10 @@ test("a completed step's tokens over its own generating window reads as a real r
     phase: "writing",
     usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingElapsed(), "0s", "the duration keeps its own node")
-  assert.equal(ui.pendingRate(), "· 38 tok/s", "380 tokens over 10s is 38 tok/s")
-  assert.equal(ui.pendingRatePresent(), true)
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "0s", "the duration keeps its own node")
+  assert.equal(ui.rate(), "· 38 tok/s", "380 tokens over 10s is 38 tok/s")
+  assert.equal(ui.ratePresent(), true)
 
   ui.state.turn = {
     running: true,
@@ -476,9 +401,9 @@ test("a completed step's tokens over its own generating window reads as a real r
     phase: "writing",
     usage: { outputTokens: 421, generatingMs: 10_000, steps: 3 },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingRate(), "· 42 tok/s", "the next step replaces the reading instead of adding to it")
-  assert.equal(ui.host.children.length, 1, "one row carries the duration and the rate together")
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 42 tok/s", "the next step replaces the reading instead of adding to it")
+  assert.equal(ui.panelHidden(), false, "one row carries the duration and the rate together")
 })
 
 test("no generating window means no rate segment in the row at all", () => {
@@ -489,19 +414,19 @@ test("no generating window means no rate segment in the row at all", () => {
     phase: "writing",
     usage: { outputTokens: 380, generatingMs: 0, steps: 0 },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingElapsed(), "0s", "the duration still stands on its own")
-  assert.equal(ui.pendingRatePresent(), false, "a zero window draws nothing, not 0 and not a dash")
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "0s", "the duration still stands on its own")
+  assert.equal(ui.ratePresent(), false, "a zero window draws nothing, not 0 and not a dash")
 
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" }
-  ui.syncPending()
-  assert.equal(ui.pendingRatePresent(), false, "a turn that never streamed carries no rate")
-  assert.equal(ui.pendingText(), "等模型返回", "the seven labels are untouched")
-  assert.equal(ui.host.find("pending-rate"), null)
+  ui.syncPanel()
+  assert.equal(ui.ratePresent(), false, "a turn that never streamed carries no rate")
+  assert.equal(ui.title(), "等模型返回", "the seven labels are untouched")
+  assert.equal(ui.rate(), "", "an absent reading leaves an empty span, not a dash")
 })
 
 test("the rate is tabular so a rising number does not shake the line", () => {
-  const block = /\.pending-rate \{[^}]*\}/.exec(styles)
+  const block = /\.status-rate \{[^}]*\}/.exec(styles)
   assert.ok(block !== null, "the rate has a rule of its own")
   assert.match(block[0], /font-variant-numeric: tabular-nums;/, "§3: numerals do not jitter")
   assert.match(block[0], /color: var\(--fg-dim\);/, "it reads as the duration beside it")
@@ -517,41 +442,33 @@ test("a settled turn leaves no rate behind", () => {
     phase: "writing",
     usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingRatePresent(), true)
+  ui.syncPanel()
+  assert.equal(ui.ratePresent(), true)
 
   ui.state.turn = { running: false, phase: "done" }
-  ui.syncPending()
-  assert.equal(ui.host.children.length, 0, "the row leaves with the turn")
-  assert.equal(ui.pendingRatePresent(), false, "and so does its rate")
-  assert.equal(
-    domText(ui.rows).includes("tok/s") || domText(ui.host).includes("tok/s"),
-    false,
-    "nothing on the page keeps counting",
-  )
+  ui.syncPanel()
+  assert.equal(ui.panelHidden(), true, "the row leaves with the turn")
+  assert.equal(ui.ratePresent(), false, "and so does its rate")
+  assert.equal(ui.rate(), "", "nothing on the page keeps counting")
 })
 
 test("a reading leaves the line while the model is not writing, and returns with the next step", () => {
   const ui = harness()
   const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2 }
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
-  ui.syncPending()
-  assert.equal(ui.pendingRate(), "· 38 tok/s", "the step that is writing carries its rate")
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 38 tok/s", "the step that is writing carries its rate")
   for (const phase of ["waiting", "tool", "compacting", "retrying"]) {
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall", usage }
-    ui.syncPending()
-    assert.equal(ui.pendingRatePresent(), false, `phase ${phase} draws no reading: nothing is being written`)
-    assert.equal(ui.pendingElapsed(), "0s", "the duration keeps its own line through the wait")
+    ui.syncPanel()
+    assert.equal(ui.ratePresent(), false, `phase ${phase} draws no reading: nothing is being written`)
+    assert.equal(ui.timerText(), "0s", "the duration keeps its own line through the wait")
   }
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "thinking", usage }
-  ui.syncPending()
-  assert.equal(ui.pendingRate(), "· 38 tok/s", "the next step's writing brings the reading back")
-  assert.equal(ui.host.children.length, 1, "it comes back on the row it left")
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 38 tok/s", "the next step's writing brings the reading back")
+  assert.equal(ui.panelHidden(), false, "it comes back on the row it left")
 })
-
-function domText(node: FakeNode): string {
-  return [node.textContent, ...node.children.map(domText)].join(" ")
-}
 
 test("usage is whitelisted on the way in and only a running turn keeps it", () => {
   const ui = harness()
@@ -580,9 +497,9 @@ test("an estimated rate while the model writes carries the approximation mark", 
     phase: "writing",
     usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: true },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingRate(), "· ≈ 40 tok/s", "an estimate says so, and exists before the first step ends")
-  assert.equal(ui.pendingRatePresent(), true, "the line carries it while the model writes")
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· ≈ 40 tok/s", "an estimate says so, and exists before the first step ends")
+  assert.equal(ui.ratePresent(), true, "the line carries it while the model writes")
 
   ui.state.turn = {
     running: true,
@@ -590,9 +507,9 @@ test("an estimated rate while the model writes carries the approximation mark", 
     phase: "writing",
     usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
   }
-  ui.syncPending()
-  assert.equal(ui.pendingRate(), "· 38 tok/s", "the finished step replaces the estimate and drops the mark")
-  assert.equal(ui.host.children.length, 1, "the estimate and the measurement share the same row")
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 38 tok/s", "the finished step replaces the estimate and drops the mark")
+  assert.equal(ui.panelHidden(), false, "the estimate and the measurement share the same row")
 })
 
 test("a live flag that is absent or false leaves the measured reading unmarked", () => {
@@ -600,9 +517,9 @@ test("a live flag that is absent or false leaves the measured reading unmarked",
   for (const live of [undefined, false]) {
     const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2, ...(live === undefined ? {} : { live }) }
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
-    ui.syncPending()
-    assert.equal(ui.pendingRate(), "· 38 tok/s", `live=${String(live)} is a measured reading`)
-    assert.equal(ui.pendingRate().includes("≈"), false, `live=${String(live)} draws no approximation mark`)
+    ui.syncPanel()
+    assert.equal(ui.rate(), "· 38 tok/s", `live=${String(live)} is a measured reading`)
+    assert.equal(ui.rate().includes("≈"), false, `live=${String(live)} draws no approximation mark`)
   }
 })
 

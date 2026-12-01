@@ -15,7 +15,7 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const partialSource = sliceFrom("function buildPending", "const FOCUS_RANK")
+const partialSource = sliceFrom("const TURN_PHASES = {", "const FOCUS_RANK")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 
 interface FakeNode {
@@ -164,7 +164,8 @@ interface Harness {
     stickToBottom: boolean
     rows: unknown[]
   }
-  syncPending: () => void
+  syncPanel: () => void
+  panelHidden: () => boolean
   syncPartial: () => void
   syncThinking: () => void
   appendEvents: (events: unknown[]) => void
@@ -192,6 +193,11 @@ function harness(): Harness {
   const els = {
     rows,
     composerBox,
+    runPanel: { hidden: true, dataset: {} },
+    statusTitle: { textContent: "" },
+    statusClock: { hidden: true },
+    statusRate: { hidden: true, textContent: "" },
+    timer: { textContent: "" },
     jumpPill: null,
     jumpPillCount: null,
     timeline: { scrollHeight: 0, clientHeight: 0, scrollTop: 0 },
@@ -252,7 +258,7 @@ function harness(): Harness {
     "scheduleStickToBottom",
     "invalidatePillAnchor",
     "iconMarkup",
-    `${partialSource}\n${appendSource}\nreturn { syncPending, syncPartial, syncThinking, appendEvents, revealShowAll }`,
+    `${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll }`,
   ) as (
     els: unknown,
     state: unknown,
@@ -270,7 +276,7 @@ function harness(): Harness {
     invalidatePillAnchor: unknown,
     iconMarkup: unknown,
   ) => {
-    syncPending: () => void
+    syncRunPanel: () => void
     syncPartial: () => void
     syncThinking: () => void
     appendEvents: (events: unknown[]) => void
@@ -310,13 +316,14 @@ function harness(): Harness {
     host: composerBox,
     state,
     ...api,
-    syncPending: () => {
-      api.syncPending()
+    syncPanel: () => {
+      api.syncRunPanel()
       api.revealShowAll()
     },
     partialRows: () => rows.children.filter((node) => node.className.includes("row-partial")),
     rowClasses: () => rows.children.filter((node) => node.className !== "sep").map((node) => node.className),
     hostClasses: () => composerBox.children.map((node) => node.className),
+    panelHidden: () => els.runPanel.hidden,
     partialText: () => {
       const rowsWithPartial = rows.children.filter((node) => node.className.includes("row-partial"))
       const body = rowsWithPartial[0]?.children.find((node) => node.className === "row-body")
@@ -352,17 +359,18 @@ function harness(): Harness {
 test("a running turn shows one partial bubble under the last row and keeps the running line out of the transcript", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "half an " }
-  ui.syncPending()
+  ui.syncPanel()
 
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-partial"], "the bubble lands in the transcript")
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "the running line floats outside it")
+  assert.equal(ui.panelHidden(), false, "the run panel inside the composer box is where the turn is spoken")
+  assert.deepEqual(ui.hostClasses(), [], "and nothing is appended to the box from the timeline")
   assert.equal(ui.partialText(), "half an ")
 })
 
 test("a partial bubble carries no clock cell, so its body has the row to itself", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "half an " }
-  ui.syncPending()
+  ui.syncPanel()
 
   const [row] = ui.partialRows()
   assert.ok(row !== undefined, "the bubble is drawn")
@@ -378,53 +386,53 @@ test("the partial bubble grows in place instead of stacking copies", () => {
   const ui = harness()
   for (const partial of ["half ", "half an ", "half an answer"]) {
     ui.state.turn = { running: true, partial }
-    ui.syncPending()
+    ui.syncPanel()
     assert.equal(ui.partialRows().length, 1, `only one bubble may exist at ${partial}`)
     assert.equal(ui.partialText(), partial)
   }
   assert.equal(ui.rowClasses().length, 1, "the timeline holds the bubble")
-  assert.equal(ui.hostClasses().length, 1, "and the running line sits in one place outside it")
+  assert.equal(ui.hostClasses().length, 0, "and the box holds only the panel index.html drew")
 })
 
 test("the committed assistant message replaces the bubble, so the text is never on screen twice", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "half an answer" }
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(ui.partialRows().length, 1)
 
   ui.state.turn = { running: true }
   ui.appendEvents([{ seq: 1, ts: "2026-11-21T12:00:00.000Z", type: "assistant_message", data: { text: "half an answer" } }])
-  ui.syncPending()
+  ui.syncPanel()
 
   assert.deepEqual(ui.partialRows(), [], "the bubble is gone once the message is logged")
   assert.deepEqual(ui.rowClasses(), ["row row-agent"], "the logged row remains")
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "and so does the line floating over the composer")
+  assert.equal(ui.panelHidden(), false, "and the run panel still speaks for the turn")
 })
 
 test("a turn without partial text and a settled turn both keep the timeline free of bubbles", () => {
   const ui = harness()
   ui.state.turn = { running: true }
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(ui.partialRows(), [])
   assert.deepEqual(ui.rowClasses(), [], "a running turn puts no line in the transcript")
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
+  assert.equal(ui.panelHidden(), false)
 
   ui.state.turn = { running: true, partial: "later text" }
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(ui.partialRows().length, 1)
 
   ui.state.turn = { running: false }
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(ui.rowClasses(), [], "a finished turn leaves neither bubble nor pending line")
-  assert.deepEqual(ui.hostClasses(), [], "and the floating line leaves with the turn")
+  assert.equal(ui.panelHidden(), true, "and the panel leaves with the turn")
 })
 
 test("a thinking block sits above the answer and grows there instead of landing whole", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking"])
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
+  assert.equal(ui.panelHidden(), false)
   assert.equal(ui.state.thinkingEl?.text.textContent, "想一想")
   assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
   assert.equal(ui.disclosed(), false, "the block arrives as a one line placeholder")
@@ -432,9 +440,9 @@ test("a thinking block sits above the answer and grows there instead of landing 
   assert.equal(ui.disclosed(), true)
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案" }
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking", "row row-agent row-partial"])
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
+  assert.equal(ui.panelHidden(), false)
   assert.equal(ui.state.thinkingEl?.text.textContent, "想一想更多")
   assert.equal(ui.state.thinkingEl?.label.textContent, "思考")
   assert.equal(ui.disclosed(), true, "the answer starting must never collapse the block on the spot")
@@ -446,7 +454,7 @@ test("a thinking block sits above the answer and grows there instead of landing 
   assert.equal(ui.disclosed(), true, "the title toggles with a click, so Enter and Space work too")
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案更多" }
-  ui.syncPending()
+  ui.syncPanel()
   ui.elapse(5000)
   assert.equal(ui.disclosed(), true, "a block the reader opened stays open for the rest of the turn")
 })
@@ -454,7 +462,7 @@ test("a thinking block sits above the answer and grows there instead of landing 
 test("no thinking block is rendered when the turn has no thinking", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "答案" }
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(ui.rowClasses().some((name) => name.includes("row-thinking")), false)
   assert.equal(ui.state.thinkingEl, null)
 
@@ -466,14 +474,14 @@ test("no thinking block is rendered when the turn has no thinking", () => {
 test("a thinking block settles in place when the turn ends", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
-  ui.syncPending()
+  ui.syncPanel()
   ui.pumpFrames()
   const node = ui.state.thinkingEl
   assert.ok(node)
   assert.equal(ui.rowClasses().some((name) => name.includes("row-thinking")), true)
 
   ui.state.turn = { running: false }
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(
     ui.rowClasses().some((name) => name.includes("row-thinking")),
     true,

@@ -237,14 +237,15 @@ test("a running worker leaves the composer in send shape", () => {
   assert.match(sandbox.els.hint.textContent, /Enter 发送/)
 })
 
-test("a running turn turns the send button into the turn's stop", () => {
+test("a running turn keeps the send button a send button and makes it the queue", () => {
   const sandbox = composerSandbox()
   sandbox.state.turn = { running: true }
   sandbox.updateComposer()
-  assert.equal(sandbox.els.send.textContent, "停止")
-  assert.deepEqual(sandbox.els.send.classes, ["is-stop"])
-  assert.equal(sandbox.els.send.title, "停止这一轮")
-  assert.match(sandbox.els.hint.textContent, /停止会中断这一轮/)
+  assert.equal(sandbox.els.send.textContent, "排队")
+  assert.deepEqual(sandbox.els.send.classes, [])
+  assert.equal(sandbox.els.send.title, "排队，这一轮结束就发出")
+  assert.equal(sandbox.els.send.disabled, false, "queueing stays one click away for the whole turn")
+  assert.match(sandbox.els.hint.textContent, /停止会中断这一轮/, "the words that stop the turn live in the run panel now")
 })
 
 test("updateComposer reads no job state at all", () => {
@@ -252,7 +253,7 @@ test("updateComposer reads no job state at all", () => {
   assert.doesNotMatch(functionSource("updateComposer"), /worker/)
 })
 
-test("submit sends while only a worker runs, and stops while a turn runs", () => {
+test("submit always sends, and sendMessage decides between posting and queueing", () => {
   const idle = submitSandbox({ turnRunning: false, runningJobId: JOB_ID })
   const sentEvent = pressSubmit(idle.submit)
   assert.deepEqual(idle.log, ["send"], "a background worker must not take over the composer's submit")
@@ -260,7 +261,7 @@ test("submit sends while only a worker runs, and stops while a turn runs", () =>
 
   const busy = submitSandbox({ turnRunning: true, runningJobId: null })
   pressSubmit(busy.submit)
-  assert.deepEqual(busy.log, ["stop"])
+  assert.deepEqual(busy.log, ["send"], "a running submit is a send the queue layer takes over, never a stop")
 })
 
 test("the worker row carries its own stop button", () => {

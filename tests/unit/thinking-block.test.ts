@@ -232,7 +232,7 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const thinkingSource = sliceFrom("function buildPending()", "\nfunction buildPartial()")
+const thinkingSource = sliceFrom("const TURN_PHASES = {", "\nfunction buildPartial()")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 
 interface ThinkingNode {
@@ -251,10 +251,11 @@ interface ThinkingNode {
 interface Harness {
   rows: FakeNode
   host: FakeNode
+  panel: { hidden: boolean; dataset: Record<string, string> }
   state: Record<string, unknown>
   node: () => ThinkingNode | null
   sync: () => void
-  syncPending: () => void
+  syncPanel: () => void
   answer: (text: string) => void
   think: (text: string) => void
   begin: (startedAt: string, thinking: string) => void
@@ -318,7 +319,15 @@ function harness(): Harness {
     if (text !== undefined && text !== null) node.textContent = String(text)
     return node
   }
-  const els = { rows, composerBox }
+  const els = {
+    rows,
+    composerBox,
+    runPanel: { hidden: true, dataset: {} },
+    statusTitle: { textContent: "" },
+    statusClock: { hidden: true },
+    statusRate: { hidden: true, textContent: "" },
+    timer: { textContent: "" },
+  }
   const factory = new Function(
     "state",
     "els",
@@ -337,7 +346,7 @@ function harness(): Harness {
     "separator",
     "noteCursors",
     "updateJumpPill",
-    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncPending }`,
+    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -359,7 +368,7 @@ function harness(): Harness {
   ) => {
     syncThinking: () => void
     appendEvents: (events: unknown[]) => void
-    syncPending: () => void
+    syncRunPanel: () => void
   }
   const api = factory(
     state,
@@ -388,10 +397,11 @@ function harness(): Harness {
   return {
     rows,
     host: composerBox,
+    panel: els.runPanel,
     state,
     node,
     sync: () => api.syncThinking(),
-    syncPending: () => api.syncPending(),
+    syncPanel: () => api.syncRunPanel(),
     answer: (text: string) => {
       partial = text
     },
@@ -671,15 +681,16 @@ test("two reasoning segments become one block", () => {
 test("the thinking block stays in the timeline after the answer lands", () => {
   const ui = harness()
   ui.think("先看看题目")
-  ui.syncPending()
+  ui.syncPanel()
   ui.pump()
   const node = ui.node()
   assert.ok(node)
   assert.deepEqual(ui.order(), ["row row-agent row-thinking"])
-  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "the running line waits outside the transcript")
+  assert.equal(ui.panel.hidden, false, "the run panel inside the composer box carries the turn")
+  assert.deepEqual(ui.hostClasses(), [], "and nothing is appended to the box from the timeline")
 
   ui.answer("答案是三")
-  ui.syncPending()
+  ui.syncPanel()
   assert.equal(node.label.textContent, "思考")
   ui.advance(1000)
   assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the answer folds the block a second in")
@@ -687,7 +698,7 @@ test("the thinking block stays in the timeline after the answer lands", () => {
   ui.assistant()
   assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
 
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(
     ui.order(),
     ["row row-agent row-thinking", "row row-agent"],
@@ -695,7 +706,7 @@ test("the thinking block stays in the timeline after the answer lands", () => {
   )
 
   ui.endTurn()
-  ui.syncPending()
+  ui.syncPanel()
   assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
   assert.equal(ui.rows.children.includes(node.row), true, "the settled block is still in the timeline")
   assert.equal(ui.blocks().length, 1)

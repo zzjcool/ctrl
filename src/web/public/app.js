@@ -139,7 +139,6 @@ const state = {
   rows: [],
 
   tools: new Map(),
-  pendingEl: null,
   partialEl: null,
   optimisticRows: [],
   thinkingEl: null,
@@ -148,6 +147,7 @@ const state = {
   loadingEarlier: false,
   sending: false,
   aborting: false,
+  queued: null,
 
   optimisticUntil: 0,
   connected: null,
@@ -302,6 +302,15 @@ const els = {
   file: document.getElementById("file"),
   send: document.getElementById("send"),
   sendLabel: document.getElementById("send-label"),
+  runPanel: document.getElementById("run-panel"),
+  statusTitle: document.getElementById("status-title"),
+  statusClock: document.getElementById("status-clock"),
+  statusRate: document.getElementById("status-rate"),
+  timer: document.getElementById("timer"),
+  stopButton: document.getElementById("stop-button"),
+  queueBar: document.getElementById("queue-bar"),
+  queueText: document.getElementById("queue-text"),
+  queueCancel: document.getElementById("queue-cancel"),
   hint: document.getElementById("composer-hint"),
   toast: document.getElementById("toast"),
   focusCount: document.getElementById("focus-count"),
@@ -2238,30 +2247,14 @@ function updateLoadEarlier() {
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }
 
-function buildPending() {
-  const row = el("div", "row row-pending")
-  const body = el("div", "row-body")
-  const line = el("div", "pending")
-  const icon = el("span", "pending-icon")
-  icon.setAttribute("aria-hidden", "true")
-  const text = el("span", "pending-text", "")
-  const elapsed = el("span", "pending-elapsed", "")
-  const rate = el("span", "pending-rate", "")
-  line.append(icon, text, elapsed)
-  body.appendChild(line)
-  row.appendChild(body)
-  pendingLine = { root: line, icon, text, elapsed, rate, phase: "", tool: "" }
-  return row
-}
-
 const TURN_PHASES = {
-  waiting: { label: "等模型返回", icon: "clock" },
-  thinking: { label: "正在思考", icon: "book" },
-  writing: { label: "正在写正文", icon: "pencil" },
-  tool: { label: "正在调用工具", icon: "settings" },
-  compacting: { label: "正在压缩上下文", icon: "compress" },
-  retrying: { label: "正在重试模型", icon: "refresh" },
-  done: { label: "这一轮已经跑完", icon: "check" },
+  waiting: { label: "等模型返回" },
+  thinking: { label: "正在思考" },
+  writing: { label: "正在写正文" },
+  tool: { label: "正在调用工具" },
+  compacting: { label: "正在压缩上下文" },
+  retrying: { label: "正在重试模型" },
+  done: { label: "这一轮已经跑完" },
 }
 
 const PENDING_TICK_MS = 1000
@@ -2271,8 +2264,6 @@ const PENDING_RATE_UNIT = "tok/s"
 const PENDING_RATE_PHASES = ["thinking", "writing"]
 
 let pendingTicker = 0
-
-let pendingLine = null
 
 function turnPhaseOf(turn) {
   const phase = turn && typeof turn.phase === "string" ? turn.phase : ""
@@ -2293,9 +2284,10 @@ function pendingElapsedOf(turn, now) {
   const seconds = Math.max(0, Math.floor((now - started) / 1000))
   const minutes = Math.floor(seconds / 60)
   if (minutes < 1) return `${seconds}s`
+  const rest = String(seconds % 60).padStart(2, "0")
   const hours = Math.floor(minutes / 60)
-  if (hours < 1) return `${minutes}m${String(seconds % 60).padStart(2, "0")}s`
-  return `${hours}h${String(minutes % 60).padStart(2, "0")}m`
+  if (hours < 1) return `${minutes}:${rest}`
+  return `${hours}:${String(minutes % 60).padStart(2, "0")}:${rest}`
 }
 
 function pendingRateOf(turn) {
@@ -2318,33 +2310,6 @@ function isTurnUsage(usage) {
   return true
 }
 
-function applyPendingLine() {
-  if (!pendingLine) return
-  const turn = state.turn && typeof state.turn === "object" ? state.turn : {}
-  const phase = turnPhaseOf(turn)
-  const tool = typeof turn.tool === "string" ? turn.tool : ""
-  const line = pendingLine
-  if (line.phase !== phase || line.tool !== tool) {
-    line.phase = phase
-    line.tool = tool
-    line.root.dataset.phase = phase
-    if (tool !== "") line.root.dataset.tool = tool
-    else delete line.root.dataset.tool
-    line.icon.innerHTML = iconMarkup(TURN_PHASES[phase].icon)
-    line.text.textContent = pendingLabelOf(phase, tool)
-  }
-  const elapsed = pendingElapsedOf(turn, Date.now())
-  if (line.elapsed.textContent !== elapsed) line.elapsed.textContent = elapsed
-  const rate = pendingRateOf(turn)
-  if (rate === "") {
-    if (line.rate.parentNode !== null) line.rate.remove()
-    return
-  }
-  const rateLabel = `· ${rate}`
-  if (line.rate.textContent !== rateLabel) line.rate.textContent = rateLabel
-  if (line.rate.parentNode === null) line.root.appendChild(line.rate)
-}
-
 function stopPendingTicker() {
   if (!pendingTicker) return
   window.clearInterval(pendingTicker)
@@ -2352,16 +2317,17 @@ function stopPendingTicker() {
 }
 
 function tickPendingElapsed() {
-  if (!pendingLine) {
+  if (!(state.turn && state.turn.running)) {
     stopPendingTicker()
     return
   }
   const elapsed = pendingElapsedOf(state.turn, Date.now())
-  if (pendingLine.elapsed.textContent !== elapsed) pendingLine.elapsed.textContent = elapsed
+  els.statusClock.hidden = elapsed === ""
+  if (els.timer.textContent !== elapsed) els.timer.textContent = elapsed
 }
 
 function syncPendingTicker(running) {
-  if (!running || !pendingLine) {
+  if (!running) {
     stopPendingTicker()
     return
   }
@@ -2370,25 +2336,83 @@ function syncPendingTicker(running) {
   pendingTicker = window.setInterval(tickPendingElapsed, PENDING_TICK_MS)
 }
 
-function syncPending() {
+function syncRunPanel() {
   const running = Boolean(state.turn && state.turn.running)
   if (!running) {
-    if (state.pendingEl) {
-      state.pendingEl.remove()
-      state.pendingEl = null
-    }
-    pendingLine = null
-    syncPendingTicker(false)
+    stopPendingTicker()
+    els.runPanel.hidden = true
+    delete els.runPanel.dataset.phase
+    delete els.runPanel.dataset.tool
+    els.statusClock.hidden = true
+    if (els.statusTitle.textContent !== "") els.statusTitle.textContent = ""
+    if (els.timer.textContent !== "") els.timer.textContent = ""
+    if (els.statusRate.textContent !== "") els.statusRate.textContent = ""
+    els.statusRate.hidden = true
     syncPartial()
     syncThinking()
     return
   }
-  if (!state.pendingEl) state.pendingEl = buildPending()
-  if (state.pendingEl.parentNode !== els.composerBox) els.composerBox.appendChild(state.pendingEl)
-  applyPendingLine()
+  const turn = state.turn
+  const phase = turnPhaseOf(turn)
+  const tool = typeof turn.tool === "string" ? turn.tool.trim() : ""
+  els.runPanel.hidden = false
+  if (els.runPanel.dataset.phase !== phase) els.runPanel.dataset.phase = phase
+  if (tool === "") delete els.runPanel.dataset.tool
+  else if (els.runPanel.dataset.tool !== tool) els.runPanel.dataset.tool = tool
+  const label = pendingLabelOf(phase, tool)
+  if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
+  const elapsed = pendingElapsedOf(turn, Date.now())
+  els.statusClock.hidden = elapsed === ""
+  if (els.timer.textContent !== elapsed) els.timer.textContent = elapsed
+  const reading = pendingRateOf(turn)
+  const rate = reading === "" ? "" : `· ${reading}`
+  if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate
+  els.statusRate.hidden = rate === ""
   syncPendingTicker(true)
   syncPartial()
   syncThinking()
+}
+
+function renderQueue() {
+  const text = typeof state.queued === "string" ? state.queued : ""
+  els.queueBar.hidden = text === ""
+  if (els.queueText.textContent !== text) els.queueText.textContent = text
+}
+
+function enqueueMessage(text) {
+  if (!text) return
+  state.queued = text
+  renderQueue()
+  updateComposer()
+}
+
+function restoreQueued() {
+  const text = typeof state.queued === "string" ? state.queued : ""
+  if (text === "") return false
+  state.queued = null
+  renderQueue()
+  const draft = els.input.value
+  els.input.value = draft === "" ? text : `${draft}\n${text}`
+  autosize()
+  els.input.focus()
+  updateComposer()
+  return true
+}
+
+function flushQueue() {
+  const text = typeof state.queued === "string" ? state.queued : ""
+  if (text === "") return false
+  if (state.turn && state.turn.running) return false
+  if (state.sending) return false
+  state.queued = null
+  renderQueue()
+  void sendMessage(text)
+  return true
+}
+
+function stopFromComposer() {
+  restoreQueued()
+  void stopWork()
 }
 
 function optimisticUserRows() {
@@ -3547,7 +3571,7 @@ function refreshPanel(force) {
       updateHead()
       updateEmpty()
       updateComposer()
-      syncPending()
+      syncRunPanel()
     } catch {
     }
   })()
@@ -4553,16 +4577,16 @@ narrowViewport.addEventListener("change", () => {
 
 function updateComposer() {
   const running = Boolean(state.turn && state.turn.running)
-  const label = running ? "停止" : "发送"
+  const label = running ? "排队" : "发送"
   if (els.sendLabel) els.sendLabel.textContent = label
   else els.send.textContent = label
-  els.send.classList.toggle("is-stop", running)
-  els.send.disabled = running ? state.aborting : state.sending
-  els.send.title = running ? "停止这一轮" : "发送（Enter）"
-  els.input.placeholder = running ? "它在跑…" : "说点什么…"
+  els.send.disabled = state.sending
+  els.send.title = running ? "排队，这一轮结束就发出" : "发送（Enter）"
+  els.input.placeholder = running ? "它在跑，说的下一句会排队…" : "输入消息…"
   els.hint.textContent = running
     ? "运行中 · 停止会中断这一轮和它起的工具"
     : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
+  if (els.queueBar) renderQueue()
 }
 
 function insertSnippet(snippet) {
@@ -4653,11 +4677,16 @@ function droppedImages(event) {
   return files
 }
 
-async function sendMessage() {
-  const text = els.input.value.trim()
+async function sendMessage(queued) {
+  const fromInput = typeof queued !== "string"
+  const text = fromInput ? els.input.value.trim() : queued.trim()
   if (!text || state.sending) return
   if (state.turn && state.turn.running) {
-    toast("还在跑，等它结束或先点停止。")
+    if (!fromInput) return
+    enqueueMessage(text)
+    els.input.value = ""
+    autosize()
+    updateComposer()
     return
   }
   state.sending = true
@@ -4666,23 +4695,29 @@ async function sendMessage() {
   const optimistic = insertOptimisticUser(text)
   try {
     await api("/messages", { method: "POST", body: { text } })
-    els.input.value = ""
-    autosize()
+    if (fromInput && els.input.value.trim() === text) {
+      els.input.value = ""
+      autosize()
+    }
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
     state.stickToBottom = true
     scheduleStickToBottom()
-    syncPending()
+    syncRunPanel()
     updateComposer()
     updateHead()
     schedulePoll(0)
   } catch (error) {
     dropOptimisticUser(optimistic)
     if (error && error.status === 409) {
-      toast("还在跑，等它结束或先点停止。")
+      enqueueMessage(text)
+      if (fromInput && els.input.value.trim() === text) {
+        els.input.value = ""
+        autosize()
+      }
       state.turn = normalizeTurn({ ...(state.turn || {}), running: true })
       state.optimisticUntil = Date.now() + 1500
-      syncPending()
+      syncRunPanel()
       updateComposer()
       schedulePoll(POLL_RUNNING_MS)
     } else {
@@ -4810,10 +4845,12 @@ function applyStreamDelta(data) {
 function applyStreamTurn(data) {
   const turn = data && typeof data.turn === "object" && data.turn ? data.turn : null
   if (!turn) return
+  const wasRunning = Boolean(state.turn && state.turn.running)
   applyTurn(turn)
   syncPartial()
   updateHead()
   updateComposer()
+  if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
 }
 
 function streamPayload(frame) {
@@ -4957,13 +4994,14 @@ async function pollOnce() {
     next = events.length >= 200 ? POLL_CATCHUP_MS : busy ? POLL_RUNNING_MS : POLL_IDLE_MS
     if (wasRunning && !running) {
       revealFlush()
+      flushQueue()
       void refreshHead()
     }
 
     updateHead()
     updateEmpty()
     updateLoadEarlier()
-    syncPending()
+    syncRunPanel()
     updateComposer()
   } catch {
     state.errors += 1
@@ -5006,7 +5044,7 @@ async function tryLoadAgent() {
     updateHead()
     updateEmpty()
     updateLoadEarlier()
-    syncPending()
+    syncRunPanel()
     updateComposer()
     scheduleStickToBottom()
     return true
@@ -5018,18 +5056,13 @@ async function tryLoadAgent() {
 
 function submitComposer(event) {
   event.preventDefault()
-  if (state.turn && state.turn.running) void stopWork()
-  else void sendMessage()
+  void sendMessage()
 }
 
 function composerKey(event) {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
   if (event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
-  if (state.turn && state.turn.running) {
-    if (!state.sending) toast("还在跑，等它结束或先点停止。")
-    return
-  }
   void sendMessage()
 }
 
@@ -5046,6 +5079,14 @@ function bind() {
   renderAuth()
 
   els.composer.addEventListener("submit", submitComposer)
+
+  els.stopButton.addEventListener("click", () => {
+    stopFromComposer()
+  })
+
+  els.queueCancel.addEventListener("click", () => {
+    restoreQueued()
+  })
 
   els.input.addEventListener("input", autosize)
 

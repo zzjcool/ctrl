@@ -286,12 +286,22 @@
 
         <form class="composer" id="composer" autocomplete="off">
           <div class="composer-box" id="composer-box">
+            <div class="run-panel" id="run-panel" hidden>
+              <span class="spinner" aria-hidden="true"></span>
+              <span class="status-title" id="status-title" aria-live="polite"></span>
+              <span class="status-clock" id="status-clock" hidden>
+                <span class="status-separator" aria-hidden="true">·</span>
+                <span class="timer" id="timer"></span>
+              </span>
+              <span class="status-rate" id="status-rate"></span>
+              <button class="stop-button" id="stop-button" type="button">停止</button>
+            </div>
             <div class="composer-line">
               <textarea
                 class="composer-input"
                 id="input"
                 rows="1"
-                placeholder="说点什么…"
+                placeholder="输入消息…"
                 spellcheck="false"
                 autocomplete="off"
               ></textarea>
@@ -309,10 +319,13 @@
                 />
                 <button class="btn-send" id="send" type="submit" title="发送（Enter）">
                   <span class="send-mark"><span class="icon" data-icon="arrow-up" aria-hidden="true"></span></span>
-                  <span class="stop-mark"><span class="icon" data-icon="stop" aria-hidden="true"></span></span>
                   <span class="btn-send-label" id="send-label">发送</span>
                 </button>
               </div>
+            </div>
+            <div class="queue-bar" id="queue-bar" hidden>
+              <span class="queue-text" id="queue-text"></span>
+              <button class="queue-cancel" id="queue-cancel" type="button">取消排队</button>
             </div>
             <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘图</span>
           </div>

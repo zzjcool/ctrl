@@ -119,11 +119,11 @@ test("the composer input fills the row and its action buttons float inside the r
   assert.ok(bottom !== undefined, `.composer-row must pin its bottom edge so growing text never drags the buttons with it, got: ${row.join(" | ")}`)
 
   const send = declared(".btn-send")
-  const sendWidth = pixels(send, "width")
+  const sendWidth = pixels(send, "min-width")
   const sendHeight = pixels(send, "height")
   const attachWidth = pixels(declared(".btn-attach"), "width") ?? pixels(declared(".icon-btn"), "width")
   const gap = pixels(row, "gap")
-  assert.ok(sendWidth !== undefined && sendHeight !== undefined, `.btn-send must be a fixed icon button, got: ${send.join(" | ")}`)
+  assert.ok(sendWidth !== undefined && sendHeight !== undefined, `.btn-send must be a floored, non-shrinking button, got: ${send.join(" | ")}`)
   assert.ok(attachWidth !== undefined, "the image button lost its declared width")
   assert.ok(gap !== undefined, `.composer-row must declare its gap, got: ${row.join(" | ")}`)
 
@@ -143,28 +143,42 @@ test("the composer input fills the row and its action buttons float inside the r
   )
 })
 
-test("the send control is a fixed 40px icon button carrying both state marks", () => {
+test("the send control is a labeled button floored at 76px, carrying one mark and no stop state", () => {
   const send = declared(".btn-send")
-  const width = pixels(send, "width")
+  const minWidth = pixels(send, "min-width")
   const height = pixels(send, "height")
-  assert.ok(width !== undefined && height !== undefined, `.btn-send has no fixed size, got: ${send.join(" | ")}`)
-  assert.equal(width, 40, `the send target is ${width}px wide; the composer's controls share one 40/32px scale`)
+  assert.ok(minWidth !== undefined && height !== undefined, `.btn-send has no floor size, got: ${send.join(" | ")}`)
+  assert.equal(minWidth, 76, `the send target is at least ${minWidth}px wide; it is a word now, so the wider control is its floor`)
+  assert.equal(valueOf(send, "width"), undefined, "a fixed width crops the wider of 发送 and 排队, so the button takes its content instead")
   assert.equal(height, 40, `the send target is ${height}px tall; it is inset inside the 48px field`)
-  assert.equal(valueOf(send, "padding"), "0", `an icon button carries no label padding, got: ${send.join(" | ")}`)
+  assert.equal(
+    valueOf(send, "padding"),
+    "0 var(--space-3)",
+    `a labeled button keeps its inner padding, got: ${send.join(" | ")}`,
+  )
 
   assert.match(html, /id="send"[\s\S]*?class="send-mark"[\s\S]*?data-icon="arrow-up"/, "the send state needs the arrow mark")
-  assert.match(html, /id="send"[\s\S]*?class="stop-mark"[\s\S]*?data-icon="stop"/, "the stop state needs the stop mark")
   assert.match(html, /id="send"[\s\S]*?id="send-label">发送</, "the label stays in the button as its accessible name")
+  assert.equal(/class="stop-mark"/.test(html), false, "the stop mark left with the stop state")
 
   assert.match(icons, /^\s{2}"arrow-up":/m, "icons.js must still vendor the arrow")
-  assert.match(icons, /^\s{2}"stop":/m, "icons.js must vendor the stop mark the button switches to")
 
-  const stopMark = declared(".stop-mark")
-  assert.equal(valueOf(stopMark, "display"), "none", `the stop mark waits for the stop state, got: ${stopMark.join(" | ")}`)
-  const stopState = declared(".btn-send.is-stop .stop-mark")
-  assert.equal(valueOf(stopState, "display"), "inline-flex", `the stop state shows the stop mark, got: ${stopState.join(" | ")}`)
-  const sendState = declared(".btn-send.is-stop .send-mark")
-  assert.equal(valueOf(sendState, "display"), "none", `the stop state hides the arrow, got: ${sendState.join(" | ")}`)
+  const label = declared(".btn-send-label")
+  assert.equal(valueOf(label, "position"), "relative", `the label is read on the button, not clipped off it: ${label.join(" | ")}`)
+  assert.equal(/clip-path/.test(label.join(" ")), false, "a visible label is never clipped")
+  assert.match(
+    valueOf(label, "min-width") ?? "",
+    /^[\d.]+em$/,
+    `the label reserves one width for both of its words, in em so it follows the type: ${label.join(" | ")}`,
+  )
+  assert.equal(valueOf(label, "text-align"), "center", `the reserved space is split evenly around the word: ${label.join(" | ")}`)
+
+  const stop = declared(".stop-button")
+  assert.ok(stop.length > 0, ".stop-button has no base rule")
+  assert.equal(pixels(stop, "min-height"), 30, "the stop control is the 30px the panel's arithmetic is built on")
+  assert.equal(valueOf(stop, "margin-left"), "auto", "it pins itself to the panel's right end")
+  assert.match(html, /id="run-panel"[\s\S]*?id="stop-button"[^>]*>停止</, "the stop control lives in the run panel as words")
+  assert.equal(/is-stop/.test(styles), false, "nothing switches the send button into a stop any more")
 })
 
 test("the send label is its own span, so repainting the state never wipes the icons", () => {
@@ -190,12 +204,19 @@ test("the hint floats on the input's row instead of costing a second one", () =>
   assert.ok(line.length > 0, ".composer-line has no base rule")
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
 
-  const cell = valueOf(line, "grid-area")
-  assert.equal(cell, "1 / 1", `the line takes the composer box's only cell, got: ${line.join(" | ")}`)
+  const row = valueOf(line, "grid-row")
+  assert.equal(row, "2", `the line is the box's second row, under the run panel, got: ${line.join(" | ")}`)
   assert.equal(
-    valueOf(hint, "grid-area"),
-    cell,
-    `the hint must share that cell instead of opening a row of its own, got: ${hint.join(" | ")}`,
+    valueOf(hint, "grid-row"),
+    row,
+    `the hint must share that row instead of opening a row of its own, got: ${hint.join(" | ")}`,
+  )
+  assert.equal(valueOf(hint, "align-self"), "center", "it rides the input's own line")
+  assert.equal(valueOf(line, "grid-column"), "1", "the line takes the box's only column")
+  assert.equal(
+    valueOf(hint, "grid-column"),
+    "1",
+    "the hint is placed in that column explicitly, so it cannot open an implicit second one and squeeze the input",
   )
 
   const strip = paddingRight(declared(".composer-input"))

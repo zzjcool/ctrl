@@ -427,7 +427,7 @@ test("the send path draws the row before it awaits the server and rolls it back 
   const send = functionSource("sendMessage")
   const drawn = send.indexOf("insertOptimisticUser(text)")
   const sent = send.indexOf('await api("/messages"')
-  const pending = send.indexOf("syncPending()")
+  const pending = send.indexOf("syncRunPanel()")
   const rollback = send.indexOf("dropOptimisticUser(optimistic)")
   const conflict = send.indexOf("error.status === 409")
 

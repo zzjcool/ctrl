@@ -96,13 +96,12 @@ test("Shift+Enter is the textarea's newline", () => {
   assert.equal(event.prevented, false, "Shift+Enter must reach the textarea, which inserts the line break")
 })
 
-test("Enter while a turn runs warns instead of starting another turn", () => {
+test("Enter while a turn runs hands the line to the queue instead of starting a second turn", () => {
   const sandbox = keySandbox({ turnRunning: true })
   const event = sandbox.press({ key: "Enter" })
-  assert.deepEqual(sandbox.sent, [])
-  assert.equal(sandbox.toasts.length, 1)
-  assert.match(sandbox.toasts[0], /还在跑/)
-  assert.equal(event.prevented, true)
+  assert.deepEqual(sandbox.sent, ["send"], "the composer takes the line; sendMessage queues it while a turn runs")
+  assert.deepEqual(sandbox.toasts, [], "a queued line is not an error and needs no warning")
+  assert.equal(event.prevented, true, "the newline is still swallowed")
 })
 
 test("an IME composition never sends", () => {
