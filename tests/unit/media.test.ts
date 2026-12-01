@@ -302,6 +302,11 @@ test("view_image attaches the picture to the log and refuses anything outside it
     )
 
     const sink = attachmentSink(log, attachments)
+    assert.equal(typeof sink.contextEvents, "function", "the wrapper must not hide the window read")
+    assert.deepEqual(
+      sink.contextEvents?.().events.map((event) => event.seq),
+      log.contextEvents().events.map((event) => event.seq),
+    )
     sink.appendToolCall({ callId: "call-1", name: "view_image", args: { path: file } })
     assert.equal(attachments.queued("main"), 1, "a pending call keeps the marker back")
     assert.equal(hasDanglingCall(log.events()), true)
