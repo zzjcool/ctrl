@@ -358,11 +358,6 @@ body {
   cursor: pointer;
 }
 
-.panel-toggle[aria-expanded="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .toggle-glyph {
   display: inline-flex;
   align-items: center;
@@ -4251,12 +4246,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-radius: var(--radius-sm);
 }
 
-.panel-toggle[aria-expanded="true"] {
-  border: 0;
-  background: var(--surface-soft);
-  color: var(--fg);
-}
-
 body {
   font-size: var(--text-body);
   line-height: 1.6;
@@ -4791,7 +4780,16 @@ body {
   }
 
   .panel-toggle {
+    position: relative;
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .panel-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
 
   :root[data-rail="hidden"] {
