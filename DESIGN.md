@@ -412,6 +412,24 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    turn stage is spoken: its phase mark (an icon, §6) always stands beside the words for the stage the
    turn is in, so the mark never carries the message alone, and the words change at `--motion-fast`
    rather than flashing from one stage to the next.
+   That line does not live in the transcript. It is an overlay anchored to the composer's own box
+   (`position: relative` on `.composer-box`, `position: absolute` on the line, one `--space-2` step
+   above it, the box's own width, `pointer-events: none`), because a line that sits in the flow
+   below a row whose prose is still arriving is pushed down one wrapped line at a time — a step of
+   roughly 26px per line, the steepest jitter the transcript can show. Out of the flow it also
+   shifts nothing when it appears or leaves: the composer it floats over never moves, so the input
+   is typed at the same x and y for the whole turn. The band above the composer holds one overlay at
+   a time, and the jump pill wins it: a reader who has scrolled away from the newest row is reading
+   history, and that is exactly the moment the line would be covering text instead of standing in
+   the transcript's reserved bottom padding. So while `回到最新` is up the running line is not drawn,
+   and it comes back with the pill (`:has`, one rule, no state of its own). The transcript's own
+   bottom padding is the room the overlay stands in — no row is ever pushed down to make space for it.
+   A reply in progress carries no clock. Its row is a stage, not a moment: the timestamp belongs to
+   the message, so it is drawn once `assistant_message` has landed and the row is settled, and both
+   the running line and the partial bubble draw none. A clock that appears under a reply that is
+   still growing, and is then replaced by the logged message's own time one line lower, is two
+   values for one event — and the first of them sits in a grid column that the row below is still
+   moving.
 7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
    `--line-strong`, breathing at `--motion-pulse`. Four rules:
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that

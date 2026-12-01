@@ -129,6 +129,7 @@ type Event = { seq?: number; type?: string; data?: { text?: string } }
 
 interface Ui {
   node: FakeNode
+  host: FakeNode
   state: {
     rows: Row[]
     pendingEl: FakeNode | null
@@ -148,13 +149,14 @@ interface Ui {
 
 function ui(): Ui {
   const rows = fake("div")
+  const composerBox = fake("div")
   const state = {
     rows: [] as Row[],
     pendingEl: null as FakeNode | null,
     partialEl: null as { row: FakeNode } | null,
     optimisticRows: [] as Entry[],
   }
-  const els = { rows, jumpPill: null, jumpPillCount: null }
+  const els = { rows, composerBox, jumpPill: null, jumpPillCount: null }
   const timers = new Map<number, { at: number; handler: () => void }>()
   let clock = 0
   let nextTimer = 1
@@ -267,6 +269,7 @@ function ui(): Ui {
   )
   return {
     node: rows,
+    host: composerBox,
     state,
     insert: api.insertOptimisticUser,
     drop: api.dropOptimisticUser,
@@ -361,16 +364,17 @@ test("identical texts are reconciled oldest first, never by scanning the whole t
   assert.equal(page.node.children[2]?.dataset.seq, "12")
 })
 
-test("the optimistic row lands above the running placeholder, never under it", () => {
+test("the optimistic row lands where the answer will land, never under the running line", () => {
   const page = ui()
   const pending = fake("div")
   pending.className = "row row-pending"
-  page.node.appendChild(pending)
+  page.host.appendChild(pending)
   page.state.pendingEl = pending
 
   page.insert("先画我")
 
-  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic", "row row-pending"], "the placeholder keeps the last slot")
+  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic"], "the timeline holds the unconfirmed row")
+  assert.equal(pending.parentNode, page.host, "the running line keeps floating outside it")
   assert.equal(page.pillRowCount(), 0, "an unconfirmed row is not one of the N new messages the pill counts")
 })
 

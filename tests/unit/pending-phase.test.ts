@@ -98,6 +98,7 @@ function fakeNode(tag: string): FakeNode {
 interface Harness {
   state: Record<string, unknown>
   rows: FakeNode
+  host: FakeNode
   polls: Array<{ wait: number; urgent: boolean }>
   frame: (bus: unknown) => void
   raw: (frame: unknown) => void
@@ -117,13 +118,14 @@ interface Harness {
 
 function harness(): Harness {
   const rows = fakeNode("div")
+  const composerBox = fakeNode("div")
   const state: Record<string, unknown> = {
     turn: { running: false },
     pendingEl: null,
     rows: [],
     stickToBottom: true,
   }
-  const els = { rows }
+  const els = { rows, composerBox }
   let clock = Date.parse("2026-11-30T12:00:00.000Z")
   const intervals = new Map<number, { every: number; run: () => void }>()
   let nextInterval = 1
@@ -217,6 +219,7 @@ function harness(): Harness {
   return {
     state,
     rows,
+    host: composerBox,
     polls,
     phases: api.TURN_PHASES,
     frame: (bus: unknown) => {
@@ -228,14 +231,14 @@ function harness(): Harness {
     },
     syncPending: () => api.syncPending(),
     pendingLine: () => {
-      const found = rows.find("pending")
+      const found = composerBox.find("pending")
       return found === null ? null : found.parent === null ? null : found.parent.parent
     },
     pendingText: () => line()?.text.textContent ?? "",
     pendingIcon: () => line()?.icon.innerHTML ?? "",
     pendingElapsed: () => line()?.elapsed.textContent ?? "",
     pendingRate: () => line()?.rate.textContent ?? "",
-    pendingRatePresent: () => rows.find("pending-rate") !== null,
+    pendingRatePresent: () => composerBox.find("pending-rate") !== null,
     pendingPhase: () => line()?.root.dataset.phase ?? "",
     normalize: (turn: unknown) => api.normalizeTurn(turn),
     advance: (ms: number) => {
@@ -339,7 +342,7 @@ test("the running line names its phase, its tool and the icon that phase owns", 
     assert.equal(ui.pendingText(), label, `phase ${phase} must read as its own words`)
     assert.equal(ui.pendingPhase(), phase, `the row carries phase ${phase}`)
     assert.match(ui.pendingIcon(), new RegExp(`data-icon-name="${icon}"`), `phase ${phase} takes the ${icon} icon`)
-    assert.equal(ui.rows.children.length, 1, "one turn holds one running row")
+    assert.equal(ui.host.children.length, 1, "one turn holds one running row")
   }
   assert.equal(ui.pendingText().includes("运行中"), false, "the old running line is gone")
 })
@@ -383,7 +386,7 @@ test("the running duration ticks locally every second from the timestamp the ser
 
   ui.state.turn = { running: false, phase: "done" }
   ui.syncPending()
-  assert.equal(ui.rows.children.length, 0, "a settled turn leaves no running row")
+  assert.equal(ui.host.children.length, 0, "a settled turn leaves no running row")
   assert.equal(ui.intervalCount(), 0, "and no clock keeps ticking behind it")
 })
 
@@ -439,12 +442,12 @@ test("switching phase keeps the same row and a fast transition instead of a flas
   const ui = harness()
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" }
   ui.syncPending()
-  const row = ui.rows.lastElementChild
+  const row = ui.host.lastElementChild
   assert.ok(row !== null)
   for (const phase of ["thinking", "writing", "tool", "compacting", "retrying"]) {
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall" }
     ui.syncPending()
-    assert.equal(ui.rows.lastElementChild, row, `phase ${phase} updates the row in place`)
+    assert.equal(ui.host.lastElementChild, row, `phase ${phase} updates the row in place`)
   }
   const block = /\.pending-text \{[^}]*\}/.exec(styles)
   assert.ok(block !== null, "the words have a rule")
@@ -475,7 +478,7 @@ test("a completed step's tokens over its own generating window reads as a real r
   }
   ui.syncPending()
   assert.equal(ui.pendingRate(), "· 42 tok/s", "the next step replaces the reading instead of adding to it")
-  assert.equal(ui.rows.children.length, 1, "one row carries the duration and the rate together")
+  assert.equal(ui.host.children.length, 1, "one row carries the duration and the rate together")
 })
 
 test("no generating window means no rate segment in the row at all", () => {
@@ -494,7 +497,7 @@ test("no generating window means no rate segment in the row at all", () => {
   ui.syncPending()
   assert.equal(ui.pendingRatePresent(), false, "a turn that never streamed carries no rate")
   assert.equal(ui.pendingText(), "等模型返回", "the seven labels are untouched")
-  assert.equal(ui.rows.find("pending-rate"), null)
+  assert.equal(ui.host.find("pending-rate"), null)
 })
 
 test("the rate is tabular so a rising number does not shake the line", () => {
@@ -519,9 +522,13 @@ test("a settled turn leaves no rate behind", () => {
 
   ui.state.turn = { running: false, phase: "done" }
   ui.syncPending()
-  assert.equal(ui.rows.children.length, 0, "the row leaves with the turn")
+  assert.equal(ui.host.children.length, 0, "the row leaves with the turn")
   assert.equal(ui.pendingRatePresent(), false, "and so does its rate")
-  assert.equal(domText(ui.rows).includes("tok/s"), false, "nothing in the transcript keeps counting")
+  assert.equal(
+    domText(ui.rows).includes("tok/s") || domText(ui.host).includes("tok/s"),
+    false,
+    "nothing on the page keeps counting",
+  )
 })
 
 test("a reading leaves the line while the model is not writing, and returns with the next step", () => {
@@ -539,7 +546,7 @@ test("a reading leaves the line while the model is not writing, and returns with
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "thinking", usage }
   ui.syncPending()
   assert.equal(ui.pendingRate(), "· 38 tok/s", "the next step's writing brings the reading back")
-  assert.equal(ui.rows.children.length, 1, "it comes back on the row it left")
+  assert.equal(ui.host.children.length, 1, "it comes back on the row it left")
 })
 
 function domText(node: FakeNode): string {
@@ -585,7 +592,7 @@ test("an estimated rate while the model writes carries the approximation mark", 
   }
   ui.syncPending()
   assert.equal(ui.pendingRate(), "· 38 tok/s", "the finished step replaces the estimate and drops the mark")
-  assert.equal(ui.rows.children.length, 1, "the estimate and the measurement share the same row")
+  assert.equal(ui.host.children.length, 1, "the estimate and the measurement share the same row")
 })
 
 test("a live flag that is absent or false leaves the measured reading unmarked", () => {

@@ -155,6 +155,7 @@ interface ThinkingNode {
 
 interface Harness {
   rows: FakeNode
+  host: FakeNode
   state: {
     turn: Turn
     pendingEl: FakeNode | null
@@ -170,6 +171,7 @@ interface Harness {
   partialRows: () => FakeNode[]
   partialText: () => string
   rowClasses: () => string[]
+  hostClasses: () => string[]
   disclosed: () => boolean
   pumpFrames: () => number
   elapse: (ms: number) => void
@@ -178,6 +180,7 @@ interface Harness {
 
 function harness(): Harness {
   const rows = fakeNode("div")
+  const composerBox = fakeNode("div")
   const state = {
     turn: { running: false } as Turn,
     pendingEl: null as FakeNode | null,
@@ -188,6 +191,7 @@ function harness(): Harness {
   }
   const els = {
     rows,
+    composerBox,
     jumpPill: null,
     jumpPillCount: null,
     timeline: { scrollHeight: 0, clientHeight: 0, scrollTop: 0 },
@@ -303,6 +307,7 @@ function harness(): Harness {
 
   return {
     rows,
+    host: composerBox,
     state,
     ...api,
     syncPending: () => {
@@ -311,6 +316,7 @@ function harness(): Harness {
     },
     partialRows: () => rows.children.filter((node) => node.className.includes("row-partial")),
     rowClasses: () => rows.children.filter((node) => node.className !== "sep").map((node) => node.className),
+    hostClasses: () => composerBox.children.map((node) => node.className),
     partialText: () => {
       const rowsWithPartial = rows.children.filter((node) => node.className.includes("row-partial"))
       const body = rowsWithPartial[0]?.children.find((node) => node.className === "row-body")
@@ -343,12 +349,13 @@ function harness(): Harness {
   }
 }
 
-test("a running turn shows one partial bubble under the last row and above the pending line", () => {
+test("a running turn shows one partial bubble under the last row and keeps the running line out of the transcript", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "half an " }
   ui.syncPending()
 
-  assert.deepEqual(ui.rowClasses(), ["row row-agent row-partial", "row row-pending"])
+  assert.deepEqual(ui.rowClasses(), ["row row-agent row-partial"], "the bubble lands in the transcript")
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "the running line floats outside it")
   assert.equal(ui.partialText(), "half an ")
 })
 
@@ -360,7 +367,8 @@ test("the partial bubble grows in place instead of stacking copies", () => {
     assert.equal(ui.partialRows().length, 1, `only one bubble may exist at ${partial}`)
     assert.equal(ui.partialText(), partial)
   }
-  assert.equal(ui.rowClasses().length, 2, "the timeline holds the bubble and the pending line")
+  assert.equal(ui.rowClasses().length, 1, "the timeline holds the bubble")
+  assert.equal(ui.hostClasses().length, 1, "and the running line sits in one place outside it")
 })
 
 test("the committed assistant message replaces the bubble, so the text is never on screen twice", () => {
@@ -374,7 +382,8 @@ test("the committed assistant message replaces the bubble, so the text is never 
   ui.syncPending()
 
   assert.deepEqual(ui.partialRows(), [], "the bubble is gone once the message is logged")
-  assert.deepEqual(ui.rowClasses(), ["row row-agent", "row row-pending"], "the logged row and the pending line remain")
+  assert.deepEqual(ui.rowClasses(), ["row row-agent"], "the logged row remains")
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "and so does the line floating over the composer")
 })
 
 test("a turn without partial text and a settled turn both keep the timeline free of bubbles", () => {
@@ -382,7 +391,8 @@ test("a turn without partial text and a settled turn both keep the timeline free
   ui.state.turn = { running: true }
   ui.syncPending()
   assert.deepEqual(ui.partialRows(), [])
-  assert.deepEqual(ui.rowClasses(), ["row row-pending"])
+  assert.deepEqual(ui.rowClasses(), [], "a running turn puts no line in the transcript")
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
 
   ui.state.turn = { running: true, partial: "later text" }
   ui.syncPending()
@@ -391,13 +401,15 @@ test("a turn without partial text and a settled turn both keep the timeline free
   ui.state.turn = { running: false }
   ui.syncPending()
   assert.deepEqual(ui.rowClasses(), [], "a finished turn leaves neither bubble nor pending line")
+  assert.deepEqual(ui.hostClasses(), [], "and the floating line leaves with the turn")
 })
 
 test("a thinking block sits above the answer and grows there instead of landing whole", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
   ui.syncPending()
-  assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking", "row row-pending"])
+  assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking"])
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
   assert.equal(ui.state.thinkingEl?.text.textContent, "想一想")
   assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
   assert.equal(ui.disclosed(), false, "the block arrives as a one line placeholder")
@@ -406,11 +418,8 @@ test("a thinking block sits above the answer and grows there instead of landing 
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案" }
   ui.syncPending()
-  assert.deepEqual(ui.rowClasses(), [
-    "row row-agent row-thinking",
-    "row row-agent row-partial",
-    "row row-pending",
-  ])
+  assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking", "row row-agent row-partial"])
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"])
   assert.equal(ui.state.thinkingEl?.text.textContent, "想一想更多")
   assert.equal(ui.state.thinkingEl?.label.textContent, "思考")
   assert.equal(ui.disclosed(), true, "the answer starting must never collapse the block on the spot")

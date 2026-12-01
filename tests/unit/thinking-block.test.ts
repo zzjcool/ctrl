@@ -250,6 +250,7 @@ interface ThinkingNode {
 
 interface Harness {
   rows: FakeNode
+  host: FakeNode
   state: Record<string, unknown>
   node: () => ThinkingNode | null
   sync: () => void
@@ -260,6 +261,7 @@ interface Harness {
   endTurn: () => void
   assistant: () => void
   pump: () => number
+  hostClasses: () => string[]
   advance: (ms: number) => void
   open: () => boolean
   blocks: () => FakeNode[]
@@ -270,6 +272,7 @@ interface Harness {
 
 function harness(): Harness {
   const rows = new FakeNode("div")
+  const composerBox = new FakeNode("div")
   const state: Record<string, unknown> = {
     thinkingEl: null,
     turn: null,
@@ -315,7 +318,7 @@ function harness(): Harness {
     if (text !== undefined && text !== null) node.textContent = String(text)
     return node
   }
-  const els = { rows }
+  const els = { rows, composerBox }
   const factory = new Function(
     "state",
     "els",
@@ -384,6 +387,7 @@ function harness(): Harness {
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
   return {
     rows,
+    host: composerBox,
     state,
     node,
     sync: () => api.syncThinking(),
@@ -431,6 +435,7 @@ function harness(): Harness {
     open: () => node()?.toggle?.getAttribute("aria-expanded") === "true",
     blocks: () => rows.children.filter((child) => child.className.includes("row-thinking")),
     order: () => rows.children.filter((child) => child.className !== "sep").map((child) => child.className),
+    hostClasses: () => composerBox.children.map((child) => child.className),
     text: () => {
       const body: FakeNode | undefined = node()?.text
       return body?.textContent ?? ""
@@ -670,7 +675,8 @@ test("the thinking block stays in the timeline after the answer lands", () => {
   ui.pump()
   const node = ui.node()
   assert.ok(node)
-  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-pending"])
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking"])
+  assert.deepEqual(ui.hostClasses(), ["row row-pending"], "the running line waits outside the transcript")
 
   ui.answer("答案是三")
   ui.syncPending()
@@ -679,12 +685,12 @@ test("the thinking block stays in the timeline after the answer lands", () => {
   assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the answer folds the block a second in")
 
   ui.assistant()
-  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent", "row row-pending"])
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
 
   ui.syncPending()
   assert.deepEqual(
     ui.order(),
-    ["row row-agent row-thinking", "row row-agent", "row row-pending"],
+    ["row row-agent row-thinking", "row row-agent"],
     "the block keeps its place above the answer it belongs to",
   )
 
