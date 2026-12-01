@@ -4558,11 +4558,11 @@ function updateComposer() {
   else els.send.textContent = label
   els.send.classList.toggle("is-stop", running)
   els.send.disabled = running ? state.aborting : state.sending
-  els.send.title = running ? "停止这一轮" : "发送（Shift+Enter）"
+  els.send.title = running ? "停止这一轮" : "发送（Enter）"
   els.input.placeholder = running ? "它在跑…" : "说点什么…"
   els.hint.textContent = running
     ? "运行中 · 停止会中断这一轮和它起的工具"
-    : "Shift+Enter 发送 · Enter 换行 · 粘图/拖图/选图"
+    : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
 }
 
 function insertSnippet(snippet) {
@@ -5023,7 +5023,7 @@ function submitComposer(event) {
 }
 
 function composerKey(event) {
-  if (event.key !== "Enter" || !event.shiftKey || event.isComposing) return
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
   if (event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
   if (state.turn && state.turn.running) {

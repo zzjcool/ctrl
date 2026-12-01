@@ -82,23 +82,23 @@ function keySandbox(opts: { turnRunning: boolean; sending?: boolean }): KeySandb
   }
 }
 
-test("Enter alone is the textarea's newline", () => {
+test("Enter alone sends and swallows the newline", () => {
   const sandbox = keySandbox({ turnRunning: false })
   const event = sandbox.press({ key: "Enter" })
-  assert.deepEqual(sandbox.sent, [], "a bare Enter must not send")
-  assert.equal(event.prevented, false, "a bare Enter must reach the textarea, which inserts the line break")
+  assert.deepEqual(sandbox.sent, ["send"], "a bare Enter is the send chord")
+  assert.equal(event.prevented, true, "the send must not also insert a line break")
 })
 
-test("Shift+Enter sends and swallows the newline", () => {
+test("Shift+Enter is the textarea's newline", () => {
   const sandbox = keySandbox({ turnRunning: false })
   const event = sandbox.press({ key: "Enter", shiftKey: true })
-  assert.deepEqual(sandbox.sent, ["send"], "Shift+Enter is the send chord")
-  assert.equal(event.prevented, true, "the chord must not also insert a line break")
+  assert.deepEqual(sandbox.sent, [], "Shift+Enter must not send")
+  assert.equal(event.prevented, false, "Shift+Enter must reach the textarea, which inserts the line break")
 })
 
-test("Shift+Enter while a turn runs warns instead of starting another turn", () => {
+test("Enter while a turn runs warns instead of starting another turn", () => {
   const sandbox = keySandbox({ turnRunning: true })
-  const event = sandbox.press({ key: "Enter", shiftKey: true })
+  const event = sandbox.press({ key: "Enter" })
   assert.deepEqual(sandbox.sent, [])
   assert.equal(sandbox.toasts.length, 1)
   assert.match(sandbox.toasts[0], /还在跑/)
@@ -107,24 +107,24 @@ test("Shift+Enter while a turn runs warns instead of starting another turn", () 
 
 test("an IME composition never sends", () => {
   const sandbox = keySandbox({ turnRunning: false })
-  const event = sandbox.press({ key: "Enter", shiftKey: true, isComposing: true })
+  const event = sandbox.press({ key: "Enter", shiftKey: false, isComposing: true })
   assert.deepEqual(sandbox.sent, [])
   assert.equal(event.prevented, false, "the IME owns the key while it composes")
 })
 
 test("a modifier chord is left to the browser", () => {
   const plain = keySandbox({ turnRunning: false })
-  plain.press({ key: "Enter", shiftKey: true, metaKey: true })
-  plain.press({ key: "Enter", shiftKey: true, ctrlKey: true })
-  plain.press({ key: "Enter", shiftKey: true, altKey: true })
+  plain.press({ key: "Enter", shiftKey: false, metaKey: true })
+  plain.press({ key: "Enter", shiftKey: false, ctrlKey: true })
+  plain.press({ key: "Enter", shiftKey: false, altKey: true })
   assert.deepEqual(plain.sent, [])
 })
 
-test("Shift+Enter is not mistaken for a bare Enter", () => {
+test("Shift+Enter is not mistaken for the send chord", () => {
   const sandbox = keySandbox({ turnRunning: false })
-  sandbox.press({ key: "Enter", shiftKey: true })
   sandbox.press({ key: "Enter", shiftKey: false })
-  assert.deepEqual(sandbox.sent, ["send"], "only the shifted chord sends")
+  sandbox.press({ key: "Enter", shiftKey: true })
+  assert.deepEqual(sandbox.sent, ["send"], "only the bare Enter sends")
 })
 
 test("the composer wires the key handler and both hint lines name the chord", () => {
@@ -133,11 +133,20 @@ test("the composer wires the key handler and both hint lines name the chord", ()
     /els\.input\.addEventListener\("keydown", composerKey\)/,
     "the textarea's key handler must be the tested one",
   )
-  assert.match(appJs, /Shift\+Enter 发送/, "app.js must tell the user the send chord")
+  assert.match(appJs, /Enter 发送/, "app.js must tell the user the send chord")
+  assert.equal(
+    appJs.includes("Shift+Enter 发送 · Enter 换行"),
+    false,
+    "the old ordering still claims the shifted chord sends",
+  )
   assert.equal(
     appJs.includes("Enter 发送 · Shift+Enter 换行"),
-    false,
-    "the old ordering still claims a bare Enter sends",
+    true,
+    "app.js must name Enter as the send chord and Shift+Enter as the newline",
   )
-  assert.match(html, /composer-hint[^>]*>Shift\+Enter 发送/, "the static hint in index.html must match")
+  assert.match(
+    html,
+    /composer-hint[^>]*>Enter 发送 · Shift\+Enter 换行/,
+    "the static hint in index.html must match",
+  )
 })
