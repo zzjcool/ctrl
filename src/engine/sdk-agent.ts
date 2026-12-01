@@ -70,7 +70,7 @@ export type SessionSink = Pick<
   | "appendMemoryRecall"
   | "appendCompaction"
   | "appendError"
->
+> & { contextEvents?: () => { events: SessionEvent[] } }
 
 export interface AgentMemory {
   remember(input: { kind: MemoryKind; text: string; tags?: string[] }): MemoryEntry
@@ -188,7 +188,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   let inCompaction = false
 
   failDanglingCalls(session)
-  const contextSource = session.events()
+  const contextSource = session.contextEvents === undefined ? session.events() : session.contextEvents().events
   const prepared = timed(
     "turn.context",
     () => {
@@ -979,19 +979,17 @@ function windowOf(events: SessionEvent[]): number {
 }
 
 function cutAwayCallIds(events: SessionEvent[], start: number): Set<string> {
-  const outside = new Set<string>()
-  const inside = new Set<string>()
+  const issued = new Set<string>()
   for (const event of events) {
     if (event.type !== "assistant_message") continue
+    if (event.seq < start) continue
     for (const call of event.data.toolCalls ?? []) {
       const id = callIdOf(call)
       if (id === undefined) continue
-      if (event.seq < start) outside.add(id)
-      else inside.add(id)
+      issued.add(id)
     }
   }
-  for (const id of inside) outside.delete(id)
-  return outside
+  return issued
 }
 
 function callIdOf(call: { callId?: unknown; id?: unknown }): string | undefined {
@@ -1008,7 +1006,7 @@ function dropOrphanToolResults(
   let dropped = 0
   for (const item of history) {
     const message = item.message
-    if (message.role === "toolResult" && cutCalls.has(message.toolCallId)) {
+    if (message.role === "toolResult" && !cutCalls.has(message.toolCallId)) {
       dropped += 1
       continue
     }

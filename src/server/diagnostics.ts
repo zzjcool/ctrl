@@ -8,6 +8,8 @@ import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
 import type { MergeAuditCounts } from "../memory/merge-audit.ts"
 import { listPendingEdits } from "../memory/pending-edits.ts"
 import { parseProposalTests } from "../memory/proposals.ts"
+import { eventsReadStats } from "../engine/log.ts"
+import type { EventsReadStats } from "../engine/log.ts"
 import { git, gitWorktreeList } from "../selfedit/git.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
 import type { LoopLagSnapshot } from "./loop-lag.ts"
@@ -82,6 +84,7 @@ export interface DiagnosticsSnapshot {
   days: number
   loopLag: LoopLagSnapshot
   slowOps: SlowOpSnapshot
+  eventReads: EventsReadStats
   promptCache: PromptCacheStats
   flakes: FlakeStats
   workers: WorkerStats
@@ -117,6 +120,7 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
     days,
     loopLag: loopLagSnapshot(),
     slowOps: slowOpSnapshot(),
+    eventReads: eventsReadStats(),
     promptCache: readPromptCache(input.db, windowStart),
     flakes: readFlakes(input.db, windowStart),
     workers: readWorkers(input.db, input.agentHome),

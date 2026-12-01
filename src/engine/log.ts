@@ -812,6 +812,140 @@ export function readSessionEvents(
   }
 }
 
+export interface CompactionPointer {
+  seq: number
+  firstKeptSeq: number
+  summary: string
+  ts: string
+}
+
+const COMPACTION_POINTER_KEY = "compaction_boundary"
+
+const CONTEXT_EVENTS_SQL =
+  "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
+
+export function readCompactionPointer(paths: DurablePaths): CompactionPointer | undefined {
+  const handle = openStore(paths)
+  if (handle === undefined) return undefined
+  try {
+    const row = handle.db.prepare("SELECT value FROM store_state WHERE key = ?").get(COMPACTION_POINTER_KEY) as
+      | Record<string, unknown>
+      | undefined
+    if (row === undefined) return undefined
+    return parseCompactionPointer(row.value)
+  } catch {
+    return undefined
+  }
+}
+
+function parseCompactionPointer(value: unknown): CompactionPointer | undefined {
+  try {
+    const parsed: unknown = JSON.parse(String(value))
+    if (parsed === null || typeof parsed !== "object") return undefined
+    const record = parsed as Record<string, unknown>
+    const seq = Number(record.seq)
+    const firstKeptSeq = Number(record.firstKeptSeq)
+    if (!Number.isFinite(seq) || !Number.isFinite(firstKeptSeq)) return undefined
+    return {
+      seq: Math.trunc(seq),
+      firstKeptSeq: Math.max(0, Math.trunc(firstKeptSeq)),
+      summary: typeof record.summary === "string" ? record.summary : "",
+      ts: typeof record.ts === "string" ? record.ts : "",
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function readTrailingCompactionPointer(paths: DurablePaths, sessionId: string): CompactionPointer | undefined {
+  const handle = openStore(paths)
+  if (handle === undefined) return undefined
+  try {
+    const row = handle.db
+      .prepare(
+        "SELECT seq, ts, data_json FROM events WHERE session_id = ? AND type = 'compaction' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(sessionId) as Record<string, unknown> | undefined
+    if (row === undefined) return undefined
+    const data: unknown = JSON.parse(String(row.data_json))
+    if (data === null || typeof data !== "object") return undefined
+    const first = Number((data as Record<string, unknown>).firstKeptSeq)
+    const seq = Number(row.seq)
+    if (!Number.isFinite(first) || !Number.isFinite(seq)) return undefined
+    const summary = (data as Record<string, unknown>).summary
+    return {
+      seq: Math.trunc(seq),
+      firstKeptSeq: Math.max(0, Math.min(Math.trunc(first), Math.trunc(seq) + 1)),
+      summary: typeof summary === "string" ? summary : "",
+      ts: typeof row.ts === "string" ? row.ts : "",
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function ensureCompactionPointer(paths: DurablePaths, sessionId: string): CompactionPointer | undefined {
+  const stored = readCompactionPointer(paths)
+  if (stored !== undefined) return stored
+  const derived = readTrailingCompactionPointer(paths, sessionId)
+  if (derived === undefined) return undefined
+  writeCompactionPointer(paths, derived)
+  return derived
+}
+
+export function writeCompactionPointer(paths: DurablePaths, pointer: CompactionPointer): boolean {
+  const handle = openStore(paths)
+  if (handle === undefined) return false
+  try {
+    handle.db
+      .prepare(
+        "INSERT INTO store_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(COMPACTION_POINTER_KEY, JSON.stringify(pointer))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function readSessionEventsSince(
+  paths: DurablePaths,
+  sessionId: string,
+  fromSeq: number,
+  cache: EventsCacheLabel = "n/a",
+): SessionEventsRead | undefined {
+  const handle = openStore(paths)
+  if (!handle) return undefined
+  const readStarted = performance.now()
+  try {
+    let rows: Record<string, unknown>[] = []
+    let sqlMs = 0
+    const parsed = timed(
+      "events.read.context",
+      () => {
+        const started = performance.now()
+        rows = handle.db.prepare(CONTEXT_EVENTS_SQL).all(sessionId, Math.max(0, fromSeq)) as Record<string, unknown>[]
+        sqlMs = performance.now() - started
+        return rows
+      },
+      () => ({
+        from: fromSeq,
+        rows: rows.length,
+        bytes: dataBytes(rows),
+        sqlMs: Math.round(sqlMs * 10) / 10,
+        cache,
+      }),
+    )
+    countRead("window", parsed.length, performance.now() - readStarted, sqlMs)
+    return {
+      events: parsed.map((row, index) => toSessionEvent(row, Math.max(0, fromSeq) + index)),
+      maxTableSeq: maxTableSeqOf(rows, Math.max(0, fromSeq) - 1),
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export function readSessionEventsWindow(
   paths: DurablePaths,
   sessionId: string,
@@ -1255,6 +1389,20 @@ interface EventsCache {
   maxTableSeq: number | undefined
 }
 
+interface ContextCache {
+  events: readonly SessionEvent[]
+  from: number
+  store: number
+  rebuild: number
+  maxTableSeq: number | undefined
+}
+
+export interface SessionContextRead {
+  events: SessionEvent[]
+  boundary: number
+  read: EventsReadKind
+}
+
 export class Session {
   readonly sessionId: string
   readonly eventsFile: string
@@ -1262,6 +1410,7 @@ export class Session {
   private readonly metaFile: string
   private readonly paths: ReturnType<typeof resolvePaths>
   private eventsCache: EventsCache | undefined
+  private contextCache: ContextCache | undefined
   private pagedCold = false
   private repairedAt = 0
   private metaState: SessionMeta | undefined
@@ -1333,7 +1482,15 @@ export class Session {
   }
 
   appendCompaction(input: { summary: string; firstKeptSeq: number }): SessionEvent {
-    return this.append(makeCompaction(input))
+    const event = this.append(makeCompaction(input))
+    writeCompactionPointer(this.paths, {
+      seq: event.seq,
+      firstKeptSeq: Math.max(0, Math.trunc(input.firstKeptSeq)),
+      summary: input.summary,
+      ts: event.ts,
+    })
+    this.contextCache = undefined
+    return event
   }
 
   appendError(input: { message: string; fatal: boolean }): SessionEvent {
@@ -1350,6 +1507,50 @@ export class Session {
     const grown = this.growEventsCache()
     if (grown !== undefined) return { events: grown.slice(), read: "incr" }
     return { events: this.refillEventsCache().slice(), read: "full" }
+  }
+
+  contextEvents(): SessionContextRead {
+    const pointer = ensureCompactionPointer(this.paths, this.sessionId)
+    const from = pointer === undefined ? 0 : Math.min(pointer.firstKeptSeq, pointer.seq)
+    if (from <= 0) {
+      const full = this.eventsRead()
+      return { events: full.events, boundary: 0, read: full.read }
+    }
+    const boundary = pointer === undefined ? 0 : pointer.firstKeptSeq
+    const cache = this.contextCache
+    if (
+      cache !== undefined &&
+      cache.from === from &&
+      cache.store === storeEpoch &&
+      cache.rebuild === rebuildEpoch &&
+      cache.maxTableSeq !== undefined
+    ) {
+      const grown = readSessionEventsSince(this.paths, this.sessionId, cache.maxTableSeq + 1, "grow")
+      if (grown !== undefined) {
+        const fresh = grown.events.filter(isSessionEvent)
+        if (fresh.length === 0) {
+          this.contextCache = { ...cache, store: storeEpoch, rebuild: rebuildEpoch }
+          return { events: cache.events.slice(), boundary, read: "hit" }
+        }
+        const events = Object.freeze([...cache.events, ...fresh])
+        this.contextCache = {
+          events,
+          from,
+          store: storeEpoch,
+          rebuild: rebuildEpoch,
+          maxTableSeq: grown.maxTableSeq ?? cache.maxTableSeq,
+        }
+        return { events: events.slice(), boundary, read: "incr" }
+      }
+    }
+    const read = readSessionEventsSince(this.paths, this.sessionId, from, "miss")
+    if (read !== undefined) {
+      const events = Object.freeze(read.events.filter(isSessionEvent))
+      this.contextCache = { events, from, store: storeEpoch, rebuild: rebuildEpoch, maxTableSeq: read.maxTableSeq }
+      return { events: events.slice(), boundary, read: "window" }
+    }
+    const full = this.eventsRead()
+    return { events: full.events, boundary, read: full.read }
   }
 
   eventsPage(from: number, limit: number): SessionEventWindow | undefined {
@@ -1412,7 +1613,6 @@ export class Session {
     const store = storeEpoch
     const rebuild = rebuildEpoch
     const dataVersion = storeDataVersion(this.paths)
-    if (cache.dataVersion !== dataVersion) return undefined
     if (!this.prefixIntact(cache)) return undefined
     const source = sourceSignature(this.eventsFile)
     const read = readSessionEvents(this.paths, this.sessionId, "grow", cache.maxTableSeq)
