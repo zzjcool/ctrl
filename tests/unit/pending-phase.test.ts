@@ -524,6 +524,24 @@ test("a settled turn leaves no rate behind", () => {
   assert.equal(domText(ui.rows).includes("tok/s"), false, "nothing in the transcript keeps counting")
 })
 
+test("a reading leaves the line while the model is not writing, and returns with the next step", () => {
+  const ui = harness()
+  const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2 }
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
+  ui.syncPending()
+  assert.equal(ui.pendingRate(), "· 38 tok/s", "the step that is writing carries its rate")
+  for (const phase of ["waiting", "tool", "compacting", "retrying"]) {
+    ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall", usage }
+    ui.syncPending()
+    assert.equal(ui.pendingRatePresent(), false, `phase ${phase} draws no reading: nothing is being written`)
+    assert.equal(ui.pendingElapsed(), "0s", "the duration keeps its own line through the wait")
+  }
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "thinking", usage }
+  ui.syncPending()
+  assert.equal(ui.pendingRate(), "· 38 tok/s", "the next step's writing brings the reading back")
+  assert.equal(ui.rows.children.length, 1, "it comes back on the row it left")
+})
+
 function domText(node: FakeNode): string {
   return [node.textContent, ...node.children.map(domText)].join(" ")
 }

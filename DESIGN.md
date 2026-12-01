@@ -456,9 +456,13 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    and the mark comes off: tokens counted, over the window they were generated in. The estimate's
    numerator and denominator grow together, so the number rises with the writing instead of decaying
    as the window lengthens — one that sags while the model is still emitting is a guess, and this
-   one says so. Between steps the last reading stands still: it is the measurement of the step just
-   finished, not a claim about the wait. It takes the duration's own grey and `tabular-nums`, so a
-   rising count does not shake the line it stands on.
+   one says so. A reading belongs to the step that writes it, so it is drawn only while the line
+   says thinking or writing: the moment the model stops writing — waiting on the next step, a tool
+   call, a compaction, a retry — the segment leaves the line instead of standing still beside a
+   duration that keeps ticking. A number that holds while nothing is counted reads as a frozen
+   gauge, and a tool call has no output rate to report. It comes back when the next step writes,
+   and nothing follows it on the line, so its leaving costs no layout. It takes the duration's own
+   grey and `tabular-nums`, so a rising count does not shake the line it stands on.
 
 ## 9. Acceptance
 

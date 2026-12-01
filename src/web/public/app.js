@@ -2134,6 +2134,8 @@ const PENDING_TICK_MS = 1000
 
 const PENDING_RATE_UNIT = "tok/s"
 
+const PENDING_RATE_PHASES = ["thinking", "writing"]
+
 let pendingTicker = 0
 
 let pendingLine = null
@@ -2163,6 +2165,7 @@ function pendingElapsedOf(turn, now) {
 }
 
 function pendingRateOf(turn) {
+  if (!PENDING_RATE_PHASES.includes(turnPhaseOf(turn))) return ""
   const usage = turn && typeof turn.usage === "object" ? turn.usage : null
   if (!usage || !isTurnUsage(usage)) return ""
   const rate = `${Math.round(usage.outputTokens / (usage.generatingMs / 1000))} ${PENDING_RATE_UNIT}`
