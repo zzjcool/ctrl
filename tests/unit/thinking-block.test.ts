@@ -860,7 +860,7 @@ test("a replayed message carries the reasoning it was written from, folded and c
   assert.equal(blocks.length, 1, "the answer owns one reasoning block")
   const block = blocks[0]
   assert.ok(block)
-  const body = row.children[1]
+  const body = findAll(row, "row-body")[0]
   assert.ok(body)
   assert.deepEqual(body.children, [block], "the reasoning sits above the answer it belongs to")
   assert.deepEqual(findAll(block, "thinking-label").map((node) => node.textContent), ["思考"])

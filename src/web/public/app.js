@@ -417,11 +417,10 @@ const BOOT_ROW_MAX = 16
 
 function bootRow(index) {
   const row = el("div", "boot-row")
-  row.appendChild(el("span", "skeleton-line"))
   const body = el("div", "skeleton-lines")
   const bars = 3 + (index % 3)
   for (let count = 0; count < bars; count += 1) body.appendChild(skeletonLine())
-  row.appendChild(body)
+  row.append(body, el("span", "skeleton-line"))
   return row
 }
 
@@ -1846,7 +1845,7 @@ function buildRow(event) {
   time.dateTime = date.toISOString()
   time.textContent = timeLabel(date)
   const body = el("div", "row-body")
-  row.append(time, body)
+  row.append(body, time)
 
   switch (type) {
     case "user_message": {
@@ -2500,7 +2499,7 @@ function buildThinking() {
   const body = el("div", "row-body")
   const parts = thinkingBlock("", THINKING_LABEL_LIVE)
   body.appendChild(parts.block)
-  row.append(time, body)
+  row.append(body, time)
   const node = {
     row,
     block: parts.block,

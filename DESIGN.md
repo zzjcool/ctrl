@@ -291,9 +291,9 @@ Declared once per theme in `src/web/public/styles.css`; every other rule consume
 three blocks may declare them: `:root`, the system dark block (`:root:not([data-theme="light"])`
 under `prefers-color-scheme`), and the pin `:root[data-theme="dark"]`, which repeats the system
 dark palette verbatim. The one typographic width exception is `--text-read`, redeclared in the
-`:root` of the `@media (max-width: 620px)` block that also narrows `--time-col`: reading text steps
+`:root` of the `@media (max-width: 620px)` block: reading text steps
 down there and nowhere else, and no other `--text-*` token answers a media query. The layout
-tokens outside this table (`--rail`, `--time-col`, `--content-max`) are not type and may. A guard
+tokens outside this table (`--rail`, `--content-max`) are not type and may. A guard
 test (`tests/unit/design-guard.test.ts`) fails the build when a rule
 outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
 off-scale radius, a gradient, a duration that is not a `--motion-*` token, or a `max-height` that is
@@ -489,9 +489,12 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    the message, so it is drawn once `assistant_message` has landed and the row is settled, and both
    the running panel and the partial bubble draw none. A clock that appears under a reply that is
    still growing, and is then replaced by the logged message's own time one line lower, is two
-   values for one event — and the first of them sits in a grid column that the row below is still
-   moving. A row that draws no clock is a single track, not an empty clock column plus a body: the
-   body takes the row's whole width.
+   values for one event. Every row is one track: the body takes the row's whole width, and the clock
+   is the message's own last line — under the body, on the body's left edge, one `--space-1` below
+   it. A clock column is width charged to every message for a value only some rows carry, and it is
+   charged to the text the page exists for; a clock read after the message is also the order it
+   happened in. A row that draws no clock is the same single track, not an empty clock column plus a
+   body.
 7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
    `--line-strong`, breathing at `--motion-pulse`. Four rules:
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that
@@ -504,8 +507,9 @@ so that a new ceiling has to be argued for instead of typed into a rule.
      clipped out of view. A bare grey bar tells a screen reader nothing.
    - The first paint has no content to stand in for. That is the one moment every visit waits on, so
      the boot skeleton stands in for the timeline while `is-booting` is on it: a column of rows laid
-     out on the timeline row's own grid (`--time-col` plus a body, `--space-2` above and below,
-     `--space-3` between columns), its bars the same `.skeleton-line`s, its row count taken from the
+     out on the timeline row's own track (the body's bars, then the short bar that stands in for the
+     clock under them, `--space-2` above and below, `--space-1` between the two), its bars the same
+     `.skeleton-line`s, its row count taken from the
      timeline's measured height and capped rather than fixed. It is a sibling of the timeline that
      the stage places over the row the timeline occupies at that breakpoint — row 2 above 900px,
      row 1 below it, where the composer takes row 2 — outside the scroll container, not merely
