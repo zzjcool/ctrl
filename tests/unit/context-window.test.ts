@@ -52,6 +52,14 @@ test("a compaction bounds the context to its window and keeps the compaction eve
   assert.equal(compaction.length, 1, "the compaction event stays so the summary is rendered")
 })
 
+test("the session row answers size questions without reading the log", async () => {
+  const { session } = await seeded(5)
+  const events = session.events()
+  assert.equal(session.eventCount(), events.length)
+  assert.equal(session.lastSeq(), events.at(-1)?.seq)
+  assert.equal(session.lastEventTs(), events.at(-1)?.ts)
+})
+
 test("a fresh session object reads the window without replaying the log", async () => {
   const { home, session } = await seeded(10)
   const firstKept = session.events()[6]!.seq

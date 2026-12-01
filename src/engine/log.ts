@@ -1498,16 +1498,33 @@ export class Session {
   }
 
   lastSeq(): number {
+    const row = this.sessionRow()
+    if (row === undefined) return this.events().length
+    const value = Number(row.last_seq)
+    return Number.isFinite(value) ? Math.trunc(value) : this.events().length
+  }
+
+  eventCount(): number {
+    const row = this.sessionRow()
+    if (row === undefined) return this.events().length
+    const value = Number(row.event_count)
+    return Number.isFinite(value) ? Math.trunc(value) : this.events().length
+  }
+
+  lastEventTs(): string | undefined {
+    const row = this.sessionRow()
+    return typeof row?.updated_at === "string" && row.updated_at !== "" ? row.updated_at : undefined
+  }
+
+  private sessionRow(): Record<string, unknown> | undefined {
     const handle = openStore(this.paths)
-    if (handle === undefined) return this.events().length
+    if (handle === undefined) return undefined
     try {
-      const row = handle.db.prepare("SELECT last_seq FROM sessions WHERE session_id = ?").get(this.sessionId) as
-        | Record<string, unknown>
-        | undefined
-      const value = Number(row?.last_seq)
-      return Number.isFinite(value) ? Math.trunc(value) : this.events().length
+      return handle.db
+        .prepare("SELECT event_count, last_seq, updated_at FROM sessions WHERE session_id = ?")
+        .get(this.sessionId) as Record<string, unknown> | undefined
     } catch {
-      return this.events().length
+      return undefined
     }
   }
 
