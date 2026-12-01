@@ -1214,13 +1214,13 @@ test("the sidebar's open mark is the vendored chevron, never a generated glyph",
   assert.equal(html.includes("side-chevron"), false, "index.html must not carry a class the hydration throws away")
   assert.equal(
     (html.match(/class="icon" data-icon="chevron-down"/g) ?? []).length,
-    5,
-    "focus, worker, 变更, memory and the settings view's 返回 each carry the vendored chevron",
+    6,
+    "inbox, focus, worker, 变更, memory and the settings view's 返回 each carry the vendored chevron",
   )
   assert.equal(
     (html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">')).match(/data-icon="chevron-down"/g) ?? []).length,
-    4,
-    "inside the rail's own list only the four sections carry it",
+    5,
+    "inside the rail's own list only the five sections carry it",
   )
   const shared = (declarations: Declaration[], selector: string, property: string) =>
     declarations

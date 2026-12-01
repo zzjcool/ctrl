@@ -25,6 +25,24 @@
         </div>
 
         <div class="aside-scroll">
+          <section class="side-block side-menu" data-menu="inbox" aria-label="inbox" id="inbox-block" hidden>
+            <button
+              class="side-title side-menu-trigger"
+              type="button"
+              id="inbox-menu-trigger"
+              data-menu-trigger="inbox"
+              aria-expanded="false"
+              aria-controls="inbox-panel"
+            >
+              <span>收件箱</span>
+              <span class="side-count is-mono" id="inbox-count">—</span>
+              <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
+            </button>
+            <div class="side-menu-panel" id="inbox-panel" data-menu-panel="inbox" tabindex="-1" hidden>
+              <ul class="inbox-list" id="inbox-list"></ul>
+              <p class="panel-note is-fail" id="inbox-error" hidden>收件箱拉不到：后端可能还没接上。</p>
+            </div>
+          </section>
           <section class="side-block side-menu" data-menu="focus" aria-label="focus">
             <button
               class="side-title side-menu-trigger"
@@ -58,6 +76,7 @@
               <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
             </div>
           </section>
+
 
           <section class="side-block side-menu" data-menu="worker" aria-label="worker">
             <button

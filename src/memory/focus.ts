@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { questionAnswered, withdrawQuestionsForFocus } from "./questions.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobState } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
@@ -135,7 +136,7 @@ export type BlockedRef =
   | { kind: "focus"; id: string }
   | { kind: "job"; id: string }
   | { kind: "proposal"; id: string }
-  | { kind: "user"; note: string }
+  | { kind: "user"; note: string; id?: string }
   | { kind: "signal"; name: string; until: string }
   | { kind: "condition"; id: string; check: ConditionCheck; target: string; expect?: string }
 
@@ -184,6 +185,8 @@ export function deadDependencyNote(refs: ResolvedRef[]): string {
 
 export const BLOCKED_WHY_TAIL = "等你确认"
 
+export const ANSWERED_DETAIL = "已回答"
+
 export const BLOCKED_WHY_NO_DEPS = "blocked 但没记依赖，等你确认"
 
 export const BLOCKED_REF_UNKNOWN = "状态未知"
@@ -198,7 +201,7 @@ export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: numbe
 }
 
 function blockedRefLabel(ref: BlockedRef): string {
-  if (ref.kind === "user") return `user ${ref.note}`
+  if (ref.kind === "user") return `等你回答：${ref.note}`
   if (ref.kind === "signal") return `signal ${ref.name}`
   if (ref.kind === "condition") return `condition ${ref.check} ${ref.target}`
   return `${ref.kind} ${ref.id}`
@@ -370,7 +373,7 @@ export function mergeTicketEvidence(
 }
 
 function refKey(ref: BlockedRef): string {
-  if (ref.kind === "user") return `user:${ref.note}`
+  if (ref.kind === "user") return `user:${ref.id ?? ref.note}`
   if (ref.kind === "signal") return `signal:${ref.name}`
   if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
   return `${ref.kind}:${ref.id}`
@@ -766,7 +769,11 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
     const met = proposal.status === "applied" || proposal.status === "discarded"
     return { kind: ref.kind, id: ref.id, met, detail: `status=${proposal.status}` }
   }
-  if (ref.kind === "user") return { kind: ref.kind, id: ref.note, met: false, detail: ref.note }
+  if (ref.kind === "user") {
+    if (ref.id === undefined) return { kind: ref.kind, id: ref.note, met: false, detail: ref.note }
+    const answered = questionAnswered(db, ref.id)
+    return { kind: ref.kind, id: ref.id, met: answered, detail: answered ? ANSWERED_DETAIL : ref.note }
+  }
   if (ref.kind === "condition") {
     const cached = readConditionState(db, conditionKey(ref))
     return {
@@ -1142,7 +1149,9 @@ function toBlockedRef(value: unknown): BlockedRef | undefined {
   }
   if (value.kind === "user") {
     const note = cleanFocusField(value.note)
-    return note === undefined ? undefined : { kind: "user", note }
+    const id = cleanFocusField(value.id)
+    if (note === undefined && id === undefined) return undefined
+    return { kind: "user", note: note ?? String(id), ...(id === undefined ? {} : { id }) }
   }
   if (value.kind === "signal") {
     const name = cleanFocusField(value.name)
@@ -1160,7 +1169,7 @@ function toBlockedRef(value: unknown): BlockedRef | undefined {
 }
 
 function blockedRefKey(ref: BlockedRef): string {
-  if (ref.kind === "user") return `user:${ref.note}`
+  if (ref.kind === "user") return `user:${ref.id ?? ref.note}`
   if (ref.kind === "signal") return `signal:${ref.name}:${ref.until}`
   if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
   return `${ref.kind}:${ref.id}`
@@ -1227,6 +1236,8 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
         kind: inputKind(input),
         schedule: scheduleValue(input),
       })
+      const landed = state ?? existing.state
+      if (landed === "done" || landed === "dropped") withdrawQuestionsForFocus(db, id, `focus ${landed}`, now)
       return getFocus(db, id) as FocusItem
     }
 

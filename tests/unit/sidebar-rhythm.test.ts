@@ -175,7 +175,7 @@ const RAIL_BLOCK = ".aside-scroll > .side-block"
 
 const RAIL_GROUP_SELECTOR = /^\.aside-scroll > \.side-block(?::(?:last|first)-of-type)?$/
 
-const RAIL_GROUPS = ["focus", "worker", "变更", "memory"]
+const RAIL_GROUPS = ["inbox", "focus", "worker", "变更", "memory"]
 
 type RailPosition = { index: number; total: number }
 
@@ -283,7 +283,7 @@ test("the rail's four groups share one equal step, so the leftover never lands b
   const steps = siblingSteps()
   assert.deepEqual(
     steps,
-    [4, 4, 4],
+    RAIL_GROUPS.slice(1).map(() => 4),
     `focus→worker / worker→变更 / 变更→memory must all be one --space-1 gap, measured ${steps.join(" / ")}px: a pair that differs is the leftover pushed between two groups, which is what a last-of-type margin-top: auto did (286.62px above memory at 390x844, leaving 290px of hole between 变更 and memory)`,
   )
   assert.equal(new Set(steps).size, 1, "equal steps are the only rhythm a stack of same-level groups can have")
@@ -326,14 +326,14 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
   assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
 })
 
-test("the scroll area holds the four groups in order, with no spacer between memory and the footer", () => {
+test("the scroll area holds the five groups in order, with no spacer between memory and the footer", () => {
   const open = html.indexOf('<div class="aside-scroll">')
   const foot = html.indexOf('<div class="aside-foot">')
   assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
   const inner = html.slice(open, foot)
   const order = [html.indexOf('aria-label="focus"'), html.indexOf('data-menu="worker"'), html.indexOf('data-menu="proposal"'), html.indexOf('data-menu="memory"')]
   assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory keep one order")
-  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the four groups")
+  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the five groups")
   assert.equal(
     inner.slice('<div class="aside-scroll">'.length, inner.indexOf("<section")).trim(),
     "",
@@ -355,7 +355,7 @@ test("the memory block carries the rail's leftover height, one step under the la
 
 test("a long rail scrolls as one column and keeps the same step between groups", () => {
   const column = railColumn({ ...MEASURED_390x844, content: 2863 })
-  assert.deepEqual(siblingSteps(), [4, 4, 4], "the same gap holds however long the rail gets")
+  assert.deepEqual(siblingSteps(), RAIL_GROUPS.slice(1).map(() => 4), "the same gap holds however long the rail gets")
   assert.equal(column.leftover, 0, "a full scroll box leaves nothing over, so no blank opens under the last group")
   assert.equal(column.lastBlockBottom, column.scrollBoxBottom, "the last group ends at the scroll box's own edge")
   assert.equal(column.scrollBoxBottom + 32, column.footTop, "the clipped scroll box still ends one --space-6 step above the footer")
@@ -379,14 +379,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's four groups still fold", () => {
+test("the three footer rows stay whole 44px boxes and the rail's five groups still fold", () => {
   assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
   assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
-  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 4, "focus / worker / 变更 / memory fold from four titles")
-  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 4, "each folded title still owns its panel")
+  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 5, "收件箱 / focus / worker / 变更 / memory fold from five titles")
+  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 5, "each folded title still owns its panel")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {
