@@ -178,7 +178,12 @@ export async function executeTool(
       }, timeoutMs)
     })
     const result = await Promise.race([spec.execute(args, { ...ctx, ...registration }), timeout])
-    return { ok: result.ok, output: truncate(result.output, maxOutputChars, spec.truncateMode) }
+    const limited = truncate(result.output, maxOutputChars, spec.truncateMode)
+    const warnings = [...(result.warnings ?? [])]
+    if (limited !== result.output) {
+      warnings.push(`${spec.name} output was cut to ${maxOutputChars} chars (it was ${result.output.length})`)
+    }
+    return { ok: result.ok, output: limited, ...(warnings.length === 0 ? {} : { warnings }) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, output: truncate(message, maxOutputChars) }

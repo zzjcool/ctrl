@@ -15,9 +15,17 @@ interface PiContentBlock {
   text?: string
 }
 
+interface PiTruncation {
+  totalLines?: number
+  outputLines?: number
+  firstLineExceedsLimit?: boolean
+  maxLines?: number
+}
+
 interface PiToolResult {
   content: PiContentBlock[]
   isError?: boolean
+  details?: { truncation?: PiTruncation }
 }
 
 interface PiToolDefinition {
@@ -65,10 +73,24 @@ async function runPiTool(
     }
     const output = textOf(result.content)
     if (result.isError === true) return { ok: false, output: output === "" ? `${definition.name} failed` : output }
-    return { ok: true, output }
+    const warning = truncationWarning(definition.name, args, result.details?.truncation)
+    return { ok: true, output, ...(warning === undefined ? {} : { warnings: [warning] }) }
   } catch (error) {
     return { ok: false, output: errorMessage(error) }
   }
+}
+
+function truncationWarning(name: string, args: Record<string, unknown>, truncation: PiTruncation | undefined): string | undefined {
+  if (truncation === undefined) return undefined
+  const shown = Number(truncation.outputLines)
+  const total = Number(truncation.totalLines)
+  const target = typeof args.path === "string" && args.path !== "" ? ` ${args.path}` : ""
+  if (truncation.firstLineExceedsLimit === true) {
+    const limit = Number(truncation.maxLines)
+    return `${name}${target} showed a single line that is longer than the ${Number.isFinite(limit) ? limit : 2000} line budget, so the rest of the line was cut`
+  }
+  if (!Number.isFinite(shown) || !Number.isFinite(total) || shown >= total) return undefined
+  return `${name}${target} showed ${shown} of ${total} lines, so it is partial (continue with offset=${shown + 1})`
 }
 
 function adapt(definition: PiToolDefinition, maxOutputChars?: number): ToolSpec {

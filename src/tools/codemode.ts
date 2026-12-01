@@ -15,6 +15,8 @@ export const CODEMODE_TOOL_NAMES = ["read", "grep", "find", "ls", "read_file", "
 
 export const CODEMODE_SCRIPT_TIMEOUT_MS = 60_000
 
+export const CODEMODE_MAX_WARNINGS = 6
+
 export const CODEMODE_MAX_TOOL_CALLS = 200
 
 export const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
@@ -64,6 +66,7 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
   return {
     name: "codemode",
     timeoutMs: timeoutMs + TIMEOUT_GRACE_MS,
+    truncateMode: "head-tail",
     description: renderCodemodeDescription(callable),
     parameters: {
       type: "object",
@@ -134,6 +137,7 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
     }
     let seq = 0
     let overflow = false
+    const warnings: string[] = []
     let chain: Promise<void> = Promise.resolve()
     const run: CodemodeRun = sandbox.start(opts.code, {
       startedAt: Date.now(),
@@ -148,11 +152,11 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
           abort.abort()
           return
         }
-        chain = chain.then(() => answer(run, seq, call, callable, nestedContext))
+        chain = chain.then(() => answer(run, seq, call, callable, nestedContext, warnings))
       },
     })
     const result = await run.result
-    return renderResult(result, overflow)
+    return renderResult(result, overflow, warnings)
   } finally {
     await sandbox?.close().catch(() => {})
   }
@@ -164,10 +168,11 @@ async function answer(
   call: CodemodeHostCall,
   callable: ToolSpec[],
   ctx: ToolContext,
+  warnings: string[],
 ): Promise<void> {
   let outcome: CodemodeOutcome
   try {
-    outcome = await callOutcome(call, callable, ctx)
+    outcome = await callOutcome(call, callable, ctx, warnings)
   } catch (error) {
     outcome = { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
@@ -178,7 +183,12 @@ async function answer(
   }
 }
 
-async function callOutcome(call: CodemodeHostCall, callable: ToolSpec[], ctx: ToolContext): Promise<CodemodeOutcome> {
+async function callOutcome(
+  call: CodemodeHostCall,
+  callable: ToolSpec[],
+  ctx: ToolContext,
+  warnings: string[],
+): Promise<CodemodeOutcome> {
   const tool = callable.find((candidate) => candidate.name === call.name)
   if (tool === undefined) {
     const known = callable.map((candidate) => candidate.name).join(", ")
@@ -187,6 +197,7 @@ async function callOutcome(call: CodemodeHostCall, callable: ToolSpec[], ctx: To
   const args = call.args
   if (args !== null && typeof args === "object" && !Array.isArray(args)) {
     const result = await executeTool(tool, args as Record<string, unknown>, ctx)
+    for (const warning of result.warnings ?? []) warnings.push(warning)
     return result.ok ? { ok: true, value: result.output } : { ok: false, message: result.output }
   }
   return { ok: false, message: `${call.name} takes one object argument` }
@@ -196,15 +207,29 @@ function declareTool(tool: ToolSpec): CodemodeDeclaredTool {
   return { name: tool.name, description: tool.description }
 }
 
-function renderResult(result: CodemodeResult, overflow: boolean): ToolResult {
+function renderResult(result: CodemodeResult, overflow: boolean, warnings: string[] = []): ToolResult {
   const printed = renderOutput(result.output)
+  const trailer = warningsTrailer(warnings)
   if (result.ok) {
-    return { ok: true, output: printed !== "" ? printed : renderValue(result.value) }
+    const body = printed !== "" ? printed : renderValue(result.value)
+    return { ok: true, output: trailer === "" ? body : `${body}\n\n${trailer}` }
   }
   const reason = overflow
     ? `the snippet was stopped after more than ${CODEMODE_MAX_TOOL_CALLS} tool calls`
     : `the snippet ${failureLabel(result)}: ${result.error.message}`
-  return { ok: false, output: printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}` }
+  const body = printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}`
+  return { ok: false, output: trailer === "" ? body : `${body}\n\n${trailer}` }
+}
+
+function warningsTrailer(warnings: string[]): string {
+  if (warnings.length === 0) return ""
+  const lines = warnings.slice(0, CODEMODE_MAX_WARNINGS).map((warning) => `- ${warning}`)
+  const hidden = warnings.length - lines.length
+  if (hidden > 0) lines.push(`- and ${hidden} more`)
+  return (
+    `[codemode] ${warnings.length} tool result${warnings.length === 1 ? " was" : "s were"} truncated, so anything above may rest on partial data:\n` +
+    lines.join("\n")
+  )
 }
 
 function failureLabel(result: CodemodeResult): string {

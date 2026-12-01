@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { toLlmTools } from "../../src/engine/tools.ts"
+import { executeTool, toLlmTools } from "../../src/engine/tools.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
@@ -195,4 +195,62 @@ test("an empty code string is refused instead of starting a sandbox", async () =
   const result = await codemode.execute({ code: "   " }, toolContext())
   assert.equal(result.ok, false)
   assert.match(result.output, /requires a code string/)
+})
+
+function truncatingTool(name: string, output: string, warnings: string[]): ToolSpec {
+  return {
+    name,
+    description: `${name} reads a fixture`,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      return { ok: true, output, warnings }
+    },
+  }
+}
+
+test("a snippet that buries a truncated read still tells the model the data was partial", async () => {
+  const codemode = createCodemodeTool({
+    tools: [truncatingTool("read", "line\n".repeat(3), ["read src/web/public/styles.css showed 2000 of 5135 lines, so it is partial (continue with offset=2001)"])],
+  })
+  const result = await codemode.execute(
+    { code: 'const css = await tools.read({ path: "src/web/public/styles.css" })\ntext("总行数: " + css.split("\\n").length)' },
+    toolContext(),
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.match(result.output, /^总行数: 4/)
+  assert.match(result.output, /\[codemode\] 1 tool result was truncated/, "the trailer cannot be dropped by the snippet")
+  assert.match(result.output, /2000 of 5135 lines/)
+})
+
+test("a tool output cut by the shared limit is reported the same way", async () => {
+  const codemode = createCodemodeTool({ tools: [stubTool("grep", "x".repeat(20_000), [])] })
+  const result = await codemode.execute(
+    { code: 'const hits = await tools.grep({ pattern: "x" })\ntext("hits chars " + hits.length)' },
+    toolContext(),
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.match(result.output, /^hits chars 80\d\d/, "the shared limit still applies")
+  assert.match(result.output, /grep output was cut to 8000 chars \(it was 20000\)/)
+})
+
+test("a clean snippet gains no trailer", async () => {
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "SMALL", [])] })
+  const result = await codemode.execute({ code: 'text(await tools.read({ path: "x" }))' }, toolContext())
+  assert.equal(result.output, "SMALL")
+  assert.equal(result.output.includes("[codemode]"), false)
+})
+
+test("the truncation trailer survives the shared output limit", async () => {
+  const codemode = createCodemodeTool({
+    tools: [truncatingTool("read", "body", ["read big.txt showed 2000 of 9000 lines, so it is partial (continue with offset=2001)"])],
+  })
+  const result = await executeTool(
+    codemode,
+    { code: 'await tools.read({ path: "big.txt" })\n' + 'text("x".repeat(20000))' },
+    toolContext(),
+  )
+  assert.equal(result.ok, true)
+  assert.ok(result.output.length <= 8_400, `the shared limit still bounds it: ${result.output.length}`)
+  assert.match(result.output, /\[codemode\] 1 tool result was truncated/, "the warning is at the end, where head-tail keeps it")
+  assert.match(result.output, /2000 of 9000 lines/)
 })

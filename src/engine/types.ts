@@ -179,6 +179,7 @@ export interface MemoryHit {
 export interface ToolResult {
   ok: boolean
   output: string
+  warnings?: string[]
 }
 
 export interface ToolContext {

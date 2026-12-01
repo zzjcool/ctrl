@@ -128,6 +128,13 @@ test("read keeps its 50KB output and the continuation notice past the 8000 defau
   assert.ok(result.output.length > 50_000)
   assert.match(result.output, /Use offset=\d+ to continue\.\]$/)
   assert.doesNotMatch(result.output, /truncated \d+ chars/)
+  const warning = result.warnings?.[0] ?? ""
+  const shown = /showed (\d+) of (\d+) lines/u.exec(warning)
+  assert.ok(shown !== null, `the truncation is structured, so a caller that buries the text still sees it: ${warning}`)
+  assert.equal(Number(shown[2]), 4000, "the total is the file's line count")
+  assert.ok(Number(shown[1]) < 4000, "the byte budget stops it before the last line")
+  assert.match(warning, new RegExp(`continue with offset=${Number(shown[1]) + 1}\\)`), "the offset picks up at the next line")
+  assert.match(warning, /big\.txt/, "the warning names the file it is about")
   assert.equal(typeof read.maxOutputChars, "number")
 
   for (const name of ["grep", "find", "ls"]) {
