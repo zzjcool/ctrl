@@ -208,6 +208,8 @@ export interface ToolSpec {
   hidden?: boolean
   timeoutMs?: number
 
+  maxOutputChars?: number
+
   parallel?: boolean
 
   truncateMode?: TruncateMode

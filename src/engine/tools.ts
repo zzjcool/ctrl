@@ -165,7 +165,7 @@ export async function executeTool(
 ): Promise<ToolResult> {
   const fallbackTimeoutMs = positiveInteger(ctx.timeoutMs, DEFAULT_TIMEOUT_MS)
   const timeoutMs = positiveInteger(spec.timeoutMs, fallbackTimeoutMs)
-  const maxOutputChars = positiveInteger(ctx.maxOutputChars, DEFAULT_MAX_OUTPUT_CHARS)
+  const maxOutputChars = positiveInteger(spec.maxOutputChars ?? ctx.maxOutputChars, DEFAULT_MAX_OUTPUT_CHARS)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let cleanup: (() => void) | undefined
