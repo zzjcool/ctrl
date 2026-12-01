@@ -876,7 +876,7 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered fifteen tools with dev mode off and eighteen once it is on", async () => {
+test("the model is offered sixteen tools with dev mode off and nineteen once it is on", async () => {
   const shared = [
     "delegate",
     "focus_set",
@@ -893,6 +893,7 @@ test("the model is offered fifteen tools with dev mode off and eighteen once it 
     "grep",
     "find",
     "ls",
+    "codemode",
   ]
 
   const off = await api("POST", "/api/dev-mode", { devMode: false })
@@ -905,7 +906,7 @@ test("the model is offered fifteen tools with dev mode off and eighteen once it 
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 15)
+  assert.equal(offNames.length, 16)
   assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
@@ -918,7 +919,7 @@ test("the model is offered fifteen tools with dev mode off and eighteen once it 
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 18)
+  assert.equal(names.length, 19)
   assert.deepEqual(
     names.slice().sort(),
     [
@@ -940,6 +941,7 @@ test("the model is offered fifteen tools with dev mode off and eighteen once it 
       "grep",
       "find",
       "ls",
+      "codemode",
     ].sort(),
   )
 

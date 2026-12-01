@@ -510,7 +510,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the tool set is fifteen: six job tools, search_context, focus_set, remember, recall, view_image, read, grep, find and ls", async () => {
+test("the tool set is sixteen: six job tools, search_context, focus_set, remember, recall, view_image, read, grep, find, ls and codemode", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })
@@ -539,6 +539,7 @@ test("the tool set is fifteen: six job tools, search_context, focus_set, remembe
         "grep",
         "find",
         "ls",
+        "codemode",
       ],
     )
 
