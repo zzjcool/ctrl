@@ -7,9 +7,12 @@ import {
   MAX_PENDING_ATTEMPTS,
   MAX_PENDING_TURNS,
   PENDING_TURNS_FILE,
+  REPLAY_NOTE,
   dropPendingTurn,
   enqueuePendingTurn,
   listPendingTurns,
+  replayText,
+  stripReplay,
   takeRetryableTurn,
 } from "../../src/server/pending-turns.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
@@ -175,5 +178,32 @@ test("an old pending file still reads and the write format is unchanged", async 
 test("an empty turn is never queued", async () => {
   const home = await agentHome()
   assert.equal(enqueuePendingTurn(home, { text: "   ", origin: "turn", error: "e" }), undefined)
+  assert.equal(listPendingTurns(home).length, 0)
+})
+
+test("a retried turn says it is a replay, so the model does not do the work twice", async () => {
+  const home = await agentHome()
+  enqueuePendingTurn(home, { text: "[ctrl] 20261201T093438Z-e1ee8e finished → proposal 20261201-173437", origin: "wake", error: "turn interrupted by shutdown" })
+  const taken = takeRetryableTurn(home)
+  assert.equal(taken?.text, "[ctrl] 20261201T093438Z-e1ee8e finished → proposal 20261201-173437", "the file keeps the message it was given")
+  const delivered = replayText(taken?.text ?? "")
+  assert.ok(delivered.startsWith("[ctrl] 20261201T093438Z-e1ee8e finished"), "the wake keeps its prefix, so the log still finds it")
+  assert.ok(delivered.includes(REPLAY_NOTE), "the retry is labelled as one")
+  assert.equal(replayText(delivered), delivered, "a replay is never labelled twice")
+  assert.equal(stripReplay(delivered), taken?.text, "the queue entry still matches the text it was stored under")
+})
+
+test("the replay label does not split one entry into two", async () => {
+  const home = await agentHome()
+  enqueuePendingTurn(home, { text: "同一条", origin: "wake", error: "e1" })
+  enqueuePendingTurn(home, { text: replayText("同一条"), origin: "wake", error: "e2" })
+  assert.equal(listPendingTurns(home).length, 1, "a retried turn failing again counts up instead of piling up")
+  assert.equal(listPendingTurns(home)[0]?.attempts, 2)
+})
+
+test("a successful retry clears its entry even though it ran with the replay label", async () => {
+  const home = await agentHome()
+  enqueuePendingTurn(home, { text: "网络断了那条", origin: "turn", error: "fetch failed" })
+  dropPendingTurn(home, replayText("网络断了那条"))
   assert.equal(listPendingTurns(home).length, 0)
 })

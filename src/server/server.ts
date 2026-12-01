@@ -113,7 +113,7 @@ import { resetAgentSessionCache } from "./agent-routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
-import { takeRetryableTurn } from "./pending-turns.ts"
+import { replayText, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -1287,7 +1287,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       return
     }
     const started = ctx.turns.start(LOG_ID, (signal) =>
-      runTurn(ctx, log, turn.text, signal, usageKindOf(turn.origin)),
+      runTurn(ctx, log, replayText(turn.text), signal, usageKindOf(turn.origin)),
     )
     if (!started) return
     process.stderr.write(`ctrl: retrying a failed turn (attempt ${turn.attempts + 1}/${getIntSetting("maxPendingAttempts")})\n`)
