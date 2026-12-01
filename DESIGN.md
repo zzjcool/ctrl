@@ -446,13 +446,19 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 8. Time on screen is a display value, not a network value. A running duration ticks locally every
    second from the timestamp the server already sent, while the reconcile poll keeps its own floor;
    the poll's interval is a cost decision and must never be mistaken for the display's precision.
-   The running line may also carry the turn's real output rate, right after that duration. It is a
-   measured value, not a display tick: the client draws it only when the server sent both a token
-   count and the window those tokens were generated in, it covers finished steps only, and it
-   stands still between them — a number that decays while the next step warms up is a guess wearing
-   a decimal point. With no window, or one of zero, the segment is not drawn at all: no `0` and no
-   `—`. It takes the duration's own grey and `tabular-nums`, so a rising count does not shake the
-   line it stands on.
+   The running line may also carry the turn's output rate, right after that duration. The client
+   draws it only when the server sent both a token count and the window those tokens were generated
+   in; with no window, or one of zero, the segment is not drawn at all: no `0` and no `—`. While a
+   step is generating, the rate is a running estimate: the characters received so far, converted at
+   the chars-per-token ratio the last finished step measured, over that same window. An estimate is
+   never drawn bare — it wears `≈`, and it may appear before any step has finished, because that is
+   exactly when the model is writing. The moment the step finishes the measured value replaces it
+   and the mark comes off: tokens counted, over the window they were generated in. The estimate's
+   numerator and denominator grow together, so the number rises with the writing instead of decaying
+   as the window lengthens — one that sags while the model is still emitting is a guess, and this
+   one says so. Between steps the last reading stands still: it is the measurement of the step just
+   finished, not a claim about the wait. It takes the duration's own grey and `tabular-nums`, so a
+   rising count does not shake the line it stands on.
 
 ## 9. Acceptance
 

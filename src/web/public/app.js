@@ -2165,7 +2165,8 @@ function pendingElapsedOf(turn, now) {
 function pendingRateOf(turn) {
   const usage = turn && typeof turn.usage === "object" ? turn.usage : null
   if (!usage || !isTurnUsage(usage)) return ""
-  return `${Math.round(usage.outputTokens / (usage.generatingMs / 1000))} ${PENDING_RATE_UNIT}`
+  const rate = `${Math.round(usage.outputTokens / (usage.generatingMs / 1000))} ${PENDING_RATE_UNIT}`
+  return usage.live === true ? `≈ ${rate}` : rate
 }
 
 function isTurnUsage(usage) {
@@ -2173,9 +2174,10 @@ function isTurnUsage(usage) {
   const tokens = usage.outputTokens
   const generatingMs = usage.generatingMs
   const steps = usage.steps
+  const live = usage.live === true
   if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return false
   if (typeof generatingMs !== "number" || !Number.isFinite(generatingMs) || generatingMs <= 0) return false
-  if (typeof steps !== "number" || !Number.isFinite(steps) || steps < 1) return false
+  if (typeof steps !== "number" || !Number.isFinite(steps) || steps < (live ? 0 : 1)) return false
   return true
 }
 
