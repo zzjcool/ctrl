@@ -79,6 +79,21 @@ function enabledFootSpecs(): { selector: string; props: Map<string, string> }[] 
   })
 }
 
+const FOOT_BOX_PROPS = ["padding", "border", "border-radius", "font-size", "line-height", "cursor", "white-space"]
+
+test("the enabled apply and discard pills share one box, so neither can drift on its own", () => {
+  const [apply, discard] = enabledFootSpecs()
+  for (const prop of FOOT_BOX_PROPS) {
+    assert.ok(apply.props.has(prop), `the enabled ${apply.selector} must declare ${prop}`)
+    assert.ok(discard.props.has(prop), `the enabled ${discard.selector} must declare ${prop}`)
+    assert.equal(
+      apply.props.get(prop),
+      discard.props.get(prop),
+      `.btn-apply and .btn-discard must not drift apart on ${prop}: apply has "${apply.props.get(prop)}", discard has "${discard.props.get(prop)}"`,
+    )
+  }
+})
+
 function backgroundOf(props: Map<string, string>): string | undefined {
   return props.get("background") ?? props.get("background-color")
 }
