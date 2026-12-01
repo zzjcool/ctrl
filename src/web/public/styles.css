@@ -4805,10 +4805,6 @@ body {
     line-height: 1.6;
   }
 
-  #focus-menu-trigger .icon {
-    display: none;
-  }
-
   #focus-panel {
     padding: 0;
   }
