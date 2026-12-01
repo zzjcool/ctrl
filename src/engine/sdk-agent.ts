@@ -187,8 +187,8 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   let failure: Error | undefined
   let inCompaction = false
 
-  failDanglingCalls(session)
-  const contextSource = session.contextEvents === undefined ? session.events() : session.contextEvents().events
+  failDanglingCalls(session, readContextEvents(session))
+  const contextSource = readContextEvents(session)
   const prepared = timed(
     "turn.context",
     () => {
@@ -1191,8 +1191,11 @@ function buildToolContext(
   return context
 }
 
-function failDanglingCalls(session: SessionSink): void {
-  const events = session.events()
+function readContextEvents(session: SessionSink): SessionEvent[] {
+  return session.contextEvents === undefined ? session.events() : session.contextEvents().events
+}
+
+function failDanglingCalls(session: SessionSink, events: SessionEvent[]): void {
   const answered = new Set(events.filter((event) => event.type === "tool_result").map((event) => event.data.callId))
   const seen = new Set<string>()
   const fail = (callId: string, name: string): void => {
