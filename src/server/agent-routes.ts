@@ -240,10 +240,14 @@ async function acceptMessage(
   const body = await readJson(request)
   const text = typeof body.text === "string" ? body.text.trim() : ""
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
-  const log = openSession(LOG_ID, { home: ctx.agentHome })
-  const started = ctx.turns.start(LOG_ID, (signal, onDelta) => runTurn(ctx, log, text, signal, "turn", onDelta))
+  const started = startUserTurn(ctx, text)
   if (!started) throw new HttpError(409, "a turn is already running for this agent")
   sendJson(response, 202, { accepted: true, turn: ctx.turns.state(LOG_ID) })
+}
+
+export function startUserTurn(ctx: AppContext, text: string): boolean {
+  const log = openSession(LOG_ID, { home: ctx.agentHome })
+  return ctx.turns.start(LOG_ID, (signal, onDelta) => runTurn(ctx, log, text, signal, "turn", onDelta))
 }
 
 async function acceptImage(
@@ -646,6 +650,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
     "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
     "and a shell command, a test run or a code change goes to a pi worker with the delegate tool, then report what it did. " +
+    "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put it in " +
+    "their inbox with ask_user and name the item that has to wait: that item stays blocked until they answer and reopens " +
+    "by itself. Asking in prose and carrying on is how the question gets lost. " +
     "The log is your memory; there is no conversation. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
     `Your workspace is ${opts.cwd}.` +

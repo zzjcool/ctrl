@@ -11,6 +11,7 @@ import type { MemoryIndex } from "../memory/index.ts"
 import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
+import { createAskTool } from "../memory/ask.ts"
 import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
@@ -39,6 +40,10 @@ export interface CreateToolsOptions {
   devMode?: boolean
 
   onFocusChange?: () => void
+
+  onQuestionsChange?: () => void
+
+  lastSeq?: () => number | undefined
 }
 
 export function memoryTools(): ToolSpec[] {
@@ -121,6 +126,11 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
       db: opts.memory.handle(),
       agentHome: opts.agentHome,
       ...(opts.onFocusChange === undefined ? {} : { onFocusChange: () => opts.onFocusChange?.() }),
+    }),
+    createAskTool({
+      db: opts.memory.handle(),
+      lastSeq: opts.lastSeq,
+      ...(opts.onQuestionsChange === undefined ? {} : { onQuestionsChange: () => opts.onQuestionsChange?.() }),
     }),
     ...memoryTools(),
     createViewImageTool({

@@ -234,6 +234,9 @@ test("the system prompt names the agent and gives it eyes but no hands", () => {
       "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
       "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
       "and a shell command, a test run or a code change goes to a pi worker with the delegate tool, then report what it did. " +
+      "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put it in " +
+      "their inbox with ask_user and name the item that has to wait: that item stays blocked until they answer and reopens " +
+      "by itself. Asking in prose and carrying on is how the question gets lost. " +
       "The log is your memory; there is no conversation. " +
 
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +

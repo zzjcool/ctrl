@@ -32,12 +32,23 @@ import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
+import {
+  QUESTION_ANSWERED,
+  QUESTION_OPEN,
+  answerQuestion,
+  formatAnswerMessage,
+  getQuestion,
+  listQuestions,
+  openQuestionCount,
+} from "../memory/questions.ts"
+import type { Question } from "../memory/questions.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import { isValidSchedule } from "../memory/schedule.ts"
 import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
 import { LOG_ID } from "./agents.ts"
+import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -50,6 +61,7 @@ export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return (
     MEMORY_ROOT_PATHS.has(pathname) ||
     segments[1] === "focus" ||
+    segments[1] === "questions" ||
     segments[1] === "focus-signals" ||
     segments[1] === "memories"
   )
@@ -83,6 +95,10 @@ export async function handleMemoryRoutes(
     handleSops(response, ctx, method)
     return
   }
+  if (segments[1] === "questions") {
+    await handleQuestions(request, response, ctx, url, method, segments)
+    return
+  }
   if (segments[1] === "focus-signals") {
     await handleFocusSignals(response, ctx, method, segments)
     return
@@ -92,6 +108,66 @@ export async function handleMemoryRoutes(
     return
   }
   await handleMemories(request, response, ctx, url, method, segments)
+}
+
+
+async function handleQuestions(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  url: URL,
+  method: string,
+  segments: string[],
+): Promise<void> {
+  const db = requireMemoryDb(ctx)
+  const id = typeof segments[2] === "string" && segments[2] !== "" ? segments[2] : undefined
+  if (id === undefined) {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const limit = clampLimit(url.searchParams.get("limit") ?? "20")
+    const open = listQuestions(db, { status: QUESTION_OPEN })
+    const answered = listQuestions(db, { status: QUESTION_ANSWERED, limit })
+    sendJson(response, 200, {
+      open: open.map(questionView),
+      answered: answered.map(questionView),
+      count: openQuestionCount(db),
+    })
+    return
+  }
+  if (segments[3] !== "answer") {
+    methodNotAllowed(response, method)
+    return
+  }
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const body = await readJson(request)
+  const text = typeof body.text === "string" ? body.text.trim() : ""
+  if (text === "") throw new HttpError(400, "text must be a non-empty string")
+  const answered = answerQuestion(db, { id, answer: text })
+  if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
+  reconcileTickets({ db, agentHome: ctx.agentHome })
+  const message = formatAnswerMessage(answered, text)
+  const started = startUserTurn(ctx, message)
+  if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
+  sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
+}
+
+function questionView(question: Question): Record<string, unknown> {
+  return {
+    id: question.id,
+    text: question.text,
+    options: question.options,
+    focusId: question.focusId,
+    askedAt: question.askedAt,
+    status: question.status,
+    answer: question.answer ?? null,
+    closedAt: question.closedAt ?? null,
+    closedReason: question.closedReason ?? null,
+  }
 }
 
 function handleSops(response: ServerResponse, ctx: AppContext, method: string): void {

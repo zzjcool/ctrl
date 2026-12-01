@@ -14,6 +14,7 @@ const API = "/api/agent"
 const JOBS_API = "/api/jobs"
 
 const FOCUS_API = "/api/focus"
+const QUESTIONS_API = "/api/questions"
 const MEMORIES_API = "/api/memories"
 
 const PROPOSALS_API = "/api/proposals"
@@ -160,6 +161,14 @@ const state = {
 
   focus: [],
 
+  questions: [],
+
+  questionsLoaded: false,
+
+  questionsBusy: false,
+
+  questionsError: false,
+
   focusLoaded: false,
 
   focusError: false,
@@ -301,6 +310,10 @@ const els = {
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),
+  inboxBlock: document.getElementById("inbox-block"),
+  inboxCount: document.getElementById("inbox-count"),
+  inboxList: document.getElementById("inbox-list"),
+  inboxError: document.getElementById("inbox-error"),
   workerCount: document.getElementById("worker-count"),
   workerList: document.getElementById("worker-list"),
   workerEmpty: document.getElementById("worker-empty"),
@@ -2956,7 +2969,7 @@ function focusItemEl(item, depth) {
         }
         return shortJobId(ref.id)
       }
-      if (ref.kind === "user") return `${shortJobId(ref.id)} 确认`
+      if (ref.kind === "user") return `你回答：${String(ref.note ?? ref.id ?? "").slice(0, 40)}`
       return `${ref.kind} ${shortJobId(ref.id)}`
     }
     const waiting = refs.map((ref) => labelOf(ref)).join(" · ")
@@ -3065,6 +3078,102 @@ function renderFocus() {
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
     if (!live.has(id)) expandedFocusJobs.delete(id)
+  }
+}
+
+function readQuestions(payload) {
+  if (!payload || typeof payload !== "object") return null
+  const open = Array.isArray(payload.open) ? payload.open : null
+  if (!open) return null
+  return open.filter((item) => item && typeof item.id === "string")
+}
+
+async function refreshQuestions() {
+  if (state.questionsBusy) return false
+  state.questionsBusy = true
+  try {
+    const items = readQuestions(await request(QUESTIONS_API))
+    if (!items) return false
+    state.questions = items
+    state.questionsLoaded = true
+    state.questionsError = false
+    renderQuestions()
+    return true
+  } catch {
+    state.questionsError = true
+    renderQuestions()
+    return false
+  } finally {
+    state.questionsBusy = false
+  }
+}
+
+function renderQuestions() {
+  const items = Array.isArray(state.questions) ? state.questions : []
+  if (els.inboxBlock) els.inboxBlock.hidden = items.length === 0 && !state.questionsError
+  if (els.inboxCount) els.inboxCount.textContent = countText(state.questionsLoaded, items.length)
+  if (els.inboxError) els.inboxError.hidden = !state.questionsError
+  if (!els.inboxList) return
+  els.inboxList.textContent = ""
+  for (const item of items) els.inboxList.appendChild(inboxItemEl(item))
+}
+
+function inboxItemEl(item) {
+  const row = el("li", "inbox-item")
+  row.dataset.id = item.id
+  row.appendChild(el("p", "inbox-text", String(item.text ?? "")))
+  const meta = [item.focusId ? `focus ${shortJobId(item.focusId)}` : "", timeAgo(item.askedAt)]
+    .filter((part) => part !== "")
+    .join(" · ")
+  if (meta !== "") row.appendChild(el("p", "inbox-meta", meta))
+  const options = Array.isArray(item.options) ? item.options : []
+  if (options.length > 0) {
+    const bar = el("div", "inbox-options")
+    for (const option of options) {
+      const button = el("button", "inbox-option", String(option))
+      button.type = "button"
+      button.addEventListener("click", () => void sendAnswer(item.id, String(option)))
+      bar.appendChild(button)
+    }
+    row.appendChild(bar)
+  }
+  const form = el("form", "inbox-answer")
+  const input = document.createElement("input")
+  input.type = "text"
+  input.className = "inbox-input"
+  input.maxLength = 4000
+  input.autocomplete = "off"
+  input.placeholder = options.length > 0 ? "或者自己写一句" : "写一句回答，Enter 发送"
+  input.setAttribute("aria-label", "回答")
+  input.enterKeyHint = "done"
+  const submit = el("button", "inbox-send", "发送")
+  submit.type = "submit"
+  form.append(input, submit)
+  form.addEventListener("submit", (event) => {
+    event.preventDefault()
+    const text = input.value.trim()
+    if (text === "") return
+    void sendAnswer(item.id, text)
+  })
+  row.appendChild(form)
+  return row
+}
+
+async function sendAnswer(id, text) {
+  const item = state.questions.find((entry) => entry.id === id)
+  if (!item || item.busy === true) return
+  item.busy = true
+  const index = state.questions.indexOf(item)
+  state.questions = state.questions.filter((entry) => entry.id !== id)
+  renderQuestions()
+  try {
+    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
+    void refreshFocus()
+  } catch (error) {
+    state.questions = [...state.questions.slice(0, index), item, ...state.questions.slice(index)]
+    item.busy = false
+    renderQuestions()
+    toast(`回答没送出去：${messageOf(error)}`)
   }
 }
 
@@ -4780,6 +4889,7 @@ async function tryLoadAgent() {
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()
+    void refreshQuestions()
     renderDream()
     updateHead()
     updateEmpty()

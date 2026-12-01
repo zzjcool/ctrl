@@ -272,6 +272,26 @@ test("a stored blocked_by comes back through the resolver with the same verdict"
   }
 })
 
+test("a question reference keeps its id through a store and a resolve", () => {
+  const h = home()
+  try {
+    upsertFocusStrict(h.db, {
+      id: "foc-ask",
+      text: "等你回答",
+      state: "blocked",
+      why: "等你回答",
+      blockedBy: [{ kind: "user", id: "ask-abc", note: "要不要 force push" }],
+    })
+    const stored = getFocus(h.db, "foc-ask") as FocusItem
+    assert.deepEqual(stored.blockedBy, [{ kind: "user", id: "ask-abc", note: "要不要 force push" }])
+    const verdict = resolveBlocked({ db: h.db, agentHome: h.dir }, stored)
+    assert.equal(verdict.ready, false, "an unanswered question holds the item")
+    assert.deepEqual(verdict.blockedBy.map((ref) => [ref.kind, ref.id, ref.met]), [["user", "ask-abc", false]])
+  } finally {
+    h.close()
+  }
+})
+
 test("garbage blocked_by entries are dropped instead of trusted", () => {
   assert.deepEqual(normalizeBlockedRefs(undefined), [])
   assert.deepEqual(normalizeBlockedRefs("focus"), [])
@@ -288,7 +308,7 @@ test("garbage blocked_by entries are dropped instead of trusted", () => {
     [
       { kind: "focus", id: "foc-a" },
       { kind: "job", id: "20261123T101010Z-abc123" },
-      { kind: "user", note: "等确认" },
+      { kind: "user", note: "等确认", id: "ignored" },
       { kind: "signal", name: "deploy", until: "2026-11-24T00:00:00.000Z" },
     ],
   )

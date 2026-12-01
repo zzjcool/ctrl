@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { appendRecord, createMemoryStore, eventsReadStats, resolvePaths } from "../engine/durable.ts"
+import { appendRecord, createMemoryStore, eventsReadStats, openSession, resolvePaths } from "../engine/durable.ts"
 import type { MemoryKind, ToolSpec } from "../engine/durable.ts"
 import { readAutonomyPaused, readDevMode, writeAutonomyPaused, writeDevMode } from "../memory/db.ts"
 import {
@@ -62,6 +62,14 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     sessionId: LOG_ID,
     attachments: ctx.attachments,
     onFocusChange: () => notifyScheduler(ctx, "focus"),
+    onQuestionsChange: () => notifyScheduler(ctx, "focus"),
+    lastSeq: () => {
+      try {
+        return openSession(LOG_ID, { home: ctx.agentHome }).lastSeq()
+      } catch {
+        return undefined
+      }
+    },
     devMode: readDevMode(ctx.memory.handle()),
   })
 }

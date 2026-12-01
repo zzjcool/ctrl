@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { ensureFocusConditionsTable } from "./conditions.ts"
+import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { ensureMemoryIndex, memoryHash } from "./memories.ts"
 
@@ -319,6 +320,7 @@ export function migrate(db: DatabaseSync): void {
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
   ensureFocusConditionsTable(db)
+  ensureQuestionsTable(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
   if (stored === undefined) {
     writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
