@@ -440,6 +440,37 @@ test("the document's own height reaches this frame and only this frame", () => {
   })
 })
 
+test("the frame stays hidden until its own document reports a height", () => {
+  withWindow((win) => {
+    const first = render(htmlFence(PAYLOAD)).hosts[0] as FakeEl
+    const second = render(htmlFence("<p>other</p>")).hosts[0] as FakeEl
+    htmlPaint(first)
+    htmlPaint(second)
+    const frame = first.querySelector("iframe") as FakeEl
+    const other = second.querySelector("iframe") as FakeEl
+    const token = String(first.getAttribute("data-html-token"))
+    const otherToken = String(second.getAttribute("data-html-token"))
+    assert.equal(
+      frame.hasAttribute("data-html-measured"),
+      false,
+      "a frame whose document has not answered is still the invisible opening row",
+    )
+    win.deliver({ data: { type: "ctrl-html-height", token: otherToken, height: 320 }, source: frame.contentWindow })
+    assert.equal(frame.hasAttribute("data-html-measured"), false, "another host's token does not reveal this frame")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 320 }, source: other.contentWindow })
+    assert.equal(frame.hasAttribute("data-html-measured"), false, "another frame's window does not reveal this frame")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: -4 }, source: frame.contentWindow })
+    assert.equal(frame.hasAttribute("data-html-measured"), false, "a height that is not a length is not a measurement")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 320 }, source: frame.contentWindow })
+    assert.equal(frame.getAttribute("data-html-measured"), "true", "the first reported height ends the opening row")
+    assert.equal(frame.style.height, "320px")
+    assert.equal(other.hasAttribute("data-html-measured"), false, "a frame keeps its own opening row")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: 640 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "640px")
+    assert.equal(frame.getAttribute("data-html-measured"), "true", "a revealed frame stays revealed on every later height")
+  })
+})
+
 test("a link inside the frame follows only a URL the client would open", () => {
   withWindow((win) => {
     const host = render(htmlFence(PAYLOAD)).hosts[0] as FakeEl
