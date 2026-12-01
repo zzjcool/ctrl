@@ -452,7 +452,7 @@ export async function runTurn(
     )
     return
   }
-  const before = log.events().length
+  const before = log.lastSeq()
   try {
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
@@ -495,7 +495,7 @@ function noteInterruptedTurn(ctx: AppContext, text: string, origin: UsageKind): 
 function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: UsageKind, before: number): void {
   const fatal = log
     .events()
-    .slice(before)
+    .filter((event) => event.seq > before)
     .find((event) => event.type === "error" && event.data.fatal === true)
   if (fatal === undefined) {
     dropPendingTurn(ctx.agentHome, text)
@@ -550,11 +550,11 @@ async function runTurnOnce(
   onDelta?: LlmDelta,
 ): Promise<void> {
   const span = beginSlow("turn.total")
-  const before = log.events().length
+  const before = log.lastSeq()
   try {
     await runTurnBody(ctx, log, text, signal, origin, onDelta, before)
   } finally {
-    span.end({ events: Math.max(0, log.events().length - before) })
+    span.end({ events: Math.max(0, log.lastSeq() - before) })
   }
 }
 
@@ -611,7 +611,7 @@ async function runTurnBody(
         ctx.turns.setUsage(LOG_ID, usage)
       },
       onLogAppend: () => {
-        ctx.eventBus?.publish("events.append", { seq: log.events().length })
+        ctx.eventBus?.publish("events.append", { seq: log.lastSeq() })
       },
       onCompaction: (record) => {
         recordCompactionSummary(ctx.memory.handle(), { ...record, at: new Date() })

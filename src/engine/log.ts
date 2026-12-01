@@ -1497,6 +1497,20 @@ export class Session {
     return this.append(makeError(input))
   }
 
+  lastSeq(): number {
+    const handle = openStore(this.paths)
+    if (handle === undefined) return this.events().length
+    try {
+      const row = handle.db.prepare("SELECT last_seq FROM sessions WHERE session_id = ?").get(this.sessionId) as
+        | Record<string, unknown>
+        | undefined
+      const value = Number(row?.last_seq)
+      return Number.isFinite(value) ? Math.trunc(value) : this.events().length
+    } catch {
+      return this.events().length
+    }
+  }
+
   events(): SessionEvent[] {
     return this.eventsRead().events
   }

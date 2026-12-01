@@ -1054,7 +1054,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       }),
       start: (text, settled) => {
         const log = openSession(LOG_ID, { home: ensured.home })
-        const before = log.events().length
+        const before = log.lastSeq()
         const started = ctx.turns.start(LOG_ID, async (signal) => {
           try {
             await runTurn(ctx, log, text, signal, "heartbeat")
@@ -1116,7 +1116,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         start: (text, settled) => {
           try {
             const log = openSession(LOG_ID, { home: ensured.home })
-            const before = log.events().length
+            const before = log.lastSeq()
             return ctx.turns.start(LOG_ID, async (signal) => {
               try {
                 await runTurn(ctx, log, text, signal, "scheduler")
