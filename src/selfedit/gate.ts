@@ -59,6 +59,8 @@ import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { registerTask } from "../server/task-registry.ts"
+import { runningJobWorktrees, sweepWorktrees, worktreeGcRoots } from "../server/worktree-gc.ts"
+import type { WorktreeGcSkip } from "../server/worktree-gc.ts"
 import {
   PACKAGE_JSON,
   autonomyTierHint,
@@ -248,10 +250,14 @@ export function reviewReworkRounds(value: number | undefined): number {
   return Math.min(MAX_REVIEW_REWORK_ROUNDS, Math.floor(value))
 }
 
+export type { WorktreeGcSkip }
+
 export interface BranchGcResult {
   pruned: boolean
   deleted: string[]
   kept: string[]
+  reclaimed: string[]
+  skipped: WorktreeGcSkip[]
 }
 
 export interface GateWait {
@@ -2037,19 +2043,22 @@ export class SelfEditGate {
 
   private async gcBranchesOnce(): Promise<BranchGcResult> {
     const pruned = await gitWorktreePrune(this.repoRoot)
-    const result: BranchGcResult = { pruned: pruned.ok, deleted: [], kept: [] }
-    const active = new Set<string>()
-    const worktrees = await gitWorktreeList(this.repoRoot)
-    for (const entry of worktrees ?? []) {
-      if (entry.branch !== undefined) active.add(entry.branch)
-    }
+    const result: BranchGcResult = { pruned: pruned.ok, deleted: [], kept: [], reclaimed: [], skipped: [] }
     const protectedBranches = new Set<string>()
+    const busyDirs = new Set<string>()
     for (const pending of this.pending.values()) protectedBranches.add(pending.branch)
     for (const pending of this.settling.values()) protectedBranches.add(pending.branch)
+    for (const pending of [...this.pending.values(), ...this.settling.values()]) {
+      if (pending.worktree !== undefined) busyDirs.add(pending.worktree)
+    }
+    this.runningWorktrees(busyDirs)
     const db = this.db
     if (db !== undefined) {
       try {
-        for (const row of listPendingEdits(db)) protectedBranches.add(row.branch)
+        for (const row of listPendingEdits(db)) {
+          protectedBranches.add(row.branch)
+          if (row.worktree !== undefined) busyDirs.add(row.worktree)
+        }
         const rows = db
           .prepare("SELECT branch FROM proposals WHERE status IN ('open', 'failed')")
           .all() as Array<Record<string, unknown>>
@@ -2061,6 +2070,22 @@ export class SelfEditGate {
       }
     }
     const current = await gitBranch(this.repoRoot)
+    const swept = await sweepWorktrees({
+      repoRoot: this.repoRoot,
+      baseBranch: this.baseBranch,
+      roots: [...worktreeGcRoots(this.agentHome), this.worktreeRoot()],
+      protectedBranches,
+      busyDirs,
+      warn: (message) => this.warn(message),
+    })
+    result.reclaimed.push(...swept.reclaimed)
+    result.deleted.push(...swept.deleted)
+    result.skipped.push(...swept.skipped)
+    const active = new Set<string>()
+    const worktrees = await gitWorktreeList(this.repoRoot)
+    for (const entry of worktrees ?? []) {
+      if (entry.branch !== undefined) active.add(entry.branch)
+    }
     for (const branch of await gitMergedBranches(this.repoRoot, this.baseBranch, SELF_BRANCH_PREFIX)) {
       if (branch === current || active.has(branch) || protectedBranches.has(branch)) {
         result.kept.push(branch)
@@ -2075,6 +2100,12 @@ export class SelfEditGate {
       result.kept.push(branch)
     }
     return result
+  }
+
+  private runningWorktrees(busyDirs: Set<string>): void {
+    for (const dir of runningJobWorktrees(this.agentHome, this.now(), (message) => this.warn(message))) {
+      busyDirs.add(dir)
+    }
   }
 
   private async verify(cwd: string = this.repoRoot): Promise<ProposalTests> {

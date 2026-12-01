@@ -4,6 +4,7 @@ import { upsertFocus } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
+import { runScheduledWorktreeGc } from "./worktree-gc.ts"
 
 export const DIAGNOSTICS_CHECKUP_META_KEY = "diagnostics_checkup_date"
 
@@ -133,6 +134,7 @@ export interface DailyCheckupInput {
   days?: number
   thresholds?: DiagnosticsThresholds
   onFocus?: (item: FocusItem, breach: DiagnosticsBreach) => void
+  warn?: (message: string) => void
 }
 
 export interface DailyCheckupResult {
@@ -151,6 +153,14 @@ export function checkupDate(now: Date): string {
 
 export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCheckupResult> {
   const now = input.now ?? new Date()
+  await runScheduledWorktreeGc({
+    db: input.db,
+    agentHome: input.agentHome,
+    repoRoot: input.repoRoot,
+    baseBranch: input.baseBranch,
+    now,
+    ...(input.warn === undefined ? {} : { warn: input.warn }),
+  })
   const date = checkupDate(now)
   if (readMeta(input.db, DIAGNOSTICS_CHECKUP_META_KEY) === date) {
     return { ran: false, date, breaches: [], createdFocusIds: [] }
