@@ -13,8 +13,10 @@ export const ABORTED_TURN_ERROR = "turn aborted before it finished"
 
 export const SHUTDOWN_TURN_ERROR = "turn interrupted by shutdown"
 
-export const REPLAY_NOTE =
-  "[重投] 这条消息你上一轮已经收到过，那一轮被打断了；先确认它已经做到哪一步，做过的不要再做一遍。"
+export const RESUME_TEXT =
+  "[继续] 上一轮被打断了，接着处理上一条消息：先确认它已经做到哪一步，做过的不要再做一遍。"
+
+export const LOST_TURN_ERROR = "the turn never finished (the process went down)"
 
 export interface PendingTurn {
   text: string
@@ -120,15 +122,19 @@ function pruneSpent(agentHome: string): PendingTurn[] {
   return kept
 }
 
-export function replayText(text: string): string {
-  if (text.trim() === "" || text.includes(REPLAY_NOTE)) return text
-  return `${text}\n\n${REPLAY_NOTE}`
+export interface TurnAckView {
+  ack: number | undefined
+  lastUser: { seq: number; text: string } | undefined
+  queued: PendingTurn[]
 }
 
-export function stripReplay(text: string): string {
-  const at = text.indexOf(REPLAY_NOTE)
-  if (at < 0) return text
-  return text.slice(0, at).replace(/\n+$/u, "")
+export function lostTurn(view: TurnAckView): { seq: number; text: string } | undefined {
+  const { ack, lastUser } = view
+  if (ack === undefined || lastUser === undefined) return undefined
+  if (lastUser.seq <= ack) return undefined
+  if (lastUser.text.trim() === "") return undefined
+  if (view.queued.some((turn) => turn.text === lastUser.text)) return undefined
+  return lastUser
 }
 
 export function listPendingTurns(agentHome: string): PendingTurn[] {
@@ -150,7 +156,7 @@ export function enqueuePendingTurn(
   if (input.text.trim() === "") return undefined
   const maxAttempts = attemptsLimit()
   const turns = readAll(agentHome)
-  const existing = turns.find((turn) => stripReplay(turn.text) === stripReplay(input.text))
+  const existing = turns.find((turn) => turn.text === input.text)
   if (existing !== undefined) {
     const kept = noteAttempt(existing, input.error, now, maxAttempts)
     if (kept === undefined) removeTurn(turns, existing)
@@ -182,7 +188,7 @@ export function enqueueInterruptedTurn(
   if (input.text.trim() === "") return undefined
   const maxAttempts = attemptsLimit()
   const turns = readAll(agentHome)
-  const existing = turns.find((turn) => stripReplay(turn.text) === stripReplay(input.text))
+  const existing = turns.find((turn) => turn.text === input.text)
   if (existing !== undefined) {
     const kept = noteAttempt(existing, input.error, now, maxAttempts)
     if (kept === undefined) removeTurn(turns, existing)
@@ -212,7 +218,7 @@ export function enqueueInterruptedTurn(
 export function noteAbortedTurn(agentHome: string, text: string, now = new Date()): void {
   const maxAttempts = attemptsLimit()
   const turns = readAll(agentHome)
-  const existing = turns.find((turn) => stripReplay(turn.text) === stripReplay(text))
+  const existing = turns.find((turn) => turn.text === text)
   if (existing === undefined) return
   countAttempt(existing, ABORTED_TURN_ERROR, now)
   if (isSpent(existing, maxAttempts)) {
@@ -231,6 +237,6 @@ export function takeRetryableTurn(agentHome: string): PendingTurn | undefined {
 
 export function dropPendingTurn(agentHome: string, text: string): void {
   const turns = readAll(agentHome)
-  const kept = turns.filter((turn) => stripReplay(turn.text) !== stripReplay(text))
+  const kept = turns.filter((turn) => turn.text !== text)
   if (kept.length !== turns.length) writeAll(agentHome, kept)
 }

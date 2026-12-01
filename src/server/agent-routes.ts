@@ -448,6 +448,7 @@ export async function runTurn(
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
   onQuietRefusal?: () => void,
+  opts?: { pendingKey?: string },
 ): Promise<void> {
   if (origin === "wake" && stopQuietActive(ctx)) {
     onQuietRefusal?.()
@@ -457,10 +458,11 @@ export async function runTurn(
     return
   }
   const before = log.lastSeq()
+  const pendingKey = opts?.pendingKey ?? text
   try {
     await runTurnOnce(ctx, log, text, signal, origin, onDelta)
   } finally {
-    noteSettledTurn(ctx, log, text, origin, before, signal.aborted)
+    noteSettledTurn(ctx, log, pendingKey, origin, before, signal.aborted)
     importAfterTurn(ctx)
     ctx.eventBus?.publish("events.append", { seq: before })
     notifyScheduler(ctx, "turn")
@@ -476,9 +478,12 @@ function noteSettledTurn(
   aborted: boolean,
 ): void {
   if (aborted) {
+    const reason = ctx.turns.abortReason(LOG_ID)
     noteInterruptedTurn(ctx, text, origin)
+    if (reason !== "shutdown") log.markTurnAck(log.lastSeq())
     return
   }
+  log.markTurnAck(log.lastSeq())
   noteFailedTurn(ctx, log, text, origin, before)
 }
 

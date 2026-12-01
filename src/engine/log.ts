@@ -821,6 +821,8 @@ export interface CompactionPointer {
 
 const COMPACTION_POINTER_KEY = "compaction_boundary"
 
+const TURN_ACK_KEY = "turn_ack"
+
 const CONTEXT_EVENTS_SQL =
   "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
 
@@ -1495,6 +1497,50 @@ export class Session {
 
   appendError(input: { message: string; fatal: boolean }): SessionEvent {
     return this.append(makeError(input))
+  }
+
+  turnAck(): number | undefined {
+    const handle = openStore(this.paths)
+    if (handle === undefined) return undefined
+    try {
+      const row = handle.db.prepare("SELECT value FROM store_state WHERE key = ?").get(TURN_ACK_KEY) as
+        | Record<string, unknown>
+        | undefined
+      if (row === undefined) return undefined
+      const value = Number(row.value)
+      return Number.isFinite(value) ? Math.trunc(value) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  markTurnAck(seq: number): boolean {
+    if (!Number.isFinite(seq) || seq < 0) return false
+    const handle = openStore(this.paths)
+    if (handle === undefined) return false
+    try {
+      handle.db
+        .prepare("INSERT INTO store_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(TURN_ACK_KEY, String(Math.trunc(seq)))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  lastUserEvent(): { seq: number; text: string } | undefined {
+    const handle = openStore(this.paths)
+    if (handle === undefined) return undefined
+    try {
+      const row = handle.db
+        .prepare("SELECT seq, data_json FROM events WHERE session_id = ? AND type = 'user_message' ORDER BY seq DESC LIMIT 1")
+        .get(this.sessionId) as Record<string, unknown> | undefined
+      if (row === undefined) return undefined
+      const parsed = JSON.parse(String(row.data_json)) as { text?: unknown }
+      return { seq: Number(row.seq), text: typeof parsed.text === "string" ? parsed.text : "" }
+    } catch {
+      return undefined
+    }
   }
 
   lastSeq(): number {

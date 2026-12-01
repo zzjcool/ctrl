@@ -9,12 +9,11 @@ import {
   MAX_PENDING_ATTEMPTS,
   MAX_PENDING_TURNS,
   PENDING_TURNS_FILE,
-  REPLAY_NOTE,
+  RESUME_TEXT,
   dropPendingTurn,
+  lostTurn,
   enqueuePendingTurn,
   listPendingTurns,
-  replayText,
-  stripReplay,
   takeRetryableTurn,
 } from "../../src/server/pending-turns.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
@@ -183,36 +182,43 @@ test("an empty turn is never queued", async () => {
   assert.equal(listPendingTurns(home).length, 0)
 })
 
-test("a retried turn says it is a replay, so the model does not do the work twice", async () => {
+test("a retried turn continues the message already in the log instead of repeating it", async () => {
   const home = await agentHome()
-  enqueuePendingTurn(home, { text: "[ctrl] 20261201T093438Z-e1ee8e finished → proposal 20261201-173437", origin: "wake", error: "turn interrupted by shutdown" })
+  const original = "[ctrl] 20261201T093438Z-e1ee8e finished → proposal 20261201-173437"
+  enqueuePendingTurn(home, { text: original, origin: "wake", error: "turn interrupted by shutdown" })
   const taken = takeRetryableTurn(home)
-  assert.equal(taken?.text, "[ctrl] 20261201T093438Z-e1ee8e finished → proposal 20261201-173437", "the file keeps the message it was given")
-  const delivered = replayText(taken?.text ?? "")
-  assert.ok(delivered.startsWith("[ctrl] 20261201T093438Z-e1ee8e finished"), "the wake keeps its prefix, so the log still finds it")
-  assert.ok(delivered.includes(REPLAY_NOTE), "the retry is labelled as one")
-  assert.equal(replayText(delivered), delivered, "a replay is never labelled twice")
-  assert.equal(stripReplay(delivered), taken?.text, "the queue entry still matches the text it was stored under")
+  assert.equal(taken?.text, original, "the queue keeps the message it was given")
+  assert.equal(taken?.text.includes("[ctrl] 20261201T093438Z-e1ee8e"), true, "so the log audit still finds it")
+  assert.equal(RESUME_TEXT.includes(original), false, "the retry never re-injects the notification")
+  assert.match(RESUME_TEXT, /^\[继续\]/, "the retry is a continuation, not a second copy")
 })
 
-test("the replay label does not split one entry into two", async () => {
+test("the continuation the retry runs under is not mistaken for a queued message", async () => {
   const home = await agentHome()
   enqueuePendingTurn(home, { text: "同一条", origin: "wake", error: "e1" })
-  enqueuePendingTurn(home, { text: replayText("同一条"), origin: "wake", error: "e2" })
-  assert.equal(listPendingTurns(home).length, 1, "a retried turn failing again counts up instead of piling up")
-  assert.equal(listPendingTurns(home)[0]?.attempts, 2)
+  dropPendingTurn(home, "同一条")
+  assert.equal(listPendingTurns(home).length, 0, "the bookkeeping key stays the stored text, not the continuation")
 })
 
-test("a successful retry clears its entry even though it ran with the replay label", async () => {
-  const home = await agentHome()
-  enqueuePendingTurn(home, { text: "网络断了那条", origin: "turn", error: "fetch failed" })
-  dropPendingTurn(home, replayText("网络断了那条"))
-  assert.equal(listPendingTurns(home).length, 0)
-})
-
-test("the retry loop is the one place that labels a replay", () => {
+test("the retry loop resumes the turn and never re-appends the message", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   const server = readFileSync(path.join(root, "src/server/server.ts"), "utf8")
-  assert.match(server, /runTurn\(ctx, log, replayText\(turn\.text\)/, "a retried turn is delivered through replayText")
-  assert.doesNotMatch(server, /runTurn\(ctx, log, turn\.text,/, "no path hands the stored text over unlabelled")
+  assert.match(server, /runTurn\(ctx, log, RESUME_TEXT, signal/, "a retried turn is delivered as a continuation")
+  assert.match(server, /pendingKey: turn\.text/, "the queue entry is still cleared by the text it was stored under")
+  assert.doesNotMatch(server, /runTurn\(ctx, log, turn\.text,/, "no path re-appends the interrupted message")
+})
+
+test("a message in the log that no turn ever acked is resumed, not re-appended", () => {
+  const lastUser = { seq: 42, text: "[ctrl] worker abc finished" }
+  assert.deepEqual(lostTurn({ ack: 40, lastUser, queued: [] }), lastUser, "the work in the log still needs doing")
+  assert.equal(lostTurn({ ack: 42, lastUser, queued: [] }), undefined, "an acked message has been handed to a turn")
+  assert.equal(lostTurn({ ack: 45, lastUser, queued: [] }), undefined, "an ack past it means it ran")
+  assert.equal(lostTurn({ ack: undefined, lastUser, queued: [] }), undefined, "without an ack nobody can tell what ran, so nothing is invented")
+  assert.equal(lostTurn({ ack: 40, lastUser: undefined, queued: [] }), undefined, "an empty log has nothing to resume")
+  assert.equal(lostTurn({ ack: 40, lastUser: { seq: 42, text: "   " }, queued: [] }), undefined)
+  assert.equal(
+    lostTurn({ ack: 40, lastUser, queued: [{ text: lastUser.text, origin: "wake", attempts: 1, at: "", lastError: "" }] }),
+    undefined,
+    "the retry queue already holds it, so it must not be queued twice",
+  )
 })
