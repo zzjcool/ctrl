@@ -258,7 +258,10 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
             if (info?.reset === true) resetStream(live)
             else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
             else pushStreamText(stream, live, text)
-            if (text !== "") meter.delta()
+            if (text !== "") {
+              const reading = meter.delta(text.length)
+              if (reading !== undefined) opts.onTurnUsage?.(reading)
+            }
             opts.onPhase?.(info?.reset === true ? "retrying" : info?.kind === "thinking" ? "thinking" : "writing")
             opts.onDelta?.(text, info)
           })

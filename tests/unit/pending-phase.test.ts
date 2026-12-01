@@ -546,3 +546,57 @@ test("usage is whitelisted on the way in and only a running turn keeps it", () =
     phase: "writing",
   }, "a string is not a token count")
 })
+
+test("an estimated rate while the model writes carries the approximation mark", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: true },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingRate(), "· ≈ 40 tok/s", "an estimate says so, and exists before the first step ends")
+  assert.equal(ui.pendingRatePresent(), true, "the line carries it while the model writes")
+
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "writing",
+    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
+  }
+  ui.syncPending()
+  assert.equal(ui.pendingRate(), "· 38 tok/s", "the finished step replaces the estimate and drops the mark")
+  assert.equal(ui.rows.children.length, 1, "the estimate and the measurement share the same row")
+})
+
+test("a live flag that is absent or false leaves the measured reading unmarked", () => {
+  const ui = harness()
+  for (const live of [undefined, false]) {
+    const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2, ...(live === undefined ? {} : { live }) }
+    ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
+    ui.syncPending()
+    assert.equal(ui.pendingRate(), "· 38 tok/s", `live=${String(live)} is a measured reading`)
+    assert.equal(ui.pendingRate().includes("≈"), false, `live=${String(live)} draws no approximation mark`)
+  }
+})
+
+test("a live reading is whitelisted in before a step has finished, and a bare zero step count is not", () => {
+  const ui = harness()
+  const live = { outputTokens: 120, generatingMs: 3000, steps: 0, live: true }
+  assert.deepEqual(
+    ui.normalize({ running: true, phase: "writing", usage: live }),
+    { running: true, phase: "writing", usage: live },
+    "an estimate may arrive before the first step ends",
+  )
+  assert.deepEqual(
+    ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0 } }),
+    { running: true, phase: "writing" },
+    "a zero step count without the estimate's mark is not a reading",
+  )
+  assert.deepEqual(
+    ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: "yes" } }),
+    { running: true, phase: "writing" },
+    "a live flag that is not a boolean is ignored instead of buying a reading",
+  )
+})

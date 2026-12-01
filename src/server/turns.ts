@@ -140,10 +140,12 @@ export class TurnRegistry {
     if (!Number.isFinite(usage.outputTokens) || !Number.isFinite(usage.generatingMs) || usage.generatingMs <= 0) {
       return false
     }
+    const live = usage.live === true
     entry.usage = {
       outputTokens: Math.max(0, Math.round(usage.outputTokens)),
       generatingMs: Math.round(usage.generatingMs),
-      steps: Math.max(1, Math.round(usage.steps)),
+      steps: Math.max(live ? 0 : 1, Math.round(usage.steps)),
+      ...(live ? { live: true } : {}),
     }
     return true
   }

@@ -193,3 +193,172 @@ test("a reading without a generating window is refused instead of published as z
   assert.equal(turns.setUsage("s1", { outputTokens: Number.NaN, generatingMs: 10000, steps: 1 }), false)
   assert.equal(turns.state("s1").usage, undefined, "nothing is attached to the line")
 })
+
+test("a streaming step publishes its estimate once per throttle window, not once per chunk", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  const published: TurnUsage[] = []
+  const feed = (chars: number): void => {
+    const reading = meter.delta(chars)
+    if (reading !== undefined) published.push(reading)
+  }
+  for (let tick = 0; tick < 20; tick += 1) {
+    clock = tick * 10
+    feed(4)
+  }
+  assert.equal(published.length, 0, "the first 190ms of chunks publish no reading at all")
+  clock = 250
+  feed(4)
+  assert.equal(published.length, 1, "the first window that has elapsed publishes once")
+  for (let tick = 0; tick < 4; tick += 1) {
+    clock += 20
+    feed(4)
+  }
+  assert.equal(published.length, 1, "a burst inside the same window publishes nothing new")
+  clock = 500
+  feed(4)
+  assert.equal(published.length, 2, "the next elapsed window publishes exactly one more")
+})
+
+test("a live reading appears before the first step has finished", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(30)
+  clock = 300
+  const live = meter.delta(30)
+  assert.equal(live?.live, true, "the reading says it is an estimate")
+  assert.equal(live?.steps, 0, "and stands on no finished step")
+  assert.equal(live?.generatingMs, 300, "over the window that is still open")
+  assert.ok((live?.outputTokens ?? 0) > 0, "60 characters are not zero tokens")
+})
+
+test("a live reading grows as the characters arrive", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(60)
+  clock = 250
+  const early = meter.delta(60)
+  clock = 500
+  const later = meter.delta(600)
+  assert.equal(early?.live, true)
+  assert.equal(later?.live, true)
+  assert.ok(
+    (later?.outputTokens ?? 0) > (early?.outputTokens ?? 0),
+    `600 more characters must read higher than ${early?.outputTokens} tokens, not ${later?.outputTokens}`,
+  )
+})
+
+test("a live rate does not sag while the characters keep arriving", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  const rates: number[] = []
+  const feed = (chars: number): void => {
+    const reading = meter.delta(chars)
+    if (reading !== undefined) rates.push(reading.outputTokens / (reading.generatingMs / 1000))
+  }
+  feed(0)
+  for (let tick = 1; tick <= 6; tick += 1) {
+    clock = tick * 125
+    feed(150)
+  }
+  assert.equal(rates.length, 3, "only the windows that elapsed are readable")
+  const first = rates[0] ?? 0
+  assert.ok(first > 0, "the first readable window has a rate")
+  for (const rate of rates) {
+    assert.ok(rate >= first * 0.7, `a rate of ${rate} tok/s must not sag under ${first * 0.7} while the model is writing`)
+  }
+  assert.equal(rates[rates.length - 1], first, "the same characters per second read as the same rate at every window")
+})
+
+test("a finished step publishes the measurement, not the estimate", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(300)
+  clock = 250
+  const live = meter.delta(300)
+  assert.equal(live?.live, true)
+  clock = 1000
+  const settled = meter.finish({ completionTokens: 150 })
+  assert.deepEqual(settled, { outputTokens: 150, generatingMs: 1000, steps: 1 }, "the measured value replaces the estimate")
+  assert.equal(settled?.live, undefined, "a measured reading carries no approximation mark")
+})
+
+test("the next step estimates with the ratio the last finished step measured", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(300)
+  clock = 1000
+  assert.deepEqual(meter.finish({ completionTokens: 150 }), { outputTokens: 150, generatingMs: 1000, steps: 1 })
+
+  clock = 2000
+  meter.delta(400)
+  clock = 3000
+  const live = meter.delta(0)
+  assert.equal(live?.live, true)
+  assert.equal(
+    live?.outputTokens,
+    350,
+    "400 characters at the measured 2 chars per token is 200 tokens, not the default 3-to-1 guess of 133",
+  )
+})
+
+test("a live reading reaches the turn state with its mark and its finished step count intact", async () => {
+  const turns = new TurnRegistry()
+  let release: () => void = () => {}
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  assert.equal(turns.start("s1", async () => await released), true)
+  assert.equal(turns.setUsage("s1", { outputTokens: 20, generatingMs: 300, steps: 0, live: true }), true)
+  assert.deepEqual(turns.state("s1").usage, { outputTokens: 20, generatingMs: 300, steps: 0, live: true })
+  assert.equal(turns.setUsage("s1", { outputTokens: 120, generatingMs: 1000, steps: 1 }), true)
+  assert.deepEqual(
+    turns.state("s1").usage,
+    { outputTokens: 120, generatingMs: 1000, steps: 1 },
+    "the measured reading replaces the estimate and drops the mark",
+  )
+  release()
+  await turns.settled("s1")
+})
+
+test("a streaming step sends its live estimate through the turn's usage sink", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-turn-live-"))
+  dirs.push(home)
+  const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+  const published: TurnUsage[] = []
+  const live: TurnUsage[] = []
+  const llm = {
+    model: "fake-model",
+    async complete(_req: LlmCompleteRequest): Promise<LlmResponse> {
+      return answer("plain", 7)
+    },
+    async completeStream(_req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
+      for (let chunk = 0; chunk < 10; chunk += 1) {
+        onDelta("abcdefghij")
+        await pause(60)
+      }
+      return answer("abcdefghij".repeat(10), 33)
+    },
+  }
+  const result = await runAgent({
+    sessionId: "main",
+    input: "question",
+    session,
+    llm,
+    tools: [],
+    cwd: "/w",
+    onTurnUsage: (usage) => {
+      published.push(usage)
+      if (usage.live === true) live.push(usage)
+    },
+  })
+
+  assert.ok(live.length > 0, "a step that writes for longer than the throttle window reports while it writes")
+  const first = live[0]
+  assert.equal(first?.steps, 0, "the report stands on no finished step")
+  assert.ok((first?.outputTokens ?? 0) > 0, "the characters that already arrived read as tokens")
+  const settled = published[published.length - 1]
+  assert.equal(settled?.live, undefined, "the finished step replaces the estimate with a measured reading")
+  assert.equal(settled?.outputTokens, 33)
+  assert.equal(result.usage.completionTokens, 33)
+})
