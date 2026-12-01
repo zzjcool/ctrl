@@ -342,6 +342,24 @@ test("the settled assistant row still carries the clock", () => {
   assert.equal(row.children[0]?.textContent, "20:07")
 })
 
+test("a row with no clock spans the whole width, not the clock column", () => {
+  assert.equal(
+    declaredValue(".row", "grid-template-columns"),
+    "var(--time-col) minmax(0, 1fr)",
+    "a row that draws a clock still reserves the clock column for it",
+  )
+  assert.equal(
+    declaredValue(".row:not(:has(.row-time))", "grid-template-columns"),
+    "minmax(0, 1fr)",
+    "a row with no clock body gets one track, so the body never lands in the clock column",
+  )
+  assert.equal(
+    declaredValue(".row-pending", "grid-template-columns"),
+    "minmax(0, 1fr)",
+    "the floating line keeps its own single column rule",
+  )
+})
+
 test("the floating line is positioned against the composer box and takes no room in the layout", () => {
   const pending = declarationsOf(".row-pending")
   assert.ok(pending.length > 0, "styles.css draws the running line")

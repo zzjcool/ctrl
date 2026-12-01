@@ -445,7 +445,8 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    the running line and the partial bubble draw none. A clock that appears under a reply that is
    still growing, and is then replaced by the logged message's own time one line lower, is two
    values for one event — and the first of them sits in a grid column that the row below is still
-   moving.
+   moving. A row that draws no clock is a single track, not an empty clock column plus a body: the
+   body takes the row's whole width.
 7. Loading is a line, not a sentence. A loading state is built from `.skeleton-line` bars: 8px tall,
    `--line-strong`, breathing at `--motion-pulse`. Four rules:
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that

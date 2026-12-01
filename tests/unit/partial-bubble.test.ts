@@ -359,6 +359,21 @@ test("a running turn shows one partial bubble under the last row and keeps the r
   assert.equal(ui.partialText(), "half an ")
 })
 
+test("a partial bubble carries no clock cell, so its body has the row to itself", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, partial: "half an " }
+  ui.syncPending()
+
+  const [row] = ui.partialRows()
+  assert.ok(row !== undefined, "the bubble is drawn")
+  assert.deepEqual(row.children.map((node) => node.className), ["row-body"], "the bubble holds its body and nothing else")
+  assert.equal(
+    row.children.some((node) => node.tag === "time"),
+    false,
+    "an answer in progress draws no timestamp, so the body must not be placed in the clock column",
+  )
+})
+
 test("the partial bubble grows in place instead of stacking copies", () => {
   const ui = harness()
   for (const partial of ["half ", "half an ", "half an answer"]) {
