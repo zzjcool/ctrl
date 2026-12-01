@@ -82,7 +82,9 @@
 
   --motion-fast: 120ms;
   --motion-base: 170ms;
+  --motion-slow: 240ms;
   --motion-pulse: 1.5s;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
 
   --clamp-media: 240px;
   --clamp-tool: 340px;
@@ -648,6 +650,43 @@ body {
 
 .row-agent .prose:last-child {
   margin-bottom: 0;
+}
+
+@keyframes prose-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.975) translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.row-body > [data-fresh] {
+  animation: prose-in var(--motion-base) var(--ease-out) both;
+}
+
+.row-body > [data-fresh].fence-card,
+.row-body > [data-fresh].fence-mermaid {
+  animation: card-in var(--motion-slow) var(--ease-out) both;
+}
+
+.row-body > [data-fresh].fence-html {
+  animation: prose-in var(--motion-slow) var(--ease-out) both;
 }
 
 .row-body .table-wrap {
@@ -3974,6 +4013,13 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .pending-icon {
+    animation: none;
+  }
+
+  .row-body > [data-fresh],
+  .row-body > [data-fresh].fence-card,
+  .row-body > [data-fresh].fence-mermaid,
+  .row-body > [data-fresh].fence-html {
     animation: none;
   }
 

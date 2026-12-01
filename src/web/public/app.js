@@ -1431,6 +1431,23 @@ function prosePaint(nodes) {
   for (const host of proseHosts(nodes, "data-mermaid-src")) mermaidPaint(host)
 }
 
+function proseArrived(event) {
+  const node = event && event.currentTarget
+  if (!node) return
+  if (event.target && event.target !== node) return
+  if (typeof node.removeAttribute === "function") node.removeAttribute("data-fresh")
+  if (typeof node.removeEventListener === "function") node.removeEventListener("animationend", proseArrived)
+}
+
+function proseArrive(nodes) {
+  if (revealReducedMotion()) return
+  for (const node of nodes) {
+    if (!node || typeof node.setAttribute !== "function") continue
+    node.setAttribute("data-fresh", "")
+    if (typeof node.addEventListener === "function") node.addEventListener("animationend", proseArrived)
+  }
+}
+
 function prosePatch(container, html) {
   const cached = proseCache.get(container)
   if (!cached) return false
@@ -1450,6 +1467,7 @@ function prosePatch(container, html) {
   for (let index = taken.length - 1; index >= keep; index -= 1) container.removeChild(taken[index])
   for (const node of fresh) container.appendChild(node)
   proseCache.set(container, blocks)
+  proseArrive(fresh.slice(Math.max(cached.length - keep, 0)))
   prosePaint(fresh)
   return true
 }

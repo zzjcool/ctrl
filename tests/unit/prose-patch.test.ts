@@ -7,6 +7,7 @@ import { renderMarkdown } from "../../src/web/public/markdown.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -22,12 +23,17 @@ const VOID = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr
 
 type Part = string | FakeNode
 
+type FakeEvent = { type: string; target: FakeNode; currentTarget: FakeNode }
+
+type FakeHandler = (event: FakeEvent) => void
+
 class FakeNode {
   readonly nodeType = 1
   readonly tagName: string
   readonly ownerDocument: FakeDocument
   readonly attributes = new Map<string, string>()
   readonly parts: Part[] = []
+  readonly listeners = new Map<string, Set<FakeHandler>>()
   parentNode: FakeNode | null = null
 
   constructor(tagName: string, ownerDocument: FakeDocument) {
@@ -93,6 +99,21 @@ class FakeNode {
     }
     walk(this)
     return found
+  }
+
+  addEventListener(type: string, handler: FakeHandler): void {
+    const handlers = this.listeners.get(type) ?? new Set<FakeHandler>()
+    handlers.add(handler)
+    this.listeners.set(type, handlers)
+  }
+
+  removeEventListener(type: string, handler: FakeHandler): void {
+    this.listeners.get(type)?.delete(handler)
+  }
+
+  dispatchAnimationEnd(target: FakeNode = this): void {
+    const event: FakeEvent = { type: "animationend", target, currentTarget: this }
+    for (const handler of [...(this.listeners.get("animationend") ?? [])]) handler(event)
   }
 }
 
@@ -200,9 +221,10 @@ interface Runtime {
   reference: (rawText: string) => string
 }
 
-function renderer(): Renderer {
+function renderer(reduced = false): Renderer {
   const doc: FakeDocument = { createElement: (tagName: string) => new FakeNode(tagName, doc) }
   const paints: Paints = { card: 0, html: 0, mermaid: 0 }
+  const revealReducedMotion = (): boolean => reduced
   const el = (tagName: string, className: string): FakeNode => {
     const node = new FakeNode(tagName, doc)
     if (className) node.setAttribute("class", className)
@@ -233,14 +255,16 @@ function renderer(): Renderer {
     "cardPaint",
     "htmlPaint",
     "mermaidPaint",
+    "revealReducedMotion",
     `${proseSource}\nreturn { renderProse }`,
   ) as (
     renderMarkdown: (text: string) => string,
     cardPaint: (host: FakeNode) => void,
     htmlPaint: (host: FakeNode) => void,
     mermaidPaint: (host: FakeNode) => void,
+    revealReducedMotion: () => boolean,
   ) => { renderProse: (container: FakeNode, rawText: string) => void }
-  const { renderProse } = factory(renderMarkdown, cardPaint, htmlPaint, mermaidPaint)
+  const { renderProse } = factory(renderMarkdown, cardPaint, htmlPaint, mermaidPaint, revealReducedMotion)
   const container = (): FakeNode => {
     const node = new FakeNode("div", doc)
     node.setAttribute("class", "row-body")
@@ -249,14 +273,22 @@ function renderer(): Renderer {
   return { renderProse, paints, container }
 }
 
-function runtime(): Runtime {
-  const main = renderer()
+function runtime(reduced = false): Runtime {
+  const main = renderer(reduced)
   const reference = (rawText: string): string => {
     const node = main.container()
     renderer().renderProse(node, rawText)
     return node.innerHTML
   }
   return { renderProse: main.renderProse, paints: main.paints, container: main.container, reference }
+}
+
+function freshOf(container: FakeNode): FakeNode[] {
+  return container.querySelectorAll("[data-fresh]")
+}
+
+function settleArrivals(container: FakeNode): void {
+  for (const node of freshOf(container)) node.dispatchAnimationEnd()
 }
 
 const CARD = '```html\n<div id="app">hello</div>\n```'
@@ -283,6 +315,7 @@ test("a growing reply reuses the blocks it already painted", () => {
   assert.equal(body.childNodes.length, 3)
   assert.equal(body.childNodes[0], first)
   assert.equal(body.childNodes[1], second)
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(`${one}\n\n${two}\n\n${three}`))
 })
 
@@ -302,6 +335,7 @@ test("a rendered card survives the tail of the same reply growing", () => {
 
   assert.equal(body.querySelectorAll(".html-frame")[0], frame, "the frame is the very same node")
   assert.equal(ui.paints.html, 1, "the card is painted once, not once per paint")
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(`${head}\n\n${CARD}\n\n尾巴继续长下去`))
 })
 
@@ -322,6 +356,7 @@ test("a card and a diagram stop repainting as soon as their fence closes", () =>
   assert.equal(body.querySelectorAll(".mermaid-diagram")[0], diagram)
   assert.equal(ui.paints.html, 1)
   assert.equal(ui.paints.mermaid, 1)
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(`${head}\n\n${CARD}\n\n${MERMAID}\n\n${FENCE}`))
 })
 
@@ -333,12 +368,14 @@ test("a half written fence falls back to a whole rebuild instead of throwing", (
 
   ui.renderProse(body, half)
   assert.doesNotThrow(() => ui.renderProse(body, `${half}\n\n${open}`))
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(`${half}\n\n${open}`))
   assert.equal(ui.paints.html, 1, "an unfinished fence is not painted as a card")
 
   const closed = `${half}\n\n${open}</div>\n\`\`\``
   ui.renderProse(body, closed)
   assert.equal(ui.paints.html, 2, "the fence is painted once the closing marker arrives")
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(closed))
 })
 
@@ -354,6 +391,7 @@ test("a container whose structure drifted is rebuilt from scratch", () => {
 
   assert.doesNotThrow(() => ui.renderProse(body, text))
   assert.equal(body.childNodes.length, 3, "the missing block comes back")
+  settleArrivals(body)
   assert.equal(body.innerHTML, ui.reference(text))
 })
 
@@ -371,7 +409,228 @@ test("the incremental result matches a whole rebuild for every markdown block", 
     `# 标题\n\n> 引用一行\n\n- 甲\n- 乙\n\n---\n\n| 列一 | 列二 |\n| --- | --- |\n| a | b |\n\n${FENCE}\n\n${CARD}\n\n${MERMAID}`,
   ]
   for (const piece of pieces) ui.renderProse(incremental, piece)
+  settleArrivals(incremental)
   assert.equal(incremental.innerHTML, ui.reference(pieces[pieces.length - 1]))
   assert.equal(ui.paints.html, 1)
   assert.equal(ui.paints.mermaid, 1)
+})
+
+test("a block that arrives carries the fresh mark, and a painted block is never marked again", () => {
+  const ui = runtime()
+  const body = ui.container()
+
+  ui.renderProse(body, "第一段")
+  assert.deepEqual(freshOf(body), [], "the first whole paint is not an arrival")
+
+  ui.renderProse(body, "第一段\n\n第二段")
+  const blocks = body.childNodes
+  assert.equal(blocks.length, 2)
+  assert.deepEqual(freshOf(body), [blocks[1]], "only the paragraph that just arrived is marked")
+  assert.equal(blocks[0].hasAttribute("data-fresh"), false, "a block already on screen is never re-marked")
+})
+
+test("the tail a reply is still writing is replaced, not marked as an arrival", () => {
+  const ui = runtime()
+  const body = ui.container()
+
+  ui.renderProse(body, "开头段落\n\n还在写")
+  assert.deepEqual(freshOf(body), [], "a growing paragraph is the block the stream is rewriting")
+
+  ui.renderProse(body, "开头段落\n\n还在写字")
+  assert.deepEqual(freshOf(body), [], "the grown tail arrives again as the same block, so it does not fade again")
+
+  ui.renderProse(body, "开头段落\n\n还在写字\n\n新的段落")
+  assert.deepEqual(freshOf(body), [body.childNodes[2]], "the paragraph after the tail is the arrival")
+})
+
+test("the fresh mark comes off on the block's own animation end", () => {
+  const ui = runtime()
+  const body = ui.container()
+
+  ui.renderProse(body, "第一段")
+  ui.renderProse(body, "第一段\n\n第二段")
+  const arrived = body.childNodes[1]
+  assert.equal(arrived.hasAttribute("data-fresh"), true)
+  assert.equal(arrived.listeners.get("animationend")?.size, 1)
+
+  arrived.dispatchAnimationEnd()
+  assert.equal(arrived.hasAttribute("data-fresh"), false, "the mark is spent, so the block cannot replay")
+  assert.equal(arrived.listeners.get("animationend")?.size, 0, "the listener leaves with the mark")
+
+  arrived.dispatchAnimationEnd()
+  assert.equal(arrived.hasAttribute("data-fresh"), false)
+})
+
+test("a child animation ending is not the block's own arrival", () => {
+  const ui = runtime()
+  const body = ui.container()
+
+  ui.renderProse(body, "说明")
+  ui.renderProse(body, `说明\n\n${CARD}`)
+  const card = body.childNodes[1]
+  const inner = card.childNodes[0]
+  assert.ok(inner, "the card has its own children")
+
+  card.dispatchAnimationEnd(inner)
+  assert.equal(card.hasAttribute("data-fresh"), true, "a bubble from a child does not spend the block's mark")
+
+  card.dispatchAnimationEnd()
+  assert.equal(card.hasAttribute("data-fresh"), false)
+})
+
+test("a reader who asked for less motion gets no arrival mark at all", () => {
+  const ui = runtime(true)
+  const body = ui.container()
+
+  ui.renderProse(body, "第一段")
+  ui.renderProse(body, "第一段\n\n第二段")
+  ui.renderProse(body, `第一段\n\n第二段\n\n${CARD}`)
+  assert.deepEqual(freshOf(body), [], "the mark only exists to start an animation the reader turned off")
+  assert.equal(body.childNodes.length, 3)
+})
+
+type CssRule = { context: string[]; selector: string; body: string }
+
+function cssRules(source: string): CssRule[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, "")
+  const rules: CssRule[] = []
+  const stack: string[] = []
+  let head = ""
+  let body = ""
+  const container = (): boolean => {
+    const top = stack[stack.length - 1] ?? ""
+    return (
+      stack.length === 0 ||
+      top.startsWith("@media") ||
+      top.startsWith("@supports") ||
+      top.startsWith("@keyframes") ||
+      top.startsWith("@layer")
+    )
+  }
+  for (const char of text) {
+    if (char === "{") {
+      stack.push(head.trim())
+      head = ""
+      body = ""
+      continue
+    }
+    if (char === "}") {
+      const own = stack.pop() ?? ""
+      const value = body.trim()
+      if (value !== "") rules.push({ context: [...stack, own], selector: own, body: value })
+      head = ""
+      body = ""
+      continue
+    }
+    if (container()) head += char
+    else body += char
+  }
+  return rules
+}
+
+function keyframeSteps(rules: CssRule[], name: string): Map<string, string> {
+  const steps = new Map<string, string>()
+  for (const rule of rules) {
+    if ((rule.context[rule.context.length - 2] ?? "") !== `@keyframes ${name}`) continue
+    steps.set(rule.selector, flat(rule))
+  }
+  return steps
+}
+
+function flat(rule: CssRule): string {
+  return rule.body.replace(/\s+/g, " ").trim().replace(/;$/, "")
+}
+
+function selectorsOf(rule: CssRule): string[] {
+  return rule.selector
+    .split(",")
+    .map((selector) => selector.replace(/\s+/g, " ").trim())
+    .filter((selector) => selector !== "")
+}
+
+function arrivalRules(rules: CssRule[]): CssRule[] {
+  return rules
+    .filter((rule) => !rule.context.some((ancestor) => ancestor.startsWith("@keyframes")))
+    .filter((rule) => /\banimation:\s*(?:prose-in|card-in)\b/.test(rule.body))
+}
+
+test("an arriving block fades in once, and no rule animates a block that did not arrive", () => {
+  const rules = cssRules(stylesCss)
+  const text = keyframeSteps(rules, "prose-in")
+  assert.match(text.get("from") ?? "", /opacity: 0/)
+  assert.match(text.get("from") ?? "", /transform: translateY\(6px\)/)
+  assert.match(text.get("to") ?? "", /opacity: 1/)
+  assert.match(text.get("to") ?? "", /transform: none/)
+
+  const card = keyframeSteps(rules, "card-in")
+  assert.match(card.get("from") ?? "", /opacity: 0/)
+  assert.match(card.get("from") ?? "", /transform: scale\(0\.975\) translateY\(6px\)/)
+  assert.match(card.get("to") ?? "", /opacity: 1/)
+
+  const arriving = arrivalRules(rules)
+  assert.ok(arriving.length >= 2, "both registers have a rule")
+  assert.deepEqual(
+    arriving.filter((rule) => !rule.selector.includes("[data-fresh]")).map((rule) => rule.selector),
+    [],
+    "an arrival is gated on [data-fresh]; a rule that always matches would replay the fade on every repaint",
+  )
+})
+
+test("the card register is the slow one and an embedded page is not scaled", () => {
+  const rules = cssRules(stylesCss)
+  const arriving = arrivalRules(rules)
+
+  const text = arriving.filter((rule) => /animation:\s*prose-in/.test(rule.body) && !rule.selector.includes("fence-html"))
+  assert.deepEqual(
+    text.map(flat),
+    ["animation: prose-in var(--motion-base) var(--ease-out) both"],
+    "a paragraph, a list and a plain code block arrive at the structural register",
+  )
+
+  const card = arriving.filter((rule) => /animation:\s*card-in/.test(rule.body))
+  assert.equal(card.length, 1)
+  assert.match(card[0].selector, /\[data-fresh\]\.fence-card/)
+  assert.match(card[0].selector, /\[data-fresh\]\.fence-mermaid/)
+  assert.doesNotMatch(card[0].selector, /fence-html/, "a page inside a frame is not scaled")
+  assert.equal(flat(card[0]), "animation: card-in var(--motion-slow) var(--ease-out) both")
+
+  const page = arriving.filter((rule) => rule.selector.includes("[data-fresh].fence-html"))
+  assert.equal(page.length, 1, "the frame gets its own arrival")
+  assert.equal(flat(page[0]), "animation: prose-in var(--motion-slow) var(--ease-out) both")
+})
+
+test("the arrival registers are tokens, not literals inside a rule", () => {
+  const rules = cssRules(stylesCss)
+  const declared = new Map<string, string>()
+  for (const rule of rules) {
+    if (rule.selector.trim() !== ":root") continue
+    for (const match of rule.body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) {
+      if (!declared.has(match[1])) declared.set(match[1], match[2].trim())
+    }
+  }
+  assert.equal(declared.get("--motion-slow"), "240ms")
+  assert.match(declared.get("--ease-out") ?? "", /^cubic-bezier\(0\.2, 0\.7, 0\.3, 1\)$/)
+  assert.equal(declared.get("--motion-base"), "170ms", "the text register is unchanged")
+
+  for (const rule of arrivalRules(rules)) {
+    assert.match(rule.body, /var\(--motion-(?:base|slow)\)/, "an arrival duration is a --motion-* token")
+    assert.match(rule.body, /var\(--ease-out\)/, "an arrival easing is the --ease-out token")
+  }
+})
+
+test("an arriving block stands still under prefers-reduced-motion", () => {
+  const rules = cssRules(stylesCss)
+  const off = rules.filter((rule) =>
+    rule.context.some((ancestor) => ancestor.startsWith("@media (prefers-reduced-motion: reduce)")),
+  )
+  const still = off.filter((rule) => rule.selector.includes("[data-fresh]"))
+  assert.equal(still.length, 1, "the arrivals are switched off in the one off-switch block")
+  assert.equal(flat(still[0]), "animation: none")
+
+  const switched = selectorsOf(still[0])
+  for (const rule of arrivalRules(rules)) {
+    for (const selector of selectorsOf(rule)) {
+      assert.ok(switched.includes(selector), `${selector} is switched off under prefers-reduced-motion`)
+    }
+  }
 })
