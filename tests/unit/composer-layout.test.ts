@@ -84,63 +84,90 @@ function pixels(declarations: string[], property: string): number | undefined {
   return pxIn(valueOf(declarations, property))
 }
 
-function paddingRight(declarations: string[]): number | undefined {
-  const own = pixels(declarations, "padding-right")
-  if (own !== undefined) return own
-  const shorthand = valueOf(declarations, "padding")
+function boxInset(declarations: string[], kind: "padding" | "margin"): [number, number, number, number] | undefined {
+  const sides = ["top", "right", "bottom", "left"].map((side) => pixels(declarations, `${kind}-${side}`))
+  if (sides.every((side) => side !== undefined)) return sides as [number, number, number, number]
+  const shorthand = valueOf(declarations, kind)
   if (shorthand === undefined) return undefined
-  const parts = shorthand.split(/\s+/).filter((part) => part !== "")
-  const second = parts[1] ?? parts[0]
-  return pxIn(second)
+  const values = shorthand.split(/\s+/).filter((part) => part !== "").map((part) => (/^[+-]?0+(?:\.0+)?$/.test(part) ? 0 : pxIn(part)))
+  if (values.some((value) => value === undefined)) return undefined
+  const [top, right = top, bottom = top, left = right] = values as number[]
+  if (top === undefined || right === undefined || bottom === undefined || left === undefined) return undefined
+  return [top, right, bottom, left]
 }
 
-function fieldOfBlock(source: string, className: string): string | undefined {
-  const pattern = new RegExp(`<[a-z]+[^>]*class="${className}"[\\s\\S]*?</form>`)
-  return pattern.exec(source)?.[0]
+function elementBody(source: string, className: string): string | undefined {
+  const open = new RegExp(`<([a-z]+)[^>]*class="${className}"[^>]*>`).exec(source)
+  if (open === null) return undefined
+  const name = String(open[1])
+  const start = open.index
+  const tag = new RegExp(`<(/?)${name}\\b[^>]*>`, "g")
+  tag.lastIndex = start
+  let depth = 0
+  for (let match = tag.exec(source); match; match = tag.exec(source)) {
+    depth += match[1] === "/" ? -1 : 1
+    if (depth === 0) return source.slice(start, match.index + match[0].length)
+  }
+  return undefined
 }
 
-test("the composer input fills the row and its action buttons float inside the right end", () => {
+test("the composer is a column: the field takes the width and the toolbar is a row under it", () => {
   const line = declared(".composer-line")
   assert.ok(line.length > 0, ".composer-line has no base rule")
-  assert.equal(valueOf(line, "position"), "relative", `the line must anchor the floating buttons, got: ${line.join(" | ")}`)
-  assert.equal(valueOf(line, "display"), "block", `the line must not put the input in a flex row beside the buttons, got: ${line.join(" | ")}`)
+  assert.equal(valueOf(line, "display"), "block", `the band stacks the field over the toolbar, got: ${line.join(" | ")}`)
+  assert.equal(
+    valueOf(line, "position"),
+    undefined,
+    `the band anchors nothing now that the toolbar sits in the flow, got: ${line.join(" | ")}`,
+  )
+  const band = boxInset(line, "padding")
+  assert.ok(band !== undefined, `.composer-line carries the band's own inset, got: ${line.join(" | ")}`)
+  assert.ok(band[0] > 0 && band[1] > 0, `the field is inset from the box's edge, got ${band.join("/")}`)
 
   const input = declared(".composer-input")
   assert.ok(input.length > 0, ".composer-input has no base rule")
-  assert.equal(valueOf(input, "display"), "block", `the input is the row now, got: ${input.join(" | ")}`)
-  assert.equal(valueOf(input, "width"), "100%", `the input must take the whole row, got: ${input.join(" | ")}`)
+  assert.equal(valueOf(input, "display"), "block", `the field is the whole row, got: ${input.join(" | ")}`)
+  assert.equal(valueOf(input, "width"), "100%", `the field takes the whole row, got: ${input.join(" | ")}`)
+  const field = boxInset(input, "padding")
+  assert.ok(field !== undefined, `.composer-input declares its own inset, got: ${input.join(" | ")}`)
+  assert.equal(
+    field[1],
+    field[3],
+    `the field reserves no strip on one side: right ${field[1]}px against left ${field[3]}px`,
+  )
+  const minHeight = pixels(input, "min-height")
+  assert.ok(minHeight !== undefined, `.composer-input declares its single line floor, got: ${input.join(" | ")}`)
+  assert.equal(minHeight, 32, `an empty field is ${minHeight}px tall`)
 
   const row = declared(".composer-row")
   assert.ok(row.length > 0, ".composer-row has no base rule")
-  assert.equal(valueOf(row, "position"), "absolute", `the buttons float inside the input, got: ${row.join(" | ")}`)
-  const right = pixels(row, "right")
-  const bottom = pixels(row, "bottom")
-  assert.ok(right !== undefined, `.composer-row must pin its right edge inside the input, got: ${row.join(" | ")}`)
-  assert.ok(bottom !== undefined, `.composer-row must pin its bottom edge so growing text never drags the buttons with it, got: ${row.join(" | ")}`)
+  assert.equal(valueOf(row, "position"), undefined, `the toolbar is in the flow, got: ${row.join(" | ")}`)
+  assert.equal(valueOf(row, "right"), undefined, `nothing pins the toolbar's right edge, got: ${row.join(" | ")}`)
+  assert.equal(valueOf(row, "bottom"), undefined, `nothing pins the toolbar's bottom edge, got: ${row.join(" | ")}`)
+  assert.equal(valueOf(row, "display"), "flex", `the toolbar is one row of controls, got: ${row.join(" | ")}`)
+  assert.equal(valueOf(row, "align-items"), "center", `the controls ride the toolbar's middle line, got: ${row.join(" | ")}`)
 
   const send = declared(".btn-send")
-  const sendWidth = pixels(send, "min-width")
   const sendHeight = pixels(send, "height")
-  const attachWidth = pixels(declared(".btn-attach"), "width") ?? pixels(declared(".icon-btn"), "width")
+  const icon = declared(".icon-btn")
+  const iconWidth = pixels(icon, "width")
+  const iconHeight = pixels(icon, "height")
+  const toolbar = pixels(row, "min-height")
   const gap = pixels(row, "gap")
-  assert.ok(sendWidth !== undefined && sendHeight !== undefined, `.btn-send must be a floored, non-shrinking button, got: ${send.join(" | ")}`)
-  assert.ok(attachWidth !== undefined, "the image button lost its declared width")
-  assert.ok(gap !== undefined, `.composer-row must declare its gap, got: ${row.join(" | ")}`)
-
-  const reserved = right + sendWidth + gap + attachWidth + gap
-  const rightPadding = paddingRight(input)
-  assert.ok(rightPadding !== undefined, `.composer-input must reserve the button strip on the right, got: ${input.join(" | ")}`)
   assert.ok(
-    rightPadding >= reserved,
-    `the input reserves ${rightPadding}px of right padding for a ${reserved}px button strip, so text runs under the icons`,
+    sendHeight !== undefined && toolbar !== undefined,
+    `.btn-send and the toolbar declare their sizes, got: ${send.join(" | ")} | ${row.join(" | ")}`,
   )
-
-  const minHeight = pixels(input, "min-height")
-  assert.ok(minHeight !== undefined, `.composer-input must declare its single line height, got: ${input.join(" | ")}`)
+  assert.ok(iconWidth !== undefined && iconHeight !== undefined, `the image button declares its box, got: ${icon.join(" | ")}`)
+  assert.equal(valueOf(icon, "border"), "0", `the image button is a ghost at rest, got: ${icon.join(" | ")}`)
+  assert.equal(iconWidth, iconHeight, `the image button is square: ${iconWidth}x${iconHeight}`)
+  assert.equal(iconWidth, sendHeight, `the image button matches the send button's height: ${iconWidth} against ${sendHeight}`)
+  assert.ok(gap !== undefined, `.composer-row declares its gap, got: ${row.join(" | ")}`)
   assert.ok(
-    minHeight >= sendHeight + bottom * 2,
-    `a ${minHeight}px input cannot hold a ${sendHeight}px button with a ${bottom}px inset above and below it`,
+    toolbar >= Math.max(sendHeight, iconHeight),
+    `a ${toolbar}px band cannot hold a ${Math.max(sendHeight, iconHeight)}px control`,
   )
+  assert.equal(valueOf(send, "margin-left"), "auto", `the send control closes the toolbar's right end, got: ${send.join(" | ")}`)
 })
 
 test("the send control is a labeled button floored at 76px, carrying one mark and no stop state", () => {
@@ -150,7 +177,7 @@ test("the send control is a labeled button floored at 76px, carrying one mark an
   assert.ok(minWidth !== undefined && height !== undefined, `.btn-send has no floor size, got: ${send.join(" | ")}`)
   assert.equal(minWidth, 76, `the send target is at least ${minWidth}px wide; it is a word now, so the wider control is its floor`)
   assert.equal(valueOf(send, "width"), undefined, "a fixed width crops the wider of 发送 and 排队, so the button takes its content instead")
-  assert.equal(height, 40, `the send target is ${height}px tall; it is inset inside the 48px field`)
+  assert.equal(height, 40, `the send target is ${height}px tall; it rides the toolbar's 42px band`)
   assert.equal(
     valueOf(send, "padding"),
     "0 var(--space-3)",
@@ -187,43 +214,42 @@ test("the send label is its own span, so repainting the state never wipes the ic
   assert.match(html, /id="send-label">发送</, "index.html must start the label in its send state")
 })
 
-test("the keyboard hint stays inside the composer surface", () => {
-  const box = fieldOfBlock(html, "composer-box")
+test("the keyboard hint is a footnote under the box, not a line inside the surface it describes", () => {
+  const box = elementBody(html, "composer-box")
   assert.ok(box !== undefined, "the composer box is missing from index.html")
-  assert.match(box, /id="composer-hint"/, "the hint must stay in the composer DOM")
-  assert.match(box, /Enter 发送/, "the hint must still name the send chord")
+  assert.doesNotMatch(
+    box,
+    /id="composer-hint"/,
+    "the hint sits under the box; inside, it would ride the field it describes and cost the field its width",
+  )
+
+  const form = elementBody(html, "composer")
+  assert.ok(form !== undefined, "the composer form is missing from index.html")
+  assert.match(form, /id="composer-hint">Enter 发送/, "the hint stays in the composer's DOM, still naming the chord")
 
   const hint = declared(".composer-hint")
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
-  assert.equal(valueOf(hint, "justify-self"), "end", `the hint sits under the input, flush right, got: ${hint.join(" | ")}`)
+  assert.equal(valueOf(hint, "text-align"), "center", `the footnote is centred under the box, got: ${hint.join(" | ")}`)
+  assert.equal(valueOf(hint, "position"), undefined, `the footnote is in the flow, got: ${hint.join(" | ")}`)
+  assert.equal(valueOf(hint, "justify-self"), undefined, `the footnote is not a grid item of the box, got: ${hint.join(" | ")}`)
 })
 
-test("the hint floats on the input's row instead of costing a second one", () => {
-  const line = declared(".composer-line")
+test("the footnote costs a row under the box and reserves no strip for a control", () => {
   const hint = declared(".composer-hint")
-  assert.ok(line.length > 0, ".composer-line has no base rule")
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
+  const margin = boxInset(hint, "margin")
+  assert.ok(margin !== undefined, `.composer-hint declares its distance from the box, got: ${hint.join(" | ")}`)
+  assert.ok(margin[0] > 0, `the footnote is clear of the box's edge, got ${margin[0]}px`)
+  assert.equal(margin[1], margin[3], `the footnote is centred: right ${margin[1]}px against left ${margin[3]}px`)
 
-  const row = valueOf(line, "grid-row")
-  assert.equal(row, "2", `the line is the box's second row, under the run panel, got: ${line.join(" | ")}`)
+  const box = declared(".composer-box")
+  assert.ok(box.length > 0, ".composer-box has no base rule")
+  assert.equal(valueOf(box, "padding"), "0", `each band carries its own inset, so the box writes none, got: ${box.join(" | ")}`)
   assert.equal(
-    valueOf(hint, "grid-row"),
-    row,
-    `the hint must share that row instead of opening a row of its own, got: ${hint.join(" | ")}`,
+    valueOf(box, "grid-template-rows"),
+    "auto auto auto",
+    `the panel, the field band and the queue stack in that order, got: ${box.join(" | ")}`,
   )
-  assert.equal(valueOf(hint, "align-self"), "center", "it rides the input's own line")
-  assert.equal(valueOf(line, "grid-column"), "1", "the line takes the box's only column")
-  assert.equal(
-    valueOf(hint, "grid-column"),
-    "1",
-    "the hint is placed in that column explicitly, so it cannot open an implicit second one and squeeze the input",
-  )
-
-  const strip = paddingRight(declared(".composer-input"))
-  const offset = pixels(hint, "margin-right")
-  assert.ok(strip !== undefined, "the input lost the right padding that reserves the button strip")
-  assert.equal(offset, strip, `the hint ends where the input's text ends (${strip}px), so it never sits under the buttons; got ${offset}px`)
-
-  const typed = declared(".composer-box:has(.composer-input:not(:placeholder-shown)) .composer-hint")
-  assert.equal(valueOf(typed, "visibility"), "hidden", `the hint yields to text the user is typing, got: ${typed.join(" | ")}`)
+  assert.equal(valueOf(declared(".composer-line"), "grid-row"), "2", "the field band is the box's second row, under the run panel")
+  assert.equal(valueOf(declared(".queue-bar"), "grid-row"), "3", "the queue sits under the field band")
 })
