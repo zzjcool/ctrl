@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
+import { NOTIFY_SCRIPT, notifyQuestion, questionNotification } from "../../src/server/notify.ts"
 import { getFocus, reconcileTickets, resolveRef, transitionFocus } from "../../src/memory/focus.ts"
 import {
   QUESTION_ANSWERED,
@@ -183,4 +184,45 @@ test("the sidebar carries the inbox and shows the question on the waiting focus 
   assert.match(appJs, /const QUESTIONS_API = "\/api\/questions"/)
   assert.match(appJs, /\/answer`, \{ method: "POST"/, "answering posts to the question")
   assert.match(appJs, /你回答：\$\{String\(ref\.note \?\? ref\.id/, "the waiting row shows the question, not an empty id")
+})
+
+test("the question is announced once, through osascript, without string interpolation", () => {
+  const calls: Array<{ file: string; args: string[] }> = []
+  const sent = notifyQuestion(questionNotification("要不要 force push", "focus foc-a 在等这一句"), {
+    platform: "darwin",
+    exec: (file, args) => calls.push({ file, args }),
+  })
+  assert.equal(sent, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.file, "osascript")
+  const args = calls[0]?.args ?? []
+  assert.deepEqual(
+    args.filter((arg, index) => index % 2 === 0).slice(0, NOTIFY_SCRIPT.length),
+    NOTIFY_SCRIPT.map(() => "-e"),
+    "each script line is passed as -e",
+  )
+  assert.deepEqual(args.slice(-2), ["ctrl 收件箱", "要不要 force push focus foc-a 在等这一句"])
+  assert.equal(
+    args.some((arg) => arg.includes('display notification (item 2 of argv)')),
+    true,
+    "the text travels as an argument, so a quote in the question cannot break the script",
+  )
+})
+
+test("a notification outside macOS is skipped instead of failing the tool", () => {
+  let called = 0
+  const sent = notifyQuestion(questionNotification("问一句"), { platform: "linux", exec: () => (called += 1) })
+  assert.equal(sent, false)
+  assert.equal(called, 0)
+})
+
+test("ask_user announces the new question", async () => {
+  const db = openMemoryDb(":memory:")
+  const asked: string[] = []
+  const tool = createAskTool({ db, onQuestionAsked: (question) => asked.push(question.text) })
+  await tool.execute(
+    { question: "要不要现在花这笔钱" },
+    { cwd: "/w", allowBash: false, timeoutMs: 1000, maxOutputChars: 2000 },
+  )
+  assert.deepEqual(asked, ["要不要现在花这笔钱"])
 })

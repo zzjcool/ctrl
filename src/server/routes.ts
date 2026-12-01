@@ -13,6 +13,7 @@ import {
 } from "../settings/settings.ts"
 import { listJobs } from "../jobs/store.ts"
 import { createTools } from "../tools/index.ts"
+import { notifyQuestion, questionNotification } from "./notify.ts"
 import { LOG_ID } from "./agents.ts"
 import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
@@ -63,6 +64,10 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     attachments: ctx.attachments,
     onFocusChange: () => notifyScheduler(ctx, "focus"),
     onQuestionsChange: () => notifyScheduler(ctx, "focus"),
+    onQuestionAsked: (question) => {
+      const focusText = question.focusId === undefined ? "" : `focus ${question.focusId} 在等这一句`
+      notifyQuestion(questionNotification(question.text, focusText))
+    },
     lastSeq: () => {
       try {
         return openSession(LOG_ID, { home: ctx.agentHome }).lastSeq()

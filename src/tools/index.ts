@@ -43,6 +43,8 @@ export interface CreateToolsOptions {
 
   onQuestionsChange?: () => void
 
+  onQuestionAsked?: (question: { id: string; text: string; focusId?: string }) => void
+
   lastSeq?: () => number | undefined
 }
 
@@ -131,6 +133,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
       db: opts.memory.handle(),
       lastSeq: opts.lastSeq,
       ...(opts.onQuestionsChange === undefined ? {} : { onQuestionsChange: () => opts.onQuestionsChange?.() }),
+      ...(opts.onQuestionAsked === undefined ? {} : { onQuestionAsked: (question) => opts.onQuestionAsked?.(question) }),
     }),
     ...memoryTools(),
     createViewImageTool({

@@ -9,6 +9,7 @@ export interface AskToolOptions {
   db: DatabaseSync | undefined
   lastSeq?: () => number | undefined
   onQuestionsChange?: () => void
+  onQuestionAsked?: (question: Question) => void
 }
 
 export const ASK_USER_TOOL_NAME = "ask_user"
@@ -72,6 +73,9 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       const focus = focusId === undefined ? undefined : getFocus(db, focusId)
       const blocked = focus === undefined ? undefined : blockFocus(db, focus, question)
       opts.onQuestionsChange?.()
+      try {
+        opts.onQuestionAsked?.(question)
+      } catch {}
       const note = questionNote(question)
       if (blocked !== undefined) {
         return {
