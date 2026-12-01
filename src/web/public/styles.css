@@ -3577,10 +3577,12 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .composer .composer-box {
     border: 0;
+    border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--fg) 5%, var(--bg));
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    transition: none;
   }
 
   .run-panel {
