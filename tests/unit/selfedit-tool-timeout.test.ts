@@ -45,6 +45,7 @@ test("self_edit and apply_proposal carry a long timeout instead of the shared te
       "job_continue",
       "job_diff",
       "job_cleanup",
+      "codemode",
     ]
     for (const name of LONG_TOOLS) {
       const tool = tools.find((candidate) => candidate.name === name)

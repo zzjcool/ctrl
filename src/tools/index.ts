@@ -15,6 +15,7 @@ import { createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
+import { createCodemodeTool } from "./codemode.ts"
 import { createPiReadOnlyTools } from "./pi-readonly.ts"
 
 
@@ -99,7 +100,7 @@ export function withSelfEditTicket(
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
   const devMode = opts.devMode ?? true
   const gate = opts.selfEdit
-  return [
+  const base = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db: opts.memory.handle() }),
     ...(gate !== undefined && devMode
       ? [
@@ -129,4 +130,5 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     }),
     ...createPiReadOnlyTools(opts.cwd),
   ]
+  return [...base, createCodemodeTool({ tools: base })]
 }

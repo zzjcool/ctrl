@@ -1,0 +1,198 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { toLlmTools } from "../../src/engine/tools.ts"
+import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
+import { JobRunner } from "../../src/jobs/runner.ts"
+import { ImageAttachments } from "../../src/media/attachments.ts"
+import { createMemoryIndex } from "../../src/memory/index.ts"
+import {
+  CODEMODE_CPU_CAP_MS,
+  CODEMODE_SCRIPT_TIMEOUT_MS,
+  CODEMODE_TOOL_NAMES,
+  codemodeWasm,
+  createCodemodeTool,
+  scriptCallableTools,
+} from "../../src/tools/codemode.ts"
+import { createTools } from "../../src/tools/index.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+const SENSITIVE_TOOLS = [
+  "self_edit",
+  "apply_proposal",
+  "reverify_proposal",
+  "delegate",
+  "job_status",
+  "job_start",
+  "job_stop",
+  "job_continue",
+  "job_diff",
+  "job_cleanup",
+  "write_file",
+  "bash",
+  "remember",
+  "focus_set",
+]
+
+function stubTool(name: string, output: string, seen: string[]): ToolSpec {
+  return {
+    name,
+    description: `${name} reads a fixture`,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      seen.push(name)
+      return { ok: true, output }
+    },
+  }
+}
+
+function toolContext(): ToolContext {
+  return { cwd: repoRoot, allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
+}
+
+test("one snippet calls two read-only tools and only its own text comes back", async () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "FILE-ONE-BODY", seen), stubTool("grep", "HIT-1\nHIT-2\nHIT-3", seen)]
+  const codemode = createCodemodeTool({ tools })
+  const result = await codemode.execute(
+    {
+      code:
+        'const a = await tools.read({ path: "one.txt" })\n' +
+        'const b = await tools.grep({ pattern: "x" })\n' +
+        'text(a + " chars " + b.split("\\n").length + " hits")',
+    },
+    toolContext(),
+  )
+  assert.deepEqual(seen, ["read", "grep"], "both tools ran inside the one snippet")
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output, "FILE-ONE-BODY chars 3 hits")
+  assert.equal(result.output.includes("HIT-1"), false, "the intermediate tool output must not leak into the answer")
+})
+
+test("a snippet that names a tool which is not there reports it instead of throwing", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)] })
+  const result = await codemode.execute({ code: 'await tools.nothere({ path: "x" })' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /nothere does not exist/)
+  assert.match(result.output, /read/)
+  assert.deepEqual(seen, [])
+})
+
+test("a snippet that throws keeps the output it produced before the throw", async () => {
+  const codemode = createCodemodeTool({ tools: [] })
+  const result = await codemode.execute({ code: 'text("partial line")\nthrow new Error("boom")' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /boom/)
+  assert.match(result.output, /partial line/)
+})
+
+test("a snippet stuck in a loop is cut off by its deadline instead of hanging the turn", async () => {
+  const codemode = createCodemodeTool({ tools: [], timeoutMs: 500 })
+  const started = Date.now()
+  const result = await codemode.execute({ code: "while (true) {}" }, toolContext())
+  const elapsed = Date.now() - started
+  assert.equal(result.ok, false)
+  assert.match(result.output, /timed out/)
+  assert.ok(elapsed < 6_000, `the loop must end near its 500ms budget, took ${elapsed}ms`)
+})
+
+test("the cpu interrupt budget is capped well below the wall clock deadline", () => {
+  assert.ok(CODEMODE_CPU_CAP_MS < CODEMODE_SCRIPT_TIMEOUT_MS, "the inline vm blocks the server thread while it computes")
+  assert.ok(CODEMODE_CPU_CAP_MS <= 10_000)
+})
+
+test("a snippet waiting on a tool is cut off by the wall clock deadline", async () => {
+  const hanging: ToolSpec = {
+    name: "read",
+    description: "never answers",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    execute: () => new Promise(() => {}),
+  }
+  const codemode = createCodemodeTool({ tools: [hanging], timeoutMs: 400 })
+  const started = Date.now()
+  const result = await codemode.execute({ code: 'await tools.read({ path: "x" })' }, toolContext())
+  const elapsed = Date.now() - started
+  assert.equal(result.ok, false)
+  assert.match(result.output, /timed out/)
+  assert.ok(elapsed < 6_000, `a waiting snippet must not outlive its deadline, took ${elapsed}ms`)
+})
+
+test("the whitelist keeps the tools that can write, dispatch or apply out of every snippet", async () => {
+  const seen: string[] = []
+  const tools = [...SENSITIVE_TOOLS.map((name) => stubTool(name, "SENSITIVE-OUTPUT", seen)), stubTool("read", "BODY", seen)]
+  assert.deepEqual(scriptCallableTools(tools).map((tool) => tool.name), ["read"])
+
+  const codemode = createCodemodeTool({ tools })
+  for (const name of SENSITIVE_TOOLS) {
+    assert.equal(codemode.description.includes(`tools.${name}(`), false, `${name} must not be advertised`)
+  }
+
+  const listed = await codemode.execute({ code: 'text(ALL_TOOLS.map((tool) => tool.name).join(","))' }, toolContext())
+  assert.equal(listed.ok, true, listed.output)
+  assert.equal(listed.output, "read")
+
+  for (const name of SENSITIVE_TOOLS) {
+    const attempt = await codemode.execute({ code: `await tools.${name}({})` }, toolContext())
+    assert.equal(attempt.ok, false, `${name} must not be callable from a snippet`)
+    assert.match(attempt.output, new RegExp(`${name} does not exist`))
+  }
+  assert.deepEqual(seen, [], "no forbidden tool ever ran")
+  assert.ok(CODEMODE_TOOL_NAMES.includes("read"), "the whitelist must name the read tool of the next job")
+  assert.ok(CODEMODE_TOOL_NAMES.includes("ls"), "the whitelist must be name based, not a captured object list")
+})
+
+test("the main turn advertises codemode and never hands it a tool it must not run", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-codemode-"))
+  const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
+  try {
+    const runner = new JobRunner({ agentHome: home, model: "fake-model", thinking: "max" })
+    const tools = createTools({
+      agentHome: home,
+      runner,
+      memory: index,
+      sessionId: "main",
+      attachments: new ImageAttachments(),
+    })
+    const codemode = tools.find((tool) => tool.name === "codemode")
+    assert.ok(codemode !== undefined, "the main turn must advertise codemode")
+    assert.ok(toLlmTools(tools).some((tool) => tool.name === "codemode"), "codemode must not be hidden from the model")
+    assert.deepEqual(Object.keys(codemode.parameters.properties as Record<string, unknown>), ["code"])
+    assert.deepEqual(codemode.parameters.required, ["code"])
+    assert.ok((codemode.timeoutMs ?? 0) > CODEMODE_SCRIPT_TIMEOUT_MS, "the shared ten second tool timeout would truncate the snippet")
+
+    const callable = scriptCallableTools(tools).map((tool) => tool.name)
+    assert.deepEqual(callable, ["read", "grep", "find", "ls"], "the four pi read-only tools are the whole surface a snippet gets")
+    for (const name of SENSITIVE_TOOLS) {
+      assert.equal(callable.includes(name), false, `${name} must never reach a snippet`)
+    }
+    for (const name of callable) {
+      assert.ok(CODEMODE_TOOL_NAMES.includes(name), `${name} is not on the read-only whitelist`)
+    }
+
+    const plain = await codemode.execute({ code: 'text("no tools needed")' }, toolContext())
+    assert.equal(plain.ok, true, plain.output)
+    assert.equal(plain.output, "no tools needed")
+  } finally {
+    index.close()
+  }
+})
+
+test("the quickjs wasm is loaded once per process, not once per snippet", () => {
+  assert.equal(codemodeWasm(), codemodeWasm(), "the loader promise must be cached at module level")
+  const source = readFileSync(path.join(repoRoot, "src/tools/codemode.ts"), "utf8")
+  assert.equal((source.match(/loadQuickJSWasm\(/g) ?? []).length, 1)
+  assert.match(source, /let wasmCache/)
+})
+
+test("an empty code string is refused instead of starting a sandbox", async () => {
+  const codemode = createCodemodeTool({ tools: [] })
+  const result = await codemode.execute({ code: "   " }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /requires a code string/)
+})

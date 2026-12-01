@@ -231,8 +231,10 @@ test("the system prompt names the agent and gives it eyes but no hands", () => {
     "You are builder, a persistent agent with long-term memory. " +
       "You do not edit files or run commands yourself; you can look at the filesystem with read, grep, find and ls, " +
       "absolute paths outside the repo included. " +
-      "Hand work to a pi worker with the delegate tool when you need a shell, need tests run, or need to sweep many files, " +
-      "then report what it did. The log is your memory; there is no conversation. " +
+      "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
+      "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
+      "and a shell command, a test run or a code change goes to a pi worker with the delegate tool, then report what it did. " +
+      "The log is your memory; there is no conversation. " +
 
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
       "Your workspace is /srv/proj." +

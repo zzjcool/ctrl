@@ -252,8 +252,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       timeoutMs: DELEGATE_TIMEOUT_MS,
       description:
         "Hand a background pi worker a declared task and return immediately with a job id. " +
-        "Read a single known file with read yourself; hand work to the worker when you need a shell, " +
-        "need tests run, or need to sweep many files. The task text must open by declaring " +
+        "Read a single known file with read yourself and sweep several files for a filter or a count with codemode; " +
+        "hand work to the worker when you need a shell, need tests run, or need edits across many files. " +
+        "The task text must open by declaring " +
         "either read-only (「只读」 or 「不要修改任何文件」) or a manual merge (「手工合并」); " +
         "a scout or reviewer role is read-only by construction and needs no declaration. " +
         "writing code belongs to self_edit. " +

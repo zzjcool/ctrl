@@ -1,0 +1,247 @@
+import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode"
+import type {
+  CodemodeDeclaredTool,
+  CodemodeHostCall,
+  CodemodeOutcome,
+  CodemodeOutputItem,
+  CodemodeResult,
+  CodemodeRun,
+  CodemodeWasmModule,
+} from "@earendil-works/pi-codemode"
+import { executeTool } from "../engine/tools.ts"
+import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
+
+export const CODEMODE_TOOL_NAMES = ["read", "grep", "find", "ls", "read_file", "list_dir"]
+
+export const CODEMODE_SCRIPT_TIMEOUT_MS = 60_000
+
+export const CODEMODE_MAX_TOOL_CALLS = 200
+
+export const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
+
+export const CODEMODE_CPU_CAP_MS = 10_000
+
+const TIMEOUT_GRACE_MS = 10_000
+
+const MIN_INTERRUPT_BUDGET = 1_000
+
+const TOOL_SUMMARY_CHARS = 140
+
+const DESCRIPTION_HEAD =
+  "Run one JavaScript snippet that calls this turn's read-only tools, and get back only what the snippet prints. " +
+  "Use it when answering needs more than one lookup: read several files in a single shot, filter or count search hits, " +
+  "or join a few files and text() the summary. " +
+  "For a single file, call the read tool directly; for a shell command, a test run or an edit, delegate a worker. " +
+  "Inside the snippet: tools.<name>(args) runs a read-only tool and resolves to its text output; " +
+  "text(value) adds a line to the answer, console.* comes back too, and a returned value comes back when nothing was printed. " +
+  "The snippet has no filesystem, network, timer or process: it can only call the tools listed below. " +
+  "Intermediate tool results never reach you; only the snippet's own output does."
+
+let wasmCache: Promise<CodemodeWasmModule> | undefined
+
+export function codemodeWasm(): Promise<CodemodeWasmModule> {
+  if (wasmCache !== undefined) return wasmCache
+  const pending: Promise<CodemodeWasmModule> = loadQuickJSWasm().catch((error: unknown) => {
+    if (wasmCache === pending) wasmCache = undefined
+    throw error
+  })
+  wasmCache = pending
+  return pending
+}
+
+export function scriptCallableTools(tools: ToolSpec[]): ToolSpec[] {
+  return tools.filter((tool) => CODEMODE_TOOL_NAMES.includes(tool.name))
+}
+
+export interface CreateCodemodeToolOptions {
+  tools: ToolSpec[]
+  timeoutMs?: number
+}
+
+export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
+  const callable = scriptCallableTools(opts.tools)
+  const timeoutMs = positiveInteger(opts.timeoutMs, CODEMODE_SCRIPT_TIMEOUT_MS)
+  return {
+    name: "codemode",
+    timeoutMs: timeoutMs + TIMEOUT_GRACE_MS,
+    description: renderCodemodeDescription(callable),
+    parameters: {
+      type: "object",
+      properties: {
+        code: {
+          type: "string",
+          description:
+            "Async JavaScript function body. Read-only tools are on tools.<name>(args); text() adds to the answer; " +
+            "top-level await works; the snippet has no filesystem.",
+        },
+      },
+      required: ["code"],
+      additionalProperties: false,
+    } satisfies JsonSchema,
+    async execute(args, ctx) {
+      const code = typeof args.code === "string" ? args.code : ""
+      if (code.trim() === "") return { ok: false, output: "codemode requires a code string" }
+      return runSnippet({ code, callable, ctx, timeoutMs })
+    },
+  }
+}
+
+function renderCodemodeDescription(callable: ToolSpec[]): string {
+  if (callable.length === 0) {
+    return `${DESCRIPTION_HEAD} No read-only tool is wired into this turn right now, so only text() and console output come back.`
+  }
+  const lines = callable.map((tool) => `- tools.${tool.name}(${argumentNames(tool)}): ${summarize(tool.description)}`)
+  return `${DESCRIPTION_HEAD}\nRead-only tools available to the snippet:\n${lines.join("\n")}`
+}
+
+function argumentNames(tool: ToolSpec): string {
+  const properties = tool.parameters.properties
+  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return "args"
+  const keys = Object.keys(properties as Record<string, unknown>)
+  return keys.length === 0 ? "args" : keys.join(", ")
+}
+
+function summarize(description: string): string {
+  const oneLine = description.replace(/\s+/g, " ").trim()
+  if (oneLine.length <= TOOL_SUMMARY_CHARS) return oneLine
+  return `${oneLine.slice(0, TOOL_SUMMARY_CHARS).trimEnd()}...`
+}
+
+interface RunSnippetOptions {
+  code: string
+  callable: ToolSpec[]
+  ctx: ToolContext
+  timeoutMs: number
+}
+
+async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
+  const { callable, ctx, timeoutMs } = opts
+  const abort = new AbortController()
+  ctx.setCleanup?.(() => abort.abort())
+  let sandbox: InlineCodemodeSandbox | undefined
+  try {
+    sandbox = new InlineCodemodeSandbox({
+      wasm: await codemodeWasm(),
+      interruptBudget: interruptBudget(timeoutMs),
+    })
+    const nestedContext: ToolContext = {
+      cwd: ctx.cwd,
+      allowBash: ctx.allowBash,
+      timeoutMs: Math.min(ctx.timeoutMs, timeoutMs),
+      maxOutputChars: ctx.maxOutputChars,
+      ...(ctx.remember === undefined ? {} : { remember: ctx.remember }),
+      ...(ctx.recall === undefined ? {} : { recall: ctx.recall }),
+    }
+    let seq = 0
+    let overflow = false
+    let chain: Promise<void> = Promise.resolve()
+    const run: CodemodeRun = sandbox.start(opts.code, {
+      startedAt: Date.now(),
+      seed: 1,
+      tools: callable.map(declareTool),
+      timeoutMs,
+      signal: abort.signal,
+      onCall(call: CodemodeHostCall) {
+        seq += 1
+        if (seq > CODEMODE_MAX_TOOL_CALLS) {
+          overflow = true
+          abort.abort()
+          return
+        }
+        chain = chain.then(() => answer(run, seq, call, callable, nestedContext))
+      },
+    })
+    const result = await run.result
+    return renderResult(result, overflow)
+  } finally {
+    await sandbox?.close().catch(() => {})
+  }
+}
+
+async function answer(
+  run: CodemodeRun,
+  seq: number,
+  call: CodemodeHostCall,
+  callable: ToolSpec[],
+  ctx: ToolContext,
+): Promise<void> {
+  let outcome: CodemodeOutcome
+  try {
+    outcome = await callOutcome(call, callable, ctx)
+  } catch (error) {
+    outcome = { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+  try {
+    run.deliver(seq, Date.now(), call.id, outcome)
+  } catch {
+    return
+  }
+}
+
+async function callOutcome(call: CodemodeHostCall, callable: ToolSpec[], ctx: ToolContext): Promise<CodemodeOutcome> {
+  const tool = callable.find((candidate) => candidate.name === call.name)
+  if (tool === undefined) {
+    const known = callable.map((candidate) => candidate.name).join(", ")
+    return { ok: false, message: `${call.name} is not available to codemode${known === "" ? "" : ` (only ${known})`}` }
+  }
+  const args = call.args
+  if (args !== null && typeof args === "object" && !Array.isArray(args)) {
+    const result = await executeTool(tool, args as Record<string, unknown>, ctx)
+    return result.ok ? { ok: true, value: result.output } : { ok: false, message: result.output }
+  }
+  return { ok: false, message: `${call.name} takes one object argument` }
+}
+
+function declareTool(tool: ToolSpec): CodemodeDeclaredTool {
+  return { name: tool.name, description: tool.description }
+}
+
+function renderResult(result: CodemodeResult, overflow: boolean): ToolResult {
+  const printed = renderOutput(result.output)
+  if (result.ok) {
+    return { ok: true, output: printed !== "" ? printed : renderValue(result.value) }
+  }
+  const reason = overflow
+    ? `the snippet was stopped after more than ${CODEMODE_MAX_TOOL_CALLS} tool calls`
+    : `the snippet ${failureLabel(result)}: ${result.error.message}`
+  return { ok: false, output: printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}` }
+}
+
+function failureLabel(result: CodemodeResult): string {
+  if (result.ok) return "failed"
+  if (result.error.kind === "timeout") return "timed out"
+  if (result.error.kind === "aborted") return "was stopped"
+  if (result.error.kind === "sandbox") return "failed in the sandbox"
+  return "threw"
+}
+
+function renderOutput(output: CodemodeOutputItem[]): string {
+  const parts: string[] = []
+  for (const item of output) {
+    if (item.type === "text") {
+      parts.push(item.text)
+      continue
+    }
+    parts.push(`[image output omitted: ${item.mimeType}; the view_image tool can look at a file on disk]`)
+  }
+  return parts.join("\n").trimEnd()
+}
+
+function renderValue(value: unknown): string {
+  if (value === undefined) return "the snippet produced no output"
+  try {
+    return JSON.stringify(value) ?? "the snippet produced no output"
+  } catch {
+    return String(value)
+  }
+}
+
+function interruptBudget(timeoutMs: number): number {
+  const cpuMs = Math.min(timeoutMs, CODEMODE_CPU_CAP_MS)
+  const budget = Math.ceil((cpuMs / 1000) * CODEMODE_INTERRUPT_POLLS_PER_SECOND)
+  return Math.max(MIN_INTERRUPT_BUDGET, budget)
+}
+
+function positiveInteger(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
+}
