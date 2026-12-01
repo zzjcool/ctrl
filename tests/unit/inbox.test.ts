@@ -180,7 +180,18 @@ test("the sidebar carries the inbox and shows the question on the waiting focus 
   const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
   assert.match(html, /data-menu="inbox"/, "the inbox is a sidebar block")
   assert.match(html, /id="inbox-list"/, "the inbox has a list to fill")
-  assert.match(html, /id="inbox-block" hidden/, "an empty inbox stays out of the way")
+  assert.doesNotMatch(
+    html,
+    /id="inbox-block"[^>]* hidden/,
+    "the inbox is a place the human checks, so it stays in the rail even at zero",
+  )
+  assert.match(html, /id="inbox-empty"/, "an empty inbox says so instead of disappearing")
+  assert.match(html, /id="status-inbox-item"/, "the bar can show the count without opening the rail")
+  assert.doesNotMatch(
+    appJs,
+    /els\.inboxBlock\.hidden = items\.length === 0/,
+    "the rail block must never be hidden by the count again",
+  )
   assert.match(appJs, /const QUESTIONS_API = "\/api\/questions"/)
   assert.match(appJs, /\/answer`, \{ method: "POST"/, "answering posts to the question")
   assert.match(appJs, /你回答：\$\{String\(ref\.note \?\? ref\.id/, "the waiting row shows the question, not an empty id")

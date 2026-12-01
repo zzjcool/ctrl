@@ -25,7 +25,7 @@
         </div>
 
         <div class="aside-scroll">
-          <section class="side-block side-menu" data-menu="inbox" aria-label="inbox" id="inbox-block" hidden>
+          <section class="side-block side-menu" data-menu="inbox" aria-label="收件箱" id="inbox-block">
             <button
               class="side-title side-menu-trigger"
               type="button"
@@ -40,6 +40,7 @@
             </button>
             <div class="side-menu-panel" id="inbox-panel" data-menu-panel="inbox" tabindex="-1" hidden>
               <ul class="inbox-list" id="inbox-list"></ul>
+              <p class="panel-empty" id="inbox-empty">没有等你回答的</p>
               <p class="panel-note is-fail" id="inbox-error" hidden>收件箱拉不到：后端可能还没接上。</p>
             </div>
           </section>
@@ -213,6 +214,10 @@
                 <span class="icon" data-icon="workers" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-workers">—</span>
+            </span>
+            <span class="status-item" hidden id="status-inbox-item" title="收件箱里等你回答的条数">
+              <span class="status-key">待答</span>
+              <span class="status-value is-mono" id="status-inbox">0</span>
             </span>
             <span class="status-item" hidden id="status-selfedit-item">
               <span class="status-key">self_edit</span>

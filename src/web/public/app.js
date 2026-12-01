@@ -311,6 +311,9 @@ const els = {
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),
   inboxBlock: document.getElementById("inbox-block"),
+  inboxEmpty: document.getElementById("inbox-empty"),
+  statusInboxItem: document.getElementById("status-inbox-item"),
+  statusInbox: document.getElementById("status-inbox"),
   inboxCount: document.getElementById("inbox-count"),
   inboxList: document.getElementById("inbox-list"),
   inboxError: document.getElementById("inbox-error"),
@@ -3110,9 +3113,12 @@ async function refreshQuestions() {
 
 function renderQuestions() {
   const items = Array.isArray(state.questions) ? state.questions : []
-  if (els.inboxBlock) els.inboxBlock.hidden = items.length === 0 && !state.questionsError
+  if (els.inboxBlock) els.inboxBlock.hidden = false
   if (els.inboxCount) els.inboxCount.textContent = countText(state.questionsLoaded, items.length)
+  if (els.inboxEmpty) els.inboxEmpty.hidden = !state.questionsLoaded || items.length > 0 || state.questionsError
   if (els.inboxError) els.inboxError.hidden = !state.questionsError
+  if (els.statusInbox) els.statusInbox.textContent = String(items.length)
+  if (els.statusInboxItem) els.statusInboxItem.hidden = items.length === 0
   if (!els.inboxList) return
   els.inboxList.textContent = ""
   for (const item of items) els.inboxList.appendChild(inboxItemEl(item))
