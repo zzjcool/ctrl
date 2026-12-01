@@ -528,6 +528,10 @@ body {
   padding: 8px 0;
 }
 
+.row:not(:has(.row-time)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .row-time {
   font-family: var(--font-mono);
   font-size: var(--text-micro);
