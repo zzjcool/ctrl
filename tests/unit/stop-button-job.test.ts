@@ -245,7 +245,8 @@ test("a running turn keeps the send button a send button and makes it the queue"
   assert.deepEqual(sandbox.els.send.classes, [])
   assert.equal(sandbox.els.send.title, "排队，这一轮结束就发出")
   assert.equal(sandbox.els.send.disabled, false, "queueing stays one click away for the whole turn")
-  assert.match(sandbox.els.hint.textContent, /停止会中断这一轮/, "the words that stop the turn live in the run panel now")
+  assert.doesNotMatch(sandbox.els.hint.textContent, /停止会中断/, "the footer stops explaining the stop button — the run panel's own 停止 says it")
+  assert.match(sandbox.els.hint.textContent, /Enter 发送/, "a running turn leaves the footer on the keyboard chords")
 })
 
 test("updateComposer reads no job state at all", () => {

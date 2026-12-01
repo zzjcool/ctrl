@@ -4582,9 +4582,7 @@ function updateComposer() {
   els.send.disabled = state.sending
   els.send.title = running ? "排队，这一轮结束就发出" : "发送（Enter）"
   els.input.placeholder = running ? "它在跑，说的下一句会排队…" : "输入消息…"
-  els.hint.textContent = running
-    ? "运行中 · 停止会中断这一轮和它起的工具"
-    : "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
+  els.hint.textContent = "Enter 发送 · Shift+Enter 换行 · 粘图/拖图/选图"
   if (els.queueBar) renderQueue()
 }
 
