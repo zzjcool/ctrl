@@ -202,9 +202,9 @@ export function agentSummary(root: string, name: string): AgentSummary | undefin
   let events = 0
   let lastActivity = meta?.createdAt ?? ""
   try {
-    const log = openAgentLog(home).events()
-    events = log.length
-    lastActivity = log.at(-1)?.ts ?? lastActivity
+    const log = openAgentLog(home)
+    events = log.eventCount()
+    lastActivity = log.lastEventTs() ?? lastActivity
   } catch {
 
   }
