@@ -296,6 +296,7 @@ const els = {
   loadWrap: document.getElementById("load-earlier-wrap"),
   loadBtn: document.getElementById("load-earlier"),
   composer: document.getElementById("composer"),
+  composerBox: document.getElementById("composer-box"),
   input: document.getElementById("input"),
   attach: document.getElementById("attach"),
   file: document.getElementById("file"),
@@ -1974,7 +1975,6 @@ function appendEvents(events) {
   }
   els.rows.appendChild(fragment)
   for (const record of records) state.rows.push(record)
-  if (state.pendingEl) els.rows.appendChild(state.pendingEl)
   invalidatePillAnchor()
   if (!state.stickToBottom) {
     state.pendingNewCount += records.length
@@ -2222,9 +2222,6 @@ function updateLoadEarlier() {
 
 function buildPending() {
   const row = el("div", "row row-pending")
-  const time = document.createElement("time")
-  time.className = "row-time"
-  time.textContent = timeLabel(new Date())
   const body = el("div", "row-body")
   const line = el("div", "pending")
   const icon = el("span", "pending-icon")
@@ -2234,7 +2231,7 @@ function buildPending() {
   const rate = el("span", "pending-rate", "")
   line.append(icon, text, elapsed)
   body.appendChild(line)
-  row.append(time, body)
+  row.appendChild(body)
   pendingLine = { root: line, icon, text, elapsed, rate, phase: "", tool: "" }
   return row
 }
@@ -2369,7 +2366,7 @@ function syncPending() {
     return
   }
   if (!state.pendingEl) state.pendingEl = buildPending()
-  if (els.rows.lastElementChild !== state.pendingEl) els.rows.appendChild(state.pendingEl)
+  if (state.pendingEl.parentNode !== els.composerBox) els.composerBox.appendChild(state.pendingEl)
   applyPendingLine()
   syncPendingTicker(true)
   syncPartial()
@@ -2388,9 +2385,8 @@ function insertOptimisticUser(text) {
   record.el.classList.add("row-optimistic")
   const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
   const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)
-  const anchor = state.pendingEl && state.pendingEl.parentNode === els.rows ? state.pendingEl : null
-  if (sep) els.rows.insertBefore(sep, anchor)
-  els.rows.insertBefore(record.el, anchor)
+  if (sep) els.rows.appendChild(sep)
+  els.rows.appendChild(record.el)
   state.rows.push(record)
   const entry = { text, record, sep, timer: 0 }
   optimisticUserRows().push(entry)
@@ -2561,12 +2557,7 @@ function syncThinking() {
   }
   if (answering) foldThinkingSoon(node)
   else stopThinkingFold(node)
-  const anchor =
-    state.partialEl && state.partialEl.row.parentNode === els.rows
-      ? state.partialEl.row
-      : state.pendingEl && state.pendingEl.parentNode === els.rows
-        ? state.pendingEl
-        : null
+  const anchor = state.partialEl && state.partialEl.row.parentNode === els.rows ? state.partialEl.row : null
   const placed = node.row.parentNode === els.rows
   if (anchor !== null) {
     if (!placed || (node.row.nextElementSibling !== anchor && rowFollows(node.row, anchor))) {
@@ -2581,11 +2572,8 @@ function syncThinking() {
 
 function buildPartial() {
   const row = el("div", "row row-agent row-partial")
-  const time = document.createElement("time")
-  time.className = "row-time"
-  time.textContent = timeLabel(new Date())
   const body = el("div", "row-body")
-  row.append(time, body)
+  row.appendChild(body)
   return { row, body }
 }
 
@@ -2613,10 +2601,7 @@ function syncPartial() {
     state.partialEl = buildPartial()
     invalidatePillAnchor()
   }
-  const anchor = state.pendingEl && state.pendingEl.parentNode === els.rows ? state.pendingEl : null
-  if (anchor ? state.partialEl.row.nextElementSibling !== anchor : els.rows.lastElementChild !== state.partialEl.row) {
-    els.rows.insertBefore(state.partialEl.row, anchor)
-  }
+  if (els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
   revealPush(text)
   scheduleStickToBottom()
 }

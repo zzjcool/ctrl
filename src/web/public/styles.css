@@ -542,6 +542,25 @@ body {
   font-size: var(--text-read);
 }
 
+.row-pending {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: 15;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.stage:has(.jump-pill:not([hidden])) .row-pending {
+  visibility: hidden;
+}
+
 .sep {
   display: grid;
   grid-template-columns: var(--time-col) minmax(0, 1fr);
@@ -2127,6 +2146,7 @@ body {
 }
 
 .composer-box {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
