@@ -72,12 +72,11 @@ function soleDecls(selector: string): Map<string, string> {
   return declarations(soleBlock(selector).body)
 }
 
-function footBase(): Map<string, string> {
-  const found = blocks.filter(
-    (block) => block.selectors.length === 2 && DISABLED.every((selector) => block.selectors.includes(selector.replace(":disabled", ""))),
-  )
-  assert.equal(found.length, 1, "the two foot buttons must share one base rule")
-  return declarations(found[0].body)
+function enabledFootSpecs(): { selector: string; props: Map<string, string> }[] {
+  return DISABLED.map((selector) => {
+    const enabled = selector.replace(":disabled", "")
+    return { selector: enabled, props: soleDecls(enabled) }
+  })
 }
 
 function backgroundOf(props: Map<string, string>): string | undefined {
@@ -166,7 +165,9 @@ test("the disabled state only changes paint, never geometry", () => {
   for (const prop of ["padding", "width", "min-width", "height", "border-width", "border-radius", "font-size"]) {
     assert.equal(props.has(prop), false, `the disabled pill must not resize itself with ${prop}`)
   }
-  assert.equal(footBase().get("cursor"), "pointer", "the enabled pills are still clickable")
+  for (const { selector, props: enabled } of enabledFootSpecs()) {
+    assert.equal(enabled.get("cursor"), "pointer", `the enabled ${selector} is still clickable`)
+  }
 })
 
 test("the muted ink clears AA on the drawer in both themes and stays dimmer than the secondary label", () => {
