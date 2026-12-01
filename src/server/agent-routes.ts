@@ -494,8 +494,8 @@ function noteInterruptedTurn(ctx: AppContext, text: string, origin: UsageKind): 
 
 function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: UsageKind, before: number): void {
   const fatal = log
-    .events()
-    .filter((event) => event.seq > before)
+    .contextEvents()
+    .events.filter((event) => event.seq > before)
     .find((event) => event.type === "error" && event.data.fatal === true)
   if (fatal === undefined) {
     dropPendingTurn(ctx.agentHome, text)

@@ -1332,8 +1332,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
 function turnFailedSince(log: ReturnType<typeof openSession>, before: number): boolean {
   return log
-    .events()
-    .slice(before)
+    .contextEvents()
+    .events.filter((event) => event.seq > before)
     .some((event) => event.type === "error" && event.data.fatal === true)
 }
 
