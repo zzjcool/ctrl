@@ -296,7 +296,9 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--text-read` | `16px`, `15px` under `max-width: 620px` |
 | `--weight-regular/medium/semibold/bold` | `400 500 600 700` |
 | `--motion-fast` / `--motion-base` | `120ms` / `170ms` |
+| `--motion-slow` | `240ms` |
 | `--motion-pulse` | `1.5s` |
+| `--ease-out` | `cubic-bezier(0.2, 0.7, 0.3, 1)` |
 | `--font-sans` | `Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | `--font-mono` | `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace` |
 | light `--bg` / `--fg` / `--fg-muted` | `#FFFFFF` / `#181818` / `#6A6A6A` |
@@ -394,18 +396,32 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    owns it. Saving repaints in place — no reload, no second control. The sidebar carries no theme
    row: a cycle there could only write the local cache, and the next settings load would silently
    revert it.
-5. Motion has two registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
+5. Motion has three registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
    changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
    `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a
-   disclosure growing its row track. A panel that arrives in 120ms reads as a glitch and a hover
+   disclosure growing its row track. `--motion-slow` (240ms) is a block arriving in the transcript —
+   the paragraph a reply starts writing, the list it grows into, the card a fence becomes. A block is
+   a large thing landing on a page that was still, so it takes the longest of the three and it wears
+   `--ease-out`, the curve that decelerates into its resting place; the two control registers keep
+   the plain `ease` they had. A panel that arrives in 120ms reads as a glitch and a hover
    fade that takes 170ms reads as lag, so choosing the wrong register is a defect, not a taste.
-   The numbers are the two the client already used: 120 is the small-change constant behind the
-   three hover-revealed control fades (§8.1), and 170 is what the drawer and the rail move at. The
-   140ms and 160ms that sat between them had no basis of their own and
-   were folded into the nearer register — the two chevrons and the toast onto fast, the thinking
-   disclosure onto base. Every duration outside the `prefers-reduced-motion` block is one of these
+   The two older numbers are the ones the client already used: 120 is the small-change constant
+   behind the three hover-revealed control fades (§8.1), and 170 is what the drawer and the rail
+   move at. The 140ms and 160ms that sat between them had no basis of their own and were folded
+   into the nearer register — the two chevrons and the toast onto fast, the thinking disclosure onto
+   base. Every duration outside the `prefers-reduced-motion` block is one of these
    tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms`, and a
    bare `120ms` anywhere else inside a rule fails `tests/unit/design-guard.test.ts`.
+
+   An arrival plays once, on the frame its block is inserted, and never again — a fade that restarts
+   on every repaint of the same block is a flicker, not an arrival. So the animation is gated on the
+   `data-fresh` attribute the client writes at the moment it appends a new block: a block without
+   that attribute matches no rule and therefore cannot replay, and the attribute comes off on the
+   block's own `animationend`. A block that is only rewriting its own text — the tail a stream is
+   still growing — is not an arrival and carries no mark, or the last paragraph of a reply would
+   restart its fade on every chunk. The card register is the one deviation in the parameters: a card
+   fades and scales slightly (0.975) at `--motion-slow` while an embedded page (§10) only fades and
+   lifts, because a scale puts the frame on a compositing layer its document would repaint behind.
 6. `--motion-pulse` (1.5s) is the ambient period: the running job dot, the doing focus dot, the
    phase mark on the running turn and a loading skeleton breathe at it. It is a period, not a third
    one-shot register — nothing is revealed at that speed. The running turn's line is the one place a
