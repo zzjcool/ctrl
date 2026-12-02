@@ -8,6 +8,7 @@ import { appSources } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const pendingModule = readFileSync(path.join(repoRoot, "src/web/public/pending.js"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const design = readFileSync(path.join(repoRoot, "DESIGN.md"), "utf8")
 
@@ -46,7 +47,7 @@ function composerBox(): string {
   return html.slice(start, end)
 }
 
-const panelSource = sliceFrom(appJs, "const TURN_PHASES = {", "function optimisticUserRows()")
+const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function renderQueue(", "function optimisticUserRows()")}`
 
 interface PanelEl {
   hidden: boolean
