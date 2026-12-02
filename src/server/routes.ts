@@ -17,6 +17,7 @@ import { notifyQuestion, questionNotification } from "./notify.ts"
 import { LOG_ID } from "./agents.ts"
 import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
+import { COUNTS_PATH, handleCountsRoute } from "./counts-routes.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -25,6 +26,7 @@ import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
 import {
   errorMessage,
+  errorStatus,
   methodNotAllowed,
   notFound,
 } from "./route-shared.ts"
@@ -103,6 +105,11 @@ export async function handleApiRequest(
       return true
     }
 
+    if (url.pathname === COUNTS_PATH) {
+      handleCountsRoute(response, ctx, method)
+      return true
+    }
+
     if (url.pathname === SSE_PATH) {
       if (method !== "GET") {
         methodNotAllowed(response, method)
@@ -174,13 +181,7 @@ export async function handleApiRequest(
     notFound(response)
     return true
   } catch (error) {
-    const status =
-      error instanceof HttpError
-        ? error.status
-        : errorMessage(error).startsWith("Session not found:")
-          ? 404
-          : 500
-    sendJson(response, status, { error: errorMessage(error) })
+    sendJson(response, errorStatus(error), { error: errorMessage(error) })
     return true
   }
 }

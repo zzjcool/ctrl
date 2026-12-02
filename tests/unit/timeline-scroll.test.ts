@@ -304,6 +304,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     "syncRunPanel",
     "updateComposer",
     "setConnected",
+    "countsRail",
   ]
   const factory = new Function(
     "els",
@@ -336,6 +337,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     () => calls.push("syncRunPanel"),
     () => calls.push("updateComposer"),
     () => calls.push("setConnected"),
+    { refreshCounts: () => calls.push("refreshCounts") },
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)

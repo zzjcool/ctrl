@@ -32,8 +32,12 @@ in the commit message — do not quietly break it.
    A counter that has not loaded says `—`, never `0`: `0` is a measurement, `—` is the absence of
    one. A phone that shows `workers 0` while the job list is still in flight tells the user
    something false. The same `—` carries "not known yet" for every counter in the status bar and the
-   side panel; only a value the client has actually received may be rendered as a number, and each
-   counter follows its own source rather than waiting on the slowest one.
+   side panel; only a value the client has actually received may be rendered as a number. The five
+   rail counters — 收件箱, focus, worker, 变更 and 记忆 — are one measurement, taken once by one reply
+   (`GET /api/counts`), so they arrive together and, when that reply fails, all five say `—` in the
+   same frame: five numbers that each appear or vanish on their own read as five broken things. A
+   field the server could not compute is `—` on its own while the other four keep their numbers; it
+   is never spelled `0`.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual

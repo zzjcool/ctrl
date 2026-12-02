@@ -1,0 +1,111 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { element, loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
+
+const app = await loadApp()
+
+const RAIL = [
+  ["inbox", "inbox-count"],
+  ["focus", "focus-count"],
+  ["workers", "worker-count"],
+  ["changes", "proposal-count"],
+  ["memories", "memory-btn-count"],
+] as const
+
+const IDS = RAIL.map(([, id]) => id)
+
+function textOf(id: string): string {
+  const node = element(id)
+  assert.ok(node, `index.html lost #${id}`)
+  return String(node.textContent)
+}
+
+function counts(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    inbox: { count: 2, known: true },
+    focus: { count: 1, known: true },
+    workers: { count: 0, known: true },
+    changes: { count: 3, known: true },
+    memories: { count: 4, known: true },
+    ...overrides,
+  }
+}
+
+async function paint(handler: (call: { path: string; init: Record<string, unknown> }) => unknown): Promise<boolean> {
+  respondWith(handler)
+  resetRequests()
+  return await (app.refreshCounts() as Promise<boolean>)
+}
+
+test("one reply paints all five rail counters", async () => {
+  const ok = await paint(() => reply(counts()))
+  assert.equal(ok, true, "a 200 with all five fields is a successful read")
+  assert.equal(requests.length, 1, "refreshCounts asks once, not once per counter")
+  assert.equal(requests[0]?.path, "/api/counts")
+  assert.equal(textOf("inbox-count"), "2")
+  assert.equal(textOf("focus-count"), "1")
+  assert.equal(textOf("worker-count"), "0", "a measured zero is a number, not a dash")
+  assert.equal(textOf("proposal-count"), "3")
+  assert.equal(textOf("memory-btn-count"), "4")
+})
+
+test("a failed reply turns all five to a dash at once", async () => {
+  await paint(() => reply(counts()))
+  assert.equal(textOf("focus-count"), "1", "the counters held numbers before the failure")
+
+  const failures = [
+    ["a 500", () => reply({ error: "counts are down" }, 500)],
+    ["a network error", () => {
+      throw new Error("network down")
+    }],
+  ] as const
+
+  for (const [label, handler] of failures) {
+    const ok = await paint(handler)
+    assert.equal(ok, false, `${label} is not a successful read`)
+    for (const id of IDS) {
+      assert.equal(textOf(id), "—", `#${id} kept a number after ${label}; every counter that cannot be measured must say so`)
+    }
+  }
+})
+
+test("a 200 carrying something that is not counts leaves all five unknown", async () => {
+  const ok = await paint(() => ({ ok: true, status: 200, text: async () => "<html>not json</html>" }))
+  assert.equal(ok, true, "the reply itself was a 200")
+  for (const id of IDS) {
+    assert.equal(textOf(id), "—", `#${id} read a number out of a reply that carried none`)
+  }
+})
+
+test("one field the server could not read is a dash while the other four keep their numbers", async () => {
+  const ok = await paint(() => reply(counts({ inbox: { count: null, known: false } })))
+  assert.equal(ok, true, "the reply arrived; only one field is unknown")
+  assert.equal(textOf("inbox-count"), "—")
+  assert.equal(textOf("focus-count"), "1")
+  assert.equal(textOf("worker-count"), "0")
+  assert.equal(textOf("proposal-count"), "3")
+  assert.equal(textOf("memory-btn-count"), "4")
+})
+
+test("a known zero still reads as zero for the four counters, and as nothing for 记忆", async () => {
+  const ok = await paint(() =>
+    reply(counts({ inbox: { count: 0, known: true }, memories: { count: 0, known: true } })),
+  )
+  assert.equal(ok, true)
+  assert.equal(textOf("inbox-count"), "0")
+  assert.equal(textOf("memory-btn-count"), "", "the memory row has always gone blank at zero; a dash there would claim it never loaded")
+})
+
+test("one refresh is one request, so the rail cannot be assembled from four replies", async () => {
+  respondWith(() => reply(counts()))
+  resetRequests()
+  await app.refreshCounts()
+  await app.refreshCounts()
+  assert.equal(requests.length, 2, "two refreshes, two requests")
+  assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/counts"])
+})
+
+test("an entry that claims to be known without a number is a dash", async () => {
+  await paint(() => reply(counts({ focus: { count: null, known: true } })))
+  assert.equal(textOf("focus-count"), "—", "known without a count is not a measurement")
+})

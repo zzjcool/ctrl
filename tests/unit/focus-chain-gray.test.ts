@@ -398,7 +398,11 @@ test("the panel asks for the finished follow-ups, then dims them from the same s
     const dropped = rowById(built.els.focusList as FakeEl, follow)
     assert.equal(dropped?.className, "focus-item is-chain-child is-finished")
     assert.equal(dropped?.dataset.state, "dropped")
-    assert.equal(built.els.focusCount.textContent, "1", "the counter still counts only the live rows")
+    assert.equal(
+      built.els.focusCount.textContent,
+      "",
+      "the panel no longer paints the counter: the counts reply owns that number, and it leaves the dropped row out",
+    )
   } finally {
     h.close()
   }

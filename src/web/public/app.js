@@ -1,4 +1,5 @@
 import { NARROW_BREAKPOINT_PX, createSideMenuState, nextEscapeTarget } from "./side-menu.js"
+import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
 import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
@@ -177,7 +178,6 @@ const state = {
   focusCollapsed: new Set(),
 
   memoryCount: null,
-  focusOpen: null,
   lastDreamAt: "",
 
   selfEdit: null,
@@ -668,8 +668,6 @@ function applyMemoryMeta(data) {
   if (!memory) return
   const count = numberOf(memory.memories)
   if (count !== null) state.memoryCount = Math.max(0, count)
-  const open = numberOf(memory.focusOpen)
-  if (open !== null) state.focusOpen = Math.max(0, open)
   if (typeof memory.lastDreamAt === "string") state.lastDreamAt = memory.lastDreamAt
   else if (memory.lastDreamAt === null) state.lastDreamAt = ""
 }
@@ -744,6 +742,8 @@ async function toggleDevMode() {
 
 const countText = (ready, value) => (ready ? String(value) : "—")
 
+const countsRail = createCountsRail(els, request)
+
 function updateHead() {
   els.name.textContent = state.name || "—"
   document.title = state.name ? `${state.name} · ctrl` : "ctrl"
@@ -809,7 +809,6 @@ function updateHead() {
   const memories = state.memoryCount
   els.memoryItem.hidden = memories === null
   els.memoryValue.textContent = memories === null ? "" : String(memories)
-  els.memoryBtnCount.textContent = memories === null || memories === 0 ? "" : String(memories)
   els.memoryBtn.title =
     memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 删）`
 
@@ -3112,7 +3111,6 @@ function focusChainRows(items) {
 }
 
 function renderFocus() {
-  const visible = state.focus.filter((item) => !isFocusFinished(item))
   const rows = focusChainRows(state.focus)
   const shown = rows.slice(0, FOCUS_MAX)
   els.focusList.textContent = ""
@@ -3127,9 +3125,6 @@ function renderFocus() {
 
   els.focusEmpty.hidden = shown.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
-  const count = state.focusOpen !== null && (!state.focusLoaded || state.focusError) ? state.focusOpen : visible.length
-  const known = state.focusLoaded || state.focusOpen !== null
-  els.focusCount.textContent = countText(known, Math.max(0, count ?? 0))
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
     if (!live.has(id)) expandedFocusJobs.delete(id)
@@ -3166,7 +3161,6 @@ async function refreshQuestions() {
 function renderQuestions() {
   const items = Array.isArray(state.questions) ? state.questions : []
   if (els.inboxBlock) els.inboxBlock.hidden = false
-  if (els.inboxCount) els.inboxCount.textContent = countText(state.questionsLoaded, items.length)
   if (els.inboxEmpty) els.inboxEmpty.hidden = !state.questionsLoaded || items.length > 0 || state.questionsError
   if (els.inboxError) els.inboxError.hidden = !state.questionsError
   if (els.statusInbox) els.statusInbox.textContent = String(items.length)
@@ -3470,7 +3464,6 @@ function renderWorkers(jobs) {
   els.workerList.textContent = ""
   for (const job of list) els.workerList.appendChild(workerItemEl(job))
   els.workerEmpty.hidden = list.length > 0
-  els.workerCount.textContent = countText(state.workersLoaded, list.length)
   syncWorkerTicker()
 }
 
@@ -3484,6 +3477,7 @@ let lastAgentSnapshot = 0
 
 function refreshPanel(force) {
   void refreshFocus()
+  void countsRail.refreshCounts()
   if (!force && Date.now() - lastAgentSnapshot < AGENT_SNAPSHOT_MS) return
   lastAgentSnapshot = Date.now()
   void (async () => {
@@ -3759,7 +3753,6 @@ function renderProposals() {
   els.proposalList.textContent = ""
   for (const proposal of state.proposals) els.proposalList.appendChild(proposalItemEl(proposal))
   const count = state.proposals.length
-  els.proposalCount.textContent = countText(state.proposalsLoaded, Math.max(0, count))
   els.proposalEmpty.hidden = !(state.proposalsLoaded && !state.proposalsError && count === 0)
   els.proposalError.hidden = !state.proposalsError
 }
@@ -4956,6 +4949,7 @@ async function tryLoadAgent() {
     state.loaded = true
     updateHead()
     void refreshQuestions()
+    void countsRail.refreshCounts()
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
@@ -6151,6 +6145,8 @@ export const __testOnly = {
   appendEvents,
   prependEvents,
   updateHead,
+  renderCounts: (payload) => renderCounts(els, payload),
+  refreshCounts: () => countsRail.refreshCounts(),
   updateEmpty,
   clearPartial,
   partialText,
