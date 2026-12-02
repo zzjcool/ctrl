@@ -6,7 +6,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { newJobId, writeJobMeta } from "../../src/jobs/store.ts"
+import { newJobId, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { git, gitBranchExists } from "../../src/selfedit/git.ts"
 import { runDailyCheckup } from "../../src/server/diagnostics-checkup.ts"
@@ -110,6 +110,25 @@ function queuedJobMeta(agentHome: string, now: Date): void {
     pid: 0,
     queuedAt: now.getTime(),
   })
+}
+
+function finishedJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): string {
+  const id = newJobId(now, "gcsfin")
+  writeJobMeta(agentHome, {
+    id,
+    task: "the job that owned this worktree already exited",
+    cwd: worktree,
+    model: "test",
+    thinking: "off",
+    startedAt: now.toISOString(),
+    exitedAt: now.toISOString(),
+    code: 0,
+    pid: process.pid,
+    worktree,
+    branch,
+    repoRoot: repo,
+  })
+  return id
 }
 
 function listTsFiles(dir: string, out: string[] = []): string[] {
@@ -218,6 +237,23 @@ test("the scheduled sweep skips everything while a job is running or queued", as
   })
   assert.equal(queuedResult.ran, false)
   assert.equal(queuedResult.reason, "in-flight")
+})
+
+test("a finished job no longer pins its merged worktree", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const agentHome = await scratch("ctrl-gcs-finished-home-")
+  const real = await mergedBranchWorktree(repo, "self/gcs-finished", "finished.txt")
+  const jobId = finishedJobMeta(agentHome, real, "self/gcs-finished", repo, NOW)
+  assert.equal(readJobMeta(agentHome, jobId)?.exitedAt, NOW.toISOString(), "the job record is on disk as finished")
+
+  const swept = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW })
+  assert.equal(swept.ran, true)
+  assert.equal(swept.reason, "swept")
+  assert.deepEqual(swept.reclaimed, [real], "a finished job does not hold its merged tree")
+  assert.deepEqual(swept.skipped, [], "the history of jobs is not a busy directory")
+  assert.equal(existsSync(real), false)
+  assert.equal(await gitBranchExists(repo, "self/gcs-finished"), false)
 })
 
 test("a sweep that cannot run never breaks the checkup that triggered it", async () => {

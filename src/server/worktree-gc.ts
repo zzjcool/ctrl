@@ -130,6 +130,7 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     writeMeta(input.db, WORKTREE_GC_LAST_AT, now.toISOString())
     const busyDirs = new Set<string>()
     for (const job of jobs) {
+      if (job.state !== "running" && job.state !== "queued") continue
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
     }
     const protectedBranches = new Set<string>(openProposalBranches(input.db, warn))
