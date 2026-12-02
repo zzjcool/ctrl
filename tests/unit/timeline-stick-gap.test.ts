@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources } from "./app-source.ts"
+import { appSources, moduleSlice } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -36,7 +36,7 @@ function guardedCondition(source: string, call: string): string {
 }
 
 const noteSource = sliceFrom("function noteTimelineScroll", "function watchTimelineGrowth")
-const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
+const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
 const constantsSource = ["RESTICK_GAP_PX", "STICK_SLACK_PX"].map(constantOf).join("\n")
 
 type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }

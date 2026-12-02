@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { appSources, webDir } from "./app-source.ts"
+import { appSources, moduleSlice, webDir } from "./app-source.ts"
 
 const appJs = appSources()
 const html = readFileSync(path.join(webDir, "index.html"), "utf8")
@@ -66,7 +66,7 @@ function pillHeightFrom(block: string): number {
 }
 
 const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_SLACK_PX", "JUMP_PILL_MIN_ROWS"].map(constantOf).join("\n")
-const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
+const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
