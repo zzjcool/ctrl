@@ -514,7 +514,15 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    no rule has to hide it while `回到最新` is up, and that `:has` rule is gone with the overlay.
    A reply in progress carries no clock. Its row is a stage, not a moment: the timestamp belongs to
    the message, so it is drawn once `assistant_message` has landed and the row is settled, and both
-   the running panel and the partial bubble draw none. A clock that appears under a reply that is
+   the running panel and the partial bubble draw none. The stream's last frame empties the turn
+   before the logged row exists, and the row only arrives with the next poll; the bubble therefore
+   holds the answer it had until `appendEvents` replaces it in the same step, and a poll that brings
+   no message — a turn that ended in an error or an abort — lets it go, so the answer never leaves
+   the screen between the two. The hold belongs to the turn that wrote it: the next turn lets go the
+   moment it starts, and a reply that is still streaming keeps its bubble when an earlier step's
+   message lands, because that bubble is showing the next step, not the message. The hold is
+   `src/web/public/partial-hold.js`; it adds no clock and no timer of its own, because a reply that
+   has not landed is still in progress. A clock that appears under a reply that is
    still growing, and is then replaced by the logged message's own time one line lower, is two
    values for one event. Every row is one track: the body takes the row's whole width, and the clock
    is the message's own last line — under the body, on the body's left edge, one `--space-1` below

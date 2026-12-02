@@ -8,6 +8,8 @@ import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
+import { landingArrivals, proseArrive } from "./arrival.js"
+import { createPartialHold } from "./partial-hold.js"
 
 const API_ROOT = "/api"
 
@@ -661,6 +663,7 @@ function applyTurn(turn) {
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
+  if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)
 }
 
 function applyMemoryMeta(data) {
@@ -1361,23 +1364,6 @@ function prosePaint(nodes) {
   for (const host of proseHosts(nodes, "data-mermaid-src")) mermaidPaint(host)
 }
 
-function proseArrived(event) {
-  const node = event && event.currentTarget
-  if (!node) return
-  if (event.target && event.target !== node) return
-  if (typeof node.removeAttribute === "function") node.removeAttribute("data-fresh")
-  if (typeof node.removeEventListener === "function") node.removeEventListener("animationend", proseArrived)
-}
-
-function proseArrive(nodes) {
-  if (revealReducedMotion()) return
-  for (const node of nodes) {
-    if (!node || typeof node.setAttribute !== "function") continue
-    node.setAttribute("data-fresh", "")
-    if (typeof node.addEventListener === "function") node.addEventListener("animationend", proseArrived)
-  }
-}
-
 function prosePatch(container, html) {
   const cached = proseCache.get(container)
   if (!cached) return false
@@ -1901,7 +1887,7 @@ function noteCursors(events) {
   if (state.oldest !== null) state.eventCount = Math.max(state.eventCount, state.since)
 }
 
-function appendEvents(events) {
+function appendEvents(events, options) {
   const records = []
   for (const event of events) {
     const record = recordOf(event)
@@ -1911,9 +1897,9 @@ function appendEvents(events) {
   }
   noteCursors(events)
   if (!records.length) return
-  if (records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
-    clearPartial()
-  }
+  const streamed = Boolean(state.partialEl)
+  const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
+  if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
   const fragment = document.createDocumentFragment()
   let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
   for (const record of records) {
@@ -1923,6 +1909,7 @@ function appendEvents(events) {
   }
   els.rows.appendChild(fragment)
   for (const record of records) state.rows.push(record)
+  if (options && options.arrive === true) proseArrive(landingArrivals(records, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {
     state.pendingNewCount += records.length
@@ -2526,9 +2513,10 @@ function syncThinking() {
     if (!placed || (node.row.nextElementSibling !== anchor && rowFollows(node.row, anchor))) {
       els.rows.insertBefore(node.row, anchor)
     }
-  } else if (!placed || node.row.nextElementSibling === null) {
+  } else if (!placed) {
     els.rows.appendChild(node.row)
   }
+  if (fresh) proseArrive([node.block])
   if (fresh) growThinking(node)
   scheduleStickToBottom()
 }
@@ -2540,7 +2528,9 @@ function buildPartial() {
   return { row, body }
 }
 
-function clearPartial() {
+function clearPartial(force) {
+  if (partialHold.text() !== "" && force !== true) return
+  partialHold.release()
   revealReset()
   if (!state.partialEl) return
   state.partialEl.row.remove()
@@ -2549,10 +2539,13 @@ function clearPartial() {
 }
 
 function partialText() {
+  if (partialHold.text() !== "") return partialHold.text()
   const turn = state.turn
   if (!turn || turn.running !== true || typeof turn.partial !== "string") return ""
   return turn.partial
 }
+
+const partialHold = createPartialHold({ text: () => partialText() || revealText, showAll: revealShowAll, key: () => (state.turn && state.turn.startedAt) || "" })
 
 function syncPartial() {
   const text = partialText()
@@ -2564,7 +2557,7 @@ function syncPartial() {
     state.partialEl = buildPartial()
     invalidatePillAnchor()
   }
-  if (els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
+  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
   revealPush(text)
   scheduleStickToBottom()
 }
@@ -4749,8 +4742,11 @@ function applyStreamDelta(data) {
   } else {
     const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
     state.turn = { ...base, running: true, partial: prior + data.text }
+    if (reset && data.text === "") partialHold.hold()
+    else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
   }
   syncPartial()
+  syncThinking()
   updateHead()
   updateComposer()
 }
@@ -4760,7 +4756,9 @@ function applyStreamTurn(data) {
   if (!turn) return
   const wasRunning = Boolean(state.turn && state.turn.running)
   applyTurn(turn)
+  if (wasRunning && !(state.turn && state.turn.running) && state.partialEl) partialHold.hold()
   syncPartial()
+  syncThinking()
   updateHead()
   updateComposer()
   if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
@@ -4879,10 +4877,11 @@ async function pollOnce() {
     if (data && data.turn !== undefined) applyTurn(data.turn)
     const events = Array.isArray(data && data.events) ? data.events : []
     if (events.length) {
-      appendEvents(events)
+      appendEvents(events, { arrive: true })
       trimTimeline()
       if (state.stickToBottom) scheduleStickToBottom()
     }
+    partialHold.release()
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
 

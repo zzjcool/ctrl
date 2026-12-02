@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { appSources } from "./app-source.ts"
+import { appSources, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -235,6 +235,7 @@ function sliceFrom(marker: string, until: string): string {
 
 const thinkingSource = sliceFrom("const TURN_PHASES = {", "\nfunction buildPartial()")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 
 interface ThinkingNode {
   row: FakeNode
@@ -347,7 +348,7 @@ function harness(): Harness {
     "separator",
     "noteCursors",
     "updateJumpPill",
-    `${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
+    `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -920,10 +921,19 @@ test("there is no reset: nothing wipes the timeline, and a reset must solve ever
   )
 })
 
+test("a thinking delta reaches the block without waiting for a poll", () => {
+  const deltaSource = sliceFrom("function applyStreamDelta", "function applyStreamTurn")
+  const turnSource = sliceFrom("function applyStreamTurn", "function streamPayload")
+  const applyTurnSource = sliceFrom("function applyTurn(turn)", "function applyMemoryMeta")
+  assert.match(deltaSource, /syncThinking\(\)/)
+  assert.match(turnSource, /syncThinking\(\)/)
+  assert.match(applyTurnSource, /partialHold\.release\(/, "a new turn lets go of the answer the previous turn left on screen")
+})
+
 test("the assistant message path never removes the block", () => {
   assert.equal(/clearThinking\(/.test(appendSource), false, "an assistant message may not delete the reasoning")
   assert.equal(/\.row\.remove\(\)/.test(appendSource), false)
-  assert.match(appendSource, /clearPartial\(\)/)
+  assert.match(appendSource, /clearPartial\(true\)/)
   assert.match(thinkingSource, /THINKING_LABEL_SETTLED/)
 })
 
