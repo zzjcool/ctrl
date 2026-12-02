@@ -980,7 +980,7 @@ test("a thinking delta reaches the block without waiting for a poll", () => {
   const turnSource = sliceFrom("function applyStreamTurn", "function streamPayload")
   const applyTurnSource = sliceFrom("function applyTurn(turn)", "function applyMemoryMeta")
   assert.match(deltaSource, /syncThinking\(\)/)
-  assert.match(turnSource, /syncThinking\(\)/)
+  assert.match(turnSource, /syncRunPanel\(\)/, "a phase frame refreshes the panel, the bubble and the block together")
   assert.match(applyTurnSource, /partialHold\.release\(/, "a new turn lets go of the answer the previous turn left on screen")
   const syncSource = sliceFrom("function syncThinking()", "function buildPartial()")
   assert.doesNotMatch(syncSource, /rowFollows/, "a placed block is never moved, so nothing has to ask what follows it")

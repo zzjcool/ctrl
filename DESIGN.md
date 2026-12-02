@@ -573,10 +573,12 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 8. Time on screen is a display value, not a network value. A running duration ticks locally every
    second from the timestamp the server already sent, while the reconcile poll keeps its own floor;
    the poll's interval is a cost decision and must never be mistaken for the display's precision.
-   The running line may also carry the turn's output rate, right after that duration. The client
-   draws it only when the server sent both a token count and the window those tokens were generated
-   in; with no window, or one of zero, the segment is not drawn at all: no `0` and no `—`. While a
-   step is generating, the rate is a running estimate: the characters received so far, converted at
+   The running line may also carry the turn's output rate, right after that duration. A phase
+   change and a live reading reach the client the moment they happen, as `turn.state` frames — a
+   running turn never waits for a poll to update its line, and no frame travels per delta, only per
+   change. The client draws the rate only when the server sent both a token count and the window
+   those tokens were generated in; with no window, or one of zero, the segment is not drawn at all:
+   no `0` and no `—`. While a step is generating, the rate is a running estimate: the characters received so far, converted at
    the chars-per-token ratio the last finished step measured, over that same window. An estimate is
    never drawn bare — it wears `≈`, and it may appear before any step has finished, because that is
    exactly when the model is writing. The moment the step finishes the measured value replaces it

@@ -13,7 +13,7 @@ import { runTurn } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
-import type { TurnPhase } from "../../src/server/turns.ts"
+import type { TurnPhase, TurnState } from "../../src/server/turns.ts"
 import { TURN_PHASES, TurnRegistry, isTurnPhase } from "../../src/server/turns.ts"
 
 const dirs: string[] = []
@@ -72,6 +72,24 @@ function streamOf(parts: string[]): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
 }
 
+function pacedStreamOf(parts: string[], gapMs: number): Response {
+  const encoder = new TextEncoder()
+  let index = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = parts[index]
+      index += 1
+      if (next === undefined) {
+        controller.close()
+        return
+      }
+      if (index > 1) await new Promise((resolve) => setTimeout(resolve, gapMs))
+      controller.enqueue(encoder.encode(next))
+    },
+  })
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+}
+
 function fetchQueue(responses: Response[]): { fetch: typeof fetch; calls: number } {
   const queue = [...responses]
   const state = { calls: 0 }
@@ -92,6 +110,7 @@ async function newSession(): Promise<ReturnType<typeof createSession>> {
 
 interface BusTap {
   topics: string[]
+  frames?: Array<{ topic: string; payload: unknown }>
 }
 
 function fakeContext(
@@ -122,8 +141,9 @@ function fakeContext(
       ? {}
       : {
           eventBus: {
-            publish: (topic: string) => {
+            publish: (topic: string, payload?: unknown) => {
               bus.topics.push(topic)
+              ;(bus.frames ??= []).push({ topic, payload })
             },
           },
         }),
@@ -280,6 +300,38 @@ test("a turn publishes events.append while it runs, not only once at the end", a
   const appends = bus.topics.filter((topic) => topic === "events.append")
   assert.ok(publishedAtTool >= 1, `the tool call must nudge the client before the tool runs, got ${publishedAtTool}`)
   assert.ok(appends.length >= 3, `one turn must publish events.append for the call, the result and the end, got ${appends.length}`)
+})
+
+test("a turn publishes its phase changes and its live usage as turn.state while it runs, never per delta", async () => {
+  const session = await newSession()
+  const bus: BusTap = { topics: [] }
+  const fake = fetchQueue([
+    pacedStreamOf([thinkingChunk("想一下"), thinkingChunk("再想一下"), textChunk("第一段，"), textChunk("第二段，"), textChunk("第三段。"), DONE], 300),
+  ])
+  const client = createChatCompletionsClient({
+    baseUrl: "http://fake.local/v1",
+    model: "fake-model",
+    apiKey: "test-key",
+    fetch: fake.fetch,
+    sleep: async () => {},
+    attempts: 1,
+  })
+  const turns = new TurnRegistry()
+  const ctx = fakeContext(session.dir.split("/sessions/")[0] ?? session.dir, client, [], turns, bus)
+  turns.start(LOG_ID, (signal, onDelta) => runTurn(ctx, session, "go", signal, "turn", onDelta))
+  await turns.settled(LOG_ID)
+
+  const states = (bus.frames ?? [])
+    .filter((frame) => frame.topic === "turn.state")
+    .map((frame) => (frame.payload as { turn: TurnState }).turn)
+  const words = states.map((turn) => `${turn.phase ?? ""}${turn.tool ? `:${turn.tool}` : ""}`)
+  const changes = words.filter((word, index) => word !== words[index - 1])
+  assert.deepEqual(changes, ["thinking", "writing"], "the line learns each phase the moment it changes, and waiting is what the turn already started as")
+  const bare = states.filter((turn) => turn.usage === undefined && (turn.phase === "thinking" || turn.phase === "writing"))
+  assert.ok(bare.length <= 2, `a phase is published once per change, not once per delta: ${bare.length}`)
+  const live = states.filter((turn) => turn.usage?.live === true)
+  assert.ok(live.length >= 1, "a live reading reaches the client while the model writes")
+  assert.ok(live.every((turn) => turn.phase === "thinking" || turn.phase === "writing"), "a reading only travels while the line can draw it")
 })
 
 test("a compaction reports the compacting phase and then waits for the model again", async () => {

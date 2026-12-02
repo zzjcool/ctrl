@@ -619,10 +619,14 @@ async function runTurnBody(
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
       onPhase: (phase, tool) => {
-        ctx.turns.setPhase(LOG_ID, phase, tool)
+        const before = ctx.turns.state(LOG_ID)
+        if (!ctx.turns.setPhase(LOG_ID, phase, tool)) return
+        const after = ctx.turns.state(LOG_ID)
+        if (before.phase === after.phase && before.tool === after.tool) return
+        ctx.eventBus?.publish("turn.state", { turn: after })
       },
       onTurnUsage: (usage) => {
-        ctx.turns.setUsage(LOG_ID, usage)
+        if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(LOG_ID) })
       },
       onLogAppend: () => {
         ctx.eventBus?.publish("events.append", { seq: log.lastSeq() })

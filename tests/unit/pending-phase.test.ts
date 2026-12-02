@@ -260,6 +260,29 @@ test("a turn.state frame unwraps to the turn it carries, phase and tool included
   assert.equal(turn.tool, "recall", "the tool's name survives the client whitelist")
 })
 
+test("a running turn that changes phase repaints the line and asks for no poll; a turn that stops asks for one", () => {
+  const ui = harness()
+  ui.frame(busFrame("turn.state", { turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing" } }))
+  assert.equal(ui.title(), "正在写正文")
+  assert.equal(ui.panelHidden(), false)
+
+  ui.frame(
+    busFrame("turn.state", {
+      turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage: { outputTokens: 60, generatingMs: 1000, steps: 0, live: true } },
+    }),
+  )
+  assert.equal(ui.rate(), "· ≈ 60 tok/s", "the live reading reaches the line while the model is still writing")
+  assert.equal(ui.ratePresent(), true)
+
+  ui.frame(busFrame("turn.state", { turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "tool", tool: "codemode" } }))
+  assert.equal(ui.title(), "正在调用 codemode")
+  assert.equal(ui.ratePresent(), false, "the rate leaves the line while a tool runs")
+  assert.deepEqual(ui.polls, [], "a running turn needs no catch-up poll, whatever its phase")
+
+  ui.frame(busFrame("turn.state", { turn: { running: false, phase: "done" } }))
+  assert.deepEqual(ui.polls, [{ wait: POLL_CATCHUP_MS, urgent: true }], "the frame that ends the turn is the one that fetches its events")
+})
+
 test("any other stream frame asks for a catch-up poll instead of waiting out the safety floor", () => {
   const ui = harness()
   ui.frame(busFrame("events.append", { seq: 12 }))
