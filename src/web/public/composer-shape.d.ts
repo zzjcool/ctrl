@@ -1,6 +1,6 @@
-export interface ShapeTimers {
-  setTimeout: (run: () => void, ms: number) => number
-  clearTimeout: (id: number) => void
+export interface ShapeAnimation {
+  finished: Promise<unknown>
+  cancel: () => void
 }
 
 export interface ShapeRect {
@@ -9,10 +9,9 @@ export interface ShapeRect {
 }
 
 export interface ShapeNode {
-  style: Record<string, string>
   offsetHeight: number
   getBoundingClientRect: () => { left: number; top: number }
-  addEventListener?: (type: string, handler: (event: unknown) => void) => void
+  animate?: (keyframes: Record<string, string>[], options: { duration: number; easing: string }) => ShapeAnimation
 }
 
 export interface ComposerShapeDeps {
@@ -25,10 +24,10 @@ export interface ComposerShapeDeps {
   reducedMotion: () => boolean
   motionMs?: () => number
   watch?: (run: () => void) => void
-  timers?: ShapeTimers
+  onToggle?: (expanded: boolean) => void
 }
 
-export function composerExpanded(input: { value: string }, dragging: boolean): boolean
+export function composerExpanded(input: { value: string }, dragging: boolean, attaching?: boolean): boolean
 
 export interface ShapeEls {
   composer: ComposerShapeDeps["form"] & Record<string, unknown>
@@ -38,7 +37,7 @@ export interface ShapeEls {
   input: { value: string }
 }
 
-export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean): { sync: () => boolean; release: () => void }
+export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean, hooks?: { onToggle?: (expanded: boolean) => void }): { sync: () => boolean; release: () => void }
 
 export function motionTokenMs(node: unknown, name: string): number
 

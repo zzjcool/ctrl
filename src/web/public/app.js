@@ -4478,7 +4478,7 @@ function autosize() {
 
 const narrowViewport = window.matchMedia("(max-width: 620px)")
 
-const composerShape = mountComposerShape(els, revealReducedMotion)
+const composerShape = mountComposerShape(els, revealReducedMotion, { onToggle: scheduleStickToBottom })
 
 narrowViewport.addEventListener("change", () => {
   updateComposer()
@@ -4542,6 +4542,7 @@ async function attachFiles(list) {
     toast("只支持 PNG / JPEG / WebP 图片")
     return
   }
+  els.composer.classList.add("is-attaching")
   for (const file of files) {
     if (Number(file.size) > IMAGE_MAX_BYTES) {
       toast(`${file.name || "图片"} 超过 5 MB`)
@@ -4554,6 +4555,7 @@ async function attachFiles(list) {
       toast(`上传失败：${messageOf(error)}`)
     }
   }
+  els.composer.classList.remove("is-attaching")
 }
 
 function pastedImages(data) {
