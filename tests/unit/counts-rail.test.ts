@@ -105,6 +105,16 @@ test("one refresh is one request, so the rail cannot be assembled from four repl
   assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/counts"])
 })
 
+test("a worker count the server could not read is a dash while the other four keep their numbers", async () => {
+  const ok = await paint(() => reply(counts({ workers: { count: null, known: false } })))
+  assert.equal(ok, true, "the reply arrived; only the worker field is unknown")
+  assert.equal(textOf("worker-count"), "—", "an unreadable worker count must not paint a 0")
+  assert.equal(textOf("inbox-count"), "2")
+  assert.equal(textOf("focus-count"), "1")
+  assert.equal(textOf("proposal-count"), "3")
+  assert.equal(textOf("memory-btn-count"), "4")
+})
+
 test("an entry that claims to be known without a number is a dash", async () => {
   await paint(() => reply(counts({ focus: { count: null, known: true } })))
   assert.equal(textOf("focus-count"), "—", "known without a count is not a measurement")
