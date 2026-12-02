@@ -64,6 +64,25 @@ function realClassList(element: FakeElement): FakeClassList {
   }
 }
 
+function isElement(node: unknown): node is FakeElement {
+  return Boolean(node) && typeof node === "object" && typeof (node as FakeElement).className === "string"
+}
+
+function matchClass(node: FakeElement, selector: string): boolean {
+  if (!selector.startsWith(".")) return false
+  return node.className.split(/\s+/).includes(selector.slice(1))
+}
+
+function findClass(node: FakeElement, selector: string): FakeElement | null {
+  for (const child of node.children) {
+    if (!isElement(child)) continue
+    if (matchClass(child, selector)) return child
+    const deeper = findClass(child, selector)
+    if (deeper) return deeper
+  }
+  return null
+}
+
 export function fakeElement(id: string, tagName = "div"): FakeElement {
   const element: FakeElement = {
     id,
@@ -111,6 +130,7 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
     dispatchEvent: () => true,
     appendChild: (child: unknown) => {
       element.children.push(child)
+      if (isElement(child)) child.parentElement = element
       return child
     },
     append: (...nodes: unknown[]) => {
@@ -121,15 +141,36 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
         }
         if (node === null || node === undefined) continue
         element.children.push(node)
+        if (isElement(node)) node.parentElement = element
       }
     },
-    remove: () => undefined,
-    insertBefore: () => undefined,
+    remove: () => {
+      const parent = element.parentElement
+      if (!parent) return
+      parent.children = parent.children.filter((child) => child !== element)
+      element.parentElement = null
+    },
+    insertBefore: (node: unknown, reference: unknown) => {
+      const at = reference === null || reference === undefined ? -1 : element.children.indexOf(reference)
+      if (at < 0) element.children.push(node)
+      else element.children.splice(at, 0, node)
+      if (isElement(node)) node.parentElement = element
+      return node
+    },
     replaceChildren: (...nodes: unknown[]) => {
       element.children = [...nodes]
+      for (const node of nodes) if (isElement(node)) node.parentElement = element
     },
-    querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelector: (selector: string) => findClass(element, selector),
+    querySelectorAll: (selector: string) => {
+      const found: FakeElement[] = []
+      for (const child of element.children) {
+        if (!isElement(child)) continue
+        if (matchClass(child, selector)) found.push(child)
+        found.push(...(child.querySelectorAll(selector) as FakeElement[]))
+      }
+      return found
+    },
     focus: () => undefined,
     blur: () => undefined,
     click: () => undefined,
@@ -148,6 +189,9 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
     parentElement: null,
   }
   element.classList = realClassList(element)
+  Object.defineProperty(element, "childElementCount", {
+    get: () => element.children.filter(isElement).length,
+  })
   Object.defineProperty(element, "lastElementChild", {
     get: () => {
       const elements = element.children.filter((child) => child && typeof child === "object")
