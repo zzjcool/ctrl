@@ -23,7 +23,19 @@ export function appSources(): string {
   return joined
 }
 
+export function moduleText(name: string): string {
+  return readFileSync(path.join(webDir, name), "utf8")
+}
+
+export function moduleSlice(name: string, marker: string, until: string): string {
+  const source = moduleText(name)
+  const start = source.indexOf(marker)
+  if (start < 0) throw new Error(`${name} is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  if (end <= start) throw new Error(`${name} is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
 export function webModuleSource(name: string): string {
-  const source = readFileSync(path.join(webDir, name), "utf8")
-  return source.replace(/^export /gm, "")
+  return moduleText(name).replace(/^export /gm, "")
 }

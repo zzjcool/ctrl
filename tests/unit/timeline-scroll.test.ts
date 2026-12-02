@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources } from "./app-source.ts"
+import { appSources, moduleSlice } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -18,7 +18,8 @@ function constantOf(name: string): string {
   return found[0]
 }
 
-const scrollerSource = sliceFrom("let stickObserver", "function updateLoadEarlier")
+const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
+const setBootingSource = moduleSlice("scroll.js", "function setBooting", "\nexport function wireScroll")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const tailSource = sliceFrom("async function loadTail", "async function loadEarlier")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
@@ -349,7 +350,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
   const calls: string[] = []
   const attempts = [...options.attempts]
   let bootingProbe: () => boolean = () => true
-  const body = [constantsSource, bootConstantsSource, scrollerSource, bootFnSource, "return { boot, scheduleStickToBottom, isBooting: () => booting }"].join(
+  const body = [constantsSource, bootConstantsSource, scrollerSource, setBootingSource, bootFnSource, "return { boot, scheduleStickToBottom, isBooting: () => booting }"].join(
     "\n",
   )
 
