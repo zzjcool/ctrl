@@ -2,79 +2,46 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import type { ShapeTimers } from "../../src/web/public/composer-shape.js"
-import { composerExpanded, createComposerShape } from "../../src/web/public/composer-shape.js"
+import { composerExpanded, createComposerShape, mountComposerShape } from "../../src/web/public/composer-shape.js"
 
 const repoRoot = path.resolve(import.meta.dirname, "../..")
-const publicDir = path.join(repoRoot, "src/web/public")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
 
+interface Flight {
+  keyframes: Array<Record<string, string>>
+  options: { duration: number; easing: string }
+  cancelled: number
+}
+
 interface FakeNode {
-  style: Record<string, string>
   readonly offsetHeight: number
   heightOf: (expanded: boolean) => number
   boxOf: (expanded: boolean) => { left: number; top: number }
   expanded: () => boolean
-  seen: Array<Record<string, string>>
-  handlers: Array<(event: unknown) => void>
+  flights: Flight[]
   getBoundingClientRect: () => { left: number; top: number }
-  addEventListener: (type: string, handler: (event: unknown) => void) => void
-}
-
-function inlineStyle(): Record<string, string> {
-  const values: Record<string, string> = {}
-  return new Proxy(values, {
-    set: (target, key, value: string) => {
-      if (value === "") delete target[key as string]
-      else target[key as string] = value
-      return true
-    },
-  })
+  animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => { finished: Promise<unknown>; cancel: () => void }
 }
 
 function node(): FakeNode {
   const fake = {
-    style: inlineStyle(),
     heightOf: () => 0,
     boxOf: () => ({ left: 0, top: 0 }),
     expanded: () => false,
-    seen: [],
-    handlers: [],
+    flights: [] as Flight[],
     getBoundingClientRect: () => fake.boxOf(fake.expanded()),
-    addEventListener: (type: string, handler: (event: unknown) => void) => {
-      if (type === "transitionend") fake.handlers.push(handler)
+    animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => {
+      const flight: Flight = { keyframes, options, cancelled: 0 }
+      fake.flights.push(flight)
+      return { finished: Promise.resolve(), cancel: () => {
+        flight.cancelled += 1
+      } }
     },
   } as unknown as FakeNode
   Object.defineProperty(fake, "offsetHeight", {
-    get: () => {
-      fake.seen.push({ ...fake.style })
-      const pinned = Number.parseFloat(fake.style.height ?? "")
-      return Number.isFinite(pinned) ? pinned : fake.heightOf(fake.expanded())
-    },
+    get: () => fake.heightOf(fake.expanded()),
   })
   return fake
-}
-
-function fakeTimers(): ShapeTimers & { run: () => void; pending: () => number } {
-  let queue: Array<{ run: () => void; at: number }> = []
-  let now = 0
-  let next = 1
-  return {
-    setTimeout: (run, ms) => {
-      queue.push({ run, at: now + ms })
-      next += 1
-      return next
-    },
-    clearTimeout: (id) => {
-      queue = queue.filter((entry, index) => index + 2 !== id)
-    },
-    run: () => {
-      const due = queue
-      queue = []
-      for (const entry of due) entry.run()
-    },
-    pending: () => queue.length,
-  }
 }
 
 function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
@@ -97,8 +64,8 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   box.heightOf = (open) => (open ? 98 : 64)
   attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 12 })
   send.boxOf = (open) => (open ? { left: 492, top: 50 } : { left: 508, top: 12 })
-  const timers = fakeTimers()
   let watcher: (() => void) | null = null
+  const toggles: boolean[] = []
   const shape = createComposerShape({
     form,
     box,
@@ -108,47 +75,42 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     desktop: () => options.desktop !== false,
     reducedMotion: () => options.reduced === true,
     motionMs: () => 170,
-    timers,
     watch: (run) => {
       watcher = run
     },
+    onToggle: (next) => toggles.push(next),
   })
-  const settle = () => {
-    for (const handler of box.handlers) handler({ target: box, propertyName: "height" })
-  }
-  return { form, input, box, attach, send, timers, shape, watcher: () => watcher, seen: (target: FakeNode) => target.seen, settle }
+  return { form, input, box, attach, send, shape, toggles, watcher: () => watcher }
 }
 
-test("the composer is expanded by text or by an image dragged over it, and by nothing else", () => {
-  assert.equal(composerExpanded({ value: "" }, false), false)
-  assert.equal(composerExpanded({ value: " " }, true), true, "dragging expands even an empty field")
-  assert.equal(composerExpanded({ value: "你好" }, false), true)
-  assert.equal(composerExpanded({ value: "[image:/tmp/a.png]" }, false), true, "a pasted image is text to the field")
+test("the composer is expanded by text, by an image dragged over it or being uploaded into it, and by nothing else", () => {
+  assert.equal(composerExpanded({ value: "" }, false, false), false)
+  assert.equal(composerExpanded({ value: "" }, true, false), true, "dragging expands even an empty field")
+  assert.equal(composerExpanded({ value: "" }, false, true), true, "so does an upload in flight")
+  assert.equal(composerExpanded({ value: " " }, false, false), true, "a space is text")
+  assert.equal(composerExpanded({ value: "[image:/tmp/a.png]" }, false, false), true, "a pasted image is text to the field")
 })
 
-test("the first sync names the resting state without touching a single inline style", () => {
+test("the first sync names the resting state and flies nothing", () => {
   const ui = harness()
   assert.equal(ui.shape.sync(), true)
   assert.equal(ui.form.classList.contains("is-expanded"), false)
-  assert.deepEqual(ui.box.style, {})
-  assert.deepEqual(ui.attach.style, {})
+  assert.deepEqual(ui.box.flights, [])
+  assert.deepEqual(ui.toggles, [false])
   assert.equal(ui.shape.sync(), false, "nothing to do when nothing changed")
 })
 
-test("text arriving unfolds the box from its measured height and lets the controls travel from where they were", () => {
+test("text arriving grows the box from its measured height and lets the controls travel from where they were", () => {
   const ui = harness()
   ui.shape.sync()
   ui.input.value = "你"
   assert.equal(ui.shape.sync(), true)
   assert.equal(ui.form.classList.contains("is-expanded"), true)
-  assert.equal(ui.box.style.height, "98px", "the box is pinned to the height it is growing into")
-  assert.equal(ui.box.style.transition, "height var(--motion-base) ease")
-  assert.equal(ui.seen(ui.box)[ui.seen(ui.box).length - 1]?.height, "64px", "and it starts from the height it had")
-  assert.equal(ui.attach.style.transform, undefined, "the image control ends at its own place")
-  assert.equal(ui.seen(ui.attach)[0]?.transform, "translate(448px, -38px)", "after starting where the line kept it")
-  assert.equal(ui.seen(ui.send)[0]?.transform, "translate(16px, -38px)", "the send control only moves down and a little left, its right edge stays")
-  assert.equal(ui.attach.style.transition, "transform var(--motion-base) ease")
-  assert.equal(ui.timers.pending(), 1, "a fallback release is armed")
+  assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "64px" }, { height: "98px" }])
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 170, easing: "ease" }, "a structural move wears the base register and its curve")
+  assert.deepEqual(ui.attach.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "the image control starts where the line kept it")
+  assert.deepEqual(ui.send.flights[0]?.keyframes, [{ transform: "translate(16px, -38px)" }, { transform: "none" }], "the send control moves down and a little left; its width is the stylesheet's business")
+  assert.deepEqual(ui.toggles, [false, true])
 })
 
 test("deleting the text folds the box back the same way", () => {
@@ -156,39 +118,35 @@ test("deleting the text folds the box back the same way", () => {
   ui.shape.sync()
   ui.input.value = "你"
   ui.shape.sync()
-  ui.settle()
   ui.input.value = ""
   assert.equal(ui.shape.sync(), true)
   assert.equal(ui.form.classList.contains("is-expanded"), false)
-  assert.equal(ui.seen(ui.box)[ui.seen(ui.box).length - 1]?.height, "98px", "it folds from the height it had reached")
-  assert.equal(ui.box.style.height, "64px")
-  assert.equal(ui.seen(ui.attach)[ui.seen(ui.attach).length - 1]?.transform, "translate(-448px, 38px)")
+  assert.deepEqual(ui.box.flights[1]?.keyframes, [{ height: "98px" }, { height: "64px" }])
+  assert.deepEqual(ui.attach.flights[1]?.keyframes, [{ transform: "translate(-448px, 38px)" }, { transform: "none" }])
+  assert.equal(ui.attach.flights[0]?.cancelled, 1, "a flight still in the air is cancelled before the next one takes off")
 })
 
-test("the box's own height transition ending releases every inline style", () => {
+test("a change that lands while the previous one is still flying measures the shape it is flying into, not the pinned one", () => {
   const ui = harness()
   ui.shape.sync()
   ui.input.value = "你"
   ui.shape.sync()
-  for (const handler of ui.box.handlers) handler({ target: ui.box, propertyName: "transform" })
-  assert.equal(ui.box.style.height, "98px", "another property's ending is not the box's")
-  for (const handler of ui.box.handlers) handler({ target: ui.attach, propertyName: "height" })
-  assert.equal(ui.box.style.height, "98px", "another element's ending is not the box's")
-  for (const handler of ui.box.handlers) handler({ target: ui.box, propertyName: "height" })
-  assert.deepEqual(ui.box.style, {})
-  assert.deepEqual(ui.attach.style, {})
-  assert.deepEqual(ui.send.style, {})
-  assert.equal(ui.timers.pending(), 0, "the fallback is disarmed once the real ending arrived")
+  assert.equal(ui.box.flights.length, 1)
+  ui.input.value = ""
+  assert.equal(ui.shape.sync(), true)
+  assert.equal(ui.box.flights.length, 2)
+  assert.deepEqual(ui.box.flights[1]?.keyframes, [{ height: "98px" }, { height: "64px" }], "the target is the natural folded height")
 })
 
-test("a transitionend that never comes is covered by the fallback timer", () => {
+test("release cancels every flight in the air", () => {
   const ui = harness()
   ui.shape.sync()
   ui.input.value = "你"
   ui.shape.sync()
-  ui.timers.run()
-  assert.deepEqual(ui.box.style, {})
-  assert.deepEqual(ui.send.style, {})
+  ui.shape.release()
+  assert.equal(ui.box.flights[0]?.cancelled, 1)
+  assert.equal(ui.attach.flights[0]?.cancelled, 1)
+  assert.equal(ui.send.flights[0]?.cancelled, 1)
 })
 
 test("a reader who asked for less motion, or a screen under the desktop breakpoint, gets the new shape in one step", () => {
@@ -198,30 +156,113 @@ test("a reader who asked for less motion, or a screen under the desktop breakpoi
     ui.input.value = "你"
     ui.shape.sync()
     assert.equal(ui.form.classList.contains("is-expanded"), true)
-    assert.deepEqual(ui.box.style, {})
-    assert.deepEqual(ui.attach.style, {})
-    assert.equal(ui.timers.pending(), 0)
+    assert.deepEqual(ui.box.flights, [])
+    assert.deepEqual(ui.attach.flights, [])
   }
 })
 
-test("an image dragged over the empty field unfolds it too, through the class watcher", () => {
+test("a motion token that cannot be read falls back to a plain duration", () => {
+  const form = { classes: new Set<string>(), classList: { contains: () => false, toggle: () => {} } }
+  const box = node()
+  const input = { value: "" }
+  const shape = createComposerShape({ form, box, attach: node(), send: node(), input, desktop: () => true, reducedMotion: () => false })
+  shape.sync()
+  input.value = "你"
+  shape.sync()
+  assert.deepEqual(box.flights[0]?.options, { duration: 200, easing: "ease" })
+  shape.release()
+})
+
+test("an image dragged over the empty field unfolds it too, through the class watcher, and an upload keeps it open", () => {
   const ui = harness()
   ui.shape.sync()
   assert.equal(typeof ui.watcher(), "function")
   ui.form.classList.toggle("is-dragging", true)
   ui.watcher()?.()
   assert.equal(ui.form.classList.contains("is-expanded"), true)
-  assert.equal(ui.box.style.height, "98px")
   ui.form.classList.toggle("is-dragging", false)
+  ui.form.classList.toggle("is-attaching", true)
   ui.watcher()?.()
-  assert.equal(ui.form.classList.contains("is-expanded"), false, "a drag that leaves folds it back")
+  assert.equal(ui.form.classList.contains("is-expanded"), true, "the drop itself does not fold the box")
+  ui.input.value = "[image:/tmp/a.png]"
+  ui.form.classList.toggle("is-attaching", false)
+  ui.shape.sync()
+  assert.equal(ui.form.classList.contains("is-expanded"), true, "and the uploaded image keeps it open")
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.equal(ui.form.classList.contains("is-expanded"), false, "with nothing held it folds")
 })
 
 test("the app feeds the shape from autosize, which every keystroke and every programmatic edit goes through", () => {
   const app = read("src/web/public/app.js")
   const autosize = app.slice(app.indexOf("function autosize() {"), app.indexOf("const narrowViewport"))
   assert.match(autosize, /composerShape\.sync\(\)/)
-  assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion\)/)
+  assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion, \{ onToggle: scheduleStickToBottom \}\)/, "the timeline re-sticks to the bottom when the composer changes height")
+  const attach = app.slice(app.indexOf("async function attachFiles(list) {"), app.indexOf("function pastedImages"))
+  assert.match(attach, /classList\.add\("is-attaching"\)/)
+  assert.match(attach, /classList\.remove\("is-attaching"\)/, "released after the last upload, failed or not")
+})
+
+test("mounting wires the browser pieces and reports every toggle to the app", () => {
+  const calls: boolean[] = []
+  const watchers: Array<() => void> = []
+  const classes = new Set<string>()
+  const form = {
+    classList: {
+      contains: (name: string) => classes.has(name),
+      toggle: (name: string, force: boolean) => {
+        if (force) classes.add(name)
+        else classes.delete(name)
+      },
+      add: (name: string) => classes.add(name),
+      remove: (name: string) => classes.delete(name),
+    },
+  }
+  const input = { value: "" }
+  const flights: Flight[] = []
+  const fake = (height: number) => ({
+    offsetHeight: height,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => {
+      flights.push({ keyframes, options, cancelled: 0 })
+      return { finished: Promise.resolve(), cancel: () => {} }
+    },
+  })
+  const els = { composer: form, composerBox: fake(64), attach: fake(40), send: fake(40), input }
+  const globe = globalThis as { window?: unknown; getComputedStyle?: unknown; MutationObserver?: unknown }
+  const before = { window: globe.window, getComputedStyle: globe.getComputedStyle, MutationObserver: globe.MutationObserver }
+  globe.window = { matchMedia: () => ({ matches: true }) }
+  globe.getComputedStyle = () => ({ getPropertyValue: () => "170ms" })
+  globe.MutationObserver = class {
+    run: () => void
+    constructor(run: () => void) {
+      this.run = run
+    }
+    observe() {
+      watchers.push(this.run)
+    }
+  }
+  try {
+    const shape = mountComposerShape(els, () => false, { onToggle: (next) => calls.push(next) })
+    assert.deepEqual([...classes], [], "nothing is expanded on mount")
+    input.value = "你"
+    assert.equal(shape.sync(), true)
+    assert.deepEqual(calls, [false, true])
+    assert.equal(flights.length, 3, "the mount's desktop gate is the 901px media query, and it is open here")
+    assert.deepEqual(flights[0]?.options, { duration: 170, easing: "ease" }, "the duration is read from the --motion-base token")
+    assert.equal(watchers.length, 1, "the class watcher is installed")
+    form.classList.remove("is-dragging")
+    input.value = ""
+    shape.sync()
+    assert.equal(classes.has("is-expanded"), false, "with nothing held and nothing dragged the mount folds it again")
+    assert.deepEqual(calls, [false, true, false], "every toggle is reported")
+    shape.release()
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete (globe as Record<string, unknown>)[key]
+      else (globe as Record<string, unknown>)[key] = value
+    }
+  }
 })
 
 test("the compact rules live beside styles.css, linked after it and served without a login", () => {
@@ -238,6 +279,7 @@ test("the compact state is one line with the toolbar beside the field, and nothi
   assert.match(wide, /\.composer:not\(\.is-expanded\) \.composer-line \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) auto;\s*align-items: center;/)
   assert.match(wide, /\.composer:not\(\.is-expanded\) \.composer-row \{\s*grid-column: 2;\s*grid-row: 1;\s*min-height: 0;/)
   assert.match(wide, /\.composer:not\(\.is-expanded\) \.btn-send \{\s*min-width: 40px;\s*max-width: 40px;/, "the send control rests as the image control's square")
+  assert.match(wide, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition: min-width var\(--motion-base\) ease, max-width var\(--motion-base\) ease, padding var\(--motion-base\) ease/, "the label is clipped by the control and the width is interpolated by the stylesheet, in the base register")
   assert.doesNotMatch(css, /\.btn-send-label[^{]*\{[^}]*display: none/, "the label stays in the control and is clipped, never removed")
   assert.match(css, /@media \(max-width: 900px\) \{\s*\.composer \.btn-send \{\s*transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "below the desktop the control keeps only its hover fade")
   assert.doesNotMatch(css, /\b\d*\.?\d+(?:ms|s)\b/, "every duration is a motion token")

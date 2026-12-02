@@ -21,7 +21,7 @@
   .composer .btn-send {
     overflow: hidden;
     justify-content: flex-start;
-    max-width: 88px;
+    max-width: 120px;
     transition: min-width var(--motion-base) ease, max-width var(--motion-base) ease, padding var(--motion-base) ease, background var(--motion-fast) ease, transform var(--motion-fast) ease;
   }
 }

@@ -137,9 +137,11 @@ Above 620px the composer rests as one line while it holds nothing. The field and
 the field's band — the toolbar beside the field, not under it — and the send control rests as the
 image control's own 40px square, its arrow alone; the label is not removed, it is clipped, so the
 control still says 发送 to anything that reads it rather than looks at it. The moment the field holds
-text, or an image is dragged over it, the box unfolds into the three bands: the box grows by the
-toolbar's height, the image control travels to the band's left end, and the send control widens to
-name itself. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
+text, or an image is dragged over it or is being uploaded into it, the box unfolds into the three
+bands: the box grows by the toolbar's height, the image control travels to the band's left end, and
+the send control widens to name itself. A change that lands while the previous one is still flying
+starts from where the box visibly is and is measured against the shape it is flying into, never
+against the height the last flight pinned. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
 measured and interpolated, the controls travel by transform from where the line kept them, and the
 send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
 its `transition: none` (§1.1) and the unfold happens in one step; below 621px the composer stays

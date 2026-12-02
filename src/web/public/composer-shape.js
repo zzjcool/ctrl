@@ -1,34 +1,32 @@
-export const COMPOSER_SHAPE_MOTION = "var(--motion-base) ease"
+export const SHAPE_EASING = "ease"
 
 export const COMPOSER_SHAPE_FALLBACK_MS = 200
 
 export const COMPOSER_DESKTOP_QUERY = "(min-width: 901px)"
 
-export function composerExpanded(input, dragging) {
-  if (dragging === true) return true
+export function composerExpanded(input, dragging, attaching) {
+  if (dragging === true || attaching === true) return true
   return typeof input.value === "string" && input.value !== ""
 }
 
 export function createComposerShape(deps) {
-  const timers = deps.timers ?? defaultTimers()
   let expanded = null
-  let pending = 0
-  const nodes = () => [deps.box, deps.attach, deps.send]
-  if (typeof deps.box.addEventListener === "function") {
-    deps.box.addEventListener("transitionend", (event) => {
-      if (event && event.target === deps.box && event.propertyName === "height") release()
-    })
-  }
+  const flights = new Set()
   if (typeof deps.watch === "function") deps.watch(sync)
 
   function sync() {
-    const next = composerExpanded(deps.input, deps.form.classList.contains("is-dragging"))
+    const next = composerExpanded(
+      deps.input,
+      deps.form.classList.contains("is-dragging"),
+      deps.form.classList.contains("is-attaching"),
+    )
     if (next === expanded) return false
     const animate = expanded !== null && deps.desktop() && !deps.reducedMotion()
     const before = animate ? measure() : null
     expanded = next
     deps.form.classList.toggle("is-expanded", next)
     if (before !== null) play(before)
+    if (typeof deps.onToggle === "function") deps.onToggle(next)
     return true
   }
 
@@ -37,20 +35,20 @@ export function createComposerShape(deps) {
   }
 
   function play(before) {
+    release()
     const after = measure()
-    if (pending) timers.clearTimeout(pending)
-    hold(deps.box, "height", `${before.height}px`, `${after.height}px`)
-    hold(deps.attach, "transform", shift(before.attach, after.attach), "")
-    hold(deps.send, "transform", shift(before.send, after.send), "")
-    pending = timers.setTimeout(release, settleMs() + 60)
+    const options = { duration: settleMs(), easing: SHAPE_EASING }
+    fly(deps.box, [{ height: `${before.height}px` }, { height: `${after.height}px` }], options)
+    fly(deps.attach, [{ transform: shift(before.attach, after.attach) }, { transform: "none" }], options)
+    fly(deps.send, [{ transform: shift(before.send, after.send) }, { transform: "none" }], options)
   }
 
-  function hold(node, property, from, to) {
-    node.style.transition = "none"
-    node.style[property] = from
-    void node.offsetHeight
-    node.style.transition = `${property} ${COMPOSER_SHAPE_MOTION}`
-    node.style[property] = to
+  function fly(node, keyframes, options) {
+    if (typeof node.animate !== "function") return
+    const animation = node.animate(keyframes, options)
+    flights.add(animation)
+    const done = () => flights.delete(animation)
+    animation.finished.then(done, done)
   }
 
   function settleMs() {
@@ -59,20 +57,16 @@ export function createComposerShape(deps) {
   }
 
   function release() {
-    if (pending) timers.clearTimeout(pending)
-    pending = 0
-    for (const node of nodes()) {
-      node.style.height = ""
-      node.style.transform = ""
-      node.style.transition = ""
-    }
+    for (const animation of flights) animation.cancel()
+    flights.clear()
   }
 
   return { sync, release }
 }
 
-export function mountComposerShape(els, reducedMotion) {
-  const desktop = typeof window.matchMedia === "function" ? window.matchMedia(COMPOSER_DESKTOP_QUERY) : null
+export function mountComposerShape(els, reducedMotion, hooks = {}) {
+  const media = typeof window !== "undefined" ? window.matchMedia : undefined
+  const desktop = typeof media === "function" ? media.call(window, COMPOSER_DESKTOP_QUERY) : null
   const shape = createComposerShape({
     form: els.composer,
     box: els.composerBox,
@@ -86,6 +80,7 @@ export function mountComposerShape(els, reducedMotion) {
       if (typeof MutationObserver !== "function") return
       new MutationObserver(run).observe(els.composer, { attributes: true, attributeFilter: ["class"] })
     },
+    onToggle: hooks.onToggle,
   })
   shape.sync()
   return shape
