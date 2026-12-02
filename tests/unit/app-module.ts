@@ -222,6 +222,14 @@ export function element(id: string): FakeElement | undefined {
   return registry.get(id)
 }
 
+export function ensureElement(id: string, tagName = "div"): FakeElement {
+  const found = registry.get(id)
+  if (found) return found
+  const created = fakeElement(id, tagName)
+  registry.set(id, created)
+  return created
+}
+
 export const storage = {
   reads: [] as string[],
   writes: [] as { kind: "set" | "remove" | "clear"; key: string; value?: string }[],
