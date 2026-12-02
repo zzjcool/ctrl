@@ -1,0 +1,33 @@
+@media (min-width: 621px) {
+  .composer:not(.is-expanded) .composer-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-2);
+  }
+
+  .composer:not(.is-expanded) .composer-row {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 0;
+  }
+
+  .composer:not(.is-expanded) .btn-send {
+    min-width: 40px;
+    max-width: 40px;
+    padding: 0 var(--space-2);
+  }
+
+  .composer .btn-send {
+    overflow: hidden;
+    justify-content: flex-start;
+    max-width: 88px;
+    transition: min-width var(--motion-base) ease, max-width var(--motion-base) ease, padding var(--motion-base) ease, background var(--motion-fast) ease, transform var(--motion-fast) ease;
+  }
+}
+
+@media (max-width: 900px) {
+  .composer .btn-send {
+    transition: background var(--motion-fast) ease, transform var(--motion-fast) ease;
+  }
+}
