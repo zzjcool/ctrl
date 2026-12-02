@@ -23,7 +23,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const partialSource = sliceFrom("const TURN_PHASES = {", "const FOCUS_RANK")
+const partialSource = sliceFrom("const TURN_PHASES = {", "function readQuestions")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")

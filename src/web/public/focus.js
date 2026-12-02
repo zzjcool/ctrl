@@ -1,0 +1,493 @@
+import { FOCUS_API, FOCUS_MAX } from "./constants.js"
+import { state, els } from "./store.js"
+import { el, oneLine } from "./web-utils.js"
+import { numberOf, toDate } from "./time-format.js"
+import { shortJobId, shortTask } from "./workers.js"
+import { request, toast, messageOf } from "./api.js"
+
+const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
+const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
+const FOCUS_CHAIN_DEPTH = 3
+const FOCUS_FETCH_LIMIT = 50
+const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
+
+function isFocusFinished(item) {
+  return item !== null && typeof item === "object" && Object.hasOwn(FOCUS_FINISHED, item.state)
+}
+
+function normalizeFocusState(value) {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
+  return Object.hasOwn(FOCUS_RANK, raw) ? raw : "open"
+}
+
+function focusTime(item) {
+  const date = toDate(item.updatedAt)
+  return date ? date.getTime() : Number.NEGATIVE_INFINITY
+}
+
+function compareFocus(a, b) {
+  const rank = FOCUS_RANK[a.state] - FOCUS_RANK[b.state]
+  if (rank !== 0) return rank
+  const at = focusTime(a)
+  const bt = focusTime(b)
+  if (at !== bt) return bt - at
+  return (b.seq ?? 0) - (a.seq ?? 0)
+}
+
+function readFocusJobs(value) {
+  if (!Array.isArray(value)) return []
+  const jobs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!id) continue
+    jobs.push({
+      id,
+      state: typeof entry.state === "string" ? entry.state : "",
+      task: typeof entry.task === "string" ? entry.task.trim() : "",
+    })
+  }
+  return jobs
+}
+
+function readFocusParent(value) {
+  if (typeof value !== "string") return ""
+  return value.trim()
+}
+
+function readFocusIds(value) {
+  if (!Array.isArray(value)) return []
+  const ids = []
+  for (const entry of value) {
+    if (typeof entry !== "string") continue
+    const id = entry.trim()
+    if (!id || ids.includes(id)) continue
+    ids.push(id)
+  }
+  return ids
+}
+
+function readFocusBlocked(value) {
+  if (!Array.isArray(value)) return []
+  const refs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!kind || !id) continue
+    const detail = kind === "signal" && typeof entry.detail === "string" ? entry.detail.trim() : ""
+    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}) })
+  }
+  return refs
+}
+
+function readFocus(data) {
+  const list = data && Array.isArray(data.items) ? data.items : null
+  if (!list) return null
+  const items = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    const text = typeof entry.text === "string" ? entry.text.trim() : ""
+    if (!id || !text) continue
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
+    const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
+    items.push({
+      id,
+      text,
+      state: normalizeFocusState(entry.state),
+      updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+      seq: numberOf(entry.seq),
+      parent: readFocusParent(entry.parent),
+      children: readFocusIds(entry.children),
+      blockedBy: readFocusBlocked(entry.blockedBy),
+      jobs: readFocusJobs(entry.jobs),
+      kind,
+      schedule,
+      ...(progress === null
+        ? {}
+        : {
+            childProgress: {
+              total: numberOf(progress.total),
+              done: numberOf(progress.done),
+              dropped: numberOf(progress.dropped),
+              active: numberOf(progress.active),
+            },
+          }),
+    })
+  }
+  items.sort(compareFocus)
+  return items
+}
+
+const expandedFocusJobs = new Set()
+
+function focusJobsEl(item) {
+  const wrap = el("div", "focus-jobs")
+  const jobs = Array.isArray(item.jobs) ? item.jobs : []
+  if (jobs.length === 0) return wrap
+  const key = item.id === undefined || item.id === null ? "" : String(item.id)
+  const open = expandedFocusJobs.has(key)
+  const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
+  toggle.type = "button"
+  toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  const list = el("ul", "focus-job-list")
+  list.hidden = !open
+  for (const job of jobs) {
+    const row = el("li", "focus-job-row")
+    row.dataset.jobId = job.id
+    const idEl = el("span", "focus-job-id is-mono", shortJobId(job.id))
+    idEl.title = job.id
+    row.append(idEl, el("span", "focus-job-state", job.state), el("span", "focus-job-task", shortTask(job.task)))
+    list.appendChild(row)
+  }
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation()
+    const next = list.hidden
+    list.hidden = !next
+    toggle.setAttribute("aria-expanded", next ? "true" : "false")
+    if (key === "") return
+    if (next) expandedFocusJobs.add(key)
+    else expandedFocusJobs.delete(key)
+  })
+  wrap.append(toggle, list)
+  return wrap
+}
+
+function focusItemEl(item, depth) {
+  const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
+  const finished = isFocusFinished(item)
+  const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
+  const row = el("li", finished ? `${classes} is-finished` : classes)
+  row.dataset.id = item.id
+  row.dataset.state = item.state
+  row.dataset.chainDepth = String(level)
+  row.tabIndex = 0
+  row.setAttribute("role", "button")
+  const hint = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
+  row.title = finished ? `${FOCUS_FINISHED[item.state]} · ${hint}` : hint
+  if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
+  const dot = el("span", "focus-dot")
+  dot.setAttribute("aria-hidden", "true")
+  const text = el("span", "focus-text", item.text)
+  text.title = item.text
+  const running = item.state === "doing"
+  const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
+  stateEl.title = running ? "doing · 在跑" : item.state
+  row.append(dot, text, stateEl)
+  const kids = Array.isArray(item.children) ? item.children : []
+  if (kids.length > 0) {
+    const goal = el("div", "focus-goal")
+    const stored = item.childProgress && typeof item.childProgress === "object" ? item.childProgress : null
+    const pool = typeof state === "undefined" || !Array.isArray(state.focus) ? null : state.focus
+    let done = 0
+    let dropped = 0
+    if (pool === null) {
+      done = Number(stored === null ? 0 : stored.done) || 0
+      dropped = Number(stored === null ? 0 : stored.dropped) || 0
+    } else {
+      for (const kidId of kids) {
+        const kid = pool.find((entry) => entry && entry.id === kidId)
+        if (!kid) continue
+        if (kid.state === "done") done += 1
+        if (kid.state === "dropped") dropped += 1
+      }
+    }
+    const total = pool === null && stored !== null ? Number(stored.total) || kids.length : kids.length
+    const count = el("span", "focus-goal-count", `${done}/${total}`)
+    count.title = `${done} 完成，${dropped} 放弃，共 ${total} 个子任务`
+    goal.append(count)
+    if (typeof state !== "undefined" && state !== null) {
+      if (!(state.focusCollapsed instanceof Set)) state.focusCollapsed = new Set()
+      const collapsed = state.focusCollapsed
+      const open = !collapsed.has(item.id)
+      const toggle = el("button", "focus-chain-toggle", open ? "收起" : "展开")
+      toggle.type = "button"
+      toggle.setAttribute("aria-expanded", open ? "true" : "false")
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation()
+        if (collapsed.has(item.id)) collapsed.delete(item.id)
+        else collapsed.add(item.id)
+        if (typeof renderFocus === "function") renderFocus()
+      })
+      goal.append(toggle)
+    }
+    row.appendChild(goal)
+  }
+  const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
+  if (refs.length > 0) {
+    const labelOf = (ref) => {
+      if (ref.kind === "condition") return `条件 ${shortJobId(ref.id)}`
+      if (ref.kind === "signal") {
+        const wait = /^in (\d+)ms$/u.exec(typeof ref.detail === "string" ? ref.detail : "")
+        if (wait) {
+          const ms = Number(wait[1])
+          const when =
+            ms < 3_600_000
+              ? `${Math.max(1, Math.round(ms / 60_000))} 分钟后`
+              : ms < 86_400_000
+                ? `${Math.round(ms / 3_600_000)} 小时后`
+                : `${Math.round(ms / 86_400_000)} 天后`
+          return when
+        }
+        return shortJobId(ref.id)
+      }
+      if (ref.kind === "user") return `你回答：${String(ref.note ?? ref.id ?? "").slice(0, 40)}`
+      return `${ref.kind} ${shortJobId(ref.id)}`
+    }
+    const waiting = refs.map((ref) => labelOf(ref)).join(" · ")
+    row.appendChild(el("div", "focus-blocked", `等 ${waiting}`))
+  }
+  const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
+  if (schedule !== "") row.appendChild(el("div", "focus-schedule", `定时 ${schedule}`))
+  const auto = {
+    "agent-in-progress": "agent 自己在做",
+    "in-flight": "worker 在跑",
+    "attempts-exhausted": "今日额度用完",
+    "backed-off": "连续失败退避中",
+    "no-worker": "没有空闲 worker 能力",
+    "no-slot": "worker 槽位满",
+  }[item.whyNotDispatchable]
+  if (typeof auto === "string") row.appendChild(el("div", "focus-why", auto))
+  row.appendChild(focusJobsEl(item))
+  return row
+}
+
+function focusChainMoreEl(depth) {
+  const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : FOCUS_CHAIN_DEPTH
+  const row = el("li", "focus-chain-more", "…")
+  row.dataset.chainDepth = String(level)
+  row.title = "链还有更后的环节，已折叠"
+  return row
+}
+
+function focusChainRows(items) {
+  const byId = new Map()
+  for (const item of items) byId.set(item.id, item)
+  const collapsed = typeof state === "undefined" || !(state.focusCollapsed instanceof Set) ? null : state.focusCollapsed
+  const kids = new Map()
+  const link = (parentId, child) => {
+    const list = kids.get(parentId)
+    if (list === undefined) kids.set(parentId, [child])
+    else if (!list.includes(child)) list.push(child)
+  }
+  for (const item of items) {
+    for (const id of Array.isArray(item.children) ? item.children : []) {
+      const child = byId.get(id)
+      if (child === undefined || child.id === item.id) continue
+      link(item.id, child)
+    }
+    const parent = item.parent
+    if (!parent || parent === item.id || !byId.has(parent)) continue
+    link(parent, item)
+  }
+  const rows = []
+  const seen = new Set()
+  const mark = (node) => {
+    if (seen.has(node.id)) return
+    seen.add(node.id)
+    for (const kid of kids.get(node.id) || []) mark(kid)
+  }
+  const walk = (item, level) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    rows.push({ item, depth: level })
+    const children = kids.get(item.id) || []
+    if (children.length === 0) return
+    if (collapsed !== null && collapsed.has(item.id)) {
+      for (const child of children) mark(child)
+      return
+    }
+    if (level >= FOCUS_CHAIN_DEPTH) {
+      rows.push({ more: true, depth: level })
+      for (const child of children) mark(child)
+      return
+    }
+    for (const child of children) walk(child, level + 1)
+  }
+  for (const item of items) {
+    const parent = item.parent
+    if (parent && parent !== item.id && byId.has(parent)) continue
+    if (isFocusFinished(item)) continue
+    walk(item, 1)
+  }
+  for (const item of items) {
+    if (seen.has(item.id)) continue
+    if (isFocusFinished(item)) continue
+    walk(item, 1)
+  }
+  return rows
+}
+
+function renderFocus() {
+  const rows = focusChainRows(state.focus)
+  const shown = rows.slice(0, FOCUS_MAX)
+  els.focusList.textContent = ""
+  for (const entry of shown) {
+    if (entry.more) els.focusList.appendChild(focusChainMoreEl(entry.depth))
+    else els.focusList.appendChild(focusItemEl(entry.item, entry.depth))
+  }
+
+  const rest = rows.length - shown.length
+  els.focusMore.hidden = rest <= 0
+  if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条，做梦会收拾）`
+
+  els.focusEmpty.hidden = shown.length > 0 || state.focusError || !state.focusLoaded
+  els.focusError.hidden = !state.focusError
+  const live = new Set(state.focus.map((entry) => String(entry.id)))
+  for (const id of expandedFocusJobs) {
+    if (!live.has(id)) expandedFocusJobs.delete(id)
+  }
+}
+
+let focusBusy = false
+
+async function refreshFocus() {
+  if (focusBusy) return false
+  focusBusy = true
+  try {
+    const items = readFocus(await request(`${FOCUS_API}?all=1&limit=${FOCUS_FETCH_LIMIT}`))
+    if (!items) return false
+    state.focus = items
+    state.focusLoaded = true
+    state.focusError = false
+    renderFocus()
+    return true
+  } catch {
+    state.focusError = true
+    renderFocus()
+    return false
+  } finally {
+    focusBusy = false
+  }
+}
+
+async function cycleFocus(id) {
+  const item = state.focus.find((entry) => entry.id === id)
+  if (!item) return
+  const previous = item.state
+  const next = FOCUS_NEXT[previous] || "doing"
+  item.state = next
+  item.updatedAt = new Date().toISOString()
+  state.focus.sort(compareFocus)
+  renderFocus()
+  try {
+    await request(FOCUS_API, { method: "POST", body: { id, state: next } })
+    void refreshFocus()
+  } catch (error) {
+    item.state = previous
+    state.focus.sort(compareFocus)
+    renderFocus()
+    toast(`focus 没存上：${messageOf(error)}`)
+  }
+}
+
+function parseFocusInput(raw, now) {
+  const stamp = (date) => {
+    const two = (value) => String(value).padStart(2, "0")
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:00`
+  }
+  const waitDate = (text, base) => {
+    const day = /^(\d{1,2})(?:号|日)(?:\s*(\d{1,2})(?:点|时|:|：)(\d{2})?)?$/u.exec(text)
+    const clock = /^(?:今天|明天|后天)?\s*(\d{1,2})(?:点|时|:|：)(\d{2})?$/u.exec(text)
+    const match = day || clock
+    if (!match) return null
+    const date = new Date(base.getTime())
+    date.setSeconds(0, 0)
+    if (day) {
+      const wanted = Number(day[1])
+      date.setDate(1)
+      if (wanted < base.getDate()) date.setMonth(date.getMonth() + 1)
+      date.setDate(wanted)
+    } else if (text.startsWith("明天")) {
+      date.setDate(date.getDate() + 1)
+    } else if (text.startsWith("后天")) {
+      date.setDate(date.getDate() + 2)
+    }
+    date.setHours(Number(match[day ? 2 : 1] ?? 9), Number(match[day ? 3 : 2] ?? 0), 0, 0)
+    if (date.getTime() <= base.getTime()) date.setDate(date.getDate() + 1)
+    return date
+  }
+  const clean = oneLine(raw)
+  if (!clean) return null
+  const split = /^(.*?)(?:，|,|\s+)等到\s*(\S.*?)$/u.exec(clean)
+  if (split) {
+    const date = waitDate(split[2].trim(), now instanceof Date ? now : new Date())
+    if (!date) return { error: `看不懂「${split[2].trim()}」：用 3号、明天9点 或 18:30` }
+    return {
+      text: split[1].trim(),
+      state: "blocked",
+      blocked_by: [{ kind: "signal", name: "wait", until: stamp(date) }],
+    }
+  }
+  const confirm = /^(.*?)(?:，|,|\s+)等\s*(\S.*?)确认$/u.exec(clean)
+  if (confirm) {
+    return { text: confirm[1].trim(), state: "blocked", blocked_by: [{ kind: "user", note: confirm[2].trim() }] }
+  }
+  const ref = /^(.*?)(?:，|,|\s+)等\s*(job|focus|提案|proposal)\s+(\S+)$/u.exec(clean)
+  if (ref) {
+    const kind = ref[2] === "job" ? "job" : ref[2] === "focus" ? "focus" : "proposal"
+    return { text: ref[1].trim(), state: "blocked", blocked_by: [{ kind, id: ref[3] }] }
+  }
+  const repeat = /^(.*?)(?:，|,|\s+)定时\s+(\S+)$/u.exec(clean)
+  if (repeat) return { text: repeat[1].trim(), schedule: repeat[2] }
+  return { text: clean }
+}
+
+let focusEnterHandled = false
+let focusComposedEnter = false
+
+function focusEnterKey(event) {
+  return event.key === "Enter" || event.keyCode === 13
+}
+
+function submitFocusForm(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault()
+  focusEnterHandled = true
+  void addFocus(els.focusInput.value)
+}
+
+function noteFocusComposition(event) {
+  if (focusEnterKey(event) && (event.isComposing || event.keyCode === 229)) focusComposedEnter = true
+}
+
+function focusFieldKey(event) {
+  if (!focusEnterKey(event)) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (focusComposedEnter) {
+    focusComposedEnter = false
+    return
+  }
+  if (focusEnterHandled) {
+    focusEnterHandled = false
+    return
+  }
+  if (els.focusForm && typeof els.focusForm.requestSubmit === "function") els.focusForm.requestSubmit()
+}
+
+async function addFocus(text) {
+  const parsed = parseFocusInput(text, new Date())
+  if (!parsed) return
+  if (parsed.error) {
+    toast(parsed.error)
+    return
+  }
+  if (!parsed.text) {
+    toast("先写要做什么，再写等到什么时候")
+    return
+  }
+  const body = { text: parsed.text }
+  if (parsed.state) body.state = parsed.state
+  if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
+  if (parsed.schedule) body.schedule = parsed.schedule
+  try {
+    await request(FOCUS_API, { method: "POST", body })
+    els.focusInput.value = ""
+    await refreshFocus()
+  } catch (error) {
+    toast(`加不上 focus：${messageOf(error)}`)
+  }
+}
+
+export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
