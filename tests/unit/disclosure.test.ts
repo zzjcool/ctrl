@@ -8,6 +8,7 @@ import { appSources } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const appJs = appSources()
+const mermaidJs = readFileSync(path.join(repoRoot, "src/web/public/mermaid.js"), "utf8")
 
 interface Rule {
   selector: string
@@ -89,12 +90,16 @@ function glyphFindings(source: string, file: string): string[] {
   return findings
 }
 
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
+function sliceIn(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
   assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
+  const end = source.indexOf(until, start)
   assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
+  return source.slice(start, end)
+}
+
+function sliceFrom(marker: string, until: string): string {
+  return sliceIn(appJs, marker, until)
 }
 
 test("the shared disclosure carries the one row track the three boxes share", () => {
@@ -201,7 +206,7 @@ test("the mermaid fence keeps its four states and joins through its label row on
   assert.match(note, /el\("p", "fence-note disclosure-label", text\)/)
   const skeleton = sliceFrom("function noteSkeleton(label) {", "function oneLine(text) {")
   assert.match(skeleton, /el\("p", "fence-note disclosure-label"\)/)
-  assert.equal(/disclosure-track|disclosure-head|disclosure-mark/.test(sliceFrom("const MERMAID_CDN", "function renderProse(")), false)
+  assert.equal(/disclosure-track|disclosure-head|disclosure-mark/.test(sliceIn(mermaidJs, "const MERMAID_CDN", "\nexport {")), false)
 })
 
 test("the tool card hands its arguments to a two column grid", () => {

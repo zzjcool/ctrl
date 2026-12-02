@@ -8,6 +8,7 @@ import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
+const mermaidJs = readFileSync(path.join(repoRoot, "src/web/public/mermaid.js"), "utf8")
 const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const timeoutDecl = appJs.match(/const MERMAID_TIMEOUT_MS = \d+/)?.[0] ?? ""
 const timeoutMs = Number(timeoutDecl.match(/\d+/)?.[0] ?? 0)
@@ -290,12 +291,12 @@ function functionSource(name: string): string {
   assert.fail(`function ${name} never closes`)
 }
 
-function sliceBetween(from: string, until: string): string {
-  const start = appJs.indexOf(from)
+function sliceBetween(source: string, from: string, until: string): string {
+  const start = source.indexOf(from)
   assert.ok(start >= 0, `app.js is missing ${from}`)
-  const end = appJs.indexOf(until, start)
+  const end = source.indexOf(until, start)
   assert.ok(end > start, `app.js is missing ${until} after ${from}`)
-  return appJs.slice(start, end)
+  return source.slice(start, end)
 }
 
 const realEl = new Function("document", `${functionSource("el")}\nreturn el`)(fakeDocument) as (
@@ -322,7 +323,7 @@ interface Sandbox {
 }
 
 function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox {
-  let block = sliceBetween("const MERMAID_CDN", "function renderProse(")
+  let block = sliceBetween(mermaidJs, "const MERMAID_CDN", "\nexport {")
   if (options.timeoutMs !== undefined) {
     const marker = timeoutDecl
     assert.ok(block.includes(marker), "app.js must cap the library load with its own deadline")
