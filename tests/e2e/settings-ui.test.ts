@@ -158,7 +158,7 @@ type SettingsApi = {
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
 const constantsSource = [
   slice('const SETTINGS_API = "/api/settings"', "const HEALTH_API"),
-  slice("const SETTING_BLOCKS = [", "const state = {"),
+  slice("const SETTING_BLOCKS = [", "try {\n  if (\"scrollRestoration\" in history)"),
 ].join("\n")
 const settingsSource = slice("function readSetting(raw)", "const BOOT_REVEAL_FALLBACK_MS")
 const helperSource = [

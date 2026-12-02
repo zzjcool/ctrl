@@ -17,7 +17,7 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const constants = sliceFrom("const PROPOSAL_REASONS = [", "const state = {")
+const constants = sliceFrom("const PROPOSAL_REASONS = [", "try {\n  if (\"scrollRestoration\" in history)")
 const normalize = sliceFrom("function normalizeProposalReason(value) {", "function proposalReasonText")
 const label = sliceFrom("function proposalReasonText(reason) {", "function proposalStateText")
 
