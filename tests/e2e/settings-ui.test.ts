@@ -7,7 +7,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { appSources } from "../unit/app-source.ts"
+import { appSources, moduleText } from "../unit/app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -156,11 +156,15 @@ type SettingsApi = {
 }
 
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
+const settingsSlice = (marker: string, until: string) => sliceFrom(moduleText("settings.js"), marker, until)
 const constantsSource = [
   slice('const SETTINGS_API = "/api/settings"', "const HEALTH_API"),
-  slice("const SETTING_BLOCKS = [", "try {\n  if (\"scrollRestoration\" in history)"),
+  settingsSlice("const SETTING_BLOCKS = [", "function readSetting(raw)"),
 ].join("\n")
-const settingsSource = slice("function readSetting(raw)", "const BOOT_REVEAL_FALLBACK_MS")
+const settingsSource = [
+  settingsSlice("function readSetting(raw)", "\nexport {"),
+  slice("function openSettingsDrawer", "function toggleSettingsDrawer"),
+].join("\n")
 const helperSource = [
   slice("function el(tag, className, text)", "function sleep(ms)"),
   slice("function messageOf(error)", "async function request"),

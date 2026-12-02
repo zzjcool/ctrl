@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { appSources } from "./app-source.ts"
+import { appSources, moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -138,8 +138,11 @@ function node(tagName: string): Node {
   return created
 }
 
-const mountSource = sliceFrom(appJs, "let settingsInlineMedia = null", "const BOOT_REVEAL_FALLBACK_MS")
-const revealSource = sliceFrom(appJs, "function settingsViewMark(", "function settingsBreakpoint(")
+const mountSource = [
+  sliceFrom(moduleText("settings.js"), "let settingsInlineMedia = null", "\nexport {"),
+  sliceFrom(moduleText("app.js"), "function openSettingsDrawer", "function toggleSettingsDrawer"),
+].join("\n")
+const revealSource = sliceFrom(moduleText("settings.js"), "function settingsViewMark(", "function settingsBreakpoint(")
 
 type View = {
   els: Record<string, Node>
