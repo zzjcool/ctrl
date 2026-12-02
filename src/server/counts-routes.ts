@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { openQuestionCount } from "../memory/questions.ts"
-import { countOpenProposals, runningWorkers } from "./agent-routes.ts"
+import { countOpenProposals, runningWorkersReading } from "./agent-routes.ts"
 import { sendJson } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -30,7 +30,7 @@ export function readCounts(ctx: AppContext): CountsPayload {
   return {
     inbox: measuredIn(db, openQuestionCount),
     focus: measuredIn(db, openFocusCount),
-    workers: measured(() => runningWorkers(ctx)),
+    workers: runningWorkersReading(ctx),
     changes: measuredIn(db, countOpenProposals),
     memories: measuredIn(db, liveMemoryCount),
   }

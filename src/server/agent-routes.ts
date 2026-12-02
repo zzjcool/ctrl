@@ -401,16 +401,24 @@ function safeSelfEdit(read: () => SelfEditStatus | undefined): SelfEditStatus | 
 }
 
 export function runningWorkers(ctx: AppContext): number {
-  const ids = new Set<string>(safeIds(() => ctx.jobs.liveJobIds()))
-  for (const id of safeIds(() => ctx.liveJobs?.jobs() ?? [])) ids.add(id)
-  return ids.size
+  return runningWorkersReading(ctx).count ?? 0
 }
 
-function safeIds(read: () => Iterable<string>): string[] {
+export function runningWorkersReading(ctx: AppContext): { count: number | null; known: boolean } {
+  const ids = new Set<string>()
+  const first = readIds(() => ctx.jobs.liveJobIds())
+  const second = readIds(() => ctx.liveJobs?.jobs() ?? [])
+  if (first === undefined && second === undefined) return { count: null, known: false }
+  if (first !== undefined) for (const id of first) ids.add(id)
+  if (second !== undefined) for (const id of second) ids.add(id)
+  return { count: ids.size, known: true }
+}
+
+function readIds(read: () => Iterable<string>): string[] | undefined {
   try {
     return [...read()]
   } catch {
-    return []
+    return undefined
   }
 }
 
