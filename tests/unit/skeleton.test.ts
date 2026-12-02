@@ -3,12 +3,11 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { ensureElement, fakeElement, loadApp, resetWrites, watchLog, watchWrites, type FakeElement } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 const css = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 
 const RULE = /([^{}]*)\{([^{}]*)\}/g
 
@@ -70,25 +69,15 @@ function bootRules(sheet: string): CssRule[] {
   return found
 }
 
-function sliceFrom(source: string, marker: string, until: string): string {
-  const start = source.indexOf(marker)
-  assert.ok(start >= 0, `missing ${marker}`)
-  const end = source.indexOf(until, start)
-  assert.ok(end > start, `missing ${until} after ${marker}`)
-  return source.slice(start, end)
+const stage = () => {
+  const host = ensureElement("stage", "section")
+  const timeline = ensureElement("timeline")
+  host.children = []
+  host.appendChild(timeline)
+  return { timeline, host }
 }
 
-const revealSource = sliceFrom(appJs, "function revealTimeline()", "\n\nasync function boot()")
-
-const bootSource = sliceFrom(appJs, "async function boot()", "void boot()")
-
-const fillSource = sliceFrom(appJs, "function fillBootRows(", "function mountBootSkeleton(")
-
-const mountSource = sliceFrom(appJs, "function mountBootSkeleton()", "function clearBootSkeleton(")
-
-const clearSource = sliceFrom(appJs, "function clearBootSkeleton()", "function oneLine(")
-
-test("the boot skeleton hangs over the timeline from outside the scroller", () => {
+test("the boot skeleton hangs over the timeline from outside the scroller", async () => {
   const body = ruleBody(css, ".boot-skeleton")
   assert.match(declared(body, "position"), /^absolute$/, "an in-flow placeholder would inflate scrollHeight and move the pin")
   assert.equal(declared(body, "grid-row"), "2 / 3", "an open end line spans to the bottom of the stage and paints over the composer")
@@ -96,11 +85,22 @@ test("the boot skeleton hangs over the timeline from outside the scroller", () =
   assert.equal(declared(body, "inset"), "0")
   assert.equal(declared(body, "overflow"), "hidden")
   assert.equal(declared(body, "pointer-events"), "none")
-  assert.equal(declared(ruleBody(css, ".stage"), "position"), "relative", "the stage is the placeholder's containing block")
+  assert.equal(ruleBody(css, ".stage") && declared(ruleBody(css, ".stage"), "position"), "relative", "the stage is the placeholder's containing block")
   assert.doesNotMatch(body, /display:\s*none/, "the placeholder has to be measurable while the timeline is hidden")
-  assert.ok(!mountSource.includes("els.timeline.insertBefore"), "a placeholder inside the scroller scrolls away with the pin")
-  assert.match(mountSource, /host\.insertBefore\(box, els\.timeline\.nextSibling\)/)
-  assert.match(clearSource, /els\.timeline\.parentElement/)
+  const app = await loadApp()
+  watchWrites("stage", ["children"])
+  const { timeline, host } = stage()
+  timeline.clientHeight = 0
+  resetWrites()
+  app.mountBootSkeleton()
+  assert.equal(host.children.length, 2, "the placeholder is the timeline's next sibling, not its child")
+  assert.equal(timeline.children.length, 0, "a placeholder inside the scroller scrolls away with the pin")
+  const box = host.children[1] as FakeElement
+  assert.equal(box.className, "boot-skeleton")
+  app.clearBootSkeleton()
+  assert.equal(timeline.parentElement, host, "the timeline stays where it was")
+  assert.equal(host.children.length, 1, "the reveal takes the placeholder out of the stage")
+  assert.deepEqual(watchLog().map((entry) => entry.property), ["children"], "the placeholder leaves by being removed from its host")
 })
 
 test("the boot skeleton is visible only while the timeline is booting", () => {
@@ -151,38 +151,63 @@ test("the boot skeleton adds no motion of its own, so the reduce block reaches i
   assert.match(reduce, /\.skeleton-line \{\s*animation: none;/, "the bars the boot skeleton is built from must stand still")
 })
 
-test("every bar in the boot skeleton is a skeleton line with a spoken label", () => {
-  const rowSource = sliceFrom(appJs, "function bootRow(index)", "function fillBootRows(")
-  assert.match(rowSource, /el\("div", "boot-row"\)/)
-  assert.match(rowSource, /el\("div", "skeleton-lines"\)/)
-  assert.match(rowSource, /skeletonLine\(\)/)
-  const mountSource = sliceFrom(appJs, "function mountBootSkeleton()", "function clearBootSkeleton(")
-  assert.match(mountSource, /el\("div", "boot-skeleton"\)/)
-  assert.match(mountSource, /el\("div", "boot-skeleton-rows"\)/)
-  assert.match(mountSource, /el\("span", "skeleton-label",/)
+test("every bar in the boot skeleton is a skeleton line with a spoken label", async () => {
+  const app = await loadApp()
+  const row = app.bootRow(1)
+  assert.equal(row.className, "boot-row")
+  assert.equal(row.children.length, 2)
+  assert.equal(row.children[0].className, "skeleton-lines")
+  assert.equal(row.children[0].children.length, 4, "a row draws 3 + index % 3 bars")
+  for (const bar of row.children[0].children) assert.equal(bar.className, "skeleton-line")
+  assert.equal(row.children[1].className, "skeleton-line")
+  const { timeline, host } = stage()
+  timeline.clientHeight = 0
+  app.mountBootSkeleton()
+  const box = host.children[1] as FakeElement
+  const rows = box.children[0] as FakeElement
+  assert.equal(rows.className, "boot-skeleton-rows")
+  assert.ok(rows.children.length >= 1)
+  for (const placeholder of rows.children) assert.equal((placeholder as FakeElement).className, "boot-row")
+  const label = box.children[1] as FakeElement
+  assert.equal(label.className, "skeleton-label")
+  assert.equal(label.textContent, "正在读取会话", "the placeholder says what the wait is about")
 })
 
-test("the boot skeleton fills the first screen and stops at a bounded row count", () => {
-  assert.match(appJs, /const BOOT_ROW_MIN = (\d+)/)
-  assert.match(appJs, /const BOOT_ROW_MAX = (\d+)/)
-  const max = Number(/const BOOT_ROW_MAX = (\d+)/.exec(appJs)?.[1])
-  const min = Number(/const BOOT_ROW_MIN = (\d+)/.exec(appJs)?.[1])
-  assert.ok(min >= 1 && max <= 16 && max > min, `the placeholder is sized to the screen, not to a hundred rows: ${min}..${max}`)
-  assert.match(fillSource, /Math\.min\(BOOT_ROW_MAX, Math\.max\(BOOT_ROW_MIN,/)
-  assert.match(fillSource, /getBoundingClientRect\(\)\.height/, "the row count comes from a measured row, not a guess")
-  assert.match(mountSource, /els\.timeline\.clientHeight/)
+test("the boot skeleton fills the first screen and stops at a bounded row count", async () => {
+  const app = await loadApp()
+  const rows = fakeElement("measure-rows")
+  rows.getBoundingClientRect = () => {
+    const height = 38 * rows.childElementCount
+    return { top: 0, bottom: height, height, width: 0, left: 0, right: 0 }
+  }
+  app.fillBootRows(rows, 0)
+  assert.equal(rows.childElementCount, 0, "nothing to measure is nothing to fill")
+  rows.append(app.bootRow(0), app.bootRow(1), app.bootRow(2))
+  app.fillBootRows(rows, 39)
+  assert.equal(rows.childElementCount, 3, "one measured row already covers the screen, and the floor is three")
+  app.fillBootRows(rows, 100_000)
+  assert.equal(rows.childElementCount, 16, "the placeholder is sized to the screen, not to a hundred rows")
+  const { timeline, host } = stage()
+  timeline.clientHeight = 114
+  app.mountBootSkeleton()
+  const rowsBox = (host.children[1] as FakeElement).children[0] as FakeElement
+  assert.equal(rowsBox.className, "boot-skeleton-rows")
 })
 
-test("the reveal drops the placeholder before it drops the booting class", () => {
-  const skeleton = revealSource.indexOf("clearBootSkeleton()")
-  const reveal = revealSource.indexOf('classList.remove("is-booting")')
-  assert.ok(skeleton >= 0, "revealTimeline must clear the placeholder")
-  assert.ok(reveal >= 0, "revealTimeline must drop the booting class")
-  assert.ok(skeleton < reveal, "the placeholder must be gone before the timeline turns visible, so no frame shows both")
-  assert.ok(bootSource.indexOf("mountBootSkeleton()") >= 0, "boot must mount the placeholder")
-  assert.ok(
-    bootSource.indexOf("mountBootSkeleton()") < bootSource.indexOf("window.setTimeout(revealTimeline"),
-    "the placeholder is mounted before the fallback reveal is armed",
-  )
-  assert.match(clearSource, /box\.remove\(\)/)
+test("the reveal drops the placeholder before it drops the booting class", async () => {
+  const app = await loadApp()
+  resetWrites()
+  watchWrites("stage", ["children"])
+  watchWrites("timeline", ["className"])
+  const { timeline, host } = stage()
+  timeline.classList.add("is-booting")
+  timeline.clientHeight = 0
+  resetWrites()
+  app.mountBootSkeleton()
+  assert.equal(host.children.length, 2, "boot mounts the placeholder")
+  app.revealTimeline()
+  assert.equal(timeline.classList.contains("is-booting"), false, "the reveal drops the booting class")
+  const order = watchLog().map((entry) => `${entry.id}.${entry.property}`)
+  assert.deepEqual(order, ["stage.children", "timeline.className"], "the placeholder must be gone before the timeline turns visible, so no frame shows both")
+  assert.equal(host.children.length, 1)
 })

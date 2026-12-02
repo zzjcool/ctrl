@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { loadApp } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -62,19 +63,17 @@ function firstPixels(value: string): number {
   return Number.parseFloat(match[0])
 }
 
-function sliceFrom(source: string, marker: string, until: string): string {
-  const start = source.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = source.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return source.slice(start, end)
+const userEvent = { seq: 1, ts: "2026-01-02T03:04:05.000Z", type: "user_message", data: { text: "看日志" } }
+
+const agentEvent = { seq: 2, ts: "2026-01-02T03:04:06.000Z", type: "assistant_message", data: { text: "好" } }
+
+const errorEvent = { seq: 3, ts: "2026-01-02T03:04:07.000Z", type: "error", data: { message: "炸了" } }
+
+const clockOf = (row: { children: unknown[] }) => {
+  const clock = row.children[row.children.length - 1] as { tagName: string; className: string; textContent: string }
+  assert.equal(clock.className, "row-time", "the last child of the row is the clock line")
+  return clock
 }
-
-const buildRowSource = sliceFrom(appJs, "function buildRow(event)", "function recordOf(event)")
-
-const buildThinkingSource = sliceFrom(appJs, "function buildThinking()", "function setThinkingOpen(")
-
-const bootRowSource = sliceFrom(appJs, "function bootRow(index)", "function fillBootRows(")
 
 test("the timeline row is one track, so the message takes the row's whole width", () => {
   const row = ruleBody(css, ".row")
@@ -112,18 +111,29 @@ test("the clock is a line under the message, on its left edge, one space step be
   assert.doesNotMatch(time, /padding-top/, "a line under the body needs no leading of its own")
 })
 
-test("a user, an agent and a thinking row all append the clock after the body", () => {
-  for (const [name, source] of [
-    ["buildRow", buildRowSource],
-    ["buildThinking", buildThinkingSource],
-  ] as const) {
-    assert.match(source, /time\.className = "row-time"/, `${name} builds the clock line`)
-    assert.match(source, /row\.append\(body, time\)/, `${name} appends the body first and the clock under it`)
+test("a user, an agent and a thinking row all append the clock after the body", async () => {
+  const app = await loadApp()
+  for (const event of [userEvent, agentEvent, errorEvent]) {
+    const record = app.buildRow(event)
+    assert.ok(record, `${event.type} builds a row`)
+    assert.equal(record.el.children.length, 2, "the row holds a body and a clock, nothing else")
+    assert.equal(record.el.children[0].className, "row-body", "the message body comes first")
+    const clock = clockOf(record.el)
+    assert.equal(clock.tagName, "TIME", `${event.type} builds the clock as a time element`)
+    assert.equal(clock.textContent, (record.el.children[1] as { textContent: string }).textContent)
   }
+  const thinking = app.buildThinking()
+  assert.equal(thinking.row.children.length, 2)
+  assert.equal(thinking.row.children[0].className, "row-body")
+  clockOf(thinking.row)
   assert.doesNotMatch(appJs, /row\.append\(time, body\)/, "a clock appended before the body paints above the message")
 })
 
-test("the boot skeleton draws its bars first and the clock's bar under them", () => {
-  assert.match(bootRowSource, /row\.append\(body, el\("span", "skeleton-line"\)\)/)
-  assert.doesNotMatch(bootRowSource, /row\.appendChild\(el\("span", "skeleton-line"\)\)/)
+test("the boot skeleton draws its bars first and the clock's bar under them", async () => {
+  const app = await loadApp()
+  const row = app.bootRow(0)
+  assert.equal(row.children.length, 2, "the placeholder row is a bar stack and a clock bar")
+  assert.equal(row.children[0].className, "skeleton-lines")
+  assert.equal(row.children[1].className, "skeleton-line")
+  assert.equal(row.children[1].children.length, 0, "the clock bar is a leaf appended to the row, not a stack of its own")
 })
