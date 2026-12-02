@@ -335,7 +335,7 @@ function sliceFrom(marker: string, until: string): string {
 }
 
 const waitFormat = new Function(
-  `${sliceFrom("function formatQueueWait(ms) {", "async function request")}\nreturn { formatQueueWait, queueWaitLabel }`,
+  `${sliceFrom("function formatQueueWait(ms) {", "export {")}\nreturn { formatQueueWait, queueWaitLabel }`,
 )() as {
   formatQueueWait: (ms: number) => string
   queueWaitLabel: (job: { state?: string; queuedMs?: number | null }) => string
