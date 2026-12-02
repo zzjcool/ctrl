@@ -13,11 +13,15 @@ const SPECIFIER_PATTERNS = [
   /\bimport\s*["']([^"']+)["']/g,
 ]
 
-function listTsFiles(dir: string, out: string[] = []): string[] {
+function listSourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) listTsFiles(full, out)
-    else if (entry.isFile() && full.endsWith(".ts")) out.push(full)
+    if (entry.isDirectory()) {
+      if (entry.name === "vendor") continue
+      listSourceFiles(full, out)
+    } else if (entry.isFile() && (full.endsWith(".ts") || full.endsWith(".js"))) {
+      out.push(full)
+    }
   }
   return out
 }
@@ -36,7 +40,13 @@ function localSpecifiers(source: string): string[] {
 
 function resolveLocal(fromFile: string, spec: string): string | undefined {
   const base = path.resolve(path.dirname(fromFile), spec)
-  for (const candidate of [base, `${base}.ts`, path.join(base, "index.ts")]) {
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.js`,
+    path.join(base, "index.ts"),
+    path.join(base, "index.js"),
+  ]) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate
   }
   return undefined
@@ -241,8 +251,8 @@ function describeDrift(before: CycleBaselineEntry, after: CycleComponent): strin
   return lines.join("\n")
 }
 
-test("src import cycles match the pinned baseline, which may only shrink", () => {
-  const files = listTsFiles(srcDir).sort()
+test("src import cycles across ts and js match the pinned baseline, which may only shrink", () => {
+  const files = listSourceFiles(srcDir).sort()
   assert.ok(files.length > 0)
   const graph = buildGraph(files)
   const cycles = findCycles(graph)
@@ -296,6 +306,6 @@ test("jobs logic reaches the settings registry only through the limits leaf", ()
   )
   assert.deepEqual(fromJobs, ["../jobs/limits.ts"])
 
-  const limitsDeps = buildGraph([...listTsFiles(srcDir).sort()]).get(limitsFile) ?? []
+  const limitsDeps = buildGraph([...listSourceFiles(srcDir).sort()]).get(limitsFile) ?? []
   assert.deepEqual(limitsDeps, [])
 })
