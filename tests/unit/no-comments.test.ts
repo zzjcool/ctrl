@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -67,6 +69,28 @@ test("src and tests contain no comments", () => {
   const hits = scanTree([path.join(repoRoot, "src"), path.join(repoRoot, "tests")])
   const report = hits.map((hit) => `${hit.file}:${hit.line} ${hit.text.replace(/\s+/g, " ")}`).join("\n")
   assert.deepEqual(hits, [], report)
+})
+
+test("the scan covers every file we write and never a vendor directory", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ctrl-no-comments-"))
+  try {
+    mkdirSync(path.join(root, "web", "vendor"), { recursive: true })
+    writeFileSync(path.join(root, "web", "app.js"), "const a = 1\n")
+    writeFileSync(path.join(root, "web", "vendor", "third-party.js"), "// shipped by somebody else\nconst b = 2\n")
+    assert.deepEqual(
+      scanTree([root]),
+      [],
+      "the one comment in the tree is vendored, and vendored code is not ours to police",
+    )
+    writeFileSync(path.join(root, "web", "app.js"), "const a = 1 // ours\n")
+    assert.deepEqual(
+      scanTree([root]).map((hit) => `${path.relative(root, hit.file)}:${hit.line} ${hit.text}`),
+      [`${path.join("web", "app.js")}:1 ours`],
+      "a comment we write is still reported while the vendored one stays out of scope",
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("css only treats block comments as comments", () => {

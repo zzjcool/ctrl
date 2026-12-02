@@ -710,6 +710,16 @@ body {
   font-weight: 620;
 }
 
+.row-body .prose img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-height: var(--clamp-media);
+  max-width: min(100%, 320px);
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
 .disclosure {
   min-width: 0;
 }
