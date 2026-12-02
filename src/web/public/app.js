@@ -4754,8 +4754,7 @@ function applyStreamTurn(data) {
   const wasRunning = Boolean(state.turn && state.turn.running)
   applyTurn(turn)
   if (wasRunning && !(state.turn && state.turn.running) && state.partialEl) partialHold.hold()
-  syncPartial()
-  syncThinking()
+  syncRunPanel()
   updateHead()
   updateComposer()
   if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
@@ -4777,8 +4776,9 @@ function applyStreamFrame(frame) {
     return
   }
   if (frame.topic === "turn.state") {
+    const wasRunning = Boolean(state.turn && state.turn.running)
     applyStreamTurn(payload)
-    schedulePoll(POLL_CATCHUP_MS, true)
+    if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
     return
   }
   schedulePoll(POLL_CATCHUP_MS, true)
