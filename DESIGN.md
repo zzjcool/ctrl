@@ -133,6 +133,20 @@ is the page (§1). §1.1 already strips its border, its shadow and its blur at t
 corner on a fill is the drawer's shape drawn around a box that no longer floats, and the rung has to
 move with the material or the corner claims an elevation nothing else in the rule provides.
 
+Above 620px the composer rests as one line while it holds nothing. The field and its toolbar share
+the field's band — the toolbar beside the field, not under it — and the send control rests as the
+image control's own 40px square, its arrow alone; the label is not removed, it is clipped, so the
+control still says 发送 to anything that reads it rather than looks at it. The moment the field holds
+text, or an image is dragged over it, the box unfolds into the three bands: the box grows by the
+toolbar's height, the image control travels to the band's left end, and the send control widens to
+name itself. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
+measured and interpolated, the controls travel by transform from where the line kept them, and the
+send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
+its `transition: none` (§1.1) and the unfold happens in one step; below 621px the composer stays
+three bands whether or not it holds anything, because the phone field has no width to share. The
+resting shape is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite
+of them.
+
 20 is the one rung added for the phone sheet (`--radius-sheet`). It is not 16 because the sheet is
 full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
 than as a page that slid up from off-screen, and the grip that sits 8px under the edge needs the
@@ -456,7 +470,7 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 5. Motion has three registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
    changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
    `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a
-   disclosure growing its row track. `--motion-slow` (240ms) is a block arriving in the transcript —
+   disclosure growing its row track, the composer unfolding from one line into its bands. `--motion-slow` (240ms) is a block arriving in the transcript —
    the paragraph a reply starts writing, the list it grows into, the card a fence becomes. A block is
    a large thing landing on a page that was still, so it takes the longest of the three and it wears
    `--ease-out`, the curve that decelerates into its resting place; the two control registers keep

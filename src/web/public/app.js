@@ -9,6 +9,7 @@ import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
+import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
 
 const API_ROOT = "/api"
@@ -4472,9 +4473,12 @@ function autosize() {
   const next = Math.min(input.scrollHeight || 0, MAX_INPUT_HEIGHT)
   input.style.height = `${next}px`
   input.style.overflowY = (input.scrollHeight || 0) > MAX_INPUT_HEIGHT ? "auto" : "hidden"
+  composerShape.sync()
 }
 
 const narrowViewport = window.matchMedia("(max-width: 620px)")
+
+const composerShape = mountComposerShape(els, revealReducedMotion)
 
 narrowViewport.addEventListener("change", () => {
   updateComposer()
