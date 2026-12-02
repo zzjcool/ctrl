@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 const icons = readFileSync(path.join(repoRoot, "src/web/public/icons.js"), "utf8")
 
 const iconMarkup = (name: string, className?: string): string =>

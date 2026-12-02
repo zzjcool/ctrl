@@ -1,10 +1,8 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, beforeEach, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { reconcileOrphanedJobs } from "../../src/jobs/reconcile.ts"
 import { JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import {
@@ -22,8 +20,7 @@ import {
 import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+import { appSources } from "./app-source.ts"
 
 const fakePiSource = `#!/bin/sh
 sleep "\${QUEUE_WAIT_SLEEP:-0}"
@@ -327,7 +324,7 @@ test("a running job and an exited job answer with exactly the same keys", async 
   assert.equal(exitedSummary.queuedMs, 120_000)
 })
 
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)

@@ -6,10 +6,11 @@ import type { TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { ESCAPE_ORDER, NARROW_BREAKPOINT_PX, createSideMenuState, nextEscapeTarget } from "../../src/web/public/side-menu.js"
 import type { SideMenuStateOptions } from "../../src/web/public/side-menu.js"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string) => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
-const appJs = read("app.js")
+const appJs = appSources()
 const html = read("index.html")
 const styles = read("styles.css")
 const sideMenuJs = read("side-menu.js")

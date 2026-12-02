@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 function buttonAt(source: string, id: string): { start: number; end: number; markup: string } {
   const at = source.indexOf(`id="${id}"`)

@@ -1,12 +1,9 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
+import { appSources } from "./app-source.ts"
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 const iconMarkup = (name: string, className?: string): string =>
   `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`

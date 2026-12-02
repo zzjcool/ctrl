@@ -5,13 +5,14 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { SETTING_SPECS } from "../../src/settings/registry.ts"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string) => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
 const html = read("index.html")
 const css = read("styles.css").replace(/\/\*[\s\S]*?\*\//g, "")
 const themeSource = read("theme.js")
-const appSource = read("app.js")
+const appSource = appSources()
 
 const THEME_KEY = "ctrl-theme"
 

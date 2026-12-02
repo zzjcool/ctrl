@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 const appCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 
 interface Harness {

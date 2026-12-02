@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   getFocus,
@@ -30,6 +29,7 @@ import {
   schedulerWorkerTask,
 } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps, SchedulerDispatchPath } from "../../src/server/scheduler.ts"
+import { appSources } from "./app-source.ts"
 
 const NOW = Date.parse("2026-11-26T09:00:00.000Z")
 
@@ -467,9 +467,7 @@ function assertFocusRef(item: FocusItem): BlockedRef {
   return ref
 }
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 function constSource(head: string): string {
   const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)

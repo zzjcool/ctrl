@@ -1,14 +1,10 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { TIMELINE_WINDOW, pruneTimeline, timelineLimit } from "../../src/web/public/timeline-window.js"
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+import { appSources } from "./app-source.ts"
 
 function appSource(): string {
-  return readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+  return appSources()
 }
 
 interface Row {
