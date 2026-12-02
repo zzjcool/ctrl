@@ -1,0 +1,563 @@
+import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
+import { SETTINGS_API } from "./constants.js"
+import { el } from "./web-utils.js"
+import { messageOf, request } from "./api.js"
+import { state, els } from "./store.js"
+
+let closeSettingsDrawer = () => {}
+
+const SETTING_BLOCKS = [
+  { id: "model", label: "模型与推理" },
+  { id: "memory", label: "记忆与召回" },
+  { id: "jobs", label: "并发与任务" },
+  { id: "automation", label: "自动调度" },
+  { id: "appearance", label: "外观" },
+]
+
+const SETTING_BLOCK_OTHER = { id: "other", label: "其他" }
+
+const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
+
+function readSetting(raw) {
+  const setting = {
+    key: String(raw && raw.key !== undefined ? raw.key : ""),
+    group: String(raw && raw.group !== undefined ? raw.group : ""),
+    block: String(raw && raw.block !== undefined ? raw.block : ""),
+    tier: String(raw && raw.tier !== undefined ? raw.tier : "basic"),
+    kind: String(raw && raw.kind !== undefined ? raw.kind : "string"),
+    value: raw ? raw.value : undefined,
+    fallback: raw ? raw.fallback : undefined,
+    label: String(raw && raw.label !== undefined ? raw.label : ""),
+    notes: String(raw && raw.notes !== undefined ? raw.notes : ""),
+    overridden: Boolean(raw && raw.overridden === true),
+    restartRequired: Boolean(raw && raw.restartRequired === true),
+    valueUnknown: Boolean(raw && raw.valueUnknown === true),
+  }
+  if (raw && typeof raw.min === "number") setting.min = raw.min
+  if (raw && typeof raw.max === "number") setting.max = raw.max
+  if (raw && Array.isArray(raw.options)) setting.options = raw.options.map((option) => String(option))
+  if (raw && typeof raw.unit === "string" && raw.unit !== "") setting.unit = raw.unit
+  return setting
+}
+
+function settingOf(key) {
+  return state.settings.find((setting) => setting.key === key) || null
+}
+
+function settingText(value) {
+  if (value === null || value === undefined) return "—"
+  return String(value)
+}
+
+function settingDraft(setting) {
+  const raw = state.settingsDrafts[setting.key]
+  return raw === undefined ? settingText(setting.value) : raw
+}
+
+function settingDirty(setting) {
+  return settingDraft(setting) !== settingText(setting.value)
+}
+
+function settingAtFallback(setting) {
+  return settingDraft(setting) === settingText(setting.fallback)
+}
+
+function settingBounds(setting) {
+  const hasMin = typeof setting.min === "number"
+  const hasMax = typeof setting.max === "number"
+  if (hasMin && hasMax) return `${setting.min} – ${setting.max}`
+  if (hasMin) return `≥ ${setting.min}`
+  if (hasMax) return `≤ ${setting.max}`
+  return ""
+}
+
+function settingPatch(setting, raw) {
+  if (setting.kind !== "int") return raw
+  if (String(raw).trim() === "") return null
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return null
+  return Math.trunc(parsed)
+}
+
+const settingsAppliedHooks = []
+
+function onSettingsApplied(hook) {
+  settingsAppliedHooks.push(hook)
+}
+
+function notifySettingsApplied() {
+  for (const hook of settingsAppliedHooks) hook(state.settings)
+}
+
+function applySettingsPayload(data) {
+  if (data && Array.isArray(data.settings)) state.settings = data.settings.map(readSetting)
+  if (data && Array.isArray(data.clamped)) state.settingsClamped = data.clamped
+  notifySettingsApplied()
+}
+
+function settingsClampText(clamp) {
+  const setting = settingOf(clamp.key)
+  const name = setting && setting.label ? setting.label : String(clamp.key)
+  return `${name} 超出范围，已调整为 ${clamp.applied}`
+}
+
+function renderSettingsFeedback() {
+  if (!els.settingsError || !els.settingsClamped) return
+  els.settingsError.hidden = state.settingsError === ""
+  els.settingsError.textContent = state.settingsError
+  els.settingsClamped.hidden = state.settingsClamped.length === 0
+  els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
+}
+
+const SETTING_NOTES_PHONE = "(max-width: 900px)"
+
+let settingsNotesRows = []
+
+function settingsNotesPhone() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
+  return window.matchMedia(SETTING_NOTES_PHONE).matches
+}
+
+function settingNotesClips(text) {
+  const scroll = text.scrollHeight
+  const client = text.clientHeight
+  if (typeof scroll !== "number" || typeof client !== "number") return true
+  if (scroll <= 0 || client <= 0) return true
+  return scroll > client + 1
+}
+
+function settingsNotesFit() {
+  const phone = settingsNotesPhone()
+  for (const entry of settingsNotesRows) {
+    if (phone && entry.mounted !== "notes") {
+      entry.wrap.append(entry.toggle)
+      entry.mounted = "notes"
+    } else if (!phone && entry.mounted === "notes" && typeof entry.meta.insertBefore === "function") {
+      entry.meta.insertBefore(entry.toggle, entry.meta.children[0] ?? null)
+      entry.mounted = "meta"
+    }
+    entry.sync()
+  }
+}
+
+function settingNotesEl(setting, toggle, meta) {
+  const wrap = el("div", "setting-notes-wrap")
+  const text = el("p", "setting-notes")
+  const notes = String(setting.notes ?? "").trim()
+  text.textContent = notes
+  const sync = () => {
+    const open = state.settingsNotesOpen[setting.key] === true
+    if (settingsNotesPhone()) {
+      wrap.hidden = notes === ""
+      text.classList.toggle("is-open", open)
+      toggle.hidden = notes === "" || !(open || settingNotesClips(text))
+    } else {
+      wrap.hidden = !open
+      toggle.hidden = notes === ""
+    }
+    toggle.textContent = open ? "收起" : "详情"
+    toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  }
+  toggle.addEventListener("click", () => {
+    state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
+    sync()
+  })
+  wrap.append(text)
+  settingsNotesRows.push({ wrap, text, toggle, meta, mounted: "meta", sync })
+  sync()
+  return wrap
+}
+
+function settingControlEl(setting, onChange) {
+  const draft = settingDraft(setting)
+  if (setting.kind === "enum" && Array.isArray(setting.options)) {
+    const select = el("select", "setting-input setting-select")
+    const options = setting.options.slice()
+    if (draft !== "" && !options.includes(draft)) options.push(draft)
+    for (const option of options) {
+      const node = el("option")
+      node.value = option
+      node.textContent = option === draft && setting.valueUnknown === true ? `${option}（当前值已不可用）` : option
+      select.append(node)
+    }
+    select.value = draft
+    select.addEventListener("change", () => {
+      state.settingsDrafts[setting.key] = select.value
+      onChange()
+    })
+    return select
+  }
+  const input = el("input", "setting-input setting-number")
+  input.type = setting.kind === "int" ? "number" : "text"
+  if (setting.kind === "int") {
+    if (typeof setting.min === "number") {
+      input.min = String(setting.min)
+      input.setAttribute("min", String(setting.min))
+    }
+    if (typeof setting.max === "number") {
+      input.max = String(setting.max)
+      input.setAttribute("max", String(setting.max))
+    }
+  }
+  input.value = draft
+  input.addEventListener("input", () => {
+    state.settingsDrafts[setting.key] = input.value
+    onChange()
+  })
+  return input
+}
+
+function settingRowEl(setting) {
+  const row = el("div", "setting-row")
+  row.dataset.key = setting.key
+  row.dataset.block = setting.block
+  row.dataset.tier = setting.tier
+
+  const main = el("div", "setting-main")
+  const head = el("div", "setting-head")
+  head.append(el("span", "setting-label", setting.label))
+  main.append(head)
+
+  const save = el("button", "btn-setting-save", "保存")
+  save.type = "button"
+
+  const control = el("div", "setting-control")
+  control.append(settingControlEl(setting, () => { syncActions() }))
+  main.append(control)
+  row.append(main)
+
+  const bounds = settingBounds(setting)
+  const more = el("button", "setting-more")
+  more.type = "button"
+  const meta = el("span", "setting-meta")
+  meta.append(more)
+  if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
+  if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
+  const fallback = el("span", "setting-default", `默认 ${settingText(setting.fallback)}`)
+  meta.append(fallback)
+  if (setting.restartRequired === true) meta.append(el("span", "setting-badge is-warn", "需重启"))
+  if (setting.valueUnknown === true) meta.append(el("span", "setting-badge is-warn", "当前值已不可用"))
+  if (setting.overridden === true) meta.append(el("span", "setting-badge", "已改"))
+
+  const reset = el("button", "btn-setting-reset", "恢复默认")
+  reset.type = "button"
+  save.addEventListener("click", () => {
+    void saveSetting(setting.key)
+  })
+  reset.addEventListener("click", () => {
+    void resetSetting(setting.key)
+  })
+
+  function syncActions() {
+    const dirty = settingDirty(setting)
+    const atFallback = settingAtFallback(setting)
+    save.hidden = !dirty
+    reset.hidden = atFallback && !dirty
+    reset.classList.toggle("is-idle", dirty && atFallback)
+    fallback.hidden = atFallback
+  }
+
+  const bar = el("div", "setting-bar")
+  bar.append(meta, save, reset)
+  row.append(bar)
+
+  row.append(settingNotesEl(setting, more, meta))
+  syncActions()
+  return row
+}
+
+let settingsAdvancedControl = null
+
+function settingsAdvancedStored() {
+  try {
+    return window.localStorage.getItem(SETTINGS_ADVANCED_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
+function settingsAdvancedSave(open) {
+  try {
+    if (open) window.localStorage.setItem(SETTINGS_ADVANCED_KEY, "1")
+    else window.localStorage.removeItem(SETTINGS_ADVANCED_KEY)
+  } catch {}
+}
+
+function settingsTierShown(tier) {
+  return tier !== "advanced" || state.settingsAdvanced === true
+}
+
+const SETTINGS_FOLDS_KEY = "ctrl-settings-folds"
+
+function settingsFoldedList() {
+  const folds = state.settingsFolded
+  return Array.isArray(folds) ? folds : []
+}
+
+function settingsFolded(blockId) {
+  return settingsFoldedList().includes(blockId)
+}
+
+function settingsFoldsLoad() {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_FOLDS_KEY)
+    state.settingsFolded = raw === null || raw === "" ? [] : raw.split(",")
+  } catch {
+    state.settingsFolded = []
+  }
+}
+
+function settingsFoldsSave(folds) {
+  try {
+    if (folds.length === 0) window.localStorage.removeItem(SETTINGS_FOLDS_KEY)
+    else window.localStorage.setItem(SETTINGS_FOLDS_KEY, folds.join(","))
+  } catch {}
+}
+
+function settingsFoldToggle(blockId) {
+  const folds = settingsFoldedList()
+  const next = folds.includes(blockId) ? folds.filter((id) => id !== blockId) : [...folds, blockId]
+  state.settingsFolded = next
+  settingsFoldsSave(next)
+  settingsApplyTier()
+}
+
+function settingsBlockOf(setting) {
+  for (const block of SETTING_BLOCKS) {
+    if (block.id === setting.block) return block
+  }
+  return SETTING_BLOCK_OTHER
+}
+
+function settingsAdvancedSync() {
+  const button = settingsAdvancedControl
+  if (button === null) return
+  const open = state.settingsAdvanced === true
+  button.textContent = `${settingsShownCount()} 项 · ${open ? "隐藏高级配置" : "显示高级配置"}`
+  button.setAttribute("aria-pressed", open ? "true" : "false")
+}
+
+function settingsShownCount() {
+  return state.settingsAdvanced === true ? state.settings.length : state.settings.filter((setting) => settingsTierShown(setting.tier)).length
+}
+
+function settingsAdvancedEl() {
+  if (settingsAdvancedControl === null) {
+    const button = el("button", "settings-advanced")
+    button.type = "button"
+    button.setAttribute("aria-controls", "settings-body")
+    button.addEventListener("click", () => {
+      state.settingsAdvanced = state.settingsAdvanced !== true
+      settingsAdvancedSave(state.settingsAdvanced)
+      settingsApplyTier()
+    })
+    settingsAdvancedControl = button
+  }
+  settingsAdvancedSync()
+  return settingsAdvancedControl
+}
+
+function settingsApplyTier() {
+  settingsAdvancedSync()
+  const body = els.settingsBody
+  if (!body) return
+  for (const section of body.children) {
+    if (section.dataset.block === undefined) continue
+    const folded = settingsFolded(section.dataset.block)
+    let allowed = 0
+    for (const row of section.children) {
+      const tier = row.dataset.tier
+      if (tier === undefined) continue
+      const open = settingsTierShown(tier)
+      row.hidden = !open || folded
+      if (open) allowed += 1
+    }
+    const title = section.children[0]
+    const count = title === undefined ? undefined : [...title.children].find((node) => node.dataset.count === "1")
+    if (count !== undefined) count.textContent = String(allowed)
+    const toggle = title === undefined ? undefined : [...title.children].find((node) => node.dataset.toggle === "1")
+    if (toggle !== undefined) {
+      toggle.textContent = folded ? "展开" : "收起"
+      toggle.setAttribute("aria-expanded", folded ? "false" : "true")
+    }
+    section.hidden = allowed === 0
+  }
+  settingsNotesFit()
+}
+
+function renderSettings() {
+  renderSettingsFeedback()
+  const body = els.settingsBody
+  if (!body) return
+  const tools = els.settingsTools ?? body
+  settingsNotesRows = []
+  body.replaceChildren()
+  tools.replaceChildren(settingsAdvancedEl())
+  for (const block of [...SETTING_BLOCKS, SETTING_BLOCK_OTHER]) {
+    const items = state.settings.filter((setting) => settingsBlockOf(setting).id === block.id)
+    if (items.length === 0) continue
+    const section = el("section", "settings-group")
+    section.dataset.block = block.id
+    const title = el("h3", "settings-group-title")
+    title.append(el("span", "settings-group-name", block.label))
+    const count = el("span", "settings-group-count", String(items.length))
+    count.dataset.count = "1"
+    title.append(count)
+    const fold = el("button", "settings-group-fold")
+    fold.type = "button"
+    fold.dataset.toggle = "1"
+    fold.addEventListener("click", () => {
+      settingsFoldToggle(block.id)
+    })
+    title.append(fold)
+    section.append(title)
+    for (const setting of items) section.append(settingRowEl(setting))
+    body.append(section)
+  }
+  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
+  settingsApplyTier()
+}
+
+async function loadSettings() {
+  try {
+    applySettingsPayload(await request(SETTINGS_API))
+    state.settingsLoaded = true
+  } catch (error) {
+    state.settingsError = `设置拉不到：${messageOf(error)}`
+  }
+  renderSettings()
+}
+
+async function saveSetting(key) {
+  const setting = settingOf(key)
+  if (!setting || state.settingsBusy) return
+  const value = settingPatch(setting, settingDraft(setting))
+  state.settingsError = ""
+  state.settingsClamped = []
+  if (value === null) {
+    state.settingsError = "请输入数字"
+    renderSettingsFeedback()
+    return
+  }
+  state.settingsBusy = true
+  renderSettingsFeedback()
+  try {
+    applySettingsPayload(await request(SETTINGS_API, { method: "POST", body: { values: { [key]: value } } }))
+    delete state.settingsDrafts[key]
+  } catch (error) {
+    state.settingsError = error && error.status === 400 ? messageOf(error) : "保存失败，请重试"
+    applySettingsPayload(error ? error.data : undefined)
+  } finally {
+    state.settingsBusy = false
+  }
+  renderSettings()
+}
+
+async function resetSetting(key) {
+  const setting = settingOf(key)
+  if (!setting || state.settingsBusy) return
+  state.settingsBusy = true
+  state.settingsError = ""
+  state.settingsClamped = []
+  renderSettingsFeedback()
+  try {
+    const data = await request(`${SETTINGS_API}?key=${encodeURIComponent(key)}`, { method: "DELETE" })
+    const list = data && Array.isArray(data.settings) ? data.settings.map(readSetting) : []
+    const replaced = new Map(list.map((item) => [item.key, item]))
+    state.settings = state.settings.map((item) => replaced.get(item.key) || item)
+    delete state.settingsDrafts[key]
+    notifySettingsApplied()
+  } catch (error) {
+    state.settingsError = error && error.status === 400 ? messageOf(error) : "恢复失败，请重试"
+  } finally {
+    state.settingsBusy = false
+  }
+  renderSettings()
+}
+
+let settingsInlineMedia = null
+
+function settingsInlineQuery() {
+  if (settingsInlineMedia === null && typeof window.matchMedia === "function") {
+    settingsInlineMedia = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
+  }
+  return settingsInlineMedia
+}
+
+function settingsInline() {
+  const query = settingsInlineQuery()
+  return query !== null && query.matches === true
+}
+
+function settingsA11y(inline) {
+  const drawer = els.settingsDrawer
+  if (drawer) {
+    if (inline) {
+      drawer.removeAttribute("role")
+      drawer.removeAttribute("aria-modal")
+    } else {
+      drawer.setAttribute("role", "dialog")
+      drawer.setAttribute("aria-modal", "true")
+    }
+  }
+  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-controls", inline ? "settings-panel" : "settings-drawer")
+}
+
+function settingsViewMark(inline) {
+  const aside = els.aside
+  if (!aside) return
+  if (inline && state.settingsOpen === true) aside.setAttribute("data-view", "settings")
+  else aside.removeAttribute("data-view")
+}
+
+function settingsMount() {
+  const panel = els.settingsPanel
+  if (!panel) return
+  const inline = settingsInline()
+  const host = inline ? els.asideScroll : els.settingsSlot
+  if (host && panel.parentElement !== host) host.appendChild(panel)
+  settingsA11y(inline)
+  const expanded = state.settingsOpen === true ? "true" : "false"
+  panel.hidden = inline && state.settingsOpen !== true
+  if (els.settingsDrawer) els.settingsDrawer.hidden = inline || state.settingsOpen !== true
+  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", expanded)
+  settingsViewMark(inline)
+}
+
+function settingsBreakpoint() {
+  if (state.settingsOpen) closeSettingsDrawer()
+  settingsMount()
+}
+
+function watchSettingsMount() {
+  const query = settingsInlineQuery()
+  if (query === null) return
+  settingsMount()
+  if (typeof query.addEventListener === "function") query.addEventListener("change", settingsBreakpoint)
+}
+
+function settingsReveal() {
+  const panel = els.settingsPanel
+  const scroll = els.asideScroll
+  if (!panel || !scroll) return
+  const top = panel.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop
+  scroll.scrollTop = top > 0 ? top : 0
+}
+
+export {
+  onSettingsApplied,
+  settingsNotesFit,
+  settingsAdvancedStored,
+  settingsFoldsLoad,
+  renderSettings,
+  loadSettings,
+  settingsInline,
+  settingsViewMark,
+  settingsBreakpoint,
+  watchSettingsMount,
+  settingsReveal,
+}
+
+export function wireSettings(deps) {
+  ({ closeSettingsDrawer } = deps)
+}
