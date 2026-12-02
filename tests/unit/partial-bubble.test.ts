@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
-import { appSources, webModuleSource } from "./app-source.ts"
+import { appSources, webDir, webModuleSource } from "./app-source.ts"
 
 const appJs = appSources()
+const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -12,9 +15,18 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
+function sliceModule(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `reveal.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `reveal.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
 const partialSource = sliceFrom("const TURN_PHASES = {", "const FOCUS_RANK")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
+const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
 
 interface FakeNode {
   tag: string
@@ -257,7 +269,7 @@ function harness(): Harness {
     "scheduleStickToBottom",
     "invalidatePillAnchor",
     "iconMarkup",
-    `${arrivalSource}\n${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll, partialHold }`,
+    `${arrivalSource}\n${revealSource}\n${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll, partialHold }`,
   ) as (
     els: unknown,
     state: unknown,

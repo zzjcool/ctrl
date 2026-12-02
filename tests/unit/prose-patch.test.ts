@@ -4,21 +4,21 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
-import { appSources, webModuleSource } from "./app-source.ts"
+import { webDir, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = appSources()
+const proseModule = readFileSync(path.join(webDir, "prose.js"), "utf8")
 const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
+function sliceFrom(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `prose.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `prose.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
 }
 
-const proseSource = sliceFrom("function renderProse(container, rawText)", "\nconst ARG_PRIORITY")
+const proseSource = sliceFrom(proseModule, "function renderProse(container, rawText)", "\nexport {")
 
 const VOID = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
 

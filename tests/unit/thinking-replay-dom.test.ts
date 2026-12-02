@@ -2,9 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
 import { proseArrive } from "../../src/web/public/arrival.js"
-import { appSources } from "./app-source.ts"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { appSources, webDir } from "./app-source.ts"
 
 const appJs = appSources()
+const proseModule = readFileSync(path.join(webDir, "prose.js"), "utf8")
 
 const iconMarkup = (name: string, className?: string): string =>
   `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`
@@ -154,7 +157,15 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const renderProseSource = sliceFrom("function renderProse(container, rawText)", "\nconst ARG_PRIORITY")
+function sliceModule(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `prose.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `prose.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
+const renderProseSource = sliceModule(proseModule, "function renderProse(container, rawText)", "\nexport {")
 const thinkingSource = sliceFrom("const THINKING_LABEL_LIVE", "\nfunction settleThinking()")
 const buildRowSource = sliceFrom("function buildRow(event)", "\nfunction recordOf(event)")
 
