@@ -32,10 +32,14 @@ export interface FakeElement {
   hasAttribute: (name: string) => boolean
   addEventListener: (type: string, handler: Handler) => void
   removeEventListener: (type: string, handler: Handler) => void
+  querySelector: (selector: string) => FakeElement | null
+  querySelectorAll: (selector: string) => FakeElement[]
   appendChild: (child: unknown) => unknown
   append: (...nodes: unknown[]) => void
   replaceChildren: (...nodes: unknown[]) => void
   lastElementChild: FakeElement | null
+  parentElement: FakeElement | null
+  childElementCount: number
 }
 
 function realClassList(element: FakeElement): FakeClassList {
@@ -145,7 +149,7 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
       }
     },
     remove: () => {
-      const parent = element.parentElement
+      const parent: FakeElement | null = element.parentElement
       if (!parent) return
       parent.children = parent.children.filter((child) => child !== element)
       element.parentElement = null
@@ -164,8 +168,9 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
     querySelector: (selector: string) => findClass(element, selector),
     querySelectorAll: (selector: string) => {
       const found: FakeElement[] = []
-      for (const child of element.children) {
-        if (!isElement(child)) continue
+      for (const entry of element.children) {
+        if (!isElement(entry)) continue
+        const child: FakeElement = entry
         if (matchClass(child, selector)) found.push(child)
         found.push(...(child.querySelectorAll(selector) as FakeElement[]))
       }
@@ -185,6 +190,7 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
     closest: () => null,
     firstElementChild: null,
     lastElementChild: null,
+    childElementCount: 0,
     nextElementSibling: null,
     parentElement: null,
   }

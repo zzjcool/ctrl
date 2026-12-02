@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { ensureElement, fakeElement, loadApp, resetWrites, watchLog, watchWrites } from "./app-module.ts"
+import { ensureElement, fakeElement, loadApp, resetWrites, watchLog, watchWrites, type FakeElement } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -95,7 +95,7 @@ test("the boot skeleton hangs over the timeline from outside the scroller", asyn
   app.mountBootSkeleton()
   assert.equal(host.children.length, 2, "the placeholder is the timeline's next sibling, not its child")
   assert.equal(timeline.children.length, 0, "a placeholder inside the scroller scrolls away with the pin")
-  const box = host.children[1]
+  const box = host.children[1] as FakeElement
   assert.equal(box.className, "boot-skeleton")
   app.clearBootSkeleton()
   assert.equal(timeline.parentElement, host, "the timeline stays where it was")
@@ -163,12 +163,12 @@ test("every bar in the boot skeleton is a skeleton line with a spoken label", as
   const { timeline, host } = stage()
   timeline.clientHeight = 0
   app.mountBootSkeleton()
-  const box = host.children[1]
-  const rows = box.children[0]
+  const box = host.children[1] as FakeElement
+  const rows = box.children[0] as FakeElement
   assert.equal(rows.className, "boot-skeleton-rows")
   assert.ok(rows.children.length >= 1)
-  for (const placeholder of rows.children) assert.equal(placeholder.className, "boot-row")
-  const label = box.children[1]
+  for (const placeholder of rows.children) assert.equal((placeholder as FakeElement).className, "boot-row")
+  const label = box.children[1] as FakeElement
   assert.equal(label.className, "skeleton-label")
   assert.equal(label.textContent, "正在读取会话", "the placeholder says what the wait is about")
 })
@@ -190,7 +190,7 @@ test("the boot skeleton fills the first screen and stops at a bounded row count"
   const { timeline, host } = stage()
   timeline.clientHeight = 114
   app.mountBootSkeleton()
-  const rowsBox = host.children[1].children[0]
+  const rowsBox = (host.children[1] as FakeElement).children[0] as FakeElement
   assert.equal(rowsBox.className, "boot-skeleton-rows")
 })
 
