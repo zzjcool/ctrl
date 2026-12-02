@@ -326,7 +326,21 @@ function measurementOf(reply) {
   }
 }
 
-async function measureWidth(devtools, opts, width) {
+async function setAuthCookie(devtools, opts, width, cookie, sessionId) {
+  let reply
+  try {
+    reply = await devtools.send(
+      "Network.setCookie",
+      { name: cookie.name, value: cookie.value, url: opts.url, path: "/", httpOnly: true, sameSite: "Strict" },
+      sessionId,
+    )
+  } catch (error) {
+    throw new Error(`could not set the auth cookie on the ${width}px page: ${errorMessage(error)}`)
+  }
+  if (reply.success !== true) throw new Error(`could not set the auth cookie on the ${width}px page: devtools did not confirm the cookie`)
+}
+
+async function measureWidth(devtools, opts, width, cookie = null) {
   const { targetId, sessionId } = await devtools.createTarget("about:blank")
   const capture = collectConsole(devtools, sessionId)
   try {
@@ -337,6 +351,7 @@ async function measureWidth(devtools, opts, width) {
       { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
       sessionId,
     )
+    if (cookie !== null) await setAuthCookie(devtools, opts, width, cookie, sessionId)
     const navigation = await devtools.send("Page.navigate", { url: opts.url }, sessionId)
     const errorText = String(navigation.errorText ?? "")
     if (errorText !== "") throw new Error(`navigation to ${opts.url} failed: ${errorText}`)
@@ -400,22 +415,13 @@ async function run() {
     spawnFailure = errorMessage(error)
   })
   const devtools = new Devtools()
+  let cookie = null
   try {
     const socketUrl = await waitForDevtools(port, DEVTOOLS_TIMEOUT_MS, () => (spawnFailure !== "" ? spawnFailure : chrome.exitCode))
     await devtools.open(socketUrl)
-    if (opts.token !== "") {
-      const cookie = await loginCookie(opts.url, opts.token)
-      await devtools.send("Network.setCookie", {
-        name: cookie.name,
-        value: cookie.value,
-        url: opts.url,
-        path: "/",
-        httpOnly: true,
-        sameSite: "Strict",
-      })
-    }
+    if (opts.token !== "") cookie = await loginCookie(opts.url, opts.token)
     const widths = []
-    for (const width of opts.widths) widths.push(await measureWidth(devtools, opts, width))
+    for (const width of opts.widths) widths.push(await measureWidth(devtools, opts, width, cookie))
     const report = buildReport(opts.url, new Date().toISOString(), widths)
     await writeFile(path.join(opts.out, "report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8")
     process.stdout.write(`${formatSummary(report)}\n`)
