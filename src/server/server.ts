@@ -60,8 +60,10 @@ import { git } from "../selfedit/git.ts"
 import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
 import { createProposalReviewer } from "../selfedit/reviewer.ts"
-import { SettingsError, getIntSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
+import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
+import { resolveModelsUri } from "../settings/remote-models.ts"
+import { startBackgroundLoops } from "./background-loops.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
@@ -1463,10 +1465,8 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     Number.isFinite(config.sweepIntervalMs) && (config.sweepIntervalMs ?? 0) > 0
       ? Math.floor(config.sweepIntervalMs as number)
       : DEFAULT_SWEEP_INTERVAL_MS
-  let sweepTimer: NodeJS.Timeout | undefined
-  sweepJobs(ctx)
-  sweepTimer = setInterval(() => sweepJobs(ctx), sweepIntervalMs)
-  sweepTimer.unref()
+  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
+  const loops = startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri)
   return {
     server,
     ctx,
@@ -1485,10 +1485,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.scheduler?.stop()
       setProposalFocusListener(undefined)
       ctx.stopSettingsPump?.()
-      if (sweepTimer !== undefined) {
-        clearInterval(sweepTimer)
-        sweepTimer = undefined
-      }
+      loops.stop()
       ctx.retryLoop?.stop()
       ctx.turnQueue?.clear()
       ctx.streams?.closeAll()
