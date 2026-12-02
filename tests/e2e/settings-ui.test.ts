@@ -163,7 +163,7 @@ const constantsSource = [
 const settingsSource = slice("function readSetting(raw)", "const BOOT_REVEAL_FALLBACK_MS")
 const helperSource = [
   slice("function el(tag, className, text)", "function sleep(ms)"),
-  slice("function messageOf(error)", "function numberOf(value)"),
+  slice("function messageOf(error)", "async function request"),
   slice("async function request(fullPath, options)", "function api(path, options)"),
 ].join("\n")
 
