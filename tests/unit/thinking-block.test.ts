@@ -10,6 +10,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const appJs = appSources()
 const icons = readFileSync(path.join(repoRoot, "src/web/public/icons.js"), "utf8")
+const thinkingModule = readFileSync(path.join(repoRoot, "src/web/public/thinking.js"), "utf8")
 
 const iconMarkup = (name: string, className?: string): string =>
   `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none"></svg></span>`
@@ -233,7 +234,15 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const thinkingSource = sliceFrom("const TURN_PHASES = {", "\nfunction buildPartial()")
+function sliceModule(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `thinking.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `thinking.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
+const thinkingSource = `${sliceFrom("const TURN_PHASES = {", "\nfunction buildPartial()")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 
@@ -982,7 +991,7 @@ test("a thinking delta reaches the block without waiting for a poll", () => {
   assert.match(deltaSource, /syncThinking\(\)/)
   assert.match(turnSource, /syncRunPanel\(\)/, "a phase frame refreshes the panel, the bubble and the block together")
   assert.match(applyTurnSource, /partialHold\.release\(/, "a new turn lets go of the answer the previous turn left on screen")
-  const syncSource = sliceFrom("function syncThinking()", "function buildPartial()")
+  const syncSource = sliceFrom("function syncThinking()", "\nexport {")
   assert.doesNotMatch(syncSource, /rowFollows/, "a placed block is never moved, so nothing has to ask what follows it")
   assert.match(syncSource, /if \(node\.row\.parentNode !== els\.rows\) \{\s*if \(anchor !== null\) els\.rows\.insertBefore\(node\.row, anchor\)/)
   assert.match(syncSource, /const answering = streamingText\(\) !== ""/, "only text the turn is writing now folds the block, not an answer held over")
