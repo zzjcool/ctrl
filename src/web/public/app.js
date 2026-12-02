@@ -8,60 +8,15 @@ import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
+import { API_ROOT, API, JOBS_API, FOCUS_API, QUESTIONS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, AGENT_SNAPSHOT_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { el, sleep, oneLine } from "./web-utils.js"
+import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
 
-const API_ROOT = "/api"
-
-const API = "/api/agent"
-
-const JOBS_API = "/api/jobs"
-
-const FOCUS_API = "/api/focus"
-const QUESTIONS_API = "/api/questions"
-const MEMORIES_API = "/api/memories"
-
-const PROPOSALS_API = "/api/proposals"
-const DEV_MODE_API = "/api/dev-mode"
-const SETTINGS_API = "/api/settings"
-const HEALTH_API = "/api/health"
-const UPLOAD_API = "/api/agent/images"
-const AUTH_STATUS_API = "/api/auth/status"
-const AUTH_LOGIN_API = "/api/auth/login"
-const AUTONOMY_API = "/api/autonomy"
-const TIMELINE_API = `${PROPOSALS_API}/timeline`
-const ROLLBACK_API = `${PROPOSALS_API}/rollback`
-
-const TAIL = 100
-const POLL_RUNNING_MS = 700
-const POLL_IDLE_MS = 2500
-
-const POLL_CATCHUP_MS = 60
-const OPTIMISTIC_USER_TTL_MS = 60_000
 const RESTICK_GAP_PX = 4
-const STICK_POLL_MS = 200
 const STICK_SLACK_PX = 24
-const JUMP_PILL_MIN_ROWS = 2
-const MAX_INPUT_HEIGHT = 200
-
-const FOCUS_MAX = 10
-
-const WORKER_TASK_CHARS = 40
-
-const MEMORY_LIMIT = 20
-
-const MEMORY_SEARCH_MS = 320
-
-const AGENT_SNAPSHOT_MS = 5000
-
-const PROPOSAL_TASK_CHARS = 60
-
-const PROPOSAL_DIFF_MAX_LINES = 3000
-
-const PROPOSAL_RESTART_MS = 800
-
-const PROPOSAL_HEALTH_MAX_TRIES = 150
 
 const PROPOSAL_TEST_KEYS = ["typecheck", "unit", "e2e", "contract"]
 
@@ -386,57 +341,6 @@ const els = {
   asideScroll: document.querySelector("#aside .aside-scroll"),
 }
 
-function el(tag, className, text) {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined && text !== null) node.textContent = String(text)
-  return node
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
-
-function skeletonLine() {
-  return el("span", "skeleton-line")
-}
-
-function logSkeleton(label) {
-  const box = el("span", "skeleton-lines")
-  for (let index = 0; index < 4; index += 1) box.appendChild(skeletonLine())
-  box.appendChild(el("span", "skeleton-label", label))
-  return box
-}
-
-function noteSkeleton(label) {
-  const box = el("p", "fence-note disclosure-label")
-  box.appendChild(skeletonLine())
-  box.appendChild(el("span", "skeleton-label", label))
-  return box
-}
-
-const BOOT_ROW_MIN = 3
-
-const BOOT_ROW_MAX = 16
-
-function bootRow(index) {
-  const row = el("div", "boot-row")
-  const body = el("div", "skeleton-lines")
-  const bars = 3 + (index % 3)
-  for (let count = 0; count < bars; count += 1) body.appendChild(skeletonLine())
-  row.append(body, el("span", "skeleton-line"))
-  return row
-}
-
-function fillBootRows(rows, height) {
-  const total = rows.getBoundingClientRect().height
-  const count = rows.childElementCount
-  const height0 = total / count
-  if (!(height0 > 0) || !(height > 0)) return
-  const wanted = Math.min(BOOT_ROW_MAX, Math.max(BOOT_ROW_MIN, Math.ceil(height / height0)))
-  while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
-}
-
 function mountBootSkeleton() {
   const host = els.timeline ? els.timeline.parentElement : null
   if (!host || host.querySelector(".boot-skeleton")) return
@@ -453,10 +357,6 @@ function clearBootSkeleton() {
   const host = els.timeline ? els.timeline.parentElement : null
   const box = host ? host.querySelector(".boot-skeleton") : null
   if (box) box.remove()
-}
-
-function oneLine(text) {
-  return String(text ?? "").replace(/\s+/g, " ").trim()
 }
 
 function messageOf(error) {
