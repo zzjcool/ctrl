@@ -9,15 +9,15 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const appJs = appSources()
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
-function bodyOf(name: string): string {
-  const start = appJs.indexOf(`function ${name}(`)
+function bodyOf(name: string, source = appJs): string {
+  const start = source.indexOf(`function ${name}(`)
   assert.ok(start >= 0, `app.js is missing ${name}()`)
-  const open = appJs.indexOf("{", start)
+  const open = source.indexOf("{", start)
   assert.ok(open > start, `${name}() has no body`)
   let depth = 0
-  for (let index = open; index < appJs.length; index += 1) {
-    if (appJs[index] === "{") depth += 1
-    else if (appJs[index] === "}") {
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1
+    else if (source[index] === "}") {
       depth -= 1
       if (depth === 0) return appJs.slice(open + 1, index)
     }
@@ -45,50 +45,59 @@ test("a counter ships as a dash, so the first frame measures nothing", () => {
   }
 })
 
-test("every counter paints its number only after its own source has arrived", () => {
+test("every rail counter paints through the guard that can say it does not know", () => {
   const guard = /^const countText = \(ready, value\) => \(ready \? String\(value\) : "—"\)$/m.exec(appJs)
-  assert.ok(guard, "the counters share one guard, so an unknown value cannot be spelled as a number")
+  assert.ok(guard, "the head counters share one guard, so an unknown value cannot be spelled as a number")
+  const railGuard = /value === null \? "—" : String\(value\)/.exec(appJs)
+  assert.ok(railGuard, "the rail counters share one guard, so a count the server could not read cannot be spelled as one")
+  assert.match(
+    bodyOf("updateHead"),
+    /els\.workers\.textContent = countText\(state\.workersLoaded,/,
+    "the head counter still paints only behind its own loaded flag",
+  )
+  const body = bodyOf("renderCounts")
   const sites: [string, RegExp][] = [
-    ["updateHead", /els\.workers\.textContent = countText\(state\.workersLoaded,/],
-    ["renderFocus", /els\.focusCount\.textContent = countText\(known,/],
-    ["renderWorkers", /els\.workerCount\.textContent = countText\(state\.workersLoaded,/],
-    ["renderProposals", /els\.proposalCount\.textContent = countText\(state\.proposalsLoaded,/],
+    ["inbox", /els\.inboxCount\.textContent = countLabel\(view\.inbox\)/],
+    ["focus", /els\.focusCount\.textContent = countLabel\(view\.focus\)/],
+    ["workers", /els\.workerCount\.textContent = countLabel\(view\.workers\)/],
+    ["changes", /els\.proposalCount\.textContent = countLabel\(view\.changes\)/],
   ]
   for (const [name, shape] of sites) {
-    const body = bodyOf(name)
-    assert.match(
-      body,
-      shape,
-      `${name}() must paint its counter through countText behind that counter's own loaded flag, or an unmeasured value is rendered as a number`,
-    )
-    assert.doesNotMatch(
-      body,
-      /textContent = String\(Math\.max\(0,/,
-      `${name}() still formats a counter straight into the DOM, so a source that has not arrived renders 0`,
-    )
+    assert.match(body, shape, `${name} must paint through countLabel, so a count nobody measured is a dash`)
   }
-})
-
-test("the focus counter shows the snapshot until its own list lands", () => {
-  const body = bodyOf("renderFocus")
   assert.match(
     body,
-    /const count = state\.focusOpen !== null && \(!state\.focusLoaded \|\| state\.focusError\) \? state\.focusOpen : visible\.length/,
-    "while the focus list is not authoritative the snapshot's open count is already a measurement; falling back to visible.length paints 0 for a second and a half, which is the lie this guard exists to stop",
+    /els\.memoryBtnCount\.textContent = view\.memories === 0 \? "" : countLabel\(view\.memories\)/,
+    "记忆 goes blank at a measured zero and a dash when unknown; it never spells one as the other",
   )
-  assert.match(
+  assert.doesNotMatch(
     body,
-    /const known = state\.focusLoaded \|\| state\.focusOpen !== null/,
-    "the snapshot's count is enough to know the value, so neither source arrival may be ignored",
-  )
-  assert.match(
-    body,
-    /countText\(known, Math\.max\(0, count \?\? 0\)\)/,
-    "neither source arrived means the counter has nothing to measure and must say so",
+    /textContent = String\(Math\.max\(0,/,
+    "a counter formatted straight into the DOM paints 0 for a source that has not arrived",
   )
 })
 
-test("each counter follows its own source instead of the slowest one", () => {
+test("each rail counter has one paint site, so the five numbers cannot arrive apart", () => {
+  const names = ["inboxCount", "focusCount", "workerCount", "proposalCount", "memoryBtnCount"]
+  const painter = bodyOf("renderCounts")
+  for (const name of names) {
+    const target = `els.${name}.textContent =`
+    const sites = appJs.split("\n").filter((line) => line.includes(target))
+    assert.equal(
+      sites.length,
+      1,
+      `els.${name} is painted in ${sites.length} places; a second paint site is how one number lands before the others`,
+    )
+    assert.ok(painter.includes(target), `els.${name} is painted outside renderCounts(), so it can contradict the other four`)
+  }
+  assert.match(
+    bodyOf("refreshCounts"),
+    /renderCounts\(els, await request\(COUNTS_API\)\)/,
+    "one reply fills all five; asking per counter is how the rail used to disagree with itself",
+  )
+})
+
+test("each list still marks its own reply as arrived", () => {
   assert.match(bodyOf("applyJobs"), /state\.workersLoaded = true/, "the worker counter learns that the jobs reply arrived")
   assert.match(bodyOf("renderWorkers"), /state\.workerJobs = list/, "the ticker's source is the jobs reply, not the timeline")
   assert.match(appJs, /state\.proposalsLoaded = true/, "the proposal counter learns that its own list arrived")

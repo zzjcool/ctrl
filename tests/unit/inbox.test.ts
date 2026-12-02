@@ -338,7 +338,11 @@ test("an open question reaches the rail list, the empty line steps aside, and th
   view.renderQuestions()
   assert.equal(view.els.inboxList.children.length, 1, "the question is in the rail")
   assert.equal(view.els.inboxList.children[0]?.children[0]?.textContent, "选 A 还是 B？")
-  assert.equal(view.els.inboxCount.textContent, "1")
+  assert.equal(
+    view.els.inboxCount.textContent,
+    "",
+    "the rail counter waits for the counts reply; this render only fills the panel",
+  )
   assert.equal(view.els.inboxEmpty.hidden, true, "no empty line while something waits")
   assert.equal(view.els.statusInboxItem.hidden, false, "the bar carries the count on a phone")
   assert.equal(view.els.statusInbox.textContent, "1")

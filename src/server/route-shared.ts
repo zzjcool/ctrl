@@ -12,7 +12,7 @@ import type { Heartbeat } from "./heartbeat.ts"
 import type { SnapshotPool } from "./agent-snapshot.ts"
 import type { AuthManager } from "./auth.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
-import { sendJson } from "./http.ts"
+import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnQueue } from "./turn-queue.ts"
 import type { TurnRegistry } from "./turns.ts"
@@ -157,6 +157,11 @@ export function intParam(value: unknown): number | undefined {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function errorStatus(error: unknown): number {
+  if (error instanceof HttpError) return error.status
+  return errorMessage(error).startsWith("Session not found:") ? 404 : 500
 }
 
 export function methodNotAllowed(response: ServerResponse, method: string): void {
