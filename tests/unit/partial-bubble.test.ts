@@ -7,6 +7,7 @@ import { appSources, webDir, webModuleSource } from "./app-source.ts"
 const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
 const thinkingModule = readFileSync(path.join(webDir, "thinking.js"), "utf8")
+const pendingModule = readFileSync(path.join(webDir, "pending.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -18,13 +19,13 @@ function sliceFrom(marker: string, until: string): string {
 
 function sliceModule(source: string, marker: string, until: string): string {
   const start = source.indexOf(marker)
-  assert.ok(start >= 0, `reveal.js is missing ${marker}`)
+  assert.ok(start >= 0, `the module is missing ${marker}`)
   const end = source.indexOf(until, start)
-  assert.ok(end > start, `reveal.js is missing ${until} after ${marker}`)
+  assert.ok(end > start, `the module is missing ${until} after ${marker}`)
   return source.slice(start, end)
 }
 
-const partialSource = `${sliceFrom("const TURN_PHASES = {", "function readQuestions")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
+const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "function readQuestions")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")

@@ -10,6 +10,7 @@ import { appSources } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const pendingModule = readFileSync(path.join(repoRoot, "src/web/public/pending.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -19,7 +20,15 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const pendingSource = sliceFrom("const TURN_PHASES = {", "function optimisticUserRows()")
+function sliceModule(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `the module is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `the module is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
+const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "function optimisticUserRows()")}`
 const normalizeSource = sliceFrom("function normalizeTurn(", "const RESUME_TITLE")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
