@@ -5,10 +5,18 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { ESCAPE_ORDER, NARROW_BREAKPOINT_PX } from "../../src/web/public/side-menu.js"
+import {
+  documentHandlersOf,
+  element,
+  loadApp,
+  mediaQuery,
+  storage,
+  type FakeElement,
+  type FakeMediaQueryList,
+} from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string) => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
-const appJs = read("app.js")
 const html = read("index.html")
 const rawStyles = read("styles.css")
 const styles = rawStyles.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -44,35 +52,46 @@ function runRailJs(saved: string | null, blocked = false): Record<string, string
   return attrs
 }
 
-function blockAfter(source: string, start: number): string {
-  const open = source.indexOf("{", start)
-  assert.ok(open > start, "the handler never opens a body")
-  let depth = 0
-  for (let index = open; index < source.length; index += 1) {
-    if (source[index] === "{") depth += 1
-    if (source[index] === "}") {
-      depth -= 1
-      if (depth === 0) return source.slice(start, index + 1)
-    }
-  }
-  assert.fail("the handler never closes")
+const app = await loadApp()
+
+const RAIL_QUERY = `(max-width: ${NARROW_BREAKPOINT_PX}px)`
+
+function narrow(): FakeMediaQueryList {
+  const found = mediaQuery(RAIL_QUERY)
+  assert.ok(found, `app.js never asked matchMedia for ${RAIL_QUERY}`)
+  return found
 }
 
-function functionSource(name: string): string {
-  const start = appJs.indexOf(`function ${name}(`)
-  assert.ok(start >= 0, `app.js is missing function ${name}`)
-  return blockAfter(appJs, start)
+function rootElement(): FakeElement {
+  const found = element("html")
+  assert.ok(found, "the document root is missing")
+  return found
 }
 
-function documentKeydownHandlers(): string[] {
-  const marker = 'document.addEventListener("keydown"'
-  const blocks: string[] = []
-  let index = appJs.indexOf(marker)
-  while (index >= 0) {
-    blocks.push(blockAfter(appJs, index))
-    index = appJs.indexOf(marker, index + marker.length)
-  }
-  return blocks
+function bodyElement(): FakeElement {
+  const found = element("body")
+  assert.ok(found, "the document body is missing")
+  return found
+}
+
+function panelToggle(): FakeElement {
+  const found = element("panel-toggle")
+  assert.ok(found, "the panel toggle is missing")
+  return found
+}
+
+function clickPanelToggle(): void {
+  const handlers = panelToggle().handlers.get("click") ?? []
+  assert.ok(handlers.length > 0, "the panel toggle has no click binding")
+  for (const handler of handlers) handler({})
+}
+
+function keydown(event: Record<string, unknown>): void {
+  for (const handler of documentHandlersOf("keydown")) handler({ preventDefault: () => undefined, ...event })
+}
+
+function railAttribute(): string | null {
+  return rootElement().getAttribute("data-rail")
 }
 
 interface MediaBlock {
@@ -145,58 +164,128 @@ test("blocked storage still boots without a rail attribute", () => {
 })
 
 test("app.js and rail.js agree on the storage key", () => {
-  assert.match(appJs, new RegExp(`const RAIL_KEY = "${RAIL_KEY}"`))
+  storage.reset()
+  app.setRailHidden(true)
+  assert.deepEqual(storage.writes, [{ kind: "set", key: RAIL_KEY, value: "hidden" }], "app.js must persist the key rail.js reads")
   assert.match(railJs, new RegExp(`getItem\\("${RAIL_KEY}"\\)`), "rail.js reads the key app.js writes")
   assert.match(railJs, /=== "hidden"/, "rail.js looks for the same value app.js stores")
-  assert.match(appJs, /const RAIL_HIDDEN = "hidden"/)
+  app.setRailHidden(false)
+  assert.deepEqual(storage.writes, [
+    { kind: "set", key: RAIL_KEY, value: "hidden" },
+    { kind: "remove", key: RAIL_KEY },
+  ])
 })
 
 test("collapsing the rail persists the choice and expands it again on a second call", () => {
-  const source = functionSource("setRailHidden")
-  assert.match(source, /setAttribute\("data-rail", RAIL_HIDDEN\)/, "hiding must mark the root element")
-  assert.match(source, /removeAttribute\("data-rail"\)/, "showing must clear the marker")
-  assert.match(source, /localStorage\.setItem\(RAIL_KEY, RAIL_HIDDEN\)/, "the hidden preference must survive a reload")
-  assert.match(source, /localStorage\.removeItem\(RAIL_KEY\)/, "showing again must drop the stored preference")
-  assert.match(source, /catch/, "blocked storage must not break the toggle")
-  assert.match(functionSource("toggleRail"), /setRailHidden\(!railHidden\(\)\)/)
+  storage.reset()
+  app.setRailHidden(false)
+  assert.equal(railAttribute(), null, "showing must clear the marker")
+
+  app.setRailHidden(true)
+  assert.equal(railAttribute(), "hidden", "hiding must mark the root element")
+  assert.deepEqual(storage.writes.at(-1), { kind: "set", key: RAIL_KEY, value: "hidden" }, "the hidden preference must survive a reload")
+
+  app.setRailHidden(false)
+  assert.equal(railAttribute(), null, "showing must clear the marker again")
+  assert.deepEqual(storage.writes.at(-1), { kind: "remove", key: RAIL_KEY }, "showing again must drop the stored preference")
+
+  app.toggleRail()
+  assert.equal(railAttribute(), "hidden", "the first toggle hides the rail")
+  app.toggleRail()
+  assert.equal(railAttribute(), null, "a second call expands it again")
+
+  storage.fail = true
+  app.setRailHidden(true)
+  assert.equal(railAttribute(), "hidden", "blocked storage must not break the toggle")
+  app.setRailHidden(false)
+  assert.equal(railAttribute(), null)
+  storage.fail = false
 })
 
 test("the panel button reports the state it is actually showing", () => {
-  const sync = functionSource("syncRailToggle")
-  assert.match(sync, /els\.panelToggle\.setAttribute\("aria-expanded"/, "the toggle must carry the expanded state")
-  const expanded = functionSource("railExpanded")
-  assert.match(expanded, /railBreakpoint\.matches/, "narrow screens report the drawer, not the rail")
-  assert.match(expanded, /panel-open/, "the narrow branch reads the drawer class")
-  assert.match(expanded, /!railHidden\(\)/, "the desktop branch reads the rail preference")
-  assert.match(functionSource("setPanelOpen"), /syncRailToggle\(\)/, "opening the drawer still updates the same button")
-  assert.match(appJs, /railBreakpoint\.addEventListener\("change"/, "crossing the breakpoint must refresh the button state")
+  narrow().fire(false)
+  app.setRailHidden(false)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "true", "the toggle must carry the expanded state")
+  assert.equal(panelToggle().title, "收起侧栏")
+
+  app.setRailHidden(true)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "false")
+  assert.equal(panelToggle().title, "展开侧栏")
+
+  bodyElement().classList.remove("panel-open")
+  narrow().fire(true)
+  assert.equal(panelToggle().title, "导航", "crossing the breakpoint must refresh the button state")
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "false", "narrow screens report the drawer, not the rail")
+
+  app.setPanelOpen(true)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "true", "the narrow branch reads the drawer class")
+  app.setPanelOpen(false)
+
+  narrow().fire(false)
+  app.setRailHidden(true)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "false", "the desktop branch reads the rail preference")
+  app.setRailHidden(false)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "true")
 })
 
 test("the toggle collapses the rail on desktop and the drawer on a phone", () => {
-  const wiring = appJs.slice(appJs.indexOf('els.panelToggle.addEventListener("click"'))
-  const block = blockAfter(wiring, 0)
-  assert.match(block, /railBreakpoint\.matches/, "the click has to know which surface it is collapsing")
-  assert.match(block, /togglePanel\(\)/, "narrow screens keep opening the drawer")
-  assert.match(block, /toggleRail\(\)/, "desktop collapses the rail instead")
+  narrow().fire(false)
+  app.setRailHidden(false)
+  clickPanelToggle()
+  assert.equal(railAttribute(), "hidden", "desktop collapses the rail instead")
+
+  bodyElement().classList.remove("panel-open")
+  narrow().fire(true)
+  clickPanelToggle()
+  assert.equal(bodyElement().classList.contains("panel-open"), true, "narrow screens keep opening the drawer")
+  assert.equal(railAttribute(), "hidden", "the narrow click must not touch the rail preference")
+  clickPanelToggle()
+  assert.equal(bodyElement().classList.contains("panel-open"), false)
 })
 
 test("the rail breakpoint is the one side-menu already publishes", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
-  assert.match(appJs, /const railBreakpoint = window\.matchMedia\(`\(max-width: \$\{NARROW_BREAKPOINT_PX\}px\)`\)/)
+  assert.equal(narrow().query, RAIL_QUERY, "app.js must bind the breakpoint side-menu publishes")
   const mobile = blockWith("(max-width: 900px)")
   assert.match(mobile.query, /900px/)
 })
 
 test("ctrl+b toggles the rail and never joins the escape ladder", () => {
-  const handlers = documentKeydownHandlers()
-  const shortcut = handlers.filter((block) => block.includes('event.key !== "b"'))
-  assert.equal(shortcut.length, 1, "the shortcut lives in exactly one keydown listener")
-  const block = shortcut[0] as string
-  assert.match(block, /event\.metaKey \|\| event\.ctrlKey/, "the shortcut is cmd on a mac and ctrl elsewhere")
-  assert.match(block, /toggleRail\(\)/, "the shortcut collapses the rail")
-  assert.doesNotMatch(block, /Escape/, "the shortcut listener must stay out of the escape handler test's way")
-  assert.doesNotMatch(block, /setPanelOpen/, "the shortcut is not the mobile drawer")
-  assert.doesNotMatch(functionSource("closeInnermostLayer"), /rail/i, "a collapsed rail is a preference, not a layer escape closes")
+  narrow().fire(false)
+  app.setRailHidden(false)
+
+  const flippers = documentHandlersOf("keydown").filter((handler) => {
+    const before = railAttribute()
+    handler({ metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, key: "b", preventDefault: () => undefined })
+    return railAttribute() !== before
+  })
+  assert.equal(flippers.length, 1, "the shortcut lives in exactly one keydown listener")
+
+  app.setRailHidden(false)
+  keydown({ metaKey: true, ctrlKey: false, key: "b" })
+  assert.equal(railAttribute(), "hidden", "the shortcut is cmd on a mac and ctrl elsewhere")
+  keydown({ metaKey: false, ctrlKey: true, key: "B" })
+  assert.equal(railAttribute(), null, "the shortcut collapses the rail and brings it back")
+  for (const modifier of [{ altKey: true }, { shiftKey: true }]) {
+    app.setRailHidden(false)
+    keydown({ metaKey: false, ctrlKey: true, key: "b", ...modifier })
+    assert.equal(railAttribute(), null, `cmd+${Object.keys(modifier)[0]} must not collapse the rail`)
+  }
+  keydown({ metaKey: false, ctrlKey: true, key: "Escape" })
+  assert.equal(railAttribute(), null, "echo must not move the rail, so escape stays out of this handler")
+
+  app.setRailHidden(false)
+  keydown({ metaKey: false, ctrlKey: true, key: "b" })
+  narrow().fire(true)
+  keydown({ metaKey: false, ctrlKey: true, key: "b" })
+  assert.equal(railAttribute(), "hidden", "the shortcut is not the mobile drawer")
+  narrow().fire(false)
+
+  app.setRailHidden(true)
+  app.closeInnermostLayer({})
+  assert.equal(railAttribute(), "hidden", "a collapsed rail is a preference, not a layer escape closes")
+  app.setRailHidden(false)
+
   assert.deepEqual(ESCAPE_ORDER, ["sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
   assert.equal(ESCAPE_ORDER.includes("rail"), false)
 })

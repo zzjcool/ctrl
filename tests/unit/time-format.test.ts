@@ -1,25 +1,11 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+import { loadApp } from "./app-module.ts"
 
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
-}
+const app = await loadApp()
 
-const clock = sliceFrom("const pad2 = (n) =>", "async function request")
-
-const api = new Function(
-  `${clock}\nreturn { pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration }`,
-)() as {
+const api = app as {
   pad2: (n: number) => string
   toDate: (value: unknown) => Date | null
   dayLabel: (date: Date) => string
@@ -28,6 +14,14 @@ const api = new Function(
   absoluteTime: (value: unknown) => string
   formatDuration: (ms: number) => string
 }
+
+test("the clock helpers the timeline renders are the ones app.js ships", () => {
+  for (const name of ["pad2", "toDate", "dayLabel", "timeLabel", "timeAgo", "absoluteTime", "formatDuration"]) {
+    assert.equal(typeof api[name as keyof typeof api], "function", `__testOnly is missing ${name}`)
+  }
+  assert.equal(api.pad2(7), "07")
+  assert.equal(api.toDate("not a date"), null)
+})
 
 type Unit = "分钟前" | "小时前" | "天前"
 
