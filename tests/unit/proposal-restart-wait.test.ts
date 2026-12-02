@@ -1,17 +1,15 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { jobPaths } from "../../src/jobs/store.ts"
 import { MAX_RESTART_DEFERRALS, RESTART_DELAY_MS } from "../../src/selfedit/gate.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { appSources } from "./app-source.ts"
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 const WORKER_ID = "20261127T055823Z-abc123"
 

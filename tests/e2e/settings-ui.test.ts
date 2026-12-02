@@ -7,9 +7,10 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { appSources } from "../unit/app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 

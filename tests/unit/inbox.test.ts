@@ -19,6 +19,7 @@ import {
   questionAnswered,
   questionNote,
 } from "../../src/memory/questions.ts"
+import { appSources } from "./app-source.ts"
 
 function tempHome(): { home: string; cleanup: () => void } {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-inbox-"))
@@ -177,7 +178,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 test("the sidebar carries the inbox and shows the question on the waiting focus row", () => {
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
-  const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+  const appJs = appSources()
   assert.match(html, /data-menu="inbox"/, "the inbox is a sidebar block")
   assert.match(html, /id="inbox-list"/, "the inbox has a list to fill")
   assert.doesNotMatch(
@@ -239,7 +240,7 @@ test("ask_user announces the new question", async () => {
 })
 
 function appFunctionSource(name: string): string {
-  const source = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+  const source = appSources()
   const start = source.indexOf(`function ${name}(`)
   assert.ok(start >= 0, `app.js is missing function ${name}`)
   const open = source.indexOf("{", start)

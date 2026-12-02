@@ -4,11 +4,12 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { DETAIL_MAX_CHARS } from "../../src/server/job-routes.ts"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const routes = readFileSync(path.join(repoRoot, "src/server/routes.ts"), "utf8")
 const jobRoutes = readFileSync(path.join(repoRoot, "src/server/job-routes.ts"), "utf8")
-const app = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const app = appSources()
 
 test("a single job can be read by id, and an unknown id is a 404", () => {
   assert.match(routes, /segments\[1\] === "jobs"/)

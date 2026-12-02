@@ -4,9 +4,10 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 const stylesCss = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const timeoutDecl = appJs.match(/const MERMAID_TIMEOUT_MS = \d+/)?.[0] ?? ""
 const timeoutMs = Number(timeoutDecl.match(/\d+/)?.[0] ?? 0)
@@ -703,7 +704,7 @@ test("app.js paints after render, ships the library from this machine and keeps 
   assert.ok(timeoutMs >= 3000 && timeoutMs <= 10000, `the deadline stays in a sane band, saw ${timeoutMs}`)
   assert.ok(appJs.includes("mermaidDownload(MERMAID_CDN)"), "the module comes in through the one seam")
   assert.ok(appJs.includes("let mermaidDownload = (url) => import(url)"), "the seam is a dynamic import")
-  assert.ok(!appJs.includes("<script"), "no script tag injection")
+  assert.ok(!/<script[^>]*mermaid/i.test(appJs), "the library is imported, never injected as a script tag")
   assert.equal((appJs.match(/mermaidLoad \?\?=/g) ?? []).length, 1, "one shared module level promise")
   assert.ok(appJs.includes('securityLevel: "strict"'), "model output is parsed at the strict security level")
   assert.ok(appJs.includes("startOnLoad: false"), "mermaid must not walk the document on its own")

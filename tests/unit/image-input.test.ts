@@ -10,6 +10,7 @@ import {
   mediaUrl,
   splitImageMarkers,
 } from "../../src/web/public/images.js"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -66,7 +67,7 @@ test("the composer wires paste, drop and a file button to the upload endpoint", 
   assert.match(html, /accept="image\/png,image\/jpeg,image\/webp"/)
   assert.match(html, /id="file"[^>]*multiple/s)
 
-  const app = read("app.js")
+  const app = appSources()
   assert.match(app, /"\/api\/agent\/images"/)
   assert.match(app, /addEventListener\("paste"/)
   assert.match(app, /addEventListener\("drop"/)
@@ -84,7 +85,7 @@ test("thumbnails are capped at 240px and open the original in a new window", () 
   assert.match(String(rule[1]), /max-height:\s*var\(--clamp-media\)/)
   assert.match(styles, /--clamp-media:\s*240px/, "the 240px thumbnail cap is a clamp token, not a rule-local literal")
 
-  const app = read("app.js")
+  const app = appSources()
   assert.match(app, /link\.target = "_blank"/)
   assert.match(app, /link\.rel = "noopener"/)
 })

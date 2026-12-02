@@ -18,6 +18,7 @@ import { __resetTaskRegistryForTests } from "../../src/server/task-registry.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
 import { WAKE_PREFIX, createWaker } from "../../src/server/wake.ts"
 import type { Waker } from "../../src/server/wake.ts"
+import { appSources } from "./app-source.ts"
 
 const dirs: string[] = []
 
@@ -295,7 +296,7 @@ test("without the settled hook the wake is stranded on an idle slot (the hook is
 })
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const appJs = appSources()
 
 function serverSource(): string {
   return readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
