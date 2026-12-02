@@ -40,6 +40,7 @@ const EXPECTED_KEYS = [
   "jobTimeoutMinutes",
   "stallMinutes",
   "stallGraceMs",
+  "modelsUri",
   "turnModel",
   "dreamModel",
   "schedulerModel",
@@ -76,6 +77,17 @@ const EXPECTED_KEYS = [
 ]
 
 const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "theme"])
+
+const STRING_KEYS = new Set(["modelsUri"])
+
+function assertStringSetting(entry: Record<string, unknown>, key: string): void {
+  assert.equal(entry.kind, "string", `${key} must stay a string setting`)
+  assert.equal(typeof entry.fallback, "string")
+  assert.equal(entry.options, undefined)
+  assert.equal(entry.min, undefined)
+  assert.equal(entry.max, undefined)
+  assert.equal(entry.unit, undefined)
+}
 
 const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"]
 
@@ -343,6 +355,10 @@ test("GET /api/settings returns the full spec of every setting", async () => {
         assert.equal(entry.min, undefined)
         assert.equal(entry.max, undefined)
         assert.equal(entry.unit, undefined)
+        continue
+      }
+      if (STRING_KEYS.has(key)) {
+        assertStringSetting(entry, key)
         continue
       }
       assert.equal(entry.kind, "int")

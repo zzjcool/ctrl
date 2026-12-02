@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { MODEL_CHOICES, MODEL_INHERIT } from "../engine/llm.ts"
+import { remoteModels } from "./remote-models.ts"
 
 export const MODELS_ENV = "CTRL_MODELS"
 
@@ -118,7 +119,7 @@ function clampInteger(value: number, min: number, max: number): number {
 
 export function knownModels(env: NodeJS.ProcessEnv = process.env, root?: string): readonly string[] {
   const configured = [...configModels(root ?? ctrlRoot(env)), ...envModels(env), ...BUILTIN_MODELS]
-  return [MODEL_INHERIT, ...sortNames(configured)]
+  return [MODEL_INHERIT, ...sortNames([...configured, ...remoteModels()])]
 }
 
 function ctrlRoot(env: NodeJS.ProcessEnv): string {

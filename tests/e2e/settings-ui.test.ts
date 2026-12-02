@@ -378,7 +378,7 @@ after(async () => {
 })
 
 test("the drawer renders every setting the API describes, in fixed functional blocks", async () => {
-  assert.equal(payload.settings.length, 38, `API returned ${payload.settings.length} settings`)
+  assert.equal(payload.settings.length, 39, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -386,7 +386,7 @@ test("the drawer renders every setting the API describes, in fixed functional bl
   advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 38, `drawer rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 39, `drawer rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key).sort(),
     payload.settings.map((setting) => setting.key).slice().sort(),
@@ -482,7 +482,7 @@ test("advanced settings stay hidden until the switch is on", async () => {
   toggle.dispatch("click")
   assert.equal(toggle.getAttribute("aria-pressed"), "true")
   assert.match(textOf(toggle), /隐藏高级配置/)
-  assert.equal(shownRows(view.els.settingsBody).length, 38, "the switch must reveal every advanced row")
+  assert.equal(shownRows(view.els.settingsBody).length, 39, "the switch must reveal every advanced row")
   assert.deepEqual(
     blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
     ["model", "memory", "jobs", "automation", "appearance"],
@@ -513,7 +513,7 @@ test("the advanced switch survives a reload", async () => {
   second.api.openSettingsDrawer()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
-  assert.equal(shownRows(second.els.settingsBody).length, 38)
+  assert.equal(shownRows(second.els.settingsBody).length, 39)
 })
 
 test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
@@ -882,7 +882,7 @@ test("a settings row budgets 128px on a phone", async () => {
   advancedToggleOf(view).dispatch("click")
 
   const visible = shownRows(view.els.settingsBody)
-  assert.equal(visible.length, 38, "the whole table must be measured")
+  assert.equal(visible.length, 39, "the whole table must be measured")
   for (const row of visible) {
     assert.deepEqual(
       row.children.map((child) => child.className),
@@ -1036,7 +1036,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   const offDefault = body.settings.filter((setting) => String(setting.value) !== String(setting.fallback))
   assert.equal(offDefault.length, OFF_DEFAULT_KEYS.length, "the fixture must land every chosen key off its default")
   const shown = shownRows(view.els.settingsBody)
-  assert.equal(shown.length, 38, "the whole table must be measured")
+  assert.equal(shown.length, 39, "the whole table must be measured")
 
   const offered = shown.filter((row) => resetButtonOf(row).hidden === false)
   assert.deepEqual(
@@ -1046,7 +1046,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   )
   assert.ok(
     offered.length < 12,
-    `the table offers ${offered.length} reset buttons for 38 rows; a value driven reset cannot be offered everywhere`,
+    `the table offers ${offered.length} reset buttons for 39 rows; a value driven reset cannot be offered everywhere`,
   )
 
   const idle = shown
@@ -1093,7 +1093,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
   assert.equal(textOf(toggle), "收起")
   assert.equal(toggle.getAttribute("aria-expanded"), "true")
   const modelRows = rows(model)
-  assert.equal(modelRows.length, 8, "the first block owns eight rows")
+  assert.equal(modelRows.length, 9, "the first block owns nine rows")
 
   toggle.dispatch("click")
   assert.equal(textOf(toggle), "展开")
@@ -1101,7 +1101,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
   for (const row of modelRows) assert.equal(row.hidden, true, `${row.dataset.key} must fold away`)
   assert.equal(shownRows(view.els.settingsBody).length, 30, "the other four blocks keep their rows")
   assert.equal(storage.getItem("ctrl-settings-folds"), "model")
-  assert.equal(textOf(title.children[1]), "8", "a folded group still counts the rows it owns")
+  assert.equal(textOf(title.children[1]), "9", "a folded group still counts the rows it owns")
 
   const second = panel(storage)
   second.queue.push({ status: 200, body: payload })
@@ -1114,6 +1114,6 @@ test("a settings group folds from its title and remembers the fold", async () =>
   assert.equal(shownRows(second.els.settingsBody).length, 30)
 
   again.dispatch("click")
-  assert.equal(shownRows(second.els.settingsBody).length, 38)
+  assert.equal(shownRows(second.els.settingsBody).length, 39)
   assert.equal(storage.getItem("ctrl-settings-folds"), null, "an unfolded rail keeps no fold state")
 })

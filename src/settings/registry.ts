@@ -24,6 +24,7 @@ import {
   WAKE_TAIL_LINES,
 } from "./defaults.ts"
 import {
+  DEFAULT_LLM_BASE_URL,
   DEFAULT_LLM_MODEL,
   DEFAULT_REASONING_EFFORT,
   DEFAULT_TURN_MODEL,
@@ -143,6 +144,25 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "stall 判定的宽限期，单位毫秒，默认 120000（2 分钟）：任务启动后这段时间内不管输出多旧都不做 stall 判断。调大：冷启动慢的任务更安全、误杀更少；调小：刚起来就停住的任务更快被抓出来。注意这里的 0 和其他三项相反：不是关闭，而是没有宽限期、立刻判定；要关掉 stall 检测请设 stallMinutes=0。改完立刻生效。",
   },
   {
+    key: "modelsUri",
+    group: "core",
+    block: "model",
+    tier: "advanced",
+    kind: "string",
+    fallback: () => "",
+    label: "模型列表地址",
+    notes:
+      "模型列表从哪里拉，默认留空，留空就用 baseUrl 拼出 {baseUrl}/models 推导（baseUrl 取环境变量 PI_DURABLE_BASE_URL，没设就是内置的 " +
+      `${DEFAULT_LLM_BASE_URL}，所以默认地址是 ${DEFAULT_LLM_BASE_URL}/models）。` +
+      "服务端按 OpenAI 的 GET /v1/models 格式返回 {\"data\":[{\"id\":\"模型名\"}]}，只有 data 里那些 id 会并进下面的模型白名单，" +
+      "静态来源一个都不会被挤掉；启动时拉一次，之后每 5 分钟在后台刷新一次，拉取在服务端内部完成、设置面板只读内存里那份缓存，" +
+      "所以服务端一时不可达也不会让面板等响应。改了这项下一次刷新就生效、不用重启，服务端新增模型也就用不着再改配置重开。" +
+      "OpenAI 的 /v1/models 要鉴权，所以 modelsUri 和 LLM 的 baseUrl 在同一个域名下时，拉取会带上和 LLM 调用相同的那把 key；" +
+      "指向别的域名时不带任何 key，免得把它送给别家——那个地址要么公开可读，要么拉不到就回落到静态来源。" +
+      "拉取失败（超时、非 2xx、返回的不是合法 JSON、data 不是数组、或者过滤完一个可用 id 都不剩）时保留上一次成功的结果，" +
+      "从没成功过就只用静态来源，名单不会因为服务端一时不可用而变短。",
+  },
+  {
     key: "turnModel",
     group: "core",
     block: "model",
@@ -157,6 +177,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       `${DEFAULT_TURN_MODEL}、ctrl serve --model 传进来的值或日志里记下的 model。` +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
+      "后台每 5 分钟刷新一次；拉取失败时保留上一次成功的结果、并回落到上面这些静态来源，名单不会因此变短。" +
       "因为 inherit 指向的就是内置 model，把内置 model 写进来必须一直合法。inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、" +
       "没变就直接用上一次的结果，改了才重读，改完配置不用重启。" +
       "换成具体 model 后下一次 LLM 调用就会按新 model 重建 client 并立刻生效，不用重启；model 没变时 client 复用，没有额外开销。" +
@@ -177,6 +199,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "dream（离线整理记忆）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
+      "后台每 5 分钟刷新一次；拉取失败时保留上一次成功的结果、并回落到上面这些静态来源，名单不会因此变短。" +
       "inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、没变就用上一次的结果，改了才重读。" +
       "换成具体 model 后下一次 dream 就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
       "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字写不进来（400），" +
@@ -196,6 +220,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "scheduler 自动推进 focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
+      "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
+      "后台每 5 分钟刷新一次；拉取失败时保留上一次成功的结果、并回落到上面这些静态来源，名单不会因此变短。" +
       "inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、没变就用上一次的结果，改了才重读。" +
       "换成具体 model 后下一次自动调度轮次就用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
       "自动调度是无人监督的轮次，想让它的模型和对话分开就改这里，不影响 turnModel。白名单以外的名字写不进来（400），" +
