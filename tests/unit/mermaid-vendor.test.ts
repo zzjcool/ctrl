@@ -3,12 +3,13 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { loadApp } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const publicDir = path.join(repoRoot, "src/web/public")
 const vendorDir = path.join(publicDir, "vendor/mermaid")
 const entry = path.join(vendorDir, "mermaid.esm.min.mjs")
-const appJs = readFileSync(path.join(publicDir, "app.js"), "utf8")
+const app = await loadApp()
 
 const label = (file: string): string => path.relative(repoRoot, file)
 
@@ -78,7 +79,8 @@ test("no vendored mermaid file is a blank or an error page under a chunk name", 
 })
 
 test("app.js loads the vendored entry from a path this server already serves", () => {
-  const url = appJs.match(/const MERMAID_CDN = "([^"]+)"/)?.[1] ?? ""
+  const url = app.MERMAID_CDN
+  assert.equal(typeof url, "string", "app.js must keep a MERMAID_CDN constant")
   assert.ok(url.length > 0, "app.js must keep a MERMAID_CDN constant")
   assert.ok(url.startsWith("/vendor/mermaid/"), `the constant must stay under /vendor/mermaid/, saw ${url}`)
   assert.ok(!/^https?:/.test(url), `nothing may point off this machine, saw ${url}`)

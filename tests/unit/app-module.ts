@@ -1,7 +1,20 @@
-interface FakeElement {
+interface FakeClassList {
+  contains: (name: string) => boolean
+  add: (...names: string[]) => void
+  remove: (...names: string[]) => void
+  toggle: (name: string, force?: boolean) => boolean
+  readonly length: number
+}
+
+type Handler = (...args: any[]) => any
+
+export interface FakeElement {
   [key: string]: unknown
   id: string
+  tagName: string
+  className: string
   textContent: string
+  innerHTML: string
   value: string
   title: string
   hidden: boolean
@@ -9,13 +22,55 @@ interface FakeElement {
   placeholder: string
   dataset: Record<string, string>
   style: Record<string, string>
-  classList: Record<string, unknown>
+  classList: FakeClassList
+  children: unknown[]
+  attributes: Map<string, string>
+  handlers: Map<string, Handler[]>
+  setAttribute: (name: string, value: unknown) => void
+  getAttribute: (name: string) => string | null
+  removeAttribute: (name: string) => void
+  hasAttribute: (name: string) => boolean
+  addEventListener: (type: string, handler: Handler) => void
+  removeEventListener: (type: string, handler: Handler) => void
+  appendChild: (child: unknown) => unknown
+  append: (...nodes: unknown[]) => void
+  replaceChildren: (...nodes: unknown[]) => void
+  lastElementChild: FakeElement | null
 }
 
-function fakeElement(id: string): FakeElement {
+function realClassList(element: FakeElement): FakeClassList {
+  const names = new Set<string>()
+  const read = (): string[] => [...names]
+  return {
+    contains: (name: string) => names.has(name),
+    add: (...added: string[]) => {
+      for (const name of added) names.add(name)
+      element.className = read().join(" ")
+    },
+    remove: (...removed: string[]) => {
+      for (const name of removed) names.delete(name)
+      element.className = read().join(" ")
+    },
+    toggle: (name: string, force?: boolean) => {
+      const next = force === undefined ? !names.has(name) : force
+      if (next) names.add(name)
+      else names.delete(name)
+      element.className = read().join(" ")
+      return next
+    },
+    get length() {
+      return names.size
+    },
+  }
+}
+
+export function fakeElement(id: string, tagName = "div"): FakeElement {
   const element: FakeElement = {
     id,
+    tagName: tagName.toUpperCase(),
+    className: "",
     textContent: "",
+    innerHTML: "",
     value: "",
     title: "",
     hidden: false,
@@ -29,24 +84,50 @@ function fakeElement(id: string): FakeElement {
     offsetHeight: 0,
     dataset: {},
     style: {},
-    classList: {
-      contains: () => false,
-      add: () => undefined,
-      remove: () => undefined,
-      toggle: () => false,
+    children: [],
+    attributes: new Map(),
+    handlers: new Map(),
+    classList: undefined as unknown as FakeClassList,
+    setAttribute: (name: string, value: unknown) => {
+      element.attributes.set(name, String(value))
     },
-    setAttribute: () => undefined,
-    getAttribute: () => null,
-    removeAttribute: () => undefined,
-    hasAttribute: () => false,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    getAttribute: (name: string) => element.attributes.get(name) ?? null,
+    removeAttribute: (name: string) => {
+      element.attributes.delete(name)
+    },
+    hasAttribute: (name: string) => element.attributes.has(name),
+    addEventListener: (type: string, handler: Handler) => {
+      const list = element.handlers.get(type) ?? []
+      list.push(handler)
+      element.handlers.set(type, list)
+    },
+    removeEventListener: (type: string, handler: Handler) => {
+      const list = element.handlers.get(type) ?? []
+      element.handlers.set(
+        type,
+        list.filter((entry) => entry !== handler),
+      )
+    },
     dispatchEvent: () => true,
-    appendChild: () => undefined,
-    append: () => undefined,
+    appendChild: (child: unknown) => {
+      element.children.push(child)
+      return child
+    },
+    append: (...nodes: unknown[]) => {
+      for (const node of nodes) {
+        if (Array.isArray(node)) {
+          for (const entry of node) element.append(entry)
+          continue
+        }
+        if (node === null || node === undefined) continue
+        element.children.push(node)
+      }
+    },
     remove: () => undefined,
     insertBefore: () => undefined,
-    replaceChildren: () => undefined,
+    replaceChildren: (...nodes: unknown[]) => {
+      element.children = [...nodes]
+    },
     querySelector: () => null,
     querySelectorAll: () => [],
     focus: () => undefined,
@@ -57,7 +138,7 @@ function fakeElement(id: string): FakeElement {
     setSelectionRange: () => undefined,
     scrollIntoView: () => undefined,
     getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0, width: 0, left: 0, right: 0 }),
-    cloneNode: () => fakeElement(id),
+    cloneNode: () => fakeElement(id, tagName),
     matches: () => false,
     contains: () => false,
     closest: () => null,
@@ -66,6 +147,13 @@ function fakeElement(id: string): FakeElement {
     nextElementSibling: null,
     parentElement: null,
   }
+  element.classList = realClassList(element)
+  Object.defineProperty(element, "lastElementChild", {
+    get: () => {
+      const elements = element.children.filter((child) => child && typeof child === "object")
+      return (elements[elements.length - 1] as FakeElement | undefined) ?? null
+    },
+  })
   return element
 }
 
@@ -77,27 +165,99 @@ function stubEventTarget(): Record<string, unknown> {
   }
 }
 
-function installFakeDom(): void {
-  const registry = new Map<string, FakeElement>()
-  const byId = (id: string): FakeElement => {
-    const found = registry.get(id)
-    if (found) return found
-    const created = fakeElement(id)
-    registry.set(id, created)
-    return created
+const registry = new Map<string, FakeElement>()
+const byId = (id: string): FakeElement => {
+  const found = registry.get(id)
+  if (found) return found
+  const created = fakeElement(id)
+  registry.set(id, created)
+  return created
+}
+
+export function element(id: string): FakeElement | undefined {
+  return registry.get(id)
+}
+
+export const storage = {
+  reads: [] as string[],
+  writes: [] as { kind: "set" | "remove" | "clear"; key: string; value?: string }[],
+  fail: false,
+  reset: () => {
+    storage.reads.length = 0
+    storage.writes.length = 0
+    storage.fail = false
+  },
+}
+
+const stored = new Map<string, string>()
+
+const memoryStorage = {
+  getItem: (key: string) => {
+    storage.reads.push(key)
+    if (storage.fail) throw new Error("storage blocked")
+    return stored.get(key) ?? null
+  },
+  setItem: (key: string, value: string) => {
+    storage.writes.push({ kind: "set", key, value: String(value) })
+    if (storage.fail) throw new Error("storage blocked")
+    stored.set(key, String(value))
+  },
+  removeItem: (key: string) => {
+    storage.writes.push({ kind: "remove", key })
+    if (storage.fail) throw new Error("storage blocked")
+    stored.delete(key)
+  },
+  clear: () => {
+    storage.writes.push({ kind: "clear", key: "" })
+    if (storage.fail) throw new Error("storage blocked")
+    stored.clear()
+  },
+}
+
+export interface FakeMediaQueryList extends FakeElement {
+  query: string
+  matches: boolean
+  fire: (matches: boolean) => void
+}
+
+export const mediaQueries: FakeMediaQueryList[] = []
+
+export function mediaQuery(query: string): FakeMediaQueryList | undefined {
+  return mediaQueries.find((entry) => entry.query === query)
+}
+
+function createMediaQueryList(query: string): FakeMediaQueryList {
+  const list = fakeElement(query, "media") as unknown as FakeMediaQueryList
+  list.query = query
+  list.matches = false
+  list.fire = (matches: boolean) => {
+    list.matches = matches
+    for (const handler of [...(list.handlers.get("change") ?? [])]) handler({ matches })
   }
+  mediaQueries.push(list)
+  return list
+}
+
+export const documentHandlers = new Map<string, Handler[]>()
+
+export function documentHandlersOf(type: string): Handler[] {
+  return [...(documentHandlers.get(type) ?? [])]
+}
+
+function installFakeDom(): void {
+  const documentElement = byId("html")
   const fakeDocument = {
     ...stubEventTarget(),
+    documentElement,
     getElementById: (id: string) => byId(id),
-    createElement: (tag: string) => fakeElement(tag),
-    createTextNode: (text: string) => ({ ...fakeElement("text"), textContent: text }),
+    createElement: (tag: string) => fakeElement(tag, tag),
+    createTextNode: (text: string) => ({ ...fakeElement("text", "text"), textContent: text }),
     createDocumentFragment: () => fakeElement("fragment"),
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementsByClassName: () => [],
-    body: fakeElement("body"),
-    documentElement: fakeElement("html"),
-    head: fakeElement("head"),
+    body: byId("body"),
+    head: byId("head"),
     activeElement: null,
     visibilityState: "visible",
     readyState: "complete",
@@ -105,10 +265,26 @@ function installFakeDom(): void {
     open: () => undefined,
     close: () => undefined,
     execCommand: () => true,
+    addEventListener: (type: string, handler: Handler) => {
+      const list = documentHandlers.get(type) ?? []
+      list.push(handler)
+      documentHandlers.set(type, list)
+    },
+    removeEventListener: (type: string, handler: Handler) => {
+      const list = documentHandlers.get(type) ?? []
+      documentHandlers.set(
+        type,
+        list.filter((entry) => entry !== handler),
+      )
+    },
   }
   const fakeWindow = {
     ...stubEventTarget(),
-    matchMedia: () => ({ ...stubEventTarget(), matches: false, media: "" }),
+    matchMedia: (query: string) => {
+      const found = mediaQuery(query)
+      if (found) return found
+      return createMediaQueryList(query)
+    },
     setTimeout: () => 0,
     clearTimeout: () => undefined,
     setInterval: () => 0,
@@ -116,8 +292,8 @@ function installFakeDom(): void {
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => undefined,
     queueMicrotask: () => undefined,
-    localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
-    sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    localStorage: memoryStorage,
+    sessionStorage: memoryStorage,
     location: {
       href: "http://127.0.0.1/",
       origin: "http://127.0.0.1",

@@ -6,18 +6,10 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import type { JobView } from "../../src/jobs/store.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
+import { loadApp, type FakeElement } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const routesTs = readFileSync(path.join(repoRoot, "src/server/job-routes.ts"), "utf8")
-
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
-}
 
 const JOB_ID = "20260101T000000Z-trunc1"
 
@@ -105,83 +97,34 @@ test("the job summary keeps the documented key set and nothing more", () => {
   assert.deepEqual([...new Set(assigned)].sort(), ["output"])
 })
 
-type FakeNode = {
-  tag: string
-  className: string
-  textContent: string
-  hidden: boolean
-  title: string
-  dataset: Record<string, string>
-  children: unknown[]
-  classList: { remove: () => void }
-  append: (...nodes: unknown[]) => void
-  lastElementChild: FakeNode | undefined
+interface JobCard {
+  details: FakeElement
+  truncatedEl: FakeElement
+  pre: FakeElement
 }
 
-function fakeNode(tag: string, className?: string, text?: unknown): FakeNode {
-  const node: FakeNode = {
-    tag,
-    className: className ?? "",
-    textContent: text === undefined || text === null ? "" : String(text),
-    hidden: false,
-    title: "",
-    dataset: {},
-    children: [],
-    classList: { remove: () => {} },
-    append: (...nodes: unknown[]) => {
-      node.children.push(...nodes)
-    },
-    get lastElementChild() {
-      const elements = node.children.filter((child) => typeof child === "object") as FakeNode[]
-      return elements[elements.length - 1]
-    },
-  }
-  return node
+const app = await loadApp()
+
+function makeCard(name: string): JobCard {
+  return app.createJobCard(name) as JobCard
 }
 
-const cardSource = sliceFrom("function createJobCard", "function registerJob")
-const applySource = `${sliceFrom("function outputIsTruncated", "function applyJobToCard")}${sliceFrom("function applyJobToCard", "function fillJobCall")}`
-
-const makeCard = new Function(
-  "el",
-  "document",
-  "cardOf",
-  "state",
-  "iconMarkup",
-  `${cardSource}\nreturn createJobCard`,
-)(
-  fakeNode,
-  { createElement: (tag: string) => fakeNode(tag) },
-  { set: () => {} },
-  { jobCards: [] },
-  (name: string, className?: string) => `<span class="icon ${className ?? ""}" data-icon-name="${name}"></span>`,
-)
-
-const applyCard = new Function(
-  "badgeText",
-  "formatDuration",
-  "setJobTask",
-  "invalidatePillAnchor",
-  `${applySource}\nreturn applyJobToCard`,
-)(
-  (state: string) => state,
-  (ms: number) => `${ms}ms`,
-  () => {},
-  () => {},
-)
-
-function truncatedBadge(card: { details: FakeNode }): FakeNode | undefined {
-  const summary = card.details.children[0] as FakeNode | undefined
+function truncatedBadge(card: JobCard): FakeElement | undefined {
+  const summary = card.details.children[0] as FakeElement | undefined
   const children = summary?.children ?? []
-  return children.find((child) => typeof child === "object" && (child as FakeNode).className === "job-truncated") as
-    | FakeNode
-    | undefined
+  return children.find(
+    (child) => typeof child === "object" && child !== null && (child as FakeElement).className === "job-truncated",
+  ) as FakeElement | undefined
+}
+
+function applyCard(card: JobCard, job: Record<string, unknown>): void {
+  app.applyJobToCard(card, job)
 }
 
 test("the truncation badge lives on the summary and starts hidden", () => {
   const card = makeCard("delegate")
-  const summary = card.details.children[0] as FakeNode
-  assert.equal(summary.tag, "summary")
+  const summary = card.details.children[0] as FakeElement
+  assert.equal(summary.tagName, "SUMMARY")
   assert.equal(summary.children[0], "输出")
   const badge = truncatedBadge(card)
   assert.ok(badge, "the badge is a child of the summary")
@@ -192,7 +135,7 @@ test("the truncation badge lives on the summary and starts hidden", () => {
 
 test("applying a job shows the badge only when output starts with the mark", () => {
   const card = makeCard("delegate")
-  const badge = truncatedBadge(card) as FakeNode
+  const badge = truncatedBadge(card) as FakeElement
 
   applyCard(card, { id: JOB_ID, state: "exited", output: "…last 15 lines" })
   assert.equal(badge.hidden, false)
