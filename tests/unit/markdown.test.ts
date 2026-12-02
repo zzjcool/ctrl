@@ -56,6 +56,60 @@ test("nested lists keep their indentation as nesting", () => {
   assert.equal((html.match(/<li>/g) ?? []).length, 4)
 })
 
+test("an image renders as an img and its url is held to the same http(s) rule", () => {
+  assert.equal(renderMarkdown("![图](https://a.dev/x.png)"), '<p class="prose"><img src="https://a.dev/x.png" alt="图"></p>')
+  const unsafe = renderMarkdown("![x](javascript:alert(1))")
+  assert.ok(!unsafe.includes("<img"))
+  assert.ok(!unsafe.includes("href="))
+  assert.equal(unsafe, '<p class="prose">![x](javascript:alert(1))</p>')
+  assert.ok(!renderMarkdown("![x](data:text/html,y)").includes("<img"))
+})
+
+test("a task list becomes the checkboxes it draws", () => {
+  const html = renderMarkdown("- [ ] todo\n- [x] done")
+  assert.equal((html.match(/<input/g) ?? []).length, 2)
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2)
+  assert.equal((html.match(/checked=""/g) ?? []).length, 1)
+  assert.equal((html.match(/ disabled=""|disabled="" /g) ?? []).length, 2)
+  assert.ok(html.includes("</li></ul>"))
+})
+
+test("struck text, a bare url, a setext underline and an indented block all parse", () => {
+  assert.equal(renderMarkdown("~~gone~~"), '<p class="prose"><del>gone</del></p>')
+  assert.equal(
+    renderMarkdown("https://a.dev")
+      .includes('<a href="https://a.dev" target="_blank" rel="noopener noreferrer">https://a.dev</a>'),
+    true,
+  )
+  assert.equal(renderMarkdown("Title\n==="), "<h1>Title</h1>")
+  assert.equal(
+    renderMarkdown("    code line"),
+    '<div class="fence"><pre><code class="fence-code">code line</code></pre></div>',
+  )
+  assert.equal(
+    renderMarkdown("[ref text][r]\n\n[r]: https://a.dev"),
+    '<p class="prose"><a href="https://a.dev" target="_blank" rel="noopener noreferrer">ref text</a></p>',
+  )
+})
+
+test("the same answer renders the same bytes however many times it arrives", () => {
+  const answers = [
+    "# t\n\n**b** *i* `c` [l](https://a.dev)",
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "- a\n  - b\n- [x] c",
+    "```card\n{\"type\":\"callout\",\"variant\":\"info\",\"body\":\"b\"}\n```",
+    "```mermaid\ngraph TD;\nA-->B\n```",
+    "```html\n<p>x</p>\n```",
+    "```js\nconst a = 1",
+    "> q\n\n---\n\n    indented",
+  ]
+  for (const answer of answers) {
+    const once = renderMarkdown(answer)
+    assert.equal(renderMarkdown(answer), once, answer)
+    assert.equal(renderMarkdown(answer), once, answer)
+  }
+})
+
 test("headings bold italic quotes rules and paragraphs render", () => {
   const html = renderMarkdown("## t\n\n**b** and *i*\n\n> q\n\n---")
   assert.ok(html.includes("<h2>t</h2>"))

@@ -47,7 +47,7 @@ const REGEX_PREFIX_PUNCTUATION = new Set([
 
 const JS_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"])
 const TREE_EXTENSIONS = new Set([".ts", ".js", ".css"])
-const SKIP_DIRECTORIES = new Set(["node_modules", "dist", ".git"])
+const SKIP_DIRECTORIES = new Set(["node_modules", "dist", ".git", "vendor"])
 
 function isWhitespace(char: string): boolean {
   return char === " " || char === "\t" || char === "\n" || char === "\r" || char === "\f" || char === "\v"
