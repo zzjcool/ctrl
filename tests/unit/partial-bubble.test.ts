@@ -6,6 +6,7 @@ import { appSources, webDir, webModuleSource } from "./app-source.ts"
 
 const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
+const thinkingModule = readFileSync(path.join(webDir, "thinking.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -23,7 +24,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const partialSource = sliceFrom("const TURN_PHASES = {", "function readQuestions")
+const partialSource = `${sliceFrom("const TURN_PHASES = {", "function readQuestions")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
