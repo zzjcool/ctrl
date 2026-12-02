@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { proseArrive } from "../../src/web/public/arrival.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -14,7 +15,7 @@ function sliceFrom(marker: string, until: string): string {
 
 const revealSource = sliceFrom("const REVEAL_RATE_WINDOW_MS", "const FOCUS_RANK")
 const syncPartialSource = sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS")
-const clearPartialSource = sliceFrom("function clearPartial()", "function partialText")
+const clearPartialSource = sliceFrom("function clearPartial(", "function partialText")
 const visibilitySource = sliceFrom('document.addEventListener("visibilitychange"', 'window.addEventListener("focus"')
 
 type Body = { rendered: string }
@@ -109,14 +110,15 @@ function replay(options: { reduced?: boolean; visibility?: Visibility; boot?: bo
       warnings.push(String(message))
     },
   }
-  const factory = new Function("state", "window", "document", "renderProse", "console", revealBody) as (
+  const factory = new Function("state", "window", "document", "renderProse", "console", "proseArrive", revealBody) as (
     state: { partialEl: PartialEl | null },
     window: unknown,
     document: { visibilityState?: string },
     renderProse: (container: Body, text: string) => void,
     console: { warn: (message: unknown) => void },
+    proseArrive: (nodes: readonly unknown[]) => void,
   ) => RevealApi
-  const api = factory(state, fakeWindow, fakeDocument, renderProse, fakeConsole)
+  const api = factory(state, fakeWindow, fakeDocument, renderProse, fakeConsole, proseArrive)
   if (options.boot !== true) api.revealSealBoot()
   const pump = () => {
     const pending = [...frames.entries()]

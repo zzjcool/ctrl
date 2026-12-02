@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources } from "./app-source.ts"
+import { appSources, webModuleSource } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -14,6 +14,7 @@ function sliceFrom(marker: string, until: string): string {
 
 const partialSource = sliceFrom("const TURN_PHASES = {", "const FOCUS_RANK")
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 
 interface FakeNode {
   tag: string
@@ -165,7 +166,8 @@ interface Harness {
   panelHidden: () => boolean
   syncPartial: () => void
   syncThinking: () => void
-  appendEvents: (events: unknown[]) => void
+  appendEvents: (events: unknown[], options?: { arrive?: boolean }) => void
+  partialHold: { text: () => string; hold: () => void; release: () => void }
   partialRows: () => FakeNode[]
   partialText: () => string
   rowClasses: () => string[]
@@ -255,7 +257,7 @@ function harness(): Harness {
     "scheduleStickToBottom",
     "invalidatePillAnchor",
     "iconMarkup",
-    `${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll }`,
+    `${arrivalSource}\n${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll, partialHold }`,
   ) as (
     els: unknown,
     state: unknown,
@@ -276,10 +278,10 @@ function harness(): Harness {
     syncRunPanel: () => void
     syncPartial: () => void
     syncThinking: () => void
-    appendEvents: (events: unknown[]) => void
+    appendEvents: (events: unknown[], options?: { arrive?: boolean }) => void
     revealShowAll: () => void
+    partialHold: { text: () => string; hold: () => void; release: () => void }
   }
-
   const api = factory(
     els,
     state,
@@ -404,6 +406,47 @@ test("the committed assistant message replaces the bubble, so the text is never 
   assert.deepEqual(ui.partialRows(), [], "the bubble is gone once the message is logged")
   assert.deepEqual(ui.rowClasses(), ["row row-agent"], "the logged row remains")
   assert.equal(ui.panelHidden(), false, "and the run panel still speaks for the turn")
+})
+
+test("a stream reset keeps the bubble on screen until the logged message lands", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, partial: "half an answer" }
+  ui.syncPanel()
+  assert.equal(ui.partialRows().length, 1)
+
+  ui.partialHold.hold()
+  ui.state.turn = { running: true }
+  ui.syncPanel()
+  assert.equal(ui.partialRows().length, 1, "the reset that ends the stream must not blank the answer")
+  assert.equal(ui.partialText(), "half an answer")
+
+  ui.appendEvents([{ seq: 1, ts: "2026-11-21T12:00:00.000Z", type: "assistant_message", data: { text: "half an answer" } }])
+  assert.deepEqual(ui.partialRows(), [], "the logged row takes the bubble's place in the same step")
+  assert.deepEqual(ui.rowClasses(), ["row row-agent"])
+})
+
+test("a turn that ends without a logged message lets go of the bubble at the next poll", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, partial: "half an answer" }
+  ui.syncPanel()
+  ui.partialHold.hold()
+  ui.state.turn = { running: false }
+  ui.syncPanel()
+  assert.equal(ui.partialRows().length, 1, "the bubble waits for the poll that brings the message")
+
+  ui.partialHold.release()
+  ui.syncPanel()
+  assert.deepEqual(ui.partialRows(), [], "a poll that brought no message releases it")
+})
+
+test("a reply that is still streaming keeps its bubble when an earlier step's message lands", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, partial: "step two" }
+  ui.syncPanel()
+  ui.appendEvents([{ seq: 1, ts: "2026-11-21T12:00:00.000Z", type: "assistant_message", data: { text: "step one" } }])
+  assert.equal(ui.partialRows().length, 1, "the bubble is showing the next step, not the message that just landed")
+  assert.equal(ui.partialText(), "step two")
+  assert.deepEqual(ui.rowClasses().filter((name) => !name.includes("row-partial")), ["row row-agent"], "the landed step still gets its own row")
 })
 
 test("a turn without partial text and a settled turn both keep the timeline free of bubbles", () => {

@@ -22,3 +22,8 @@ export function appSources(): string {
   }
   return joined
 }
+
+export function webModuleSource(name: string): string {
+  const source = readFileSync(path.join(webDir, name), "utf8")
+  return source.replace(/^export /gm, "")
+}

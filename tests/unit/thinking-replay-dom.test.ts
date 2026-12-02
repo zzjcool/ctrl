@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
+import { proseArrive } from "../../src/web/public/arrival.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -205,6 +206,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     "createCardFor",
     "callInto",
     "resultInto",
+    "proseArrive",
     source,
   ) as (
     state: unknown,
@@ -225,6 +227,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     createCardFor: (name: string) => unknown,
     callInto: () => void,
     resultInto: () => void,
+    proseArrive: (nodes: readonly unknown[]) => void,
   ) => Runtime
 
   return run(
@@ -250,6 +253,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => null,
     () => {},
     () => {},
+    proseArrive,
   )
 }
 

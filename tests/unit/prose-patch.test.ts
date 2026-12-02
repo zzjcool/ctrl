@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
-import { appSources } from "./app-source.ts"
+import { appSources, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -225,7 +225,7 @@ interface Runtime {
 function renderer(reduced = false): Renderer {
   const doc: FakeDocument = { createElement: (tagName: string) => new FakeNode(tagName, doc) }
   const paints: Paints = { card: 0, html: 0, mermaid: 0 }
-  const revealReducedMotion = (): boolean => reduced
+  const windowLike = { matchMedia: (): { matches: boolean } => ({ matches: reduced }) }
   const el = (tagName: string, className: string): FakeNode => {
     const node = new FakeNode(tagName, doc)
     if (className) node.setAttribute("class", className)
@@ -256,16 +256,16 @@ function renderer(reduced = false): Renderer {
     "cardPaint",
     "htmlPaint",
     "mermaidPaint",
-    "revealReducedMotion",
-    `${proseSource}\nreturn { renderProse }`,
+    "window",
+    `${webModuleSource("arrival.js")}\n${proseSource}\nreturn { renderProse }`,
   ) as (
     renderMarkdown: (text: string) => string,
     cardPaint: (host: FakeNode) => void,
     htmlPaint: (host: FakeNode) => void,
     mermaidPaint: (host: FakeNode) => void,
-    revealReducedMotion: () => boolean,
+    window: { matchMedia: (query: string) => { matches: boolean } },
   ) => { renderProse: (container: FakeNode, rawText: string) => void }
-  const { renderProse } = factory(renderMarkdown, cardPaint, htmlPaint, mermaidPaint, revealReducedMotion)
+  const { renderProse } = factory(renderMarkdown, cardPaint, htmlPaint, mermaidPaint, windowLike)
   const container = (): FakeNode => {
     const node = new FakeNode("div", doc)
     node.setAttribute("class", "row-body")

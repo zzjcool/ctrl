@@ -131,7 +131,7 @@ function harness(): Harness {
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
-    `${pendingSource}\n${normalizeSource}\n${applyTurnSource}\n${streamSource}\n` +
+    `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\n${pendingSource}\n${normalizeSource}\n${applyTurnSource}\n${streamSource}\n` +
       "return { syncRunPanel, normalizeTurn, applyTurn, applyStreamFrame, TURN_PHASES }",
   ) as (...args: unknown[]) => {
     syncRunPanel: () => void

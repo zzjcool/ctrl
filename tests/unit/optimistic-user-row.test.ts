@@ -4,10 +4,11 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { pruneTimeline } from "../../src/web/public/timeline-window.js"
-import { appSources } from "./app-source.ts"
+import { appSources, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
+const arrivalSource = webModuleSource("arrival.js")
 const timelineWindowJs = readFileSync(path.join(repoRoot, "src/web/public/timeline-window.js"), "utf8")
 
 function functionSource(name: string): string {
@@ -212,7 +213,7 @@ function ui(): Ui {
     functionSource("claimOptimisticUser"),
     functionSource("appendEvents"),
     functionSource("pillRowCount"),
-    "return { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }",
+    `${arrivalSource}\nconst partialHold = { text: () => "" }\nreturn { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }`,
   ].join("\n\n")
   const build = new Function(
     "state",
