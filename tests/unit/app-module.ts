@@ -214,6 +214,144 @@ const memoryStorage = {
   },
 }
 
+export type TimerKind = "timeout" | "interval" | "raf"
+
+export interface FakeTimer {
+  id: number
+  kind: TimerKind
+  ms: number
+  due: number
+  fn: Handler
+}
+
+let clock = 0
+
+let nextTimerId = 1
+
+const armed: FakeTimer[] = []
+
+function arm(kind: TimerKind, fn: Handler, ms: number): number {
+  const delay = kind === "raf" ? 16 : Number.isFinite(ms) ? Math.max(0, Number(ms)) : 0
+  const timer: FakeTimer = { id: nextTimerId, kind, ms: delay, due: clock + delay, fn }
+  nextTimerId += 1
+  armed.push(timer)
+  return timer.id
+}
+
+function disarm(id: unknown): void {
+  const index = armed.findIndex((timer) => timer.id === Number(id))
+  if (index >= 0) armed.splice(index, 1)
+}
+
+export function pendingTimers(): readonly FakeTimer[] {
+  return armed.map((timer) => ({ ...timer }))
+}
+
+function runDue(until: number): void {
+  for (let guard = 0; guard < 10_000; guard += 1) {
+    const ready = armed
+      .filter((timer) => timer.due <= until)
+      .sort((left, right) => (left.due === right.due ? left.id - right.id : left.due - right.due))[0]
+    if (!ready) return
+    if (ready.kind !== "interval") armed.splice(armed.indexOf(ready), 1)
+    else ready.due = until + ready.ms
+    clock = Math.max(clock, ready.due)
+    ready.fn()
+  }
+  throw new Error("the fake clock ran 10000 timers without settling")
+}
+
+export function flushTimers(ms?: number): void {
+  const limit = ms === undefined ? Number.POSITIVE_INFINITY : Number(ms)
+  const ready = armed
+    .filter((timer) => timer.ms <= limit)
+    .sort((left, right) => left.id - right.id)
+  for (const timer of ready) {
+    disarm(timer.id)
+    if (timer.kind === "interval") armed.push({ ...timer, due: clock + timer.ms })
+    timer.fn()
+  }
+}
+
+export function tick(ms: number): void {
+  const target = clock + Math.max(0, Number(ms) || 0)
+  runDue(target)
+  clock = target
+}
+
+export function resetTimers(): void {
+  armed.length = 0
+  clock = 0
+  nextTimerId = 1
+}
+
+export interface DomWrite {
+  id: string
+  property: string
+  value: unknown
+}
+
+const trail: DomWrite[] = []
+
+const watched = new Map<string, Map<string, unknown>>()
+
+export function watchWrites(id: string, properties: string[]): void {
+  const target = byId(id)
+  let store = watched.get(id)
+  if (!store) {
+    store = new Map<string, unknown>()
+    watched.set(id, store)
+  }
+  for (const property of properties) {
+    if (store.has(property)) continue
+    const record = store
+    record.set(property, (target as unknown as Record<string, unknown>)[property])
+    Object.defineProperty(target, property, {
+      configurable: true,
+      enumerable: true,
+      get: () => record.get(property),
+      set: (value: unknown) => {
+        record.set(property, value)
+        trail.push({ id, property, value })
+      },
+    })
+  }
+}
+
+export function watchLog(): readonly DomWrite[] {
+  return trail.map((entry) => ({ ...entry }))
+}
+
+export function resetWrites(): void {
+  trail.length = 0
+}
+
+export interface FetchCall {
+  path: string
+  init: Record<string, unknown>
+}
+
+export const requests: FetchCall[] = []
+
+let responder: (call: FetchCall) => unknown = () => new Promise(() => undefined)
+
+export function respondWith(handler: ((call: FetchCall) => unknown) | null): void {
+  responder = handler ?? (() => new Promise(() => undefined))
+}
+
+export function resetRequests(): void {
+  requests.length = 0
+}
+
+export function reply(payload: unknown, status = 200): Record<string, unknown> {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => (payload === undefined ? "" : JSON.stringify(payload)),
+    json: async () => payload,
+  }
+}
+
 export interface FakeMediaQueryList extends FakeElement {
   query: string
   matches: boolean
@@ -285,13 +423,15 @@ function installFakeDom(): void {
       if (found) return found
       return createMediaQueryList(query)
     },
-    setTimeout: () => 0,
-    clearTimeout: () => undefined,
-    setInterval: () => 0,
-    clearInterval: () => undefined,
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame: () => undefined,
-    queueMicrotask: () => undefined,
+    setTimeout: (fn: Handler, ms?: number) => arm("timeout", fn, Number(ms)),
+    clearTimeout: (id: unknown) => disarm(id),
+    setInterval: (fn: Handler, ms?: number) => arm("interval", fn, Number(ms)),
+    clearInterval: (id: unknown) => disarm(id),
+    requestAnimationFrame: (fn: Handler) => arm("raf", fn, 0),
+    cancelAnimationFrame: (id: unknown) => disarm(id),
+    queueMicrotask: (fn: Handler) => {
+      fn()
+    },
     localStorage: memoryStorage,
     sessionStorage: memoryStorage,
     location: {
@@ -312,7 +452,11 @@ function installFakeDom(): void {
     innerHeight: 900,
     innerWidth: 1280,
     devicePixelRatio: 1,
-    fetch: () => new Promise(() => undefined),
+    fetch: (path: string, init: Record<string, unknown>) => {
+      const call: FetchCall = { path: String(path), init: init ?? {} }
+      requests.push(call)
+      return responder(call)
+    },
   }
   const scope = globalThis as unknown as Record<string, unknown>
   scope.document = fakeDocument
@@ -325,6 +469,7 @@ function installFakeDom(): void {
   scope.getComputedStyle = fakeWindow.getComputedStyle
   scope.requestAnimationFrame = fakeWindow.requestAnimationFrame
   scope.cancelAnimationFrame = fakeWindow.cancelAnimationFrame
+  scope.queueMicrotask = fakeWindow.queueMicrotask
   scope.addEventListener = () => undefined
   scope.removeEventListener = () => undefined
   scope.scrollTo = () => undefined
