@@ -1788,13 +1788,13 @@ function buildRow(event) {
       const text = String(data.text ?? "")
       const raw = typeof data.thinking === "string" ? data.thinking : ""
       const thinking = raw.trim() === "" ? "" : raw
-      if (!text.trim() && thinking === "") return null
-      row.classList.add("row-agent")
-      renderProse(body, text)
       const live = state.thinkingEl
       const liveAt = live && typeof live.turnKey === "string" ? Date.parse(live.turnKey) : Number.NaN
       const at = toDate(event.ts)
       const liveOwns = live !== null && (!Number.isFinite(liveAt) || (at !== null && at.getTime() >= liveAt))
+      if (!text.trim() && (thinking === "" || (liveOwns && Number.isFinite(liveAt)))) return null
+      row.classList.add("row-agent")
+      renderProse(body, text)
       if (thinking !== "" && !liveOwns) {
         body.insertBefore(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block, body.firstElementChild ?? null)
       }
@@ -2418,6 +2418,7 @@ function buildThinking() {
     text: parts.text,
     manual: false,
     live: true,
+    opening: false,
     timer: 0,
     turnKey: "",
   }
@@ -2443,17 +2444,11 @@ function stopThinkingFold(node) {
   node.timer = 0
 }
 
-function rowFollows(row, other) {
-  let cursor = row.previousElementSibling
-  while (cursor) {
-    if (cursor === other) return true
-    cursor = cursor.previousElementSibling
-  }
-  return false
-}
-
 function growThinking(node) {
+  if (node.opening) return
+  node.opening = true
   window.requestAnimationFrame(() => {
+    node.opening = false
     if (node.manual) return
     node.content.getBoundingClientRect()
     setThinkingOpen(node, true)
@@ -2484,6 +2479,12 @@ function thinkingText() {
   return turn.thinking
 }
 
+function streamingText() {
+  const turn = state.turn
+  if (!turn || turn.running !== true || typeof turn.partial !== "string") return ""
+  return turn.partial
+}
+
 function syncThinking() {
   const text = thinkingText()
   const turn = state.turn
@@ -2499,22 +2500,20 @@ function syncThinking() {
     fresh = true
   }
   const node = state.thinkingEl
-  if (node.text.textContent !== text) node.text.textContent = text
-  const answering = partialText() !== ""
+  const grew = node.text.textContent !== text
+  if (grew) node.text.textContent = text
+  const answering = streamingText() !== ""
   if (answering === node.live) {
     node.live = !answering
     node.label.textContent = answering ? THINKING_LABEL_SETTLED : THINKING_LABEL_LIVE
   }
   if (answering) foldThinkingSoon(node)
   else stopThinkingFold(node)
+  if (!fresh && grew && !answering && !node.manual && !thinkingOpen(node)) growThinking(node)
   const anchor = state.partialEl && state.partialEl.row.parentNode === els.rows ? state.partialEl.row : null
-  const placed = node.row.parentNode === els.rows
-  if (anchor !== null) {
-    if (!placed || (node.row.nextElementSibling !== anchor && rowFollows(node.row, anchor))) {
-      els.rows.insertBefore(node.row, anchor)
-    }
-  } else if (!placed) {
-    els.rows.appendChild(node.row)
+  if (node.row.parentNode !== els.rows) {
+    if (anchor !== null) els.rows.insertBefore(node.row, anchor)
+    else els.rows.appendChild(node.row)
   }
   if (fresh) proseArrive([node.block])
   if (fresh) growThinking(node)
@@ -2540,9 +2539,7 @@ function clearPartial(force) {
 
 function partialText() {
   if (partialHold.text() !== "") return partialHold.text()
-  const turn = state.turn
-  if (!turn || turn.running !== true || typeof turn.partial !== "string") return ""
-  return turn.partial
+  return streamingText()
 }
 
 const partialHold = createPartialHold({ text: () => partialText() || revealText, showAll: revealShowAll, key: () => (state.turn && state.turn.startedAt) || "" })
