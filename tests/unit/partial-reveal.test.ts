@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
 import { proseArrive } from "../../src/web/public/arrival.js"
-import { appSources } from "./app-source.ts"
+import { webDir, webModuleSource } from "./app-source.ts"
 
-const appJs = appSources()
+const appJs = webModuleSource("app.js")
+const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -13,8 +16,16 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const revealSource = sliceFrom("const REVEAL_RATE_WINDOW_MS", "const FOCUS_RANK")
-const syncPartialSource = sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS")
+function sliceModule(source: string, marker: string, until: string): string {
+  const start = source.indexOf(marker)
+  assert.ok(start >= 0, `reveal.js is missing ${marker}`)
+  const end = source.indexOf(until, start)
+  assert.ok(end > start, `reveal.js is missing ${until} after ${marker}`)
+  return source.slice(start, end)
+}
+
+const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
+const syncPartialSource = sliceFrom("function syncPartial()", "const FOCUS_RANK")
 const clearPartialSource = sliceFrom("function clearPartial(", "function partialText")
 const visibilitySource = sliceFrom('document.addEventListener("visibilitychange"', 'window.addEventListener("focus"')
 
