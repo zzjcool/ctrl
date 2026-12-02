@@ -522,7 +522,13 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    moment it starts, and a reply that is still streaming keeps its bubble when an earlier step's
    message lands, because that bubble is showing the next step, not the message. The hold is
    `src/web/public/partial-hold.js`; it adds no clock and no timer of its own, because a reply that
-   has not landed is still in progress. A clock that appears under a reply that is
+   has not landed is still in progress. In a turn that reasons and then calls a tool, a step whose
+   message carries no text draws no row while the live thinking block holds its reasoning — a bare
+   clock under a tool card is not a row. The thinking block stays where the turn began: step texts
+   and tool cards land under it and the answer arrives last, so nothing is ever moved to sit above
+   the answer. When reasoning resumes after a fold the block opens again, unless the reader folded
+   it; only text the turn is writing now folds it — an answer held over from an earlier step does
+   not. A clock that appears under a reply that is
    still growing, and is then replaced by the logged message's own time one line lower, is two
    values for one event. Every row is one track: the body takes the row's whole width, and the clock
    is the message's own last line — under the body, on the body's left edge, one `--space-1` below

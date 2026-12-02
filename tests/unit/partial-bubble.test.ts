@@ -449,6 +449,25 @@ test("a reply that is still streaming keeps its bubble when an earlier step's me
   assert.deepEqual(ui.rowClasses().filter((name) => !name.includes("row-partial")), ["row row-agent"], "the landed step still gets its own row")
 })
 
+test("reasoning that resumes while the previous answer is still held opens the block again", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想", partial: "第一步的正文" }
+  ui.syncPanel()
+  ui.elapse(1000)
+  assert.equal(ui.disclosed(), false, "the step's text folds the block")
+
+  ui.partialHold.hold()
+  ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想，再想想" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  assert.equal(ui.partialText(), "第一步的正文", "the answer stays on screen, held")
+  assert.equal(ui.disclosed(), true, "and the reasoning that resumed still opens the block above it")
+  assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
+})
+
 test("a turn without partial text and a settled turn both keep the timeline free of bubbles", () => {
   const ui = harness()
   ui.state.turn = { running: true }

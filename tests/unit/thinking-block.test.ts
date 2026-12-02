@@ -289,7 +289,6 @@ function harness(): Harness {
   const frames: Array<() => void> = []
   let nextTimer = 1
   let now = 0
-  let partial = ""
   let assistantRow: FakeNode | null = null
   let seq = 1
   const document = {
@@ -380,7 +379,7 @@ function harness(): Harness {
     el,
     () => "09:41",
     iconMarkup,
-    () => (state.turn && (state.turn as { running?: boolean }).running === true ? partial : ""),
+    () => ((state.turn as { running?: boolean; partial?: string } | undefined)?.running === true ? String((state.turn as { partial?: string }).partial ?? "") : ""),
     () => {},
     () => {},
     () => {},
@@ -405,10 +404,10 @@ function harness(): Harness {
     sync: () => api.syncThinking(),
     syncPanel: () => api.syncRunPanel(),
     answer: (text: string) => {
-      partial = text
+      state.turn = { ...(state.turn as object), running: true, partial: text }
     },
     think: (text: string) => {
-      state.turn = text === "" ? { running: true } : { running: true, thinking: text }
+      state.turn = { ...(state.turn as object), running: true, thinking: text === "" ? undefined : text }
     },
     begin: (startedAt: string, thinking: string) => {
       state.turn = { running: true, startedAt, thinking }
@@ -921,6 +920,61 @@ test("there is no reset: nothing wipes the timeline, and a reset must solve ever
   )
 })
 
+test("reasoning that resumes after the answer folded the block opens it again", () => {
+  const ui = harness()
+  ui.think("先想想")
+  ui.sync()
+  ui.pump()
+  assert.equal(ui.open(), true)
+
+  ui.answer("答案的前半")
+  ui.sync()
+  ui.advance(1000)
+  assert.equal(ui.open(), false, "the answer folds the block a second in")
+
+  ui.answer("")
+  ui.think("下一步的推理")
+  ui.sync()
+  ui.pump()
+  assert.equal(ui.node()?.label.textContent, "正在思考")
+  assert.equal(ui.open(), true, "reasoning that nothing is answering re-opens the block")
+})
+
+test("a block the reader closed stays closed when more reasoning arrives", () => {
+  const ui = harness()
+  ui.think("先想想")
+  ui.sync()
+  ui.pump()
+  ui.node()?.toggle.click()
+  assert.equal(ui.open(), false, "the reader folded it")
+
+  ui.think("更多推理")
+  ui.sync()
+  ui.pump()
+  assert.equal(ui.open(), false, "a reader's fold outranks the stream")
+  assert.equal(ui.node()?.text.textContent, "更多推理", "but the reasoning still lands in the block")
+})
+
+test("the block keeps its place when a step lands between it and the answer", () => {
+  const ui = harness()
+  ui.think("先看看题目")
+  ui.sync()
+  ui.pump()
+  ui.assistant()
+  assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
+
+  const bubble = new FakeNode("div")
+  bubble.className = "row row-agent row-partial"
+  ui.rows.appendChild(bubble)
+  ui.state.partialEl = { row: bubble }
+  ui.sync()
+  assert.deepEqual(
+    ui.order(),
+    ["row row-agent row-thinking", "row row-agent", "row row-agent row-partial"],
+    "the answer arrives under the step and the block stays where the turn began",
+  )
+})
+
 test("a thinking delta reaches the block without waiting for a poll", () => {
   const deltaSource = sliceFrom("function applyStreamDelta", "function applyStreamTurn")
   const turnSource = sliceFrom("function applyStreamTurn", "function streamPayload")
@@ -928,6 +982,10 @@ test("a thinking delta reaches the block without waiting for a poll", () => {
   assert.match(deltaSource, /syncThinking\(\)/)
   assert.match(turnSource, /syncThinking\(\)/)
   assert.match(applyTurnSource, /partialHold\.release\(/, "a new turn lets go of the answer the previous turn left on screen")
+  const syncSource = sliceFrom("function syncThinking()", "function buildPartial()")
+  assert.doesNotMatch(syncSource, /rowFollows/, "a placed block is never moved, so nothing has to ask what follows it")
+  assert.match(syncSource, /if \(node\.row\.parentNode !== els\.rows\) \{\s*if \(anchor !== null\) els\.rows\.insertBefore\(node\.row, anchor\)/)
+  assert.match(syncSource, /const answering = streamingText\(\) !== ""/, "only text the turn is writing now folds the block, not an answer held over")
 })
 
 test("the assistant message path never removes the block", () => {

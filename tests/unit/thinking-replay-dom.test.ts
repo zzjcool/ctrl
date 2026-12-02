@@ -373,6 +373,16 @@ test("the live streaming block keeps its placeholder, label and own text", () =>
   assert.equal(settled.text.textContent, "写完了")
 })
 
+test("a step that only reasoned leaves no row while the live block owns its reasoning", () => {
+  const live = new FakeNode("div")
+  live.turnKey = "2026-11-27T09:50:00.000Z"
+  const streaming = renderAssistant({ text: "", thinking: "只推理，没说话" }, { ts: "2026-11-27T09:50:05.000Z", live })
+  assert.equal(streaming.painted(), false, "a bare clock under the tool card is not a row")
+
+  const replayed = renderAssistant({ text: "", thinking: "只推理，没说话" }, { ts: "2026-11-27T09:50:05.000Z" })
+  assert.equal(replayed.painted(), true, "on replay the same step shows its reasoning inline")
+})
+
 test("a live block only suppresses the turn it is streaming", () => {
   const live = new FakeNode("div")
   live.className = "row row-agent row-thinking"
