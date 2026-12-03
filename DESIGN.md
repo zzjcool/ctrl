@@ -701,7 +701,7 @@ several paths is several cards, one per line; a fence with no usable path keeps 
 why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
 so a row that is still streaming does not blink.
 
-Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。舞台宽度不足以同时容纳 360px 对话列与面板时（即 `100vw - var(--rail) < 920px`），面板退回全宽覆盖舞台，行为与窄屏一致。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
+Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板退回全宽覆盖舞台（`position: fixed`）；视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
 The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,
 the file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
 `html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report
@@ -710,7 +710,15 @@ time: another card replaces the content. Escape or the back chevron closes it, a
 the card that opened it.
 While the file is on its way the body says 加载中 in 14px `--fg-faint`; a failed fetch says
 取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
-The panel's state is not stored: a reload starts with it closed.
+The panel's open state is not stored: a reload starts with it closed, and only the per-file
+fullscreen choice below survives one.
+
+The panel head carries a 全屏 toggle beside the refresh button. The default is the side-by-side
+split; in fullscreen the stage's column template becomes `0 minmax(0, 1fr)`, so the chat column is
+0px wide, the panel fills the stage, and the toggle reads 退出全屏. The choice is remembered per
+file name under the localStorage key `preview.fullscreen.<basename>`: opening the same file again
+uses the mode it was left in, and closing the panel does not clear the key. A viewport at or under
+919px already covers the stage with the panel, so there the toggle is not rendered at all.
 
 A document wider than the panel is laid out at the width it was drawn for and scaled down into the
 panel. `transform: scale` on the frame is the mechanism, and its one cost is paid where it is
@@ -723,8 +731,8 @@ again when its own width moves by more than 40px, so both numbers follow the pan
 moment the file opened. This scale is a fit written once per report and is never animated: §8.5's
 "an embedded page only fades and lifts" is about an arrival, not about a number that keeps the page
 whole. Width stays a length of the panel, not of the type or spacing scales: the 560px panel
-baseline, the 360px chat floor and the 620px and 920px breaks are literal, as every other width
-query in the sheet is.
+baseline and the 360px chat floor are literal, as every other width query in the sheet is, and the
+920px break is the same `@media (max-width: 919px)` query the panel fallback answers.
 
 The panel fetches `GET /api/preview?path=<name>`, which reads `~/.ctrl/preview/<name>` and nothing
 else: relative paths only, `.html`/`.htm` only, a 1MB ceiling, a `realpath` that must stay under the

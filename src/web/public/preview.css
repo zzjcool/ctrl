@@ -60,6 +60,17 @@
   transition: grid-template-columns var(--motion-base) var(--ease-out);
 }
 
+.stage.has-preview.has-preview-max {
+  grid-template-columns: 0 minmax(0, 1fr);
+  transition: grid-template-columns var(--motion-base) var(--ease-out);
+}
+
+.stage.has-preview.has-preview-max > :not(.preview-panel) {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
 .preview-panel {
   grid-column: 2;
   grid-row: 1 / -1;
@@ -139,6 +150,14 @@
 @media (max-width: 919px) {
   .stage.has-preview {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stage.has-preview.has-preview-max {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #preview-max {
+    display: none;
   }
 
   .stage.has-preview .preview-panel {

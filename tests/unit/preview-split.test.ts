@@ -74,12 +74,12 @@ test("the panel is a grid item in the second column, not a fixed overlay", () =>
   assert.match(css, /\.preview-panel\[hidden\] \{\n {2}display: none;\n\}/, "a closed panel is not a grid item at all")
 })
 
-test("a stage too narrow for both columns hands the panel the whole stage again", () => {
+test("a viewport at or under 919px hands the panel the whole stage again", () => {
   const css = read("src/web/public/preview.css")
   assert.match(
     css,
     /@media \(max-width: 919px\) \{\n {2}\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
-    "below the 920px break the stage is one column, so the panel cannot squeeze it",
+    "at the 919px break the viewport cannot hold both columns, so the stage is one column",
   )
   const narrow = between(css, "@media (max-width: 919px) {", "@media (max-width: 620px)")
   assert.match(
@@ -132,7 +132,9 @@ test("DESIGN §11 states the split and drops the overlay it replaced", () => {
   const section = next === -1 ? design.slice(from) : design.slice(from, next)
   assert.equal(section.includes("舞台的第二列"), true, "§11 calls the panel the stage's second column")
   assert.equal(section.includes("100vw - var(--rail) - 360px"), true, "§11 states the panel column's width")
-  assert.equal(section.includes("100vw - var(--rail) < 920px"), true, "§11 states the break it falls back on")
+  assert.equal(section.includes("100vw - var(--rail) < 920px"), false, "the stage-width arithmetic the sheet never queried is gone")
+  assert.equal(section.includes("舞台宽度不足"), false, "§11 no longer makes the fallback depend on the stage's own width")
+  assert.equal(section.includes("视口宽度 ≤ 919px"), true, "the break is stated as the viewport width the media query asks for")
   assert.equal(section.includes("退回全宽覆盖舞台"), true, "§11 states what the fallback does")
   assert.equal(section.includes("min(560px, 100vw - 240px)"), false, "the 240px overlay width is gone")
   assert.equal(section.includes("`fixed` to the right edge"), false, "and so is the fixed-to-the-edge sentence")
