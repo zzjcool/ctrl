@@ -398,12 +398,6 @@ function renderAutonomy() {
     : "冻结自治：暂停自动派单、自动合入、心跳和 dream"
 }
 
-async function refreshAutonomy() {
-  try {
-    applyAutonomy(await request(AUTONOMY_API))
-  } catch {}
-}
-
 async function toggleAutonomy() {
   if (state.autonomyPaused === null || state.autonomyBusy) return
   state.autonomyBusy = true
@@ -1949,11 +1943,12 @@ async function sendMessage(queued) {
   state.stickToBottom = true
   const optimistic = insertOptimisticUser(text)
   try {
-    await api("/messages", { method: "POST", body: { text } })
     if (fromInput && els.input.value.trim() === text) {
       els.input.value = ""
       autosize()
+      updateComposer()
     }
+    await api("/messages", { method: "POST", body: { text } })
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
     state.stickToBottom = true
@@ -1976,6 +1971,11 @@ async function sendMessage(queued) {
       updateComposer()
       schedulePoll(POLL_RUNNING_MS)
     } else {
+      els.input.value = text
+      autosize()
+      updateComposer()
+      els.input.focus()
+      els.input.setSelectionRange(text.length, text.length)
       toast(`发送失败：${messageOf(error)}`)
     }
   } finally {

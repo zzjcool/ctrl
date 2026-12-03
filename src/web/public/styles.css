@@ -554,6 +554,10 @@ body {
   font-size: var(--text-read);
 }
 
+.row-optimistic {
+  animation: row-in var(--motion-base) var(--ease-out) both;
+}
+
 .sep {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -660,6 +664,18 @@ body {
   from {
     opacity: 0;
     transform: scale(0.975) translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
   }
 
   to {
@@ -1668,28 +1684,6 @@ body {
 .icon-btn:hover {
   background: var(--surface-soft);
   color: var(--fg);
-}
-
-.panel-block {
-  min-width: 0;
-}
-
-.panel-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 0 8px;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  color: var(--fg-faint);
-}
-
-.panel-count {
-  font-variant-numeric: tabular-nums;
 }
 
 .panel-note {
@@ -4110,7 +4104,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .row-body > [data-fresh],
   .row-body > [data-fresh].fence-card,
   .row-body > [data-fresh].fence-mermaid,
-  .row-body > [data-fresh].fence-html {
+  .row-body > [data-fresh].fence-html,
+  .row-optimistic {
     animation: none;
   }
 
