@@ -135,7 +135,7 @@
   --space-gutter: max(var(--space-5), calc((100vw - var(--rail) - var(--content-max)) / 2));
   --content-max: 720px;
   --rail-full: 320px;
-  --rail: var(--rail-full);
+  --rail: var(--rail-full); --work: 0px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -235,12 +235,12 @@ body {
 .page {
   height: 100%;
   display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-columns: var(--rail) var(--work) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 
 .stage {
-  grid-column: 2;
+  grid-column: 3;
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -3520,7 +3520,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding-right: 0;
   }
 
-  .side-menu-trigger .icon {
+  .side-menu-trigger > .icon:last-child {
     margin-left: auto;
   }
 
