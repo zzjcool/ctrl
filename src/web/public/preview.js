@@ -17,6 +17,8 @@ const PREVIEW_OPEN_LABEL = "预览"
 const PREVIEW_RETRY_LABEL = "重试"
 const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
+const PREVIEW_SPLIT_CLASS = "has-preview"
+const PREVIEW_STAGE = ".stage"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
 const PREVIEW_TOKEN = "data-html-token"
@@ -40,6 +42,10 @@ function previewDocument() {
 
 function previewElement(doc, id) {
   return doc && typeof doc.getElementById === "function" ? (doc.getElementById(id) ?? null) : null
+}
+
+function previewStage(doc) {
+  return doc && typeof doc.querySelector === "function" ? (doc.querySelector(PREVIEW_STAGE) ?? null) : null
 }
 
 export function previewName(file) {
@@ -214,6 +220,8 @@ export function openPreview(file, trigger) {
   previewFile = path
   previewSeq += 1
   const seq = previewSeq
+  const stage = previewStage(doc)
+  if (stage) stage.classList.add(PREVIEW_SPLIT_CLASS)
   panel.hidden = false
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
@@ -237,6 +245,8 @@ export function closePreview() {
     panel.hidden = true
     panel.setAttribute("aria-hidden", "true")
   }
+  const stage = previewStage(doc)
+  if (stage) stage.classList.remove(PREVIEW_SPLIT_CLASS)
   const body = previewElement(doc, PREVIEW_BODY)
   if (body && typeof body.replaceChildren === "function") body.replaceChildren()
   const trigger = previewTrigger
