@@ -520,25 +520,20 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
   const outcome = ticketOutcome(input)
-  if (outcome === undefined || (outcome.state === "blocked" && (item.evidence ?? []).some((entry) => evidenceText(entry).startsWith("applied:")))) return undefined
+  if (outcome === undefined || (outcome.state === "blocked" && hasAppliedEvidence(item))) return undefined
   const evidence = mergeTicketEvidence(item.evidence, [
     { kind: "job", id: input.jobId },
     ...(outcome.detail === "" ? [] : [outcome.detail]),
     ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
   ])
-  const now = input.now ?? new Date()
   const why =
-    outcome.state === "done"
-      ? undefined
-      : item.why === undefined || item.why.includes(outcome.why)
-        ? outcome.why
-        : `${outcome.why}；${item.why}`
+    outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
   return transitionFocus(db, {
     id: item.id,
     state: outcome.state,
     evidence,
     ...(why === undefined ? {} : { why }),
-    now,
+    now: input.now ?? new Date(),
     system: true,
     systemReason: `dispatch ticket settled by job ${input.jobId}`,
   })
@@ -1820,6 +1815,10 @@ export function evidenceKey(entry: FocusEvidence): string {
 
 export function evidenceText(entry: FocusEvidence): string {
   return typeof entry === "string" ? entry : `${entry.kind} ${entry.id}`
+}
+
+export function hasAppliedEvidence(item: FocusItem): boolean {
+  return (item.evidence ?? []).some((entry) => evidenceText(entry).startsWith("applied:"))
 }
 
 function evidenceJson(evidence: FocusEvidence[]): string | null {

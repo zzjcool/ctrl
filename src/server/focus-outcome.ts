@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { getFocus, transitionFocus } from "../memory/focus.ts"
+import { getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { FOCUS_OUTCOME_MARKER } from "./scheduler.ts"
 
@@ -57,6 +57,7 @@ export function applyFocusOutcome(
   const item = getFocus(db, target.focusId)
   if (item === undefined) return undefined
   if (item.state === "done" || item.state === "dropped") return undefined
+  if (hasAppliedEvidence(item)) return item
   const detail = reading.detail
   const evidence: FocusEvidence[] = [...(item.evidence ?? []), { kind: "job", id: target.jobId }]
   if (detail !== "") evidence.push(detail)

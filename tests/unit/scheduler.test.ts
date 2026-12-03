@@ -725,6 +725,48 @@ test("pickNext keeps its exact choice now that the ready set is shared", () => {
   assert.equal(pickNext(doneOnly, resolver(), noAttempts, 3), undefined)
 })
 
+test("a ticket carrying applied evidence is never a ready candidate", () => {
+  const items = [
+    item("foc-applied-open", { evidence: ["drafted the patch", "applied:abc123"] }),
+    item("foc-applied-doing", { state: "doing", evidence: ["applied:def456"] }),
+    item("foc-lookalike", { evidence: ["applied without a sha"] }),
+    item("foc-plain"),
+  ]
+  assert.deepEqual(
+    schedulerReadiness(items, resolver()).ready.map((entry) => entry.id),
+    ["foc-lookalike", "foc-plain"],
+    "an open or doing ticket that already merged drops out of the ready set",
+  )
+  assert.equal(pickNext(items, resolver(), noAttempts, 3)?.id, "foc-lookalike", "the first untouched ticket is picked")
+  const stripped = items.map((entry) => ({
+    ...entry,
+    evidence: (entry.evidence ?? []).filter((leaf) => !(typeof leaf === "string" && leaf.startsWith("applied:"))),
+  }))
+  assert.deepEqual(
+    schedulerReadiness(stripped, resolver()).ready.map((entry) => entry.id),
+    ["foc-applied-open", "foc-applied-doing", "foc-lookalike", "foc-plain"],
+    "the very same rows are candidates once the applied evidence is gone",
+  )
+})
+
+test("a pump never counts a ticket carrying applied evidence", () => {
+  const h = harness([
+    item("foc-applied-open", { evidence: ["applied:abc123"] }),
+    item("foc-applied-review", { state: "review", evidence: ["applied:def456"] }),
+    item("foc-plain"),
+  ])
+  const scheduler = createScheduler({ ...h.deps, slots: () => ({ running: 1, max: 3 }) }, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.activity().pump.ready, 1, "only the untouched ticket is a pump candidate")
+    assert.deepEqual(scheduler.activity().pump.claimed, ["foc-plain"])
+    assert.match(h.starts[0] ?? "", /条目 foc-plain/u, "the pump advances the untouched ticket")
+    assert.doesNotMatch(h.starts[0] ?? "", /条目 foc-applied/u, "neither merged ticket is handed to a worker")
+  } finally {
+    scheduler.stop()
+  }
+})
+
 test("the scheduler spends its own usage kind so unrelated wakes cannot starve it", () => {
   const server = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   assert.match(server, /todayBillableTokensByKind\(db, \["scheduler"\]\)/, "the budget must count only the uncached scheduler spend")

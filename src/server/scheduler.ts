@@ -1,6 +1,7 @@
 import { delegateWorkKind } from "../jobs/write-guard.ts"
 import {
   evaluateBlocked,
+  hasAppliedEvidence,
   isAgentOwnedFocusState,
   isPumpableFocusState,
   isSchedulableFocusState,
@@ -369,14 +370,15 @@ export interface SchedulerReadiness {
   waiting: FocusItem[]
 }
 
-function readyCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
+function candidateItems(
+  items: FocusItem[],
+  resolve: (ref: BlockedRef) => ResolvedRef,
+  open: (state: FocusItem["state"]) => boolean,
+): FocusItem[] {
   const held = goalsHeldByChildren(items)
-  return items.filter((item) => schedulableState(item.state) && !held.has(item.id) && isReady(item, resolve))
-}
-
-function pumpCandidates(items: FocusItem[], resolve: (ref: BlockedRef) => ResolvedRef): FocusItem[] {
-  const held = goalsHeldByChildren(items)
-  return items.filter((item) => pumpableState(item.state) && !held.has(item.id) && isReady(item, resolve))
+  return items.filter(
+    (item) => open(item.state) && !held.has(item.id) && isReady(item, resolve) && !hasAppliedEvidence(item),
+  )
 }
 
 export function goalsHeldByChildren(items: FocusItem[]): Set<string> {
@@ -422,7 +424,7 @@ export function schedulerReadiness(
   items: FocusItem[],
   resolve: (ref: BlockedRef) => ResolvedRef,
 ): SchedulerReadiness {
-  const ready = readyCandidates(items, resolve)
+  const ready = candidateItems(items, resolve, schedulableState)
   const readyIds = new Set(ready.map((item) => item.id))
   const waiting = items.filter((item) => !isTerminal(item.state) && !readyIds.has(item.id))
   return { ready, waiting }
@@ -446,7 +448,7 @@ function rankReady(
   resolve: (ref: BlockedRef) => ResolvedRef,
   attemptsOf: (id: string) => number,
 ): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  return rankCandidates(readyCandidates(items, resolve), items, attemptsOf)
+  return rankCandidates(candidateItems(items, resolve, schedulableState), items, attemptsOf)
 }
 
 function rankCandidates(
@@ -740,7 +742,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const items = deps.listFocus()
     releaseClaims(now)
     releaseTidyWake(now)
-    const ready = pumpCandidates(items, deps.resolveRef)
+    const ready = candidateItems(items, deps.resolveRef, pumpableState)
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
         ? "agent-in-progress"
@@ -1124,11 +1126,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const day = schedulerDay(now)
     const table = new Map<string, FocusDispatchability>()
     const items = deps.listFocus()
-    const readyIds = new Set(
-      (deps.slots === undefined ? readyCandidates(items, deps.resolveRef) : pumpCandidates(items, deps.resolveRef)).map(
-        (item) => item.id,
-      ),
-    )
+    const open = deps.slots === undefined ? schedulableState : pumpableState
+    const readyIds = new Set(candidateItems(items, deps.resolveRef, open).map((item) => item.id))
     const maxAttempts = currentMaxAttempts()
     const limitFailures = currentBackoff()
     let slots: SchedulerSlots | undefined
