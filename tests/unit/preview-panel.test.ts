@@ -435,7 +435,9 @@ test("the back button closes the panel and a second card replaces the content", 
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
     await openPreview("/tmp/x/one.html", null)
     await flush()
-    assert.match(ui.body.innerHTML ?? "", /|/)
+    const first = ui.body.querySelectorAll("iframe")
+    assert.equal(first.length, 1, "the first file is mounted before the second card is loaded")
+    assert.ok(String(first[0]?.srcdoc).includes(SOURCE), "the frame carries the first file's markup")
     ui.replies.push({ ok: true, status: 200, text: "<h1>two</h1>" })
     await openPreview("/tmp/y/two.html", null)
     await flush()
@@ -445,6 +447,35 @@ test("the back button closes the panel and a second card replaces the content", 
     assert.equal(ui.panel.hidden, true)
     assert.equal(ui.body.querySelectorAll("iframe").length, 0)
     assert.equal(closePreview(), null)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a file over the embedded source limit reports it with a retry and mounts no frame", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: "a".repeat(64 * 1024 + 1) })
+    await openPreview("/tmp/x/huge.html", null)
+    await flush()
+    assert.equal(ui.body.querySelectorAll("iframe").length, 0, "an oversized file is never mounted")
+    const status = ui.body.querySelector(".preview-status")
+    assert.ok(status, "the panel says why instead of staying blank")
+    assert.match(String(status.textContent), /65536/, "the line names the ceiling that was hit")
+    assert.ok(ui.body.querySelector(".preview-retry"), "the oversized file offers a retry")
+  } finally {
+    uninstall()
+  }
+})
+
+test("a file exactly at the embedded source limit still mounts one frame", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: "a".repeat(64 * 1024) })
+    await openPreview("/tmp/x/edge.html", null)
+    await flush()
+    assert.equal(ui.body.querySelectorAll("iframe").length, 1, "the limit is inclusive, as in html.js")
+    assert.equal(ui.body.querySelector(".preview-retry"), null)
   } finally {
     uninstall()
   }

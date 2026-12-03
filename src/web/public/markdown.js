@@ -275,7 +275,7 @@ function cardFenceHtml(raw, label, code) {
 }
 
 const HTML_KIND = "html"
-const HTML_SOURCE_LIMIT = 64 * 1024
+export const HTML_SOURCE_LIMIT = 64 * 1024
 const HTML_CACHE_LIMIT = 200
 const HTML_INVALID_NOTE = "这个内嵌页面没有渲染，已按原文显示"
 

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { previewParse, renderMarkdown } from "../../src/web/public/markdown.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+function read(file: string): string {
+  return readFileSync(path.join(repoRoot, file), "utf8")
+}
 
 function previewFence(body: string, lang = "preview"): string {
   return renderMarkdown(`\`\`\`${lang}\n${body}\n\`\`\``)
@@ -68,4 +77,13 @@ test("another language keeps its code block", () => {
   const html = previewFence("/tmp/a/one.html", "text")
   assert.equal(html.includes("data-preview-src"), false)
   assert.match(html, /class="fence"/)
+})
+
+test("the preview panel stylesheet is served without a login", () => {
+  const html = read("src/web/public/index.html")
+  const styles = html.indexOf('href="/styles.css"')
+  const preview = html.indexOf('href="/preview.css"')
+  assert.ok(preview >= 0, "index.html links the panel stylesheet")
+  assert.ok(styles >= 0 && preview > styles, "preview.css overrides, so it loads after styles.css")
+  assert.match(read("src/server/auth.ts"), /"\/preview\.css",/, "the pairing page must be able to load it")
 })

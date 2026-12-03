@@ -1,6 +1,6 @@
 import { htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
-import { previewParse } from "./markdown.js"
+import { HTML_SOURCE_LIMIT, previewParse } from "./markdown.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_STATE = "data-preview-state"
@@ -19,6 +19,7 @@ const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
+const PREVIEW_TOO_LARGE = `文件超过 ${HTML_SOURCE_LIMIT} 字符，右栏放不下；拆小后再试`
 
 let previewListening = null
 let previewTrigger = null
@@ -133,11 +134,23 @@ async function previewLoad(doc, file, seq) {
     previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
     return null
   }
+  if (source.length > HTML_SOURCE_LIMIT) {
+    previewStatus(doc, body, PREVIEW_TOO_LARGE, true)
+    return null
+  }
   body.replaceChildren()
   const host = doc.createElement("div")
   host.className = "preview-doc"
   body.appendChild(host)
-  return htmlMount(host, source)
+  const mounted = htmlMount(host, source)
+  if (mounted !== null) return mounted
+  if (seq !== previewSeq) return null
+  if (typeof body.querySelectorAll === "function" && body.querySelectorAll("iframe").length > 0) return null
+  const note = typeof host.querySelector === "function" ? host.querySelector(".fence-note") : null
+  const text = note === null ? "" : String(note.textContent ?? "").trim()
+  if (text === "") return null
+  previewStatus(doc, body, text, true)
+  return null
 }
 
 export function openPreview(file, trigger) {
