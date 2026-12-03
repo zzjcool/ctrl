@@ -312,7 +312,8 @@ function htmlFenceHtml(raw, label, code) {
 const PREVIEW_KIND = "preview"
 const PREVIEW_PATH_LIMIT = 512
 const PREVIEW_COUNT_LIMIT = 20
-const PREVIEW_INVALID_NOTE = "这个引用预览没有可用的路径，已按原文显示"
+const PREVIEW_IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i
+const PREVIEW_INVALID_NOTE = "这个引用预览没有可用的路径，路径要以 / 开头"
 
 export function previewParse(source) {
   const paths = []
@@ -332,7 +333,8 @@ function previewFenceHtml(raw, code) {
   const note = checked.ok ? "" : `<p class="fence-note disclosure-label">${escapeHtml(checked.note)}</p>`
   const state = checked.ok ? "pending" : "invalid"
   const source = checked.ok ? ` data-preview-src="${escapeHtml(checked.paths.join("\n"))}"` : ""
-  return `<div class="fence fence-preview" data-preview-state="${state}"${source}>${note}${code}</div>`
+  const images = checked.ok && checked.paths.every((path) => PREVIEW_IMAGE_PATH.test(path)) ? ` data-preview-image="1"` : ""
+  return `<div class="fence fence-preview" data-preview-state="${state}"${source}${images}>${note}${code}</div>`
 }
 
 function fenceHtml(lang, body, closed, tail = "") {
