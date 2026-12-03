@@ -701,7 +701,7 @@ several paths is several cards, one per line; a fence with no usable path keeps 
 why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
 so a row that is still streaming does not blink.
 
-Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板退回全宽覆盖舞台（`position: fixed`）；视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
+Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板改为贴底面板，与侧栏 `.aside` 在窄屏下同一形态：贴屏幕底边、顶部两角圆角、顶部一条 36×4 的把手、底部让开安全区；打开时自底滑入，默认高度为 `--clamp-rail-sheet`（半开），对话在其上方可见；面板标题栏的切换按钮此态显示为「全屏」，按下后面板高度解除上限、自距顶 44px 处占满视口，按钮变为「退出全屏」，再按一次回到半开；关闭时向下滑出。不整屏覆盖、不跳转页面。视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
 The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,
 the file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
 `html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report
@@ -717,8 +717,10 @@ The panel head carries a 全屏 toggle beside the refresh button. The default is
 split; in fullscreen the stage's column template becomes `0 minmax(0, 1fr)`, so the chat column is
 0px wide, the panel fills the stage, and the toggle reads 退出全屏. The choice is remembered per
 file name under the localStorage key `preview.fullscreen.<basename>`: opening the same file again
-uses the mode it was left in, and closing the panel does not clear the key. A viewport at or under
-919px already covers the stage with the panel, so there the toggle is not rendered at all.
+uses the mode it was left in, and closing the panel does not clear the key. On a viewport at or
+under 919px the panel is the bottom sheet, so the toggle no longer collapses a column: it drives the
+panel's own `is-max` class, which `has-preview-max` writes in step with it, and the sheet grows from
+`--clamp-rail-sheet` to the viewport less its 44px top line.
 
 A document wider than the panel is laid out at the width it was drawn for and scaled down into the
 panel. `transform: scale` on the frame is the mechanism, and its one cost is paid where it is

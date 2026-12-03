@@ -54,14 +54,20 @@ test("the fullscreen rule collapses the chat column in the sheet the split is wr
   )
 })
 
-test("a viewport at or under 919px already covers the stage, so the toggle is not rendered", () => {
+test("a viewport at or under 919px keeps the toggle, which grows the sheet instead of collapsing a column", () => {
   const css = read("src/web/public/preview.css")
-  const narrow = between(css, "@media (max-width: 919px) {", "@media (max-width: 620px)")
-  assert.match(narrow, /#preview-max \{\n {4}display: none;\n {2}\}/, "the covered stage has nothing left to expand")
+  const narrow = css.slice(css.indexOf("@media (max-width: 919px) {"))
+  assert.match(narrow, /#preview-max \{\n {4}display: inline-flex;\n {2}\}/, "the sheet's toggle is on the head, not hidden")
+  assert.equal(narrow.includes("display: none"), false, "nothing in the sheet hides the toggle")
   assert.match(
     narrow,
     /\.stage\.has-preview\.has-preview-max \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
-    "a stage resized into the break keeps one column, not a zero-width chat column",
+    "the sheet is outside the grid, so the stage keeps one column even in fullscreen",
+  )
+  assert.match(
+    narrow,
+    /\.preview-panel\.is-max \{\n {4}top: 44px;\n {4}height: auto;\n {4}max-height: none;\n {4}border-radius: 0;\n {2}\}/,
+    "in fullscreen the sheet stretches from 44px under the top edge to the bottom, square-cornered",
   )
 })
 

@@ -31,6 +31,7 @@ const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
+const PREVIEW_SLIDE_MS = 240
 const PREVIEW_TOO_LARGE = `文件超过 ${HTML_SOURCE_LIMIT} 字符，右栏放不下；拆小后再试`
 
 let previewListening = null
@@ -113,6 +114,8 @@ function previewMaxPaint(doc, max) {
 }
 
 function previewMaxApply(stage, doc, max) {
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  if (panel) panel.classList.toggle("is-max", max)
   if (stage) {
     if (max) stage.classList.add(PREVIEW_MAX_CLASS)
     else stage.classList.remove(PREVIEW_MAX_CLASS)
@@ -325,15 +328,31 @@ export function openPreview(file, trigger) {
   return previewLoad(doc, path, seq)
 }
 
+function previewHideSoon(doc, panel, seq) {
+  const win = (doc && doc.defaultView) || previewWindow()
+  const hide = () => {
+    if (previewSeq !== seq) return
+    panel.hidden = true
+  }
+  if (win && typeof win.setTimeout === "function") {
+    win.setTimeout(hide, PREVIEW_SLIDE_MS)
+    return true
+  }
+  hide()
+  return false
+}
+
 export function closePreview() {
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewSeq += 1
+  const seq = previewSeq
   previewFile = ""
   previewStopWatch()
   if (panel) {
     panel.classList.remove(PREVIEW_OPEN_CLASS)
-    panel.hidden = true
+    panel.classList.remove("is-max")
+    previewHideSoon(doc, panel, seq)
     panel.setAttribute("aria-hidden", "true")
   }
   const stage = previewStage(doc)

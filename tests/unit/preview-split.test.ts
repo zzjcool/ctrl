@@ -74,23 +74,33 @@ test("the panel is a grid item in the second column, not a fixed overlay", () =>
   assert.match(css, /\.preview-panel\[hidden\] \{\n {2}display: none;\n\}/, "a closed panel is not a grid item at all")
 })
 
-test("a viewport at or under 919px hands the panel the whole stage again", () => {
+test("a viewport at or under 919px turns the panel into the rail's bottom sheet", () => {
   const css = read("src/web/public/preview.css")
   assert.match(
     css,
     /@media \(max-width: 919px\) \{\n {2}\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
     "at the 919px break the viewport cannot hold both columns, so the stage is one column",
   )
-  const narrow = between(css, "@media (max-width: 919px) {", "@media (max-width: 620px)")
+  const narrow = css.slice(css.indexOf("@media (max-width: 919px) {"))
   assert.match(
     narrow,
-    /\.stage\.has-preview \.preview-panel \{\n {4}position: fixed;\n {4}top: 0;\n {4}right: auto;\n {4}bottom: 0;\n {4}left: var\(--rail\);\n {4}width: calc\(100vw - var\(--rail\)\);\n {2}\}/,
-    "the panel covers the stage from the stage's own left edge, which is the rail's width",
+    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}height: var\(--clamp-rail-sheet\);\n {4}max-height: var\(--clamp-rail-sheet\);\n {4}border-top: 1px solid var\(--line-strong\);\n {4}border-left: 0;\n {4}border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;\n {4}overflow: hidden;\n {4}padding-bottom: calc\(var\(--space-1\) \+ env\(safe-area-inset-bottom, 0px\)\);\n {4}transform: translateY\(101%\);\n {2}\}/,
+    "the sheet is the rail's own block: pinned to both side edges and the bottom, capped at the rail's clamp, two top corners rounded, the safe area kept, and closed by the same downward offset",
+  )
+  assert.match(
+    narrow,
+    /\.preview-panel::before \{\n {4}content: "";\n {4}position: absolute;\n {4}top: var\(--space-2\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;\n {4}border-radius: var\(--radius-xs\);\n {4}background: var\(--line-strong\);\n {4}transform: translateX\(-50%\);\n {2}\}/,
+    "the grab handle is drawn by the sheet itself, 36x4 and centred like the rail's",
   )
   assert.match(
     css,
-    /@media \(max-width: 620px\) \{\n {2}\.preview-panel \{\n {4}width: 100vw;\n {2}\}\n\}/,
-    "the phone rule survives, and it agrees with the stage-wide rule because --rail is 0px there",
+    /\.preview-panel\.is-open \{\n {2}transform: none;\n\}/,
+    "the open state is one class on the panel, so it outranks the sheet's closed offset",
+  )
+  assert.equal(
+    narrow.includes(".stage.has-preview .preview-panel"),
+    false,
+    "the sheet selector stays a single class, or its closed offset would outrank .is-open",
   )
 })
 
@@ -135,7 +145,9 @@ test("DESIGN §11 states the split and drops the overlay it replaced", () => {
   assert.equal(section.includes("100vw - var(--rail) < 920px"), false, "the stage-width arithmetic the sheet never queried is gone")
   assert.equal(section.includes("舞台宽度不足"), false, "§11 no longer makes the fallback depend on the stage's own width")
   assert.equal(section.includes("视口宽度 ≤ 919px"), true, "the break is stated as the viewport width the media query asks for")
-  assert.equal(section.includes("退回全宽覆盖舞台"), true, "§11 states what the fallback does")
+  assert.equal(section.includes("贴底面板"), true, "§11 states the bottom sheet the narrow panel became")
+  assert.equal(section.includes("退回全宽覆盖舞台"), false, "the full-bleed overlay sentence is gone")
+  assert.equal(section.includes("not rendered at all"), false, "and so is the claim that the toggle disappears there")
   assert.equal(section.includes("min(560px, 100vw - 240px)"), false, "the 240px overlay width is gone")
   assert.equal(section.includes("`fixed` to the right edge"), false, "and so is the fixed-to-the-edge sentence")
 })
