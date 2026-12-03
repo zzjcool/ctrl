@@ -1256,11 +1256,10 @@ test("the rail's open mark is the current row, never a generated glyph", () => {
     false,
     "the rail is navigation now: no row carries a disclosure mark",
   )
-  const shared = (declarations: Declaration[], selector: string, property: string) =>
-    declarations
-      .filter((declaration) => declaration.property === property)
-      .filter((declaration) => (declaration.ancestors[declaration.ancestors.length - 1] ?? "") === selector)
-      .map((declaration) => declaration.value)
+  const shared = (declarations: Declaration[], selector: string, property: string) => declarations
+    .filter((declaration) => declaration.property === property)
+    .filter((declaration) => (declaration.ancestors[declaration.ancestors.length - 1] ?? "") === selector)
+    .map((declaration) => declaration.value)
   const scan = scanCssDeclarations(styles)
   assert.deepEqual(
     shared(scan, ".side-menu-trigger .icon", "transition"),

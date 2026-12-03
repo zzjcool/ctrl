@@ -1631,8 +1631,13 @@ function setPanelOpen(open) {
   }
 }
 
+const sideMenu = {
+  rows: [],
+}
+
 function wireWorkEntries() {
-  for (const row of document.querySelectorAll("[data-work-open]")) {
+  sideMenu.rows = Array.from(document.querySelectorAll("[data-work-open]"))
+  for (const row of sideMenu.rows) {
     row.addEventListener("click", () => {
       openWork(String(row.dataset.workOpen || ""))
     })
