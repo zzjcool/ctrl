@@ -253,10 +253,15 @@ class FakeDocument {
   dispatch(name: string, event: Record<string, unknown>): void {
     for (const handler of this.listeners.get(name) ?? []) handler(event)
   }
+
+  querySelector(selector: string): FakeEl | null {
+    return this.body.querySelector(selector)
+  }
 }
 
 interface Harness {
   doc: FakeDocument
+  stage: FakeEl
   panel: FakeEl
   body: FakeEl
   name: FakeEl
@@ -291,6 +296,9 @@ class FakeResizeObserver {
 
 function install(): Harness {
   const doc = new FakeDocument()
+  const stage = doc.createElement("div")
+  stage.className = "stage"
+  doc.body.appendChild(stage)
   const panel = doc.add("preview-panel", "div")
   panel.hidden = true
   doc.add("preview-panel-body", "div")
@@ -323,6 +331,7 @@ function install(): Harness {
   }
   return {
     doc,
+    stage,
     panel,
     body: doc.getElementById("preview-panel-body") as FakeEl,
     name: doc.getElementById("preview-panel-name") as FakeEl,
@@ -397,6 +406,11 @@ test("clicking a card opens the panel, fetches the basename and mounts a sandbox
     const card = host.querySelector(".preview-card") as FakeEl
     assert.equal(previewClick({ target: card } as unknown as Event), true)
     assert.equal(ui.panel.hidden, false)
+    assert.equal(
+      ui.stage.classList.contains("has-preview"),
+      true,
+      "opening the panel splits the stage into a chat column and a panel column",
+    )
     assert.equal(ui.name.textContent, "demo.html")
     await flush()
     assert.deepEqual(ui.urls, ["/api/preview?path=demo.html"])
@@ -458,6 +472,11 @@ test("escape closes the panel and returns focus to the card that opened it", asy
     assert.equal(ui.panel.hidden, false)
     ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
     assert.equal(ui.panel.hidden, true)
+    assert.equal(
+      ui.stage.classList.contains("has-preview"),
+      false,
+      "closing the panel gives the chat column the whole stage back",
+    )
     assert.equal(ui.doc.activeElement, card, "focus goes back to the card")
     assert.equal(card.getAttribute("aria-expanded"), "false")
   } finally {
@@ -531,19 +550,33 @@ test("a file exactly at the embedded source limit still mounts one frame", async
   }
 })
 
-test("the panel keeps its 560px baseline and leaves a wide document to the fit", () => {
+test("the panel is the stage's second column and the chat column keeps its 360px floor", () => {
   const css = read("src/web/public/preview.css")
   const design = read("DESIGN.md")
-  assert.match(css, /width: min\(560px, 100vw - 240px\);/, "the default width is the 560px baseline over the 240px gutter")
+  assert.match(
+    css,
+    /\.stage\.has-preview \{\n {2}grid-template-columns: minmax\(0, 1fr\) min\(560px, 100vw - var\(--rail\) - 360px\);\n/,
+    "the open stage is two columns, and the panel column never takes the chat column's 360px",
+  )
+  assert.match(
+    css,
+    /\.preview-panel \{\n {2}grid-column: 2;\n {2}grid-row: 1 \/ -1;\n/,
+    "the panel is placed in the second column across every stage row, so it sits beside the chat instead of over it",
+  )
   assert.equal(
-    css.includes("100vw - var(--rail)"),
+    /^ {2}position: fixed;/m.test(css.slice(css.indexOf(".preview-panel {"), css.indexOf(".preview-panel.is-open"))),
     false,
-    "the gutter is a literal: --rail folds to 0px below 900px, which would hand the panel 80px the guideline keeps for the page",
+    "the panel only leaves the flow when the stage cannot hold both columns",
   )
   assert.equal(
     design.includes("min(560px, 100vw - 240px)"),
+    false,
+    "DESIGN §11 no longer states the overlay width the sheet stopped using",
+  )
+  assert.equal(
+    design.includes("min(560px, 100vw - var(--rail) - 360px)"),
     true,
-    "DESIGN §11 states the width the sheet is written with",
+    "DESIGN §11 states the column width the sheet is written with",
   )
   assert.equal(css.includes("min(920px"), false, "a wide viewport gets no wider panel than the baseline")
   assert.equal(css.includes("min-width: 1100px"), false, "and no wide break relaxes the width again")

@@ -701,15 +701,13 @@ several paths is several cards, one per line; a fence with no usable path keeps 
 why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
 so a row that is still streaming does not blink.
 
-Clicking a card opens the right panel: `fixed` to the right edge, `min(560px, 100vw - 240px)` wide
-(`100vw` at or below 620px, where the back chevron stays), `--surface` with one `--line` edge on the
-left, a 48px head carrying the back chevron, the file name at 14px 500 and a refresh icon button,
-and a body that is the same sandboxed frame
+Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。舞台宽度不足以同时容纳 360px 对话列与面板时（即 `100vw - var(--rail) < 920px`），面板退回全宽覆盖舞台，行为与窄屏一致。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
+The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,
+the file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
 `html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report
-and the width that report also carries.
-The panel slides in on `transform` at `--motion-base` and `--ease-out` (§8.5) and draws no gradient
-and no shadow. One preview at a time: another card replaces the content. Escape or the back chevron
-closes it, and focus returns to the card that opened it.
+and the width that report also carries. The panel draws no gradient and no shadow. One preview at a
+time: another card replaces the content. Escape or the back chevron closes it, and focus returns to
+the card that opened it.
 While the file is on its way the body says 加载中 in 14px `--fg-faint`; a failed fetch says
 取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
 The panel's state is not stored: a reload starts with it closed.
@@ -724,8 +722,9 @@ scroll, and nothing is reserved under it. The panel re-runs the fit and asks the
 again when its own width moves by more than 40px, so both numbers follow the panel rather than the
 moment the file opened. This scale is a fit written once per report and is never animated: §8.5's
 "an embedded page only fades and lifts" is about an arrival, not about a number that keeps the page
-whole. Width stays a length of the panel, not of the type or spacing scales: the 560px baseline and
-the 620px break are literal, as every other width query in the sheet is.
+whole. Width stays a length of the panel, not of the type or spacing scales: the 560px panel
+baseline, the 360px chat floor and the 620px and 920px breaks are literal, as every other width
+query in the sheet is.
 
 The panel fetches `GET /api/preview?path=<name>`, which reads `~/.ctrl/preview/<name>` and nothing
 else: relative paths only, `.html`/`.htm` only, a 1MB ceiling, a `realpath` that must stay under the

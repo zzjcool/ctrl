@@ -1,0 +1,139 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+function read(file: string): string {
+  return readFileSync(path.join(repoRoot, file), "utf8")
+}
+
+function rule(css: string, selector: string): string {
+  const at = css.indexOf(`${selector} {`)
+  assert.notEqual(at, -1, `${selector} has no rule`)
+  const open = css.indexOf("{", at)
+  const close = css.indexOf("}", open)
+  return css.slice(open + 1, close)
+}
+
+function between(source: string, start: string, end: string): string {
+  const from = source.indexOf(start)
+  assert.notEqual(from, -1, `${start} is missing`)
+  const to = source.indexOf(end, from + start.length)
+  assert.notEqual(to, -1, `${end} is missing after ${start}`)
+  return source.slice(from, to)
+}
+
+test("the open stage is two columns and the chat column keeps its 360px floor", () => {
+  const css = read("src/web/public/preview.css")
+  const split = rule(css, ".stage.has-preview")
+  assert.match(
+    split,
+    /grid-template-columns: minmax\(0, 1fr\) min\(560px, 100vw - var\(--rail\) - 360px\);/,
+    "the stage opens into the chat column and the panel column, and the panel never eats the chat's 360px",
+  )
+  assert.match(
+    split,
+    /transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);/,
+    "the column width moves on the same motion the slide uses, so opening does not jump",
+  )
+  assert.match(
+    split,
+    /--space-gutter: max\(var\(--space-5\), calc\(\(100% - var\(--content-max\)\) \/ 2\)\);/,
+    "the gutter is spent against the chat column, not the viewport",
+  )
+  const styles = read("src/web/public/styles.css")
+  assert.match(
+    styles,
+    /\.composer \{\n {2}padding: var\(--space-3\) var\(--space-gutter\) var\(--space-5\);/,
+    "the composer is where the gutter is spent, and it is a child of the stage",
+  )
+  assert.equal(
+    (styles.match(/var\(--space-gutter\)/g) ?? []).length,
+    1,
+    "one spending site, so a percentage gutter resolves against the chat column alone",
+  )
+})
+
+test("the panel is a grid item in the second column, not a fixed overlay", () => {
+  const css = read("src/web/public/preview.css")
+  const panel = rule(css, ".preview-panel")
+  assert.match(panel, /grid-column: 2;/, "the panel takes the stage's second column")
+  assert.match(panel, /grid-row: 1 \/ -1;/, "and every row of it, so it is as tall as the chat column")
+  for (const gone of ["position:", "\n  top: ", "\n  right: ", "\n  bottom: ", "\n  width: "]) {
+    assert.equal(panel.includes(gone), false, `the panel keeps no ${gone.trim()} while it owns a column`)
+  }
+  assert.match(panel, /transform: translateX\(100%\);/, "it still arrives on transform")
+  assert.match(
+    css,
+    /\.preview-panel\.is-open \{\n {2}transform: none;\n\}/,
+    "and rests at its own place in the column when open",
+  )
+  assert.match(css, /\.preview-panel\[hidden\] \{\n {2}display: none;\n\}/, "a closed panel is not a grid item at all")
+})
+
+test("a stage too narrow for both columns hands the panel the whole stage again", () => {
+  const css = read("src/web/public/preview.css")
+  assert.match(
+    css,
+    /@media \(max-width: 919px\) \{\n {2}\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
+    "below the 920px break the stage is one column, so the panel cannot squeeze it",
+  )
+  const narrow = between(css, "@media (max-width: 919px) {", "@media (max-width: 620px)")
+  assert.match(
+    narrow,
+    /\.stage\.has-preview \.preview-panel \{\n {4}position: fixed;\n {4}top: 0;\n {4}right: auto;\n {4}bottom: 0;\n {4}left: var\(--rail\);\n {4}width: calc\(100vw - var\(--rail\)\);\n {2}\}/,
+    "the panel covers the stage from the stage's own left edge, which is the rail's width",
+  )
+  assert.match(
+    css,
+    /@media \(max-width: 620px\) \{\n {2}\.preview-panel \{\n {4}width: 100vw;\n {2}\}\n\}/,
+    "the phone rule survives, and it agrees with the stage-wide rule because --rail is 0px there",
+  )
+})
+
+test("openPreview splits the stage before it reveals the panel, closePreview merges it back", () => {
+  const source = read("src/web/public/preview.js")
+  assert.match(source, /const PREVIEW_SPLIT_CLASS = "has-preview"/, "the class the sheet is written against")
+  const open = between(source, "export function openPreview", "export function closePreview")
+  const close = between(source, "export function closePreview", "export function previewClick")
+  const split = open.indexOf("classList.add(PREVIEW_SPLIT_CLASS)")
+  const revealed = open.indexOf("panel.hidden = false")
+  assert.notEqual(split, -1, "opening the panel splits the stage")
+  assert.notEqual(revealed, -1, "opening the panel reveals it")
+  assert.ok(split < revealed, "the split lands before the panel paints, so the panel never sits over the chat for a frame")
+  assert.match(open, /if \(stage\) stage\.classList\.add\(PREVIEW_SPLIT_CLASS\)/, "the stage is re-checked, not assumed")
+  assert.match(close, /if \(stage\) stage\.classList\.remove\(PREVIEW_SPLIT_CLASS\)/, "closing merges the stage back")
+  assert.match(source, /function previewStage\(doc\) \{/, "one lookup for both ends")
+})
+
+test("the panel markup lives inside the stage, where the second column exists", () => {
+  const html = read("src/web/public/index.html")
+  assert.match(
+    html,
+    /<div class="preview-panel"[\s\S]*?<\/div>\s*<\/div>\s*\n\s*<div class="panel-backdrop"/,
+    "the panel is the stage's last child: the column it is placed in only exists inside the stage",
+  )
+  const stage = html.indexOf('<div class="stage">')
+  const panel = html.indexOf('<div class="preview-panel"')
+  assert.ok(stage !== -1 && panel !== -1 && stage < panel, "the stage opens before the panel does")
+  for (const id of ["preview-panel", "preview-back", "preview-panel-name", "preview-reload", "preview-panel-body"]) {
+    assert.equal(html.includes(`id="${id}"`), true, `${id} survives the move, so preview.js keeps its lookups`)
+  }
+})
+
+test("DESIGN §11 states the split and drops the overlay it replaced", () => {
+  const design = read("DESIGN.md")
+  const from = design.indexOf("## 11. File reference preview")
+  assert.notEqual(from, -1, "DESIGN has no §11")
+  const next = design.indexOf("\n## ", from + 1)
+  const section = next === -1 ? design.slice(from) : design.slice(from, next)
+  assert.equal(section.includes("舞台的第二列"), true, "§11 calls the panel the stage's second column")
+  assert.equal(section.includes("100vw - var(--rail) - 360px"), true, "§11 states the panel column's width")
+  assert.equal(section.includes("100vw - var(--rail) < 920px"), true, "§11 states the break it falls back on")
+  assert.equal(section.includes("退回全宽覆盖舞台"), true, "§11 states what the fallback does")
+  assert.equal(section.includes("min(560px, 100vw - 240px)"), false, "the 240px overlay width is gone")
+  assert.equal(section.includes("`fixed` to the right edge"), false, "and so is the fixed-to-the-edge sentence")
+})
