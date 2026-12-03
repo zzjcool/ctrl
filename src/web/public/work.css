@@ -1,0 +1,123 @@
+.page.has-work {
+  --work: 440px;
+}
+
+.work {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.work[hidden] {
+  display: none;
+}
+
+.work-page {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.work-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.work-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-4) var(--space-6);
+}
+
+.side-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.side-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.nav-group {
+  margin: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+
+.nav-group:first-child {
+  margin-top: 0;
+}
+
+.side-title > .icon:first-child {
+  color: var(--fg-muted);
+}
+
+.side-menu.is-open .side-menu-trigger .icon:first-child {
+  transform: none;
+}
+
+@media (max-width: 1719px) {
+  .page.has-work.has-preview {
+    --work: 0px;
+  }
+}
+
+@media (max-width: 919px) {
+  .page.has-work {
+    --work: 0px;
+  }
+
+  .work {
+    display: none;
+  }
+
+  .aside[data-view="focus"] .aside-scroll > .side-block,
+  .aside[data-view="focus"] .aside-foot,
+  .aside[data-view="focus"] .side-update {
+    display: none;
+  }
+
+  .aside[data-view="focus"] .aside-scroll {
+    gap: 0;
+  }
+
+  .aside[data-view="focus"] .work-head {
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .aside[data-view="focus"] .work-body {
+    overflow: visible;
+    padding: var(--space-2) var(--space-4) var(--space-4);
+  }
+}

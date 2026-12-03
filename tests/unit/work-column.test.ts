@@ -1,0 +1,170 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { ESCAPE_ORDER } from "../../src/web/public/side-menu.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+function read(file: string): string {
+  return readFileSync(path.join(repoRoot, file), "utf8")
+}
+
+const styles = read("src/web/public/styles.css")
+const workCss = read("src/web/public/work.css")
+const html = read("src/web/public/index.html")
+const workJs = read("src/web/public/work.js")
+const appJs = read("src/web/public/app.js")
+const previewJs = read("src/web/public/preview.js")
+
+const APP_BUDGET = 2874
+
+function between(source: string, start: string, end: string): string {
+  const from = source.indexOf(start)
+  assert.notEqual(from, -1, `${start} is missing`)
+  const to = source.indexOf(end, from + start.length)
+  assert.notEqual(to, -1, `${end} is missing after ${start}`)
+  return source.slice(from, to)
+}
+
+function rule(css: string, selector: string): string {
+  const at = css.indexOf(`${selector} {`)
+  assert.notEqual(at, -1, `${selector} has no rule`)
+  const open = css.indexOf("{", at)
+  const close = css.indexOf("}", open)
+  return css.slice(open + 1, close)
+}
+
+function media(query: string): string {
+  const start = workCss.indexOf(`@media ${query} {`)
+  assert.notEqual(start, -1, `@media ${query} is missing`)
+  const open = workCss.indexOf("{", start)
+  let depth = 0
+  for (let index = open; index < workCss.length; index += 1) {
+    if (workCss[index] === "{") depth += 1
+    else if (workCss[index] === "}") {
+      depth -= 1
+      if (depth === 0) return workCss.slice(open + 1, index)
+    }
+  }
+  assert.fail(`@media ${query} never closes`)
+}
+
+function lineCount(source: string): number {
+  if (source.length === 0) return 0
+  const breaks = source.split("\n").length
+  return source.endsWith("\n") ? breaks - 1 : breaks
+}
+
+test("the page grid has a work track between the rail and the conversation", () => {
+  const root = between(styles, ":root {", "}")
+  assert.match(root, /--work: 0px;/, "the work column starts closed")
+  const page = rule(styles, ".page")
+  assert.match(
+    page,
+    /grid-template-columns: var\(--rail\) var\(--work\) minmax\(0, 1fr\);/,
+    "the rail, then the work column, then whatever the conversation has left",
+  )
+  assert.match(rule(workCss, ".page.has-work"), /--work: 440px;/, "an open work column is one 440px track")
+  assert.match(rule(styles, ".stage"), /grid-column: 3;/, "the stage moved one track right, so the preview stays inside it")
+})
+
+test("the work column is clipped at zero width and keeps its own scroll", () => {
+  const work = rule(workCss, ".work")
+  assert.match(work, /grid-column: 2;/)
+  assert.match(work, /grid-row: 1 \/ -1;/)
+  assert.match(work, /overflow: hidden;/, "a closed column must not leak content into the conversation")
+  assert.match(work, /border-right: 1px solid var\(--line\);/, "one hairline separates the work column from the conversation")
+  assert.match(rule(workCss, ".work[hidden]"), /display: none;/, "a closed column is not a grid item at all")
+  assert.match(rule(workCss, ".work-body"), /overflow-y: auto;/, "the page body scrolls inside the column, not the page")
+})
+
+test("below 1720px the work column and the preview never paint together", () => {
+  const block = media("(max-width: 1719px)")
+  assert.match(block, /\.page\.has-work\.has-preview \{\n {4}--work: 0px;\n {2}\}/, "the preview wins the width it cannot share")
+  const narrow = media("(max-width: 919px)")
+  assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
+  assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")
+  assert.match(narrow, /\.aside\[data-view="focus"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
+  assert.match(narrow, /\.aside\[data-view="focus"\] \.aside-foot,/)
+})
+
+test("the work column sits between the rail and the stage, and the focus page lives in it", () => {
+  const asideEnd = html.indexOf("</aside>")
+  const workAt = html.indexOf('<aside class="work" id="work"')
+  const stageAt = html.indexOf('<div class="stage">')
+  assert.ok(asideEnd > 0 && workAt > asideEnd, "the work column follows the rail")
+  assert.ok(stageAt > workAt, "the conversation column follows the work column")
+  const work = html.slice(workAt, stageAt)
+  assert.match(work, /aria-label="界面"/)
+  assert.match(work, /hidden>/, "the column starts closed")
+  const pageAt = work.indexOf('<section class="work-page" id="work-focus"')
+  const formAt = work.indexOf('id="focus-add"')
+  const listAt = work.indexOf('id="focus-list"')
+  const emptyAt = work.indexOf('id="focus-empty"')
+  assert.ok(pageAt > 0 && formAt > pageAt, "the focus page owns the field")
+  assert.ok(listAt > formAt && emptyAt > listAt, "the field, then the list, then the empty state")
+  const head = between(work, '<header class="work-head">', "</header>")
+  assert.match(head, /id="work-back"[^>]*aria-label="返回"/)
+  assert.match(head, /<span class="work-name" id="work-name">focus<\/span>/)
+  assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
+})
+
+test("the rail is one level: group captions over icon rows with the count after the name", () => {
+  const scroll = between(html, '<div class="aside-scroll">', '<div class="aside-foot">')
+  for (const caption of ["编排", "记忆"]) {
+    assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
+  }
+  const rows = scroll.match(/data-menu-trigger="/g) ?? []
+  assert.equal(rows.length, 5, "the five modules still fold or open from five rows")
+  for (const menu of ["inbox", "focus", "worker", "proposal", "memory"]) {
+    const row = between(scroll, `data-menu-trigger="${menu}"`, "</button>")
+    assert.match(row, /<span class="icon" data-icon="[a-z-]+" aria-hidden="true"><\/span>\s*<span class="side-name">/, `${menu} has no leading icon`)
+    assert.match(row, /class="icon" data-icon="chevron-down"/, `${menu} lost the vendored chevron`)
+  }
+  const focus = between(scroll, 'data-menu-trigger="focus"', "</button>")
+  assert.match(focus, /aria-current="false"/, "the row declares itself not current until its page opens")
+  assert.match(focus, /aria-controls="work"/, "the focus row points at the work column")
+  assert.match(focus, /<span class="side-count is-mono" id="focus-count">—<\/span>/, "the count still follows the name")
+  for (const id of ["inbox-count", "focus-count", "worker-count", "proposal-count", "memory-btn-count"]) {
+    assert.ok(html.includes(`id="${id}"`), `${id} moved or was renamed`)
+  }
+})
+
+test("work.js exports the column state, closes the preview first, and marks the open row", () => {
+  assert.match(workJs, /export const WORK_NAMES = \["focus"\]/)
+  assert.match(workJs, /export function openWork\(/)
+  assert.match(workJs, /export function closeWork\(/)
+  assert.match(workJs, /export function workOpen\(/)
+  assert.match(workJs, /\(max-width: 1719px\)/, "the column reads the same 1720px break its CSS uses")
+  assert.match(workJs, /\(max-width: 919px\)/, "the phone view shares the 920px break")
+  const open = between(workJs, "export function openWork", "export function closeWork")
+  const closes = open.indexOf("closePreview()")
+  const split = open.indexOf("page.classList.add(PAGE_HAS_WORK)")
+  assert.ok(closes > 0, "opening the work column closes an open preview")
+  assert.ok(split > closes, "the preview has left its column before the work track opens, so the two never paint together")
+  assert.match(open, /work\.hidden = false/, "the column is hidden, not merely narrow, while it is closed")
+  assert.match(open, /void refreshFocus\(\)/, "the focus page reads the same state the rail reads")
+  const close = workJs.slice(workJs.indexOf("export function closeWork"))
+  assert.match(close, /work\.hidden = true/)
+  assert.match(close, /classList\.remove\(PAGE_HAS_WORK\)/)
+  assert.match(workJs, /setAttribute\("aria-current", open \? "page" : "false"\)/)
+  assert.match(workJs, /delete aside\.dataset\.view/, "closing the view puts the rail menu back")
+})
+
+test("the preview puts has-preview on the page too, so the 1719px rule can see both columns", () => {
+  assert.match(previewJs, /function previewPage\(doc\)/)
+  assert.match(previewJs, /if \(page\) page\.classList\.add\(PREVIEW_SPLIT_CLASS\)/)
+  assert.match(previewJs, /if \(page\) page\.classList\.remove\(PREVIEW_SPLIT_CLASS\)/)
+})
+
+test("app.js binds the focus row, hands Escape the work layer first, and stays inside its budget", () => {
+  assert.match(appJs, /import \{[^}]*openWork[^}]*\} from "\.\/work\.js"/)
+  assert.match(appJs, /els\.focusMenuTrigger\.addEventListener\("click"/, "the focus row opens the work column")
+  assert.match(appJs, /work: workOpen\(\),/)
+  assert.match(appJs, /if \(layer === "work"\) return closeWork\(\)/)
+  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  const lines = lineCount(appJs)
+  assert.ok(lines <= APP_BUDGET, `app.js is ${lines} lines, budget ${APP_BUDGET}`)
+})

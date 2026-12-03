@@ -64,6 +64,10 @@ function previewStage(doc) {
   return doc && typeof doc.querySelector === "function" ? (doc.querySelector(PREVIEW_STAGE) ?? null) : null
 }
 
+function previewPage(doc) {
+  return doc && typeof doc.querySelector === "function" ? (doc.querySelector(".page") ?? null) : null
+}
+
 export function previewName(file) {
   const parts = String(file ?? "").split("/").filter((part) => part !== "")
   return parts.length === 0 ? "" : parts[parts.length - 1]
@@ -357,6 +361,8 @@ export function openPreview(file, trigger) {
   const seq = previewSeq
   const stage = previewStage(doc)
   if (stage) stage.classList.add(PREVIEW_SPLIT_CLASS)
+  const page = previewPage(doc)
+  if (page) page.classList.add(PREVIEW_SPLIT_CLASS)
   previewMaxApply(stage, doc, previewMaxStored(doc, path))
   panel.hidden = false
   panel.setAttribute("aria-hidden", "false")
@@ -400,6 +406,8 @@ export function closePreview() {
   }
   const stage = previewStage(doc)
   if (stage) stage.classList.remove(PREVIEW_SPLIT_CLASS)
+  const page = previewPage(doc)
+  if (page) page.classList.remove(PREVIEW_SPLIT_CLASS)
   if (stage) stage.classList.remove(PREVIEW_MAX_CLASS)
   previewMaxPaint(doc, false)
   const body = previewElement(doc, PREVIEW_BODY)

@@ -145,7 +145,8 @@ test("escape closes the innermost layer first", () => {
     settingsDrawer: true,
     panel: true,
   }
-  assert.deepEqual(ESCAPE_ORDER, ["sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.equal(nextEscapeTarget({ ...everyLayerOpen, work: true }), "work")
   assert.equal(nextEscapeTarget(everyLayerOpen), "sideMenu")
   assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false }), "jobDrawer")
   assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false, jobDrawer: false }), "drawer")

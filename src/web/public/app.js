@@ -1,4 +1,5 @@
 import { NARROW_BREAKPOINT_PX, createSideMenuState, nextEscapeTarget } from "./side-menu.js"
+import { closeWork, openWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -1685,7 +1686,7 @@ function wireSideMenus() {
   for (const container of sideMenu.containers) {
     const id = String(container.dataset.menu || "")
     const parts = sideMenuParts(container)
-    if (!id || !parts.trigger || !parts.panel) continue
+    if (!id || id === "focus" || !parts.trigger || !parts.panel) continue
     parts.trigger.addEventListener("click", () => sideMenuState().toggle(id))
     parts.trigger.addEventListener("keydown", (event) => {
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -1711,9 +1712,6 @@ function wireSideMenus() {
     if (target && target.closest("[data-menu]")) return
     if (sideMenu.state) sideMenu.state.close()
   })
-  if (typeof window.matchMedia === "function" && window.matchMedia("(min-width: 901px)").matches) {
-    sideMenuState().open("focus")
-  }
 }
 
 function isJobDrawerOpen() {
@@ -1727,6 +1725,7 @@ function closeInnermostLayer(event) {
   if (escapedEvent === event) return
   const menus = sideMenu.state
   const layer = nextEscapeTarget({
+    work: workOpen(),
     sideMenu: Boolean(menus && menus.openId() !== null),
     jobDrawer: isJobDrawerOpen(),
     drawer: state.drawerOpen,
@@ -1737,6 +1736,7 @@ function closeInnermostLayer(event) {
   if (layer === null) return
   escapedEvent = event
   if (event.cancelable) event.preventDefault()
+  if (layer === "work") return closeWork()
   if (layer === "sideMenu") {
     menus.close()
     return
@@ -2256,8 +2256,8 @@ function composerKey(event) {
 
 function bind() {
   watchTimelineGrowth()
-
   wireSideMenus()
+  if (els.focusMenuTrigger) els.focusMenuTrigger.addEventListener("click", () => { sideMenuState().close(); if (workOpen()) closeWork(); else openWork("focus") })
 
   els.devModeToggle.addEventListener("click", () => {
     void toggleDevMode()

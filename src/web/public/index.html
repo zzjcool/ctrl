@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/composer.css" />
     <link rel="stylesheet" href="/preview.css" />
+    <link rel="stylesheet" href="/work.css" />
   </head>
   <body>
     <div class="page">
@@ -28,6 +29,7 @@
 
         <div class="aside-scroll">
           <section class="side-block side-menu" data-menu="inbox" aria-label="收件箱" id="inbox-block">
+            <p class="nav-group">编排</p>
             <button
               class="side-title side-menu-trigger"
               type="button"
@@ -36,7 +38,8 @@
               aria-expanded="false"
               aria-controls="inbox-panel"
             >
-              <span>收件箱</span>
+              <span class="icon" data-icon="menu" aria-hidden="true"></span>
+              <span class="side-name">收件箱</span>
               <span class="side-count is-mono" id="inbox-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
@@ -53,31 +56,15 @@
               id="focus-menu-trigger"
               data-menu-trigger="focus"
               aria-expanded="false"
-              aria-controls="focus-panel"
+              aria-controls="work"
+              aria-current="false"
             >
-              <span>focus</span>
+              <span class="icon" data-icon="clock" aria-hidden="true"></span>
+              <span class="side-name">focus</span>
               <span class="side-count is-mono" id="focus-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
-            <div class="side-menu-panel" id="focus-panel" data-menu-panel="focus" tabindex="-1" hidden>
-              <form class="focus-add" id="focus-add" autocomplete="off">
-                <input
-                  class="focus-input"
-                  id="focus-input"
-                  type="text"
-                  maxlength="200"
-                  placeholder="加一条，Enter 保存；等到、等确认、定时写在后面"
-                  aria-label="新建 focus"
-                  autocomplete="off"
-                  enterkeyhint="done"
-                />
-                <button class="focus-submit" type="submit">保存</button>
-              </form>
-              <ul class="focus-list" id="focus-list"></ul>
-              <p class="panel-note" id="focus-more" hidden></p>
-              <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
-              <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
-            </div>
+            <div class="side-menu-panel" id="focus-panel" data-menu-panel="focus" tabindex="-1" hidden></div>
           </section>
 
 
@@ -89,7 +76,8 @@
               aria-expanded="false"
               aria-controls="worker-panel"
             >
-              <span>worker</span>
+              <span class="icon" data-icon="workers" aria-hidden="true"></span>
+              <span class="side-name">worker</span>
               <span class="side-count is-mono" id="worker-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
@@ -107,7 +95,8 @@
               aria-expanded="false"
               aria-controls="proposal-panel"
             >
-              <span>变更</span>
+              <span class="icon" data-icon="pencil" aria-hidden="true"></span>
+              <span class="side-name">变更</span>
               <span class="side-count is-mono" id="proposal-count">—</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
@@ -120,6 +109,7 @@
           </section>
 
           <section class="side-block side-menu" data-menu="memory" aria-label="memory">
+            <p class="nav-group">记忆</p>
             <button
               class="side-title side-menu-trigger"
               type="button"
@@ -127,7 +117,8 @@
               aria-expanded="false"
               aria-controls="memory-panel"
             >
-              <span>memory</span>
+              <span class="icon" data-icon="book" aria-hidden="true"></span>
+              <span class="side-name">记忆</span>
               <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
             </button>
             <div class="side-menu-panel" id="memory-panel" data-menu-panel="memory" tabindex="-1" hidden>
@@ -143,7 +134,10 @@
 
         <div class="aside-foot">
           <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
-            <span>记忆</span>
+            <span class="side-label">
+              <span class="icon" data-icon="book" aria-hidden="true"></span>
+              <span>记忆</span>
+            </span>
             <span class="side-count is-mono" id="memory-btn-count"></span>
           </button>
           <button
@@ -154,7 +148,10 @@
             aria-expanded="false"
             title="设置"
           >
-            <span>设置</span>
+            <span class="side-label">
+              <span class="icon" data-icon="settings" aria-hidden="true"></span>
+              <span>设置</span>
+            </span>
           </button>
           <button
             class="side-row side-dev"
@@ -178,6 +175,39 @@
             <span class="autonomy-mark" aria-hidden="true"></span>
           </button>
         </div>
+      </aside>
+
+      <aside class="work" id="work" aria-label="界面" hidden>
+        <section class="work-page" id="work-focus" data-work-page="focus" aria-label="focus">
+          <header class="work-head">
+            <button class="icon-btn work-back" id="work-back" type="button" aria-label="返回">
+              <span class="icon" data-icon="chevron-left" aria-hidden="true"></span>
+            </button>
+            <span class="work-name" id="work-name">focus</span>
+            <button class="icon-btn work-close" id="work-close" type="button" aria-label="关闭界面">
+              <span class="icon" data-icon="x" aria-hidden="true"></span>
+            </button>
+          </header>
+          <div class="work-body">
+            <form class="focus-add" id="focus-add" autocomplete="off">
+              <input
+                class="focus-input"
+                id="focus-input"
+                type="text"
+                maxlength="200"
+                placeholder="加一条，Enter 保存；等到、等确认、定时写在后面"
+                aria-label="新建 focus"
+                autocomplete="off"
+                enterkeyhint="done"
+              />
+              <button class="focus-submit" type="submit">保存</button>
+            </form>
+            <ul class="focus-list" id="focus-list"></ul>
+            <p class="panel-note" id="focus-more" hidden></p>
+            <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
+            <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
+          </div>
+        </section>
       </aside>
 
       <div class="stage">

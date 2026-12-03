@@ -186,8 +186,8 @@ test("every rail row carries the same vendored chevron after its count", () => {
     assert.equal(markup.includes("chevron-up"), false, `${row} must not be swapped to a different glyph`)
 
     const count = markup.indexOf("side-count")
-    const icon = markup.indexOf('class="icon"')
-    assert.ok(icon > 0, `${row} has no icon span`)
+    const icon = markup.indexOf('class="icon" data-icon="chevron-down"')
+    assert.ok(icon > 0, `${row} has no chevron span`)
     if (count > 0) {
       assert.ok(icon > count, `${row} has to place the chevron after its count, like the other rows`)
     }

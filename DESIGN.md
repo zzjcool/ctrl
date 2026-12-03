@@ -63,6 +63,28 @@ in the commit message — do not quietly break it.
    and no `role="dialog"` — a view inside the phone's one overlay is not a second overlay. The
    `N 项 · 显示高级配置` line is that view's tool row, not a card: full width, 44px, left aligned,
    no outline.
+7. A desktop is four columns, and the rail is one level. `.page` is
+   `grid-template-columns: var(--rail) var(--work) minmax(0, 1fr)`. The 界面 column (`.work`,
+   `grid-column: 2`) sits against the rail, between the rail and the conversation; `.stage` is
+   `grid-column: 3`, so the preview panel stays that element's own second column (§11) and opening a
+   preview never moves the work column. `--work` is `0px` while the page carries no column and
+   `440px` under `.page.has-work`; a closed column costs no track, and a zero-width column paints
+   nothing and never scrolls the page.
+   Width is exclusive below 1720px: opening the work column closes an open preview first, and the
+   two never paint together — four columns are only allowed where the conversation keeps its 400px
+   floor (320 rail + 440 work + 400 chat + 560 preview = 1720). Below that one of the two side
+   columns is open at a time; the rule belongs to the conversation, not to either panel.
+   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the work
+   content becomes a view inside it — the same `#work-focus` node moved into the rail's scroll area,
+   the rail's sections leave the flow, and 返回 puts the menu back. No second sheet is raised above
+   the rail.
+   The rail is one level: a group caption (编排 / 记忆) above rows of icon + name, the count after
+   the name where the module has one, and the vendored chevron at the row's end — it turns with the
+   panel on a row that folds, and it stands still on the focus row that opens the column instead.
+   The row of the open page carries `aria-current="page"` and `aria-expanded="true"`; a row that
+   folds carries `aria-expanded` for its panel. focus opens the 界面 column; 收件箱, worker, 变更 and
+   记忆 still fold in place this knife, because they are read without leaving the conversation, and
+   the next knife moves them into the column.
 
 ## 2. Color
 
@@ -451,18 +473,22 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 
 2. Focus is visible everywhere: a 2px accent ring with a 2px offset. No `outline: none` without a
    replacement.
-3. A rail section opens on intent, never on hover. The pointer crossing a section title does not
-   open anything: a 1839px panel that appeared because the cursor slid over the rail pushed 记忆,
-   设置 and dev out of the viewport with no click behind it (§5), and a click that did open a panel
-   was closed again 400ms after the pointer moved away. So the panel follows the control it belongs
-   to:
-   - a click on the section title toggles its panel; opening a second section closes the first,
-   - a click outside the sidebar closes it, and Escape closes it as the innermost layer,
-   - ArrowRight/ArrowDown on the title opens the panel and puts focus on its first control;
+3. A rail row acts on intent, never on hover. The pointer crossing a row does not open anything: a
+   1839px panel that appeared because the cursor slid over the rail pushed 记忆, 设置 and dev out of
+   the viewport with no click behind it (§5), and a click that did open a panel was closed again
+   400ms after the pointer moved away. So the page follows the row it belongs to:
+   - the focus row opens the 界面 column (§1.7); clicking it again closes the column, and the
+     column's 返回 and ✕ do the same,
+   - the four still-folding rows (收件箱, worker, 变更, 记忆) keep their disclosure: a click on the
+     title toggles its panel, and opening a second section closes the first,
+   - a click outside the sidebar closes the open panel, and Escape closes the page and the panel as
+     the innermost layers,
+   - ArrowRight/ArrowDown on a folding title opens the panel and puts focus on its first control;
      ArrowLeft/ArrowUp in the panel closes it and returns focus to the title.
-   Nothing schedules a close: an open panel stays open until one of those acts. The
-   title is a real `button` carrying `aria-expanded` and `aria-controls`, and the chevron turns
-   with the panel — the only hover left in the rail is the pointer's own fade (§8.1).
+   Nothing schedules a close: an open page or panel stays open until one of those acts. A row is a
+   real `button` carrying `aria-expanded`, and a folding title carries `aria-controls` for its
+   panel; the chevron turns with the panel — the only hover left in the rail is the pointer's own
+   fade (§8.1).
 4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`
    setting is an enum select of `auto` / `light` / `dark` with the same 保存 and 恢复默认 actions as
    every other row, so the theme is changed the way every other setting is changed and the server
