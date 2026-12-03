@@ -23,7 +23,7 @@ export const STALE_FILE_SLACK = 200
 export const STALE_FUNCTION_SLACK = 40
 
 export const GRANDFATHERED_FILES = new Map<string, number>([
-  ["src/web/public/app.js", 3007],
+  ["src/web/public/app.js", 2874],
   ["src/web/public/styles.css", 5006],
   ["src/selfedit/gate.ts", 2679],
   ["src/engine/log.ts", 2009],
@@ -109,7 +109,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 
 export const GRANDFATHERED_FILE_ENTRIES = 19
 
-export const GRANDFATHERED_FILE_TOTAL = 32502
+export const GRANDFATHERED_FILE_TOTAL = 32369
 
 export const GRANDFATHERED_FUNCTION_ENTRIES = 60
 
