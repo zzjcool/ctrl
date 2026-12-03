@@ -531,13 +531,11 @@ test("a file exactly at the embedded source limit still mounts one frame", async
   }
 })
 
-test("the panel keeps its 560px baseline and widens to 920px from 1100px up", () => {
+test("the panel keeps its 560px baseline and leaves a wide document to the fit", () => {
   const css = read("src/web/public/preview.css")
   assert.match(css, /width: min\(560px, 100vw - var\(--rail\)\);/, "the default width is still the 560px baseline")
-  assert.match(css, /@media \(min-width: 1100px\)/, "the relaxed width belongs to a wide viewport")
-  assert.match(css, /width: min\(920px, 100vw - var\(--rail\)\);/, "and it is 920px at most")
-  const wide = css.slice(css.indexOf("@media (min-width: 1100px)"))
-  assert.ok(wide.includes("min(920px"), "the wide query is the one that relaxes the width")
+  assert.equal(css.includes("min(920px"), false, "a wide viewport gets no wider panel than the baseline")
+  assert.equal(css.includes("min-width: 1100px"), false, "and no wide break relaxes the width again")
   assert.match(
     css,
     /@media \(max-width: 620px\) \{\n {2}\.preview-panel \{\n {4}width: 100vw;/,
@@ -547,17 +545,6 @@ test("the panel keeps its 560px baseline and widens to 920px from 1100px up", ()
     css,
     /\.preview-panel-body \.html-frame \{[^}]*height: var\(--space-8\);/,
     "the opening row survives, so a wide rule did not eat the frame's placeholder height",
-  )
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")
-  assert.equal(
-    withoutComments.split("1100px").length,
-    css.split("1100px").length,
-    "the break lives in a rule, not parked in a comment",
-  )
-  assert.equal(
-    withoutComments.split("920px").length,
-    css.split("920px").length,
-    "the wide reading is a rule and not a comment either",
   )
   assert.equal(css.includes("--preview"), false, "the panel width is not smuggled into a new custom property")
 })
