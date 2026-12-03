@@ -8,7 +8,7 @@ import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, JOBS_API, FOCUS_API, QUESTIONS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, AGENT_SNAPSHOT_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, QUESTIONS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -26,6 +26,7 @@ import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, 
 import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardFor, createJobCard, fillJobCall, imageThumb, registerJob, resultInto, callInto, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
+import { pollOnce, refreshPanel, refreshQuestions, refreshMemories, wirePolling } from "./polling.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsBreakpoint, settingsFoldsLoad, settingsInline, settingsNotesFit, settingsReveal, settingsViewMark, watchSettingsMount, wireSettings } from "./settings.js"
 
@@ -36,6 +37,33 @@ wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
 wireScroll({ settingsNotesFit, scheduleTaskMeasure })
 wireSettings({ closeSettingsDrawer })
+wirePolling({
+  renderQuestions,
+  readQuestions,
+  refreshCounts: () => countsRail.refreshCounts(),
+  agentSnapshotAge: () => Date.now() - lastAgentSnapshot,
+  noteAgentSnapshot: () => {
+    lastAgentSnapshot = Date.now()
+  },
+  applyAgent,
+  renderMemories,
+  startStream,
+  applyTurn,
+  appendEvents,
+  trimTimeline,
+  releasePartialHold: () => partialHold.release(),
+  applyDevMode,
+  applyAutonomy,
+  applyProposals,
+  noteProposalsFailure,
+  flushQueue,
+  refreshHead,
+  updateHead,
+  updateEmpty,
+  updateLoadEarlier,
+  updateComposer,
+  schedulePoll,
+})
 
 const PROPOSAL_TEST_KEYS = ["typecheck", "unit", "e2e", "contract"]
 
@@ -778,26 +806,6 @@ function readQuestions(payload) {
   return open.filter((item) => item && typeof item.id === "string")
 }
 
-async function refreshQuestions() {
-  if (state.questionsBusy) return false
-  state.questionsBusy = true
-  try {
-    const items = readQuestions(await request(QUESTIONS_API))
-    if (!items) return false
-    state.questions = items
-    state.questionsLoaded = true
-    state.questionsError = false
-    renderQuestions()
-    return true
-  } catch {
-    state.questionsError = true
-    renderQuestions()
-    return false
-  } finally {
-    state.questionsBusy = false
-  }
-}
-
 function renderQuestions() {
   const items = Array.isArray(state.questions) ? state.questions : []
   if (els.inboxBlock) els.inboxBlock.hidden = false
@@ -871,47 +879,6 @@ async function sendAnswer(id, text) {
 
 let lastAgentSnapshot = 0
 
-function refreshPanel(force) {
-  void refreshFocus()
-  void countsRail.refreshCounts()
-  void refreshQuestions()
-  if (!force && Date.now() - lastAgentSnapshot < AGENT_SNAPSHOT_MS) return
-  lastAgentSnapshot = Date.now()
-  void (async () => {
-    try {
-      applyAgent(await api(""))
-      renderDream()
-      updateHead()
-      updateEmpty()
-      updateComposer()
-      syncRunPanel()
-    } catch {
-    }
-  })()
-}
-
-function readMemories(data) {
-  const list = data && Array.isArray(data.memories) ? data.memories : null
-  if (!list) return null
-  const memories = []
-  for (const entry of list) {
-    if (!entry || typeof entry !== "object") continue
-    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-    const text = typeof entry.text === "string" ? entry.text : ""
-    if (!id || !text.trim()) continue
-    const supersededBy = entry.supersededBy ?? entry.superseded_by ?? entry.superseded ?? null
-    memories.push({
-      id,
-      text: text.trim(),
-      kind: typeof entry.kind === "string" && entry.kind.trim() ? entry.kind.trim() : "note",
-      createdAt: typeof entry.createdAt === "string" ? entry.createdAt : String(entry.created_at ?? ""),
-      importance: numberOf(entry.importance),
-      superseded: Boolean(supersededBy),
-    })
-  }
-  return memories
-}
-
 function memoryItemEl(memory) {
   const row = el("li", "memory-item")
   row.dataset.id = memory.id
@@ -951,33 +918,6 @@ function renderMemories() {
   els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
   if (state.memoriesError) els.memoryError.textContent = `拉不到记忆：${state.memoriesError}`
-}
-
-let memoriesBusy = false
-
-async function refreshMemories() {
-  if (memoriesBusy) return false
-  memoriesBusy = true
-  const params = new URLSearchParams()
-  const query = oneLine(state.drawerQuery)
-  if (query) params.set("query", query)
-  params.set("limit", String(MEMORY_LIMIT))
-  if (state.drawerAll) params.set("all", "1")
-  try {
-    const memories = readMemories(await request(`${MEMORIES_API}?${params}`))
-    if (!memories) throw new Error("返回里没有 memories")
-    state.memories = memories
-    state.memoriesLoaded = true
-    state.memoriesError = ""
-    renderMemories()
-    return true
-  } catch (error) {
-    state.memoriesError = messageOf(error)
-    renderMemories()
-    return false
-  } finally {
-    memoriesBusy = false
-  }
 }
 
 async function deleteMemory(id) {
@@ -2130,8 +2070,6 @@ async function loadEarlier() {
 }
 
 let pollTimer = 0
-let polling = false
-let surfacedTurnError = ""
 
 let streamClient = null
 
@@ -2260,76 +2198,6 @@ function schedulePoll(delay, urgent = false) {
   pollTimer = window.setTimeout(() => {
     void pollOnce()
   }, Math.max(0, wait))
-}
-
-async function pollOnce() {
-  if (polling) return
-  if (state.auth.locked) return
-  polling = true
-  const since = state.since
-  const wasRunning = Boolean(state.turn && state.turn.running)
-  let next = POLL_IDLE_MS
-  try {
-    const [data, jobsData, proposalsData, devModeData, autonomyData] = await Promise.all([
-      api(`/events?since=${since}&view=conversation`),
-      request(JOBS_API).catch(() => null),
-      request(PROPOSALS_API).catch(() => null),
-      request(DEV_MODE_API).catch(() => null),
-      request(AUTONOMY_API).catch(() => null),
-    ])
-    state.errors = 0
-    setConnected(true)
-    startStream()
-
-    if (data && data.turn !== undefined) applyTurn(data.turn)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    if (events.length) {
-      appendEvents(events, { arrive: true })
-      trimTimeline()
-      if (state.stickToBottom) scheduleStickToBottom()
-    }
-    partialHold.release()
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
-
-    applyJobs(jobsData)
-
-    applyDevMode(devModeData)
-
-    applyAutonomy(autonomyData)
-
-    if (proposalsData) applyProposals(proposalsData)
-    else noteProposalsFailure()
-
-    refreshPanel()
-
-    const running = Boolean(state.turn && state.turn.running)
-    const turnError = state.turn && typeof state.turn.error === "string" ? state.turn.error : ""
-    if (turnError && turnError !== surfacedTurnError) {
-      surfacedTurnError = turnError
-      toast(`这一轮出错：${turnError}`)
-    }
-    const busy = running || state.workerCount > 0
-    next = events.length >= 200 ? POLL_CATCHUP_MS : busy ? POLL_RUNNING_MS : POLL_IDLE_MS
-    if (wasRunning && !running) {
-      revealFlush()
-      flushQueue()
-      void refreshHead()
-    }
-
-    updateHead()
-    updateEmpty()
-    updateLoadEarlier()
-    syncRunPanel()
-    updateComposer()
-  } catch {
-    state.errors += 1
-    setConnected(false)
-    next = Math.min(1000 * state.errors, 6000)
-  } finally {
-    polling = false
-    schedulePoll(next)
-  }
 }
 
 async function refreshHead() {
