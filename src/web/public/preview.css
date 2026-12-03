@@ -127,6 +127,12 @@
   cursor: pointer;
 }
 
+@media (min-width: 1100px) {
+  .preview-panel {
+    width: min(920px, 100vw - var(--rail));
+  }
+}
+
 @media (max-width: 620px) {
   .preview-panel {
     width: 100vw;
