@@ -701,6 +701,12 @@ several paths is several cards, one per line; a fence with no usable path keeps 
 why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
 so a row that is still streaming does not blink.
 
+An image is the same card, never a second surface: a path ending in `.png`, `.jpg`, `.jpeg`, `.webp`
+or `.gif` (case-insensitive) draws an 18x18 `image` icon in its 24x24 frame in place of `file`, and
+the card still reads the basename, the whole path in `title` and 预览. When every path in the fence is
+an image the host carries `data-preview-image="1"`; a fence mixing pictures and documents carries it
+not, and its cards preview as documents.
+
 Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板改为贴底面板，与侧栏 `.aside` 在窄屏下同一形态：贴屏幕底边、顶部两角圆角、顶部一条 36×4 的把手、底部让开安全区；打开时自底滑入，默认高度为 `--clamp-rail-sheet`（半开），对话在其上方可见；面板标题栏的切换按钮此态显示为「全屏」，按下后面板高度解除上限、自距顶 44px 处占满视口，按钮变为「退出全屏」，再按一次回到半开；关闭时向下滑出。不整屏覆盖、不跳转页面。视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
 The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,
 the file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
@@ -721,6 +727,18 @@ uses the mode it was left in, and closing the panel does not clear the key. On a
 under 919px the panel is the bottom sheet, so the toggle no longer collapses a column: it drives the
 panel's own `is-max` class, which `has-preview-max` writes in step with it, and the sheet grows from
 `--clamp-rail-sheet` to the viewport less its 44px top line.
+
+An image fence mounts `<img>` elements instead of the frame — one per path, stacked top to bottom in
+the fence's own order — and each picture is scaled to the panel's column width (`width: 100%`) at
+the ratio it was saved with and never cropped (`object-fit: contain`); it keeps no height of its
+own, so a picture taller than the panel scrolls the body instead of shrinking to a ceiling (§7
+admits no `max-height` outside `--clamp-*`). This is the second presentation in this section, and it
+is the one that does not go through the fit: a picture already has an aspect ratio, so `htmlFit`'s
+`transform: scale` is not applied to it. An image path asks `GET /media/<名>`, the route the
+transcript's own thumbnails use, and the name it asks for is the basename of the path written in the
+fence — only when that name is one the media route serves, so a path that is not a media name says
+取不到文件：404 with a 重试 button, and a media image the browser cannot decode says 取不到文件：网络错误
+with the same button, because an image request carries no status of its own.
 
 A document wider than the panel is laid out at the width it was drawn for and scaled down into the
 panel. `transform: scale` on the frame is the mechanism, and its one cost is paid where it is

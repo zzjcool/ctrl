@@ -1,8 +1,13 @@
 import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
+import { mediaUrl } from "./images.js"
 import { HTML_SOURCE_LIMIT, previewParse } from "./markdown.js"
 
 const PREVIEW_SRC = "data-preview-src"
+const PREVIEW_IMAGE = "data-preview-image"
+const PREVIEW_FENCE = ".fence-preview"
+const PREVIEW_IMAGE_CLASS = "preview-image"
+const PREVIEW_IMAGE_ICON = "image"
 const PREVIEW_STATE = "data-preview-state"
 const PREVIEW_PATHS = "data-preview-paths"
 const PREVIEW_PATH = "data-preview-path"
@@ -29,6 +34,7 @@ const PREVIEW_MAX_EXIT_ICON = "compress"
 const PREVIEW_STAGE = ".stage"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
+const PREVIEW_NOT_FOUND = "404"
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_SLIDE_MS = 240
@@ -37,6 +43,7 @@ const PREVIEW_TOO_LARGE = `文件超过 ${HTML_SOURCE_LIMIT} 字符，右栏放�
 let previewListening = null
 let previewTrigger = null
 let previewFile = ""
+let previewImages = []
 let previewSeq = 0
 let previewObserver = null
 
@@ -155,14 +162,15 @@ function previewText(value) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
 }
 
-function previewCard(doc, file) {
+function previewCard(doc, file, image) {
   const card = doc.createElement("button")
   card.className = PREVIEW_CARD
   card.setAttribute("type", "button")
   card.setAttribute(PREVIEW_PATH, file)
   card.setAttribute("title", file)
+  if (image) card.setAttribute(PREVIEW_IMAGE, "1")
   card.innerHTML =
-    iconMarkup("file", "preview-icon") +
+    iconMarkup(image ? PREVIEW_IMAGE_ICON : "file", "preview-icon") +
     `<span class="preview-file">${previewText(previewName(file))}</span>` +
     `<span class="preview-open">${PREVIEW_OPEN_LABEL}</span>` +
     iconMarkup("chevron-right", "preview-chevron")
@@ -181,9 +189,10 @@ export function previewPaint(host) {
   }
   const doc = host.ownerDocument ?? previewDocument()
   if (!doc || typeof doc.createElement !== "function") return null
+  const image = host.hasAttribute(PREVIEW_IMAGE)
   const box = doc.createElement("div")
   box.className = "preview-cards"
-  for (const file of checked.paths) box.appendChild(previewCard(doc, file))
+  for (const file of checked.paths) box.appendChild(previewCard(doc, file, image))
   const code = typeof host.querySelector === "function" ? host.querySelector("pre") : null
   if (code && typeof host.replaceChild === "function") host.replaceChild(box, code)
   else if (typeof host.appendChild === "function") host.appendChild(box)
@@ -237,6 +246,37 @@ function previewWatch(body, host) {
   return observer
 }
 
+function previewImageList(trigger) {
+  const host = trigger && typeof trigger.closest === "function" ? trigger.closest(PREVIEW_FENCE) : null
+  if (!host || typeof host.hasAttribute !== "function" || !host.hasAttribute(PREVIEW_IMAGE)) return []
+  const checked = previewParse(String(host.getAttribute(PREVIEW_SRC) ?? ""))
+  return checked.ok ? checked.paths : []
+}
+
+function previewImageMount(doc, body, files, seq) {
+  const sources = files.map((file) => mediaUrl(file))
+  if (sources.length === 0 || sources.includes("")) {
+    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NOT_FOUND, true)
+    return null
+  }
+  body.replaceChildren()
+  const host = doc.createElement("div")
+  host.className = PREVIEW_IMAGE_CLASS
+  host.setAttribute(PREVIEW_IMAGE, "1")
+  body.appendChild(host)
+  for (const source of sources) {
+    const img = doc.createElement("img")
+    img.setAttribute("src", source)
+    img.setAttribute("alt", previewName(source))
+    img.addEventListener("error", () => {
+      if (seq !== previewSeq) return
+      previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+    })
+    host.appendChild(img)
+  }
+  return host
+}
+
 function previewStatus(doc, body, text, retry) {
   body.replaceChildren()
   const line = doc.createElement("p")
@@ -261,6 +301,7 @@ async function previewLoad(doc, file, seq) {
   if (!body || typeof body.replaceChildren !== "function") return null
   previewStopWatch()
   previewStatus(doc, body, PREVIEW_LOADING, false)
+  if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
   let response
   try {
     response = await fetch(previewRequest(file))
@@ -311,6 +352,7 @@ export function openPreview(file, trigger) {
   previewTrigger = trigger ?? null
   if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
   previewFile = path
+  previewImages = previewImageList(trigger)
   previewSeq += 1
   const seq = previewSeq
   const stage = previewStage(doc)
@@ -348,6 +390,7 @@ export function closePreview() {
   previewSeq += 1
   const seq = previewSeq
   previewFile = ""
+  previewImages = []
   previewStopWatch()
   if (panel) {
     panel.classList.remove(PREVIEW_OPEN_CLASS)
