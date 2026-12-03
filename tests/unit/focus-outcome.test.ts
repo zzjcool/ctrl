@@ -179,6 +179,39 @@ test("a stale or unknown report never moves a settled focus", () => {
   }
 })
 
+function seedApplied(): ReturnType<typeof openMemoryDb> {
+  const db = openMemoryDb(":memory:")
+  upsertFocusStrict(db, {
+    id: "foc-review",
+    text: "已经合入的票",
+    accept: "worker 报什么都不改状态",
+    state: "open",
+  })
+  upsertFocusStrict(db, { id: "foc-review", state: "doing", evidence: ["派单出去了", "applied:abc123"] })
+  return db
+}
+
+test("a report never rewrites a focus that already carries applied evidence", () => {
+  const db = seedApplied()
+  try {
+    const before = getFocus(db, "foc-review")
+    for (const outcome of ["done", "partial", "dropped"] as const) {
+      const kept = applyFocusOutcome(
+        db,
+        { focusId: "foc-review", jobId: JOB_ID },
+        { outcome, detail: "worker 想改状态" },
+        new Date("2026-12-04T00:00:00.000Z"),
+      )
+      assert.equal(kept?.state, "doing", `a ${outcome} report leaves the merged ticket where the merge put it`)
+      assert.deepEqual(kept?.evidence, before?.evidence, "no evidence entry is appended")
+      assert.equal(kept?.updatedAt, before?.updatedAt, "no transition is written")
+    }
+    assert.equal(getFocus(db, "foc-review")?.state, "doing", "the stored row never moved")
+  } finally {
+    db.close()
+  }
+})
+
 function seedBlocked(): ReturnType<typeof openMemoryDb> {
   const db = openMemoryDb(":memory:")
   upsertFocusStrict(db, {

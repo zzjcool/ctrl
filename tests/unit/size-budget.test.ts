@@ -27,12 +27,12 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/web/public/styles.css", 5006],
   ["src/selfedit/gate.ts", 2679],
   ["src/engine/log.ts", 2009],
-  ["src/memory/focus.ts", 1913],
+  ["src/memory/focus.ts", 1912],
   ["tests/contract/api.test.ts", 1596],
   ["src/server/server.ts", 1560],
   ["src/memory/dream.ts", 1471],
   ["tests/e2e/agent.test.ts", 1409],
-  ["src/server/scheduler.ts", 1397],
+  ["src/server/scheduler.ts", 1396],
   ["src/engine/sdk-agent.ts", 1369],
   ["tests/unit/scheduler-pump.test.ts", 1352],
   ["tests/unit/design-guard.test.ts", 1337],
@@ -109,7 +109,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 
 export const GRANDFATHERED_FILE_ENTRIES = 19
 
-export const GRANDFATHERED_FILE_TOTAL = 32504
+export const GRANDFATHERED_FILE_TOTAL = 32502
 
 export const GRANDFATHERED_FUNCTION_ENTRIES = 60
 
