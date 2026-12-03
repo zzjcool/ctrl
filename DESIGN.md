@@ -42,7 +42,7 @@ in the commit message — do not quietly break it.
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
    density: prefer air over content.
-6. A phone opens one sheet, never a sheet on a sheet. Below 900px the rail *is* the phone's one
+6. A phone opens one sheet, never a sheet on a sheet. At or below 919px the rail *is* the phone's one
    overlay, so a row inside it — `设置` — expands its content in the rail's own scroll area instead
    of raising a second dialog behind it. That is §1.1 applied to overlays: a drawer inside a drawer
    is a box inside a box. The setting rows are one DOM node, moved between `.aside-scroll` and the
@@ -139,7 +139,7 @@ in the commit message — do not quietly break it.
 panels 16, mobile sheets 20, drawers and dialogs 24, full-page overlays 40. No
 half-circle avatars, no `50%` pills, no value outside the scale.
 
-The composer is 24 (`--radius-lg`) above 900px, not 40. It was a 40px capsule while it held one
+The composer is 24 (`--radius-lg`) above 919px, not 40. It was a 40px capsule while it held one
 line of text and a floating pair of buttons; it now holds three stacked bands — the run panel,
 the field with its toolbar under it and the queue — and a 40px corner on a box whose first band is
 38px tall draws a capsule with a lid, not a field. 24 is the drawer's rung, and the drawer is the
@@ -148,7 +148,7 @@ spinner draws is `--radius-lg` on a 12px box: radius clamps to half the side, wh
 is stated with a token — a literal `50%` is what this section forbids, and the guard reads the
 declaration, not the box.
 
-Below 900px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
+Below 920px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
 not a control (8) and not a row (12); it is not 24 either, because the reasoning above borrows the
 drawer's rung for a surface that arrived over the page, and the phone composer never arrives — it
 is the page (§1). §1.1 already strips its border, its shadow and its blur at that width; a 24px
@@ -165,13 +165,13 @@ the send control widens to name itself. A change that lands while the previous o
 starts from where the box visibly is and is measured against the shape it is flying into, never
 against the height the last flight pinned. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
 measured and interpolated, the controls travel by transform from where the line kept them, and the
-send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
+send control's width and padding interpolate between its two resting sizes. Below 920px the box keeps
 its `transition: none` (§1.1) and the unfold happens in one step; below 621px the composer stays
 three bands whether or not it holds anything, because the phone field has no width to share. The
 resting shape is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite
 of them.
 
-20 is the one rung added for the phone sheet (`--radius-sheet`). It is not 16 because the sheet is
+20 is the one rung added for the phone's bottom sheet (`--radius-sheet`, §1.6). It is not 16 because the sheet is
 full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
 than as a page that slid up from off-screen, and the grip that sits 8px under the edge needs the
 corner to clear it. It is not 24 either: 24 is the drawer's radius, and a drawer is an overlay that
@@ -242,14 +242,19 @@ shape while a notice exists only until its update is installed. A section that i
 shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
 itself once the sections outgrow it.
 
-Below 900px the rail is no longer a left column. It is a sheet that rises from the bottom edge:
-100% of the viewport wide, as tall as its content up to `--clamp-rail-sheet`, 20px corners on the top
-two only, a 36×4 grip centred 8px under the top edge, the scrim it already had, and a closed state of
-`translateY(101%)` so the shadow never leaks into the viewport. The rail was a 320px left drawer
-before, which on a 390px phone left 70px of page and put the thumb on the wrong edge of the screen:
-the list, the footer and the focus field all want the full width, and the bottom edge is the one the
-thumb reaches without moving the hand. A sheet also keeps the page readable above it, which the
-full-height drawer did not. Everything above 900px is untouched — the rail is still the left column.
+At or below 919px the rail is no longer a left column. It is the phone's one bottom sheet, and that
+sheet is one shape declared once: `.sheet` (`sheet.css`) pins it to the bottom edge, full width,
+tall `--clamp-rail-sheet` (`min(80dvh, 680px)`), with 20px corners on the top two only, a 36×4 grip
+centred 8px under the top edge, a 1px `--line-strong` top edge, the bottom padding that clears
+`env(safe-area-inset-bottom)`, and a closed state of `translateY(101%)` so the shadow never leaks
+into the viewport. The rail was a 320px left drawer before, which on a 390px phone left 70px of page
+and put the thumb on the wrong edge of the screen: the list, the footer and the focus field all want
+the full width, and the bottom edge is the one the thumb reaches without moving the hand. A sheet
+also keeps the page readable above it, which the full-height drawer did not. The sheet is the height
+it says it is whether its view is short or tall: the menu, the module page it hosts (§1.7) and the
+preview panel (§11) share that one geometry, so opening a view never moves the sheet's top edge.
+`.is-max` grows a sheet to the viewport less its 44px top line by overriding `max-height` and the
+corners and nothing else. Everything above 919px is untouched — the rail is still the left column.
 
 The same breakpoint removes the header. Its job on a phone is carried by one 30px line under the
 composer: connection dot and agent name on the left, the panel control centred, `workers N/M` on the
@@ -437,7 +442,7 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-focus` | `min(240px, 36vh)` | the focus list |
 | `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
 | `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
-| `--clamp-rail-sheet` | `min(80dvh, 680px)` | the rail sheet on a phone |
+| `--clamp-rail-sheet` | `min(80dvh, 680px)` | every bottom sheet on a phone (§1.6) |
 | `--clamp-proposal` | `min(84vh, 880px)` | the proposal drawer |
 | `--clamp-proposal-pre` | `240px` | the raw diff in a proposal |
 | `--clamp-diff` | `min(46vh, 520px)` | the parsed diff |
