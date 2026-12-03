@@ -89,7 +89,7 @@ function harness(): Harness {
   }
   const state: Record<string, unknown> = {
     turn: { running: false },
-    queued: null,
+    queued: [],
     rows: [],
     stickToBottom: true,
   }
@@ -137,6 +137,8 @@ function harness(): Harness {
     "autosize",
     "stopWork",
     "schedulePoll",
+    "el",
+    "iconMarkup",
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
@@ -164,6 +166,8 @@ function harness(): Harness {
     (wait: number, urgent = false) => {
       polls.push({ wait, urgent })
     },
+    () => ({}),
+    () => "",
     FakeDate,
     STREAM_TOPICS,
     POLL_CATCHUP_MS,
