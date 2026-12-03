@@ -52,6 +52,14 @@ class FakeClassList {
   contains(name: string): boolean {
     return this.names.has(name)
   }
+
+  toggle(name: string, force?: boolean): boolean {
+    if (force === true) this.names.add(name)
+    else if (force === false) this.names.delete(name)
+    else if (this.names.has(name)) this.names.delete(name)
+    else this.names.add(name)
+    return this.names.has(name)
+  }
 }
 
 class FakeEl {
@@ -447,6 +455,7 @@ test("a file whose remembered mode is fullscreen opens the stage collapsed to th
     await openPreview("/tmp/focus-redesign/demo.html", null)
     await flush()
     assert.equal(ui.stage.classList.contains("has-preview-max"), true, "the remembered mode is applied on open")
+    assert.equal(ui.panel.classList.contains("is-max"), true, "and the sheet itself carries the mode it grows on")
     assert.equal(ui.max.getAttribute("aria-pressed"), "true")
     assert.equal(ui.max.getAttribute("aria-label"), "退出全屏")
   } finally {
@@ -464,15 +473,18 @@ test("the fullscreen toggle writes the per-file key and closePreview keeps it", 
     assert.equal(ui.max.getAttribute("aria-pressed"), "false")
     ui.max.dispatch("click", {})
     assert.equal(ui.stage.classList.contains("has-preview-max"), true)
+    assert.equal(ui.panel.classList.contains("is-max"), true, "the toggle drives the sheet's own class in the same step")
     assert.equal(ui.max.getAttribute("aria-pressed"), "true")
     assert.equal(ui.store.get("preview.fullscreen.demo.html"), "1", "the choice is remembered under the file's basename")
     closePreview()
     assert.equal(ui.stage.classList.contains("has-preview-max"), false, "closing drops the class with the split")
+    assert.equal(ui.panel.classList.contains("is-max"), false, "and the sheet drops the mode it was grown to")
     assert.equal(ui.store.get("preview.fullscreen.demo.html"), "1", "and does not clear the remembered mode")
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
     await openPreview("/tmp/other/demo.html", null)
     await flush()
     assert.equal(ui.stage.classList.contains("has-preview-max"), true, "the same basename reopens in the mode it was left in")
+    assert.equal(ui.panel.classList.contains("is-max"), true, "the sheet opens straight into the remembered fullscreen")
     ui.max.dispatch("click", {})
     assert.equal(ui.store.has("preview.fullscreen.demo.html"), false, "going back to the split deletes the key")
   } finally {
@@ -636,10 +648,15 @@ test("the panel is the stage's second column and the chat column keeps its 360px
   )
   assert.equal(css.includes("min(920px"), false, "a wide viewport gets no wider panel than the baseline")
   assert.equal(css.includes("min-width: 1100px"), false, "and no wide break relaxes the width again")
+  assert.equal(
+    css.includes("@media (max-width: 620px)"),
+    false,
+    "the sheet already spans the viewport, so the phone needs no second width override",
+  )
   assert.match(
-    css,
-    /@media \(max-width: 620px\) \{\n {2}\.preview-panel \{\n {4}width: 100vw;/,
-    "the phone still gets the whole viewport",
+    css.slice(css.indexOf("@media (max-width: 919px) {")),
+    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;/,
+    "on a phone the panel is a bottom sheet pinned to both side edges of the viewport",
   )
   assert.match(
     css,
