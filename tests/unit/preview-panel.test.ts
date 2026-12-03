@@ -299,8 +299,8 @@ class FakeResizeObserver {
     this.disconnected = true
   }
 
-  emit(width: number): void {
-    this.handler([{ target: this.targets[0], contentRect: { width, height: 0 } }])
+  emit(width: number, height = 0): void {
+    this.handler([{ target: this.targets[0], contentRect: { width, height } }])
   }
 }
 
@@ -717,6 +717,29 @@ test("a width change in the panel asks the mounted frame to report again with it
     const token = String(host.getAttribute("data-html-token") ?? "")
     assert.notEqual(token, "", "the mounted frame publishes its token on the host")
     assert.deepEqual(frame.contentWindow.posted, [{ type: "ctrl-preview-reflow", token }])
+  } finally {
+    uninstall()
+  }
+})
+
+test("a height change in the panel asks the mounted frame to measure again", async () => {
+  const ui = install()
+  try {
+    const frame = await mounted(ui, "/tmp/x/demo.html")
+    const host = ui.body.querySelector(".preview-doc") as FakeEl
+    const observer = ui.observers[ui.observers.length - 1]
+    assert.ok(observer, "the panel watches its own height once a file is mounted")
+    observer.emit(920, 700)
+    assert.deepEqual(frame.contentWindow.posted, [], "the first measurement is only the baseline")
+    observer.emit(920, 730)
+    assert.deepEqual(frame.contentWindow.posted, [], "a change inside the 40px step is not a reflow")
+    observer.emit(920, 800)
+    const token = String(host.getAttribute("data-html-token") ?? "")
+    assert.deepEqual(
+      frame.contentWindow.posted,
+      [{ type: "ctrl-preview-reflow", token }],
+      "a body that grew asks the frame to measure again, so the fit follows the height",
+    )
   } finally {
     uninstall()
   }

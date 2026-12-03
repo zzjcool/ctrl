@@ -233,6 +233,13 @@ function htmlDesign(frame, value) {
   return applied
 }
 
+function htmlHeightRoom(host) {
+  const parent = host.parentElement ?? null
+  if (!parent) return 0
+  const room = Math.round(Number(parent.clientHeight))
+  return Number.isFinite(room) && room > 0 ? room : 0
+}
+
 export function htmlFit(host) {
   if (!host || typeof host.getAttribute !== "function") return false
   if (host.getAttribute(HTML_FIT) !== "true") return false
@@ -245,7 +252,10 @@ export function htmlFit(host) {
   const height = htmlLastHeight.get(frame) ?? 0
   if (!Number.isFinite(room) || room <= 0 || !(design > 0) || !(height > 0)) return false
   const fitted = design > room
-  const scale = fitted ? room / design : 1
+  const widthScale = fitted ? room / design : 1
+  const view = htmlHeightRoom(host)
+  const heightScale = fitted && view > 0 ? view / height : widthScale
+  const scale = Math.max(widthScale, heightScale)
   frame.style.width = fitted ? `${design}px` : ""
   frame.style.transform = fitted ? `scale(${scale})` : ""
   frame.style.transformOrigin = fitted ? "top left" : ""

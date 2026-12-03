@@ -766,15 +766,28 @@ fence — only when that name is one the media route serves, so a path that is n
 取不到文件：404 with a 重试 button, and a media image the browser cannot decode says 取不到文件：网络错误
 with the same button, because an image request carries no status of its own.
 
-A document wider than the panel is laid out at the width it was drawn for and scaled down into the
-panel. `transform: scale` on the frame is the mechanism, and its one cost is paid where it is
-incurred: a scaled frame keeps its layout size, so the height it reports (§10.3) is the unscaled one,
-and the panel writes the wrapper's height as that number times the same factor. The wrapper is
-`.html-embed`, `position: relative` and `overflow: hidden`, with the frame pinned to its top left at
-the document's own width; the frame therefore draws at the panel's content width with no sideways
-scroll, and nothing is reserved under it. The panel re-runs the fit and asks the frame to measure
-again when its own width moves by more than 40px, so both numbers follow the panel rather than the
-moment the file opened. This scale is a fit written once per report and is never animated: §8.5's
+A document wider than the panel is laid out at the width it was drawn for and scaled into the
+panel by one factor, and that factor covers the panel rather than just its width. The width factor
+is the panel body's content width over the document's own width; the panel then compares the height
+the document reported (§10.3) with its own body height and, when the width-scaled height is the
+shorter of the two, takes the body height over the document's height instead and uses the larger of
+the two factors. A 1440x900 deck in a panel body of 560x700 therefore lands at 700/900 rather than
+at 560/1440: it fills the panel's height instead of shrinking to 39% and leaving a band under it.
+The check only decides how far a document that had to be shrunk is shrunk — a document that already
+fits the panel's width keeps its own scale and is never magnified, so nothing that fits today gains
+a sideways scroll.
+
+`transform: scale` on the frame is the mechanism, and its one cost is paid where it is incurred: a
+scaled frame keeps its layout size, so the height it reports (§10.3) is the unscaled one, and the
+panel writes the wrapper's height as that number times the same factor. The wrapper is `.html-embed`,
+`position: relative` and `overflow: auto`, with the frame pinned to its top left at the document's
+own width. When the height factor lays the frame out wider than the wrapper the wrapper is what
+scrolls sideways, inside the panel: the content never spills out of the panel and a 390-wide phone
+reads the same deck the same way, by scrolling it under its own 390px column instead of widening the
+page. Nothing is reserved under the frame either way. The panel re-runs the fit and asks the frame
+to measure again when its own width or its own height moves by more than 40px, so both numbers
+follow the panel rather than the moment the file opened. This scale is a fit written once per report
+and is never animated: §8.5's
 "an embedded page only fades and lifts" is about an arrival, not about a number that keeps the page
 whole. Width stays a length of the panel, not of the type or spacing scales: the 560px panel
 baseline and the 360px chat floor are literal, as every other width query in the sheet is, and the

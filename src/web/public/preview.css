@@ -118,7 +118,7 @@
 
 .preview-panel-body .html-embed {
   position: relative;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .preview-panel-body .html-frame {

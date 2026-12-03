@@ -231,17 +231,23 @@ function previewWatch(body, host) {
   const Observer = win && typeof win.ResizeObserver === "function" ? win.ResizeObserver : null
   if (!Observer) return null
   let width = 0
+  let height = 0
   const observer = new Observer((entries) => {
     const entry = entries && entries.length > 0 ? entries[0] : null
     const rect = entry && entry.contentRect ? entry.contentRect : null
     const next = rect ? Number(rect.width) : 0
+    const tall = rect ? Number(rect.height) : 0
     if (!Number.isFinite(next) || next <= 0) return
     if (width === 0) {
       width = next
+      if (Number.isFinite(tall) && tall > 0) height = tall
       return
     }
-    if (Math.abs(next - width) <= PREVIEW_REFLOW_STEP) return
+    const wide = Math.abs(next - width) > PREVIEW_REFLOW_STEP
+    const grown = height > 0 && Number.isFinite(tall) && Math.abs(tall - height) > PREVIEW_REFLOW_STEP
+    if (!wide && !grown) return
     width = next
+    if (height > 0 && Number.isFinite(tall) && tall > 0) height = tall
     previewReflow(host)
   })
   if (typeof observer.observe !== "function") return null
