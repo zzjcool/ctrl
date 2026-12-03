@@ -874,6 +874,7 @@ let lastAgentSnapshot = 0
 function refreshPanel(force) {
   void refreshFocus()
   void countsRail.refreshCounts()
+  void refreshQuestions()
   if (!force && Date.now() - lastAgentSnapshot < AGENT_SNAPSHOT_MS) return
   lastAgentSnapshot = Date.now()
   void (async () => {
@@ -2247,9 +2248,7 @@ function trimTimeline(limit = TIMELINE_WINDOW) {
     els.rows.firstElementChild.remove()
   }
   const first = state.rows[0]
-  if (first && first.date instanceof Date) {
-    els.rows.insertBefore(separator(first.date, first.day), els.rows.firstElementChild)
-  }
+  if (first && first.date instanceof Date) els.rows.insertBefore(separator(first.date, first.day), els.rows.firstElementChild)
   invalidatePillAnchor()
   updateLoadEarlier()
   return outcome
