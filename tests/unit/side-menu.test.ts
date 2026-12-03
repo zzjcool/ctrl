@@ -15,7 +15,7 @@ const html = read("index.html")
 const styles = read("styles.css")
 const sideMenuJs = read("side-menu.js")
 
-const MENU_IDS = ["worker", "proposal", "memory"]
+const WORK_NAMES = ["inbox", "focus", "worker", "changes", "memory"]
 
 function harness(t: TestContext, overrides: SideMenuStateOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -60,13 +60,24 @@ function documentKeydownHandlers(): string[] {
   return blocks
 }
 
-function sectionMarkup(id: string): string {
-  const marker = `data-menu="${id}"`
-  const start = html.indexOf(marker)
-  assert.ok(start >= 0, `index.html has no section for ${id}`)
-  const end = html.indexOf("</section>", start)
-  assert.ok(end > start, `the ${id} section never closes`)
+function rowMarkup(name: string): string {
+  const marker = `data-work-open="${name}"`
+  const at = html.indexOf(marker)
+  assert.ok(at > 0, `index.html has no ${name} row`)
+  const start = html.lastIndexOf("<button", at)
+  const end = html.indexOf("</button>", at)
+  assert.ok(start >= 0 && end > at, `the ${name} row never closes`)
   return html.slice(start, end)
+}
+
+function pageMarkup(name: string): string {
+  const marker = `data-work-page="${name}"`
+  const start = html.indexOf(marker)
+  assert.ok(start >= 0, `index.html has no ${name} page`)
+  const open = html.lastIndexOf("<section", start)
+  const end = html.indexOf("</section>", start)
+  assert.ok(open >= 0 && end > start, `the ${name} page never closes`)
+  return html.slice(open, end)
 }
 
 test("a click opens a section and a second click closes it", (t) => {
@@ -89,51 +100,48 @@ test("opening a second section closes the one that was open", (t) => {
   assert.deepEqual(closed, ["worker"])
 })
 
-test("nothing schedules a close behind an open panel", (t) => {
+test("nothing schedules a close behind an open state", (t) => {
   const { state, opened, closed } = harness(t)
-  state.toggle("proposal")
+  state.toggle("memory")
   t.mock.timers.tick(60_000)
-  assert.equal(state.openId(), "proposal", "a minute of the pointer being elsewhere cannot close a panel the user opened")
+  assert.equal(state.openId(), "memory", "a minute of the pointer being elsewhere cannot close what the user opened")
   assert.deepEqual(closed, [])
-  assert.deepEqual(opened, ["proposal"])
+  assert.deepEqual(opened, ["memory"])
   assert.doesNotMatch(sideMenuJs, /setTimeout|setInterval|requestAnimationFrame/, "the rail has no delayed open or delayed close to schedule")
 })
 
 test("the pointer is not wired to the rail at all", () => {
-  assert.equal((appJs.match(/pointer/g) ?? []).length, 0, "no pointer listener may open or close a rail section")
-  assert.doesNotMatch(functionSource("wireSideMenus"), /mouseenter|mouseover|mouseleave/, "the rail sections react to clicks, not to a passing cursor")
+  assert.equal((appJs.match(/pointer/g) ?? []).length, 0, "no pointer listener may open or close the rail")
+  assert.doesNotMatch(functionSource("wireWorkEntries"), /mouseenter|mouseover|mouseleave/, "the rail rows react to clicks, not to a passing cursor")
   assert.doesNotMatch(styles, /\.side-menu[^{]*:hover[^{]*\{/, "no hover rule may grow a rail panel")
 })
 
-test("the section title is a real disclosure button", () => {
+test("a rail row is a navigation entry, and the page it names is one of the column's five", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
-  for (const id of MENU_IDS) {
-    const section = sectionMarkup(id)
-    const trigger = section.slice(section.indexOf("<button"), section.indexOf("</button>"))
-    assert.match(trigger, new RegExp(`data-menu-trigger="${id}"`), `${id} needs its own trigger`)
-    assert.match(trigger, /aria-expanded="false"/, `${id} starts collapsed and says so`)
-    assert.match(trigger, new RegExp(`aria-controls="${id}-panel"`), `${id} points at its own panel`)
-    assert.match(section, new RegExp(`id="${id}-panel"`), `${id} needs the panel its button controls`)
-    assert.match(section, new RegExp(`data-menu-panel="${id}"[^>]*hidden`), `${id} starts hidden`)
+  assert.equal(WORK_NAMES.length, 5)
+  for (const name of WORK_NAMES) {
+    const row = rowMarkup(name)
+    assert.match(row, new RegExp(`data-work-open="${name}"`), `${name} needs its own hook`)
+    assert.match(row, /aria-current="false"/, `${name} starts not current and says so`)
+    assert.doesNotMatch(row, /aria-expanded|aria-controls|chevron/, `${name} must not carry a disclosure`)
+    const page = pageMarkup(name)
+    assert.match(page, /class="work-page"/, `${name} page is one of the column's pages`)
+    assert.match(page, / hidden>/, `${name} starts hidden, like every page but the one that is open`)
   }
 })
 
-test("the click toggles and a click outside closes", () => {
-  const wiring = functionSource("wireSideMenus")
-  assert.match(wiring, /parts\.trigger\.addEventListener\("click", \(\) => sideMenuState\(\)\.toggle\(id\)\)/)
-  assert.match(wiring, /document\.addEventListener\("click"/)
-  assert.match(wiring, /closest\("\[data-menu\]"\)/, "a click inside the rail belongs to its own control")
-  assert.match(wiring, /sideMenu\.state\.close\(\)/, "a click anywhere else closes the open panel")
+test("a click on a row opens the page it names", () => {
+  const wiring = functionSource("wireWorkEntries")
+  assert.match(wiring, /document\.querySelectorAll\("\[data-work-open\]"\)/)
+  assert.match(wiring, /row\.addEventListener\("click"/)
+  assert.match(wiring, /openWork\(String\(row\.dataset\.workOpen/)
+  assert.doesNotMatch(wiring, /toggle|sideMenuState|closest\("\[data-menu\]"\)/, "the row opens a page; there is no panel to toggle or dismiss")
 })
 
-test("the keyboard opens a panel and closes it again", () => {
-  const wiring = functionSource("wireSideMenus")
-  assert.match(wiring, /"ArrowRight" \|\| event\.key === "ArrowDown"/)
-  assert.match(wiring, /sideMenuState\(\)\.open\(id\)/)
-  assert.match(wiring, /sideMenuFocusPanel\(id\)/, "the keyboard lands inside the panel it just opened")
-  assert.match(wiring, /"ArrowLeft" && event\.key !== "ArrowUp"/)
-  assert.match(wiring, /parts\.trigger\.focus\(\)/, "closing hands focus back to the title")
-  assert.equal((wiring.match(/sideMenuState\(\)\.close\(\)/g) ?? []).length, 2, "the title and the panel both close the section")
+test("the rail asks nothing of the arrow keys", () => {
+  const wiring = functionSource("wireWorkEntries")
+  assert.doesNotMatch(wiring, /ArrowRight|ArrowDown|ArrowLeft|ArrowUp/, "a navigation row carries no arrow-key disclosure contract")
+  assert.doesNotMatch(sideMenuJs, /ArrowRight|ArrowDown|ArrowLeft|ArrowUp/)
 })
 
 test("escape closes the innermost layer first", () => {
@@ -173,6 +181,7 @@ test("escape closes the innermost layer first", () => {
   }
   const closer = functionSource("closeInnermostLayer")
   assert.match(closer, /nextEscapeTarget\(/)
-  assert.match(closer, /sideMenu: Boolean\(menus && menus\.openId\(\) !== null\)/, "the open rail section is a layer Escape can close")
-  assert.match(closer, /if \(layer === "sideMenu"\) \{\n {4}menus\.close\(\)/)
+  assert.match(closer, /work: workOpen\(\),/, "the work column is the first layer Escape can close")
+  assert.match(closer, /if \(layer === "work"\) return closeWork\(\)/)
+  assert.doesNotMatch(closer, /sideMenu/, "the rail has no disclosure left for Escape to close")
 })

@@ -1,4 +1,4 @@
-import { NARROW_BREAKPOINT_PX, createSideMenuState, nextEscapeTarget } from "./side-menu.js"
+import { NARROW_BREAKPOINT_PX, nextEscapeTarget } from "./side-menu.js"
 import { closeWork, openWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
@@ -1626,86 +1626,16 @@ function setPanelOpen(open) {
 }
 
 const sideMenu = {
-  containers: [],
-  state: null,
+  rows: [],
 }
 
-function sideMenuNode(id) {
-  for (const container of sideMenu.containers) {
-    if (container.dataset.menu === id) return container
-  }
-  return null
-}
-
-function sideMenuParts(container) {
-  return {
-    trigger: container.querySelector("[data-menu-trigger]"),
-    panel: container.querySelector("[data-menu-panel]"),
-  }
-}
-
-function setSideMenuOpen(id, open) {
-  const container = sideMenuNode(id)
-  if (!container) return
-  const parts = sideMenuParts(container)
-  if (!parts.trigger || !parts.panel) return
-  const hadFocus = parts.panel.contains(document.activeElement)
-  parts.panel.hidden = !open
-  parts.trigger.setAttribute("aria-expanded", open ? "true" : "false")
-  container.classList.toggle("is-open", open)
-  if (!open && hadFocus) parts.trigger.focus()
-}
-
-function sideMenuState() {
-  if (sideMenu.state) return sideMenu.state
-  sideMenu.state = createSideMenuState({
-    onOpen: (id) => setSideMenuOpen(id, true),
-    onClose: (id) => setSideMenuOpen(id, false),
-  })
-  return sideMenu.state
-}
-
-function sideMenuFocusPanel(id) {
-  const container = sideMenuNode(id)
-  if (!container) return
-  const parts = sideMenuParts(container)
-  if (!parts.panel || parts.panel.hidden) return
-  const target = parts.panel.querySelector("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")
-  if (target) target.focus()
-  else parts.panel.focus()
-}
-
-function wireSideMenus() {
-  sideMenu.containers = Array.from(document.querySelectorAll("[data-menu]"))
-  for (const container of sideMenu.containers) {
-    const id = String(container.dataset.menu || "")
-    const parts = sideMenuParts(container)
-    if (!id || id === "focus" || !parts.trigger || !parts.panel) continue
-    parts.trigger.addEventListener("click", () => sideMenuState().toggle(id))
-    parts.trigger.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-        event.preventDefault()
-        sideMenuState().open(id)
-        sideMenuFocusPanel(id)
-        return
-      }
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowUp") return
-      if (sideMenuState().openId() !== id) return
-      event.preventDefault()
-      sideMenuState().close()
-    })
-    parts.panel.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowUp") return
-      event.preventDefault()
-      sideMenuState().close()
-      parts.trigger.focus()
+function wireWorkEntries() {
+  sideMenu.rows = Array.from(document.querySelectorAll("[data-work-open]"))
+  for (const row of sideMenu.rows) {
+    row.addEventListener("click", () => {
+      openWork(String(row.dataset.workOpen || ""))
     })
   }
-  document.addEventListener("click", (event) => {
-    const target = event.target instanceof Element ? event.target : null
-    if (target && target.closest("[data-menu]")) return
-    if (sideMenu.state) sideMenu.state.close()
-  })
 }
 
 function isJobDrawerOpen() {
@@ -1717,10 +1647,8 @@ let escapedEvent = null
 
 function closeInnermostLayer(event) {
   if (escapedEvent === event) return
-  const menus = sideMenu.state
   const layer = nextEscapeTarget({
     work: workOpen(),
-    sideMenu: Boolean(menus && menus.openId() !== null),
     jobDrawer: isJobDrawerOpen(),
     drawer: state.drawerOpen,
     proposalDrawer: state.proposalDrawerOpen,
@@ -1731,10 +1659,6 @@ function closeInnermostLayer(event) {
   escapedEvent = event
   if (event.cancelable) event.preventDefault()
   if (layer === "work") return closeWork()
-  if (layer === "sideMenu") {
-    menus.close()
-    return
-  }
   if (layer === "jobDrawer") {
     closeJobDrawer()
     return
@@ -2256,8 +2180,7 @@ function composerKey(event) {
 
 function bind() {
   watchTimelineGrowth()
-  wireSideMenus()
-  if (els.focusMenuTrigger) els.focusMenuTrigger.addEventListener("click", () => { sideMenuState().close(); if (workOpen()) closeWork(); else openWork("focus") })
+  wireWorkEntries()
 
   els.devModeToggle.addEventListener("click", () => {
     void toggleDevMode()

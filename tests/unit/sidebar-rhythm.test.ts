@@ -331,7 +331,7 @@ test("the scroll area holds the five groups in order, with no spacer between mem
   const foot = html.indexOf('<div class="aside-foot">')
   assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
   const inner = html.slice(open, foot)
-  const order = [html.indexOf('aria-label="focus"'), html.indexOf('data-menu="worker"'), html.indexOf('data-menu="proposal"'), html.indexOf('data-menu="memory"')]
+  const order = [html.indexOf('data-work-open="focus"'), html.indexOf('data-work-open="worker"'), html.indexOf('data-work-open="changes"'), html.indexOf('data-work-open="memory"')]
   assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory keep one order")
   assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the five groups")
   assert.equal(
@@ -379,14 +379,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's five groups still fold", () => {
+test("the three footer rows stay whole 44px boxes and the rail's five rows navigate", () => {
   assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
   assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
-  assert.equal((html.match(/data-menu-trigger="/g) ?? []).length, 5, "收件箱 / focus / worker / 变更 / memory fold from five titles")
-  assert.equal((html.match(/data-menu-panel="/g) ?? []).length, 5, "each folded title still owns its panel")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "收件箱 / focus / worker / 变更 / memory open from five rows")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 5, "each row names one page of the work column")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

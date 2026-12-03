@@ -14,11 +14,23 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["inbox", "focus", "worker", "proposal", "memory"]
+const RAIL_ROWS = ["inbox", "focus", "worker", "changes", "memory"]
 
-const ROW_HAS_COUNT: Record<string, boolean> = { inbox: true, focus: true, worker: true, proposal: true, memory: false }
+const ROW_COUNT: Record<string, string> = {
+  inbox: "inbox-count",
+  focus: "focus-count",
+  worker: "worker-count",
+  changes: "proposal-count",
+  memory: "memory-btn-count",
+}
 
-const DESKTOP = "@media (min-width: 901px)"
+const RAIL_ICON: Record<string, string> = {
+  inbox: "menu",
+  focus: "clock",
+  worker: "workers",
+  changes: "pencil",
+  memory: "book",
+}
 
 function closingBrace(source: string, open: number): number {
   let depth = 0
@@ -88,111 +100,55 @@ function declarations(body: string): Map<string, string> {
 
 const rules = parseRules(styles)
 
-const HIDING = ["display", "visibility", "opacity"]
-
-const scopedToRow = (rule: Rule): string[] =>
-  rule.selectors.filter((selector) => /#[-a-z0-9]+-menu-trigger\b/.test(selector) && /\.icon\b/.test(selector))
-
-test("the focus row no longer hides its chevron with an id rule", () => {
-  const hiding = rules.filter((rule) =>
-    rule.selectors.some((selector) => selector.includes("#focus-menu-trigger") && selector.includes(".icon")),
-  )
-
-  const reported = hiding.map((rule) => {
-    const declared = declarations(rule.body)
-    const props = HIDING.filter((prop) => declared.has(prop)).map((prop) => `${prop}: ${declared.get(prop)}`)
-    return `${rule.media ?? "(root)"} ${rule.selectors.join(", ")} { ${props.join("; ")} }`
-  })
-
-  assert.deepEqual(
-    reported,
-    [],
-    "the desktop rail used to switch the focus chevron's display off, so the fifth row lost the mark the other four carry",
-  )
-})
-
-test("no rail row paints or hides its chevron behind its own id", () => {
-  const offenders = rules
-    .filter((rule) => scopedToRow(rule).length > 0)
-    .flatMap((rule) => {
-      const declared = declarations(rule.body)
-      const props = HIDING.filter((prop) => declared.has(prop)).map((prop) => `${prop}: ${declared.get(prop)}`)
-      return props.length === 0 ? [] : [`${rule.media ?? "(root)"} ${rule.selectors.join(", ")} { ${props.join("; ")} }`]
-    })
-
-  assert.deepEqual(
-    offenders,
-    [],
-    "the five rail rows have to be styled by the shared .side-menu-trigger rule; a per-id override is how focus lost its chevron",
-  )
-})
-
-test("the five rail rows share one chevron rule and one turn", () => {
-  const targeting = rules.filter((rule) =>
-    rule.selectors.some((selector) => selector.endsWith(".side-menu-trigger .icon")),
-  )
-
-  const transitions = targeting.filter((rule) => declarations(rule.body).has("transition"))
-  assert.equal(transitions.length, 1, "styles.css must declare the rail chevron's turn exactly once")
-  assert.equal(
-    declarations((transitions[0] as Rule).body).get("transition"),
-    "transform var(--motion-fast) ease",
-    "DESIGN.md §8.5: a chevron turning is the fast register",
-  )
-  assert.equal(
-    (transitions[0] as Rule).media,
-    null,
-    "the turn belongs to every rail row at every width, not to one breakpoint",
-  )
-
-  const hiding = targeting.flatMap((rule) => {
-    const declared = declarations(rule.body)
-    const props = HIDING.filter((prop) => declared.has(prop)).map((prop) => `${prop}: ${declared.get(prop)}`)
-    return props.length === 0 ? [] : [`${rule.media ?? "(root)"} { ${props.join("; ")} }`]
-  })
-  assert.deepEqual(hiding, [], "the shared rule cannot carry a way to hide the chevron")
-
-  const turning = rules.filter((rule) => rule.selectors.includes(".side-menu.is-open .side-menu-trigger .icon"))
-  assert.equal(turning.length, 1, "an open rail row turns its chevron through one shared rule")
-  assert.equal(declarations((turning[0] as Rule).body).get("transform"), "rotate(180deg)")
-})
-
-test("the focus row keeps the roomier line the desktop rail gives it", () => {
-  const focusRules = rules.filter(
-    (rule) => rule.media === DESKTOP && rule.selectors.includes("#focus-menu-trigger"),
-  )
-
-  assert.equal(focusRules.length, 1, "the desktop focus row has exactly one rule of its own left")
-  assert.equal(
-    declarations((focusRules[0] as Rule).body).get("line-height"),
-    "1.6",
-    "the focus row's looser line was not part of the hidden chevron and stays",
-  )
-})
-
 const scroll = html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">'))
 
-const rowButtons = RAIL_ROWS.map((row) => {
-  const marker = `data-menu-trigger="${row}"`
+function rowMarkup(row: string): string {
+  const marker = `data-work-open="${row}"`
   const at = scroll.indexOf(marker)
   assert.ok(at > 0, `index.html is missing the ${row} row`)
   const end = scroll.indexOf("</button>", at)
-  return { row, markup: scroll.slice(at, end) }
+  return scroll.slice(at, end)
+}
+
+test("no rail row carries a disclosure mark any more", () => {
+  assert.equal(scroll.includes('data-icon="chevron-down"'), false, "the rail is navigation now, so no row turns a chevron")
+  assert.equal(scroll.includes("chevron-up"), false, "no row swaps in a second glyph")
+  assert.equal(scroll.includes("aria-expanded"), false, "a navigation row has no panel to expand")
+  assert.equal(scroll.includes("aria-controls"), false, "a navigation row points at no panel")
+  assert.equal(scroll.includes("data-menu-trigger"), false, "the disclosure trigger is gone with the chevron")
+  assert.equal(scroll.includes("data-menu-panel"), false, "the row owns no panel, so it names none")
 })
 
-test("every rail row carries the same vendored chevron after its count", () => {
-  for (const { row, markup } of rowButtons) {
-    assert.ok(markup.includes('class="icon" data-icon="chevron-down"'), `${row} lost the shared chevron-down icon`)
-    assert.equal(markup.includes("chevron-up"), false, `${row} must not be swapped to a different glyph`)
+test("the five rail rows share one entry rule and one current mark", () => {
+  const entry = rules.filter((rule) => rule.selectors.includes(".side-entry"))
+  assert.equal(entry.length, 1, "the rail rows are styled by one shared .side-entry rule")
+  assert.equal((entry[0] as Rule).media, null, "the row style belongs to every width, not to one breakpoint")
+  assert.equal(declarations((entry[0] as Rule).body).get("cursor"), "pointer", "a navigation row is clickable")
 
-    const count = markup.indexOf("side-count")
-    const icon = markup.indexOf('class="icon" data-icon="chevron-down"')
-    assert.ok(icon > 0, `${row} has no chevron span`)
-    if (count > 0) {
-      assert.ok(icon > count, `${row} has to place the chevron after its count, like the other rows`)
-    }
-    assert.equal(ROW_HAS_COUNT[row], count > 0, `${row}'s count moved`)
+  const current = rules.filter((rule) => rule.selectors.includes('.side-entry[aria-current="page"]'))
+  assert.equal(current.length, 1, "the open row is marked by one shared rule")
+
+  const hiding = rules
+    .filter((rule) => rule.selectors.some((selector) => /#[-a-z0-9]+-menu-trigger\b/.test(selector)))
+    .map((rule) => rule.selectors.join(", "))
+  assert.deepEqual(hiding, [], "no rail row may be styled behind its own id")
+
+  assert.equal(styles.includes(".side-menu-trigger"), false, "the disclosure trigger rule left with the chevron")
+  assert.equal(styles.includes(".side-menu.is-open"), false, "the open-panel rule left with the panels")
+})
+
+test("every rail row carries the same leading icon, name and count", () => {
+  for (const row of RAIL_ROWS) {
+    const markup = rowMarkup(row)
+    assert.match(
+      markup,
+      new RegExp(`<span class="icon" data-icon="${RAIL_ICON[row]}" aria-hidden="true"></span>\\s*<span class="side-name">`),
+      `${row} has no leading icon`,
+    )
+    assert.match(markup, new RegExp(`<span class="side-count is-mono" id="${ROW_COUNT[row]}">`), `${row}'s count moved`)
+    assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
+    assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-
-  assert.equal(rowButtons.length, RAIL_ROWS.length, "the rail carries five rows")
+  assert.equal(RAIL_ROWS.length, 5)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
 })

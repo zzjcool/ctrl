@@ -2,8 +2,7 @@ import { refreshFocus } from "./focus.js"
 import { closePreview } from "./preview.js"
 
 const WORK_ID = "work"
-const WORK_PAGE_ID = "work-focus"
-const WORK_ROW_ID = "focus-menu-trigger"
+const WORK_NAME_ID = "work-name"
 const ASIDE_ID = "aside"
 const ASIDE_SCROLL = ".aside-scroll"
 const PAGE_CLASS = "page"
@@ -12,12 +11,15 @@ const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
 const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
-const WORK_VIEW = "focus"
+const ASIDE_VIEW = "work"
 const WORK_CLOSE_IDS = ["work-close", "work-back", "side-close", "panel-backdrop"]
 
-export const WORK_NAMES = ["focus"]
+export const WORK_NAMES = ["inbox", "focus", "worker", "changes", "memory"]
+
+const WORK_TITLES = { inbox: "收件箱", focus: "focus", worker: "worker", changes: "变更", memory: "记忆" }
 
 let wired = false
+let home = null
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -31,11 +33,21 @@ function media(query) {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches
 }
 
-function markRow(open) {
-  const row = byId(WORK_ROW_ID)
-  if (!row) return
-  row.setAttribute("aria-current", open ? "page" : "false")
-  row.setAttribute("aria-expanded", open ? "true" : "false")
+function queryAll(selector) {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return []
+  return Array.from(document.querySelectorAll(selector))
+}
+
+function markRows(name) {
+  for (const row of queryAll("[data-work-open]")) {
+    row.setAttribute("aria-current", row.dataset.workOpen === name ? "page" : "false")
+  }
+}
+
+function showPage(name) {
+  for (const node of queryAll("[data-work-page]")) node.hidden = node.dataset.workPage !== name
+  const title = byId(WORK_NAME_ID)
+  if (title) title.textContent = WORK_TITLES[name] || name
 }
 
 function ensureSheetOpen() {
@@ -48,12 +60,14 @@ function ensureSheetOpen() {
 function mountPhone(page) {
   const aside = byId(ASIDE_ID)
   const scroll = aside && typeof aside.querySelector === "function" ? aside.querySelector(ASIDE_SCROLL) : null
-  const node = byId(WORK_PAGE_ID)
-  if (!aside || !scroll || !node) return
-  aside.dataset.view = WORK_VIEW
-  if (node.parentElement !== scroll) scroll.appendChild(node)
   const work = byId(WORK_ID)
-  if (work) work.hidden = true
+  if (!aside || !scroll || !work) return
+  aside.dataset.view = ASIDE_VIEW
+  if (work.parentElement !== scroll) {
+    if (work.parentElement) home = work.parentElement
+    scroll.appendChild(work)
+  }
+  work.hidden = false
   if (page) page.classList.remove(PAGE_HAS_WORK)
   ensureSheetOpen()
 }
@@ -61,9 +75,8 @@ function mountPhone(page) {
 function unmountPhone() {
   const work = byId(WORK_ID)
   const aside = byId(ASIDE_ID)
-  const node = byId(WORK_PAGE_ID)
-  if (work && node && node.parentElement !== work) work.appendChild(node)
-  if (aside && aside.dataset.view === WORK_VIEW) delete aside.dataset.view
+  if (work && home && work.parentElement !== home) home.appendChild(work)
+  if (aside && aside.dataset.view === ASIDE_VIEW) delete aside.dataset.view
 }
 
 function ensureWired() {
@@ -77,7 +90,7 @@ function ensureWired() {
 
 export function workOpen() {
   const aside = byId(ASIDE_ID)
-  if (aside && aside.dataset.view === WORK_VIEW) return true
+  if (aside && aside.dataset.view === ASIDE_VIEW) return true
   const page = pageRoot()
   if (page && page.classList.contains(PAGE_HAS_WORK)) return true
   const work = byId(WORK_ID)
@@ -93,6 +106,7 @@ export function openWork(name) {
   if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
     closePreview()
   }
+  showPage(name)
   if (media(PHONE_QUERY)) {
     mountPhone(page)
   } else {
@@ -100,7 +114,7 @@ export function openWork(name) {
     work.hidden = false
     page.classList.add(PAGE_HAS_WORK)
   }
-  markRow(true)
+  markRows(name)
   if (name === "focus") void refreshFocus()
   return true
 }
@@ -111,6 +125,6 @@ export function closeWork() {
   unmountPhone()
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)
-  markRow(false)
+  markRows(null)
   return true
 }

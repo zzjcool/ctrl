@@ -179,7 +179,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 test("the sidebar carries the inbox and shows the question on the waiting focus row", () => {
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
   const appJs = appSources()
-  assert.match(html, /data-menu="inbox"/, "the inbox is a sidebar block")
+  assert.match(html, /data-work-open="inbox"/, "the inbox is a rail row")
   assert.match(html, /id="inbox-list"/, "the inbox has a list to fill")
   assert.doesNotMatch(
     html,
