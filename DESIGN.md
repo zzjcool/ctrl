@@ -139,7 +139,7 @@ in the commit message — do not quietly break it.
 panels 16, mobile sheets 20, drawers and dialogs 24, full-page overlays 40. No
 half-circle avatars, no `50%` pills, no value outside the scale.
 
-The composer is 24 (`--radius-lg`) above 919px, not 40. It was a 40px capsule while it held one
+The composer is 24 (`--radius-lg`) above 900px, not 40. It was a 40px capsule while it held one
 line of text and a floating pair of buttons; it now holds three stacked bands — the run panel,
 the field with its toolbar under it and the queue — and a 40px corner on a box whose first band is
 38px tall draws a capsule with a lid, not a field. 24 is the drawer's rung, and the drawer is the
@@ -148,7 +148,7 @@ spinner draws is `--radius-lg` on a 12px box: radius clamps to half the side, wh
 is stated with a token — a literal `50%` is what this section forbids, and the guard reads the
 declaration, not the box.
 
-Below 920px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
+Below 900px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
 not a control (8) and not a row (12); it is not 24 either, because the reasoning above borrows the
 drawer's rung for a surface that arrived over the page, and the phone composer never arrives — it
 is the page (§1). §1.1 already strips its border, its shadow and its blur at that width; a 24px
@@ -165,7 +165,7 @@ the send control widens to name itself. A change that lands while the previous o
 starts from where the box visibly is and is measured against the shape it is flying into, never
 against the height the last flight pinned. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
 measured and interpolated, the controls travel by transform from where the line kept them, and the
-send control's width and padding interpolate between its two resting sizes. Below 920px the box keeps
+send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
 its `transition: none` (§1.1) and the unfold happens in one step; below 621px the composer stays
 three bands whether or not it holds anything, because the phone field has no width to share. The
 resting shape is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite
