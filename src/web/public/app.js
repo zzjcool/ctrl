@@ -1946,7 +1946,7 @@ async function sendMessage(queued) {
   } catch (error) {
     dropOptimisticUser(optimistic)
     if (error && error.status === 409) {
-      requeueMessage(text)
+      enqueueMessage(text)
       if (fromInput && els.input.value.trim() === text) {
         els.input.value = ""
         autosize()

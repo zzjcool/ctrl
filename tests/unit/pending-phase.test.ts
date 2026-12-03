@@ -28,7 +28,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "function optimisticUserRows()")}`
+const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function queuedMessages(", "function optimisticUserRows()")}`
 const normalizeSource = sliceFrom("function normalizeTurn(", "const RESUME_TITLE")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
@@ -156,13 +156,7 @@ function harness(): Harness {
     state,
     els,
     fakeWindow,
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
+    () => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
     (wait: number, urgent = false) => {
       polls.push({ wait, urgent })
     },

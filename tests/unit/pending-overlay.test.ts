@@ -47,7 +47,7 @@ function composerBox(): string {
   return html.slice(start, end)
 }
 
-const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function renderQueue(", "function optimisticUserRows()")}`
+const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function queuedMessages(", "function optimisticUserRows()")}`
 
 interface PanelEl {
   hidden: boolean
