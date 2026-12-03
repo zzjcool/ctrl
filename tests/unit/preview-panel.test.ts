@@ -60,6 +60,7 @@ class FakeEl {
   readonly attributes = new Map<string, string>()
   readonly children: Array<FakeEl | FakeText> = []
   readonly style: Record<string, string> = {}
+  clientWidth = 0
   readonly contentWindow = {
     posted: [] as unknown[],
     postMessage(message: unknown): void {
@@ -559,6 +560,34 @@ test("the panel keeps its 560px baseline and widens to 920px from 1100px up", ()
     "the wide reading is a rule and not a comment either",
   )
   assert.equal(css.includes("--preview"), false, "the panel width is not smuggled into a new custom property")
+})
+
+test("the panel fits a document drawn wider than itself instead of clipping it", async () => {
+  const ui = install()
+  try {
+    const frame = await mounted(ui, "/tmp/x/demo.html")
+    const host = ui.body.querySelector(".preview-doc") as FakeEl
+    assert.equal(host.getAttribute("data-html-fit"), "true", "the panel is the one consumer that asks for the fit")
+    const box = host.querySelector(".html-embed") as FakeEl
+    box.clientWidth = 920
+    const token = String(host.getAttribute("data-html-token") ?? "")
+    ui.doc.dispatch("message", {
+      data: { type: "ctrl-html-height", token, width: 1280, height: 720 },
+      source: frame.contentWindow,
+    })
+    assert.equal(frame.style.width, "1280px", "the deck is laid out at the width it was drawn for")
+    assert.equal(frame.style.transform, "scale(0.71875)", "and scaled into the panel")
+    assert.equal(box.style.height, "518px", "the box is as tall as the deck draws, so no band is left under it")
+    const observer = ui.observers[ui.observers.length - 1]
+    assert.ok(observer)
+    observer.emit(920)
+    box.clientWidth = 700
+    observer.emit(700)
+    assert.equal(frame.style.transform, "scale(0.546875)", "a narrower panel recomputes the fit at once")
+    assert.equal(box.style.height, "394px", "and the box follows the new scale")
+  } finally {
+    uninstall()
+  }
 })
 
 async function mounted(ui: Harness, file: string): Promise<FakeEl> {

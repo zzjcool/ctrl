@@ -13,7 +13,11 @@ const HTML_CACHE_LIMIT = 200
 const HTML_NOTE_CLASS = "fence-note disclosure-label"
 const HTML_REFUSED_NOTE = "这个内嵌页面没有拿到沙箱，已按原文显示"
 const HTML_FRAME_CLASS = "html-frame"
+const HTML_EMBED_CLASS = "html-embed"
 const HTML_MEASURED = "data-html-measured"
+const HTML_FIT = "data-html-fit"
+const HTML_WIDTH_LIMIT = 4096
+const HTML_WIDTH_SCAN = 2000
 const HTML_CSS_VALUE = /^[#A-Za-z0-9(),.%\s"'+-]{1,160}$/
 
 const HTML_POLICY = [
@@ -32,38 +36,45 @@ const HTML_HARNESS = [
   "(function () {",
   "  var token = \"__TOKEN__\";",
   "  var limit = __LIMIT__;",
+  "  var fit = __FIT__;",
   "  var shown = -1;",
+  "  var shownWidth = -1;",
+  "  var design = 0;",
   "  var send = function (kind, body) {",
   "    try { parent.postMessage(Object.assign({ type: kind, token: token }, body), \"*\") } catch (error) {}",
   "  };",
-  "  var report = function () {",
+  "  var measure = function (force) {",
+  "    var wide = Math.ceil(window.innerWidth);",
+  "    if (!fit) return wide;",
+  "    if (!force && design > wide) return design;",
+  "    var body = document.body;",
+  "    if (!body || !body.querySelectorAll) return wide;",
+  "    var root = document.documentElement;",
+  "    if (root && root.scrollWidth > wide) wide = root.scrollWidth;",
+  "    if (body.scrollWidth > wide) wide = body.scrollWidth;",
+  "    var nodes = body.querySelectorAll('*');",
+  "    for (var at = 0; at < nodes.length && at < __SCAN__; at += 1) {",
+  "      var node = nodes[at];",
+  "      var box = node.getBoundingClientRect();",
+  "      if (box && box.right > wide) wide = Math.ceil(box.right);",
+  "      if (node.scrollWidth > wide) wide = node.scrollWidth;",
+  "    }",
+  "    design = wide;",
+  "    return wide;",
+  "  };",
+  "  var report = function (force) {",
   "    var root = document.documentElement;",
   "    var height = Math.ceil(Math.max(root ? root.scrollHeight : 0, document.body ? document.body.scrollHeight : 0));",
-  "    if (!isFinite(height) || height === shown) return;",
+  "    if (!isFinite(height)) return;",
+  "    var wide = Math.max(0, Math.min(measure(force === true), __WIDELIMIT__));",
+  "    if (height === shown && wide === shownWidth) return;",
   "    shown = height;",
-  "    send(\"__HEIGHT__\", { height: Math.max(0, Math.min(height, limit)) });",
+  "    shownWidth = wide;",
+  "    send(\"__HEIGHT__\", { height: Math.max(0, Math.min(height, limit)), width: wide });",
   "  };",
   "  var soon = function () {",
-  "    var settle = function () { widen(); report() };",
-  "    if (window.requestAnimationFrame) window.requestAnimationFrame(settle);",
-  "    else settle();",
-  "  };",
-  "  var widened = false;",
-  "  var widen = function () {",
-  "    if (widened) return;",
-  "    var root = document.documentElement;",
-  "    if (!root || !document.head) return;",
-  "    var wide = Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0);",
-  "    if (!(wide > window.innerWidth + 1)) return;",
-  "    var meta = document.querySelector('meta[name=\"viewport\"]');",
-  "    if (!meta) {",
-  "      meta = document.createElement(\"meta\");",
-  "      meta.setAttribute(\"name\", \"viewport\");",
-  "      document.head.appendChild(meta);",
-  "    }",
-  "    widened = true;",
-  "    meta.setAttribute(\"content\", \"width=\" + wide);",
-  "    report();",
+  "    if (window.requestAnimationFrame) window.requestAnimationFrame(report);",
+  "    else report();",
   "  };",
   "  document.addEventListener(\"click\", function (event) {",
   "    var node = event.target;",
@@ -81,7 +92,7 @@ const HTML_HARNESS = [
   "      try { window.location.assign(String(data.href)) } catch (error) {}",
   "      return;",
   "    }",
-  "    if (data.type === \"__REFLOW__\") soon();",
+  "    if (data.type === \"__REFLOW__\") report(true);",
   "  });",
   "  if (window.ResizeObserver) {",
   "    var watcher = new ResizeObserver(soon);",
@@ -93,8 +104,8 @@ const HTML_HARNESS = [
   "      subtree: true, childList: true, attributes: true, characterData: true,",
   "    });",
   "  }",
-  "  window.addEventListener(\"load\", function () { widen(); report() });",
-  "  document.addEventListener(\"DOMContentLoaded\", function () { widen(); report() });",
+  "  window.addEventListener(\"load\", function () { report() });",
+  "  document.addEventListener(\"DOMContentLoaded\", function () { report() });",
   "  report();",
   "  soon();",
   "  window.setTimeout(report, 60);",
@@ -105,6 +116,7 @@ const htmlHosts = new Map()
 let htmlSeq = 0
 let htmlListenWindow = null
 const htmlLastHeight = new WeakMap()
+const htmlDesigns = new WeakMap()
 
 function htmlWindow() {
   return typeof window === "undefined" ? null : window
@@ -114,8 +126,11 @@ function htmlDoc(host) {
   return host.ownerDocument ?? (typeof document === "undefined" ? null : document)
 }
 
-function htmlHarness(token) {
+function htmlHarness(token, fit) {
   return HTML_HARNESS.replace(/__TOKEN__/g, token).replace(/__LIMIT__/g, String(HTML_HEIGHT_LIMIT))
+    .replace(/__FIT__/g, fit === true ? "true" : "false")
+    .replace(/__SCAN__/g, String(HTML_WIDTH_SCAN))
+    .replace(/__WIDELIMIT__/g, String(HTML_WIDTH_LIMIT))
     .replace(/__HEIGHT__/g, HTML_HEIGHT_MESSAGE)
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
     .replace(/__FOLLOW__/g, HTML_FOLLOW_MESSAGE)
@@ -145,7 +160,7 @@ function htmlTheme(doc) {
   return `<style>html{${parts.join(";")}}</style>`
 }
 
-function htmlDocument(source, token, doc) {
+function htmlDocument(source, token, doc, fit) {
   const matched = /^\s*<!doctype[^>]*>/i.exec(source)
   const opening = matched ? matched[0].trim().replace(/\s+/g, " ") : "<!doctype html>"
   const rest = matched ? source.slice(matched[0].length) : source
@@ -155,7 +170,7 @@ function htmlDocument(source, token, doc) {
     `<meta http-equiv="Content-Security-Policy" content="${HTML_POLICY}">` +
     `<style>html,body{margin:0;padding:0}</style>` +
     htmlTheme(doc)
-  return `${opening}\n${head}\n<script>${htmlHarness(token)}</script>\n${rest}`
+  return `${opening}\n${head}\n<script>${htmlHarness(token, fit)}</script>\n${rest}`
 }
 
 function htmlNote(host, note) {
@@ -210,6 +225,37 @@ function htmlResize(frame, value) {
   return true
 }
 
+function htmlDesign(frame, value) {
+  const width = Math.round(Number(value))
+  if (!Number.isFinite(width) || width <= 0) return 0
+  const applied = Math.min(width, HTML_WIDTH_LIMIT)
+  htmlDesigns.set(frame, applied)
+  return applied
+}
+
+export function htmlFit(host) {
+  if (!host || typeof host.getAttribute !== "function") return false
+  if (host.getAttribute(HTML_FIT) !== "true") return false
+  const frame = htmlFrame(host)
+  if (!frame || !frame.style) return false
+  const box = typeof host.querySelector === "function" ? host.querySelector(`.${HTML_EMBED_CLASS}`) : null
+  if (!box || !box.style) return false
+  const room = Math.round(Number(box.clientWidth))
+  const design = htmlDesigns.get(frame) ?? 0
+  const height = htmlLastHeight.get(frame) ?? 0
+  if (!Number.isFinite(room) || room <= 0 || !(design > 0) || !(height > 0)) return false
+  const fitted = design > room
+  const scale = fitted ? room / design : 1
+  frame.style.width = fitted ? `${design}px` : ""
+  frame.style.transform = fitted ? `scale(${scale})` : ""
+  frame.style.transformOrigin = fitted ? "top left" : ""
+  frame.style.position = fitted ? "absolute" : ""
+  frame.style.top = fitted ? "0" : ""
+  frame.style.left = fitted ? "0" : ""
+  box.style.height = fitted ? `${Math.ceil(height * scale)}px` : ""
+  return true
+}
+
 function htmlMessage(event) {
   const data = event?.data
   if (!data || typeof data !== "object") return
@@ -224,6 +270,8 @@ function htmlMessage(event) {
   if (!frame.contentWindow || event.source !== frame.contentWindow) return
   if (data.type === HTML_HEIGHT_MESSAGE) {
     htmlResize(frame, data.height)
+    htmlDesign(frame, data.width)
+    htmlFit(host)
     return
   }
   if (data.type === HTML_LINK_MESSAGE) htmlFollow(host, frame, data.href)
@@ -237,7 +285,7 @@ function htmlListen(win) {
 
 function htmlReplaceSource(host, frame, doc) {
   const box = doc.createElement("div")
-  box.className = "html-embed"
+  box.className = HTML_EMBED_CLASS
   box.appendChild(frame)
   const source = typeof host.querySelector === "function" ? host.querySelector("pre") : null
   if (source && typeof host.replaceChild === "function") {
@@ -260,7 +308,7 @@ export function htmlPaint(host) {
   return htmlMount(host, String(host.getAttribute(HTML_SRC) ?? ""))
 }
 
-export function htmlMount(host, source) {
+export function htmlMount(host, source, fit) {
   if (!host || typeof host.getAttribute !== "function") return null
   const checked = htmlParse(String(source ?? ""))
   if (!checked.ok) {
@@ -276,7 +324,7 @@ export function htmlMount(host, source) {
   frame.setAttribute("sandbox", HTML_SANDBOX)
   frame.setAttribute("referrerpolicy", "no-referrer")
   frame.setAttribute("title", "内嵌 HTML")
-  frame.srcdoc = htmlDocument(checked.source, token, doc)
+  frame.srcdoc = htmlDocument(checked.source, token, doc, fit === true)
   if (!htmlSandboxOk(frame.getAttribute("sandbox"))) {
     htmlDegrade(host, HTML_REFUSED_NOTE)
     return null
@@ -284,6 +332,8 @@ export function htmlMount(host, source) {
   host.setAttribute(HTML_STATE, "ok")
   host.setAttribute(HTML_TOKEN, token)
   host.removeAttribute(HTML_SRC)
+  if (fit === true) host.setAttribute(HTML_FIT, "true")
+  else host.removeAttribute(HTML_FIT)
   htmlReplaceSource(host, frame, doc)
   htmlHosts.set(token, host)
   if (htmlHosts.size > HTML_CACHE_LIMIT) htmlPrune()

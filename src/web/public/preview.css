@@ -101,6 +101,11 @@
   overflow: auto;
 }
 
+.preview-panel-body .html-embed {
+  position: relative;
+  overflow: hidden;
+}
+
 .preview-panel-body .html-frame {
   display: block;
   width: 100%;

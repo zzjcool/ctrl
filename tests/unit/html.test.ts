@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { htmlPaint, htmlSandboxOk } from "../../src/web/public/html.js"
+import { htmlMount, htmlPaint, htmlSandboxOk } from "../../src/web/public/html.js"
 import { htmlParse, renderMarkdown } from "../../src/web/public/markdown.js"
 
 const voidTags = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
@@ -61,7 +61,8 @@ class FakeEl {
   ownerDocument: FakeDocument | null = null
   readonly attributes = new Map<string, string>()
   readonly children: Array<FakeEl | FakeText> = []
-  readonly style: { height: string } = { height: "" }
+  readonly style: Record<string, string> = { height: "" }
+  clientWidth = 0
   readonly contentWindow = new FakeWindow()
   srcdoc = ""
   isConnected = true
@@ -490,33 +491,50 @@ test("a link inside the frame follows only a URL the client would open", () => {
 
 interface HarnessRun {
   heights: number[]
-  meta: string[]
+  widths: number[]
   documentElement: { scrollWidth: number; scrollHeight: number }
+  mountBody: () => void
   fire: (name: string, event: unknown) => void
 }
 
-function runHarness(srcdoc: string, sizes: { width: number; contentWidth: number; height: number }): HarnessRun {
+function runHarness(
+  srcdoc: string,
+  sizes: {
+    width: number
+    contentWidth: number
+    height: number
+    widest?: number
+    scroll?: number
+    body?: boolean
+  },
+): HarnessRun {
   const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)?.[1] ?? ""
   const heights: number[] = []
-  const meta: string[] = []
+  const widths: number[] = []
   const handlers = new Map<string, Array<(event: unknown) => void>>()
   const listen = (name: string, handler: (event: unknown) => void): void => {
     const list = handlers.get(name) ?? []
     list.push(handler)
     handlers.set(name, list)
   }
-  const viewport = {
-    setAttribute: (name: string, value: string): void => {
-      if (name === "content") meta.push(value)
-    },
-  }
   const documentElement = { scrollWidth: sizes.contentWidth, scrollHeight: sizes.height }
+  const boxes = [
+    {
+      getBoundingClientRect: (): { right: number } => ({ right: sizes.widest ?? 0 }),
+      scrollWidth: sizes.scroll ?? 0,
+    },
+  ]
+  const bodyOf = {
+    scrollWidth: sizes.contentWidth,
+    scrollHeight: sizes.height,
+    querySelectorAll: (): unknown[] => boxes,
+  }
+  let body: typeof bodyOf | null = sizes.body === false ? null : bodyOf
   const document = {
     documentElement,
-    body: { scrollWidth: sizes.contentWidth, scrollHeight: sizes.height },
-    head: { appendChild: (): void => undefined },
-    querySelector: (selector: string) => (selector === 'meta[name="viewport"]' ? viewport : null),
-    createElement: () => ({ setAttribute: (): void => undefined }),
+    get body(): typeof bodyOf | null {
+      return body
+    },
     addEventListener: listen,
   }
   const window = {
@@ -525,8 +543,10 @@ function runHarness(srcdoc: string, sizes: { width: number; contentWidth: number
     setTimeout: (): number => 0,
   }
   const parent = {
-    postMessage: (message: { type?: string; height?: number }): void => {
-      if (message.type === "ctrl-html-height" && typeof message.height === "number") heights.push(message.height)
+    postMessage: (message: { type?: string; height?: number; width?: number }): void => {
+      if (message.type !== "ctrl-html-height") return
+      if (typeof message.height === "number") heights.push(message.height)
+      if (typeof message.width === "number") widths.push(message.width)
     },
   }
   const run = new Function("window", "document", "parent", script) as (
@@ -537,41 +557,127 @@ function runHarness(srcdoc: string, sizes: { width: number; contentWidth: number
   run(window, document, parent)
   return {
     heights,
-    meta,
+    widths,
     documentElement,
+    mountBody: (): void => {
+      body = bodyOf
+    },
     fire: (name: string, event: unknown): void => {
       for (const handler of handlers.get(name) ?? []) handler(event)
     },
   }
 }
 
-test("the harness gives a document drawn wider than the frame its own viewport back", () => {
+test("the harness reports the width the document was drawn for, not the column it sits in", () => {
   withWindow(() => {
-    const { host, frame } = paint(htmlFence(PAYLOAD))
-    const srcdoc = String(frame?.srcdoc ?? "")
-    assert.ok(srcdoc.includes('meta[name="viewport"]'), "the harness reads the document's own viewport meta")
-    assert.ok(srcdoc.includes("scrollWidth"), "and measures the width the document drew for itself")
-    assert.ok(srcdoc.includes("var widened = false"), "the rewrite is a one-shot latch, not a per-frame reset")
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD, true) as FakeEl
+    const srcdoc = String(frame.srcdoc)
+    assert.ok(srcdoc.includes("getBoundingClientRect"), "the harness measures the boxes inside the page")
+    assert.ok(srcdoc.includes("querySelectorAll"), "a box clipped by its own scroll container still counts")
     const token = String(host.getAttribute("data-html-token"))
-    const wide = runHarness(srcdoc, { width: 920, contentWidth: 1280, height: 900 })
-    assert.deepEqual(wide.meta, ["width=1280"], "the page lays itself out at the width it was drawn for")
-    assert.deepEqual(wide.heights, [900], "the height it reports is its own, never a scaled one")
-    wide.fire("load", {})
-    wide.fire("DOMContentLoaded", {})
-    assert.deepEqual(wide.meta, ["width=1280"], "a later load does not widen the same document twice")
+    const wide = runHarness(srcdoc, { width: 920, contentWidth: 920, widest: 1280, height: 812 })
+    assert.deepEqual(wide.widths, [1280], "a page drawn for 1280px reports 1280 even when its root does not scroll")
+    assert.deepEqual(wide.heights, [812], "the height it reports is its own, never a scaled one")
+    wide.fire("message", { data: { type: "ctrl-preview-reflow", token } })
+    assert.deepEqual(wide.widths, [1280], "a report that changed nothing is not sent twice")
     wide.documentElement.scrollHeight = 1200
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token } })
-    assert.deepEqual(wide.heights, [900, 1200], "the panel's reflow message makes the document report again")
+    assert.deepEqual(wide.heights, [812, 1200], "the panel's reflow message makes the document report again")
+    assert.deepEqual(wide.widths, [1280, 1280], "and re-measure the width it needs")
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token: `${token}-other` } })
-    assert.deepEqual(wide.heights, [900, 1200], "a reflow under another token is ignored")
+    assert.deepEqual(wide.heights, [812, 1200], "a reflow under another token is ignored")
   })
 })
 
-test("a document that already fits its frame keeps its own viewport", () => {
+test("the width a document has before its body is parsed is not mistaken for its design width", () => {
   withWindow(() => {
-    const { frame } = paint(htmlFence(PAYLOAD))
-    const narrow = runHarness(String(frame?.srcdoc ?? ""), { width: 920, contentWidth: 800, height: 240 })
-    assert.deepEqual(narrow.meta, [], "a document narrower than the frame is never widened")
+    const doc = new FakeDocument()
+    const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
+    const late = runHarness(String(frame.srcdoc), {
+      width: 920,
+      contentWidth: 920,
+      widest: 1280,
+      height: 64,
+      body: false,
+    })
+    assert.deepEqual(late.widths, [920], "the first report comes out of the head, with no body to measure")
+    late.documentElement.scrollHeight = 812
+    late.mountBody()
+    late.fire("DOMContentLoaded", {})
+    assert.deepEqual(late.widths, [920, 1280], "the body is measured as soon as it exists")
+    assert.deepEqual(late.heights, [64, 812])
+  })
+})
+
+test("a page that needs room for a scroll container's padding reports that room", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
+    const padded = runHarness(String(frame.srcdoc), {
+      width: 920,
+      contentWidth: 920,
+      widest: 1280,
+      scroll: 1328,
+      height: 812,
+    })
+    assert.deepEqual(padded.widths, [1328], "the box the page draws and the room it needs are both measured")
+  })
+})
+
+test("a document that already fits its frame reports the frame's own width", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
+    const narrow = runHarness(String(frame.srcdoc), {
+      width: 920,
+      contentWidth: 920,
+      widest: 800,
+      height: 240,
+    })
+    assert.deepEqual(narrow.widths, [920], "a document narrower than the frame is never laid out wider")
     assert.deepEqual(narrow.heights, [240], "it still reports its own height")
+  })
+})
+
+test("a host that asked for the fit lays the frame out at its own width and scales it into the room", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD, true) as FakeEl
+    assert.equal(host.getAttribute("data-html-fit"), "true", "the panel is the consumer that asks for the fit")
+    const box = host.querySelector(".html-embed") as FakeEl
+    assert.ok(box, "the frame sits in its own box")
+    box.clientWidth = 920
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 1280, height: 800 }, source: frame.contentWindow })
+    assert.equal(frame.style.width, "1280px", "the frame is laid out at the width the document was drawn for")
+    assert.equal(frame.style.transform, "scale(0.71875)", "and scaled by the room it was given")
+    assert.equal(frame.style.transformOrigin, "top left")
+    assert.equal(frame.style.position, "absolute")
+    assert.equal(box.style.height, "575px", "the box is as tall as the frame draws, not as tall as it lays out")
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 800, height: 300 }, source: frame.contentWindow })
+    assert.equal(frame.style.width, "", "a document that fits again is laid out at the column's width")
+    assert.equal(frame.style.transform, "")
+    assert.equal(frame.style.position, "")
+    assert.equal(box.style.height, "", "and the box takes the frame's own height back")
+  })
+})
+
+test("a frame mounted without the fit keeps the column's width", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    assert.equal(host.getAttribute("data-html-fit"), null, "an embedded page in a message asks for no fit")
+    const box = host.querySelector(".html-embed") as FakeEl
+    box.clientWidth = 920
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 1280, height: 800 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "800px", "the height still reaches the frame")
+    assert.equal(frame.style.width ?? null, null, "a message fence never shrinks its page")
+    assert.equal(frame.style.transform ?? null, null)
+    assert.equal(box.style.height, "")
   })
 })

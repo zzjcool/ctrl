@@ -1,4 +1,4 @@
-import { HTML_REFLOW_MESSAGE, htmlMount } from "./html.js"
+import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { HTML_SOURCE_LIMIT, previewParse } from "./markdown.js"
 
@@ -102,6 +102,7 @@ function previewStopWatch() {
 
 function previewReflow(host) {
   if (!host || typeof host.getAttribute !== "function") return false
+  htmlFit(host)
   const token = String(host.getAttribute(PREVIEW_TOKEN) ?? "")
   if (token === "") return false
   if (host.isConnected === false) return false
@@ -188,7 +189,7 @@ async function previewLoad(doc, file, seq) {
   const host = doc.createElement("div")
   host.className = "preview-doc"
   body.appendChild(host)
-  const mounted = htmlMount(host, source)
+  const mounted = htmlMount(host, source, true)
   if (mounted !== null) {
     previewWatch(body, host)
     return mounted

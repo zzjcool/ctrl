@@ -667,11 +667,15 @@ The sandbox is fixed and the payload cannot reach it:
    `[#A-Za-z0-9(),.% "'+-]` before they touch the string.
 3. The height is the document's own: the frame posts its `scrollHeight` to the parent and the parent
    writes it on that one frame, capped at 12000px, and only when the message comes from that frame's
-   own `contentWindow` and token. A height that follows content is measured, not designed, so it is
-   the one length in the client allowed off the 4px grid (§5). It is written on the `iframe` element
-   as an inline property and never becomes a token, a padding or a margin. The frame carries
-   `data-html-measured` from the first number onward, and that attribute is what ends the invisible
-   opening state above.
+   own `contentWindow` and token. The same report carries the width the document was drawn for: its
+   own `innerWidth`, or the widest box in it when the page clips that box inside a scroll container
+   of its own (`scrollWidth` at the root would then read the container, not the box). That width is
+   measured too, capped at 4096px and at the first 2000 boxes, and a consumer that asked for it (§11)
+   uses it to lay the frame out; the fence in a message ignores it. A height that follows content is
+   measured, not designed, so it is the one length in the client allowed off the 4px grid (§5). It is
+   written on the `iframe` element as an inline property and never becomes a token, a padding or a
+   margin. The frame carries `data-html-measured` from the first number onward, and that attribute is
+   what ends the invisible opening state above.
 4. `srcdoc` is the one markup-string sink in the client, and it is written down as one:
    `tests/unit/design-guard.test.ts` scans `html.js` for `innerHTML`, `outerHTML`,
    `insertAdjacentHTML`, `document.write` and `srcdoc`, and only a literal entry with a written
@@ -701,7 +705,8 @@ Clicking a card opens the right panel: `fixed` to the right edge, `min(560px, 10
 (`min(920px, 100vw - 240px)` from 1100px up, `100vw` at or below 620px, where the back chevron
 stays), `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron, the
 file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
-`html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report.
+`html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report
+and the width that report also carries.
 The panel slides in on `transform` at `--motion-base` and `--ease-out` (§8.5) and draws no gradient
 and no shadow. One preview at a time: another card replaces the content. Escape or the back chevron
 closes it, and focus returns to the card that opened it.
@@ -709,15 +714,19 @@ While the file is on its way the body says 加载中 in 14px `--fg-faint`; a fai
 取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
 The panel's state is not stored: a reload starts with it closed.
 
-A document wider than the panel is not shrunk with `transform`: scaling a frame leaves its layout
-size alone, so the height the document reports (§10.3) stays the unscaled one and the panel carries
-a band of empty space under it. The frame instead rewrites its own `viewport` meta once it measures
-`scrollWidth` past `innerWidth`, so a page drawn for 1280px lays itself out again at that width
-inside the panel and the height it reports is the height it draws. The panel re-asks for that report
-when its own width changes by more than 40px, so the number follows the panel rather than the moment
-the file opened. Width stays a length of the panel, not of the type or spacing scales: the 560px
-baseline, the 920px wide reading and the 620px and 1100px breaks are literal, as every other width
-query in the sheet is.
+A document wider than the panel is laid out at the width it was drawn for and scaled down into the
+panel. `transform: scale` on the frame is the mechanism, and its one cost is paid where it is
+incurred: a scaled frame keeps its layout size, so the height it reports (§10.3) is the unscaled one,
+and the panel writes the wrapper's height as that number times the same factor. The wrapper is
+`.html-embed`, `position: relative` and `overflow: hidden`, with the frame pinned to its top left at
+the document's own width; the frame therefore draws at the panel's content width with no sideways
+scroll, and nothing is reserved under it. The panel re-runs the fit and asks the frame to measure
+again when its own width moves by more than 40px, so both numbers follow the panel rather than the
+moment the file opened. This scale is a fit written once per report and is never animated: §8.5's
+"an embedded page only fades and lifts" is about an arrival, not about a number that keeps the page
+whole. Width stays a length of the panel, not of the type or spacing scales: the 560px baseline, the
+920px wide reading and the 620px and 1100px breaks are literal, as every other width query in the
+sheet is.
 
 The panel fetches `GET /api/preview?path=<name>`, which reads `~/.ctrl/preview/<name>` and nothing
 else: relative paths only, `.html`/`.htm` only, a 1MB ceiling, a `realpath` that must stay under the
