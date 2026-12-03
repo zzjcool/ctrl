@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import {
   closePreview,
   openPreview,
@@ -10,6 +13,12 @@ import {
   previewRequest,
 } from "../../src/web/public/preview.js"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+function read(file: string): string {
+  return readFileSync(path.join(repoRoot, file), "utf8")
+}
 
 class FakeText {
   readonly nodeType = 3
@@ -51,6 +60,12 @@ class FakeEl {
   readonly attributes = new Map<string, string>()
   readonly children: Array<FakeEl | FakeText> = []
   readonly style: Record<string, string> = {}
+  readonly contentWindow = {
+    posted: [] as unknown[],
+    postMessage(message: unknown): void {
+      this.posted.push(message)
+    },
+  }
   readonly classList = new FakeClassList()
   readonly listeners = new Map<string, Array<(event: unknown) => void>>()
   ownerDocument: FakeDocument | null = null
@@ -248,6 +263,29 @@ interface Harness {
   reload: FakeEl
   replies: Array<{ ok: boolean; status: number; text: string }>
   urls: string[]
+  observers: FakeResizeObserver[]
+}
+
+class FakeResizeObserver {
+  readonly targets: unknown[] = []
+  disconnected = false
+  private readonly handler: (entries: unknown[]) => void
+
+  constructor(handler: (entries: unknown[]) => void) {
+    this.handler = handler
+  }
+
+  observe(target: unknown): void {
+    this.targets.push(target)
+  }
+
+  disconnect(): void {
+    this.disconnected = true
+  }
+
+  emit(width: number): void {
+    this.handler([{ target: this.targets[0], contentRect: { width, height: 0 } }])
+  }
 }
 
 function install(): Harness {
@@ -260,9 +298,19 @@ function install(): Harness {
   doc.add("preview-reload", "button")
   const replies: Array<{ ok: boolean; status: number; text: string }> = []
   const urls: string[] = []
+  const observers: FakeResizeObserver[] = []
   const global = globalThis as { document?: unknown; window?: unknown; fetch?: unknown }
   global.document = doc
-  global.window = { document: doc, ...doc.defaultView }
+  global.window = {
+    document: doc,
+    ...doc.defaultView,
+    ResizeObserver: class extends FakeResizeObserver {
+      constructor(handler: (entries: unknown[]) => void) {
+        super(handler)
+        observers.push(this)
+      }
+    },
+  }
   global.fetch = async (url: string) => {
     urls.push(String(url))
     const reply = replies.shift() ?? { ok: false, status: 503, text: "" }
@@ -281,6 +329,7 @@ function install(): Harness {
     reload: doc.getElementById("preview-reload") as FakeEl,
     replies,
     urls,
+    observers,
   }
 }
 
@@ -476,6 +525,93 @@ test("a file exactly at the embedded source limit still mounts one frame", async
     await flush()
     assert.equal(ui.body.querySelectorAll("iframe").length, 1, "the limit is inclusive, as in html.js")
     assert.equal(ui.body.querySelector(".preview-retry"), null)
+  } finally {
+    uninstall()
+  }
+})
+
+test("the panel keeps its 560px baseline and widens to 920px from 1100px up", () => {
+  const css = read("src/web/public/preview.css")
+  assert.match(css, /width: min\(560px, 100vw - var\(--rail\)\);/, "the default width is still the 560px baseline")
+  assert.match(css, /@media \(min-width: 1100px\)/, "the relaxed width belongs to a wide viewport")
+  assert.match(css, /width: min\(920px, 100vw - var\(--rail\)\);/, "and it is 920px at most")
+  const wide = css.slice(css.indexOf("@media (min-width: 1100px)"))
+  assert.ok(wide.includes("min(920px"), "the wide query is the one that relaxes the width")
+  assert.match(
+    css,
+    /@media \(max-width: 620px\) \{\n {2}\.preview-panel \{\n {4}width: 100vw;/,
+    "the phone still gets the whole viewport",
+  )
+  assert.match(
+    css,
+    /\.preview-panel-body \.html-frame \{[^}]*height: var\(--space-8\);/,
+    "the opening row survives, so a wide rule did not eat the frame's placeholder height",
+  )
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")
+  assert.equal(
+    withoutComments.split("1100px").length,
+    css.split("1100px").length,
+    "the break lives in a rule, not parked in a comment",
+  )
+  assert.equal(
+    withoutComments.split("920px").length,
+    css.split("920px").length,
+    "the wide reading is a rule and not a comment either",
+  )
+  assert.equal(css.includes("--preview"), false, "the panel width is not smuggled into a new custom property")
+})
+
+async function mounted(ui: Harness, file: string): Promise<FakeEl> {
+  ui.replies.push({ ok: true, status: 200, text: SOURCE })
+  const frame = (await openPreview(file, null)) as FakeEl
+  await flush()
+  return frame
+}
+
+test("a width change in the panel asks the mounted frame to report again with its own token", async () => {
+  const ui = install()
+  try {
+    const frame = await mounted(ui, "/tmp/x/demo.html")
+    const host = ui.body.querySelector(".preview-doc") as FakeEl
+    const observer = ui.observers[ui.observers.length - 1]
+    assert.ok(observer, "the panel watches its own width once a file is mounted")
+    assert.equal(observer?.targets[0], ui.body, "it watches the panel body")
+    observer.emit(920)
+    assert.deepEqual(frame.contentWindow.posted, [], "the first measurement is only the baseline")
+    observer.emit(950)
+    assert.deepEqual(frame.contentWindow.posted, [], "a change inside the 40px step is not a reflow")
+    observer.emit(1000)
+    const token = String(host.getAttribute("data-html-token") ?? "")
+    assert.notEqual(token, "", "the mounted frame publishes its token on the host")
+    assert.deepEqual(frame.contentWindow.posted, [{ type: "ctrl-preview-reflow", token }])
+  } finally {
+    uninstall()
+  }
+})
+
+test("a host that lost its token is not asked to reflow", async () => {
+  const ui = install()
+  try {
+    const frame = await mounted(ui, "/tmp/x/demo.html")
+    const host = ui.body.querySelector(".preview-doc") as FakeEl
+    const observer = ui.observers[ui.observers.length - 1]
+    observer.emit(920)
+    host.removeAttribute("data-html-token")
+    observer.emit(1000)
+    assert.deepEqual(frame.contentWindow.posted, [], "a reflow under no token is never sent")
+  } finally {
+    uninstall()
+  }
+})
+
+test("closing the panel stops watching its width", async () => {
+  const ui = install()
+  try {
+    await mounted(ui, "/tmp/x/demo.html")
+    const observer = ui.observers[ui.observers.length - 1]
+    assert.ok(observer)
+    closePreview()
+    assert.equal(observer?.disconnected, true, "a closed panel disconnects its observer")
   } finally {
     uninstall()
   }

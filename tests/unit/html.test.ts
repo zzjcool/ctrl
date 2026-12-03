@@ -487,3 +487,91 @@ test("a link inside the frame follows only a URL the client would open", () => {
     ])
   })
 })
+
+interface HarnessRun {
+  heights: number[]
+  meta: string[]
+  documentElement: { scrollWidth: number; scrollHeight: number }
+  fire: (name: string, event: unknown) => void
+}
+
+function runHarness(srcdoc: string, sizes: { width: number; contentWidth: number; height: number }): HarnessRun {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)?.[1] ?? ""
+  const heights: number[] = []
+  const meta: string[] = []
+  const handlers = new Map<string, Array<(event: unknown) => void>>()
+  const listen = (name: string, handler: (event: unknown) => void): void => {
+    const list = handlers.get(name) ?? []
+    list.push(handler)
+    handlers.set(name, list)
+  }
+  const viewport = {
+    setAttribute: (name: string, value: string): void => {
+      if (name === "content") meta.push(value)
+    },
+  }
+  const documentElement = { scrollWidth: sizes.contentWidth, scrollHeight: sizes.height }
+  const document = {
+    documentElement,
+    body: { scrollWidth: sizes.contentWidth, scrollHeight: sizes.height },
+    head: { appendChild: (): void => undefined },
+    querySelector: (selector: string) => (selector === 'meta[name="viewport"]' ? viewport : null),
+    createElement: () => ({ setAttribute: (): void => undefined }),
+    addEventListener: listen,
+  }
+  const window = {
+    innerWidth: sizes.width,
+    addEventListener: listen,
+    setTimeout: (): number => 0,
+  }
+  const parent = {
+    postMessage: (message: { type?: string; height?: number }): void => {
+      if (message.type === "ctrl-html-height" && typeof message.height === "number") heights.push(message.height)
+    },
+  }
+  const run = new Function("window", "document", "parent", script) as (
+    win: unknown,
+    doc: unknown,
+    host: unknown,
+  ) => void
+  run(window, document, parent)
+  return {
+    heights,
+    meta,
+    documentElement,
+    fire: (name: string, event: unknown): void => {
+      for (const handler of handlers.get(name) ?? []) handler(event)
+    },
+  }
+}
+
+test("the harness gives a document drawn wider than the frame its own viewport back", () => {
+  withWindow(() => {
+    const { host, frame } = paint(htmlFence(PAYLOAD))
+    const srcdoc = String(frame?.srcdoc ?? "")
+    assert.ok(srcdoc.includes('meta[name="viewport"]'), "the harness reads the document's own viewport meta")
+    assert.ok(srcdoc.includes("scrollWidth"), "and measures the width the document drew for itself")
+    assert.ok(srcdoc.includes("var widened = false"), "the rewrite is a one-shot latch, not a per-frame reset")
+    const token = String(host.getAttribute("data-html-token"))
+    const wide = runHarness(srcdoc, { width: 920, contentWidth: 1280, height: 900 })
+    assert.deepEqual(wide.meta, ["width=1280"], "the page lays itself out at the width it was drawn for")
+    assert.deepEqual(wide.heights, [900], "the height it reports is its own, never a scaled one")
+    wide.fire("load", {})
+    wide.fire("DOMContentLoaded", {})
+    assert.deepEqual(wide.meta, ["width=1280"], "a later load does not widen the same document twice")
+    wide.documentElement.scrollHeight = 1200
+    wide.fire("message", { data: { type: "ctrl-preview-reflow", token } })
+    assert.deepEqual(wide.heights, [900, 1200], "the panel's reflow message makes the document report again")
+    wide.fire("message", { data: { type: "ctrl-preview-reflow", token: `${token}-other` } })
+    assert.deepEqual(wide.heights, [900, 1200], "a reflow under another token is ignored")
+  })
+})
+
+test("a document that already fits its frame keeps its own viewport", () => {
+  withWindow(() => {
+    const { frame } = paint(htmlFence(PAYLOAD))
+    const narrow = runHarness(String(frame?.srcdoc ?? ""), { width: 920, contentWidth: 800, height: 240 })
+    assert.deepEqual(narrow.meta, [], "a document narrower than the frame is never widened")
+    assert.deepEqual(narrow.heights, [240], "it still reports its own height")
+  })
+})

@@ -698,15 +698,26 @@ why (§10.5). Cards are painted from their host, and a path list that did not ch
 so a row that is still streaming does not blink.
 
 Clicking a card opens the right panel: `fixed` to the right edge, `min(560px, 100vw - 240px)` wide
-(`100vw` at or below 620px, where the back chevron stays), `--surface` with one `--line` edge on the
-left, a 48px head carrying the back chevron, the file name at 14px 500 and a refresh icon button, and
-a body that is the same sandboxed frame `html.js` builds for an embedded page (§10.3, §10.4): same
-`sandbox`, same CSP, same height report. The panel slides in on `transform` at `--motion-base` and
-`--ease-out` (§8.5) and draws no gradient and no shadow. One preview at a time: another card replaces
-the content. Escape or the back chevron closes it, and focus returns to the card that opened it.
+(`min(920px, 100vw - 240px)` from 1100px up, `100vw` at or below 620px, where the back chevron
+stays), `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron, the
+file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
+`html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report.
+The panel slides in on `transform` at `--motion-base` and `--ease-out` (§8.5) and draws no gradient
+and no shadow. One preview at a time: another card replaces the content. Escape or the back chevron
+closes it, and focus returns to the card that opened it.
 While the file is on its way the body says 加载中 in 14px `--fg-faint`; a failed fetch says
 取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
 The panel's state is not stored: a reload starts with it closed.
+
+A document wider than the panel is not shrunk with `transform`: scaling a frame leaves its layout
+size alone, so the height the document reports (§10.3) stays the unscaled one and the panel carries
+a band of empty space under it. The frame instead rewrites its own `viewport` meta once it measures
+`scrollWidth` past `innerWidth`, so a page drawn for 1280px lays itself out again at that width
+inside the panel and the height it reports is the height it draws. The panel re-asks for that report
+when its own width changes by more than 40px, so the number follows the panel rather than the moment
+the file opened. Width stays a length of the panel, not of the type or spacing scales: the 560px
+baseline, the 920px wide reading and the 620px and 1100px breaks are literal, as every other width
+query in the sheet is.
 
 The panel fetches `GET /api/preview?path=<name>`, which reads `~/.ctrl/preview/<name>` and nothing
 else: relative paths only, `.html`/`.htm` only, a 1MB ceiling, a `realpath` that must stay under the

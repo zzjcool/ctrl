@@ -1,4 +1,4 @@
-import { htmlMount } from "./html.js"
+import { HTML_REFLOW_MESSAGE, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { HTML_SOURCE_LIMIT, previewParse } from "./markdown.js"
 
@@ -19,12 +19,15 @@ const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
+const PREVIEW_TOKEN = "data-html-token"
+const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_TOO_LARGE = `文件超过 ${HTML_SOURCE_LIMIT} 字符，右栏放不下；拆小后再试`
 
 let previewListening = null
 let previewTrigger = null
 let previewFile = ""
 let previewSeq = 0
+let previewObserver = null
 
 function previewWindow() {
   return typeof window === "undefined" ? null : window
@@ -92,6 +95,48 @@ export function previewPaint(host) {
   return box
 }
 
+function previewStopWatch() {
+  if (previewObserver && typeof previewObserver.disconnect === "function") previewObserver.disconnect()
+  previewObserver = null
+}
+
+function previewReflow(host) {
+  if (!host || typeof host.getAttribute !== "function") return false
+  const token = String(host.getAttribute(PREVIEW_TOKEN) ?? "")
+  if (token === "") return false
+  if (host.isConnected === false) return false
+  const frame = typeof host.querySelector === "function" ? host.querySelector("iframe") : null
+  const target = frame ? frame.contentWindow : null
+  if (!target || typeof target.postMessage !== "function") return false
+  target.postMessage({ type: HTML_REFLOW_MESSAGE, token }, "*")
+  return true
+}
+
+function previewWatch(body, host) {
+  previewStopWatch()
+  const win = previewWindow()
+  const Observer = win && typeof win.ResizeObserver === "function" ? win.ResizeObserver : null
+  if (!Observer) return null
+  let width = 0
+  const observer = new Observer((entries) => {
+    const entry = entries && entries.length > 0 ? entries[0] : null
+    const rect = entry && entry.contentRect ? entry.contentRect : null
+    const next = rect ? Number(rect.width) : 0
+    if (!Number.isFinite(next) || next <= 0) return
+    if (width === 0) {
+      width = next
+      return
+    }
+    if (Math.abs(next - width) <= PREVIEW_REFLOW_STEP) return
+    width = next
+    previewReflow(host)
+  })
+  if (typeof observer.observe !== "function") return null
+  previewObserver = observer
+  observer.observe(body)
+  return observer
+}
+
 function previewStatus(doc, body, text, retry) {
   body.replaceChildren()
   const line = doc.createElement("p")
@@ -114,6 +159,7 @@ function previewStatus(doc, body, text, retry) {
 async function previewLoad(doc, file, seq) {
   const body = previewElement(doc, PREVIEW_BODY)
   if (!body || typeof body.replaceChildren !== "function") return null
+  previewStopWatch()
   previewStatus(doc, body, PREVIEW_LOADING, false)
   let response
   try {
@@ -143,7 +189,10 @@ async function previewLoad(doc, file, seq) {
   host.className = "preview-doc"
   body.appendChild(host)
   const mounted = htmlMount(host, source)
-  if (mounted !== null) return mounted
+  if (mounted !== null) {
+    previewWatch(body, host)
+    return mounted
+  }
   if (seq !== previewSeq) return null
   if (typeof body.querySelectorAll === "function" && body.querySelectorAll("iframe").length > 0) return null
   const note = typeof host.querySelector === "function" ? host.querySelector(".fence-note") : null
@@ -181,6 +230,7 @@ export function closePreview() {
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewSeq += 1
   previewFile = ""
+  previewStopWatch()
   if (panel) {
     panel.classList.remove(PREVIEW_OPEN_CLASS)
     panel.hidden = true

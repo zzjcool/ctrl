@@ -7,6 +7,7 @@ const HTML_SANDBOX = "allow-scripts"
 const HTML_HEIGHT_MESSAGE = "ctrl-html-height"
 const HTML_LINK_MESSAGE = "ctrl-html-link"
 const HTML_FOLLOW_MESSAGE = "ctrl-html-follow"
+export const HTML_REFLOW_MESSAGE = "ctrl-preview-reflow"
 const HTML_HEIGHT_LIMIT = 12000
 const HTML_CACHE_LIMIT = 200
 const HTML_NOTE_CLASS = "fence-note disclosure-label"
@@ -43,8 +44,26 @@ const HTML_HARNESS = [
   "    send(\"__HEIGHT__\", { height: Math.max(0, Math.min(height, limit)) });",
   "  };",
   "  var soon = function () {",
-  "    if (window.requestAnimationFrame) window.requestAnimationFrame(report);",
-  "    else report();",
+  "    var settle = function () { widen(); report() };",
+  "    if (window.requestAnimationFrame) window.requestAnimationFrame(settle);",
+  "    else settle();",
+  "  };",
+  "  var widened = false;",
+  "  var widen = function () {",
+  "    if (widened) return;",
+  "    var root = document.documentElement;",
+  "    if (!root || !document.head) return;",
+  "    var wide = Math.max(root.scrollWidth, document.body ? document.body.scrollWidth : 0);",
+  "    if (!(wide > window.innerWidth + 1)) return;",
+  "    var meta = document.querySelector('meta[name=\"viewport\"]');",
+  "    if (!meta) {",
+  "      meta = document.createElement(\"meta\");",
+  "      meta.setAttribute(\"name\", \"viewport\");",
+  "      document.head.appendChild(meta);",
+  "    }",
+  "    widened = true;",
+  "    meta.setAttribute(\"content\", \"width=\" + wide);",
+  "    report();",
   "  };",
   "  document.addEventListener(\"click\", function (event) {",
   "    var node = event.target;",
@@ -57,8 +76,12 @@ const HTML_HARNESS = [
   "  }, true);",
   "  window.addEventListener(\"message\", function (event) {",
   "    var data = event.data;",
-  "    if (!data || data.type !== \"__FOLLOW__\" || data.token !== token) return;",
-  "    try { window.location.assign(String(data.href)) } catch (error) {}",
+  "    if (!data || data.token !== token) return;",
+  "    if (data.type === \"__FOLLOW__\") {",
+  "      try { window.location.assign(String(data.href)) } catch (error) {}",
+  "      return;",
+  "    }",
+  "    if (data.type === \"__REFLOW__\") soon();",
   "  });",
   "  if (window.ResizeObserver) {",
   "    var watcher = new ResizeObserver(soon);",
@@ -70,8 +93,8 @@ const HTML_HARNESS = [
   "      subtree: true, childList: true, attributes: true, characterData: true,",
   "    });",
   "  }",
-  "  window.addEventListener(\"load\", report);",
-  "  document.addEventListener(\"DOMContentLoaded\", report);",
+  "  window.addEventListener(\"load\", function () { widen(); report() });",
+  "  document.addEventListener(\"DOMContentLoaded\", function () { widen(); report() });",
   "  report();",
   "  soon();",
   "  window.setTimeout(report, 60);",
@@ -96,6 +119,7 @@ function htmlHarness(token) {
     .replace(/__HEIGHT__/g, HTML_HEIGHT_MESSAGE)
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
     .replace(/__FOLLOW__/g, HTML_FOLLOW_MESSAGE)
+    .replace(/__REFLOW__/g, HTML_REFLOW_MESSAGE)
 }
 
 function htmlThemeValue(doc, name) {
