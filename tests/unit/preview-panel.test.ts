@@ -1,0 +1,451 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  closePreview,
+  openPreview,
+  previewClick,
+  previewKeydown,
+  previewName,
+  previewPaint,
+  previewRequest,
+} from "../../src/web/public/preview.js"
+import { renderMarkdown } from "../../src/web/public/markdown.js"
+
+class FakeText {
+  readonly nodeType = 3
+  parent: FakeEl | null = null
+  data: string
+
+  constructor(data: string) {
+    this.data = data
+  }
+
+  get textContent(): string {
+    return this.data
+  }
+
+  set textContent(value: string) {
+    this.data = value
+  }
+}
+
+class FakeClassList {
+  readonly names = new Set<string>()
+
+  add(...names: string[]): void {
+    for (const name of names) this.names.add(name)
+  }
+
+  remove(...names: string[]): void {
+    for (const name of names) this.names.delete(name)
+  }
+
+  contains(name: string): boolean {
+    return this.names.has(name)
+  }
+}
+
+class FakeEl {
+  readonly nodeType = 1
+  readonly tagName: string
+  readonly attributes = new Map<string, string>()
+  readonly children: Array<FakeEl | FakeText> = []
+  readonly style: Record<string, string> = {}
+  readonly classList = new FakeClassList()
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  ownerDocument: FakeDocument | null = null
+  parent: FakeEl | null = null
+  className = ""
+  hidden = false
+  focused = false
+  isConnected = true
+  srcdoc = ""
+  private markup = ""
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase()
+  }
+
+  get id(): string {
+    return this.attributes.get("id") ?? ""
+  }
+
+  set id(value: string) {
+    this.attributes.set("id", value)
+  }
+
+  get innerHTML(): string {
+    return this.markup
+  }
+
+  set innerHTML(value: string) {
+    this.markup = String(value ?? "")
+  }
+
+  get textContent(): string {
+    return this.children.map((child) => child.textContent).join("")
+  }
+
+  set textContent(value: string) {
+    this.children.length = 0
+    this.children.push(new FakeText(String(value)))
+  }
+
+  addEventListener(name: string, handler: (event: unknown) => void): void {
+    const list = this.listeners.get(name) ?? []
+    list.push(handler)
+    this.listeners.set(name, list)
+  }
+
+  dispatch(name: string, event: Record<string, unknown>): void {
+    for (const handler of this.listeners.get(name) ?? []) handler(event)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, String(value))
+    if (name === "class") this.className = String(value)
+  }
+
+  dispatchEvent(): boolean {
+    return true
+  }
+
+  removeEventListener(name: string, handler: (event: unknown) => void): void {
+    const list = this.listeners.get(name) ?? []
+    this.listeners.set(name, list.filter((item) => item !== handler))
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  appendChild(node: FakeEl | FakeText): FakeEl | FakeText {
+    node.parent = this
+    if (node.nodeType === 1) (node as FakeEl).ownerDocument = this.ownerDocument
+    this.children.push(node)
+    return node
+  }
+
+  replaceChild(node: FakeEl | FakeText, reference: FakeEl | FakeText): FakeEl | FakeText {
+    const at = this.children.indexOf(reference)
+    if (at < 0) return this.appendChild(node)
+    node.parent = this
+    this.children[at] = node
+    return reference
+  }
+
+  replaceChildren(): void {
+    for (const child of this.children) child.parent = null
+    this.children.length = 0
+  }
+
+  closest(selector: string): FakeEl | null {
+    const cls = selector.replace(/^\./, "")
+    for (let node: FakeEl | null = this; node !== null; node = node.parent) {
+      if (node.className.split(/\s+/).includes(cls)) return node
+    }
+    return null
+  }
+
+  focus(): void {
+    const doc = this.ownerDocument
+    if (doc) doc.activeElement = this
+    this.focused = true
+  }
+
+  querySelectorAll(selector: string): FakeEl[] {
+    const found: FakeEl[] = []
+    const walk = (node: FakeEl): void => {
+      for (const child of node.children) {
+        if (child.nodeType !== 1) continue
+        const element = child as FakeEl
+        if (FakeEl.matches(element, selector)) found.push(element)
+        walk(element)
+      }
+    }
+    walk(this)
+    return found
+  }
+
+  querySelector(selector: string): FakeEl | null {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+
+  static matches(node: FakeEl, selector: string): boolean {
+    if (selector.startsWith("[") && selector.endsWith("]")) return node.hasAttribute(selector.slice(1, -1))
+    if (selector.startsWith(".")) return node.className.split(/\s+/).includes(selector.slice(1))
+    return node.tagName.toLowerCase() === selector.toLowerCase()
+  }
+}
+
+interface FakeView {
+  addEventListener: (name: string, handler: (event: unknown) => void) => void
+}
+
+class FakeDocument {
+  readonly elements = new Map<string, FakeEl>()
+  readonly body = new FakeEl("body")
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  readonly defaultView: FakeView
+  readonly documentElement = new FakeEl("html")
+  activeElement: FakeEl | null = null
+
+  constructor() {
+    this.defaultView = {
+      addEventListener: (name, handler) => {
+        const list = this.listeners.get(name) ?? []
+        list.push(handler)
+        this.listeners.set(name, list)
+      },
+    }
+    this.body.ownerDocument = this
+  }
+
+  add(id: string, tag: string): FakeEl {
+    const element = new FakeEl(tag)
+    element.ownerDocument = this
+    element.id = id
+    this.elements.set(id, element)
+    this.body.appendChild(element)
+    return element
+  }
+
+  addEventListener(name: string, handler: (event: unknown) => void): void {
+    const list = this.listeners.get(name) ?? []
+    list.push(handler)
+    this.listeners.set(name, list)
+  }
+
+  getElementById(id: string): FakeEl | null {
+    return this.elements.get(id) ?? null
+  }
+
+  createElement(tag: string): FakeEl {
+    const element = new FakeEl(tag)
+    element.ownerDocument = this
+    return element
+  }
+
+  dispatch(name: string, event: Record<string, unknown>): void {
+    for (const handler of this.listeners.get(name) ?? []) handler(event)
+  }
+}
+
+interface Harness {
+  doc: FakeDocument
+  panel: FakeEl
+  body: FakeEl
+  name: FakeEl
+  back: FakeEl
+  reload: FakeEl
+  replies: Array<{ ok: boolean; status: number; text: string }>
+  urls: string[]
+}
+
+function install(): Harness {
+  const doc = new FakeDocument()
+  const panel = doc.add("preview-panel", "div")
+  panel.hidden = true
+  doc.add("preview-panel-body", "div")
+  doc.add("preview-panel-name", "span")
+  doc.add("preview-back", "button")
+  doc.add("preview-reload", "button")
+  const replies: Array<{ ok: boolean; status: number; text: string }> = []
+  const urls: string[] = []
+  const global = globalThis as { document?: unknown; window?: unknown; fetch?: unknown }
+  global.document = doc
+  global.window = { document: doc, ...doc.defaultView }
+  global.fetch = async (url: string) => {
+    urls.push(String(url))
+    const reply = replies.shift() ?? { ok: false, status: 503, text: "" }
+    return {
+      ok: reply.ok,
+      status: reply.status,
+      text: async () => reply.text,
+    }
+  }
+  return {
+    doc,
+    panel,
+    body: doc.getElementById("preview-panel-body") as FakeEl,
+    name: doc.getElementById("preview-panel-name") as FakeEl,
+    back: doc.getElementById("preview-back") as FakeEl,
+    reload: doc.getElementById("preview-reload") as FakeEl,
+    replies,
+    urls,
+  }
+}
+
+function uninstall(): void {
+  const global = globalThis as { document?: unknown; window?: unknown; fetch?: unknown }
+  delete global.document
+  delete global.window
+  delete global.fetch
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function fenceHost(doc: FakeDocument, paths: string): FakeEl {
+  const html = renderMarkdown(`\`\`\`preview\n${paths}\n\`\`\``)
+  const source = /data-preview-src="([^"]*)"/.exec(html)?.[1] ?? ""
+  const host = doc.createElement("div")
+  host.setAttribute("data-preview-src", source)
+  const code = doc.createElement("pre")
+  host.appendChild(code)
+  return host
+}
+
+const SOURCE = "<h1>draft</h1>"
+
+test("a local path maps to its basename under /api/preview", () => {
+  assert.equal(previewName("/tmp/focus-redesign/demo.html"), "demo.html")
+  assert.equal(previewName("demo.html"), "demo.html")
+  assert.equal(previewRequest("/tmp/focus-redesign/demo.html"), "/api/preview?path=demo.html")
+  assert.equal(previewRequest("/tmp/a b/demo.html"), "/api/preview?path=demo.html")
+})
+
+test("a preview fence becomes one card per path and keeps the path in the title", () => {
+  const doc = new FakeDocument()
+  const host = fenceHost(doc, "/tmp/x/one.html\n/tmp/y/two.html")
+  previewPaint(host)
+  const cards = host.querySelectorAll(".preview-card")
+  assert.equal(cards.length, 2)
+  assert.equal(host.getAttribute("data-preview-state"), "ok")
+  assert.equal(cards[0]?.getAttribute("data-preview-path"), "/tmp/x/one.html")
+  assert.equal(cards[0]?.getAttribute("title"), "/tmp/x/one.html")
+  assert.match(String(cards[0]?.innerHTML), /class="preview-file">one\.html</)
+  assert.match(String(cards[0]?.innerHTML), /class="preview-open">预览</)
+  assert.match(String(cards[0]?.innerHTML), /<svg viewBox="0 0 24 24" width="18" height="18"/)
+  assert.equal(host.querySelectorAll("pre").length, 0, "the source block is replaced by the cards")
+})
+
+test("painting the same paths twice keeps the same card nodes", () => {
+  const doc = new FakeDocument()
+  const host = fenceHost(doc, "/tmp/x/one.html")
+  previewPaint(host)
+  const first = host.querySelector(".preview-card")
+  assert.equal(previewPaint(host), null, "an unchanged path list is not repainted")
+  assert.equal(host.querySelector(".preview-card"), first)
+})
+
+test("clicking a card opens the panel, fetches the basename and mounts a sandboxed frame", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/focus-redesign/demo.html")
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    assert.equal(previewClick({ target: card } as unknown as Event), true)
+    assert.equal(ui.panel.hidden, false)
+    assert.equal(ui.name.textContent, "demo.html")
+    await flush()
+    assert.deepEqual(ui.urls, ["/api/preview?path=demo.html"])
+    const frame = ui.body.querySelector("iframe")
+    assert.ok(frame, "the panel renders the fetched document in a frame")
+    assert.equal(frame.getAttribute("sandbox"), "allow-scripts")
+    assert.match(String(frame.srcdoc), /<h1>draft<\/h1>/)
+    assert.match(String(frame.srcdoc), /Content-Security-Policy/)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a failed fetch shows the status line and a retry button, never a blank body", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: false, status: 404, text: "" })
+    await openPreview("/tmp/focus-redesign/demo.html", null)
+    await flush()
+    assert.equal(ui.panel.hidden, false)
+    assert.match(ui.body.textContent, /取不到文件：404/)
+    const retry = ui.body.querySelector(".preview-retry") as FakeEl
+    assert.ok(retry, "the failure offers a retry")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    retry.dispatch("click", {})
+    await flush()
+    assert.deepEqual(ui.urls, ["/api/preview?path=demo.html", "/api/preview?path=demo.html"])
+    assert.ok(ui.body.querySelector("iframe"))
+  } finally {
+    uninstall()
+  }
+})
+
+test("a network failure is reported instead of an empty panel", async () => {
+  const ui = install()
+  try {
+    const global = globalThis as { fetch?: unknown }
+    global.fetch = async () => {
+      throw new Error("offline")
+    }
+    await openPreview("/tmp/x/demo.html", null)
+    await flush()
+    assert.match(ui.body.textContent, /取不到文件：网络错误/)
+  } finally {
+    uninstall()
+  }
+})
+
+test("escape closes the panel and returns focus to the card that opened it", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/x/demo.html")
+    ui.doc.body.appendChild(host)
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    ui.doc.dispatch("click", { target: card })
+    await flush()
+    assert.equal(ui.panel.hidden, false)
+    ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
+    assert.equal(ui.panel.hidden, true)
+    assert.equal(ui.doc.activeElement, card, "focus goes back to the card")
+    assert.equal(card.getAttribute("aria-expanded"), "false")
+  } finally {
+    uninstall()
+  }
+})
+
+test("a direct key event only closes an open panel", () => {
+  const ui = install()
+  try {
+    const event = { key: "Escape", cancelable: true, preventDefault: () => undefined }
+    assert.equal(previewKeydown(event), false)
+    ui.panel.hidden = false
+    assert.equal(previewKeydown(event), true)
+    assert.equal(ui.panel.hidden, true)
+    assert.equal(previewKeydown({ key: "a" }), false)
+  } finally {
+    uninstall()
+  }
+})
+
+test("the back button closes the panel and a second card replaces the content", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/x/one.html", null)
+    await flush()
+    assert.match(ui.body.innerHTML ?? "", /|/)
+    ui.replies.push({ ok: true, status: 200, text: "<h1>two</h1>" })
+    await openPreview("/tmp/y/two.html", null)
+    await flush()
+    assert.equal(ui.name.textContent, "two.html")
+    assert.equal(ui.body.querySelectorAll("iframe").length, 1, "one preview at a time")
+    ui.back.dispatch("click", {})
+    assert.equal(ui.panel.hidden, true)
+    assert.equal(ui.body.querySelectorAll("iframe").length, 0)
+    assert.equal(closePreview(), null)
+  } finally {
+    uninstall()
+  }
+})

@@ -637,7 +637,9 @@ instead, and the frame is never shown holding a document that is still arriving.
 
 The source is the message text and nothing else. There is no route that serves embedded HTML, no
 column that stores it, and no second fetch: `markdown.js` recognises a *closed* fence and emits a
-host carrying the escaped source, `html.js` turns that host into `iframe.srcdoc`. Both steps cache by
+host carrying the escaped source, `html.js` turns that host into `iframe.srcdoc`. A `preview` card
+(§11) is the one path that does fetch, and it fetches a file from `~/.ctrl/preview/` — never the
+message itself. Both steps cache by
 source string (200 entries) because a message is re-rendered on every reveal frame (`renderProse`);
 parsing in `app.js`'s timeline instead would re-parse and re-create a frame per animation frame, and
 an unclosed fence would run half a document that the reader is still typing. An unclosed fence stays
@@ -683,3 +685,34 @@ The sandbox is fixed and the payload cannot reach it:
 6. A link inside the frame never navigates it away on its own: the frame reports the click and the
    parent answers only for `http:`/`https:` URLs, the same `isSafeUrl` the markdown path uses. The
    embedded document inherits the one URL policy the client has instead of growing a second one.
+
+## 11. File reference preview
+
+A message may carry a fenced `preview` block whose body is one machine path per line (blank lines and
+lines opening with `#` are not paths); the path may also sit on the fence line itself. Each path
+becomes a row card, not a code fence: 44px tall, `--radius-md`, one `--line` edge, no fill and no
+shadow (§1.1), an 18x18 `file` icon in its 24x24 frame (§6.2), the basename at 14px in `--fg` with
+the whole path in `title`, and the word 预览 with a `chevron-right` on the right. A fence with
+several paths is several cards, one per line; a fence with no usable path keeps its source and says
+why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
+so a row that is still streaming does not blink.
+
+Clicking a card opens the right panel: `fixed` to the right edge, `min(560px, 100vw - 240px)` wide
+(`100vw` at or below 620px, where the back chevron stays), `--surface` with one `--line` edge on the
+left, a 48px head carrying the back chevron, the file name at 14px 500 and a refresh icon button, and
+a body that is the same sandboxed frame `html.js` builds for an embedded page (§10.3, §10.4): same
+`sandbox`, same CSP, same height report. The panel slides in on `transform` at `--motion-base` and
+`--ease-out` (§8.5) and draws no gradient and no shadow. One preview at a time: another card replaces
+the content. Escape or the back chevron closes it, and focus returns to the card that opened it.
+While the file is on its way the body says 加载中 in 14px `--fg-faint`; a failed fetch says
+取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
+The panel's state is not stored: a reload starts with it closed.
+
+The panel fetches `GET /api/preview?path=<name>`, which reads `~/.ctrl/preview/<name>` and nothing
+else: relative paths only, `.html`/`.htm` only, a 1MB ceiling, a `realpath` that must stay under the
+root, `GET` only, `no-store`, and §10.2's CSP as a response header. **The mapping is one rule in one
+place: the client takes the basename of the path written in the fence and asks for that name.** A
+file a message names outside `~/.ctrl/preview/` is the caller's to copy in under a unique name; the
+client never sends a directory, a `..` or an absolute path. Until the server is restarted with this
+route, opening a card shows the failure line with its status and the 重试 button — never a blank
+panel.

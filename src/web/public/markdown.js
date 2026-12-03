@@ -3,9 +3,10 @@ import { Marked } from "./vendor/marked/marked.esm.js"
 const TABLE_ALIGNMENTS = ["left", "center", "right"]
 
 function fenceLang(token) {
-  return String(token.lang ?? "")
+  const first = String(token.lang ?? "")
     .trim()
-    .replace(/[^A-Za-z0-9+#._-]/g, "")
+    .split(/\s+/)[0]
+  return first.replace(/[^A-Za-z0-9+#._-]/g, "")
 }
 
 function fenceClosed(token) {
@@ -15,6 +16,12 @@ function fenceClosed(token) {
   const marker = open[1][0]
   const last = source.slice(source.lastIndexOf("\n") + 1).trim()
   return last.length >= open[1].length && last.split("").every((char) => char === marker)
+}
+
+function fenceTail(raw) {
+  const text = String(raw ?? "").trim()
+  const at = text.search(/\s/)
+  return at === -1 ? "" : text.slice(at + 1).trim()
 }
 
 function tableAlign(aligns, index) {
@@ -42,7 +49,7 @@ const proseParser = new Marked({
       return "<hr>"
     },
     code(token) {
-      return fenceHtml(fenceLang(token), escapeHtml(String(token.text ?? "")), fenceClosed(token))
+      return fenceHtml(fenceLang(token), escapeHtml(String(token.text ?? "")), fenceClosed(token), fenceTail(token.lang))
     },
     table(token) {
       const aligns = token.align ?? []
@@ -302,12 +309,39 @@ function htmlFenceHtml(raw, label, code) {
   return `<div class="fence fence-html" data-html-state="${state}"${source}>${label}${note}${code}</div>`
 }
 
-function fenceHtml(lang, body, closed) {
+const PREVIEW_KIND = "preview"
+const PREVIEW_PATH_LIMIT = 512
+const PREVIEW_COUNT_LIMIT = 20
+const PREVIEW_INVALID_NOTE = "这个引用预览没有可用的路径，已按原文显示"
+
+export function previewParse(source) {
+  const paths = []
+  for (const line of String(source ?? "").split("\n")) {
+    const value = line.trim()
+    if (value === "" || value.startsWith("#")) continue
+    if (!value.startsWith("/") || value.length > PREVIEW_PATH_LIMIT) return { ok: false, note: PREVIEW_INVALID_NOTE }
+    if (paths.length >= PREVIEW_COUNT_LIMIT) return { ok: false, note: PREVIEW_INVALID_NOTE }
+    paths.push(value)
+  }
+  if (paths.length < 1) return { ok: false, note: PREVIEW_INVALID_NOTE }
+  return { ok: true, paths }
+}
+
+function previewFenceHtml(raw, code) {
+  const checked = previewParse(raw)
+  const note = checked.ok ? "" : `<p class="fence-note disclosure-label">${escapeHtml(checked.note)}</p>`
+  const state = checked.ok ? "pending" : "invalid"
+  const source = checked.ok ? ` data-preview-src="${escapeHtml(checked.paths.join("\n"))}"` : ""
+  return `<div class="fence fence-preview" data-preview-state="${state}"${source}>${note}${code}</div>`
+}
+
+function fenceHtml(lang, body, closed, tail = "") {
   const label = lang ? `<div class="fence-lang">${lang}</div>` : ""
   const code = `<pre><code class="fence-code">${body}</code></pre>`
   const kind = lang.toLowerCase()
   if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
   if (kind === HTML_KIND && closed) return htmlFenceHtml(unescapeHtml(body), label, code)
+  if (kind === PREVIEW_KIND && closed) return previewFenceHtml(unescapeHtml(tail === "" ? body : `${tail}\n${body}`), code)
   if (!closed || kind !== "mermaid") return `<div class="fence">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`
