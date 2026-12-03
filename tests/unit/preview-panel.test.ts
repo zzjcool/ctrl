@@ -267,6 +267,8 @@ interface Harness {
   name: FakeEl
   back: FakeEl
   reload: FakeEl
+  max: FakeEl
+  store: Map<string, string>
   replies: Array<{ ok: boolean; status: number; text: string }>
   urls: string[]
   observers: FakeResizeObserver[]
@@ -305,14 +307,25 @@ function install(): Harness {
   doc.add("preview-panel-name", "span")
   doc.add("preview-back", "button")
   doc.add("preview-reload", "button")
+  doc.add("preview-max", "button")
   const replies: Array<{ ok: boolean; status: number; text: string }> = []
   const urls: string[] = []
   const observers: FakeResizeObserver[] = []
+  const store = new Map<string, string>()
   const global = globalThis as { document?: unknown; window?: unknown; fetch?: unknown }
   global.document = doc
   global.window = {
     document: doc,
     ...doc.defaultView,
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(String(key), String(value))
+      },
+      removeItem: (key: string) => {
+        store.delete(String(key))
+      },
+    },
     ResizeObserver: class extends FakeResizeObserver {
       constructor(handler: (entries: unknown[]) => void) {
         super(handler)
@@ -337,6 +350,8 @@ function install(): Harness {
     name: doc.getElementById("preview-panel-name") as FakeEl,
     back: doc.getElementById("preview-back") as FakeEl,
     reload: doc.getElementById("preview-reload") as FakeEl,
+    max: doc.getElementById("preview-max") as FakeEl,
+    store,
     replies,
     urls,
     observers,
@@ -419,6 +434,47 @@ test("clicking a card opens the panel, fetches the basename and mounts a sandbox
     assert.equal(frame.getAttribute("sandbox"), "allow-scripts")
     assert.match(String(frame.srcdoc), /<h1>draft<\/h1>/)
     assert.match(String(frame.srcdoc), /Content-Security-Policy/)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a file whose remembered mode is fullscreen opens the stage collapsed to the panel", async () => {
+  const ui = install()
+  try {
+    ui.store.set("preview.fullscreen.demo.html", "1")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/focus-redesign/demo.html", null)
+    await flush()
+    assert.equal(ui.stage.classList.contains("has-preview-max"), true, "the remembered mode is applied on open")
+    assert.equal(ui.max.getAttribute("aria-pressed"), "true")
+    assert.equal(ui.max.getAttribute("aria-label"), "退出全屏")
+  } finally {
+    uninstall()
+  }
+})
+
+test("the fullscreen toggle writes the per-file key and closePreview keeps it", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/focus-redesign/demo.html", null)
+    await flush()
+    assert.equal(ui.stage.classList.contains("has-preview-max"), false, "the panel opens side by side by default")
+    assert.equal(ui.max.getAttribute("aria-pressed"), "false")
+    ui.max.dispatch("click", {})
+    assert.equal(ui.stage.classList.contains("has-preview-max"), true)
+    assert.equal(ui.max.getAttribute("aria-pressed"), "true")
+    assert.equal(ui.store.get("preview.fullscreen.demo.html"), "1", "the choice is remembered under the file's basename")
+    closePreview()
+    assert.equal(ui.stage.classList.contains("has-preview-max"), false, "closing drops the class with the split")
+    assert.equal(ui.store.get("preview.fullscreen.demo.html"), "1", "and does not clear the remembered mode")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/other/demo.html", null)
+    await flush()
+    assert.equal(ui.stage.classList.contains("has-preview-max"), true, "the same basename reopens in the mode it was left in")
+    ui.max.dispatch("click", {})
+    assert.equal(ui.store.has("preview.fullscreen.demo.html"), false, "going back to the split deletes the key")
   } finally {
     uninstall()
   }

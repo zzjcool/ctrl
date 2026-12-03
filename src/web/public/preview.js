@@ -12,12 +12,20 @@ const PREVIEW_BODY = "preview-panel-body"
 const PREVIEW_NAME = "preview-panel-name"
 const PREVIEW_BACK = "preview-back"
 const PREVIEW_RELOAD = "preview-reload"
+const PREVIEW_MAX = "preview-max"
+const PREVIEW_DOC = "preview-doc"
 const PREVIEW_REQUEST = "/api/preview?path="
 const PREVIEW_OPEN_LABEL = "预览"
 const PREVIEW_RETRY_LABEL = "重试"
 const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
 const PREVIEW_SPLIT_CLASS = "has-preview"
+const PREVIEW_MAX_CLASS = "has-preview-max"
+const PREVIEW_MAX_KEY = "preview.fullscreen."
+const PREVIEW_MAX_LABEL = "全屏"
+const PREVIEW_MAX_EXIT_LABEL = "退出全屏"
+const PREVIEW_MAX_ICON = "maximize"
+const PREVIEW_MAX_EXIT_ICON = "compress"
 const PREVIEW_STAGE = ".stage"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
@@ -55,6 +63,88 @@ export function previewName(file) {
 
 export function previewRequest(file) {
   return PREVIEW_REQUEST + encodeURIComponent(previewName(file))
+}
+
+function previewStore(doc) {
+  for (const win of [doc && doc.defaultView, previewWindow()]) {
+    const store = win && win.localStorage ? win.localStorage : null
+    if (!store) continue
+    if (typeof store.getItem !== "function" || typeof store.setItem !== "function" || typeof store.removeItem !== "function") continue
+    return store
+  }
+  return null
+}
+
+function previewMaxKey(file) {
+  return PREVIEW_MAX_KEY + previewName(file)
+}
+
+function previewMaxStored(doc, file) {
+  const store = previewStore(doc)
+  if (!store) return false
+  try {
+    return store.getItem(previewMaxKey(file)) === "1"
+  } catch {
+    return false
+  }
+}
+
+function previewMaxRemember(doc, file, max) {
+  const store = previewStore(doc)
+  if (!store || file === "") return false
+  try {
+    if (max) store.setItem(previewMaxKey(file), "1")
+    else store.removeItem(previewMaxKey(file))
+  } catch {
+    return false
+  }
+  return true
+}
+
+function previewMaxPaint(doc, max) {
+  const button = previewElement(doc, PREVIEW_MAX)
+  if (!button) return null
+  if (typeof button.setAttribute === "function") {
+    button.setAttribute("aria-pressed", max ? "true" : "false")
+    button.setAttribute("aria-label", max ? PREVIEW_MAX_EXIT_LABEL : PREVIEW_MAX_LABEL)
+  }
+  button.innerHTML = iconMarkup(max ? PREVIEW_MAX_EXIT_ICON : PREVIEW_MAX_ICON)
+  return button
+}
+
+function previewMaxApply(stage, doc, max) {
+  if (stage) {
+    if (max) stage.classList.add(PREVIEW_MAX_CLASS)
+    else stage.classList.remove(PREVIEW_MAX_CLASS)
+  }
+  previewMaxPaint(doc, max)
+  return stage !== null && stage !== undefined
+}
+
+function previewRemeasure(doc) {
+  const body = previewElement(doc, PREVIEW_BODY)
+  const host = body && typeof body.querySelector === "function" ? body.querySelector(`.${PREVIEW_DOC}`) : null
+  if (!host) return false
+  return previewReflow(host)
+}
+
+function previewRemeasureSoon(doc) {
+  const win = (doc && doc.defaultView) || previewWindow()
+  if (win && typeof win.requestAnimationFrame === "function") {
+    win.requestAnimationFrame(() => previewRemeasure(doc))
+    return true
+  }
+  return previewRemeasure(doc)
+}
+
+function previewMaxToggle(doc) {
+  const stage = previewStage(doc)
+  if (!stage) return false
+  const max = !stage.classList.contains(PREVIEW_MAX_CLASS)
+  previewMaxApply(stage, doc, max)
+  previewMaxRemember(doc, previewFile, max)
+  previewRemeasureSoon(doc)
+  return true
 }
 
 function previewText(value) {
@@ -193,7 +283,7 @@ async function previewLoad(doc, file, seq) {
   }
   body.replaceChildren()
   const host = doc.createElement("div")
-  host.className = "preview-doc"
+  host.className = PREVIEW_DOC
   body.appendChild(host)
   const mounted = htmlMount(host, source, true)
   if (mounted !== null) {
@@ -222,6 +312,7 @@ export function openPreview(file, trigger) {
   const seq = previewSeq
   const stage = previewStage(doc)
   if (stage) stage.classList.add(PREVIEW_SPLIT_CLASS)
+  previewMaxApply(stage, doc, previewMaxStored(doc, path))
   panel.hidden = false
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
@@ -247,6 +338,8 @@ export function closePreview() {
   }
   const stage = previewStage(doc)
   if (stage) stage.classList.remove(PREVIEW_SPLIT_CLASS)
+  if (stage) stage.classList.remove(PREVIEW_MAX_CLASS)
+  previewMaxPaint(doc, false)
   const body = previewElement(doc, PREVIEW_BODY)
   if (body && typeof body.replaceChildren === "function") body.replaceChildren()
   const trigger = previewTrigger
@@ -285,6 +378,8 @@ function previewListen() {
   doc.addEventListener("keydown", previewKeydown)
   const back = previewElement(doc, PREVIEW_BACK)
   if (back && typeof back.addEventListener === "function") back.addEventListener("click", () => closePreview())
+  const max = previewElement(doc, PREVIEW_MAX)
+  if (max && typeof max.addEventListener === "function") max.addEventListener("click", () => previewMaxToggle(doc))
   const reload = previewElement(doc, PREVIEW_RELOAD)
   if (!reload || typeof reload.addEventListener !== "function") return
   reload.addEventListener("click", () => {
