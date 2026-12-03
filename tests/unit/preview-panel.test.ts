@@ -533,7 +533,18 @@ test("a file exactly at the embedded source limit still mounts one frame", async
 
 test("the panel keeps its 560px baseline and leaves a wide document to the fit", () => {
   const css = read("src/web/public/preview.css")
-  assert.match(css, /width: min\(560px, 100vw - var\(--rail\)\);/, "the default width is still the 560px baseline")
+  const design = read("DESIGN.md")
+  assert.match(css, /width: min\(560px, 100vw - 240px\);/, "the default width is the 560px baseline over the 240px gutter")
+  assert.equal(
+    css.includes("100vw - var(--rail)"),
+    false,
+    "the gutter is a literal: --rail folds to 0px below 900px, which would hand the panel 80px the guideline keeps for the page",
+  )
+  assert.equal(
+    design.includes("min(560px, 100vw - 240px)"),
+    true,
+    "DESIGN §11 states the width the sheet is written with",
+  )
   assert.equal(css.includes("min(920px"), false, "a wide viewport gets no wider panel than the baseline")
   assert.equal(css.includes("min-width: 1100px"), false, "and no wide break relaxes the width again")
   assert.match(
