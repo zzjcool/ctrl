@@ -191,6 +191,7 @@ const PUBLIC_PATHS = new Set([
   "/index.html",
   "/styles.css",
   "/composer.css",
+  "/preview.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {

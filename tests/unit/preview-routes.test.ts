@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { isPublicPath } from "../../src/server/auth.ts"
 import {
   PREVIEW_MAX_BYTES,
   PREVIEW_PATH,
@@ -84,6 +85,10 @@ const ESCAPES = [
 test("the preview root is <root>/preview and the route is /api/preview", () => {
   assert.equal(previewRoot({ root: "/tmp/agent-home" }), path.join("/tmp/agent-home", "preview"))
   assert.equal(PREVIEW_PATH, "/api/preview")
+})
+
+test("the panel stylesheet is public, so an unpaired device can paint the panel", () => {
+  assert.equal(isPublicPath("/preview.css"), true)
 })
 
 test("a preview under the root comes back as html with the sandbox policy headers", async () => {
