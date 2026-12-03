@@ -74,17 +74,16 @@ in the commit message — do not quietly break it.
    two never paint together — four columns are only allowed where the conversation keeps its 400px
    floor (320 rail + 440 work + 400 chat + 560 preview = 1720). Below that one of the two side
    columns is open at a time; the rule belongs to the conversation, not to either panel.
-   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the work
-   content becomes a view inside it — the same `#work-focus` node moved into the rail's scroll area,
-   the rail's sections leave the flow, and 返回 puts the menu back. No second sheet is raised above
-   the rail.
-   The rail is one level: a group caption (编排 / 记忆) above rows of icon + name, the count after
-   the name where the module has one, and the vendored chevron at the row's end — it turns with the
-   panel on a row that folds, and it stands still on the focus row that opens the column instead.
-   The row of the open page carries `aria-current="page"` and `aria-expanded="true"`; a row that
-   folds carries `aria-expanded` for its panel. focus opens the 界面 column; 收件箱, worker, 变更 and
-   记忆 still fold in place this knife, because they are read without leaving the conversation, and
-   the next knife moves them into the column.
+   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the five pages
+   become views inside it — the same `#work` node moved into the rail's scroll area, one page shown
+   at a time, the rail's rows leaving the flow, and 返回 puts the menu back. No second sheet is
+   raised above the rail.
+   The rail is one level of navigation, not a stack of disclosures: a group caption (编排 / 记忆)
+   above rows of icon + name, the count after the name where the module has one, and no chevron on
+   any row. Every row is a `button` carrying `data-work-open`; a click opens the page that row names
+   — 收件箱, focus, worker, 变更 or 记忆 — in the 界面 column, and the row of the open page carries
+   `aria-current="page"`. The five pages are siblings in that one column, so switching one for
+   another costs a hidden attribute, never a second layer; the rail itself never grows.
 
 ## 2. Color
 
@@ -216,9 +215,9 @@ stops and the send control closes the band's right end with `margin-left: auto`.
 label leaves the button, which is what lets the control be the same 44x44 square as the image
 control beside it.
 
-Vertical rhythm of the sidebar rail: a collapsed section is 44px tall (a 20px title line inside 8px
+Vertical rhythm of the sidebar rail: a navigation row is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
-controls take under 620px), sections stack with a 4px gap, and footer rows are 44px with no gap
+controls take under 620px), rows stack with a 4px gap, and footer rows are 44px with no gap
 between them: the row is the target, so a gap would only push two tappable boxes apart. The footer
 holds the menu's own controls — 记忆, 设置, dev and 自治 — and `自治` is the row under `dev` rather
 than a chip at the header's right end, because both rows are switches about what the agent may do
@@ -238,9 +237,9 @@ row, with the slack pooling underneath it, leaves a hole at the bottom of the co
 sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
 either — a rule in the middle of that step decorates the footer (§1.2). The update notice is not a
 fifth row: it sits above the footer as its own block, because the four rows are the menu's fixed
-shape while a notice exists only until its update is installed. A section that is collapsed
-shows its title and nothing else; opening it adds its content below, and the rail scrolls inside
-itself once the sections outgrow it.
+shape while a notice exists only until its update is installed. A navigation row is one line and
+nothing else: the page it names opens in the 界面 column, so the rail never grows and never scrolls
+a module's own content.
 
 Below 900px the rail is no longer a left column. It is a sheet that rises from the bottom edge:
 100% of the viewport wide, as tall as its content up to `--clamp-rail-sheet`, 20px corners on the top
@@ -477,18 +476,16 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    1839px panel that appeared because the cursor slid over the rail pushed 记忆, 设置 and dev out of
    the viewport with no click behind it (§5), and a click that did open a panel was closed again
    400ms after the pointer moved away. So the page follows the row it belongs to:
-   - the focus row opens the 界面 column (§1.7); clicking it again closes the column, and the
-     column's 返回 and ✕ do the same,
-   - the four still-folding rows (收件箱, worker, 变更, 记忆) keep their disclosure: a click on the
-     title toggles its panel, and opening a second section closes the first,
-   - a click outside the sidebar closes the open panel, and Escape closes the page and the panel as
-     the innermost layers,
-   - ArrowRight/ArrowDown on a folding title opens the panel and puts focus on its first control;
-     ArrowLeft/ArrowUp in the panel closes it and returns focus to the title.
-   Nothing schedules a close: an open page or panel stays open until one of those acts. A row is a
-   real `button` carrying `aria-expanded`, and a folding title carries `aria-controls` for its
-   panel; the chevron turns with the panel — the only hover left in the rail is the pointer's own
-   fade (§8.1).
+   - a row opens the page it names in the 界面 column (§1.7), and stays the row of that page while
+     the column is open: it carries `aria-current="page"`, and clicking it again leaves the page
+     where it is,
+   - the column's 返回 and ✕ close it, and Escape closes the page before the drawers and the rail,
+   - the rail has no disclosure left: no row carries a chevron, a panel, `aria-expanded` or
+     `aria-controls`, so a click outside the rail has nothing to close,
+   - a phone opens the same page as a view inside its one sheet (§1.6), and 返回 returns to the
+     menu instead of closing the sheet.
+   Nothing schedules a close: an open page stays open until one of those acts. Every row is a real
+   `button`, and the only hover left in the rail is the pointer's own fade (§8.1).
 4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`
    setting is an enum select of `auto` / `light` / `dark` with the same 保存 and 恢复默认 actions as
    every other row, so the theme is changed the way every other setting is changed and the server

@@ -1227,7 +1227,7 @@ test("no src/web/public sheet or script draws a text glyph as an icon", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("the sidebar's open mark is the vendored chevron, never a generated glyph", () => {
+test("the rail's open mark is the current row, never a generated glyph", () => {
   const styles = requirePublic("styles.css")
   const generated = scanCssDeclarations(styles).filter(
     (declaration) =>
@@ -1248,13 +1248,13 @@ test("the sidebar's open mark is the vendored chevron, never a generated glyph",
   assert.equal(html.includes("side-chevron"), false, "index.html must not carry a class the hydration throws away")
   assert.equal(
     (html.match(/class="icon" data-icon="chevron-down"/g) ?? []).length,
-    6,
-    "inbox, focus, worker, 变更, memory and the settings view's 返回 each carry the vendored chevron",
+    1,
+    "the settings view's 返回 is the only chevron the page still ships",
   )
   assert.equal(
-    (html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">')).match(/data-icon="chevron-down"/g) ?? []).length,
-    5,
-    "inside the rail's own list only the five sections carry it",
+    html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">')).includes('data-icon="chevron-down"'),
+    false,
+    "the rail is navigation now: no row carries a disclosure mark",
   )
   const shared = (declarations: Declaration[], selector: string, property: string) =>
     declarations
@@ -1264,10 +1264,11 @@ test("the sidebar's open mark is the vendored chevron, never a generated glyph",
   const scan = scanCssDeclarations(styles)
   assert.deepEqual(
     shared(scan, ".side-menu-trigger .icon", "transition"),
-    ["transform var(--motion-fast) ease"],
-    "§8.5: a chevron turning is the fast register, declared where the icon survives",
+    [],
+    "§8.5: a chevron turning left with the chevron; a navigation row has no mark to turn",
   )
-  assert.deepEqual(shared(scan, ".side-menu.is-open .side-menu-trigger .icon", "transform"), ["rotate(180deg)"])
+  assert.deepEqual(shared(scan, ".side-menu.is-open .side-menu-trigger .icon", "transform"), [])
+  assert.deepEqual(shared(scan, ".side-entry", "cursor"), ["pointer"], "a rail row is a navigation button")
 })
 
 test("src/web/public/icons.js frames every icon as an 18x18 body inside 24x24", () => {

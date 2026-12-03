@@ -57,6 +57,16 @@ function lineCount(source: string): number {
   return source.endsWith("\n") ? breaks - 1 : breaks
 }
 
+function rowOf(source: string, name: string): string {
+  const marker = `data-work-open="${name}"`
+  const at = source.indexOf(marker)
+  assert.notEqual(at, -1, `the ${name} row is missing`)
+  const start = source.lastIndexOf("<button", at)
+  const end = source.indexOf("</button>", at)
+  assert.ok(start >= 0 && end > at, `the ${name} row never closes`)
+  return source.slice(start, end)
+}
+
 test("the page grid has a work track between the rail and the conversation", () => {
   const root = between(styles, ":root {", "}")
   assert.match(root, /--work: 0px;/, "the work column starts closed")
@@ -86,8 +96,9 @@ test("below 1720px the work column and the preview never paint together", () => 
   const narrow = media("(max-width: 919px)")
   assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
   assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")
-  assert.match(narrow, /\.aside\[data-view="focus"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
-  assert.match(narrow, /\.aside\[data-view="focus"\] \.aside-foot,/)
+  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
+  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-foot,/)
+  assert.match(narrow, /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;/, "the work column is the view the sheet shows")
 })
 
 test("the work column sits between the rail and the stage, and the focus page lives in it", () => {
@@ -111,29 +122,38 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
 })
 
-test("the rail is one level: group captions over icon rows with the count after the name", () => {
+test("the rail is one level: five navigation rows over one column of five pages", () => {
   const scroll = between(html, '<div class="aside-scroll">', '<div class="aside-foot">')
   for (const caption of ["编排", "记忆"]) {
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
   }
-  const rows = scroll.match(/data-menu-trigger="/g) ?? []
-  assert.equal(rows.length, 5, "the five modules still fold or open from five rows")
-  for (const menu of ["inbox", "focus", "worker", "proposal", "memory"]) {
-    const row = between(scroll, `data-menu-trigger="${menu}"`, "</button>")
-    assert.match(row, /<span class="icon" data-icon="[a-z-]+" aria-hidden="true"><\/span>\s*<span class="side-name">/, `${menu} has no leading icon`)
-    assert.match(row, /class="icon" data-icon="chevron-down"/, `${menu} lost the vendored chevron`)
+  const rows = scroll.match(/data-work-open="/g) ?? []
+  assert.equal(rows.length, 5, "five modules are five navigation rows")
+  const modules = [
+    ["inbox", "menu", "inbox-count"],
+    ["focus", "clock", "focus-count"],
+    ["worker", "workers", "worker-count"],
+    ["changes", "pencil", "proposal-count"],
+    ["memory", "book", "memory-btn-count"],
+  ]
+  for (const [name, icon, count] of modules) {
+    const row = rowOf(scroll, name)
+    assert.match(row, new RegExp(`<span class="icon" data-icon="${icon}" aria-hidden="true"></span>\\s*<span class="side-name">`), `${name} has no leading icon`)
+    assert.match(row, new RegExp(`<span class="side-count is-mono" id="${count}">`), `${name}'s count moved`)
+    assert.equal(row.includes("chevron"), false, `${name} must not carry a disclosure mark`)
   }
-  const focus = between(scroll, 'data-menu-trigger="focus"', "</button>")
+  const focus = rowOf(scroll, "focus")
   assert.match(focus, /aria-current="false"/, "the row declares itself not current until its page opens")
-  assert.match(focus, /aria-controls="work"/, "the focus row points at the work column")
-  assert.match(focus, /<span class="side-count is-mono" id="focus-count">—<\/span>/, "the count still follows the name")
+  for (const name of ["inbox", "focus", "worker", "changes", "memory"]) {
+    assert.match(html, new RegExp(`data-work-page="${name}"`), `${name} has no page in the work column`)
+  }
   for (const id of ["inbox-count", "focus-count", "worker-count", "proposal-count", "memory-btn-count"]) {
-    assert.ok(html.includes(`id="${id}"`), `${id} moved or was renamed`)
+    assert.equal((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length, 1, `${id} moved, was renamed or was duplicated`)
   }
 })
 
-test("work.js exports the column state, closes the preview first, and marks the open row", () => {
-  assert.match(workJs, /export const WORK_NAMES = \["focus"\]/)
+test("work.js exports the page set, closes the preview first, and marks the open page", () => {
+  assert.match(workJs, /export const WORK_NAMES = \["inbox", "focus", "worker", "changes", "memory"\]/)
   assert.match(workJs, /export function openWork\(/)
   assert.match(workJs, /export function closeWork\(/)
   assert.match(workJs, /export function workOpen\(/)
@@ -144,12 +164,14 @@ test("work.js exports the column state, closes the preview first, and marks the 
   const split = open.indexOf("page.classList.add(PAGE_HAS_WORK)")
   assert.ok(closes > 0, "opening the work column closes an open preview")
   assert.ok(split > closes, "the preview has left its column before the work track opens, so the two never paint together")
+  assert.match(open, /showPage\(name\)/, "the column shows the page the row named")
   assert.match(open, /work\.hidden = false/, "the column is hidden, not merely narrow, while it is closed")
   assert.match(open, /void refreshFocus\(\)/, "the focus page reads the same state the rail reads")
   const close = workJs.slice(workJs.indexOf("export function closeWork"))
   assert.match(close, /work\.hidden = true/)
   assert.match(close, /classList\.remove\(PAGE_HAS_WORK\)/)
-  assert.match(workJs, /setAttribute\("aria-current", open \? "page" : "false"\)/)
+  assert.match(workJs, /row\.setAttribute\("aria-current", row\.dataset\.workOpen === name \? "page" : "false"\)/)
+  assert.match(workJs, /node\.dataset\.workPage !== name/, "the page that is not named is hidden")
   assert.match(workJs, /delete aside\.dataset\.view/, "closing the view puts the rail menu back")
 })
 
@@ -159,9 +181,11 @@ test("the preview puts has-preview on the page too, so the 1719px rule can see b
   assert.match(previewJs, /if \(page\) page\.classList\.remove\(PREVIEW_SPLIT_CLASS\)/)
 })
 
-test("app.js binds the focus row, hands Escape the work layer first, and stays inside its budget", () => {
+test("app.js wires every rail row to the column, hands Escape the work layer first, and stays inside its budget", () => {
   assert.match(appJs, /import \{[^}]*openWork[^}]*\} from "\.\/work\.js"/)
-  assert.match(appJs, /els\.focusMenuTrigger\.addEventListener\("click"/, "the focus row opens the work column")
+  assert.match(appJs, /document\.querySelectorAll\("\[data-work-open\]"\)/, "every rail row is a navigation entry")
+  assert.match(appJs, /openWork\(String\(row\.dataset\.workOpen/, "a click on a row opens the page it names")
+  assert.doesNotMatch(appJs, /side-menu-trigger|wireSideMenus|data-menu-panel/, "the disclosure binding left with the chevron")
   assert.match(appJs, /work: workOpen\(\),/)
   assert.match(appJs, /if \(layer === "work"\) return closeWork\(\)/)
   assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])

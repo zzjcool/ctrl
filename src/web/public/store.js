@@ -197,7 +197,6 @@ const els = {
   hint: document.getElementById("composer-hint"),
   toast: document.getElementById("toast"),
   focusCount: document.getElementById("focus-count"),
-  focusMenuTrigger: document.getElementById("focus-menu-trigger"),
   focusForm: document.getElementById("focus-add"),
   focusInput: document.getElementById("focus-input"),
   focusList: document.getElementById("focus-list"),
