@@ -47,17 +47,27 @@ function composerBox(): string {
   return html.slice(start, end)
 }
 
-const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function renderQueue(", "function optimisticUserRows()")}`
+const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function queuedMessages(", "function optimisticUserRows()")}`
 
 interface PanelEl {
   hidden: boolean
   textContent: string
   value: string
   dataset: Record<string, string>
+  children: PanelEl[]
+  className: string
+  type: string
+  title: string
+  innerHTML: string
+  click: () => void
+  appendChild: (node: PanelEl) => PanelEl
+  replaceChildren: (...nodes: PanelEl[]) => void
+  setAttribute: (name: string, value: string) => void
+  addEventListener: (type: string, run: () => void) => void
 }
 
 interface PanelHarness {
-  state: { turn: Record<string, unknown>; queued: string | null; sending: boolean }
+  state: { turn: Record<string, unknown>; queued: string[]; sending: boolean }
   els: {
     runPanel: PanelEl
     statusTitle: PanelEl
@@ -65,6 +75,7 @@ interface PanelHarness {
     statusRate: PanelEl
     timer: PanelEl
     queueBar: PanelEl
+    queueCount: PanelEl
     queueText: PanelEl
     input: PanelEl & { focus: () => void }
   }
@@ -78,15 +89,47 @@ interface PanelHarness {
 }
 
 function panelEl(): PanelEl {
-  return { hidden: false, textContent: "", value: "", dataset: {} }
-}
-
-function inputEl(focuses: { count: number }): PanelEl & { focus: () => void } {
-  return {
+  const node: PanelEl = {
     hidden: false,
     textContent: "",
     value: "",
     dataset: {},
+    children: [],
+    className: "",
+    type: "",
+    title: "",
+    innerHTML: "",
+    click: () => {},
+    appendChild: (child) => {
+      node.children.push(child)
+      return child
+    },
+    replaceChildren: (...next) => {
+      node.children = next
+    },
+    setAttribute: () => {},
+    addEventListener: (type, run) => {
+      if (type === "click") node.click = run
+    },
+  }
+  return node
+}
+
+function panelDocEl(tag: string, className?: string, text?: string): PanelEl {
+  const node = panelEl()
+  if (className) node.className = className
+  if (text !== undefined && text !== null) node.textContent = String(text)
+  return node
+}
+
+function queueLines(ui: PanelHarness): string[] {
+  return ui.els.queueText.children.map((row) => row.children[0]?.textContent ?? "")
+}
+
+function inputEl(focuses: { count: number }): PanelEl & { focus: () => void } {
+  return {
+    ...panelEl(),
+    value: "",
     focus: () => {
       focuses.count += 1
     },
@@ -95,7 +138,7 @@ function inputEl(focuses: { count: number }): PanelEl & { focus: () => void } {
 
 function panelHarness(): PanelHarness {
   const focuses = { count: 0 }
-  const state = { turn: { running: false } as Record<string, unknown>, queued: null as string | null, sending: false }
+  const state = { turn: { running: false } as Record<string, unknown>, queued: [] as string[], sending: false }
   const els = {
     runPanel: { ...panelEl(), hidden: true },
     statusTitle: panelEl(),
@@ -103,6 +146,7 @@ function panelHarness(): PanelHarness {
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
     queueBar: { ...panelEl(), hidden: true },
+    queueCount: panelEl(),
     queueText: panelEl(),
     input: inputEl(focuses),
   }
@@ -121,10 +165,14 @@ function panelHarness(): PanelHarness {
     "sendMessage",
     "autosize",
     "stopWork",
-    `${panelSource}\nreturn { syncRunPanel, enqueueMessage, restoreQueued, flushQueue, stopFromComposer, pendingElapsedOf }`,
+    "el",
+    "iconMarkup",
+    `${panelSource}\nreturn { syncRunPanel, enqueueMessage, dequeueMessage, clearQueue, restoreQueued, flushQueue, stopFromComposer, pendingElapsedOf }`,
   ) as (...args: unknown[]) => {
     syncRunPanel: () => void
     enqueueMessage: (text: string) => void
+    dequeueMessage: (text: string) => boolean
+    clearQueue: () => boolean
     restoreQueued: () => boolean
     flushQueue: () => boolean
     stopFromComposer: () => void
@@ -144,6 +192,8 @@ function panelHarness(): PanelHarness {
     () => {
       sent.push("stop")
     },
+    panelDocEl,
+    () => "",
   )
   return {
     state,
@@ -259,9 +309,20 @@ test("a message sent while the turn runs waits in the bar instead of being lost"
   const ui = panelHarness()
   ui.state.turn = { running: true }
   ui.enqueue("再看一眼日志")
-  assert.equal(ui.state.queued, "再看一眼日志")
+  assert.deepEqual(ui.state.queued, ["再看一眼日志"])
   assert.equal(ui.els.queueBar.hidden, false)
-  assert.equal(ui.els.queueText.textContent, "再看一眼日志")
+  assert.equal(ui.els.queueCount.textContent, "排队 1 条")
+  assert.deepEqual(queueLines(ui), ["再看一眼日志"])
+})
+
+test("a second message joins the first instead of replacing it", () => {
+  const ui = panelHarness()
+  ui.state.turn = { running: true }
+  ui.enqueue("第一条")
+  ui.enqueue("第二条")
+  assert.deepEqual(ui.state.queued, ["第一条", "第二条"], "the queue keeps every line in the order it was typed")
+  assert.equal(ui.els.queueCount.textContent, "排队 2 条")
+  assert.deepEqual(queueLines(ui), ["第一条", "第二条"], "one row per message, no line folded into another")
 })
 
 test("the send path queues instead of stopping, and clears the draft it queued", () => {
@@ -279,7 +340,7 @@ test("the end of the turn sends the queued line by itself", () => {
   ui.state.turn = { running: false }
   assert.equal(ui.flush(), true)
   assert.deepEqual(ui.sent, ["排队那条"], "the queued line is what goes out")
-  assert.equal(ui.state.queued, null)
+  assert.deepEqual(ui.state.queued, [])
   assert.equal(ui.els.queueBar.hidden, true)
 })
 
@@ -289,7 +350,7 @@ test("a flush never fires into a turn that is still running", () => {
   ui.enqueue("别急")
   assert.equal(ui.flush(), false)
   assert.deepEqual(ui.sent, [])
-  assert.equal(ui.state.queued, "别急", "the line keeps waiting")
+  assert.deepEqual(ui.state.queued, ["别急"], "the line keeps waiting")
 })
 
 test("nothing queued means nothing to flush and no empty bar", () => {
@@ -299,7 +360,7 @@ test("nothing queued means nothing to flush and no empty bar", () => {
   assert.equal(ui.restore(), false, "there is nothing to give back")
   assert.deepEqual(ui.sent, [])
   assert.equal(ui.els.queueBar.hidden, true)
-  assert.equal(ui.els.queueText.textContent, "")
+  assert.deepEqual(queueLines(ui), [])
 })
 
 test("cancelling puts the line back under the draft, on its own line", () => {
@@ -309,7 +370,7 @@ test("cancelling puts the line back under the draft, on its own line", () => {
   ui.els.input.value = "第一句"
   assert.equal(ui.restore(), true)
   assert.equal(ui.els.input.value, "第一句\n第二句", "the draft is kept and the queue lands under it")
-  assert.equal(ui.state.queued, null)
+  assert.deepEqual(ui.state.queued, [])
   assert.equal(ui.els.queueBar.hidden, true)
 
   ui.enqueue("只有这句")
@@ -324,7 +385,7 @@ test("the stop control gives the queue back before it aborts", () => {
   ui.enqueue("留着")
   ui.stop()
   assert.deepEqual(ui.sent, ["stop"], "the abort is what the control asks for")
-  assert.equal(ui.state.queued, null, "a stop does not fire the queue into the next turn")
+  assert.deepEqual(ui.state.queued, [], "a stop does not fire the queue into the next turn")
   assert.equal(ui.els.input.value, "留着", "the queued words wait in the input instead of vanishing")
 })
 

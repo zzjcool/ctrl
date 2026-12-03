@@ -35,7 +35,7 @@ const state = {
   loadingEarlier: false,
   sending: false,
   aborting: false,
-  queued: null,
+  queued: [],
 
   optimisticUntil: 0,
   connected: null,
@@ -192,6 +192,7 @@ const els = {
   timer: document.getElementById("timer"),
   stopButton: document.getElementById("stop-button"),
   queueBar: document.getElementById("queue-bar"),
+  queueCount: document.getElementById("queue-count"),
   queueText: document.getElementById("queue-text"),
   queueCancel: document.getElementById("queue-cancel"),
   hint: document.getElementById("composer-hint"),

@@ -437,7 +437,7 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-media` | `240px` | an image in the transcript |
 | `--clamp-tool` | `340px` | tool output |
 | `--clamp-thought` | `260px` | the thinking body |
-| `--clamp-composer` | `200px` | the composer as it grows |
+| `--clamp-composer` | `2 × 1.65 × 16px + 12px` | the composer field: two lines and their padding (§8.5) |
 | `--clamp-focus` | `min(240px, 36vh)` | the focus list |
 | `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
 | `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
@@ -550,10 +550,22 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    input never moved; the fused box gives that up, because a status line that floats over the
    transcript and an input typed at one fixed y read as two unrelated objects, and the jitter the
    overlay was built to avoid was per-wrapped-line — this is once per turn.
-   The queue rides under the input, inside the same box: a message sent while the turn is running is
-   held there, one line at a time, and sent by itself when the turn ends. Cancelling it puts the
-   text back in the input, under whatever draft is already there. It is memory, not storage — a
-   reload drops the queue, and the box is the whole of it.
+   The queue rides under the input, inside the same box, and it is a list, not a slot. Every
+   message sent while the turn is running is appended, so a second one never replaces the first;
+   the bar names what is waiting (`排队 N 条`) and draws one line per message, each with its own
+   remove control, and 取消排队 puts the whole list back in the input in order, under whatever draft
+   is already there. A line leaves the list when it is sent, in the order it was typed, at the end
+   of each turn: the server owns the turn and refuses a second one while it runs, so the next line
+   goes out on the next settle and never overtakes the one before it. A send that is still in
+   flight holds back only its own line; the moment it clears, the queue is tried again, so a list
+   cannot stall behind a turn that has already ended. It is memory, not storage — a reload drops
+   the queue, and the box is the whole of it.
+   The field is one line at both widths until it holds more. The textarea starts at one row, grows
+   with its content to two, and then scrolls: `--clamp-composer` is those two lines plus the field's
+   own padding, written once in `:root` and read by the same rule at every width, so the phone never
+   opens on a taller field than the desktop and neither end caps at a different number. The height
+   is a structural move (§8.5), so it interpolates at `--motion-base` and settles on `--ease-out`;
+   the reduced-motion block turns that transition off with the rest of them.
    The band above the composer now belongs to the jump pill alone: the panel is inside the box, so
    no rule has to hide it while `回到最新` is up, and that `:has` rule is gone with the overlay.
    A reply in progress carries no clock. Its row is a stage, not a moment: the timestamp belongs to

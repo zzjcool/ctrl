@@ -670,24 +670,76 @@ function updateLoadEarlier() {
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }
 
+function queuedMessages() {
+  if (!Array.isArray(state.queued)) state.queued = []
+  return state.queued
+}
+
+function queueRow(text) {
+  const row = el("div", "queue-item")
+  row.appendChild(el("span", "queue-item-text", text))
+  const drop = el("button", "queue-item-drop")
+  drop.type = "button"
+  drop.title = "移出队列"
+  drop.setAttribute("aria-label", `移出队列：${text}`)
+  drop.innerHTML = iconMarkup("x")
+  drop.addEventListener("click", () => {
+    dequeueMessage(text)
+  })
+  row.appendChild(drop)
+  return row
+}
+
+let queueRenderSignature = ""
+
 function renderQueue() {
-  const text = typeof state.queued === "string" ? state.queued : ""
-  els.queueBar.hidden = text === ""
-  if (els.queueText.textContent !== text) els.queueText.textContent = text
+  const items = queuedMessages()
+  if (els.queueBar) els.queueBar.hidden = items.length === 0
+  if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
+  const signature = items.join("\u0000")
+  if (!els.queueText || signature === queueRenderSignature) return
+  queueRenderSignature = signature
+  els.queueText.replaceChildren(...items.map(queueRow))
 }
 
 function enqueueMessage(text) {
   if (!text) return
-  state.queued = text
+  queuedMessages().push(text)
   renderQueue()
   updateComposer()
 }
 
-function restoreQueued() {
-  const text = typeof state.queued === "string" ? state.queued : ""
-  if (text === "") return false
-  state.queued = null
+function requeueMessage(text) {
+  if (!text) return
+  queuedMessages().unshift(text)
   renderQueue()
+  updateComposer()
+}
+
+function dequeueMessage(text) {
+  const items = queuedMessages()
+  const at = items.indexOf(text)
+  if (at < 0) return false
+  items.splice(at, 1)
+  renderQueue()
+  updateComposer()
+  return true
+}
+
+function clearQueue() {
+  const items = queuedMessages()
+  if (items.length === 0) return false
+  items.splice(0, items.length)
+  renderQueue()
+  updateComposer()
+  return true
+}
+
+function restoreQueued() {
+  const items = queuedMessages()
+  if (items.length === 0) return false
+  const text = items.join("\n")
+  clearQueue()
   const draft = els.input.value
   els.input.value = draft === "" ? text : `${draft}\n${text}`
   autosize()
@@ -697,11 +749,11 @@ function restoreQueued() {
 }
 
 function flushQueue() {
-  const text = typeof state.queued === "string" ? state.queued : ""
-  if (text === "") return false
+  const items = queuedMessages()
+  if (items.length === 0) return false
   if (state.turn && state.turn.running) return false
   if (state.sending) return false
-  state.queued = null
+  const text = items.shift()
   renderQueue()
   void sendMessage(text)
   return true
@@ -1731,12 +1783,19 @@ document.addEventListener("keydown", (event) => {
 
 syncRailToggle()
 
+function inputMaxHeight(input) {
+  if (typeof getComputedStyle !== "function") return MAX_INPUT_HEIGHT
+  const cap = Number.parseFloat(getComputedStyle(input).maxHeight)
+  return Number.isFinite(cap) && cap > 0 ? cap : MAX_INPUT_HEIGHT
+}
+
 function autosize() {
   const input = els.input
   input.style.height = "auto"
-  const next = Math.min(input.scrollHeight || 0, MAX_INPUT_HEIGHT)
+  const cap = inputMaxHeight(input)
+  const next = Math.min(input.scrollHeight || 0, cap)
   input.style.height = `${next}px`
-  input.style.overflowY = (input.scrollHeight || 0) > MAX_INPUT_HEIGHT ? "auto" : "hidden"
+  input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
   composerShape.sync()
 }
 
@@ -1855,7 +1914,10 @@ async function sendMessage(queued) {
   const text = fromInput ? els.input.value.trim() : queued.trim()
   if (!text || state.sending) return
   if (state.turn && state.turn.running) {
-    if (!fromInput) return
+    if (!fromInput) {
+      requeueMessage(text)
+      return
+    }
     enqueueMessage(text)
     els.input.value = ""
     autosize()
@@ -1905,6 +1967,7 @@ async function sendMessage(queued) {
   } finally {
     state.sending = false
     updateComposer()
+    flushQueue()
   }
 }
 

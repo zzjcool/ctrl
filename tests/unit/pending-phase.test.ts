@@ -28,7 +28,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "function optimisticUserRows()")}`
+const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function queuedMessages(", "function optimisticUserRows()")}`
 const normalizeSource = sliceFrom("function normalizeTurn(", "const RESUME_TITLE")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
@@ -89,7 +89,7 @@ function harness(): Harness {
   }
   const state: Record<string, unknown> = {
     turn: { running: false },
-    queued: null,
+    queued: [],
     rows: [],
     stickToBottom: true,
   }
@@ -137,6 +137,8 @@ function harness(): Harness {
     "autosize",
     "stopWork",
     "schedulePoll",
+    "el",
+    "iconMarkup",
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
@@ -154,16 +156,12 @@ function harness(): Harness {
     state,
     els,
     fakeWindow,
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
-    () => {},
+    () => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
     (wait: number, urgent = false) => {
       polls.push({ wait, urgent })
     },
+    () => ({}),
+    () => "",
     FakeDate,
     STREAM_TOPICS,
     POLL_CATCHUP_MS,
