@@ -99,12 +99,12 @@ function runningJobMeta(agentHome: string, worktree: string, branch: string, rep
   })
 }
 
-function queuedJobMeta(agentHome: string, now: Date): void {
+function queuedJobMeta(agentHome: string, now: Date, cwd: string = agentHome): void {
   const id = newJobId(now, "gcsque")
   writeJobMeta(agentHome, {
     id,
     task: "queued behind a running job",
-    cwd: agentHome,
+    cwd,
     model: "test",
     thinking: "off",
     pid: 0,
@@ -211,23 +211,28 @@ test("the scheduled sweep reclaims an idle merged worktree and then stays inside
   assert.equal(existsSync(second), false)
 })
 
-test("the scheduled sweep skips everything while a job is running or queued", async () => {
+test("the scheduled sweep reclaims idle trees while a live job only pins its own", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const agentHome = await scratch("ctrl-gcs-busy-home-")
   const real = await mergedBranchWorktree(repo, "self/gcs-busy", "busy.txt")
+  const spare = await mergedBranchWorktree(repo, "self/gcs-spare", "spare.txt")
   runningJobMeta(agentHome, real, "self/gcs-busy", repo, NOW)
 
   const busy = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW })
-  assert.equal(busy.ran, false)
-  assert.equal(busy.reason, "in-flight")
-  assert.deepEqual(busy.reclaimed, [])
+  assert.equal(busy.ran, true)
+  assert.equal(busy.reason, "swept", "a live job no longer freezes the whole sweep")
+  assert.deepEqual(busy.reclaimed, [spare])
+  assert.deepEqual(busy.deleted, ["self/gcs-spare"])
+  assert.deepEqual(busy.skipped.map((skip) => [skip.path, skip.reason]), [[real, "in-flight"]])
   assert.equal(existsSync(path.join(real, "busy.txt")), true, "a running job keeps its tree")
   assert.equal(await gitBranchExists(repo, "self/gcs-busy"), true)
 
   await mustGit(repo, ["worktree", "remove", "--force", real])
   const otherHome = await scratch("ctrl-gcs-queued-home-")
-  queuedJobMeta(otherHome, NOW)
+  const queued = await mergedBranchWorktree(repo, "self/gcs-queued", "queued.txt")
+  const held = await mergedBranchWorktree(repo, "self/gcs-held", "held.txt")
+  queuedJobMeta(otherHome, NOW, queued)
   const queuedResult = await runScheduledWorktreeGc({
     db,
     agentHome: otherHome,
@@ -235,8 +240,10 @@ test("the scheduled sweep skips everything while a job is running or queued", as
     baseBranch: "main",
     now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS * 2),
   })
-  assert.equal(queuedResult.ran, false)
-  assert.equal(queuedResult.reason, "in-flight")
+  assert.equal(queuedResult.ran, true)
+  assert.deepEqual(queuedResult.reclaimed, [held], "a queued job's recorded cwd keeps its tree")
+  assert.equal(existsSync(queued), true)
+  assert.equal(await gitBranchExists(repo, "self/gcs-queued"), true)
 })
 
 test("a finished job no longer pins its merged worktree", async () => {

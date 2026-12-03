@@ -125,13 +125,13 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     const now = input.now ?? new Date()
     const jobs = readJobs(input.agentHome, now, warn)
     if (jobs === undefined) return idle("in-flight")
-    if (jobs.some((job) => job.state === "running" || job.state === "queued")) return idle("in-flight")
     if (!worktreeGcDue(input.db, now)) return idle("throttled")
     writeMeta(input.db, WORKTREE_GC_LAST_AT, now.toISOString())
     const busyDirs = new Set<string>()
     for (const job of jobs) {
       if (job.state !== "running" && job.state !== "queued") continue
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
+      if (job.cwd !== undefined) busyDirs.add(job.cwd)
     }
     const protectedBranches = new Set<string>(openProposalBranches(input.db, warn))
     for (const row of listPendingEdits(input.db)) {
