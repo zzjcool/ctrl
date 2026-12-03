@@ -31,6 +31,10 @@ export function renderMarkdown(text: string): string
 
 export function cardParse(source: string): CardChecked
 
+export type PreviewChecked = { ok: true; paths: string[] } | { ok: false; note: string }
+
 export function htmlParse(source: string): HtmlChecked
+
+export function previewParse(source: string): PreviewChecked
 
 export function isSafeUrl(url: string): boolean

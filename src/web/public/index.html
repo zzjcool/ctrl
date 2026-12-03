@@ -10,6 +10,7 @@
     <script src="/rail.js"></script>
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/composer.css" />
+    <link rel="stylesheet" href="/preview.css" />
   </head>
   <body>
     <div class="page">
@@ -483,6 +484,18 @@
         </div>
         <pre class="job-drawer-log is-mono" id="job-drawer-log"></pre>
       </section>
+    </div>
+    <div class="preview-panel" id="preview-panel" role="dialog" aria-modal="false" aria-labelledby="preview-panel-name" aria-hidden="true" hidden>
+      <header class="preview-panel-head">
+        <button class="icon-btn preview-back" id="preview-back" type="button" aria-label="关闭预览">
+          <span class="icon" data-icon="chevron-left" aria-hidden="true"></span>
+        </button>
+        <span class="preview-panel-name" id="preview-panel-name"></span>
+        <button class="icon-btn preview-reload" id="preview-reload" type="button" aria-label="刷新">
+          <span class="icon" data-icon="refresh" aria-hidden="true"></span>
+        </button>
+      </header>
+      <div class="preview-panel-body" id="preview-panel-body"></div>
     </div>
     <script type="module" src="/app.js"></script>
   </body>

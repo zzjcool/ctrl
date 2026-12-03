@@ -1,0 +1,134 @@
+.fence-preview[data-preview-state="ok"] {
+  border-color: var(--line);
+}
+
+.fence-preview .preview-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+
+.preview-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preview-card:hover {
+  border-color: var(--line-strong);
+}
+
+.preview-card:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.preview-file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-small);
+  color: var(--fg);
+}
+
+.preview-open {
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.preview-icon,
+.preview-chevron {
+  color: var(--fg-muted);
+}
+
+.preview-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw - 240px);
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  transform: translateX(100%);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.preview-panel.is-open {
+  transform: none;
+}
+
+.preview-panel[hidden] {
+  display: none;
+}
+
+.preview-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--space-7);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.preview-panel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.preview-panel-body {
+  flex: 1;
+  overflow: auto;
+}
+
+.preview-panel-body .html-frame {
+  display: block;
+  width: 100%;
+  height: var(--space-8);
+  border: 0;
+}
+
+.preview-status {
+  margin: 0;
+  padding: var(--space-3);
+  font-size: var(--text-small);
+  color: var(--fg-faint);
+}
+
+.preview-retry {
+  margin: 0 var(--space-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+@media (max-width: 620px) {
+  .preview-panel {
+    width: 100vw;
+  }
+}

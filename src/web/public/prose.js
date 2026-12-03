@@ -2,6 +2,7 @@ import { renderMarkdown } from "./markdown.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
 import { mermaidPaint } from "./mermaid.js"
+import { previewPaint } from "./preview.js"
 import { proseArrive } from "./arrival.js"
 
 function renderProse(container, rawText) {
@@ -12,6 +13,7 @@ function renderProse(container, rawText) {
   for (const host of container.querySelectorAll("[data-card-src]")) cardPaint(host)
   for (const host of container.querySelectorAll("[data-html-src]")) htmlPaint(host)
   for (const host of container.querySelectorAll("[data-mermaid-src]")) mermaidPaint(host)
+  for (const host of container.querySelectorAll("[data-preview-src]")) previewPaint(host)
 }
 
 const PROSE_VOID_TAGS = new Set([
@@ -89,6 +91,7 @@ function prosePaint(nodes) {
   for (const host of proseHosts(nodes, "data-card-src")) cardPaint(host)
   for (const host of proseHosts(nodes, "data-html-src")) htmlPaint(host)
   for (const host of proseHosts(nodes, "data-mermaid-src")) mermaidPaint(host)
+  for (const host of proseHosts(nodes, "data-preview-src")) previewPaint(host)
 }
 
 function prosePatch(container, html) {

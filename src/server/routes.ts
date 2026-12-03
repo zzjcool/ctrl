@@ -23,6 +23,7 @@ import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
+import { PREVIEW_PATH, handlePreviewRoute } from "./preview-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
 import {
   errorMessage,
@@ -132,6 +133,7 @@ export async function handleApiRequest(
       await handleDiagnosticsRoute(response, ctx, url, method)
       return true
     }
+    if (url.pathname === PREVIEW_PATH) return await handlePreviewRoute(response, url, method, ctx)
 
     if (segments[0] === "api" && segments[1] === "jobs") {
       await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "")

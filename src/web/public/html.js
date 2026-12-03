@@ -233,7 +233,12 @@ export function htmlSandboxOk(value) {
 export function htmlPaint(host) {
   if (!host || typeof host.getAttribute !== "function") return null
   if (!host.hasAttribute(HTML_SRC)) return null
-  const checked = htmlParse(String(host.getAttribute(HTML_SRC) ?? ""))
+  return htmlMount(host, String(host.getAttribute(HTML_SRC) ?? ""))
+}
+
+export function htmlMount(host, source) {
+  if (!host || typeof host.getAttribute !== "function") return null
+  const checked = htmlParse(String(source ?? ""))
   if (!checked.ok) {
     htmlDegrade(host, checked.note)
     return null

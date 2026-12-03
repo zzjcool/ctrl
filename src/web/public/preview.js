@@ -1,0 +1,219 @@
+import { htmlMount } from "./html.js"
+import { iconMarkup } from "./icons.js"
+import { previewParse } from "./markdown.js"
+
+const PREVIEW_SRC = "data-preview-src"
+const PREVIEW_STATE = "data-preview-state"
+const PREVIEW_PATHS = "data-preview-paths"
+const PREVIEW_PATH = "data-preview-path"
+const PREVIEW_CARD = "preview-card"
+const PREVIEW_PANEL = "preview-panel"
+const PREVIEW_BODY = "preview-panel-body"
+const PREVIEW_NAME = "preview-panel-name"
+const PREVIEW_BACK = "preview-back"
+const PREVIEW_RELOAD = "preview-reload"
+const PREVIEW_REQUEST = "/api/preview?path="
+const PREVIEW_OPEN_LABEL = "预览"
+const PREVIEW_RETRY_LABEL = "重试"
+const PREVIEW_LOADING = "加载中"
+const PREVIEW_OPEN_CLASS = "is-open"
+const PREVIEW_FAILED = "取不到文件："
+const PREVIEW_NETWORK = "网络错误"
+
+let previewListening = null
+let previewTrigger = null
+let previewFile = ""
+let previewSeq = 0
+
+function previewWindow() {
+  return typeof window === "undefined" ? null : window
+}
+
+function previewDocument() {
+  const win = previewWindow()
+  return win && win.document ? win.document : typeof document === "undefined" ? null : document
+}
+
+function previewElement(doc, id) {
+  return doc && typeof doc.getElementById === "function" ? (doc.getElementById(id) ?? null) : null
+}
+
+export function previewName(file) {
+  const parts = String(file ?? "").split("/").filter((part) => part !== "")
+  return parts.length === 0 ? "" : parts[parts.length - 1]
+}
+
+export function previewRequest(file) {
+  return PREVIEW_REQUEST + encodeURIComponent(previewName(file))
+}
+
+function previewText(value) {
+  const text = String(value ?? "")
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+}
+
+function previewCard(doc, file) {
+  const card = doc.createElement("button")
+  card.className = PREVIEW_CARD
+  card.setAttribute("type", "button")
+  card.setAttribute(PREVIEW_PATH, file)
+  card.setAttribute("title", file)
+  card.innerHTML =
+    iconMarkup("file", "preview-icon") +
+    `<span class="preview-file">${previewText(previewName(file))}</span>` +
+    `<span class="preview-open">${PREVIEW_OPEN_LABEL}</span>` +
+    iconMarkup("chevron-right", "preview-chevron")
+  return card
+}
+
+export function previewPaint(host) {
+  if (!host || typeof host.getAttribute !== "function" || typeof host.hasAttribute !== "function") return null
+  if (!host.hasAttribute(PREVIEW_SRC)) return null
+  const source = String(host.getAttribute(PREVIEW_SRC) ?? "")
+  if (host.getAttribute(PREVIEW_PATHS) === source) return null
+  const checked = previewParse(source)
+  if (!checked.ok) {
+    host.setAttribute(PREVIEW_STATE, "invalid")
+    return null
+  }
+  const doc = host.ownerDocument ?? previewDocument()
+  if (!doc || typeof doc.createElement !== "function") return null
+  const box = doc.createElement("div")
+  box.className = "preview-cards"
+  for (const file of checked.paths) box.appendChild(previewCard(doc, file))
+  const code = typeof host.querySelector === "function" ? host.querySelector("pre") : null
+  if (code && typeof host.replaceChild === "function") host.replaceChild(box, code)
+  else if (typeof host.appendChild === "function") host.appendChild(box)
+  else return null
+  host.setAttribute(PREVIEW_STATE, "ok")
+  host.setAttribute(PREVIEW_PATHS, source)
+  previewListen()
+  return box
+}
+
+function previewStatus(doc, body, text, retry) {
+  body.replaceChildren()
+  const line = doc.createElement("p")
+  line.className = "preview-status"
+  line.setAttribute("role", "status")
+  line.textContent = text
+  body.appendChild(line)
+  if (retry !== true) return line
+  const button = doc.createElement("button")
+  button.className = "preview-retry"
+  button.setAttribute("type", "button")
+  button.textContent = PREVIEW_RETRY_LABEL
+  button.addEventListener("click", () => {
+    void previewLoad(doc, previewFile, previewSeq)
+  })
+  body.appendChild(button)
+  return line
+}
+
+async function previewLoad(doc, file, seq) {
+  const body = previewElement(doc, PREVIEW_BODY)
+  if (!body || typeof body.replaceChildren !== "function") return null
+  previewStatus(doc, body, PREVIEW_LOADING, false)
+  let response
+  try {
+    response = await fetch(previewRequest(file))
+  } catch {
+    if (seq === previewSeq) previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+    return null
+  }
+  if (seq !== previewSeq) return null
+  if (!response || response.ok !== true) {
+    const status = response && Number.isFinite(response.status) ? response.status : 0
+    previewStatus(doc, body, PREVIEW_FAILED + status, true)
+    return null
+  }
+  const source = await response.text().catch(() => null)
+  if (seq !== previewSeq) return null
+  if (source === null) {
+    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+    return null
+  }
+  body.replaceChildren()
+  const host = doc.createElement("div")
+  host.className = "preview-doc"
+  body.appendChild(host)
+  return htmlMount(host, source)
+}
+
+export function openPreview(file, trigger) {
+  const doc = previewDocument()
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  if (!doc || !panel) return null
+  const path = String(file ?? "").trim()
+  if (previewTrigger && previewTrigger !== trigger) previewTrigger.setAttribute("aria-expanded", "false")
+  previewTrigger = trigger ?? null
+  if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
+  previewFile = path
+  previewSeq += 1
+  const seq = previewSeq
+  panel.hidden = false
+  panel.setAttribute("aria-hidden", "false")
+  const label = previewElement(doc, PREVIEW_NAME)
+  if (label) label.textContent = previewName(path)
+  const win = doc.defaultView ?? previewWindow()
+  const show = () => panel.classList.add(PREVIEW_OPEN_CLASS)
+  if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(show)
+  else show()
+  previewListen()
+  return previewLoad(doc, path, seq)
+}
+
+export function closePreview() {
+  const doc = previewDocument()
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  previewSeq += 1
+  previewFile = ""
+  if (panel) {
+    panel.classList.remove(PREVIEW_OPEN_CLASS)
+    panel.hidden = true
+    panel.setAttribute("aria-hidden", "true")
+  }
+  const body = previewElement(doc, PREVIEW_BODY)
+  if (body && typeof body.replaceChildren === "function") body.replaceChildren()
+  const trigger = previewTrigger
+  previewTrigger = null
+  if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
+  if (trigger && typeof trigger.focus === "function") trigger.focus()
+  return trigger
+}
+
+export function previewClick(event) {
+  const target = event ? event.target : null
+  if (!target || typeof target.closest !== "function") return false
+  const card = target.closest(`.${PREVIEW_CARD}`)
+  if (!card || typeof card.getAttribute !== "function") return false
+  const file = String(card.getAttribute(PREVIEW_PATH) ?? "")
+  if (file === "") return false
+  openPreview(file, card)
+  return true
+}
+
+export function previewKeydown(event) {
+  if (!event || event.key !== "Escape") return false
+  const doc = previewDocument()
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  if (!panel || panel.hidden) return false
+  if (event.cancelable) event.preventDefault()
+  closePreview()
+  return true
+}
+
+function previewListen() {
+  const doc = previewDocument()
+  if (!doc || previewListening === doc || typeof doc.addEventListener !== "function") return
+  previewListening = doc
+  doc.addEventListener("click", previewClick)
+  doc.addEventListener("keydown", previewKeydown)
+  const back = previewElement(doc, PREVIEW_BACK)
+  if (back && typeof back.addEventListener === "function") back.addEventListener("click", () => closePreview())
+  const reload = previewElement(doc, PREVIEW_RELOAD)
+  if (!reload || typeof reload.addEventListener !== "function") return
+  reload.addEventListener("click", () => {
+    if (previewFile !== "") void previewLoad(doc, previewFile, previewSeq)
+  })
+}
