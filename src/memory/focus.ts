@@ -520,7 +520,7 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
   const outcome = ticketOutcome(input)
-  if (outcome === undefined) return undefined
+  if (outcome === undefined || (outcome.state === "blocked" && (item.evidence ?? []).some((entry) => evidenceText(entry).startsWith("applied:")))) return undefined
   const evidence = mergeTicketEvidence(item.evidence, [
     { kind: "job", id: input.jobId },
     ...(outcome.detail === "" ? [] : [outcome.detail]),

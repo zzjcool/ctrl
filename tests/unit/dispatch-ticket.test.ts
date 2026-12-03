@@ -210,6 +210,41 @@ test("a ticket parked by a failed exit forgets the park once a retry settles gre
   }
 })
 
+test("a failed worker does not reopen a focus item that already carries applied evidence", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const merged = upsertFocus(db, {
+      id: "foc-merged",
+      text: "已经合入的票",
+      state: "doing",
+      accept: "worker 失败也别打回",
+      evidence: ["applied:abc123"],
+    })
+    const before = getFocus(db, merged.id)
+    const settled = settleDispatchTicket(db, { focusId: merged.id, jobId: JOB_ID, state: "killed", signal: "SIGTERM" })
+    assert.equal(settled, undefined, "the applied evidence pins the ticket, a kill never reopens it")
+    const afterItem = getFocus(db, merged.id)
+    assert.equal(afterItem?.state, "doing", "the ticket stays where the merge left it")
+    assert.deepEqual(afterItem?.evidence, before?.evidence, "no evidence entry is appended")
+    assert.equal(afterItem?.why, undefined, "no park reason is written")
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed worker still blocks a focus item without applied evidence", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, { task: "还没合入的票", source: "chat" })
+    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "killed", signal: "SIGTERM" })
+    assert.equal(settled?.state, "blocked", "without applied evidence a killed worker still parks the ticket")
+    assert.match(settled?.why ?? "", /被终止/u, "the why says the worker was terminated")
+    assert.equal(getFocus(db, ticket.id)?.state, "blocked", "the park is what the row reads back")
+  } finally {
+    db.close()
+  }
+})
+
 test("settling twice changes nothing and never overwrites a status the user set", () => {
   const db = openMemoryDb(":memory:")
   try {
