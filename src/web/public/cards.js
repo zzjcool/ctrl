@@ -80,7 +80,6 @@ function createCard(name) {
 
   const details = document.createElement("details")
   details.className = "tool-out disclosure"
-  details.hidden = true
   const summary = document.createElement("summary")
   summary.className = "disclosure-label disclosure-head"
   summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
@@ -147,7 +146,6 @@ function createJobCard(name) {
 
   const details = document.createElement("details")
   details.className = "tool-out disclosure"
-  details.hidden = true
   const summary = document.createElement("summary")
   summary.className = "disclosure-label disclosure-head"
   summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
@@ -278,7 +276,6 @@ function finishJobCall(card, data, ts) {
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.pre.textContent = output.trim() ? output : "（无输出）"
   card.pre.classList.toggle("is-empty", !output.trim())
-  card.details.hidden = false
 
   if (!card.jobId) {
     const ok = !data || data.ok !== false
@@ -336,7 +333,6 @@ function finishCard(card, data, ts) {
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.pre.textContent = output.trim() ? output : "（无输出）"
   card.pre.classList.toggle("is-empty", !output.trim())
-  card.details.hidden = false
 }
 
 function fileLabel(file) {
