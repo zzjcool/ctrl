@@ -1,4 +1,5 @@
 import { refreshFocus } from "./focus.js"
+import { startObserve, stopObserve } from "./observe.js"
 import { closePreview } from "./preview.js"
 
 const WORK_ID = "work"
@@ -14,9 +15,9 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const WORK_CLOSE_IDS = ["work-close", "work-back"]
 
-export const WORK_NAMES = ["focus", "worker", "changes", "memory"]
+export const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe"]
 
-const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memory: "记忆" }
+const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memory: "记忆", observe: "观测" }
 
 let wired = false
 let home = null
@@ -115,6 +116,8 @@ export function openWork(name) {
     page.classList.add(PAGE_HAS_WORK)
   }
   markRows(name)
+  if (name === "observe") startObserve()
+  else stopObserve()
   if (name === "focus") void refreshFocus()
   return true
 }
@@ -122,6 +125,7 @@ export function openWork(name) {
 export function closeWork() {
   const work = byId(WORK_ID)
   const page = pageRoot()
+  stopObserve()
   unmountPhone()
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)

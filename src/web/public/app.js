@@ -22,6 +22,7 @@ import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
 import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
+import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, streamingText, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardFor, createJobCard, fillJobCall, imageThumb, registerJob, resultInto, callInto, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
@@ -2794,4 +2795,12 @@ export const __testOnly = {
   MERMAID_CDN,
   RAIL_KEY,
   RAIL_HIDDEN,
+  OBSERVE_API,
+  OBSERVE_POLL_MS,
+  observeView,
+  readObserve,
+  renderObserve,
+  refreshObserve,
+  startObserve,
+  stopObserve,
 }
