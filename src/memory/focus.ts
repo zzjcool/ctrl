@@ -270,7 +270,6 @@ export interface FocusItem {
   text: string
   state: FocusState
   updatedAt: string
-
   evidence?: FocusEvidence[]
 
   parent?: string
@@ -293,13 +292,13 @@ export interface FocusItem {
   schedule?: string
 
   repo?: string
-
   attempts?: number
 }
 
 export interface ListFocusOptions {
   includeDone?: boolean
-  limit?: number
+  states?: readonly FocusState[]
+  limit?: number | "all"
 }
 
 export interface ListFocusForPromptOptions {
@@ -645,8 +644,8 @@ export function isStale(item: FocusItem, now: Date = new Date()): boolean {
 }
 
 export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusItem[] {
-  const includeDone = opts.includeDone === true
-  const limit = clampLimit(opts.limit)
+  const includeDone = opts.includeDone === true || opts.states !== undefined
+  const limit = opts.limit === "all" ? undefined : clampLimit(opts.limit)
   const rows = timed("focus.list", () =>
     includeDone
       ? db.prepare("SELECT * FROM focus").all()
@@ -654,6 +653,7 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
   ) as unknown[]
   return rows
     .map(mapRow)
+    .filter((item) => opts.states === undefined || opts.states.includes(item.state))
     .sort(
       (a, b) =>
         FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||

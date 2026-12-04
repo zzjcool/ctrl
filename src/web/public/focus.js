@@ -9,6 +9,8 @@ const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FETCH_LIMIT = 50
+const FOCUS_OPEN_STATES = "open,doing,blocked,review"
+const FOCUS_FINISHED_STATES = "done,dropped"
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
 
 function isFocusFinished(item) {
@@ -347,9 +349,17 @@ async function refreshFocus() {
   if (focusBusy) return false
   focusBusy = true
   try {
-    const items = readFocus(await request(`${FOCUS_API}?all=1&limit=${FOCUS_FETCH_LIMIT}`))
-    if (!items) return false
-    state.focus = items
+    const [openReply, finishedReply] = await Promise.all([
+      request(`${FOCUS_API}?state=${FOCUS_OPEN_STATES}&limit=all`),
+      request(`${FOCUS_API}?state=${FOCUS_FINISHED_STATES}&limit=${FOCUS_FETCH_LIMIT}`),
+    ])
+    const open = readFocus(openReply)
+    const finished = readFocus(finishedReply)
+    if (!open || !finished) return false
+    const byId = new Map()
+    for (const item of open) byId.set(item.id, item)
+    for (const item of finished) byId.set(item.id, item)
+    state.focus = [...byId.values()].sort(compareFocus)
     state.focusLoaded = true
     state.focusError = false
     renderFocus()
@@ -490,4 +500,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
