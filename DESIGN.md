@@ -69,7 +69,9 @@ in the commit message — do not quietly break it.
    `grid-column: 3`, so the preview panel stays that element's own second column (§11) and opening a
    preview never moves the work column. `--work` is `0px` while the page carries no column and
    `440px` under `.page.has-work`; a closed column costs no track, and a zero-width column paints
-   nothing and never scrolls the page.
+   nothing and never scrolls the page. While a preview collapses the track the column leaves the
+   grid in the same rule, so the hairline it would otherwise paint on the conversation's left edge
+   leaves with it.
    Width is exclusive below 1720px: opening the work column closes an open preview first, and the
    two never paint together — four columns are only allowed where the conversation keeps its 400px
    floor (320 rail + 440 work + 400 chat + 560 preview = 1720). Below that one of the two side

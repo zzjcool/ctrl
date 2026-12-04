@@ -132,7 +132,7 @@
   --fail-line: var(--line-strong);
   --radius: var(--radius-sm);
 
-  --space-gutter: max(var(--space-5), calc((100vw - var(--rail) - var(--content-max)) / 2));
+  --space-gutter: max(var(--space-5), calc((100% - var(--content-max)) / 2));
   --content-max: 720px;
   --rail-full: 320px;
   --rail: var(--rail-full); --work: 0px; --pane: 560px;
