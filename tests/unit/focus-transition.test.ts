@@ -8,7 +8,9 @@ import {
   FocusError,
   completeFocus,
   getFocus,
+  listFocus,
   transitionFocus,
+  upsertFocus,
   upsertFocusStrict,
 } from "../../src/memory/focus.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
@@ -143,7 +145,35 @@ test("focus_set goes through the same machine as the rest of the tooling", async
   }
 })
 
-test("every state-changing path in focus.ts and focus_set funnels through transitionFocus", () => {
+test("a twin reuse cannot skip the transition table", () => {
+  const opened = db()
+  try {
+    review(opened)
+    const skipped = codeOf(() => upsertFocus(opened, { text: "活干完了等复核", state: "doing" }))
+    assert.equal(skipped.code, "illegal-transition", skipped.message)
+    assert.match(String(skipped.message), /from review to doing/u)
+    assert.equal(getFocus(opened, "foc-review")?.state, "review", "the refused write leaves the twin where it was")
+    assert.equal(listFocus(opened, { limit: "all" }).length, 1, "and opens no second row either")
+  } finally {
+    opened.close()
+  }
+})
+
+test("focus_set cannot walk a twin past the table either", async () => {
+  const opened = db()
+  try {
+    review(opened)
+    const tool = createFocusSetTool({ db: opened })
+    const skipped = await tool.execute({ text: " 活干完了等复核 ", state: "doing" }, context)
+    assert.match(String(skipped.output), /cannot move focus foc-review from review to doing/u, String(skipped.output))
+    assert.equal(getFocus(opened, "foc-review")?.state, "review")
+    assert.equal(listFocus(opened, { limit: "all" }).length, 1)
+  } finally {
+    opened.close()
+  }
+})
+
+test("every state-changing path in focus.ts and focus_set goes through the one guarded writer", () => {
   const source = readFileSync(path.join(repoRoot, "src/memory/focus.ts"), "utf8")
   const tools = readFileSync(path.join(repoRoot, "src/memory/tools.ts"), "utf8")
   const body = (name: string): string => {
@@ -157,6 +187,13 @@ test("every state-changing path in focus.ts and focus_set funnels through transi
     assert.match(body(name), /transitionFocus\(/u, `${name} must go through transitionFocus`)
   }
   assert.match(body("reconcileTickets"), /writeReconciledTicket\(/u, "reconcileTickets writes through the same funnel")
-  assert.match(tools, /transitionFocus/u, "focus_set routes its updates through transitionFocus")
+  assert.match(tools, /writeFocus/u, "focus_set routes its writes through the funnel")
+  assert.equal(tools.includes("upsertFocus"), false, "focus_set never reaches around the funnel")
   assert.equal(source.includes("UPDATE focus SET state"), false, "no raw state write is left in focus.ts")
+  assert.equal(source.split("updateFocusRow(").length - 1, 1, "one guarded writer owns the state column")
+  assert.equal(source.split("insertFocusRow(").length - 1, 1, "one guarded writer owns a new row")
+  for (const name of ["transitionFocus", "upsertFocus"]) {
+    assert.match(body(name), /writeFocus\(/u, `${name} hands the row to writeFocus`)
+  }
+  assert.match(body("updateExistingFocus"), /updateFocusRow\(/u, "the update leg writes the row")
 })

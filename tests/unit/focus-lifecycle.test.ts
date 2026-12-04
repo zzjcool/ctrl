@@ -14,6 +14,7 @@ import {
   listFocusForPrompt,
   openFocusCount,
   upsertFocus,
+  writeFocus,
   upsertFocusStrict,
   type FocusItem,
   type FocusSyncOrigin,
@@ -467,19 +468,32 @@ function focusRowCount(db: DatabaseSync): number {
 test("the same text in another shape reuses the row instead of adding one", () => {
   const db = fresh()
   try {
-    const first = upsertFocus(db, { text: "Ship the Focus panel.", state: "doing", evidence: ["tsc"] })
-    const second = upsertFocus(db, {
+    const created = writeFocus(db, { text: "Ship the Focus panel.", state: "doing", evidence: ["tsc"] })
+    assert.equal(created.outcome, "created", "the first shape has no twin to reuse")
+    const first = created.item
+    const reused = writeFocus(db, {
       text: "  ship   THE focus panel",
       state: "blocked",
       evidence: ["tsc", "npm test"],
       why: "等评审",
+      system: true,
+      systemReason: "lifecycle test reuses a twin",
     })
+    assert.equal(reused.outcome, "reused-name", "the same words in another shape are the same row")
+    assert.equal(reused.item.parent, undefined, "reusing a twin never invents a parent")
+    const second = reused.item
     assert.equal(second.id, first.id)
     assert.equal(second.text, "ship   THE focus panel")
     assert.deepEqual(second.evidence, ["tsc", "npm test"])
     assert.equal(second.why, "等评审")
 
-    const third = upsertFocus(db, { text: "ＳＨＩＰ　ＴＨＥ　ＦＯＣＵＳ　ＰＡＮＥＬ。", state: "open", accept: "面板可见" })
+    const third = writeFocus(db, {
+      text: "ＳＨＩＰ　ＴＨＥ　ＦＯＣＵＳ　ＰＡＮＥＬ。",
+      state: "open",
+      accept: "面板可见",
+      system: true,
+      systemReason: "lifecycle test reopens a twin",
+    }).item
     assert.equal(third.id, first.id)
     assert.equal(third.state, "open")
     assert.equal(third.accept, "面板可见")
@@ -495,8 +509,9 @@ test("a finished item is not reused when the same task is mentioned again", () =
   const db = fresh()
   try {
     const done = upsertFocus(db, { text: "发布 0.1", state: "done", evidence: ["tag"] })
-    const again = upsertFocus(db, { text: "发布 0.1", state: "open", accept: "上线" })
-    assert.notEqual(again.id, done.id)
+    const again = writeFocus(db, { text: "发布 0.1", state: "open", accept: "上线" })
+    assert.equal(again.outcome, "created", "a settled row is never a twin, so the same words open a new one")
+    assert.notEqual(again.item.id, done.id)
     assert.equal((getFocus(db, done.id) as FocusItem).state, "done")
     assert.equal(focusRowCount(db), 2)
   } finally {

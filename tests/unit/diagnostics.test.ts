@@ -8,10 +8,13 @@ import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { openMemoryDb, writeMeta } from "../../src/memory/db.ts"
 import { listFocus } from "../../src/memory/focus.ts"
+import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { createProposal, updateProposal } from "../../src/memory/proposals.ts"
 import {
   DEFAULT_DIAGNOSTICS_THRESHOLDS,
+  DIAGNOSTICS_CHECKUP_META_KEY,
   checkupDate,
+  checkupFocusKey,
   evaluateDiagnosticsThresholds,
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
@@ -411,6 +414,20 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     assert.match(focus[0]?.text ?? "", /^体检异常: dreams\.consecutiveFailures /u)
     assert.match(focus[0]?.accept ?? "", /dreams\.consecutiveFailures/u)
     assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=4/u)
+    const dayKey = checkupFocusKey("dreams.consecutiveFailures", checkupDate(NOW))
+    assert.equal(findFocusByKey(db, dayKey)?.id, first.createdFocusIds[0], "the ticket is named by metric and day")
+    writeMeta(db, DIAGNOSTICS_CHECKUP_META_KEY, "2000-01-01")
+    const rerun = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: NOW,
+      thresholds,
+    })
+    assert.equal(rerun.ran, true, "the same day runs again once the day marker is gone")
+    assert.deepEqual(rerun.createdFocusIds, first.createdFocusIds, "the day key reuses the row it opened")
+    assert.equal(listFocus(db, { limit: 50 }).length, 1)
     const second = await runDailyCheckup({
       db,
       agentHome: home,

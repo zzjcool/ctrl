@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
+import { getFocus, listFocus, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
 import { syncFocusOnClosed } from "../../src/memory/proposal-focus.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalReason } from "../../src/memory/proposals.ts"
@@ -15,7 +15,9 @@ import {
   isSelfHealableReason,
   proposalRetryDepth,
   retryTicketFocus,
+  selfHealTicketKey,
 } from "../../src/memory/self-heal.ts"
+import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { syncFailedProposalFocus } from "../../src/server/server.ts"
 
 const NOW = new Date("2026-05-04T12:00:00.000Z")
@@ -94,6 +96,22 @@ test("a non-flaky verification failure opens a retry: 1/3 self-edit ticket", () 
     assert.deepEqual(ticket.evidence ?? [], [], "the parent proposal id never leaks into evidence")
     assert.equal(getFocus(db, "foc-owner")?.state, "blocked", "the owning focus stays parked")
     assert.equal(proposalRetryDepth(db, "20260504-120000"), 0)
+  } finally {
+    db.close()
+  }
+})
+
+test("a retry ticket is named by its proposal key, and the same failure never opens a second one", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seedFocus(db, "foc-keyed")
+    const proposal = failed(db, "20260504-130000", "foc-keyed", "verification_failed")
+    const outcome = handleSelfHealOnFailure(db, proposal, "verification did not pass")
+    assert.ok(outcome !== undefined)
+    assert.equal(findFocusByKey(db, selfHealTicketKey("20260504-130000"), "foc-keyed")?.id, outcome.focusId)
+    const again = handleSelfHealOnFailure(db, proposal, "verification did not pass")
+    assert.equal(again, undefined, "the same proposal waits on the retry it already opened")
+    assert.equal(listFocus(db, { limit: "all" }).length, 2, "the owning focus plus one retry ticket")
   } finally {
     db.close()
   }

@@ -14,6 +14,7 @@ import {
   attachTicketJob,
   backfillDispatchTickets,
   backfillTicketId,
+  backfillTicketKey,
   claimTicketForDispatch,
   closeTicketUnstarted,
   getFocus,
@@ -25,6 +26,7 @@ import {
   upsertFocus,
 } from "../../src/memory/focus.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
+import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { pumpableState, schedulableState } from "../../src/server/scheduler.ts"
 import { createSchedulerDispatch, settleJobFocus } from "../../src/server/server.ts"
@@ -434,6 +436,43 @@ test("backfill opens one ticket per running job, never for history, and never tw
   }
 })
 
+test("a backfill ticket is named by its job key, so two jobs with one task stay two tickets", () => {
+  const home = scratchDir("ctrl-ticket-backfill-key-")
+  const db = openMemoryDb(":memory:")
+  const FIRST = "20261130T111010Z-key001"
+  const SECOND = "20261130T111011Z-key002"
+  try {
+    const done = backfillDispatchTickets({
+      db,
+      agentHome: home,
+      jobs: [
+        { id: FIRST, task: "同一句话的活", state: "running" as const },
+        { id: SECOND, task: "同一句话的活", state: "running" as const },
+      ],
+    })
+    assert.deepEqual(
+      done.map((entry) => entry.id),
+      [backfillTicketId(FIRST), backfillTicketId(SECOND)],
+      "the ticket id follows the job, not the task text",
+    )
+    assert.equal(listFocus(db, { includeDone: true }).length, 2, "the same words from two jobs are two tickets")
+    assert.equal(findFocusByKey(db, backfillTicketKey(FIRST))?.id, backfillTicketId(FIRST))
+    assert.equal(findFocusByKey(db, backfillTicketKey(SECOND))?.id, backfillTicketId(SECOND))
+    const again = backfillDispatchTickets({
+      db,
+      agentHome: home,
+      jobs: [
+        { id: FIRST, task: "同一句话的活", state: "running" as const },
+        { id: SECOND, task: "同一句话的活", state: "running" as const },
+      ],
+    })
+    assert.deepEqual(again, [], "the second backfill run opens nothing")
+    assert.equal(listFocus(db, { includeDone: true }).length, 2)
+  } finally {
+    db.close()
+  }
+})
+
 test("the job api always exposes focusId and legacy jobs say null", () => {
   const legacy = {
     id: JOB_ID,
@@ -458,6 +497,23 @@ test("the ticket text is the first task line, cut at 200 characters", () => {
   assert.equal(ticketText("\n\n第一行\n第二行"), "第一行")
   assert.equal(ticketText("   "), "")
   assert.equal(ticketText("字".repeat(500)).length, 200)
+})
+
+test("a dispatch ticket that lands on a parked twin moves it and keeps its last park note", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, { task: "派出去的活失败了", source: "chat" })
+    attachTicketJob(db, { focusId: ticket.id, jobId: JOB_ID })
+    const parked = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "exited", code: 3 })
+    assert.equal(parked?.state, "blocked")
+    const again = openDispatchTicket(db, { task: "派出去的活失败了", source: "chat" })
+    assert.equal(again.id, ticket.id, "the parked row is the same thing, so it is reused")
+    assert.equal(again.state, "doing", "blocked -> doing is a legal move for a system writer")
+    assert.match(again.why ?? "", /exit=3/u, "the stale park note stays until the new run settles")
+    assert.deepEqual(again.blockedBy, [{ kind: "job", id: JOB_ID }], "the old job ref stays put too")
+  } finally {
+    db.close()
+  }
 })
 
 test("an unstarted dispatch is blocked instead of pretending to run", () => {

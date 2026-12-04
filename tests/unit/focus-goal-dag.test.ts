@@ -193,7 +193,7 @@ test("the focus_set tool carries kind and schedule and rejects a schedule it can
       { text: "目标：把 DAG 拆出来", accept: "子任务全清", kind: "goal", schedule: "every 30m" },
       CONTEXT,
     )
-    assert.match(String(created.output), /^\[open\] /u)
+    assert.match(String(created.output), /^已新建：\[open\] /u)
     const id = String(created.output).split(" ")[1] as string
     const stored = getFocus(db, id) as FocusItem
     assert.equal(stored.kind, "goal")

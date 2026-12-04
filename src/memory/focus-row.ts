@@ -133,6 +133,12 @@ export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
   db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
 }
 
+export function isDuplicateFocusKey(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : ""
+  if (!message.includes("UNIQUE constraint failed")) return false
+  return message.includes("focus_key") || message.includes("focus.key")
+}
+
 export function hasParentProposalColumn(db: DatabaseSync): boolean {
   if (parentProposalDbs.has(db)) return true
   try {

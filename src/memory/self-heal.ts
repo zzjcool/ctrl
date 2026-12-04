@@ -17,6 +17,10 @@ export const SELF_HEAL_EXHAUSTED_SYSTEM_REASON = "self-heal retry budget exhaust
 
 export const SELF_HEAL_EXHAUSTED_NOTE = "needs-human: self-heal exhausted (3/3)"
 
+export function selfHealTicketKey(proposalId: string): string {
+  return `heal/${proposalId}`
+}
+
 export const SELF_HEAL_REASONS: readonly ProposalReason[] = ["verification_failed", ...POST_BOOT_REASONS]
 
 export type SelfHealAction = "retry" | "parked"
@@ -87,6 +91,7 @@ export function handleSelfHealOnFailure(
     text: retryText(proposal, retry, detail),
     state: "open",
     parent: owning.id,
+    key: selfHealTicketKey(proposal.id),
     parentProposalId: proposal.id,
     dispatchKind: SELF_HEAL_DISPATCH_KIND,
     source: SELF_HEAL_SOURCE,

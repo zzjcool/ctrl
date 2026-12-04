@@ -405,6 +405,28 @@ test("clearing blocked_by is refused without evidence and recorded with it", asy
   }
 })
 
+test("the panel says whether it created the row, reused a key or reused a name", async () => {
+  const h = harness()
+  try {
+    const created = await postFocus(h, { text: "面板新建的事", accept: "面板能看到" })
+    assert.equal(created.status, 200, JSON.stringify(created.json))
+    assert.equal(created.json.outcome, "created")
+    const named = await postFocus(h, { text: "  面板新建的事。", accept: "面板能看到" })
+    assert.equal(named.json.outcome, "reused-name")
+    assert.equal(named.json.item.id, created.json.item.id)
+    const keyed = await postFocus(h, { text: "按 key 命名的事", key: "panel-key" })
+    assert.equal(keyed.json.outcome, "created")
+    const again = await postFocus(h, { text: "按 key 命名的事换了个说法", key: "panel-key" })
+    assert.equal(again.json.outcome, "reused-key")
+    assert.equal(again.json.item.id, keyed.json.item.id)
+    const updated = await postFocus(h, { id: created.json.item.id, state: "doing", evidence: ["开工了"] })
+    assert.equal(updated.json.outcome, "updated")
+    assert.equal(updated.json.item.state, "doing")
+  } finally {
+    h.close()
+  }
+})
+
 test("blocked without blocked_by is refused and stores nothing", async () => {
   const h = harness()
   try {
