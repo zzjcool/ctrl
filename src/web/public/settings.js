@@ -1,6 +1,7 @@
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { SETTINGS_API } from "./constants.js"
 import { el } from "./web-utils.js"
+import { iconMarkup } from "./icons.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
 
@@ -109,63 +110,96 @@ function renderSettingsFeedback() {
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
 
-const SETTING_NOTES_PHONE = "(max-width: 900px)"
+const SETTING_HELP_LABEL = "说明"
 
-let settingsNotesRows = []
+let settingsHelpRows = []
 
-function settingsNotesPhone() {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia(SETTING_NOTES_PHONE).matches
+let settingsHelpBound = false
+
+function settingsHelpSync() {
+  for (const entry of settingsHelpRows) entry.sync()
 }
 
-function settingNotesClips(text) {
-  const scroll = text.scrollHeight
-  const client = text.clientHeight
-  if (typeof scroll !== "number" || typeof client !== "number") return true
-  if (scroll <= 0 || client <= 0) return true
-  return scroll > client + 1
-}
-
-function settingsNotesFit() {
-  const phone = settingsNotesPhone()
-  for (const entry of settingsNotesRows) {
-    if (phone && entry.mounted !== "notes") {
-      entry.wrap.append(entry.toggle)
-      entry.mounted = "notes"
-    } else if (!phone && entry.mounted === "notes" && typeof entry.meta.insertBefore === "function") {
-      entry.meta.insertBefore(entry.toggle, entry.meta.children[0] ?? null)
-      entry.mounted = "meta"
-    }
-    entry.sync()
+function settingsHelpClose() {
+  let closed = false
+  for (const entry of settingsHelpRows) {
+    if (state.settingsNotesOpen[entry.key] !== true) continue
+    state.settingsNotesOpen[entry.key] = false
+    closed = true
   }
+  if (closed) settingsHelpSync()
 }
 
-function settingNotesEl(setting, toggle, meta) {
-  const wrap = el("div", "setting-notes-wrap")
-  const text = el("p", "setting-notes")
+function settingsHelpDismiss(event) {
+  const target = event ? event.target : null
+  if (target === null || target === undefined) {
+    settingsHelpClose()
+    return
+  }
+  for (const entry of settingsHelpRows) {
+    if (entry.toggle.contains(target) || entry.wrap.contains(target)) return
+  }
+  settingsHelpClose()
+}
+
+function settingsHelpKey(event) {
+  if (event && event.key === "Escape") settingsHelpClose()
+}
+
+function settingsHelpBind(body) {
+  if (settingsHelpBound || !body || typeof body.addEventListener !== "function") return
+  settingsHelpBound = true
+  body.addEventListener("pointerdown", settingsHelpDismiss)
+  body.addEventListener("keydown", settingsHelpKey)
+}
+
+function settingsHelpOpen(key) {
+  for (const entry of settingsHelpRows) state.settingsNotesOpen[entry.key] = entry.key === key
+  settingsHelpSync()
+}
+
+function settingHelpEl(setting) {
+  const id = `setting-notes-${setting.key}`
   const notes = String(setting.notes ?? "").trim()
+  const wrap = el("div", "setting-notes-wrap")
+  wrap.setAttribute("id", id)
+  const text = el("p", "setting-notes")
   text.textContent = notes
-  const sync = () => {
-    const open = state.settingsNotesOpen[setting.key] === true
-    if (settingsNotesPhone()) {
-      wrap.hidden = notes === ""
-      text.classList.toggle("is-open", open)
-      toggle.hidden = notes === "" || !(open || settingNotesClips(text))
-    } else {
-      wrap.hidden = !open
-      toggle.hidden = notes === ""
-    }
-    toggle.textContent = open ? "收起" : "详情"
-    toggle.setAttribute("aria-expanded", open ? "true" : "false")
-  }
-  toggle.addEventListener("click", () => {
-    state.settingsNotesOpen[setting.key] = state.settingsNotesOpen[setting.key] !== true
-    sync()
-  })
   wrap.append(text)
-  settingsNotesRows.push({ wrap, text, toggle, meta, mounted: "meta", sync })
+
+  const more = el("button", "setting-more")
+  more.type = "button"
+  more.hidden = notes === ""
+  more.setAttribute("aria-label", SETTING_HELP_LABEL)
+  more.setAttribute("title", SETTING_HELP_LABEL)
+  more.setAttribute("aria-describedby", id)
+  more.setAttribute("aria-expanded", "false")
+  more.innerHTML = iconMarkup("help")
+
+  const sync = () => {
+    const open = notes !== "" && state.settingsNotesOpen[setting.key] === true
+    wrap.hidden = !open
+    more.setAttribute("aria-expanded", open ? "true" : "false")
+  }
+
+  let pressed = false
+  more.addEventListener("pointerdown", () => {
+    pressed = true
+  })
+  more.addEventListener("focus", () => {
+    if (pressed) {
+      pressed = false
+      return
+    }
+    settingsHelpOpen(setting.key)
+  })
+  more.addEventListener("click", () => {
+    settingsHelpOpen(state.settingsNotesOpen[setting.key] === true ? "" : setting.key)
+  })
+
+  settingsHelpRows.push({ key: setting.key, wrap, text, toggle: more, sync })
   sync()
-  return wrap
+  return { more, wrap }
 }
 
 function settingControlEl(setting, onChange) {
@@ -215,7 +249,8 @@ function settingRowEl(setting) {
 
   const main = el("div", "setting-main")
   const head = el("div", "setting-head")
-  head.append(el("span", "setting-label", setting.label))
+  const help = settingHelpEl(setting)
+  head.append(el("span", "setting-label", setting.label), help.more)
   main.append(head)
 
   const save = el("button", "btn-setting-save", "保存")
@@ -227,10 +262,7 @@ function settingRowEl(setting) {
   row.append(main)
 
   const bounds = settingBounds(setting)
-  const more = el("button", "setting-more")
-  more.type = "button"
   const meta = el("span", "setting-meta")
-  meta.append(more)
   if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
   if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
   const fallback = el("span", "setting-default", `默认 ${settingText(setting.fallback)}`)
@@ -261,7 +293,7 @@ function settingRowEl(setting) {
   bar.append(meta, save, reset)
   row.append(bar)
 
-  row.append(settingNotesEl(setting, more, meta))
+  row.append(help.wrap)
   syncActions()
   return row
 }
@@ -382,7 +414,6 @@ function settingsApplyTier() {
     }
     section.hidden = allowed === 0
   }
-  settingsNotesFit()
 }
 
 function renderSettings() {
@@ -390,7 +421,8 @@ function renderSettings() {
   const body = els.settingsBody
   if (!body) return
   const tools = els.settingsTools ?? body
-  settingsNotesRows = []
+  settingsHelpRows = []
+  settingsHelpBind(body)
   body.replaceChildren()
   tools.replaceChildren(settingsAdvancedEl())
   for (const block of [...SETTING_BLOCKS, SETTING_BLOCK_OTHER]) {
@@ -546,7 +578,6 @@ function settingsReveal() {
 
 export {
   onSettingsApplied,
-  settingsNotesFit,
   settingsAdvancedStored,
   settingsFoldsLoad,
   renderSettings,

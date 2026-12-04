@@ -29,7 +29,7 @@ import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from 
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
-import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsBreakpoint, settingsFoldsLoad, settingsInline, settingsNotesFit, settingsReveal, settingsViewMark, watchSettingsMount, wireSettings } from "./settings.js"
+import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsBreakpoint, settingsFoldsLoad, settingsInline, settingsReveal, settingsViewMark, watchSettingsMount, wireSettings } from "./settings.js"
 import "./splitter.js"
 
 connectAuthLock({ lockForAuth, unlockForAuth })
@@ -37,7 +37,7 @@ wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
-wireScroll({ settingsNotesFit, scheduleTaskMeasure })
+wireScroll({ scheduleTaskMeasure })
 wireSettings({ closeSettingsDrawer })
 wirePolling({
   refreshCounts: () => countsRail.refreshCounts(),

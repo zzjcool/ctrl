@@ -99,6 +99,7 @@
   --clamp-proposal-pre: 240px;
   --clamp-diff: min(46vh, 520px);
   --clamp-settings: min(86vh, 900px);
+  --clamp-help: min(280px, 60dvh);
   --clamp-lines-2: 3.2em;
   --clamp-lines-3: 4.8em;
 
@@ -3210,6 +3211,7 @@ body {
 
 .settings-group-fold {
   position: relative;
+  z-index: 1;
   margin-left: auto;
   min-width: 44px;
   min-height: 24px;
@@ -3235,6 +3237,7 @@ body {
 }
 
 .setting-row {
+  position: relative;
   min-width: 0;
   display: grid;
   border: 0;
@@ -3795,22 +3798,18 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .settings-body .setting-main {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     grid-column: 1;
   }
 
-  .settings-body .setting-head .setting-label {
-    white-space: nowrap;
-  }
-
   .settings-body .setting-control {
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: var(--space-1);
   }
 
   .settings-body .setting-select {
-    width: auto;
+    width: 100%;
     min-width: 72px;
     border: 0;
     background: transparent;
@@ -3827,7 +3826,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   input[type="number"].setting-input {
-    width: 72px;
+    width: 100%;
     font-variant-numeric: tabular-nums;
   }
 
@@ -3839,6 +3838,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     margin-bottom: var(--space-1);
     grid-column: 2;
     justify-self: end;
+    align-self: end;
     max-width: 240px;
   }
 
@@ -3878,23 +3878,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .settings-body .setting-bar:not(:has(> :not([hidden]))) {
     display: none;
-  }
-
-  .settings-body .setting-notes-wrap {
-    grid-column: 1 / -1;
-    padding-top: 0;
-  }
-
-  .settings-body .setting-notes {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-
-  .settings-body .setting-notes.is-open {
-    display: block;
-    overflow: visible;
   }
 }
 
@@ -4603,11 +4586,20 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .setting-notes-wrap {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  right: 0;
   min-width: 0;
-  padding-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  max-width: min(320px, 100vw - 32px);
+  max-height: var(--clamp-help);
+  overflow-y: auto;
 }
 
 .setting-notes-wrap[hidden] {
