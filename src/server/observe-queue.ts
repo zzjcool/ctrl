@@ -81,7 +81,11 @@ export async function computeExpensive(input: ObserveExpensiveInput): Promise<Ob
     const workers = await guarded("workers", errors, () => readWorkers(input.db, input.agentHome))
     const [gitStats, mergeAudit] = await Promise.all([gitTask, auditTask])
     if (mergeAudit !== null && !mergeAudit.ok) errors.mergeAudit = `mergeAudit: ${mergeAudit.error}`
-    const jobsDirs = guardedSync("jobsDirs", errors, () => scanOrphanJobDirs(input.agentHome)) ?? emptyJobsDirs()
+    const jobsDirs =
+      guardedSync("jobsDirs", errors, () => {
+        const scan = scanOrphanJobDirs(input.agentHome)
+        return { total: scan.total, orphan: scan.orphan, totalBytes: scan.totalBytes, orphanBytes: scan.orphanBytes }
+      }) ?? emptyJobsDirs()
     const disk = guardedSync("disk", errors, () => agentDisk(input.agentHome)) ?? emptyDisk()
     return {
       readAt,
