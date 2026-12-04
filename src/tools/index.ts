@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { buildTools } from "../engine/durable.ts"
 import type { ToolSpec } from "../engine/durable.ts"
+import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { createJobTools } from "../jobs/tools.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { updateJobMeta } from "../jobs/store.ts"
@@ -49,7 +50,7 @@ export interface CreateToolsOptions {
 }
 
 export function memoryTools(): ToolSpec[] {
-  return buildTools().filter((tool) => tool.name === "remember" || tool.name === "recall")
+  return buildTools().filter((tool) => CORE_MEMORY_TOOL_NAMES.includes(tool.name))
 }
 
 export function withFocusSync(tool: ToolSpec, db: DatabaseSync | undefined): ToolSpec {
