@@ -11,6 +11,7 @@ import { parseProposalTests } from "../memory/proposals.ts"
 import { eventsReadStats } from "../engine/log.ts"
 import type { EventsReadStats } from "../engine/log.ts"
 import { git, gitWorktreeList } from "../selfedit/git.ts"
+import type { WorktreeEntry } from "../selfedit/git.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
 import type { LoopLagSnapshot } from "./loop-lag.ts"
 import { slowOpSnapshot } from "./slow-op.ts"
@@ -25,6 +26,10 @@ export const DIAGNOSTICS_DAY_MS = 24 * 60 * 60 * 1000
 export const SELF_BRANCH_PREFIX = "self"
 
 export const WORKER_BRANCH_PREFIX = "delegate"
+
+export const INFRA_WORKTREE_BRANCHES: readonly string[] = ["inbox", "release"]
+
+export const MERGE_QUEUE_WORKTREE_PREFIX = "ctrl-merge-queue-"
 
 export interface PromptCacheKindStats {
   promptTokens: number
@@ -282,7 +287,9 @@ export async function readGitHygiene(db: DatabaseSync, repoRoot: string): Promis
 
   }
   const entries = await gitWorktreeList(repoRoot).catch(() => undefined)
-  const worktrees = (entries ?? []).filter((entry) => !entry.bare && !samePath(entry.path, repoRoot)).length
+  const worktrees = (entries ?? []).filter(
+    (entry) => !entry.bare && !samePath(entry.path, repoRoot) && !isInfraWorktree(entry),
+  ).length
   const [selfBranches, workerBranches] = await Promise.all([
     countBranches(repoRoot, SELF_BRANCH_PREFIX),
     countBranches(repoRoot, WORKER_BRANCH_PREFIX),
@@ -298,6 +305,14 @@ async function countBranches(repoRoot: string, prefix: string): Promise<number> 
   } catch {
     return 0
   }
+}
+
+export function isInfraWorktree(entry: WorktreeEntry): boolean {
+  const branch = entry.branch?.replace(/^refs\/heads\//, "")
+  if (branch !== undefined && INFRA_WORKTREE_BRANCHES.some((name) => branch === name || branch.startsWith(`${name}/`))) {
+    return true
+  }
+  return entry.path.split(/[\\/]/).some((segment) => segment.startsWith(MERGE_QUEUE_WORKTREE_PREFIX))
 }
 
 function samePath(a: string, b: string): boolean {

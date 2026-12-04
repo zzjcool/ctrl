@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,9 +18,9 @@ import {
   evaluateDiagnosticsThresholds,
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
-import { collectDiagnostics } from "../../src/server/diagnostics.ts"
+import { collectDiagnostics, isInfraWorktree } from "../../src/server/diagnostics.ts"
 import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
-import { git } from "../../src/selfedit/git.ts"
+import { git, gitWorktreeList } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -304,6 +304,59 @@ test("git hygiene counts stray worktrees but not the main checkout", async () =>
     assert.equal(exact.git.worktrees, 1)
     const slashed = await collectDiagnostics({ db, agentHome: home, repoRoot: `${repo}/`, baseBranch: "main", now: NOW })
     assert.equal(slashed.git.worktrees, 1)
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("git hygiene leaves the infrastructure worktrees out of the leftover count", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-infra-"))
+  const repo = join(home, "repo")
+  const db = openMemoryDb(":memory:")
+  try {
+    mkdirSync(repo)
+    seedAll(db)
+    assert.equal((await git(repo, ["init", "-q", "-b", "main"])).ok, true)
+    await git(repo, ["config", "user.email", "diagnostics@example.com"])
+    await git(repo, ["config", "user.name", "diagnostics"])
+    writeFileSync(join(repo, "a.txt"), "a\n")
+    await git(repo, ["add", "a.txt"])
+    const committed = await git(repo, ["commit", "-qm", "init"])
+    assert.equal(committed.ok, true, committed.stderr)
+    const inbox = join(home, "ctrl-inbox")
+    const inboxAdded = await git(repo, ["worktree", "add", "-q", "-b", "inbox", inbox])
+    assert.equal(inboxAdded.ok, true, inboxAdded.stderr)
+    const release = join(home, "ctrl-release")
+    const releaseAdded = await git(repo, ["worktree", "add", "-q", "-b", "release/v0.1.0", release])
+    assert.equal(releaseAdded.ok, true, releaseAdded.stderr)
+    const queue = join(home, "ctrl-merge-queue-IheDne", "tree")
+    const queueAdded = await git(repo, ["worktree", "add", "-q", "--detach", queue])
+    assert.equal(queueAdded.ok, true, queueAdded.stderr)
+    const leftover = join(home, "worktrees", "delegate", "20261204T164521Z-fb3435")
+    const leftoverAdded = await git(repo, [
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      "delegate/20261204T164521Z-fb3435",
+      leftover,
+    ])
+    assert.equal(leftoverAdded.ok, true, leftoverAdded.stderr)
+    const listed = await gitWorktreeList(repo)
+    assert.equal(listed?.length, 5, "the main checkout plus four registered worktrees")
+    assert.deepEqual(
+      (listed ?? []).filter((entry) => isInfraWorktree(entry)).map((entry) => entry.path).sort(),
+      [inbox, release, queue].map((dir) => realpathSync(dir)).sort(),
+    )
+    const snapshot = await collectDiagnostics({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+    assert.equal(snapshot.git.worktrees, 1, "only the leftover delegate worktree counts")
+    const report = evaluateDiagnosticsThresholds(snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
+    assert.equal(
+      report.breaches.some((breach) => breach.metric === "git.worktrees"),
+      false,
+      "three infrastructure worktrees plus one leftover stay under the threshold of six",
+    )
   } finally {
     db.close()
     rmSync(home, { recursive: true, force: true })
