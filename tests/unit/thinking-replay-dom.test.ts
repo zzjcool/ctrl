@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
 import { proseArrive } from "../../src/web/public/arrival.js"
+import { splitImageMarkers } from "../../src/web/public/images.js"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { appSources, webDir } from "./app-source.ts"
@@ -168,6 +169,7 @@ function sliceModule(source: string, marker: string, until: string): string {
 const renderProseSource = sliceModule(proseModule, "function renderProse(container, rawText)", "\nexport {")
 const thinkingSource = sliceFrom("const THINKING_LABEL_LIVE", "\nfunction settleThinking()")
 const buildRowSource = sliceFrom("function buildRow(event)", "\nfunction recordOf(event)")
+const paintMessageSource = sliceFrom("function userLine(body, prose)", "function buildRow(event)")
 
 interface TimelineRecord {
   seq: unknown
@@ -197,7 +199,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     if (text !== undefined && text !== null) node.textContent = String(text)
     return node
   }
-  const source = `${renderProseSource}\n${thinkingSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
+  const source = `${renderProseSource}\n${thinkingSource}\n${paintMessageSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
   const run = new Function(
     "state",
     "document",
@@ -257,7 +259,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => {},
     () => {},
     iconMarkup,
-    () => ({ text: "", images: [] }),
+    splitImageMarkers,
     () => {},
     () => new FakeNode("img"),
     (value) => (typeof value === "number" && Number.isFinite(value) ? value : null),

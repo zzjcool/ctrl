@@ -430,6 +430,24 @@ function separator(date, day) {
   return box
 }
 
+function userLine(body, prose) {
+  const line = el("p", "user-text")
+  line.appendChild(el("span", "user-mark", "›"))
+  appendTextWithJobLinks(line, prose)
+  body.appendChild(line)
+}
+
+function paintMessage(body, text, paintText) {
+  const parsed = splitImageMarkers(text)
+  if (parsed.text) paintText(body, parsed.text)
+  if (parsed.images.length > 0) {
+    const strip = el("div", "user-images")
+    for (const file of parsed.images) strip.appendChild(imageThumb(file))
+    body.appendChild(strip)
+  }
+  return Boolean(parsed.text) || parsed.images.length > 0
+}
+
 function buildRow(event) {
   const callIds = []
   const date = toDate(event.ts) || new Date()
@@ -459,19 +477,7 @@ function buildRow(event) {
         break
       }
       row.classList.add("row-user")
-      const parsed = splitImageMarkers(text)
-      if (!parsed.text && parsed.images.length === 0) return null
-      if (parsed.text) {
-        const line = el("p", "user-text")
-        line.appendChild(el("span", "user-mark", "›"))
-        appendTextWithJobLinks(line, parsed.text)
-        body.appendChild(line)
-      }
-      if (parsed.images.length > 0) {
-        const strip = el("div", "user-images")
-        for (const file of parsed.images) strip.appendChild(imageThumb(file))
-        body.appendChild(strip)
-      }
+      if (!paintMessage(body, text, userLine)) return null
       break
     }
     case "assistant_message": {
@@ -484,7 +490,7 @@ function buildRow(event) {
       const liveOwns = live !== null && (!Number.isFinite(liveAt) || (at !== null && at.getTime() >= liveAt))
       if (!text.trim() && (thinking === "" || (liveOwns && Number.isFinite(liveAt)))) return null
       row.classList.add("row-agent")
-      renderProse(body, text)
+      paintMessage(body, text, renderProse)
       if (thinking !== "" && !liveOwns) {
         body.insertBefore(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block, body.firstElementChild ?? null)
       }

@@ -771,6 +771,14 @@ the card still reads the basename, the whole path in `title` and 预览. When ev
 an image the host carries `data-preview-image="1"`; a fence mixing pictures and documents carries it
 not, and its cards preview as documents.
 
+A `[image:<path>]` marker in a message is not a fence, and it renders the same way in a user's
+message and in the assistant's reply: the marker is lifted out of the text and becomes the transcript
+thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media` (§7) and opening
+the original in a new window. The text around it keeps its own presentation (a user line, prose), so
+the marker itself never shows up as characters; the link is named by the file's basename in
+`aria-label`, and a name the media route does not serve, or one the browser cannot decode, falls back
+to the file-name chip instead of a broken icon.
+
 Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板改为贴底面板，与侧栏 `.aside` 在窄屏下同一形态：贴屏幕底边、顶部两角圆角、顶部一条 36×4 的把手、底部让开安全区；打开时自底滑入，默认高度为 `--clamp-rail-sheet`（半开），对话在其上方可见；面板标题栏的切换按钮此态显示为「全屏」，按下后面板高度解除上限、自距顶 44px 处占满视口，按钮变为「退出全屏」，再按一次回到半开；关闭时向下滑出。不整屏覆盖、不跳转页面。视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
 The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,
 the file name at 14px 500 and a refresh icon button, and a body that is the same sandboxed frame
