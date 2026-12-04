@@ -169,13 +169,15 @@ function flexParts(shorthand: string | undefined, where: string): { grow: number
   return { grow: Number.parseFloat(parts[0]), shrink: Number.parseFloat(parts[1]) }
 }
 
-const MEASURED_390x844 = { height: 844, head: 65.77, content: 380, foot: 148 }
+const MEASURED_390x844 = { height: 844, head: 65.77, content: 232, foot: 148 }
 
 const RAIL_BLOCK = ".aside-scroll > .side-block"
 
 const RAIL_GROUP_SELECTOR = /^\.aside-scroll > \.side-block(?::(?:last|first)-of-type)?$/
 
-const RAIL_GROUPS = ["focus", "worker", "变更", "memory"]
+const RAIL_GROUPS = ["focus", "worker", "变更", "memory", "观测"]
+
+const RAIL_KEYS: Record<string, string> = { 变更: "changes", 观测: "observe" }
 
 type RailPosition = { index: number; total: number }
 
@@ -273,7 +275,7 @@ test("the footer bottom reaches the rail's bottom pad at 390x844", () => {
   assert.ok(column.underFooter >= 0, `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px, so the footer hangs past the rail`)
 })
 
-test("the rail's four groups share one equal step, so the leftover never lands between them", () => {
+test("the rail's five groups share one equal step, so the leftover never lands between them", () => {
   const shapes = rules.flatMap((rule) => rule.selectors).filter((selector) => selector.startsWith(".aside-scroll") && selector.includes(".side-block"))
   assert.deepEqual(
     shapes.filter((selector) => !RAIL_GROUP_SELECTOR.test(selector)),
@@ -284,7 +286,7 @@ test("the rail's four groups share one equal step, so the leftover never lands b
   assert.deepEqual(
     steps,
     RAIL_GROUPS.slice(1).map(() => 4),
-    `focus→worker / worker→变更 / 变更→memory must all be one --space-1 gap, measured ${steps.join(" / ")}px: a pair that differs is the leftover pushed between two groups, which is what a last-of-type margin-top: auto did (286.62px above memory at 390x844, leaving 290px of hole between 变更 and memory)`,
+    `focus→worker / worker→变更 / 变更→memory / memory→观测 must all be one gap, measured ${steps.join(" / ")}px: a pair that differs is the leftover pushed between two groups, which is what a last-of-type margin-top: auto did (286.62px above memory at 390x844, leaving 290px of hole between 变更 and memory)`,
   )
   assert.equal(new Set(steps).size, 1, "equal steps are the only rhythm a stack of same-level groups can have")
 })
@@ -294,7 +296,7 @@ test("the scroll area never spreads its groups, so the gap is the only space bet
   assert.equal(scroll.get("justify-content"), undefined, "space-between would spread the four groups down the rail, which is the same defect wearing another name")
   assert.equal(scroll.get("row-gap"), undefined, "the rail declares one gap token, not a per-axis override")
   assert.equal(scroll.get("gap"), "var(--space-1)")
-  for (const position of [{ index: 0, total: 4 }, { index: 3, total: 4 }]) {
+  for (const position of [{ index: 0, total: RAIL_GROUPS.length }, { index: RAIL_GROUPS.length - 1, total: RAIL_GROUPS.length }]) {
     const margins = marginsAt(position)
     assert.equal(margins.top, 0, `${RAIL_GROUPS[position.index]} must not carry a margin of its own`)
     assert.equal(margins.bottom, 0, `${RAIL_GROUPS[position.index]} must not carry a margin of its own`)
@@ -326,14 +328,14 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
   assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
 })
 
-test("the scroll area holds the four groups in order, with no spacer between memory and the footer", () => {
+test("the scroll area holds the five groups in order, with no spacer between 观测 and the footer", () => {
   const open = html.indexOf('<div class="aside-scroll">')
   const foot = html.indexOf('<div class="aside-foot">')
   assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
   const inner = html.slice(open, foot)
-  const order = [html.indexOf('data-work-open="focus"'), html.indexOf('data-work-open="worker"'), html.indexOf('data-work-open="changes"'), html.indexOf('data-work-open="memory"')]
-  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory keep one order")
-  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the four groups")
+  const order = RAIL_GROUPS.map((name) => html.indexOf(`data-work-open="${RAIL_KEYS[name] ?? name}"`))
+  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory / 观测 keep one order")
+  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the five groups")
   assert.equal(
     inner.slice('<div class="aside-scroll">'.length, inner.indexOf("<section")).trim(),
     "",
@@ -379,14 +381,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's four rows navigate", () => {
+test("the three footer rows stay whole 44px boxes and the rail's five rows navigate", () => {
   assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
   assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 4, "focus / worker / 变更 / memory open from four rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 4, "each row names one page of the work column")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "focus / worker / 变更 / memory / 观测 open from five rows")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 5, "each row names one page of the work column")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

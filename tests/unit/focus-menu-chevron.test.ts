@@ -14,7 +14,7 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["focus", "worker", "changes", "memory"]
+const RAIL_ROWS = ["focus", "worker", "changes", "memory", "observe"]
 
 const ROW_COUNT: Record<string, string> = {
   focus: "focus-count",
@@ -28,6 +28,7 @@ const RAIL_ICON: Record<string, string> = {
   worker: "workers",
   changes: "pencil",
   memory: "book",
+  observe: "refresh",
 }
 
 function closingBrace(source: string, open: number): number {
@@ -117,7 +118,7 @@ test("no rail row carries a disclosure mark any more", () => {
   assert.equal(scroll.includes("data-menu-panel"), false, "the row owns no panel, so it names none")
 })
 
-test("the four rail rows share one entry rule and one current mark", () => {
+test("the five rail rows share one entry rule and one current mark", () => {
   const entry = rules.filter((rule) => rule.selectors.includes(".side-entry"))
   assert.equal(entry.length, 1, "the rail rows are styled by one shared .side-entry rule")
   assert.equal((entry[0] as Rule).media, null, "the row style belongs to every width, not to one breakpoint")
@@ -135,7 +136,7 @@ test("the four rail rows share one entry rule and one current mark", () => {
   assert.equal(styles.includes(".side-menu.is-open"), false, "the open-panel rule left with the panels")
 })
 
-test("every rail row carries the same leading icon, name and count", () => {
+test("every rail row carries a leading icon, a name, and a count where one is measured", () => {
   for (const row of RAIL_ROWS) {
     const markup = rowMarkup(row)
     assert.match(
@@ -143,10 +144,12 @@ test("every rail row carries the same leading icon, name and count", () => {
       new RegExp(`<span class="icon" data-icon="${RAIL_ICON[row]}" aria-hidden="true"></span>\\s*<span class="side-name">`),
       `${row} has no leading icon`,
     )
-    assert.match(markup, new RegExp(`<span class="side-count is-mono" id="${ROW_COUNT[row]}">`), `${row}'s count moved`)
+    const countId = ROW_COUNT[row]
+    if (countId === undefined) assert.equal(markup.includes("side-count"), false, `${row} carries no counter`)
+    else assert.match(markup, new RegExp(`<span class="side-count is-mono" id="${countId}">`), `${row}'s count moved`)
     assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-  assert.equal(RAIL_ROWS.length, 4)
-  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 4, "the rail carries exactly four navigation rows")
+  assert.equal(RAIL_ROWS.length, 5)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
 })

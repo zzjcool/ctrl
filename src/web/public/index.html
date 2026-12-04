@@ -64,6 +64,13 @@
               <span class="side-count is-mono" id="memory-btn-count"></span>
             </button>
           </section>
+
+          <section class="side-block" aria-label="observe">
+            <button class="side-title side-entry" type="button" data-work-open="observe" aria-current="false">
+              <span class="icon" data-icon="refresh" aria-hidden="true"></span>
+              <span class="side-name">观测</span>
+            </button>
+          </section>
         </div>
 
         <div class="side-update" id="update-row" hidden>
@@ -165,6 +172,51 @@
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>
           <div class="work-body side-menu-panel" id="memory-panel">
             <p class="panel-note" id="dream-line"></p>
+          </div>
+        </section>
+        <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
+          <div class="work-body side-menu-panel" id="observe-panel">
+            <p class="observe-stamp" id="observe-stamp">—</p>
+            <p class="observe-verdict" id="observe-verdict" data-level="none">—</p>
+            <ul class="observe-list observe-checks" id="observe-checks"></ul>
+
+            <p class="observe-group">成本与吞吐</p>
+            <ul class="observe-list" id="observe-cost"></ul>
+            <ul class="observe-days" id="observe-days"></ul>
+            <ul class="observe-list" id="observe-kinds"></ul>
+            <ul class="observe-list" id="observe-notes"></ul>
+
+            <p class="observe-group">调度与泵</p>
+            <ul class="observe-list" id="observe-scheduler"></ul>
+            <ul class="observe-list" id="observe-ticks"></ul>
+            <ul class="observe-list" id="observe-pump"></ul>
+            <p class="observe-flag" id="observe-pump-flag" hidden></p>
+            <ul class="observe-list" id="observe-heartbeat"></ul>
+
+            <p class="observe-group">延迟与阻塞</p>
+            <ul class="observe-list" id="observe-lag"></ul>
+            <ul class="observe-list" id="observe-slow"></ul>
+            <p class="panel-note">慢操作只有均值与最大值，没有分位。</p>
+            <ul class="observe-list" id="observe-reads"></ul>
+
+            <p class="observe-group">记忆</p>
+            <ul class="observe-list" id="observe-memory"></ul>
+            <ul class="observe-list" id="observe-dreams"></ul>
+
+            <p class="observe-group">队列与磁盘</p>
+            <p class="observe-cache" id="observe-cache">—</p>
+            <button class="observe-recalc" id="observe-recalc" type="button" hidden>立即重算</button>
+            <ul class="observe-list" id="observe-queue"></ul>
+            <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
+            <ul class="observe-list" id="observe-storage"></ul>
+            <ul class="observe-list" id="observe-audit"></ul>
+
+            <p class="observe-group">异常与静默失败</p>
+            <p class="observe-window" id="observe-window" hidden></p>
+            <ul class="observe-list" id="observe-anomalies"></ul>
+
+            <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
+            <p class="panel-note is-fail" id="observe-error" hidden>观测拉不到：后端可能还没接上。</p>
           </div>
         </section>
       </aside>
