@@ -88,6 +88,7 @@
   --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
 
   --clamp-media: 240px;
+  --clamp-media-msg: 420px;
   --clamp-tool: 340px;
   --clamp-thought: 260px;
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
@@ -618,6 +619,8 @@ body {
 
 .user-image {
   display: block;
+  min-width: calc(var(--clamp-media) / 2);
+  min-height: calc(var(--clamp-media) / 2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -629,7 +632,7 @@ body {
   display: block;
   width: auto;
   height: auto;
-  max-height: var(--clamp-media);
+  max-height: var(--clamp-media-msg);
   max-width: min(100%, 320px);
   object-fit: contain;
 }

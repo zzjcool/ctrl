@@ -220,6 +220,20 @@ test("a thumbnail that fails to load shows the file name instead of a broken ico
   assert.equal(api.imageThumb("/tmp/shot.png").textContent, "shot.png")
 })
 
+test("a thumbnail asks for its picture as soon as it is built, not when a row scrolls into view", () => {
+  const api = harness()
+  const link = api.imageThumb(MEDIA)
+  const img = link.children[0]
+  assert.ok(img, "the link wraps the picture")
+  assert.notEqual(img.loading, "lazy", "a lazily loaded picture never arrives while its row is offscreen")
+  assert.equal(img.decoding, "async", "decoding still runs off the main thread")
+  assert.equal(
+    functionSource(cardsJs, "imageThumb").includes("loading"),
+    false,
+    "the builder leaves the loading mode at the browser default",
+  )
+})
+
 test("app.js paints both message branches through one function, and §11 states the rule", () => {
   const messageRows = functionSource(appJs, "paintMessage")
   assert.equal(

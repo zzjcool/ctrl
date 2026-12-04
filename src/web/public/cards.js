@@ -355,7 +355,6 @@ function imageThumb(file) {
   link.setAttribute("aria-label", fileLabel(file))
   const img = document.createElement("img")
   img.alt = "图片"
-  img.loading = "lazy"
   img.decoding = "async"
   img.addEventListener("error", () => link.replaceWith(fileChip(file)))
   img.src = link.href

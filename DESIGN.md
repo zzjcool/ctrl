@@ -534,7 +534,8 @@ neither one of these tokens nor `none` fails the guard:
 
 | Token | Value | Box |
 | --- | --- | --- |
-| `--clamp-media` | `240px` | an image in the transcript |
+| `--clamp-media` | `240px` | an image in a reply's prose |
+| `--clamp-media-msg` | `420px` | the thumbnail of a message image (§11) |
 | `--clamp-tool` | `340px` | tool output |
 | `--clamp-thought` | `260px` | the thinking body |
 | `--clamp-composer` | `2 × 1.65 × 16px + 12px` | the composer field: two lines and their padding (§8.5) |
@@ -849,17 +850,19 @@ not, and its cards preview as documents.
 
 A `[image:<path>]` marker in a message is not a fence, and it renders the same way in a user's
 message and in the assistant's reply: the marker is lifted out of the text and becomes the transcript
-thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media` (§7) and opening
-the original in a new window. The text around it keeps its own presentation (a user line, prose), so
-the marker itself never shows up as characters; the link is named by the file's basename in
+thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and
+opening the original in a new window. The text around it keeps its own presentation (a user line,
+prose), so the marker itself never shows up as characters; the link is named by the file's basename in
 `aria-label`, and a name the media route does not serve, or one the browser cannot decode, falls back
 to the file-name chip instead of a broken icon.
 
-Both phases of one reply paint that thumbnail, the streamed one as well as the settled row: while the
-text is still arriving the strip is drawn right after the prose through the same builder, and it is
-rebuilt only when the set of paths changes, so a character-by-character reveal never reloads a
-picture. A marker whose closing bracket has not arrived yet is plain text for that frame and becomes
-the thumbnail on the frame that completes it.
+The picture is requested as soon as its row is built, never held back until the reader scrolls to
+it, and the thumbnail reserves its box before the bytes land, so a settled row does not jump when the
+picture arrives. Both phases of one reply paint that thumbnail, the streamed one as well as the
+settled row: while the text is still arriving the strip is drawn right after the prose through the
+same builder, and it is rebuilt only when the set of paths changes, so a character-by-character
+reveal never reloads a picture. A marker whose closing bracket has not arrived yet is plain text for
+that frame and becomes the thumbnail on the frame that completes it.
 
 Clicking a card opens the right panel. 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受 `--content-max` 约束并居中，两侧留白随列宽自动收窄，正文不被遮挡。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板改为贴底面板，与侧栏 `.aside` 在窄屏下同一形态：贴屏幕底边、顶部两角圆角、顶部一条 36×4 的把手、底部让开安全区；打开时自底滑入，默认高度为 `--clamp-rail-sheet`（半开），对话在其上方可见；面板标题栏的切换按钮此态显示为「全屏」，按下后面板高度解除上限、自距顶 44px 处占满视口，按钮变为「退出全屏」，再按一次回到半开；关闭时向下滑出。不整屏覆盖、不跳转页面。视口 ≥ 920px 一律分栏。分栏与否只由视口决定，舞台自身被分到多宽都不参与这个判断。开合用 `transform` 滑入滑出，列宽用 `transition` 过渡，不跳变。
 The panel is `--surface` with one `--line` edge on the left, a 48px head carrying the back chevron,

@@ -78,12 +78,18 @@ test("the composer wires paste, drop and a file button to the upload endpoint", 
   assert.match(app, /user-images/)
 })
 
-test("thumbnails are capped at 240px and open the original in a new window", () => {
+test("a thumbnail is capped so a long picture reads and its slot exists before the picture lands", () => {
   const styles = read("styles.css")
   const rule = /\.user-image img\s*\{([^}]*)\}/.exec(styles)
   assert.ok(rule, "styles.css needs a .user-image img rule")
-  assert.match(String(rule[1]), /max-height:\s*var\(--clamp-media\)/)
-  assert.match(styles, /--clamp-media:\s*240px/, "the 240px thumbnail cap is a clamp token, not a rule-local literal")
+  assert.match(String(rule[1]), /max-height:\s*var\(--clamp-media-msg\)/)
+  assert.match(styles, /--clamp-media-msg:\s*420px/, "the message thumbnail cap is a clamp token, not a rule-local literal")
+  const cap = /--clamp-media-msg:\s*(\d+)px/.exec(styles)?.[1]
+  assert.ok(Number(cap) >= 380, `a 1170x2532 screenshot shows at ${cap}px, so the cap keeps its long edge readable`)
+  const slot = /\.user-image\s*\{([^}]*)\}/.exec(styles)
+  assert.ok(slot, "styles.css needs a .user-image slot")
+  assert.match(String(slot[1]), /min-height:\s*calc\(var\(--clamp-media\) \/ 2\)/, "the empty slot is a box, not a 2px line")
+  assert.match(String(slot[1]), /min-width:\s*calc\(var\(--clamp-media\) \/ 2\)/, "and it holds that width before the picture lands")
 
   const app = appSources()
   assert.match(app, /link\.target = "_blank"/)
