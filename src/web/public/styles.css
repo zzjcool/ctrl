@@ -3483,28 +3483,9 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     right: 0;
     bottom: 0;
     width: 100%;
-    height: auto;
-    max-height: var(--clamp-rail-sheet);
     border-right: 0;
-    border-top: 1px solid var(--line-strong);
-    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
-    overflow: hidden;
     padding-left: 0;
     padding-right: 0;
-    padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
-    transform: translateY(101%);
-  }
-
-  .aside::before {
-    content: "";
-    position: absolute;
-    top: var(--space-2);
-    left: 50%;
-    width: 36px;
-    height: 4px;
-    border-radius: var(--radius-xs);
-    background: var(--line-strong);
-    transform: translateX(-50%);
   }
 
   .aside .side-brand {
@@ -4662,6 +4643,16 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .aside {
     width: var(--rail-full);
     transition: transform var(--motion-base) ease, visibility var(--motion-base);
+  }
+
+  .page .aside {
+    height: 100%;
+    max-height: none;
+    border-top: 0;
+    border-radius: 0;
+    overflow: visible;
+    padding-bottom: var(--space-4);
+    transform: none;
   }
 
   .panel-toggle {

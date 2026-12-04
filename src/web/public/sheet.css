@@ -1,0 +1,36 @@
+@media (max-width: 919px) {
+  .sheet {
+    height: var(--clamp-rail-sheet);
+    max-height: var(--clamp-rail-sheet);
+    border-top: 1px solid var(--line-strong);
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    overflow: hidden;
+    padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
+    transform: translateY(101%);
+  }
+
+  .sheet::before {
+    content: "";
+    position: absolute;
+    top: var(--space-2);
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-xs);
+    background: var(--line-strong);
+    transform: translateX(-50%);
+  }
+
+  .drawer-sheet {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .drawer-sheet > .drawer-box.sheet {
+    position: relative;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    transform: none;
+  }
+}
