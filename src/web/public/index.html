@@ -12,10 +12,11 @@
     <link rel="stylesheet" href="/composer.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
+    <link rel="stylesheet" href="/sheet.css" />
   </head>
   <body>
     <div class="page">
-      <aside class="aside" id="aside" aria-label="导航和 focus">
+      <aside class="aside sheet" id="aside" aria-label="导航和 focus">
         <div class="side-head">
           <p class="side-brand"><span class="side-word">ctrl</span></p>
           <p class="side-conn">
@@ -334,7 +335,7 @@
           <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
         </form>
 
-        <div class="preview-panel" id="preview-panel" role="dialog" aria-modal="false" aria-labelledby="preview-panel-name" aria-hidden="true" hidden>
+        <div class="preview-panel sheet" id="preview-panel" role="dialog" aria-modal="false" aria-labelledby="preview-panel-name" aria-hidden="true" hidden>
           <header class="preview-panel-head">
             <button class="icon-btn preview-back" id="preview-back" type="button" aria-label="关闭预览">
               <span class="icon" data-icon="chevron-left" aria-hidden="true"></span>
@@ -353,8 +354,8 @@
 
       <div class="panel-backdrop" id="panel-backdrop"></div>
 
-      <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="记忆" hidden>
-        <div class="drawer-box">
+      <div class="drawer drawer-sheet" id="drawer" role="dialog" aria-modal="true" aria-label="记忆" hidden>
+        <div class="drawer-box sheet">
           <div class="drawer-head">
             <span class="drawer-title">记忆</span>
             <span class="drawer-sum is-mono" id="drawer-sum"></span>

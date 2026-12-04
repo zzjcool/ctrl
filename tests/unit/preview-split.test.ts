@@ -84,13 +84,19 @@ test("a viewport at or under 919px turns the panel into the rail's bottom sheet"
   const narrow = css.slice(css.indexOf("@media (max-width: 919px) {"))
   assert.match(
     narrow,
-    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}height: var\(--clamp-rail-sheet\);\n {4}max-height: var\(--clamp-rail-sheet\);\n {4}border-top: 1px solid var\(--line-strong\);\n {4}border-left: 0;\n {4}border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;\n {4}overflow: hidden;\n {4}padding-bottom: calc\(var\(--space-1\) \+ env\(safe-area-inset-bottom, 0px\)\);\n {4}transform: translateY\(101%\);\n {2}\}/,
-    "the sheet is the rail's own block: pinned to both side edges and the bottom, capped at the rail's clamp, two top corners rounded, the safe area kept, and closed by the same downward offset",
+    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}border-left: 0;\n {2}\}/,
+    "the panel keeps only its own edges: pinned to both side edges and the bottom, no left rule",
+  )
+  const shape = read("src/web/public/sheet.css")
+  assert.match(
+    shape,
+    /\.sheet \{\n {4}height: var\(--clamp-rail-sheet\);\n {4}max-height: var\(--clamp-rail-sheet\);\n {4}border-top: 1px solid var\(--line-strong\);\n {4}border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;\n {4}overflow: hidden;\n {4}padding-bottom: calc\(var\(--space-1\) \+ env\(safe-area-inset-bottom, 0px\)\);\n {4}transform: translateY\(101%\);\n {2}\}/,
+    "the one sheet shape: capped at the rail's clamp, two top corners rounded, the safe area kept, and closed by the same downward offset",
   )
   assert.match(
-    narrow,
-    /\.preview-panel::before \{\n {4}content: "";\n {4}position: absolute;\n {4}top: var\(--space-2\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;\n {4}border-radius: var\(--radius-xs\);\n {4}background: var\(--line-strong\);\n {4}transform: translateX\(-50%\);\n {2}\}/,
-    "the grab handle is drawn by the sheet itself, 36x4 and centred like the rail's",
+    shape,
+    /\.sheet::before \{\n {4}content: "";\n {4}position: absolute;\n {4}top: var\(--space-2\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;\n {4}border-radius: var\(--radius-xs\);\n {4}background: var\(--line-strong\);\n {4}transform: translateX\(-50%\);\n {2}\}/,
+    "the grab handle is drawn once, 36x4 and centred, and every entry point reads it",
   )
   assert.match(
     css,
@@ -123,11 +129,11 @@ test("the panel markup lives inside the stage, where the second column exists", 
   const html = read("src/web/public/index.html")
   assert.match(
     html,
-    /<div class="preview-panel"[\s\S]*?<\/div>\s*<\/div>\s*\n\s*<div class="panel-backdrop"/,
+    /<div class="preview-panel[^"]*"[\s\S]*?<\/div>\s*<\/div>\s*\n\s*<div class="panel-backdrop"/,
     "the panel is the stage's last child: the column it is placed in only exists inside the stage",
   )
   const stage = html.indexOf('<div class="stage">')
-  const panel = html.indexOf('<div class="preview-panel"')
+  const panel = html.indexOf('<div class="preview-panel ')
   assert.ok(stage !== -1 && panel !== -1 && stage < panel, "the stage opens before the panel does")
   for (const id of ["preview-panel", "preview-back", "preview-panel-name", "preview-reload", "preview-panel-body"]) {
     assert.equal(html.includes(`id="${id}"`), true, `${id} survives the move, so preview.js keeps its lookups`)

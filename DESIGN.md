@@ -246,14 +246,23 @@ sheet is one shape declared once: `.sheet` (`sheet.css`) pins it to the bottom e
 tall `--clamp-rail-sheet` (`min(80dvh, 680px)`), with 20px corners on the top two only, a 36×4 grip
 centred 8px under the top edge, a 1px `--line-strong` top edge, the bottom padding that clears
 `env(safe-area-inset-bottom)`, and a closed state of `translateY(101%)` so the shadow never leaks
-into the viewport. The rail was a 320px left drawer before, which on a 390px phone left 70px of page
+into the viewport. Three entry points wear that one class: the rail `.aside`, the preview panel
+`.preview-panel` (`preview.css`) and the memory drawer `.drawer-box` (`styles.css`), which drops its
+centred box for the page's bottom edge. Each entry point keeps only its own placement — the rail's
+inset and width in the 900px block of `styles.css`, the panel's in the 919px block of `preview.css`
+— so the shape itself is written in one place and a change to it lands on all three at once. The
+rail's break stays 900 and the panel's stays 919 because the 900 block is the one that also carries
+the phone's single column and its settings view; above 900 the rail is the left column again.
+The rail was a 320px left drawer before, which on a 390px phone left 70px of page
 and put the thumb on the wrong edge of the screen: the list, the footer and the focus field all want
 the full width, and the bottom edge is the one the thumb reaches without moving the hand. A sheet
 also keeps the page readable above it, which the full-height drawer did not. The sheet is the height
-it says it is whether its view is short or tall: the menu, the module page it hosts (§1.7) and the
-preview panel (§11) share that one geometry, so opening a view never moves the sheet's top edge.
-`.is-max` grows a sheet to the viewport less its 44px top line by overriding `max-height` and the
-corners and nothing else. Everything above 919px is untouched — the rail is still the left column.
+it says it is whether its view is short or tall: the menu, the module page it hosts (§1.7), the
+preview panel (§11) and a memory list of any length share that one `min(80dvh, 680px)` geometry, so
+opening a view never moves the sheet's top edge and a short view is left with air below it rather
+than a smaller sheet. `.is-max` grows a sheet to the viewport less its 44px top line by overriding
+`max-height` and the corners and nothing else. Everything above 919px is untouched — the rail is
+still the left column and the memory drawer is still its 720px centred box.
 
 The same breakpoint removes the header. Its job on a phone is carried by one 30px line under the
 composer: connection dot and agent name on the left, the panel control centred, `workers N/M` on the
