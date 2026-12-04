@@ -19,7 +19,7 @@ export interface ObserveUsageBucket {
   promptTokens: number
   completionTokens: number
   cachedTokens: number
-  ms: number
+  ms: number | null
 }
 
 export interface ObserveVerdictItem {

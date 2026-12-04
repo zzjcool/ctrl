@@ -12,7 +12,7 @@ export function bucketOf(totals: UsageTotals | UsageDay): ObserveUsageBucket {
     promptTokens: count(totals.promptTokens),
     completionTokens: count(totals.completionTokens),
     cachedTokens: count(totals.cachedTokens),
-    ms: count("ms" in totals ? totals.ms : 0),
+    ms: "ms" in totals ? count(totals.ms) : null,
   }
 }
 
@@ -50,7 +50,7 @@ export function averageOf(days: UsageDay[]): ObserveUsageBucket | null {
     promptTokens: Math.round(summed.promptTokens / divisor),
     completionTokens: Math.round(summed.completionTokens / divisor),
     cachedTokens: Math.round(summed.cachedTokens / divisor),
-    ms: 0,
+    ms: null,
   }
 }
 
@@ -74,7 +74,7 @@ export function costNotes(): string[] {
     "byKind 里 worker 的 ms 恒为 0：job usage 导入不带耗时。",
     "scheduler.todayTokens 与 usage 不同源：前者只统计 kind='scheduler' 的行。",
     "缓存命中率可能在别处被算出 >100%（cached_tokens 是逐条累加的累计值），这里一律按 100% 封顶。",
-    `avg7d 是最近 ${COST_AVG_DAYS} 个自然日的简单日均（按天平均，不按 calls 加权）；日均窗口没有耗时列，所以 avg7d.ms 恒为 0。`,
+    `avg7d 是最近 ${COST_AVG_DAYS} 个自然日的简单日均（按天平均，不按 calls 加权）；日均窗口没有耗时列，yesterday 与 avg7d 的 ms 是 — 而不是 0。`,
     "slowOps 只有 avg/max，没有分位；要看分位数用 latency.loopLag。",
   ]
 }
