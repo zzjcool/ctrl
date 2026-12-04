@@ -555,3 +555,28 @@ test("the observe route answers the frozen shape and never 500s when a source fa
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test("a verdict detail states the facts without machine precision or a pass claim", () => {
+  const verdict = verdictOf({
+    promptCache: {
+      promptTokens: 1_303_289_166,
+      cachedTokens: 1_908_017_772,
+      hitRate: 1.4637,
+      byKind: {},
+      errorCalls: 0,
+      totalCalls: 10,
+    },
+    loopLag: { ...snapshot().loopLag, samples: 500, p99Ms: 760.4868330955505, maxMs: 910.616250038147, over200: 140 },
+  })
+  assert.equal(verdict.items.length, 7)
+  for (const item of verdict.items) {
+    if (item.detail === "") continue
+    assert.equal(/\d+\.\d{3,}/.test(item.detail), false, `${item.metric} leaks machine precision: ${item.detail}`)
+    assert.equal(/\d{7,}/.test(item.detail), false, `${item.metric} leaks a raw integer: ${item.detail}`)
+    assert.equal(/不高于|不低于|低于阈值|高于阈值|低于 |高于 /.test(item.detail), false, `${item.metric} claims a verdict it may not have: ${item.detail}`)
+  }
+  assert.match(metricOf(verdict, "loopLag.p99Ms").detail, /P99 760ms/)
+  assert.match(metricOf(verdict, "loopLag.p99Ms").detail, /最大 911ms/)
+  assert.match(metricOf(verdict, "promptCache.hitRate").detail, /prompt 1\.3B/)
+  assert.match(metricOf(verdict, "promptCache.hitRate").detail, /cached 1\.9B/)
+})

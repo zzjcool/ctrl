@@ -61,6 +61,27 @@ export interface DiagnosticsThresholdReport {
   breaches: DiagnosticsBreach[]
 }
 
+function pct(value: number): string {
+  return `${(value * 100).toFixed(1)}%`
+}
+
+function compact(value: number): string {
+  if (!Number.isFinite(value)) return "—"
+  const abs = Math.abs(value)
+  if (abs >= 1e9) return `${Math.round(value / 1e8) / 10}B`
+  if (abs >= 1e6) return `${Math.round(value / 1e5) / 10}M`
+  if (abs >= 1e3) return `${Math.round(value / 1e2) / 10}k`
+  return String(Math.round(value))
+}
+
+function ms(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—"
+  const abs = Math.abs(value)
+  if (abs >= 60_000) return `${Math.round(value / 6000) / 10}m`
+  if (abs >= 1_000) return `${Math.round(value / 100) / 10}s`
+  return `${Math.round(value)}ms`
+}
+
 export function evaluateDiagnosticsThresholds(
   snapshot: DiagnosticsSnapshot,
   thresholds: DiagnosticsThresholds = DEFAULT_DIAGNOSTICS_THRESHOLDS,
@@ -72,7 +93,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "promptCache.hitRate",
       observed: cache.hitRate,
       threshold: thresholds.minCacheHitRate,
-      detail: `缓存命中率 ${cache.hitRate} 低于 ${thresholds.minCacheHitRate}（prompt=${cache.promptTokens} cached=${cache.cachedTokens}）`,
+      detail: `缓存命中率 ${pct(cache.hitRate)}，阈值 ${pct(thresholds.minCacheHitRate)}（prompt ${compact(cache.promptTokens)} · cached ${compact(cache.cachedTokens)}）`,
     })
   }
   const workers = snapshot.workers
@@ -81,7 +102,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "workers.timeoutRate",
       observed: workers.timeoutRate,
       threshold: thresholds.maxWorkerTimeoutRate,
-      detail: `worker 超时率 ${workers.timeoutRate} 高于 ${thresholds.maxWorkerTimeoutRate}（timeout=${workers.timedOut} total=${workers.total}）`,
+      detail: `worker 超时率 ${pct(workers.timeoutRate)}，阈值 ${pct(thresholds.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`,
     })
   }
   const dreams = snapshot.dreams
@@ -90,7 +111,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "dreams.consecutiveFailures",
       observed: dreams.consecutiveFailures,
       threshold: thresholds.maxDreamConsecutiveFailures,
-      detail: `dream 连续失败 ${dreams.consecutiveFailures} 次（batchScale=${dreams.batchScale} retryAfter=${dreams.retryAfter ?? "none"}）`,
+      detail: `dream 连续失败 ${dreams.consecutiveFailures} 次，阈值 ${thresholds.maxDreamConsecutiveFailures} 次（批大小 ${dreams.batchScale}%，下次重试 ${dreams.retryAfter ?? "无"}）`,
     })
   }
   if (dreams.totalRuns >= thresholds.minDreamRunsForRate && dreams.failureRate > thresholds.maxDreamFailureRate) {
@@ -98,7 +119,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "dreams.failureRate",
       observed: dreams.failureRate,
       threshold: thresholds.maxDreamFailureRate,
-      detail: `dream 失败率 ${dreams.failureRate} 高于 ${thresholds.maxDreamFailureRate}（failed=${dreams.failedRuns} total=${dreams.totalRuns}）`,
+      detail: `dream 失败率 ${pct(dreams.failureRate)}，阈值 ${pct(thresholds.maxDreamFailureRate)}（失败 ${dreams.failedRuns} / 共 ${dreams.totalRuns}）`,
     })
   }
   const audit = snapshot.mergeAudit
@@ -107,7 +128,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "mergeAudit.recentUnaudited",
       observed: audit.selfEditWindow.unaudited,
       threshold: thresholds.maxRecentUnauditedMerges,
-      detail: `最近 ${audit.selfEditWindow.n} 次自编辑合并里未审计 ${audit.selfEditWindow.unaudited} 个（历史缺口 ${audit.unaudited} 个，audited=${audit.audited} total=${audit.totalMerges}）`,
+      detail: `最近 ${audit.selfEditWindow.n} 次自编辑合并里未审计 ${audit.selfEditWindow.unaudited} 个，阈值 ${thresholds.maxRecentUnauditedMerges} 个（历史缺口 ${audit.unaudited} 个）`,
     })
   }
   if (snapshot.git.worktrees > thresholds.maxWorktrees) {
@@ -115,7 +136,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "git.worktrees",
       observed: snapshot.git.worktrees,
       threshold: thresholds.maxWorktrees,
-      detail: `滞留 worktree ${snapshot.git.worktrees} 个（self=${snapshot.git.selfBranches} worker=${snapshot.git.workerBranches}）`,
+      detail: `滞留 worktree ${snapshot.git.worktrees} 个，阈值 ${thresholds.maxWorktrees} 个（self ${snapshot.git.selfBranches} · worker ${snapshot.git.workerBranches}）`,
     })
   }
   if (snapshot.loopLag.p99Ms > thresholds.maxLoopLagP99Ms) {
@@ -123,7 +144,7 @@ export function evaluateDiagnosticsThresholds(
       metric: "loopLag.p99Ms",
       observed: snapshot.loopLag.p99Ms,
       threshold: thresholds.maxLoopLagP99Ms,
-      detail: `loop-lag P99 ${snapshot.loopLag.p99Ms}ms 高于 ${thresholds.maxLoopLagP99Ms}ms（max=${snapshot.loopLag.maxMs}ms）`,
+      detail: `loop-lag P99 ${ms(snapshot.loopLag.p99Ms)}，阈值 ${ms(thresholds.maxLoopLagP99Ms)}（最大 ${ms(snapshot.loopLag.maxMs)}）`,
     })
   }
   return { ok: breaches.length === 0, breaches }

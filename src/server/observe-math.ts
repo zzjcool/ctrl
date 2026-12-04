@@ -37,6 +37,23 @@ export function isoOrNull(value: unknown): string | null {
   return Number.isFinite(at) ? new Date(at).toISOString() : null
 }
 
+export function compactCount(value: number): string {
+  if (!Number.isFinite(value)) return "—"
+  const abs = Math.abs(value)
+  if (abs >= 1e9) return `${roundTo(value / 1e9, 1)}B`
+  if (abs >= 1e6) return `${roundTo(value / 1e6, 1)}M`
+  if (abs >= 1e3) return `${roundTo(value / 1e3, 1)}k`
+  return String(Math.round(value))
+}
+
+export function msText(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—"
+  const abs = Math.abs(value)
+  if (abs >= 60_000) return `${roundTo(value / 60_000, 1)}m`
+  if (abs >= 1_000) return `${roundTo(value / 1_000, 1)}s`
+  return `${Math.round(value)}ms`
+}
+
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

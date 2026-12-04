@@ -8,7 +8,7 @@ import {
 } from "./diagnostics-checkup.ts"
 import type { DiagnosticsBreach, DiagnosticsMetric } from "./diagnostics-checkup.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
-import { clampHitRate, isoOrNull } from "./observe-math.ts"
+import { clampHitRate, compactCount, isoOrNull, msText } from "./observe-math.ts"
 import type { ObserveDirection, ObserveVerdict, ObserveVerdictItem, ObserveVerdictLevel } from "./observe-types.ts"
 
 export const OBSERVE_BLOCKER_METRICS: readonly DiagnosticsMetric[] = [
@@ -33,6 +33,10 @@ function percent(value: number): string {
   return `${(value * 100).toFixed(1)}%`
 }
 
+function tokens(value: number): string {
+  return compactCount(value)
+}
+
 function cacheKnownBad(snapshot: DiagnosticsSnapshot): string | null {
   const cache = snapshot.promptCache
   if (cache.promptTokens === 0) return null
@@ -54,7 +58,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
       if (cache.promptTokens < min) {
         return `命中率 ${percent(value)}，但窗口内 prompt 只有 ${cache.promptTokens} 个 token（判定下限 ${min}），不够判定`
       }
-      return `命中率 ${percent(value)} 不低于阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.minCacheHitRate)}（prompt=${cache.promptTokens} cached=${cache.cachedTokens}）`
+      return `命中率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.minCacheHitRate)}（prompt ${tokens(cache.promptTokens)} · cached ${tokens(cache.cachedTokens)}）`
     },
     knownBad: cacheKnownBad,
   },
@@ -67,7 +71,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
     detail: (snapshot, value) => {
       const workers = snapshot.workers
       if (value === null) return "没有 worker 记录，超时率无从谈起"
-      return `超时率 ${percent(value)} 不高于阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate)}（timeout=${workers.timedOut} total=${workers.total}）`
+      return `超时率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`
     },
   },
   {
@@ -84,7 +88,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
       if (value === null) {
         return `窗口内只有 ${dreams.totalRuns} 次 dream run，不足 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.minDreamRunsForRate} 次不判失败率`
       }
-      return `失败率 ${percent(value)} 不高于阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamFailureRate)}（failed=${dreams.failedRuns} total=${dreams.totalRuns}）`
+      return `失败率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamFailureRate)}（失败 ${dreams.failedRuns} / 共 ${dreams.totalRuns}）`
     },
   },
   {
@@ -95,7 +99,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
     read: (snapshot) => snapshot.dreams.consecutiveFailures,
     detail: (snapshot, value) => {
       const dreams = snapshot.dreams
-      return `连续失败 ${value} 次低于阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamConsecutiveFailures} 次（批大小 ${dreams.batchScale}%，下次重试 ${dreams.retryAfter ?? "无"}）`
+      return `连续失败 ${value} 次，阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamConsecutiveFailures} 次（批大小 ${dreams.batchScale}%，下次重试 ${dreams.retryAfter ?? "无"}）`
     },
   },
   {
@@ -118,7 +122,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
     threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees,
     read: (snapshot) => snapshot.git.worktrees,
     detail: (snapshot, value) =>
-      `滞留 worktree ${value} 个不高于阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees} 个（self=${snapshot.git.selfBranches} worker=${snapshot.git.workerBranches}）`,
+      `滞留 worktree ${value} 个，阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees} 个（self ${snapshot.git.selfBranches} · worker ${snapshot.git.workerBranches}）`,
   },
   {
     metric: "loopLag.p99Ms",
@@ -129,7 +133,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
     detail: (snapshot, value) => {
       const lag = snapshot.loopLag
       if (value === null) return "loop-lag 没有采样，P99 无从谈起"
-      return `P99 ${value}ms 不高于阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxLoopLagP99Ms}ms（samples=${lag.samples} max=${lag.maxMs}ms over200=${lag.over200}）`
+      return `P99 ${msText(value)}，阈值 ${msText(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxLoopLagP99Ms)}（${lag.samples} 个采样 · 最大 ${msText(lag.maxMs)} · 超 200ms ${lag.over200} 次）`
     },
   },
 ]
