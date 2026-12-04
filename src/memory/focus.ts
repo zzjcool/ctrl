@@ -674,7 +674,7 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
     includeDone ? db.prepare("SELECT * FROM focus").all() : db.prepare(UNSETTLED_FOCUS_SQL).all(),
   ) as unknown[]
   return rows
-    .map(mapRow)
+    .map(focusFromRow)
     .filter((item) => opts.states === undefined || opts.states.includes(item.state))
     .sort(compareFocusRows)
     .slice(0, limit)
@@ -682,7 +682,7 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
 
 export function listSchedulableFocus(db: DatabaseSync): FocusItem[] {
   const rows = timed("focus.schedulable", () => db.prepare(UNSETTLED_FOCUS_SQL).all()) as unknown[]
-  return rows.map(mapRow).sort(compareFocusRows)
+  return rows.map(focusFromRow).sort(compareFocusRows)
 }
 
 function compareFocusRows(a: FocusItem, b: FocusItem): number {
@@ -690,12 +690,12 @@ function compareFocusRows(a: FocusItem, b: FocusItem): number {
 }
 
 function unsettledFocus(db: DatabaseSync): FocusItem[] {
-  return (db.prepare(UNSETTLED_FOCUS_SQL).all() as unknown[]).map(mapRow)
+  return (db.prepare(UNSETTLED_FOCUS_SQL).all() as unknown[]).map(focusFromRow)
 }
 
 export function getFocus(db: DatabaseSync, id: string): FocusItem | undefined {
   const row = db.prepare("SELECT * FROM focus WHERE id = ?").get(id)
-  return row === undefined ? undefined : mapRow(row)
+  return row === undefined ? undefined : focusFromRow(row)
 }
 
 export function focusChildren(db: DatabaseSync): Map<string, string[]> {
@@ -1016,7 +1016,7 @@ function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange
     .all() as unknown[]
   const changes: TicketReconcileChange[] = []
   for (const raw of rows) {
-    const item = mapRow(raw)
+    const item = focusFromRow(raw)
     const schedule = item.schedule
     if (schedule === undefined) continue
     const nextRunAt = nextScheduleAt(schedule, now.getTime())
@@ -1046,7 +1046,7 @@ function settleGoalFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
     .all() as unknown[]
   const changes: TicketReconcileChange[] = []
   for (const raw of rows) {
-    const goal = mapRow(raw)
+    const goal = focusFromRow(raw)
     const states = goalChildStates(db, goal.id)
     if (states.length === 0) continue
     if (!states.every((state) => isSettledFocusState(state))) continue
@@ -1831,7 +1831,7 @@ function hasFocusField(
   return cleanFocusField(existing?.[field]) !== undefined
 }
 
-function mapRow(raw: unknown): FocusItem {
+export function focusFromRow(raw: unknown): FocusItem {
   const row = isRecord(raw) ? raw : {}
   const state = isFocusState(row.state) ? row.state : DEFAULT_FOCUS_STATE
   const seq = typeof row.seq === "number" ? row.seq : typeof row.seq === "bigint" ? Number(row.seq) : undefined

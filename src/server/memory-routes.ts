@@ -38,6 +38,7 @@ import type {
   ListFocusOptions,
   ResolvedRef,
 } from "../memory/focus.ts"
+import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
@@ -350,6 +351,16 @@ async function handleFocus(
   methodNotAllowed(response, method)
 }
 
+function sendArchivedFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
+  const limit = intParam((url.searchParams.get("limit") ?? "").trim()) ?? 50
+  const jobs = jobsByFocus(ctx.agentHome)
+  const children = focusChildren(db)
+  const auto = focusAuto(ctx)
+  sendJson(response, 200, {
+    items: listArchivedFocus(db, limit).map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
+  })
+}
+
 async function handleFocusRoot(
   request: IncomingMessage,
   response: ServerResponse,
@@ -359,6 +370,7 @@ async function handleFocusRoot(
 ): Promise<void> {
   const db = requireMemoryDb(ctx)
   if (method === "GET") {
+    if (url.searchParams.get("archived") === "1") return sendArchivedFocus(response, ctx, db, url)
     const items = listFocus(db, focusListOptions(url))
     const jobs = jobsByFocus(ctx.agentHome)
     const children = focusChildren(db)
