@@ -23,6 +23,7 @@ import {
   questionNote,
   setQuestionFocus,
   findOpenQuestion,
+  questionSlug,
 } from "../../src/memory/questions.ts"
 import { HttpError } from "../../src/server/http.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -453,6 +454,43 @@ test("closing a question on the panel tells the agent it was not answered", asyn
       texts.some((text) => text.includes(`[面板] 你关掉了问句 ${question.id}`)),
       `the agent must learn the question was closed, saw ${JSON.stringify(texts.slice(-3))}`,
     )
+  } finally {
+    h.close()
+  }
+})
+
+test("a supplied key is what makes two phrasings the same question", async () => {
+  const h = harness()
+  try {
+    const first = await askUser(h, { question: "桌面三栏拖动要不要记住宽度", key: "rail-width-persist" })
+    assert.equal(first.ok, true)
+    const second = await askUser(h, { question: "把列宽存到 localStorage 行不行", key: "rail width persist" })
+    assert.match(second.output, /这件事已经在问了/u, "the key, not the sentence, is the identity")
+    assert.match(second.output, /rail-width-persist/u)
+    assert.equal(listQuestions(h.db, { status: QUESTION_OPEN }).length, 1)
+    assert.equal(getQuestion(h.db, findOpenQuestion(h.db, "桌面三栏拖动要不要记住宽度")?.id ?? "")?.key, "rail-width-persist")
+  } finally {
+    h.close()
+  }
+})
+
+test("a key is a slug, so spacing and case cannot fork it", () => {
+  assert.equal(questionSlug("  Rail Width  Persist "), "rail-width-persist")
+  assert.equal(questionSlug("rail_width__persist"), "rail-width-persist")
+  assert.equal(questionSlug("三栏宽度：记住吗？"), "三栏宽度记住吗")
+  assert.equal(questionSlug("!!!"), "")
+})
+
+test("a focus never carries two open questions", async () => {
+  const h = harness()
+  try {
+    transitionFocus(h.db, { id: "foc-one", text: "改设置页", accept: "面板标完成" })
+    const first = await askUser(h, { question: "标签要不要并排", focus_id: "foc-one" })
+    assert.equal(first.ok, true)
+    const second = await askUser(h, { question: "那控件放哪一行", focus_id: "foc-one" })
+    assert.match(second.output, /这件事已经在问了/u)
+    assert.equal(listQuestions(h.db, { status: QUESTION_OPEN }).length, 1, "one question per focus at a time")
+    assert.equal((getFocus(h.db, "foc-one")?.blockedBy ?? []).length, 1)
   } finally {
     h.close()
   }

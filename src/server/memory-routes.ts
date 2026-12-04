@@ -223,6 +223,7 @@ function questionView(question: Question): Record<string, unknown> {
     text: question.text,
     options: question.options,
     focusId: question.focusId,
+    key: question.key,
     askedAt: question.askedAt,
     status: question.status,
     answer: question.answer ?? null,

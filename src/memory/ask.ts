@@ -2,7 +2,16 @@ import type { DatabaseSync } from "node:sqlite"
 import type { ToolSpec } from "../engine/durable.ts"
 import { getFocus, openQuestionTicket, transitionFocus } from "./focus.ts"
 import type { BlockedRef, FocusItem } from "./focus.ts"
-import { createQuestion, findOpenQuestion, questionNote, setQuestionFocus, QUESTION_OPTIONS_MAX, QUESTION_TEXT_MAX } from "./questions.ts"
+import {
+  createQuestion,
+  findOpenQuestion,
+  findOpenQuestionByKey,
+  findOpenQuestionOnFocus,
+  questionNote,
+  setQuestionFocus,
+  QUESTION_OPTIONS_MAX,
+  QUESTION_TEXT_MAX,
+} from "./questions.ts"
 import type { Question } from "./questions.ts"
 
 export interface AskToolOptions {
@@ -27,6 +36,8 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       "work it held is dropped, never released. " +
       "`focus_id` is what holds that work until the answer; leave it out and a focus item is opened for the question " +
       "itself, so a question never sits outside the focus list. " +
+      "Give a short stable `key` naming the thing being decided (e.g. rail-width-persist); asking again under " +
+      "the same key returns the question that is already waiting instead of opening a second one. " +
       "Give `options` when the answer is a choice, so it can be answered with one tap. " +
       "Do not ask about something you can undo; ask about what you cannot undo or what costs money.",
     parameters: {
@@ -35,6 +46,10 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
         question: {
           type: "string",
           description: `The decision, in one or two sentences (max ${QUESTION_TEXT_MAX} characters).`,
+        },
+        key: {
+          type: "string",
+          description: "Stable short name for what this question decides, e.g. rail-width-persist. Same key, same question.",
         },
         options: {
           type: "array",
@@ -60,7 +75,11 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       if (focusId !== undefined && getFocus(db, focusId) === undefined) {
         return { ok: false, output: `ask_user failed: focus ${focusId} does not exist` }
       }
-      const already = findOpenQuestion(db, text)
+      const key = typeof args.key === "string" ? args.key.trim() : ""
+      const already =
+        (focusId === undefined ? undefined : findOpenQuestionOnFocus(db, focusId)) ??
+        (key === "" ? undefined : findOpenQuestionByKey(db, key)) ??
+        findOpenQuestion(db, text)
       if (already !== undefined) return { ok: true, output: alreadyAsked(already) }
       let question: Question
       try {
@@ -69,6 +88,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
           text,
           options,
           ...(focusId === undefined ? {} : { focusId }),
+          ...(key === "" ? {} : { key }),
           ...(seq === undefined ? {} : { seq }),
         })
       } catch (error) {
@@ -90,7 +110,8 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
 
 function alreadyAsked(question: Question): string {
   const where = question.focusId === undefined ? "" : `（focus ${question.focusId}）`
-  return `这句已经在问了：${question.id}${where}，等回答就行；别重复问。`
+  const named = question.key === undefined ? "" : `，key ${question.key}`
+  return `这件事已经在问了：${question.id}${where}${named}，等回答就行；别重复问。`
 }
 
 function askedOutput(input: {

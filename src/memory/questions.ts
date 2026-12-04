@@ -21,6 +21,8 @@ export const QUESTION_OPTIONS_MAX = 6
 
 export const QUESTION_NOTE_MAX = 80
 
+export const QUESTION_KEY_MAX = 60
+
 export const QUESTION_FOCUS_TEXT_MAX = 120
 
 export const QUESTION_FOCUS_ACCEPT = "用户在面板上回答或关闭这条问句"
@@ -32,6 +34,7 @@ export interface Question {
   text: string
   options: string[]
   focusId: string | undefined
+  key: string | undefined
   seq: number | undefined
   askedAt: string
   status: QuestionStatus
@@ -44,6 +47,7 @@ export interface CreateQuestionInput {
   text: string
   options?: string[]
   focusId?: string
+  key?: string
   seq?: number
   now?: Date
 }
@@ -72,6 +76,7 @@ CREATE TABLE IF NOT EXISTS questions (
   text TEXT NOT NULL,
   options TEXT,
   focus_id TEXT,
+  dedupe_key TEXT,
   seq INTEGER,
   asked_at TEXT NOT NULL,
   status TEXT NOT NULL,
@@ -85,6 +90,9 @@ CREATE INDEX IF NOT EXISTS questions_focus ON questions(focus_id);
 
 export function ensureQuestionsTable(db: DatabaseSync): void {
   db.exec(QUESTIONS_DDL)
+  const columns = db.prepare("PRAGMA table_info(questions)").all() as Array<Record<string, unknown>>
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("dedupe_key")) db.exec("ALTER TABLE questions ADD COLUMN dedupe_key TEXT")
 }
 
 export function newQuestionId(now: Date = new Date()): string {
@@ -102,13 +110,14 @@ export function createQuestion(db: DatabaseSync, input: CreateQuestionInput): Qu
   const options = (input.options ?? []).map((option) => clip(option, QUESTION_OPTION_MAX)).filter((option) => option !== "")
   const id = newQuestionId(now)
   db.prepare(
-    "INSERT INTO questions(id, text, options, focus_id, seq, asked_at, status, answer, closed_at, closed_reason) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)",
+    "INSERT INTO questions(id, text, options, focus_id, dedupe_key, seq, asked_at, status, answer, closed_at, closed_reason) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)",
   ).run(
     id,
     text,
     options.length === 0 ? null : JSON.stringify(options.slice(0, QUESTION_OPTIONS_MAX)),
     input.focusId === undefined ? null : input.focusId,
+    questionSlug(input.key ?? "") || null,
     input.seq === undefined ? null : Math.trunc(input.seq),
     now.toISOString(),
     QUESTION_OPEN,
@@ -149,6 +158,25 @@ export function openQuestions(db: DatabaseSync): Question[] {
 
 export function questionKey(text: string): string {
   return normalizeMemoryText(text).replace(/[?？]+$/u, "")
+}
+
+export function questionSlug(key: string): string {
+  const slug = normalizeMemoryText(key)
+    .replace(/[\s_]+/gu, "-")
+    .replace(/[^\p{L}\p{N}-]+/gu, "")
+    .replace(/-{2,}/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+  return slug.slice(0, QUESTION_KEY_MAX)
+}
+
+export function findOpenQuestionByKey(db: DatabaseSync, key: string): Question | undefined {
+  const wanted = questionSlug(key)
+  if (wanted === "") return undefined
+  return openQuestions(db).find((question) => question.key === wanted)
+}
+
+export function findOpenQuestionOnFocus(db: DatabaseSync, focusId: string): Question | undefined {
+  return openQuestions(db).find((question) => question.focusId === focusId)
 }
 
 export function findOpenQuestion(db: DatabaseSync, text: string): Question | undefined {
@@ -241,11 +269,13 @@ function mapQuestion(row: Record<string, unknown>): Question {
   const answer = typeof row.answer === "string" && row.answer !== "" ? row.answer : undefined
   const closedAt = typeof row.closed_at === "string" && row.closed_at !== "" ? row.closed_at : undefined
   const closedReason = typeof row.closed_reason === "string" && row.closed_reason !== "" ? row.closed_reason : undefined
+  const key = typeof row.dedupe_key === "string" && row.dedupe_key !== "" ? row.dedupe_key : undefined
   return {
     id: String(row.id ?? ""),
     text: String(row.text ?? ""),
     options: parseQuestionOptions(row.options),
     focusId,
+    key,
     seq: Number.isFinite(seq) ? Math.trunc(seq) : undefined,
     askedAt: String(row.asked_at ?? ""),
     status: QUESTION_STATUSES.includes(status as QuestionStatus) ? (status as QuestionStatus) : QUESTION_OPEN,
