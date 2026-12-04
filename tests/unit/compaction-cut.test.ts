@@ -43,7 +43,7 @@ async function newSession(): Promise<Session> {
   return createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
 }
 
-const heavy = { promptTokens: 500_000, completionTokens: 10, totalTokens: 500_010 }
+const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
 
 interface Scripted {
   llm: { model: string; complete: (req: LlmCompleteRequest) => Promise<LlmResponse> }
@@ -98,7 +98,7 @@ test("a compaction cut that lands on this turn's own message is still persisted"
   const lastReplayedSeq = session.events().at(-1)?.seq ?? 0
   const result = await runAgent({
     sessionId: "main",
-    input: `the current turn is huge ${"z".repeat(200_000)}`,
+    input: `the current turn is huge ${"z".repeat(400_000)}`,
     session,
     llm: scripted.llm,
     tools: noopTools,
@@ -207,7 +207,7 @@ test("a compaction that could not be persisted leaves compacted false and report
   const records: unknown[] = []
   const result = await runAgent({
     sessionId: "main",
-    input: `the current turn is huge ${"z".repeat(200_000)}`,
+    input: `the current turn is huge ${"z".repeat(400_000)}`,
     session,
     llm: scripted.llm,
     tools: noopTools,

@@ -7,11 +7,11 @@ import { errorMessage } from "./events.ts"
 import {
   META_MEMORIES_ADDED_SINCE_GC,
   mapRow,
-  normalizeMemoryText,
   supersedeMemory,
   updateMemory,
   type MemoryRow,
 } from "./memories.ts"
+import { normalizeMemoryText } from "./memory-text.ts"
 
 export const GC_MEMORIES_SINCE = META_MEMORIES_ADDED_SINCE_GC
 

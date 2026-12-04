@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite"
 import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
-import { ensureMemoryIndex, memoryHash } from "./memories.ts"
+import { ensureMemoryIndex } from "./memories.ts"
+import { memoryHash } from "./memory-text.ts"
 
 export const SCHEMA_VERSION = 10
 export const MEMORY_DB_FILENAME = "memory.db"

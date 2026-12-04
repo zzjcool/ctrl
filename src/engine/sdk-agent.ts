@@ -30,6 +30,7 @@ import {
   type PromptTailTally,
 } from "../memory/prompt-tail.ts"
 import { clipChars } from "../memory/events.ts"
+import { recallLine } from "../memory/provenance.ts"
 import { latestCompactionBoundary, windowStart as sharedWindowStart } from "../memory/window.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
 import type { TurnPhase } from "../server/turn-phase.ts"
@@ -146,7 +147,7 @@ export const COMPACTION_SUMMARY_MAX_CHARS = 16_000
 export const COMPACTION_SUMMARY_TRUNCATION_MARK = "\n…(summary truncated)"
 export const COMPACTION_SUMMARY_HEADER = "Earlier context was compacted into this summary:"
 export const COMPACTION_SUMMARY_SECTIONS = ["已完成", "决策与约束", "活跃分支与文件", "待办"] as const
-export const LIVE_KEEP_RECENT_TOKENS = 20_000
+export const LIVE_KEEP_RECENT_TOKENS = 60_000
 export const POINTER_MIN_CHARS = 400
 export const POINTER_KEEP_TURNS = 3
 export const RECALL_KEEP_TURNS = 3
@@ -1303,8 +1304,7 @@ export function renderRecall(hits: MemoryHit[]): RecallRender {
   const kept: MemoryHit[] = []
   let used = 0
   for (const hit of hits) {
-    const { entry } = hit
-    const line = `- [${entry.kind}; ${entry.id}] ${entry.text}`.replace(/[\s\u0085]+/g, " ").trim()
+    const line = recallLine(hit)
     const cost = line.length + 1
     if (used + cost <= budget) {
       lines.push(line)

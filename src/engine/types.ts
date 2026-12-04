@@ -157,6 +157,8 @@ export interface MemoryEntry {
   salience: number
 
   supersededBy?: string
+
+  supersededIds?: string[]
 }
 
 export interface MemoryQuery {
@@ -174,6 +176,16 @@ export interface MemoryHit {
   source?: "memory" | "event"
 
   sourceSeq?: number
+
+  origin?: MemoryOrigin
+}
+
+export interface MemoryOrigin {
+  createdAt?: string
+  updatedAt?: string
+  confidence?: number
+  sourceFrom?: number
+  sourceTo?: number
 }
 
 export interface ToolResult {

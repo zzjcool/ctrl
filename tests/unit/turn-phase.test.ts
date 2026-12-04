@@ -338,12 +338,12 @@ test("a compaction reports the compacting phase and then waits for the model aga
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-phase-compaction-"))
   dirs.push(home)
   const session = createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "fake-model" })
-  const fill = (tag: string): string => `${tag} ${"x".repeat(30_000)}`
+  const fill = (tag: string): string => `${tag} ${"x".repeat(60_000)}`
   for (let index = 0; index < 4; index += 1) {
     session.appendUserMessage(fill(`question ${index}`))
     session.appendAssistantMessage({ text: fill(`answer ${index}`) })
   }
-  const heavy = { promptTokens: 500_000, completionTokens: 10, totalTokens: 500_010 }
+  const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
   const zero = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
   let turns = 0
   const requests: LlmCompleteRequest[] = []

@@ -49,8 +49,12 @@ export function eventText(event: LogEvent, limit: number = EVENT_TEXT_LIMIT): st
 
 export function eventRole(event: LogEvent): string {
   switch (event.type) {
-    case "user_message":
+    case "user_message": {
+      const kind = eventRecord(event).kind
+      if (kind === "job") return "worker"
+      if (kind === "heartbeat" || kind === "system") return "system"
       return "user"
+    }
     case "assistant_message":
       return "assistant"
     case "tool_result":
