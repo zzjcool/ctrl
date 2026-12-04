@@ -30,6 +30,7 @@ import {
   upsertFocusStrict,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, FocusState, ListFocusOptions, ResolvedRef } from "../memory/focus.ts"
+import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
@@ -188,19 +189,21 @@ function tellAgentQuestionClosed(ctx: AppContext, question: Question): boolean {
   return false
 }
 
-function dropQuestionFocus(db: DatabaseSync, question: Question): void {
-  const focus = question.focusId === undefined ? undefined : getFocus(db, question.focusId)
-  if (focus === undefined || focus.state !== "blocked") return
-  const holds = (focus.blockedBy ?? []).some((ref) => ref.kind === "user" && ref.id === question.id)
-  if (!holds) return
-  transitionFocus(db, {
-    id: focus.id,
-    state: "dropped",
-    reason: WITHDRAWN_QUESTION_FOCUS_REASON,
-    blockedBy: [],
-    system: true,
-    systemReason: "the question was closed on the panel without an answer",
-  })
+function dropQuestionFocus(db: DatabaseSync, question: Question): string[] {
+  const dropped: string[] = []
+  for (const id of focusIdsBlockedOnQuestion(db, question.id)) {
+    if (getFocus(db, id)?.state !== "blocked") continue
+    transitionFocus(db, {
+      id,
+      state: "dropped",
+      reason: WITHDRAWN_QUESTION_FOCUS_REASON,
+      blockedBy: [],
+      system: true,
+      systemReason: "the question was closed on the panel without an answer",
+    })
+    dropped.push(id)
+  }
+  return dropped
 }
 
 function questionRef(db: DatabaseSync, ref: ResolvedRef): Record<string, unknown> {

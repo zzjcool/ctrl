@@ -477,7 +477,7 @@ test("a supplied key is what makes two phrasings the same question", async () =>
 test("a key is a slug, so spacing and case cannot fork it", () => {
   assert.equal(questionSlug("  Rail Width  Persist "), "rail-width-persist")
   assert.equal(questionSlug("rail_width__persist"), "rail-width-persist")
-  assert.equal(questionSlug("三栏宽度：记住吗？"), "三栏宽度记住吗")
+  assert.equal(questionSlug("三栏宽度：记住吗？"), "三栏宽度-记住吗")
   assert.equal(questionSlug("!!!"), "")
 })
 

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { focusKeySlug } from "./focus-key.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
 
 export const QUESTION_OPEN = "open"
@@ -161,12 +162,7 @@ export function questionKey(text: string): string {
 }
 
 export function questionSlug(key: string): string {
-  const slug = normalizeMemoryText(key)
-    .replace(/[\s_]+/gu, "-")
-    .replace(/[^\p{L}\p{N}-]+/gu, "")
-    .replace(/-{2,}/gu, "-")
-    .replace(/^-+|-+$/gu, "")
-  return slug.slice(0, QUESTION_KEY_MAX)
+  return focusKeySlug(key).slice(0, QUESTION_KEY_MAX)
 }
 
 export function findOpenQuestionByKey(db: DatabaseSync, key: string): Question | undefined {

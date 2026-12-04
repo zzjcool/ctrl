@@ -2,6 +2,7 @@ import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
+import { evaluatePendingConditions } from "../memory/conditions.ts"
 import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
@@ -581,6 +582,15 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     hasOutput: log.text.trim() !== "",
   })
 }
+
+export async function probeFocusConditions(memory: ProbeHandle, agentHome: string): Promise<void> {
+  const db = memory.handle()
+  if (db === undefined) return
+  await evaluatePendingConditions(db)
+  reconcileFocusTickets({ db, agentHome, warn: (line) => process.stderr.write(`${line}\n`) })
+}
+
+type ProbeHandle = { handle(): DatabaseSync | undefined }
 
 export function exitSummary(text: string): string {
   const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "")
@@ -1204,6 +1214,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           selfEdit: ctx.selfEdit,
           ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
         }),
+        probeConditions: () => probeFocusConditions(memory, ensured.home),
         settleDependencies: () => {
           settleDeadFocusDependencies({
             db: memory.handle(),

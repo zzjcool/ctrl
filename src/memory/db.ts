@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS focus (
   reason TEXT,
   blocked_by TEXT,
   parent TEXT,
+  key TEXT,
   attempts INTEGER DEFAULT 0,
   dispatch_kind TEXT,
   repo TEXT,
@@ -320,6 +321,7 @@ export function migrate(db: DatabaseSync): void {
   ensureMemoryIndex(db)
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
+  ensureFocusKeyIndex(db)
   ensureFocusConditionsTable(db)
   ensureQuestionsTable(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
@@ -419,6 +421,16 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("kind")) db.exec("ALTER TABLE focus ADD COLUMN kind TEXT")
   if (!existing.has("schedule")) db.exec("ALTER TABLE focus ADD COLUMN schedule TEXT")
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
+  if (!existing.has("key")) db.exec("ALTER TABLE focus ADD COLUMN key TEXT")
+}
+
+export function ensureFocusKeyIndex(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS focus_key ON focus(COALESCE(parent, ''), key) " +
+      "WHERE key IS NOT NULL AND (state IS NULL OR (state <> 'done' AND state <> 'dropped'))",
+  )
 }
 
 export function ensureJobsTable(db: DatabaseSync): void {
