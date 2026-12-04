@@ -10,7 +10,7 @@ const publicDir = path.join(repoRoot, "src/web/public")
 
 const GUTTER_FORMULA = "max(var(--space-5), calc((100% - var(--content-max)) / 2))"
 
-const RAIL = 320
+const RAIL = 260
 
 const WORK = 440
 
@@ -164,13 +164,13 @@ test("the column leaves the composer the content width at every width the work c
   assert.equal(contentMax, 720, "the reading column is 720px, the width the gutter is spent around")
   assert.deepEqual(
     [1440, 1699, 1920].map((width) => composerBox(width - RAIL - WORK, floor, contentMax)),
-    [632, 720, 720],
-    "with the work column open the chat column is W-760 wide: 680 at 1440 floors at the 24px gutter, 939 at 1699 and 1160 at 1920 keep all 720px of content",
+    [692, 720, 720],
+    "with the work column open the chat column is W-700 wide: 740 at 1440 floors at the 24px gutter, 999 at 1699 and 1220 at 1920 keep all 720px of content",
   )
   assert.deepEqual(
     [1440, 1699, 1920].map((width) => width - RAIL - WORK - 2 * gutterFor(width - RAIL, floor, contentMax)),
     [280, 280, 280],
-    "the viewport form's closed form is 280px at any width, because (W-760) - (W-1040) cancels the window; the 280 is the small strip the user reported",
+    "the viewport form's closed form is 280px at any width, because (W-700) - (W-980) cancels the window; the 280 is the small strip the user reported",
   )
   assert.deepEqual(
     [1440, 1699, 1920].map((width) => composerBox(width - RAIL, floor, contentMax)),

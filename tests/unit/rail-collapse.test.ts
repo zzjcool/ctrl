@@ -301,7 +301,7 @@ test("desktop collapses the rail to zero width through a dedicated token", () =>
   assert.ok(hasDeclaration(aside, "visibility", "hidden"), `the rail must not be reachable while collapsed, got: ${aside.join(" | ")}`)
   assert.ok(hasDeclaration(aside, "transform", "translateX\\(-100%\\)"), `the rail must slide out, got: ${aside.join(" | ")}`)
 
-  assert.match(styles, /--rail-full: 320px/, "the full rail width needs its own token so the collapsing track cannot squash it")
+  assert.match(styles, /--rail-full: 260px/, "the full rail width needs its own token so the collapsing track cannot squash it")
   assert.match(styles, /--rail: var\(--rail-full\)/)
   const sizing = declarationsFor(".aside", desktop.body)
   assert.ok(

@@ -178,7 +178,7 @@ test("the 详情 hit area stays 44 tall on a phone", () => {
 })
 
 test("a wide screen keeps its rail, its composer edge and its action band", () => {
-  assert.equal(tokenPx("--rail-full"), 320, "the desktop rail is still 320 wide")
+  assert.equal(tokenPx("--rail-full"), 260, "the desktop rail is 260 wide")
   assert.equal(base(".composer-box").get("border"), "1px solid var(--line)", "the desktop input keeps its 1px outline")
   assert.equal(base(".side-close").get("display"), "none", "the drawer close button belongs to the sheet only")
   assert.equal(base(".setting-notes-wrap").get("padding-top"), "var(--space-2)", "the desktop notes keep their offset")

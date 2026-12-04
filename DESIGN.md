@@ -77,7 +77,8 @@ in the commit message — do not quietly break it.
    leaves with it.
    Width is exclusive below 1720px: opening the work column closes an open preview first, and the
    two never paint together — four columns are only allowed where the conversation keeps its 400px
-   floor (320 rail + 440 work + 400 chat + 560 preview = 1720). Below that one of the two side
+   floor (260 rail + 440 work + 400 chat + 560 preview = 1660); the rule keeps the conservative 1720.
+   Below that one of the two side
    columns is open at a time; the rule belongs to the conversation, not to either panel.
    Each of the three desktop columns is the user's to size: a 5px `separator` sits on the rail's
    right edge, the 界面 column's right edge and the preview panel's left edge, and a pointer drag
@@ -89,7 +90,7 @@ in the commit message — do not quietly break it.
    a reload through `ctrl-rail-w` / `ctrl-work-w` / `ctrl-pane-w`, and boot runs the stored number
    through the same clamp before it paints. Each handle is a `[role="separator"]` carrying
    `tabindex="0"`: `ArrowLeft` / `ArrowRight` move it 16px, `Shift` makes that 64px, and a
-   double-click forgets the width, so the 320 rail, the 440 work and the 560 preview come back.
+   double-click forgets the width, so the 260 rail, the 440 work and the 560 preview come back.
    Below 920px nothing is painted: a phone has one column, so there is nothing to drag, and the
    handles leave the tab order with the column. While a preview collapses the work track (below
    1720px) the work width steps aside too, so the two columns keep their exclusive rule and a
