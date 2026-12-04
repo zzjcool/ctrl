@@ -74,6 +74,8 @@ export const FOCUS_EVIDENCE_MAX_CHARS = 40
 
 export const WAITING_QUESTION_MAX = 60
 
+export const BLOCKED_WHY_LINE_MAX = 80
+
 export const FOCUS_DISPATCH_KINDS = ["delegate", "self-edit"] as const
 export type FocusDispatchKind = (typeof FOCUS_DISPATCH_KINDS)[number]
 
@@ -1596,7 +1598,18 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
     item.evidence === undefined || item.evidence.length === 0
       ? "no evidence"
       : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head} ${oneLineText(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}`
+  return `${head}${focusKeyNote(item)} ${oneLineText(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}`
+}
+
+function focusKeyNote(item: FocusItem): string {
+  return item.key === undefined || item.key === "" ? "" : ` key=${item.key}`
+}
+
+function blockedWhySuffix(item: FocusItem): string {
+  if (item.state !== "blocked") return ""
+  const why = oneLineText(item.why ?? "")
+  if (why === "") return ""
+  return ` why=${why.length > BLOCKED_WHY_LINE_MAX ? `${why.slice(0, BLOCKED_WHY_LINE_MAX)}…` : why}`
 }
 
 export function staleFocusLines(db: DatabaseSync, now: Date = new Date()): string[] {

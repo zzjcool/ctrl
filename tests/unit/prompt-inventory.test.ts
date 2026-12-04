@@ -9,7 +9,19 @@ const ABSENCE = /\b(do not (?:edit|run|read|access|see|execute)|cannot (?:edit|r
 test("the persona states the tool surface as an inventory", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.match(prompt, /Your tools are read, grep, find and ls/u)
-  for (const tool of ["read", "grep", "find", "ls", "codemode", "delegate", "self_edit", "search_context", "ask_user"]) {
+  for (const tool of [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "codemode",
+    "delegate",
+    "self_edit",
+    "search_context",
+    "ask_user",
+    "focus_set",
+    "focus_list",
+  ]) {
     assert.ok(prompt.includes(tool), `${tool} is named in the persona`)
   }
 })

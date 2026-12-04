@@ -1,0 +1,232 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import {
+  BLOCKED_WHY_LINE_MAX,
+  completeFocus,
+  formatFocusLine,
+  getFocus,
+  transitionFocus,
+  upsertFocus,
+  type FocusItem,
+} from "../../src/memory/focus.ts"
+import { FOCUS_PROMPT_HEADING, renderFocusPromptBlock, stripFocusPromptBlock } from "../../src/memory/focus-prompt.ts"
+import {
+  FOCUS_OMISSION_MAX_IDS,
+  composePromptTail,
+  focusLineId,
+  focusOmissionMark,
+} from "../../src/memory/prompt-tail.ts"
+import {
+  FOCUS_LIST_DEFAULT_LIMIT,
+  createFocusListTool,
+  createFocusSetTool,
+  focusSetReply,
+} from "../../src/memory/tools.ts"
+
+const CONTEXT = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
+
+const NOW = new Date("2026-03-10T00:00:00.000Z")
+
+function daysBefore(days: number): Date {
+  return new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000)
+}
+
+function rowsOf(output: string): string[] {
+  return output.split("\n").filter((line) => line.startsWith("foc-"))
+}
+
+test("the focus_set reply tells a new item apart from one that was already there", () => {
+  const item: FocusItem = { id: "foc-1", text: "改侧栏", state: "open", updatedAt: NOW.toISOString() }
+  assert.equal(focusSetReply(item, "created"), "已新建：[open] foc-1 改侧栏")
+  assert.equal(focusSetReply(item, "updated"), "[open] foc-1 改侧栏")
+  assert.equal(
+    focusSetReply({ ...item, key: "rail-nav" }, "reused-key"),
+    "已有同 key 的 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id。",
+  )
+  assert.equal(
+    focusSetReply(item, "reused-key", "rail-nav"),
+    "已有同 key 的 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id。",
+  )
+  assert.equal(
+    focusSetReply(item, "reused-name"),
+    "已有同名 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。",
+  )
+})
+
+test("focus_set offers key as the way to name one piece of work and reserves id for updates", () => {
+  const tool = createFocusSetTool({ db: undefined })
+  const properties = (tool.parameters as { properties: Record<string, { description?: string }> }).properties
+  assert.ok("key" in properties, "the schema offers key")
+  assert.match(properties.key?.description ?? "", /the same key means the same item/u)
+  assert.match(properties.key?.description ?? "", /instead of opening a second one/u)
+  assert.match(properties.id?.description ?? "", /call focus_set without an id/u, "id is announced as the update handle")
+  assert.equal(/Id of an existing item to update\.$/u.test(properties.id?.description ?? ""), false)
+  assert.match(tool.description, /says whether it opened a new item, reused the row your key named/u)
+})
+
+test("focus_set carries the key through to the stored row", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const created = await createFocusSetTool({ db }).execute({ text: "改侧栏导航", key: "Rail Nav" }, CONTEXT)
+    const id = /\[open\] (\S+)/.exec(String(created.output))?.[1] as string
+    assert.ok(id, String(created.output))
+    assert.equal(getFocus(db, id)?.key, "rail-nav", "the key lands as the slug the rest of the code compares")
+  } finally {
+    db.close()
+  }
+})
+
+test("a prompt line carries the key after the id", () => {
+  const keyed: FocusItem = {
+    id: "foc-k",
+    text: "改侧栏",
+    state: "doing",
+    updatedAt: daysBefore(0).toISOString(),
+    evidence: [],
+    key: "rail-nav",
+  }
+  assert.equal(formatFocusLine(keyed, NOW), "- [doing] foc-k key=rail-nav 改侧栏（0-1d, no evidence）")
+  const plain: FocusItem = { ...keyed, key: undefined }
+  assert.equal(formatFocusLine(plain, NOW), "- [doing] foc-k 改侧栏（0-1d, no evidence）")
+  const stale: FocusItem = { ...keyed, state: "open", updatedAt: daysBefore(5).toISOString() }
+  assert.equal(
+    formatFocusLine(stale, NOW),
+    "- [stale 4-7d] open foc-k key=rail-nav 改侧栏（4-7d, no evidence）",
+    "the key sits between the id and the text on a stale row too",
+  )
+})
+
+test("a blocked prompt line carries why, squeezed to one line and capped", () => {
+  const blocked: FocusItem = {
+    id: "foc-b",
+    text: "发版",
+    state: "blocked",
+    updatedAt: daysBefore(0).toISOString(),
+    evidence: [],
+    why: "依赖 job  2026 run\n等你确认",
+  }
+  assert.equal(
+    formatFocusLine(blocked, NOW),
+    "- [blocked] foc-b 发版（0-1d, no evidence） why=依赖 job 2026 run 等你确认",
+    "the why reaches the prompt as a single line",
+  )
+  const long: FocusItem = { ...blocked, why: "等".repeat(BLOCKED_WHY_LINE_MAX + 20) }
+  assert.ok(
+    formatFocusLine(long, NOW).endsWith(` why=${"等".repeat(BLOCKED_WHY_LINE_MAX)}…`),
+    formatFocusLine(long, NOW),
+  )
+  const quiet: FocusItem = { ...blocked, why: undefined }
+  assert.equal(formatFocusLine(quiet, NOW).includes("why="), false, "a blocked row with no why adds nothing")
+  const working: FocusItem = { ...blocked, state: "doing" }
+  assert.equal(formatFocusLine(working, NOW).includes("why="), false, "only a blocked row names its why")
+})
+
+test("the omission line names the ids the tail dropped, five at most", () => {
+  assert.equal(focusOmissionMark(3, ["foc-a", "foc-b", "foc-c"]), "…(3 more focus items omitted: foc-a, foc-b, foc-c)")
+  assert.equal(
+    focusOmissionMark(9, ["a1", "a2", "a3", "a4", "a5", "a6"]),
+    "…(9 more focus items omitted: a1, a2, a3, a4, a5, …)",
+  )
+  assert.equal(focusOmissionMark(2), "…(2 more focus items omitted)")
+  assert.equal(FOCUS_OMISSION_MAX_IDS, 5)
+  assert.equal(focusLineId("- [doing] foc-abc 写 README（0-1d, no evidence）"), "foc-abc")
+  assert.equal(focusLineId("- [stale 4-7d] open foc-abc 收尾（4-7d, no evidence）"), "foc-abc")
+})
+
+test("a trimmed focus block still reverses to the words the person said", () => {
+  const lines = Array.from({ length: 6 }, (_, index) => `- [doing] foc-${index} 第 ${index} 件事（0-1d, no evidence）`)
+  const block = renderFocusPromptBlock(lines)
+  const tail = composePromptTail([block], block.length - 120)
+  const kept = tail.split("\n").filter((line) => line.startsWith("- ["))
+  const dropped = lines.filter((line) => !kept.includes(line))
+  assert.ok(dropped.length > 0, tail)
+  assert.ok(dropped.length <= FOCUS_OMISSION_MAX_IDS, `the fixture drops ${dropped.length} rows: ${tail}`)
+  const mark = tail.split("\n").at(-1) ?? ""
+  assert.match(mark, new RegExp(`^…\\(${dropped.length} more focus items omitted: `, "u"), mark)
+  for (const line of dropped) {
+    assert.ok(mark.includes(focusLineId(line) as string), `the mark names ${focusLineId(line)}: ${mark}`)
+  }
+  assert.equal(stripFocusPromptBlock(`问题\n\n${tail}`), "问题", "the new omission line still reads as a focus block")
+  assert.equal(stripFocusPromptBlock(tail), "")
+  assert.ok(tail.includes(FOCUS_PROMPT_HEADING))
+})
+
+test("focus_list answers with the rows, the why and what each one waits on", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const settled = upsertFocus(db, { text: "已经做完的", state: "open", now: daysBefore(6) })
+    completeFocus(db, settled.id, NOW)
+    const doing = upsertFocus(db, {
+      text: "改侧栏",
+      state: "doing",
+      key: "rail-nav",
+      accept: "侧栏单层",
+      now: daysBefore(2),
+    })
+    const blocked = transitionFocus(db, {
+      id: "foc-blocked",
+      text: "发版",
+      state: "blocked",
+      why: "等 job 跑完",
+      blockedBy: [
+        { kind: "focus", id: settled.id },
+        { kind: "user", note: "要不要 force push" },
+      ],
+      now: NOW,
+    })
+    const tool = createFocusListTool({ db, now: () => NOW })
+
+    const page = String((await tool.execute({}, CONTEXT)).output)
+    const rows = rowsOf(page)
+    assert.equal(rows.length, 2, page)
+    assert.equal(
+      rows[0],
+      `${doing.id} key=rail-nav state=doing 改侧栏 age=2d accept=侧栏单层`,
+      "the line carries id, key, state, text, age and accept",
+    )
+    assert.equal(
+      rows[1],
+      `${blocked.id} state=blocked 发版 age=0d why=等 job 跑完 ` +
+        `blocked_by=focus:${settled.id} met=true state=done；user:要不要 force push met=false 要不要 force push`,
+      "blocked_by spells out each ref with its kind, id, met and detail",
+    )
+    assert.equal(page.includes("已经做完的"), false, "a settled row stays out of the default page")
+
+    const done = String((await tool.execute({ state: "done" }, CONTEXT)).output)
+    assert.deepEqual(rowsOf(done), [`${settled.id} state=done 已经做完的 age=0d`], done)
+
+    const keyed = String((await tool.execute({ key: "Rail Nav" }, CONTEXT)).output)
+    assert.deepEqual(rowsOf(keyed), [rows[0]], "the key narrows to the one piece of work")
+  } finally {
+    db.close()
+  }
+})
+
+test("focus_list caps the page and says how many rows it held back", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    for (let index = 0; index < 25; index += 1) upsertFocus(db, { text: `第 ${index} 条`, state: "open" })
+    const tool = createFocusListTool({ db })
+    const page = String((await tool.execute({}, CONTEXT)).output)
+    assert.equal(rowsOf(page).length, FOCUS_LIST_DEFAULT_LIMIT)
+    assert.match(page, /…\(5 more focus items held back: narrow with state or key, or raise limit\)/u)
+    assert.equal(rowsOf(String((await tool.execute({ limit: 999 }, CONTEXT)).output)).length, 25, "50 is the ceiling")
+    assert.equal(rowsOf(String((await tool.execute({ limit: 2 }, CONTEXT)).output)).length, 2)
+  } finally {
+    db.close()
+  }
+})
+
+test("focus_list refuses a state it does not know and survives a closed database", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createFocusListTool({ db })
+    assert.match(String((await tool.execute({ state: "sleeping" }, CONTEXT)).output), /unknown state "sleeping"/u)
+    assert.match(String((await tool.execute({}, CONTEXT)).output), /nothing on the list/u)
+    const closed = createFocusListTool({ db: undefined })
+    assert.match(String((await closed.execute({}, CONTEXT)).output), /focus_list is unavailable/u)
+  } finally {
+    db.close()
+  }
+})

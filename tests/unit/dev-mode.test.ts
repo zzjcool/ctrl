@@ -22,6 +22,7 @@ const SHARED_TOOLS = [
   "job_stop",
   "search_context",
   "focus_set",
+  "focus_list",
   "remember",
   "recall",
   "view_image",

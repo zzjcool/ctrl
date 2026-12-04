@@ -107,7 +107,7 @@ test("the prompt tail respects one total character budget", () => {
   assert.match(tail, /只说中文/u, "the profile core survives")
   assert.match(tail, /以下是你当前的 focus 列表/u, "the focus heading survives")
   assert.match(tail, /foc-0 /u, "the first, highest priority item survives")
-  assert.match(tail, /…\(\d+ more focus items omitted\)/u, "the cut is declared")
+  assert.match(tail, /…\(\d+ more focus items omitted: foc-\d+, foc-\d+, foc-\d+, foc-\d+, foc-\d+, …\)/u, "the cut names the ids it dropped")
   assert.ok(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), "the profile cut is declared")
   assert.equal(composePromptTail([profile(`${CORE}${"- 旧档案行\n".repeat(2_000)}`), renderFocusPromptBlock(focusLines(200))]), tail)
 })

@@ -688,6 +688,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put the " +
     "question on their focus list with ask_user and name the item that has to wait: that item stays blocked until they " +
     "answer it, and closing the question instead stops it for good. Asking in prose and carrying on is how the question gets lost. " +
+    "focus_set with a key marks one piece of work: the same key on a second call lands on the item that already exists, " +
+    "and the reply names its id. focus_list reads the list back — each item's key, state, age, why it is blocked and " +
+    "what it waits on — so a new item or a new question starts from what is already there. " +
     "The log is your memory; every turn replays the recent window of it. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
     `Your workspace is ${opts.cwd}.` +

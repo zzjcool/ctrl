@@ -21,8 +21,18 @@ export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
 
 export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
 
-export function focusOmissionMark(dropped: number): string {
-  return `…(${dropped} more focus items omitted)`
+export const FOCUS_OMISSION_MAX_IDS = 5
+
+export function focusLineId(line: string): string | undefined {
+  const match = /^- \[[^\]]*\] (?:[a-z]+ )?([^\s（]+)/u.exec(line.trim())
+  return match?.[1]
+}
+
+export function focusOmissionMark(dropped: number, ids: readonly string[] = []): string {
+  const shown = ids.slice(0, FOCUS_OMISSION_MAX_IDS)
+  if (shown.length === 0) return `…(${dropped} more focus items omitted)`
+  const listed = ids.length > shown.length ? `${shown.join(", ")}, …` : shown.join(", ")
+  return `…(${dropped} more focus items omitted: ${listed})`
 }
 
 export interface PromptTailTally {
@@ -112,7 +122,7 @@ function clipFocusBlock(block: string, room: number): string {
   if (items.length === 0) return ""
   const head = header.join("\n")
   const prefix = `${head}\n`
-  const markerReserve = focusOmissionMark(items.length).length + 1
+  const markerReserve = focusOmissionMark(items.length, droppedIds(items)).length + 1
   let used = 0
   const kept: string[] = []
   for (const item of items) {
@@ -125,7 +135,11 @@ function clipFocusBlock(block: string, room: number): string {
   if (kept.length === 0) return ""
   const dropped = items.length - kept.length
   if (dropped === 0) return `${prefix}${kept.join("\n")}`
-  return `${prefix}${kept.join("\n")}\n${focusOmissionMark(dropped)}`
+  return `${prefix}${kept.join("\n")}\n${focusOmissionMark(dropped, droppedIds(items.slice(kept.length)))}`
+}
+
+function droppedIds(lines: readonly string[]): string[] {
+  return lines.map(focusLineId).filter((id): id is string => id !== undefined)
 }
 
 function clipLinesFromTail(body: string, room: number): string {

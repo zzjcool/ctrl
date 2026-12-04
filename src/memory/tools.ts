@@ -1,22 +1,29 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { errorMessage } from "./events.ts"
+import { errorMessage, clipChars } from "./events.ts"
 import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
   FOCUS_DISPATCH_KINDS,
   FOCUS_KINDS,
   FOCUS_STATES,
+  MAX_FOCUS_LIMIT,
   getFocus,
   isFocusKind,
   isFocusState,
+  listFocus,
   normalizeBlockedRefs,
+  resolveRef,
   writeFocus,
+  type BlockedRef,
   type FocusEvidence,
   type FocusItem,
   type FocusWriteOutcome,
+  type RefSource,
   type UpsertFocusInput,
 } from "./focus.ts"
+import { focusKeySlug } from "./focus-key.ts"
+import { focusAgeDays } from "./focus-age.ts"
 import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
@@ -237,11 +244,16 @@ export function renderFocus(item: FocusItem): string {
 
 const FOCUS_SET_SYSTEM_REASON = "focus_set wrote the row"
 
-export function focusSetReply(item: FocusItem, outcome: FocusWriteOutcome | undefined): string {
+export function focusSetReply(item: FocusItem, outcome: FocusWriteOutcome | undefined, key?: string): string {
   const line = renderFocus(item)
   if (outcome === "created") return `已新建：${line}`
-  if (outcome === "reused-key") return `已有同 key 的 focus，复用它：${line}`
-  if (outcome === "reused-name") return `已有同名 focus，复用它：${line}`
+  if (outcome === "reused-key") {
+    return `已有同 key 的 focus，没有新建：${line}；要改它就带上这个 id。`
+  }
+  if (outcome === "reused-name") {
+    return `已有同名 focus，没有新建：${line}；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。`
+  }
+  void key
   return line
 }
 
@@ -258,6 +270,7 @@ const FOCUS_SET_DESCRIPTION =
   "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
   "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
   "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
+  "`key` is a stable short name for the piece of work: the same key means the same item. " +
   "`parent` links this item to the focus it follows up on: it is the earlier item's id, and the panel shows " +
   "the chain oldest first. `parent` is a permanent belonging, not a wait: it is independent of `blocked_by`. " +
   "An evidence entry that is exactly a job id or a proposal id is stored as a {kind,id} reference. " +
@@ -274,8 +287,8 @@ const FOCUS_SET_DESCRIPTION =
   "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
   "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
   "a proposal a human applies. " +
-  "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row "
-  "your key named, or reused the row that already carries those words."
+  "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row " +
+  "your key named, or reused the row that already carries those words." 
 
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
   return {
@@ -284,7 +297,13 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
     parameters: schema(
       {
         text: { type: "string", description: "The item's text. Required when creating a new item." },
-        id: { type: "string", description: "Id of an existing item to update (its id was returned when it was created)." },
+        id: { type: "string", description: "Id of an existing item to update. Updating is all it does: to open a new item call focus_set without an id and name it with a `key`." },
+        key: {
+          type: "string",
+          description:
+            "A stable short name for this piece of work: the same key means the same item, so a repeat call lands on " +
+            "the item that already exists instead of opening a second one. One live key per parent.",
+        },
         state: {
           type: "string",
           enum: [...FOCUS_STATES],
@@ -397,6 +416,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
       }
       const text = typeof args.text === "string" ? args.text.trim() : undefined
       const id = typeof args.id === "string" ? args.id.trim() : undefined
+      const key = typeof args.key === "string" ? args.key.trim() : ""
       if ((text === undefined || text === "") && (id === undefined || id === "")) {
         return { ok: true, output: "focus_set needs text (to add) or id (to update)" }
       }
@@ -435,6 +455,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         const asked: UpsertFocusInput = {
           ...(id !== undefined && id !== "" ? { id } : {}),
           ...(text !== undefined && text !== "" ? { text } : {}),
+          ...(key !== "" ? { key } : {}),
           ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
           ...(evidence !== undefined ? { evidence } : {}),
           ...(accept !== undefined ? { accept } : {}),
@@ -462,10 +483,101 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         } catch (error) {
           process.stderr.write(`ctrl: focus_set change hook failed: ${errorMessage(error)}\n`)
         }
-        return { ok: true, output: focusSetReply(item, written.outcome) }
+        return { ok: true, output: focusSetReply(item, written.outcome, key) }
       } catch (error) {
         return { ok: true, output: `focus_set failed: ${errorMessage(error)}` }
       }
     },
   }
+}
+
+export const FOCUS_LIST_DEFAULT_LIMIT = 20
+
+export const FOCUS_LIST_DETAIL_MAX = 40
+
+export interface FocusListToolOptions {
+  db: DatabaseSync | undefined
+  agentHome?: string
+  now?: () => Date
+}
+
+export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
+  return {
+    name: "focus_list",
+    parallel: true,
+    description:
+      "Read the focus list you already hold: every item with its id, key, state, text, age, why, accept and what it " +
+      "waits on. Call it before you open an item or ask a question, so the work that is already there answers first. " +
+      "One line per item: id key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]. " +
+      "`state` keeps one state (default: every item that is not done or dropped), `key` keeps one key, and `limit` " +
+      "caps the rows.",
+    parameters: schema({
+      state: {
+        type: "string",
+        enum: [...FOCUS_STATES],
+        description: "Keep only the items in this state. Defaults to every item that is not done or dropped.",
+      },
+      key: {
+        type: "string",
+        description: "Keep only the items whose key is this one.",
+      },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: MAX_FOCUS_LIMIT,
+        description: `How many items to return. Default ${FOCUS_LIST_DEFAULT_LIMIT}, at most ${MAX_FOCUS_LIMIT}.`,
+      },
+    }),
+    async execute(args): Promise<ToolResult> {
+      const db = opts.db
+      if (db === undefined) {
+        return { ok: true, output: "focus_list is unavailable: the memory database is not open" }
+      }
+      const rawState = typeof args.state === "string" ? args.state.trim() : ""
+      if (rawState !== "" && !isFocusState(rawState)) {
+        return { ok: true, output: `focus_list failed: unknown state "${rawState}": use one of ${FOCUS_STATES.join(", ")}` }
+      }
+      const requested = integerArg(args.limit)
+      const limit = Math.max(1, Math.min(requested ?? FOCUS_LIST_DEFAULT_LIMIT, MAX_FOCUS_LIMIT))
+      const key = typeof args.key === "string" ? focusKeySlug(args.key) : ""
+      const now = opts.now?.() ?? new Date()
+      const rows = listFocus(db, { limit: "all", ...(rawState === "" ? {} : { states: [rawState] }) })
+      const matched = key === "" ? rows : rows.filter((item) => item.key === key)
+      const items = matched.slice(0, limit)
+      if (items.length === 0) {
+        return {
+          ok: true,
+          output:
+            key === ""
+              ? `focus_list: nothing on the list${rawState === "" ? "" : ` in state ${rawState}`}`
+              : `focus_list: no item has key ${key}`,
+        }
+      }
+      const source: RefSource = opts.agentHome === undefined ? db : { db, agentHome: opts.agentHome }
+      const lines = items.map((item) => focusListLine(item, source, now))
+      const hidden = matched.length - items.length
+      if (hidden > 0) lines.push(`…(${hidden} more focus items held back: narrow with state or key, or raise limit)`)
+      return { ok: true, output: lines.join("\n") }
+    },
+  }
+}
+
+function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
+  const parts = [item.id]
+  if (item.key !== undefined) parts.push(`key=${item.key}`)
+  parts.push(`state=${item.state}`, oneLine(item.text), `age=${focusAgeDays(item.updatedAt, now)}d`)
+  if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
+  if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
+  const refs = (item.blockedBy ?? []).map((ref) => focusRefLine(source, ref, now))
+  return `${parts.join(" ")}${refs.length === 0 ? "" : ` blocked_by=${refs.join("；")}`}`
+}
+
+function focusRefLine(source: RefSource, ref: BlockedRef, now: Date): string {
+  const resolved = resolveRef(source, ref, now.getTime())
+  const detail = clipChars(oneLine(resolved.detail), FOCUS_LIST_DETAIL_MAX)
+  return `${resolved.kind}:${resolved.id} met=${resolved.met} ${detail}`
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
 }
