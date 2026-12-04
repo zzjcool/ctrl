@@ -1,0 +1,93 @@
+import type { DatabaseSync } from "node:sqlite"
+import { usageSummaryByKind } from "../memory/usage.ts"
+import type { UsageDay, UsageTotals } from "../memory/usage.ts"
+import { clampHitRate, count, localDate } from "./observe-math.ts"
+import type { ObserveCost, ObserveCostDay, ObserveCostKind, ObserveUsageBucket } from "./observe-types.ts"
+
+export const COST_AVG_DAYS = 7
+
+export function bucketOf(totals: UsageTotals | UsageDay): ObserveUsageBucket {
+  return {
+    calls: count(totals.calls),
+    promptTokens: count(totals.promptTokens),
+    completionTokens: count(totals.completionTokens),
+    cachedTokens: count(totals.cachedTokens),
+    ms: count("ms" in totals ? totals.ms : 0),
+  }
+}
+
+function dayOf(day: UsageDay): ObserveCostDay {
+  return {
+    date: day.date,
+    calls: count(day.calls),
+    promptTokens: count(day.promptTokens),
+    completionTokens: count(day.completionTokens),
+    cachedTokens: count(day.cachedTokens),
+  }
+}
+
+export function yesterdayOf(days: UsageDay[], now: Date): UsageDay | undefined {
+  const at = new Date(now.getTime())
+  at.setDate(at.getDate() - 1)
+  const wanted = localDate(at)
+  return days.find((day) => day.date === wanted)
+}
+
+export function averageOf(days: UsageDay[]): ObserveUsageBucket | null {
+  if (days.length === 0) return null
+  const summed = days.reduce(
+    (totals, day) => ({
+      calls: totals.calls + count(day.calls),
+      promptTokens: totals.promptTokens + count(day.promptTokens),
+      completionTokens: totals.completionTokens + count(day.completionTokens),
+      cachedTokens: totals.cachedTokens + count(day.cachedTokens),
+    }),
+    { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 },
+  )
+  const divisor = days.length
+  return {
+    calls: Math.round(summed.calls / divisor),
+    promptTokens: Math.round(summed.promptTokens / divisor),
+    completionTokens: Math.round(summed.completionTokens / divisor),
+    cachedTokens: Math.round(summed.cachedTokens / divisor),
+    ms: 0,
+  }
+}
+
+export function kindRates(byKind: Record<string, UsageTotals>): ObserveCostKind[] {
+  const found: ObserveCostKind[] = []
+  for (const [kind, totals] of Object.entries(byKind)) {
+    const bucket = bucketOf(totals)
+    if (bucket.calls === 0) continue
+    found.push({
+      kind,
+      ...bucket,
+      cacheHitRate: bucket.promptTokens > 0 ? clampHitRate(bucket.cachedTokens / bucket.promptTokens) : null,
+    })
+  }
+  return found.sort((a, b) => b.calls - a.calls || a.kind.localeCompare(b.kind))
+}
+
+export function costNotes(): string[] {
+  return [
+    "total 与 days[] 只覆盖窗口内的 usage 行，不是全时累计。",
+    "byKind 里 worker 的 ms 恒为 0：job usage 导入不带耗时。",
+    "scheduler.todayTokens 与 usage 不同源：前者只统计 kind='scheduler' 的行。",
+    "缓存命中率可能在别处被算出 >100%（cached_tokens 是逐条累加的累计值），这里一律按 100% 封顶。",
+    `avg7d 是最近 ${COST_AVG_DAYS} 个自然日的简单日均（按天平均，不按 calls 加权）；日均窗口没有耗时列，所以 avg7d.ms 恒为 0。`,
+    "slowOps 只有 avg/max，没有分位；要看分位数用 latency.loopLag。",
+  ]
+}
+
+export function buildCost(db: DatabaseSync, days: number, now: Date): ObserveCost {
+  const summary = usageSummaryByKind(db, { days, now })
+  const yesterday = yesterdayOf(summary.days, now)
+  return {
+    today: bucketOf(summary.today),
+    yesterday: yesterday === undefined ? null : bucketOf(yesterday),
+    avg7d: averageOf(summary.days.slice(-COST_AVG_DAYS)),
+    days: summary.days.map(dayOf),
+    byKind: kindRates(summary.byKind),
+    notes: costNotes(),
+  }
+}

@@ -130,7 +130,7 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
   }
 }
 
-function readPromptCache(db: DatabaseSync, windowStart: string): PromptCacheStats {
+export function readPromptCache(db: DatabaseSync, windowStart: string): PromptCacheStats {
   let rows = safeAll(db, "SELECT ts, kind, prompt_tokens, cached_tokens, ok FROM usage WHERE ts >= ?", windowStart)
   if (rows === undefined) {
     rows = safeAll(db, "SELECT ts, kind, prompt_tokens, 0 AS cached_tokens, ok FROM usage WHERE ts >= ?", windowStart)
@@ -158,7 +158,7 @@ function readPromptCache(db: DatabaseSync, windowStart: string): PromptCacheStat
   return { promptTokens, cachedTokens, hitRate: rate(cachedTokens, promptTokens), byKind, errorCalls, totalCalls }
 }
 
-function readFlakes(db: DatabaseSync, windowStart: string): FlakeStats {
+export function readFlakes(db: DatabaseSync, windowStart: string): FlakeStats {
   const rows = safeAll(db, "SELECT tests FROM proposals WHERE created_at >= ?", windowStart) ?? []
   const bySlot: Record<string, number> = {}
   let totalProposals = 0
@@ -182,7 +182,7 @@ function readFlakes(db: DatabaseSync, windowStart: string): FlakeStats {
   return { totalProposals, flakyProposals, flakySlots, bySlot }
 }
 
-function readWorkers(db: DatabaseSync, agentHome: string): WorkerStats {
+export function readWorkers(db: DatabaseSync, agentHome: string): WorkerStats {
   const rows = safeAll(db, "SELECT id, state, code, signal FROM jobs") ?? []
   const disk = new Map<string, JobView>()
   try {
@@ -238,7 +238,7 @@ function timedOutJobIds(db: DatabaseSync): Set<string> {
   return ids
 }
 
-function readDreams(db: DatabaseSync, windowStart: string): DreamStats {
+export function readDreams(db: DatabaseSync, windowStart: string): DreamStats {
   const rows = safeAll(db, "SELECT started_at, error FROM dream_runs WHERE started_at >= ?", windowStart) ?? []
   let failedRuns = 0
   for (const row of rows) {
@@ -261,7 +261,11 @@ function readDreams(db: DatabaseSync, windowStart: string): DreamStats {
   }
 }
 
-async function readMergeAudit(db: DatabaseSync, repoRoot: string, baseBranch: string): Promise<DiagnosticsMergeAudit> {
+export async function readMergeAudit(
+  db: DatabaseSync,
+  repoRoot: string,
+  baseBranch: string,
+): Promise<DiagnosticsMergeAudit> {
   try {
     const counts = await countMergedWithoutAudit(db, { repo: repoRoot, base: baseBranch })
     return { ok: true, ...counts }
@@ -270,7 +274,7 @@ async function readMergeAudit(db: DatabaseSync, repoRoot: string, baseBranch: st
   }
 }
 
-async function readGitHygiene(db: DatabaseSync, repoRoot: string): Promise<GitHygieneStats> {
+export async function readGitHygiene(db: DatabaseSync, repoRoot: string): Promise<GitHygieneStats> {
   let pendingEdits = 0
   try {
     pendingEdits = listPendingEdits(db).length

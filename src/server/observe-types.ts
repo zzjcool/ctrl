@@ -1,0 +1,305 @@
+export const OBSERVE_PATH = "/api/observe"
+
+export const OBSERVE_DEFAULT_DAYS = 14
+
+export const OBSERVE_MAX_DAYS = 90
+
+export const OBSERVE_QUEUE_TTL_MS = 5 * 60 * 1000
+
+export const OBSERVE_RECENT_DREAMS = 10
+
+export const OBSERVE_DREAM_RUN_LIMIT = 200
+
+export type ObserveVerdictLevel = "ok" | "warn" | "fail"
+
+export type ObserveDirection = "above" | "below"
+
+export interface ObserveUsageBucket {
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  ms: number
+}
+
+export interface ObserveVerdictItem {
+  metric: string
+  label: string
+  value: number | null
+  threshold: number
+  direction: ObserveDirection
+  breached: boolean
+  detail: string
+  since: string | null
+  knownBad: string | null
+}
+
+export interface ObserveVerdict {
+  level: ObserveVerdictLevel
+  items: ObserveVerdictItem[]
+}
+
+export interface ObserveCostDay {
+  date: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+}
+
+export interface ObserveCostKind extends ObserveUsageBucket {
+  kind: string
+  cacheHitRate: number | null
+}
+
+export interface ObserveCost {
+  today: ObserveUsageBucket
+  yesterday: ObserveUsageBucket | null
+  avg7d: ObserveUsageBucket | null
+  days: ObserveCostDay[]
+  byKind: ObserveCostKind[]
+  notes: string[]
+}
+
+export interface ObservePump {
+  enabled: boolean
+  ready: number
+  pumpable: number
+  pumped: number
+  workersStarted: number
+  backoffFailures: number
+  wakesToday: number
+  wakeCap: number
+  lastReason: string | null
+  lastReasonAt: number | null
+}
+
+export interface ObserveHeartbeat {
+  blocked: boolean
+  lastError: string | null
+  lastCheckAt: string | null
+  lastDispatchAt: string | null
+  lastTickAt: string | null
+  lastSettleAt: string | null
+  lastSkipReason: string | null
+}
+
+export interface ObserveSchedulerSection {
+  paused: boolean
+  reason: string | null
+  budget: number | null
+  todayTokens: number
+  todayBillableTokens: number
+  ticksBySource: Record<string, number>
+  skipped: Record<string, number>
+  countersSince: number
+  lastTickAt: number | null
+  lastSkipReason: string | null
+  suppressed: number
+  pump: ObservePump
+  heartbeat: ObserveHeartbeat
+}
+
+export interface ObserveLoopLag {
+  enabled: boolean
+  samples: number
+  p50Ms: number | null
+  p95Ms: number | null
+  p99Ms: number | null
+  maxMs: number | null
+  over200: number
+  blockedCount: number
+  lastBlockedAt: string | null
+}
+
+export interface ObserveSlowOp {
+  op: string
+  count: number
+  totalMs: number
+  avgMs: number
+  maxMs: number
+  lastMs: number
+  lastAt: string | null
+}
+
+export interface ObserveSlowOps {
+  enabled: boolean
+  thresholdMs: number
+  total: number
+  ops: ObserveSlowOp[]
+}
+
+export interface ObserveReadBucket {
+  reads: number
+  rows: number
+  ms: number
+  sqlMs: number
+}
+
+export interface ObserveEventReads {
+  uptimeMs: number
+  incremental: boolean
+  hit: ObserveReadBucket
+  full: ObserveReadBucket
+  incr: ObserveReadBucket
+  window: ObserveReadBucket
+}
+
+export interface ObserveLatency {
+  loopLag: ObserveLoopLag
+  slowOps: ObserveSlowOps
+  eventReads: ObserveEventReads
+}
+
+export interface ObserveDreamRun {
+  id: string
+  startedAt: string
+  endedAt: string | null
+  ms: number | null
+  added: number
+  merged: number
+  superseded: number
+  lessons: number
+  error: string | null
+}
+
+export interface ObserveDreams {
+  totalRuns: number
+  failedRuns: number
+  failureRate: number | null
+  consecutiveFailures: number
+  retryAfter: string | null
+  batchScale: number | null
+  recent: ObserveDreamRun[]
+}
+
+export interface ObserveMemorySection {
+  memories: number
+  neverRecalled: number
+  neverRecalledRatio: number | null
+  edges: number
+  embeddings: number
+  summaries: number
+  lastDreamAt: string | null
+  dreams: ObserveDreams
+}
+
+export interface ObserveQueueWorkers {
+  total: number
+  succeeded: number
+  failed: number
+  timedOut: number
+  killed: number
+  running: number
+  queued: number
+  successRate: number | null
+  timeoutRate: number | null
+}
+
+export interface ObserveJobsDirs {
+  total: number
+  orphan: number
+  totalBytes: number
+  orphanBytes: number
+}
+
+export interface ObserveQueueGit {
+  worktrees: number
+  selfBranches: number
+  workerBranches: number
+  pendingEdits: number
+}
+
+export interface ObserveDisk {
+  memoryDbBytes: number
+  storeSqliteBytes: number
+  eventsJsonlBytes: number
+  jobsBytes: number
+  worktreesBytes: number
+}
+
+export interface ObserveMergeAudit {
+  ok: boolean
+  totalMerges: number
+  audited: number
+  unaudited: number
+  coverageRatio: number | null
+}
+
+export interface ObserveQueueSection {
+  cachedAt: string | null
+  stale: boolean
+  workers: ObserveQueueWorkers
+  jobsDirs: ObserveJobsDirs
+  git: ObserveQueueGit
+  disk: ObserveDisk
+  mergeAudit: ObserveMergeAudit
+  error: string | null
+}
+
+export interface ObserveAnomalyCount {
+  key: string
+  label: string
+  count: number
+  lastAt: string | null
+  sample: string | null
+}
+
+export interface ObserveAnomalyWindow {
+  from: string
+  to: string
+}
+
+export interface ObserveAnomalies {
+  window: ObserveAnomalyWindow
+  truncated: boolean
+  counts: ObserveAnomalyCount[]
+}
+
+export interface ObserveReport {
+  generatedAt: string
+  days: number
+  verdict: ObserveVerdict
+  cost: ObserveCost
+  scheduler: ObserveSchedulerSection
+  latency: ObserveLatency
+  memory: ObserveMemorySection
+  queue: ObserveQueueSection
+  anomalies: ObserveAnomalies
+}
+
+export function emptyQueueWorkers(): ObserveQueueWorkers {
+  return {
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+    timedOut: 0,
+    killed: 0,
+    running: 0,
+    queued: 0,
+    successRate: null,
+    timeoutRate: null,
+  }
+}
+
+export function emptyJobsDirs(): ObserveJobsDirs {
+  return { total: 0, orphan: 0, totalBytes: 0, orphanBytes: 0 }
+}
+
+export function emptyQueueGit(): ObserveQueueGit {
+  return { worktrees: 0, selfBranches: 0, workerBranches: 0, pendingEdits: 0 }
+}
+
+export function emptyDisk(): ObserveDisk {
+  return {
+    memoryDbBytes: 0,
+    storeSqliteBytes: 0,
+    eventsJsonlBytes: 0,
+    jobsBytes: 0,
+    worktreesBytes: 0,
+  }
+}
+
+export function emptyMergeAudit(): ObserveMergeAudit {
+  return { ok: false, totalMerges: 0, audited: 0, unaudited: 0, coverageRatio: null }
+}
