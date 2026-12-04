@@ -2713,6 +2713,7 @@ export const __testOnly = {
   prependEvents,
   updateHead,
   renderCounts: (payload) => renderCounts(els, payload),
+  refreshFocus,
   refreshCounts: () => countsRail.refreshCounts(),
   updateEmpty,
   clearPartial,

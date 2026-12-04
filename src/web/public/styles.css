@@ -4389,6 +4389,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .side-entry {
+  position: relative;
   width: 100%;
   border: 0;
   background: transparent;
@@ -4415,6 +4416,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .side-entry > .side-count {
   margin-left: var(--space-1);
 }
+
+.side-dot { position: absolute; top: 50%; right: 4px; width: 8px; height: 8px; margin-top: -4px; border-radius: var(--radius-xs); background: var(--fail); pointer-events: none; }
+
+.panel-toggle .side-dot { top: 4px; right: 4px; margin-top: 0; }
 
 .side-title:hover {
   background: transparent;

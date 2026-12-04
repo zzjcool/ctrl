@@ -429,6 +429,10 @@ function renderFocus() {
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
   const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
   const waitingIds = new Set(waiting.map((item) => item.id))
+  const asking = (item) => item.state === "blocked" && item.ready !== true && (Array.isArray(item.blockedBy) ? item.blockedBy.some((ref) => ref.met !== true && ref.kind === "user") : false)
+  const pending = state.focus.filter(asking).length
+  for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
+  if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
   const rows = focusChainRows(state.focus)
   const waitRows = []
   const restRows = []

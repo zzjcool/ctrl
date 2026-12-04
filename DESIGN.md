@@ -41,6 +41,16 @@ in the commit message — do not quietly break it.
    The reply still counts the inbox, because a question is something the server measures for the
    agent; the rail paints four of its five fields, and the questions themselves are on the focus
    panel (§1.8), so a field with no row of its own is never painted as a number nobody placed.
+   The focus row and the rail toggle carry one badge, and it is not a counter: an 8px `--fail` dot,
+   drawn only while a focus item is `blocked` on an unanswered `user` wait — the ink
+   `.focus-item[data-state="blocked"]` already uses for that state — because that is the set that
+   cannot move without the reader. `#focus-count` counts every active item and the badge claims a
+   subset, so the two may disagree; the badge answers "is anything mine" and the number answers
+   "how much is there". A wait on a `signal`, a `job` or a `proposal` clears itself and lights no
+   badge: a dot that lights for the world trains the reader to ignore the one that is about them.
+   `.aside` hides itself when the rail collapses, so the toggle carries the same badge from the
+   same measurement, and its `aria-label` names the count (`导航（2 项待处理）`) because a dot alone
+   is colour, and colour alone is not a state.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual

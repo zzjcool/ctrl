@@ -153,3 +153,24 @@ test("every rail row carries a leading icon, a name, and a count where one is me
   assert.equal(RAIL_ROWS.length, 5)
   assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
 })
+
+test("the focus row carries the wait badge between its name and its count", () => {
+  const focus = rowMarkup("focus")
+  const name = focus.indexOf('<span class="side-name">focus</span>')
+  const badge = focus.indexOf('<span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>')
+  const count = focus.indexOf('<span class="side-count is-mono" id="focus-count">')
+  assert.ok(name > 0 && badge > name && count > badge, "the badge sits after the name and before the count it does not replace")
+  assert.equal(
+    (scroll.match(/class="side-dot"/g) ?? []).length,
+    1,
+    "focus is the only rail row that can wait on the reader, so it is the only row that carries the badge",
+  )
+
+  const toggle = html.slice(html.indexOf('id="panel-toggle"'), html.indexOf("</button>", html.indexOf('id="panel-toggle"')))
+  assert.match(
+    toggle,
+    /<span class="side-dot" id="panel-dot" aria-hidden="true" hidden><\/span>/,
+    "the collapsed rail hides .aside, so the toggle carries the same badge or the signal leaves the screen",
+  )
+  assert.match(toggle, /aria-label="导航"/, "the resting toggle names itself before any badge is measured")
+})
