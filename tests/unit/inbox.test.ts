@@ -274,8 +274,9 @@ test("the prompt line names the question a blocked focus waits on", () => {
   })
   const now = new Date()
   const line = formatFocusLine(getFocus(db, "foc-p") as FocusItem, now)
-  assert.match(line, new RegExp(` 等用户回答：${long.slice(0, WAITING_QUESTION_MAX)}$`), line)
+  assert.match(line, new RegExp(` 等用户回答：${long.slice(0, WAITING_QUESTION_MAX)}`), line)
   assert.equal(line.split("等用户回答").length, 2, "the question is named once")
+  assert.match(line, / why=依赖 等你回答：/u, "the line carries the stored why after the question")
 
   transitionFocus(db, {
     id: "foc-legacy",
@@ -284,7 +285,9 @@ test("the prompt line names the question a blocked focus waits on", () => {
     blockedBy: [{ kind: "user", note: "等我确认一下" }],
   })
   const legacy = formatFocusLine(getFocus(db, "foc-legacy") as FocusItem, now)
-  assert.match(legacy, /（0-1d, no evidence）$/, "a ref with no question id adds nothing to the line")
+  assert.match(legacy, /（0-1d, no evidence）/, "the age and evidence stay where they were")
+  assert.equal(legacy.includes("等用户回答"), false, "a ref with no question id adds no question suffix")
+  assert.match(legacy, / why=依赖 等你回答：等我确认一下/u, "the blocked row still says what stops it")
 
   transitionFocus(db, { id: "foc-doing", text: "在做的", state: "doing", evidence: ["开工"] })
   const doing = formatFocusLine(getFocus(db, "foc-doing") as FocusItem, now)
