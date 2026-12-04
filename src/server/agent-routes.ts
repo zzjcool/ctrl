@@ -18,17 +18,20 @@ import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
-import { lastDreamAt, readProfile } from "../memory/dream.ts"
+import { readAgentsMd } from "../memory/agents-md.ts"
 import { ASK_USER_TOOL_NAME } from "../memory/ask.ts"
+import { lastDreamAt, readProfile } from "../memory/dream.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
-import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
+import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
 import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
 import { CODEMODE_TOOL_NAME } from "../tools/codemode.ts"
+import { TOOL_HELP_TOOL_NAME } from "../tools/help.ts"
+import { requireToolSummary } from "../tools/summary.ts"
 import { readOnlyToolNames } from "../tools/pi-readonly.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
@@ -631,6 +634,7 @@ async function runTurnBody(
     const tail = composePromptTail([
       renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
       focus.block,
+      renderAgentsMdPromptBlock(readAgentsMd(ctx.agentHome) ?? ""),
     ])
     await runAgent({
       sessionId: LOG_ID,
@@ -692,15 +696,25 @@ export function toolNamesForPrompt(): string[] {
     ASK_USER_TOOL_NAME,
     ...CORE_MEMORY_TOOL_NAMES,
     VIEW_IMAGE_TOOL,
+    TOOL_HELP_TOOL_NAME,
   ]
+}
+
+export const TOOL_INVENTORY_LEAD = "Your tools, each with the moment to reach for it:"
+
+export function toolCatalogueForPrompt(): { name: string; summary: string }[] {
+  return toolNamesForPrompt().map((name) => ({ name, summary: requireToolSummary(name) }))
+}
+
+export function renderToolInventory(): string {
+  const lines = toolCatalogueForPrompt().map((tool) => `- ${tool.name} — ${tool.summary}`)
+  return `${TOOL_INVENTORY_LEAD}\n${lines.join("\n")}`
 }
 
 export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
   return (
     `You are ${opts.name}, a persistent agent with long-term memory. ` +
-    `Your tools are ${toolNamesForPrompt().join(", ")}. ` +
-    "read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
-    "several lookups in one shot. " +
+    `${renderToolInventory()}\n` +
     "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
     "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
     "and a shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +

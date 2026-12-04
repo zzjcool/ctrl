@@ -26,6 +26,7 @@ const SHARED_TOOLS = [
   "remember",
   "recall",
   "view_image",
+  "tool_help",
 ]
 
 function fakeGate(): SelfEditGate {

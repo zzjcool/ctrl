@@ -157,7 +157,8 @@ test("the delegation tool no longer sends every read to the worker", async () =>
 test("the system prompt says the agent reads files itself", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.doesNotMatch(prompt, /You do not edit files or run commands yourself:/)
-  assert.match(prompt, /read, grep, find and ls/)
+  assert.match(prompt, /- read — Open one file by absolute path, inside the repo or outside it/)
+  assert.match(prompt, /- grep — Find the lines that match a pattern wherever it lives/)
   assert.doesNotMatch(prompt, /You do not read files/)
   assert.match(prompt, /read that file before you change anything there/)
 })

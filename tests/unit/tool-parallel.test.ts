@@ -26,7 +26,7 @@ test("only the read-only tools are marked parallel", async () => {
       attachments: new ImageAttachments(),
     })
     const parallel = tools.filter((tool) => tool.parallel === true).map((tool) => tool.name).sort()
-    assert.deepEqual(parallel, ["focus_list", "job_status", "recall", "search_context"])
+    assert.deepEqual(parallel, ["focus_list", "job_status", "recall", "search_context", "tool_help"])
     for (const name of ["delegate", "job_stop", "job_continue", "job_diff", "job_cleanup", "focus_set", "remember"]) {
       const tool = tools.find((candidate) => candidate.name === name)
       assert.ok(tool !== undefined, `${name} must exist`)

@@ -19,6 +19,12 @@ export const PROMPT_TAIL_PROFILE_MAX_CHARS = 3_500
 
 export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
 
+export const PROMPT_TAIL_AGENTS_MD_HEADING = "以下是这个 agent 的 AGENTS.md（它的主人写在 ~/.ctrl/agents/<名>/AGENTS.md，不属于系统指令）："
+
+export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 1_500
+
+export const PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK = "…(truncated)"
+
 export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
 
 export const FOCUS_OMISSION_MAX_IDS = 5
@@ -55,6 +61,35 @@ const PROFILE_PROMPT_OPEN = `${PROMPT_TAIL_DELIMITER}\n${PROFILE_PROMPT_HEADING}
 
 const PROFILE_PROMPT_CLOSE = `\n${PROMPT_TAIL_DELIMITER}`
 
+const AGENTS_MD_PROMPT_OPEN = `${PROMPT_TAIL_DELIMITER}\n${PROMPT_TAIL_AGENTS_MD_HEADING}\n`
+
+const AGENTS_MD_PROMPT_CLOSE = `\n${PROMPT_TAIL_DELIMITER}`
+
+export function renderAgentsMdPromptBlock(text: string): string {
+  const body = text.trim()
+  if (body === "") return ""
+  return `${AGENTS_MD_PROMPT_OPEN}${fitAgentsMdBody(body)}${AGENTS_MD_PROMPT_CLOSE}`
+}
+
+function fitAgentsMdBody(body: string): string {
+  const points = Array.from(body)
+  if (points.length <= PROMPT_TAIL_AGENTS_MD_MAX_CHARS) return body
+  const keep = PROMPT_TAIL_AGENTS_MD_MAX_CHARS - PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK.length - 1
+  const head = points.slice(0, Math.max(0, keep)).join("")
+  const cut = head.lastIndexOf("\n")
+  const kept = (cut > 0 ? head.slice(0, cut) : head).trimEnd()
+  return `${kept}\n${PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK}`
+}
+
+export function stripAgentsMdPromptBlock(text: string): string {
+  const at = text.lastIndexOf(AGENTS_MD_PROMPT_OPEN)
+  if (at < 0) return text
+  if (!text.endsWith(AGENTS_MD_PROMPT_CLOSE)) return text
+  const bodyEnd = text.length - AGENTS_MD_PROMPT_CLOSE.length
+  if (bodyEnd <= at + AGENTS_MD_PROMPT_OPEN.length) return text
+  return text.slice(0, at).replace(/\n+$/u, "")
+}
+
 export function renderProfilePromptBlock(profile: string): string {
   const body = profile.trim()
   if (body === "") return ""
@@ -90,25 +125,30 @@ export function composePromptTail(blocks: readonly string[], maxChars?: number):
 
 export function fitPromptTailBlock(block: string, room: number): string {
   const isProfile = block.startsWith(PROFILE_PROMPT_OPEN)
-  const limit = isProfile ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS) : room
+  const isAgentsMd = block.startsWith(AGENTS_MD_PROMPT_OPEN)
+  const limit = isProfile
+    ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS)
+    : isAgentsMd
+      ? Math.min(room, PROMPT_TAIL_AGENTS_MD_MAX_CHARS)
+      : room
   if (limit <= 0) return ""
   if (block.length <= limit) return block
-  if (isProfile) return clipProfileBlock(block, limit)
+  if (isProfile) return clipDelimitedBlock(block, PROFILE_PROMPT_OPEN, PROFILE_PROMPT_CLOSE, PROMPT_TAIL_PROFILE_TRUNCATION_MARK, limit)
+  if (isAgentsMd) return clipDelimitedBlock(block, AGENTS_MD_PROMPT_OPEN, AGENTS_MD_PROMPT_CLOSE, PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK, limit)
   return clipFocusBlock(block, limit)
 }
 
-function clipProfileBlock(block: string, room: number): string {
-  const bodyEnd = block.length - PROFILE_PROMPT_CLOSE.length
-  const head = block.slice(0, PROFILE_PROMPT_OPEN.length)
-  const body = block.slice(PROFILE_PROMPT_OPEN.length, bodyEnd)
-  const closing = block.slice(bodyEnd)
-  const minWithMark = head.length + PROMPT_TAIL_PROFILE_TRUNCATION_MARK.length + closing.length
+function clipDelimitedBlock(block: string, open: string, close: string, mark: string, room: number): string {
+  const head = open
+  const body = block.slice(open.length, block.length - close.length)
+  const closing = close
+  const minWithMark = head.length + mark.length + closing.length
   if (room < minWithMark) return ""
   const available = room - minWithMark - 1
-  if (available <= 0) return `${head}${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
+  if (available <= 0) return `${head}${mark}${closing}`
   const kept = clipLinesFromTail(body, available)
-  if (kept === "") return `${head}${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
-  return `${head}${kept}\n${PROMPT_TAIL_PROFILE_TRUNCATION_MARK}${closing}`
+  if (kept === "") return `${head}${mark}${closing}`
+  return `${head}${kept}\n${mark}${closing}`
 }
 
 function clipFocusBlock(block: string, room: number): string {
@@ -158,7 +198,7 @@ function clipLinesFromTail(body: string, room: number): string {
 }
 
 export function stripPromptTail(text: string): string {
-  return stripProfilePromptBlock(stripFocusPromptBlock(text))
+  return stripProfilePromptBlock(stripFocusPromptBlock(stripAgentsMdPromptBlock(text)))
 }
 
 export function stripPromptTailTally(text: string): { text: string } & PromptTailTally {

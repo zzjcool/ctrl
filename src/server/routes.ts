@@ -54,7 +54,15 @@ export {
 } from "./route-shared.ts"
 export type { AppContext, EventPage, EventQuery, EventWindow } from "./route-shared.ts"
 
-export { agentSystemPrompt, buildSystemPrompt, runTurn, toolNamesForPrompt } from "./agent-routes.ts"
+export {
+  agentSystemPrompt,
+  buildSystemPrompt,
+  renderToolInventory,
+  runTurn,
+  TOOL_INVENTORY_LEAD,
+  toolCatalogueForPrompt,
+  toolNamesForPrompt,
+} from "./agent-routes.ts"
 export { dreamOnce } from "./memory-routes.ts"
 export { jobSummary } from "./job-routes.ts"
 

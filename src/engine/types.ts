@@ -216,6 +216,8 @@ export interface ToolSpec {
   name: string
   description: string
 
+  summary?: string
+
   parameters: JsonSchema
 
   hidden?: boolean

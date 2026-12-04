@@ -21,7 +21,7 @@ import {
   resolveRoot,
   trashStamp,
 } from "../../src/server/agents.ts"
-import { agentSystemPrompt, toolNamesForPrompt } from "../../src/server/routes.ts"
+import { agentSystemPrompt, renderToolInventory } from "../../src/server/routes.ts"
 
 const roots: string[] = []
 
@@ -231,13 +231,11 @@ test("the system prompt names the agent and states what it holds", () => {
     prompt.slice(0, 80),
   )
   assert.ok(
-    prompt.includes(`Your tools are ${toolNamesForPrompt().join(", ")}. `),
+    prompt.includes(renderToolInventory()),
     "the tool surface is the registry's, not a copy of it",
   )
   const tail = [
-    "read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
-      "several lookups in one shot. " +
-      "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
+    "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
       "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
       "and a shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
       "self_edit), then report what it did. " +

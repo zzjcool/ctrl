@@ -18,7 +18,9 @@ import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
 import { createCodemodeTool } from "./codemode.ts"
+import { createToolHelpTool } from "./help.ts"
 import { createPiReadOnlyTools } from "./pi-readonly.ts"
+import { withSummaries } from "./summary.ts"
 
 
 const LONG_TOOL_TIMEOUT_MS = 180_000
@@ -145,5 +147,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     }),
     ...createPiReadOnlyTools(opts.cwd),
   ]
-  return [...base, createCodemodeTool({ tools: base })]
+  const registry = withSummaries([...base, createCodemodeTool({ tools: base })])
+  registry.push(createToolHelpTool({ tools: registry }))
+  return registry
 }
