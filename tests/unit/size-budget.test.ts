@@ -103,7 +103,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/memory/sops.ts::distillSopsFromLessons", 86],
   ["src/memory/ask.ts::createAskTool", 83],
   ["tests/unit/dream-merge.test.ts::test(one model call returns memories, lessons, edges and profi...)", 81],
-  ["tests/unit/settings-takeover.test.ts::view", 81],
   ["tests/unit/timeline-stick-gap.test.ts::harness", 81],
 ])
 
@@ -111,9 +110,9 @@ export const GRANDFATHERED_FILE_ENTRIES = 19
 
 export const GRANDFATHERED_FILE_TOTAL = 32369
 
-export const GRANDFATHERED_FUNCTION_ENTRIES = 60
+export const GRANDFATHERED_FUNCTION_ENTRIES = 59
 
-export const GRANDFATHERED_FUNCTION_TOTAL = 8979
+export const GRANDFATHERED_FUNCTION_TOTAL = 8898
 
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 

@@ -30,7 +30,7 @@ import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from 
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
-import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsBreakpoint, settingsFoldsLoad, settingsInline, settingsReveal, settingsViewMark, watchSettingsMount, wireSettings } from "./settings.js"
+import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
 
 connectAuthLock({ lockForAuth, unlockForAuth })
@@ -39,7 +39,6 @@ wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
 wireScroll({ scheduleTaskMeasure })
-wireSettings({ closeSettingsDrawer })
 wirePolling({
   refreshCounts: () => countsRail.refreshCounts(),
   agentSnapshotAge: () => Date.now() - lastAgentSnapshot,
@@ -1267,7 +1266,6 @@ async function loadProposalDetail(id) {
 function openProposalDrawer(id) {
   if (!id) return
   if (state.drawerOpen) closeDrawer()
-  if (state.settingsOpen) closeSettingsDrawer()
   state.proposalDrawerOpen = true
   state.proposalDetailId = id
   state.proposalDetail = null
@@ -1285,7 +1283,6 @@ function openProposalDrawer(id) {
 
 function openTimelineDrawer() {
   if (state.drawerOpen) closeDrawer()
-  if (state.settingsOpen) closeSettingsDrawer()
   state.proposalDrawerOpen = true
   state.proposalDetailId = ""
   state.proposalDetail = null
@@ -1583,7 +1580,6 @@ async function discardProposal(id) {
 }
 
 function openDrawer() {
-  if (state.settingsOpen) closeSettingsDrawer()
   state.drawerOpen = true
   els.drawer.hidden = false
   els.drawerQuery.value = state.drawerQuery
@@ -1601,7 +1597,6 @@ function setPanelOpen(open) {
   syncRailToggle()
   if (!open) {
     if (state.drawerOpen) closeDrawer()
-    if (state.settingsOpen) closeSettingsDrawer()
     releaseRailWork()
   }
 }
@@ -1633,7 +1628,6 @@ function closeInnermostLayer(event) {
     jobDrawer: isJobDrawerOpen(),
     drawer: state.drawerOpen,
     proposalDrawer: state.proposalDrawerOpen,
-    settingsDrawer: state.settingsOpen,
     panel: document.body.classList.contains("panel-open"),
   })
   if (layer === null) return
@@ -1650,10 +1644,6 @@ function closeInnermostLayer(event) {
   }
   if (layer === "proposalDrawer") {
     closeProposalDrawer()
-    return
-  }
-  if (layer === "settingsDrawer") {
-    closeSettingsDrawer()
     return
   }
   setPanelOpen(false)
@@ -2448,65 +2438,24 @@ function bind() {
     if (state.loaded) schedulePoll(0)
   })
 
-  watchSettingsMount()
-
   els.settingsToggle.addEventListener("click", () => {
-    toggleSettingsDrawer()
+    openSettingsPage()
   })
 
   els.updateInstall?.addEventListener("click", () => {
     void installUpdate()
   })
-
-  els.settingsBack?.addEventListener("click", () => {
-    closeSettingsDrawer()
-  })
-
-  els.settingsClose.addEventListener("click", () => {
-    closeSettingsDrawer()
-  })
-
-  els.settingsDrawer.addEventListener("click", (event) => {
-    if (event.target === els.settingsDrawer) closeSettingsDrawer()
-  })
 }
 
-function openSettingsDrawer() {
-  if (state.drawerOpen) closeDrawer()
-  if (state.proposalDrawerOpen) closeProposalDrawer()
-  state.settingsOpen = true
+function openSettingsPage() {
+  if (!openWork("settings")) return
   state.settingsDrafts = {}
   state.settingsError = ""
   state.settingsClamped = []
   state.settingsAdvanced = settingsAdvancedStored()
   settingsFoldsLoad()
-  if (settingsInline()) {
-    if (els.settingsPanel) els.settingsPanel.hidden = false
-    els.settingsToggle.setAttribute("aria-expanded", "true")
-    settingsViewMark(true)
-    settingsReveal()
-  } else {
-    els.settingsDrawer.hidden = false
-    els.settingsToggle.setAttribute("aria-expanded", "true")
-  }
   renderSettings()
   void loadSettings()
-}
-
-function closeSettingsDrawer() {
-  state.settingsOpen = false
-  state.settingsDrafts = {}
-  state.settingsError = ""
-  state.settingsClamped = []
-  els.settingsDrawer.hidden = true
-  if (els.settingsPanel) els.settingsPanel.hidden = settingsInline()
-  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", "false")
-  settingsViewMark(false)
-}
-
-function toggleSettingsDrawer() {
-  if (state.settingsOpen) closeSettingsDrawer()
-  else openSettingsDrawer()
 }
 
 const BOOT_REVEAL_FALLBACK_MS = 3000
@@ -2773,8 +2722,6 @@ export const __testOnly = {
   buildPartial,
   applyJobToCard,
   fillJobCall,
-  settingsViewMark,
-  settingsBreakpoint,
   setPanelOpen,
   closeInnermostLayer,
   railHidden,

@@ -7,21 +7,22 @@ import { fileURLToPath } from "node:url"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const workStyles = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
 
-function mediaBody(query: string): string {
+function mediaBody(query: string, source: string = styles): string {
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const opener = new RegExp(`@media ${escaped} \\{`, "g")
   let out = ""
-  for (const match of styles.matchAll(opener)) {
+  for (const match of source.matchAll(opener)) {
     const start = (match.index ?? 0) + match[0].length
     let depth = 1
     let index = start
-    while (index < styles.length && depth > 0) {
-      if (styles[index] === "{") depth += 1
-      else if (styles[index] === "}") depth -= 1
+    while (index < source.length && depth > 0) {
+      if (source[index] === "{") depth += 1
+      else if (source[index] === "}") depth -= 1
       index += 1
     }
-    out += styles.slice(start, index - 1)
+    out += source.slice(start, index - 1)
   }
   return out
 }
@@ -58,8 +59,8 @@ test("the update notice is a block above the footer, never a fifth footer row", 
 })
 
 test("the phone's settings view takes the notice off the sheet with the footer", () => {
-  const phone = mediaBody("(max-width: 900px)")
-  const hidden = declarations(phone, '.aside[data-view="settings"] .side-update')
+  const phone = mediaBody("(max-width: 919px)", workStyles)
+  const hidden = declarations(phone, '.aside[data-view="work"] .side-update')
   assert.equal(
     hidden.get("display"),
     "none",

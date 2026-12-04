@@ -1,6 +1,6 @@
 export const NARROW_BREAKPOINT_PX = 900
 
-export const ESCAPE_ORDER = ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"]
+export const ESCAPE_ORDER = ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "panel"]
 
 export function nextEscapeTarget(layers) {
   if (!layers) return null

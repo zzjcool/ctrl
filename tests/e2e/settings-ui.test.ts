@@ -12,6 +12,7 @@ import { appSources, moduleText } from "../unit/app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const workStyles = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
 function sliceFrom(source: string, marker: string, until: string): string {
@@ -154,8 +155,7 @@ type SettingView = {
 }
 
 type SettingsApi = {
-  openSettingsDrawer: () => void
-  closeSettingsDrawer: () => void
+  openSettingsPage: () => void
   renderSettings: () => void
   saveSetting: (key: string) => Promise<void>
   resetSetting: (key: string) => Promise<void>
@@ -169,7 +169,7 @@ const constantsSource = [
 ].join("\n")
 const settingsSource = [
   settingsSlice("function readSetting(raw)", "\nexport {"),
-  slice("function openSettingsDrawer", "function toggleSettingsDrawer"),
+  slice("function openSettingsPage(", "const BOOT_REVEAL_FALLBACK_MS"),
 ].join("\n")
 const helperSource = [
   slice("function el(tag, className, text)", "function sleep(ms)"),
@@ -186,6 +186,7 @@ type Panel = {
   state: Record<string, unknown>
   calls: Call[]
   queue: Reply[]
+  opened: string[]
   storage: FakeStorage
   api: SettingsApi
 }
@@ -211,9 +212,6 @@ function fakeStorage(): FakeStorage {
 
 function panel(storage: FakeStorage = fakeStorage()): Panel {
   const els: Record<string, FakeNode> = {
-    settingsToggle: makeNode("button"),
-    settingsDrawer: makeNode("div"),
-    settingsClose: makeNode("button"),
     settingsTools: makeNode("div"),
     settingsError: makeNode("p"),
     settingsClamped: makeNode("p"),
@@ -222,7 +220,6 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
   const state: Record<string, unknown> = {
     drawerOpen: false,
     proposalDrawerOpen: false,
-    settingsOpen: false,
     settings: [],
     settingsLoaded: false,
     settingsAdvanced: false,
@@ -234,6 +231,7 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
   }
   const calls: Call[] = []
   const queue: Reply[] = []
+  const opened: string[] = []
   const fetchStub = async (url: string, init: { method?: string; body?: string }) => {
     calls.push({
       url: String(url),
@@ -249,15 +247,16 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     constantsSource,
     helperSource,
     settingsSource,
-    "return { openSettingsDrawer, closeSettingsDrawer, renderSettings, saveSetting, resetSetting }",
+    "return { openSettingsPage, renderSettings, saveSetting, resetSetting }",
   ].join("\n")
-  const factory = new Function("els", "state", "document", "fetch", "window", "iconMarkup", body) as (
+  const factory = new Function("els", "state", "document", "fetch", "window", "iconMarkup", "openWork", body) as (
     els: Record<string, FakeNode>,
     state: Record<string, unknown>,
     document: unknown,
     fetch: unknown,
     window: unknown,
     iconMarkup: (name: string, className?: string) => string,
+    openWork: (name: string) => boolean,
   ) => SettingsApi
   return {
     els,
@@ -265,7 +264,11 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     calls,
     queue,
     storage,
-    api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub),
+    opened,
+    api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub, (name: string) => {
+      opened.push(name)
+      return true
+    }),
   }
 }
 
@@ -297,7 +300,7 @@ function blocksOf(body: FakeNode): FakeNode[] {
 
 function advancedToggleOf(view: Panel): FakeNode {
   const found = walk(view.els.settingsTools, (node) => hasClass(node, "settings-advanced"))
-  assert.equal(found.length, 1, "the drawer needs exactly one advanced switch")
+  assert.equal(found.length, 1, "the page needs exactly one advanced switch")
   return found[0]
 }
 
@@ -395,16 +398,16 @@ after(async () => {
   await rm(fixture.workspace, { recursive: true, force: true })
 })
 
-test("the drawer renders every setting the API describes, in fixed functional blocks", async () => {
+test("the page renders every setting the API describes, in fixed functional blocks", async () => {
   assert.equal(payload.settings.length, 39, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 39, `drawer rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 39, `the page rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key).sort(),
     payload.settings.map((setting) => setting.key).slice().sort(),
@@ -445,18 +448,13 @@ test("the drawer renders every setting the API describes, in fixed functional bl
     assert.equal(controlOf(row).value, String(setting.value), `row ${setting.key} shows the wrong value`)
   }
 
-  assert.equal(view.els.settingsDrawer.hidden, false, "opening the drawer must unhide it")
-  assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "true")
-
-  view.api.closeSettingsDrawer()
-  assert.equal(view.els.settingsDrawer.hidden, true)
-  assert.equal(view.els.settingsToggle.getAttribute("aria-expanded"), "false")
+  assert.deepEqual(view.opened, ["settings"], "the row opens the settings page of the work column, and nothing else")
 })
 
 test("advanced settings stay hidden until the switch is on", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
 
   const basic = payload.settings.filter((setting) => setting.tier === "basic").map((setting) => setting.key)
@@ -468,7 +466,7 @@ test("advanced settings stay hidden until the switch is on", async () => {
   assert.equal(toggle.getAttribute("aria-pressed"), "false")
   assert.match(textOf(toggle), /显示高级配置/)
   assert.equal(toggle.getAttribute("aria-controls"), "settings-body")
-  assert.equal(html.includes('id="settings-tools"'), true, "the drawer needs a slot for the switch outside the scrolling list")
+  assert.equal(html.includes('id="settings-tools"'), true, "the page needs a slot for the switch outside the scrolling list")
 
   assert.deepEqual(
     shownRows(view.els.settingsBody).map((row) => row.dataset.key).sort(),
@@ -489,12 +487,12 @@ test("advanced settings stay hidden until the switch is on", async () => {
   assert.equal(
     textOf(toggle),
     `${basic.length} 项 · 显示高级配置`,
-    "the collapsed drawer reports the count it shows instead of the unseen remainder",
+    "the folded page reports the count it shows instead of the unseen remainder",
   )
   assert.equal(
     textOf(toggle).includes("/"),
     false,
-    "the collapsed drawer must not print a total denominator",
+    "the folded page must not print a total denominator",
   )
 
   toggle.dispatch("click")
@@ -513,7 +511,7 @@ test("advanced settings stay hidden until the switch is on", async () => {
   assert.equal(
     textOf(toggle),
     `${payload.settings.length} 项 · 隐藏高级配置`,
-    "the open drawer keeps the whole count",
+    "the open page keeps the whole count",
   )
 })
 
@@ -521,14 +519,14 @@ test("the advanced switch survives a reload", async () => {
   const storage = fakeStorage()
   const first = panel(storage)
   first.queue.push({ status: 200, body: payload })
-  first.api.openSettingsDrawer()
+  first.api.openSettingsPage()
   await settle()
   advancedToggleOf(first).dispatch("click")
   assert.equal(storage.getItem("ctrl-settings-advanced"), "1", "the switch must be stored")
 
   const second = panel(storage)
   second.queue.push({ status: 200, body: payload })
-  second.api.openSettingsDrawer()
+  second.api.openSettingsPage()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
   assert.equal(shownRows(second.els.settingsBody).length, 39)
@@ -545,7 +543,7 @@ test("a stored value the whitelist no longer offers stays visible and is called 
       ),
     },
   })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
 
   const row = rowFor(view.els.settingsBody, "turnModel")
@@ -573,7 +571,7 @@ test("editing an int and saving posts the exact values body", async () => {
 
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -603,7 +601,7 @@ test("a 400 shows the server error at the top of the panel", async () => {
   const target = "maxWorkers"
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -622,7 +620,7 @@ test("a 400 shows the server error at the top of the panel", async () => {
 test("a network failure says retry instead of staying silent", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -641,7 +639,7 @@ test("reset to default asks the API for one key and shows the fallback value", a
   const target = "maxWorkers"
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -696,12 +694,11 @@ test("narrow screens keep the 44px control floor and give the inline row actions
     index += 1
   }
   const narrow = styles.slice(opener.lastIndex, index - 1)
-  for (const selector of [".setting-input", ".setting-select", ".btn-setting-save", ".btn-setting-reset", ".setting-more", ".settings-toggle"]) {
+  for (const selector of [".setting-input", ".setting-select", ".btn-setting-save", ".btn-setting-reset", ".setting-more"]) {
     assert.ok(narrow.includes(selector), `the narrow block must touch ${selector}`)
   }
   assert.match(narrow, /\.setting-input,[\s\S]*?min-height: 44px/)
   assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 24px/)
-  assert.match(narrow, /#settings-close[\s\S]*?min-height: 44px/)
 })
 
 function declarationsOf(selector: string, source: string = styles): Map<string, string> {
@@ -797,7 +794,7 @@ function minHeightOf(selector: string): number {
 test("a setting row keeps the label beside its control on a wide host and stacks them on a narrow one", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -845,7 +842,7 @@ test("a setting row keeps the label beside its control on a wide host and stacks
   assert.equal(
     main.get("grid-template-columns"),
     "max-content minmax(0, 1fr)",
-    "the drawer keeps two tracks: the label is only as wide as its own text, so the control starts right after it on the same line",
+    "the page keeps two tracks: the label is only as wide as its own text, so the control starts right after it on the same line",
   )
   assert.equal(main.get("align-items"), "center", "the control is centred against the label that shares its line")
   const stacked = narrowDeclarations(".setting-main")
@@ -858,7 +855,7 @@ test("a setting row keeps the label beside its control on a wide host and stacks
 test("no plain text line repeats the value the control already shows", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -895,7 +892,7 @@ test("no plain text line repeats the value the control already shows", async () 
 test("a clean row hides the save button and reserves no band for it", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -924,7 +921,7 @@ test("a clean row hides the save button and reserves no band for it", async () =
 test("a settings row budgets 128px on a phone", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -963,7 +960,7 @@ test("a settings row budgets 128px on a phone", async () => {
 test("说明 opens the note as a layer over the row, and folds it again", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
 
   const row = rowFor(view.els.settingsBody, "turnModel")
@@ -998,7 +995,7 @@ test("说明 rides the label line, and the meta line keeps its bounds and chips 
   }
   const view = panel()
   view.queue.push({ status: 200, body: marked })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -1039,18 +1036,15 @@ test("说明 rides the label line, and the meta line keeps its bounds and chips 
   )
 })
 
-test("the settings box stops at 560px on a desktop and keeps the drawer width on a phone", () => {
-  const width = (declarationsOf(".settings-box").get("width") ?? "").trim()
-  const capped = /^min\((\d+)px,\s*100%\)$/.exec(width)
-  assert.ok(capped !== null, `the settings box must cap itself and stay width-bound, got: ${width}`)
-  const cap = Number(capped[1])
-  assert.ok(cap <= 560, `the box caps at ${cap}px, which spreads the label and its control too far apart`)
-  assert.ok(cap >= 480, `a ${cap}px box is narrower than a full row of labels and controls needs`)
-  assert.equal(cap >= 390, true, "the cap is above the phone width, so a phone still gets min(560px, 100%) = 100%")
+test("the rows take the work column's own width instead of a box of their own", () => {
+  assert.equal(declarationsOf(".settings-box").size, 0, "the drawer's box left with the drawer")
+  assert.match(workStyles, /\.page\.has-work \{\n {2}--work: 440px;\n\}/, "设置 is one page of the 440px work column, so its rows are as wide as that track")
+  const body = declarationsOf(".settings-body")
+  assert.equal(body.get("min-width"), "0", "the rows shrink to the column instead of pushing it wider")
   assert.equal(
-    declarationsOf(".settings-box").get("max-width"),
-    undefined,
-    "the width cap belongs to one declaration, so the phone cannot disagree with the desktop",
+    declarationsOf('.work-page[data-work-page="settings"] .settings-body', workStyles).get("overflow"),
+    "visible",
+    "the page body scrolls the rows; the rows keep no scroll box of their own",
   )
 })
 
@@ -1083,7 +1077,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   const body = offDefaultPayload()
   const view = panel()
   view.queue.push({ status: 200, body })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -1112,7 +1106,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
 test("every row anchors its actions to one right edge, so 恢复默认 shares an x and 保存 cannot push it", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: offDefaultPayload() })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -1135,7 +1129,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
   const storage = fakeStorage()
   const view = panel(storage)
   view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsDrawer()
+  view.api.openSettingsPage()
   await settle()
   advancedToggleOf(view).dispatch("click")
 
@@ -1159,7 +1153,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
 
   const second = panel(storage)
   second.queue.push({ status: 200, body: payload })
-  second.api.openSettingsDrawer()
+  second.api.openSettingsPage()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "the tier switch is still on after a reload")
   const again = second.els.settingsBody.children[0].children[0].children.find((child) => child.dataset.toggle === "1")

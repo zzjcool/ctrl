@@ -388,7 +388,7 @@ test("the three footer rows stay whole 44px boxes and the rail's five rows navig
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
   assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "focus / worker / 变更 / memory / 观测 open from five rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 5, "each row names one page of the work column")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 6, "the six pages of the work column: the five rows plus 设置 in the footer")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

@@ -116,8 +116,6 @@ const state = {
 
   rollbackNote: "",
 
-  settingsOpen: false,
-
   settings: [],
 
   settingsLoaded: false,
@@ -269,20 +267,13 @@ const els = {
   autonomyToggle: document.getElementById("autonomy-toggle"),
   autonomyLabel: document.getElementById("autonomy-label"),
   settingsToggle: document.getElementById("settings-toggle"),
-  settingsDrawer: document.getElementById("settings-drawer"),
-  settingsClose: document.getElementById("settings-close"),
   settingsTools: document.getElementById("settings-tools"),
   settingsError: document.getElementById("settings-error"),
   settingsClamped: document.getElementById("settings-clamped"),
   settingsBody: document.getElementById("settings-body"),
-  settingsPanel: document.getElementById("settings-panel"),
-  settingsBack: document.getElementById("settings-back"),
-  settingsSlot: document.querySelector("#settings-drawer > .drawer-box"),
   updateRow: document.getElementById("update-row"),
   updateLine: document.getElementById("update-line"),
   updateInstall: document.getElementById("update-install"),
-  aside: document.getElementById("aside"),
-  asideScroll: document.querySelector("#aside .aside-scroll"),
 }
 
 export { state, els }

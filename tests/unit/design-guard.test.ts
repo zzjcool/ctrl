@@ -1248,8 +1248,8 @@ test("the rail's open mark is the current row, never a generated glyph", () => {
   assert.equal(html.includes("side-chevron"), false, "index.html must not carry a class the hydration throws away")
   assert.equal(
     (html.match(/class="icon" data-icon="chevron-down"/g) ?? []).length,
-    1,
-    "the settings view's 返回 is the only chevron the page still ships",
+    0,
+    "the settings page holds the sixth work page, so the 返回 chevron it used to carry is gone with the drawer",
   )
   assert.equal(
     html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">')).includes('data-icon="chevron-down"'),

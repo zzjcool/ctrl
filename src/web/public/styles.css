@@ -3090,25 +3090,6 @@ body {
   text-align: right;
 }
 
-.drawer-settings {
-  z-index: 65;
-}
-
-.settings-box {
-  display: flex;
-  flex-direction: column;
-  width: min(560px, 100%);
-  max-height: var(--clamp-settings);
-}
-
-.settings-box .drawer-head {
-  flex: 0 0 auto;
-}
-
-.settings-back {
-  display: none;
-}
-
 .settings-panel {
   flex: 1 1 auto;
   min-height: 0;
@@ -3739,52 +3720,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding: var(--space-2) 0 var(--space-6);
   }
 
-  .aside[data-view="settings"] .aside-scroll {
-    gap: 0;
-    padding: 0;
-  }
-
-  .aside[data-view="settings"] .aside-scroll > .side-block,
-  .aside[data-view="settings"] .side-update,
-  .aside[data-view="settings"] .aside-foot {
-    display: none;
-  }
-
-  .aside[data-view="settings"] .settings-panel {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  .aside[data-view="settings"] .settings-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    padding: var(--space-2) var(--space-4) var(--space-6);
-  }
-
-  .aside[data-view="settings"] .settings-tools {
-    padding: var(--space-1) var(--space-4) 0;
-  }
-
-  .aside[data-view="settings"] .settings-back {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: 44px;
-    padding: 0 var(--space-4);
-    border: 0;
-    background: transparent;
-    color: var(--fg-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-small);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .aside[data-view="settings"] .settings-back .icon {
-    transform: rotate(90deg);
-  }
-
-  .aside[data-view="settings"] .settings-advanced {
+  .aside-scroll .settings-advanced {
     width: 100%;
     min-height: 44px;
     padding: 0;
@@ -3792,13 +3728,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     border-radius: 0;
     background: transparent;
     text-align: left;
-    color: var(--fg-muted);
-    font-size: var(--text-small);
-    font-weight: var(--weight-medium);
   }
 
-  .aside[data-view="settings"] .settings-advanced:hover,
-  .aside[data-view="settings"] .settings-advanced[aria-pressed="true"] {
+  .aside-scroll .settings-advanced:hover,
+  .aside-scroll .settings-advanced[aria-pressed="true"] {
     color: var(--fg);
   }
 
@@ -3943,13 +3876,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .setting-row {
     padding: var(--space-1) 0;
-  }
-
-  .settings-toggle,
-  #settings-close {
-    min-height: 44px;
-    min-width: 44px;
-    justify-content: center;
   }
 
   .setting-input,

@@ -1,11 +1,8 @@
-import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { SETTINGS_API } from "./constants.js"
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
-
-let closeSettingsDrawer = () => {}
 
 const SETTING_BLOCKS = [
   { id: "model", label: "模型与推理" },
@@ -507,88 +504,10 @@ async function resetSetting(key) {
   renderSettings()
 }
 
-let settingsInlineMedia = null
-
-function settingsInlineQuery() {
-  if (settingsInlineMedia === null && typeof window.matchMedia === "function") {
-    settingsInlineMedia = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
-  }
-  return settingsInlineMedia
-}
-
-function settingsInline() {
-  const query = settingsInlineQuery()
-  return query !== null && query.matches === true
-}
-
-function settingsA11y(inline) {
-  const drawer = els.settingsDrawer
-  if (drawer) {
-    if (inline) {
-      drawer.removeAttribute("role")
-      drawer.removeAttribute("aria-modal")
-    } else {
-      drawer.setAttribute("role", "dialog")
-      drawer.setAttribute("aria-modal", "true")
-    }
-  }
-  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-controls", inline ? "settings-panel" : "settings-drawer")
-}
-
-function settingsViewMark(inline) {
-  const aside = els.aside
-  if (!aside) return
-  if (inline && state.settingsOpen === true) aside.setAttribute("data-view", "settings")
-  else aside.removeAttribute("data-view")
-}
-
-function settingsMount() {
-  const panel = els.settingsPanel
-  if (!panel) return
-  const inline = settingsInline()
-  const host = inline ? els.asideScroll : els.settingsSlot
-  if (host && panel.parentElement !== host) host.appendChild(panel)
-  settingsA11y(inline)
-  const expanded = state.settingsOpen === true ? "true" : "false"
-  panel.hidden = inline && state.settingsOpen !== true
-  if (els.settingsDrawer) els.settingsDrawer.hidden = inline || state.settingsOpen !== true
-  if (els.settingsToggle) els.settingsToggle.setAttribute("aria-expanded", expanded)
-  settingsViewMark(inline)
-}
-
-function settingsBreakpoint() {
-  if (state.settingsOpen) closeSettingsDrawer()
-  settingsMount()
-}
-
-function watchSettingsMount() {
-  const query = settingsInlineQuery()
-  if (query === null) return
-  settingsMount()
-  if (typeof query.addEventListener === "function") query.addEventListener("change", settingsBreakpoint)
-}
-
-function settingsReveal() {
-  const panel = els.settingsPanel
-  const scroll = els.asideScroll
-  if (!panel || !scroll) return
-  const top = panel.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop
-  scroll.scrollTop = top > 0 ? top : 0
-}
-
 export {
   onSettingsApplied,
   settingsAdvancedStored,
   settingsFoldsLoad,
   renderSettings,
   loadSettings,
-  settingsInline,
-  settingsViewMark,
-  settingsBreakpoint,
-  watchSettingsMount,
-  settingsReveal,
-}
-
-export function wireSettings(deps) {
-  ({ closeSettingsDrawer } = deps)
 }

@@ -286,7 +286,7 @@ test("ctrl+b toggles the rail and never joins the escape ladder", () => {
   assert.equal(railAttribute(), "hidden", "a collapsed rail is a preference, not a layer escape closes")
   app.setRailHidden(false)
 
-  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "panel"])
   assert.equal(ESCAPE_ORDER.includes("rail"), false)
 })
 

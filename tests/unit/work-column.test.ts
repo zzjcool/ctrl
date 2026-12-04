@@ -99,6 +99,11 @@ test("below 1720px the work column and the preview never paint together", () => 
   assert.match(narrow, /\.aside\[data-view="work"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
   assert.match(narrow, /\.aside\[data-view="work"\] \.aside-foot,/)
   assert.match(narrow, /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;/, "the work column is the view the sheet shows")
+  assert.match(
+    narrow,
+    /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;[\s\S]*?overflow: visible;/,
+    "a page taller than the sheet scrolls in the rail's own box instead of being clipped at the column's edge",
+  )
 })
 
 test("the work column sits between the rail and the stage, and the focus page lives in it", () => {
@@ -122,7 +127,7 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
 })
 
-test("the rail is one level: five navigation rows over one column of five pages", () => {
+test("the rail is one level: five navigation rows over one column of six pages", () => {
   const scroll = between(html, '<div class="aside-scroll">', '<div class="aside-foot">')
   for (const caption of ["编排", "记忆"]) {
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
@@ -149,7 +154,7 @@ test("the rail is one level: five navigation rows over one column of five pages"
   const focus = rowOf(scroll, "focus")
   assert.match(focus, /aria-current="false"/, "the row declares itself not current until its page opens")
   assert.equal(scroll.includes('data-work-open="inbox"'), false, "收件箱 is no longer a rail row: its questions live on the focus panel")
-  for (const name of ["focus", "worker", "changes", "memory", "observe"]) {
+  for (const name of ["focus", "worker", "changes", "memory", "observe", "settings"]) {
     assert.match(html, new RegExp(`data-work-page="${name}"`), `${name} has no page in the work column`)
   }
   assert.equal(html.includes('data-work-page="inbox"'), false, "the inbox page left with its rail row")
@@ -160,7 +165,8 @@ test("the rail is one level: five navigation rows over one column of five pages"
 })
 
 test("work.js exports the page set, closes the preview first, and marks the open page", () => {
-  assert.match(workJs, /export const WORK_NAMES = \["focus", "worker", "changes", "memory", "observe"\]/)
+  assert.match(workJs, /export const WORK_NAMES = \["focus", "worker", "changes", "memory", "observe", "settings"\]/)
+  assert.match(workJs, /settings: "设置"/, "the sixth page needs a title for the work head")
   assert.match(workJs, /export function openWork\(/)
   assert.match(workJs, /export function closeWork\(/)
   assert.match(workJs, /export function workOpen\(/)
@@ -196,7 +202,7 @@ test("app.js wires every rail row to the column, hands Escape the work layer fir
   assert.doesNotMatch(appJs, /side-menu-trigger|wireSideMenus|data-menu-panel/, "the disclosure binding left with the chevron")
   assert.match(appJs, /work: workOpen\(\),/)
   assert.match(appJs, /if \(layer === "work"\) return closeWork\(\)/)
-  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "panel"])
   const lines = lineCount(appJs)
   assert.ok(lines <= APP_BUDGET, `app.js is ${lines} lines, budget ${APP_BUDGET}`)
 })

@@ -15,7 +15,7 @@ const html = read("index.html")
 const styles = read("styles.css")
 const sideMenuJs = read("side-menu.js")
 
-const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe"]
+const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe", "settings"]
 
 function harness(t: TestContext, overrides: SideMenuStateOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -80,6 +80,15 @@ function pageMarkup(name: string): string {
   return html.slice(open, end)
 }
 
+function footerEntry(): string {
+  const at = html.indexOf('id="settings-toggle"')
+  assert.ok(at > 0, "index.html has no footer 设置 row")
+  const start = html.lastIndexOf("<button", at)
+  const end = html.indexOf("</button>", at)
+  assert.ok(start >= 0 && end > at, "the footer 设置 row never closes")
+  return html.slice(start, end)
+}
+
 test("a click opens a section and a second click closes it", (t) => {
   const { state, opened, closed } = harness(t)
   assert.equal(state.openId(), null)
@@ -123,18 +132,25 @@ test("the pointer is not wired to the rail at all", () => {
   assert.doesNotMatch(styles, /\.side-menu[^{]*:hover[^{]*\{/, "no hover rule may grow a rail panel")
 })
 
-test("a rail row is a navigation entry, and the page it names is one of the column's five", () => {
+test("a rail row is a navigation entry, and the page it names is one of the column's six", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
-  assert.equal(WORK_NAMES.length, 5)
-  for (const name of WORK_NAMES) {
+  assert.equal(WORK_NAMES.length, 6)
+  for (const name of WORK_NAMES.filter((entry) => entry !== "settings")) {
     const row = rowMarkup(name)
     assert.match(row, new RegExp(`data-work-open="${name}"`), `${name} needs its own hook`)
     assert.match(row, /aria-current="false"/, `${name} starts not current and says so`)
     assert.doesNotMatch(row, /aria-expanded|aria-controls|chevron/, `${name} must not carry a disclosure`)
+  }
+  for (const name of WORK_NAMES) {
     const page = pageMarkup(name)
     assert.match(page, /class="work-page"/, `${name} page is one of the column's pages`)
     assert.match(page, / hidden>/, `${name} starts hidden, like every page but the one that is open`)
   }
+  const entry = footerEntry()
+  assert.doesNotMatch(entry, /data-work-open/, "设置 opens from the footer, not from a sixth navigation row")
+  assert.doesNotMatch(entry, /aria-expanded|aria-controls|chevron/, "the footer row opens a page; it discloses nothing")
+  assert.match(entry, /title="设置"/, "the row keeps the tooltip that names it")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "the rail keeps its five navigation rows")
 })
 
 test("a click on a row opens the page it names", () => {
@@ -157,10 +173,9 @@ test("escape closes the innermost layer first", () => {
     jobDrawer: true,
     drawer: true,
     proposalDrawer: true,
-    settingsDrawer: true,
     panel: true,
   }
-  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "settingsDrawer", "panel"])
+  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "panel"])
   assert.equal(nextEscapeTarget({ ...everyLayerOpen, work: true }), "work")
   assert.equal(nextEscapeTarget(everyLayerOpen), "sideMenu")
   assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false }), "jobDrawer")
@@ -170,13 +185,12 @@ test("escape closes the innermost layer first", () => {
       sideMenu: false,
       jobDrawer: false,
       drawer: false,
-      proposalDrawer: false,
-      settingsDrawer: true,
+      proposalDrawer: true,
       panel: true,
     }),
-    "settingsDrawer",
+    "proposalDrawer",
   )
-  assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false, jobDrawer: false, drawer: false, proposalDrawer: false, settingsDrawer: false }), "panel")
+  assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false, jobDrawer: false, drawer: false, proposalDrawer: false }), "panel")
   assert.equal(nextEscapeTarget({}), null)
   assert.equal(nextEscapeTarget(undefined), null)
 
@@ -184,7 +198,7 @@ test("escape closes the innermost layer first", () => {
   assert.ok(escapeHandlers.length >= 2, "the escape order is wired from more than one keydown listener")
   for (const block of escapeHandlers) {
     assert.match(block, /closeInnermostLayer\(event\)/, "every Escape handler goes through the ordered list")
-    assert.doesNotMatch(block, /closeDrawer\(\)|closeJobDrawer\(\)|closeProposalDrawer\(\)|closeSettingsDrawer\(\)|setPanelOpen\(false\)/)
+    assert.doesNotMatch(block, /closeDrawer\(\)|closeJobDrawer\(\)|closeProposalDrawer\(\)|closeWork\(\)|setPanelOpen\(false\)/)
   }
   const closer = functionSource("closeInnermostLayer")
   assert.match(closer, /nextEscapeTarget\(/)

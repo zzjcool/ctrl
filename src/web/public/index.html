@@ -85,14 +85,7 @@
               <span>记忆</span>
             </span>
           </button>
-          <button
-            class="side-row"
-            id="settings-toggle"
-            type="button"
-            aria-controls="settings-drawer"
-            aria-expanded="false"
-            title="设置"
-          >
+          <button class="side-row" id="settings-toggle" type="button" title="设置">
             <span class="side-label">
               <span class="icon" data-icon="settings" aria-hidden="true"></span>
               <span>设置</span>
@@ -256,6 +249,16 @@
               <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
               <p class="panel-note is-fail" id="observe-error" hidden>观测拉不到：后端可能还没接上。</p>
             </div>
+          </div>
+        </section>
+        <section class="work-page" data-work-page="settings" aria-label="settings" hidden>
+          <div class="work-body">
+            <section class="settings-panel" id="settings-panel" aria-label="设置">
+              <div class="settings-tools" id="settings-tools"></div>
+              <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
+              <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
+              <div class="settings-body" id="settings-body"></div>
+            </section>
           </div>
         </section>
       </aside>
@@ -527,34 +530,6 @@
           </form>
           <p class="panel-note is-fail" id="auth-error" role="alert" hidden></p>
           <p class="auth-hint">token 在服务器的 state/auth-token 文件里，也可以扫启动日志给出的一次性配对链接。</p>
-        </div>
-      </div>
-
-      <div
-        class="drawer drawer-settings"
-        id="settings-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label="设置"
-        hidden
-      >
-        <div class="drawer-box settings-box">
-          <div class="drawer-head">
-            <span class="drawer-title">设置</span>
-            <button class="drawer-close" id="settings-close" type="button" aria-label="关闭">
-              <span class="icon" data-icon="x" aria-hidden="true"></span>
-            </button>
-          </div>
-          <section class="settings-panel" id="settings-panel" aria-label="设置">
-            <button class="settings-back" id="settings-back" type="button" aria-label="返回菜单">
-              <span class="icon" data-icon="chevron-down" aria-hidden="true"></span>
-              <span>返回</span>
-            </button>
-            <div class="settings-tools" id="settings-tools"></div>
-            <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
-            <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
-            <div class="settings-body" id="settings-body"></div>
-          </section>
         </div>
       </div>
 

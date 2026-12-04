@@ -125,6 +125,7 @@
     flex: 1 1 auto;
     min-height: 0;
     border-right: 0;
+    overflow: visible;
   }
 
   .aside[data-view="work"] .work-head {
@@ -1131,4 +1132,24 @@
   line-height: 1.5;
   color: var(--fg-faint);
   overflow-wrap: anywhere;
+}
+
+.work-page[data-work-page="settings"] .work-body {
+  padding: 0;
+}
+
+.work-page[data-work-page="settings"] .settings-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.work-page[data-work-page="settings"] .settings-tools {
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.work-page[data-work-page="settings"] .settings-body {
+  flex: 0 1 auto;
+  max-height: none;
+  overflow: visible;
+  padding: var(--space-2) var(--space-4) var(--space-6);
 }

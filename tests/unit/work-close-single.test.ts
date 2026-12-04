@@ -68,7 +68,7 @@ test("closing the rail releases the work page parked inside it", () => {
   const close = between(appJs, "function setPanelOpen(open)", "const sideMenu = {")
   const branch = between(close, "if (!open) {", "\n  }")
   assert.match(branch, /releaseRailWork\(\)/, "every close of the rail goes through the release")
-  assert.match(branch, /if \(state\.settingsOpen\) closeSettingsDrawer\(\)/, "the settings view still leaves with the rail")
+  assert.doesNotMatch(branch, /settingsOpen|closeSettingsDrawer/, "设置 is one of the released pages, so the rail needs no branch of its own")
 })
 
 test("the panel toggle closes the rail through that same release", () => {

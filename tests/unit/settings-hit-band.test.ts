@@ -32,14 +32,15 @@ function row(key: string): string {
 const keys = ["turnModel", "turnEffort", "maxWorkers", "jobTimeoutMinutes", "heartbeatIdleMinutes"]
 const html = [
   `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
-  `<style>${styles}</style></head><body>`,
-  `<div class="drawer drawer-settings" id="settings-drawer"><div class="drawer-box settings-box">`,
-  `<div class="drawer-head"><span class="drawer-title">设置</span></div>`,
+  `<style>${styles}</style>`,
+  `<style>.settings-host { width: 440px; margin: 0 auto; }</style></head><body>`,
+  `<div class="settings-host">`,
+  `<section class="settings-panel" id="settings-panel" aria-label="设置">`,
   `<div class="settings-tools"><button class="settings-advanced" type="button">高级配置</button></div>`,
   `<div class="settings-body" id="settings-body"><div class="settings-group">`,
   `<h3 class="settings-group-title"><span class="settings-group-name">并发与任务</span><button class="settings-group-fold" type="button">收起</button></h3>`,
   keys.map(row).join(""),
-  `</div></div></div></div></body></html>`,
+  `</div></div></section></div></body></html>`,
 ].join("")
 
 const fixtureUrl = `data:text/html;base64,${Buffer.from(html, "utf8").toString("base64")}`
