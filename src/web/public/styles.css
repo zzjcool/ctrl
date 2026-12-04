@@ -3795,22 +3795,18 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .settings-body .setting-main {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     grid-column: 1;
   }
 
-  .settings-body .setting-head .setting-label {
-    white-space: nowrap;
-  }
-
   .settings-body .setting-control {
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: var(--space-1);
   }
 
   .settings-body .setting-select {
-    width: auto;
+    width: 100%;
     min-width: 72px;
     border: 0;
     background: transparent;
@@ -3827,7 +3823,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   input[type="number"].setting-input {
-    width: 72px;
+    width: 100%;
     font-variant-numeric: tabular-nums;
   }
 
@@ -3839,6 +3835,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     margin-bottom: var(--space-1);
     grid-column: 2;
     justify-self: end;
+    align-self: end;
     max-width: 240px;
   }
 
@@ -4556,8 +4553,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 .setting-main {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-2);
   min-width: 0;
 }

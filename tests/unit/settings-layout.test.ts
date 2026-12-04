@@ -113,8 +113,8 @@ test("an inline row action draws an 8px box inside a 44px hit area", () => {
     assert.equal(box.get("position"), "relative", `${selector} anchors its own hit area`)
   }
   const more = base(".setting-more")
-  assert.equal(more.get("border"), "0", "详情 stays a word on the line, not a third box")
-  assert.equal(more.get("min-height"), "24px", "详情 keeps the 24px line")
+  assert.equal(more.get("border"), "0", "说明 is an icon on the label line, not a third box")
+  assert.equal(more.get("min-height"), "24px", "说明 keeps the 24px line")
   const fold = base(".settings-group-fold")
   assert.equal(fold.get("border"), "0", "收起 is a word too")
   assert.equal(fold.get("min-height"), "24px")
@@ -138,16 +138,16 @@ test("the row anchors its actions right and the meta line absorbs the slack", ()
   assert.equal(base(".setting-meta").get("width"), undefined, "a fixed meta width breaks the moment a chip is added")
 })
 
-test("under 620px a row stacks the label over its control, and a wide screen keeps them one step apart", () => {
+test("every width stacks the label over its control", () => {
   const desktop = base(".setting-main")
   assert.equal(
     desktop.get("grid-template-columns"),
-    "max-content minmax(0, 1fr)",
-    "the label column is only as wide as its own text, so the control follows right after it",
+    "minmax(0, 1fr)",
+    "the label takes the whole line on its own and the control starts under it",
   )
   assert.equal(desktop.get("gap"), "var(--space-2)")
-  assert.ok(tokenPx("--space-2") <= 80, "the label's right edge to the control's left edge stays inside 80px")
-  assert.equal(desktop.get("align-items"), "center")
+  assert.ok(tokenPx("--space-2") <= 80, "the label's bottom edge to the control's top edge stays inside 80px")
+  assert.equal(desktop.get("align-items"), "start", "two stacked lines align to the top, not against each other")
 
   const stacked = narrow(".setting-main")
   assert.equal(stacked.get("grid-template-columns"), "minmax(0, 1fr)", "a phone gives the label the whole line instead of a 128px sliver")
@@ -169,7 +169,7 @@ test("the row meta line is one voice, not three shapes", () => {
   assert.equal(base(".setting-bounds").get("font-family"), "inherit", "the bounds inherit the line instead of restyling it")
   assert.equal(base(".setting-unit").get("font-family"), "inherit")
   assert.equal(base(".setting-default").get("font-family"), "inherit")
-  assert.equal(base(".setting-more").get("color"), "var(--fg-muted)", "详情 is a tertiary action, so it is not the accent")
+  assert.equal(base(".setting-more").get("color"), "var(--fg-muted)", "说明 is a tertiary action, so it is not the accent")
   assert.equal(base(".setting-more").get("font-family"), "inherit")
 })
 

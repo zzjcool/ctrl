@@ -806,10 +806,10 @@ test("a setting row puts the label and its control on one line over a single act
   const main = baseDeclarations(".setting-main")
   assert.equal(
     main.get("grid-template-columns"),
-    "max-content minmax(0, 1fr)",
-    "the label column is only as wide as its own text, so the control sits right after the label",
+    "minmax(0, 1fr)",
+    "the label owns the whole line and the control starts under it",
   )
-  assert.equal(main.get("align-items"), "center", "the control must be centred against the label")
+  assert.equal(main.get("align-items"), "start", "the two lines align to the top, not against each other")
 })
 
 test("no plain text line repeats the value the control already shows", async () => {
