@@ -14,10 +14,9 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["inbox", "focus", "worker", "changes", "memory"]
+const RAIL_ROWS = ["focus", "worker", "changes", "memory"]
 
 const ROW_COUNT: Record<string, string> = {
-  inbox: "inbox-count",
   focus: "focus-count",
   worker: "worker-count",
   changes: "proposal-count",
@@ -25,7 +24,6 @@ const ROW_COUNT: Record<string, string> = {
 }
 
 const RAIL_ICON: Record<string, string> = {
-  inbox: "menu",
   focus: "clock",
   worker: "workers",
   changes: "pencil",
@@ -119,7 +117,7 @@ test("no rail row carries a disclosure mark any more", () => {
   assert.equal(scroll.includes("data-menu-panel"), false, "the row owns no panel, so it names none")
 })
 
-test("the five rail rows share one entry rule and one current mark", () => {
+test("the four rail rows share one entry rule and one current mark", () => {
   const entry = rules.filter((rule) => rule.selectors.includes(".side-entry"))
   assert.equal(entry.length, 1, "the rail rows are styled by one shared .side-entry rule")
   assert.equal((entry[0] as Rule).media, null, "the row style belongs to every width, not to one breakpoint")
@@ -149,6 +147,6 @@ test("every rail row carries the same leading icon, name and count", () => {
     assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-  assert.equal(RAIL_ROWS.length, 5)
-  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
+  assert.equal(RAIL_ROWS.length, 4)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 4, "the rail carries exactly four navigation rows")
 })

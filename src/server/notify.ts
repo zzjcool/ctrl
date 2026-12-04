@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 
-export const NOTIFY_TITLE = "ctrl 收件箱"
+export const NOTIFY_TITLE = "ctrl 有问题等你"
 
 export const NOTIFY_TIMEOUT_MS = 4000
 

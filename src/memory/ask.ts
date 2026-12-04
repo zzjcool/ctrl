@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { ToolSpec } from "../engine/durable.ts"
-import { getFocus, transitionFocus } from "./focus.ts"
+import { getFocus, openQuestionTicket, transitionFocus } from "./focus.ts"
 import type { BlockedRef, FocusItem } from "./focus.ts"
-import { createQuestion, questionNote, QUESTION_OPTIONS_MAX, QUESTION_TEXT_MAX } from "./questions.ts"
+import { createQuestion, findOpenQuestion, questionNote, setQuestionFocus, QUESTION_OPTIONS_MAX, QUESTION_TEXT_MAX } from "./questions.ts"
 import type { Question } from "./questions.ts"
 
 export interface AskToolOptions {
@@ -18,13 +18,15 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
   return {
     name: ASK_USER_TOOL_NAME,
     description:
-      "Put a decision you need from the human into their inbox, instead of asking in chat and hoping they see it. " +
+      "Put a decision you need from the human into their focus list, instead of asking in chat and hoping they see it. " +
       "Use it when the next step depends on their answer: which direction to take, whether to spend something, " +
-      "whether a change may land. The question becomes an item the human answers from the inbox; the answer comes " +
+      "whether a change may land. The question becomes an item the human answers from the panel; the answer comes " +
       "back to you as a user message starting with `回复问句 <id>：`. " +
       "Pass `focus_id` when a focus item must wait for the answer: that item becomes blocked on this question and " +
-      "returns to open by itself the moment the question is answered, so nothing has to be undone by hand. " +
-      "The question is delivered either way; `focus_id` is what holds that work until the answer. " +
+      "returns to open the moment the question is answered. If they close the question instead of answering it, the " +
+      "work it held is dropped, never released. " +
+      "`focus_id` is what holds that work until the answer; leave it out and a focus item is opened for the question " +
+      "itself, so a question never sits outside the focus list. " +
       "Give `options` when the answer is a choice, so it can be answered with one tap. " +
       "Do not ask about something you can undo; ask about what you cannot undo or what costs money.",
     parameters: {
@@ -58,6 +60,8 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       if (focusId !== undefined && getFocus(db, focusId) === undefined) {
         return { ok: false, output: `ask_user failed: focus ${focusId} does not exist` }
       }
+      const already = findOpenQuestion(db, text)
+      if (already !== undefined) return { ok: true, output: alreadyAsked(already) }
       let question: Question
       try {
         const seq = opts.lastSeq?.()
@@ -70,32 +74,42 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       } catch (error) {
         return { ok: false, output: `ask_user failed: ${error instanceof Error ? error.message : String(error)}` }
       }
-      const focus = focusId === undefined ? undefined : getFocus(db, focusId)
-      const blocked = focus === undefined ? undefined : blockFocus(db, focus, question)
+      const opened = focusId === undefined ? openQuestionTicket(db, question) : undefined
+      if (opened !== undefined) question = setQuestionFocus(db, question.id, opened.id) ?? question
+      const focus = opened ?? (focusId === undefined ? undefined : getFocus(db, focusId))
+      const blocked = opened ?? (focus === undefined ? undefined : blockFocus(db, focus, question))
       opts.onQuestionsChange?.()
       try {
         opts.onQuestionAsked?.(question)
       } catch {}
       const note = questionNote(question)
-      if (blocked !== undefined) {
-        return {
-          ok: true,
-          output:
-            `已在收件箱里问一句 ${question.id}：${note}\n` +
-            `focus ${blocked.id} 变成 blocked，等这句回答。人回答后你会收到「回复问句 ${question.id}：…」，` +
-            `那个 focus 自己回到 open；在那之前它不会被派出去。`,
-        }
-      }
-      return {
-        ok: true,
-        output:
-          `已在收件箱里问一句 ${question.id}：${note}\n` +
-          (focus === undefined
-            ? `没有挂 focus，所以不拦住任何工作；人回答后你会收到「回复问句 ${question.id}：…」。`
-            : `focus ${focus.id} 已经结束或不允许挂等待，所以没有拦它；人回答后你会收到「回复问句 ${question.id}：…」。`),
-      }
+      return { ok: true, output: askedOutput({ question, note, opened, blocked, focus }) }
     },
   }
+}
+
+function alreadyAsked(question: Question): string {
+  const where = question.focusId === undefined ? "" : `（focus ${question.focusId}）`
+  return `这句已经在问了：${question.id}${where}，等回答就行；别重复问。`
+}
+
+function askedOutput(input: {
+  question: Question
+  note: string
+  opened: FocusItem | undefined
+  blocked: FocusItem | undefined
+  focus: FocusItem | undefined
+}): string {
+  const head = `已把问句 ${input.question.id} 放进 focus 列表：${input.note}`
+  const heard = `人回答后你会收到「回复问句 ${input.question.id}：…」；人在面板上关掉这一问就不会回答你，那件事就算不做了。`
+  if (input.opened !== undefined) {
+    return `${head}\n已开 focus ${input.opened.id}，它变成 blocked，等这句回答；回答后它自己收成 done，被关掉则变成 dropped。在那之前它不会被派出去。\n${heard}`
+  }
+  if (input.blocked !== undefined) {
+    return `${head}\n已挂到 focus ${input.blocked.id}，它变成 blocked，等这句回答；回答后它回到 open，被关掉则变成 dropped，不会被派出去。\n${heard}`
+  }
+  if (input.focus === undefined) return `${head}\n没有可挂的 focus，不拦住任何工作；${heard}`
+  return `${head}\nfocus ${input.focus.id} 已经结束或不允许挂等待，所以没有拦它；${heard}`
 }
 
 function blockFocus(db: DatabaseSync, focus: FocusItem, question: Question): FocusItem | undefined {

@@ -1,0 +1,412 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { createSession } from "../../src/engine/durable.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { completeFocus, getFocus, listFocus, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
+import type { BlockedRef, ResolvedRef } from "../../src/memory/focus.ts"
+import { createAskTool } from "../../src/memory/ask.ts"
+import { schedulerReadiness } from "../../src/server/scheduler.ts"
+import {
+  QUESTION_ANSWERED,
+  QUESTION_OPEN,
+  QUESTION_WITHDRAWN,
+  WITHDRAWN_QUESTION_FOCUS_REASON,
+  answerQuestion,
+  createQuestion,
+  getQuestion,
+  listQuestions,
+  questionNote,
+  setQuestionFocus,
+} from "../../src/memory/questions.ts"
+import { HttpError } from "../../src/server/http.ts"
+import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
+import type { AppContext } from "../../src/server/routes.ts"
+
+interface Harness {
+  db: DatabaseSync
+  home: string
+  notified: string[]
+  close(): void
+}
+
+interface Reply {
+  status: number
+  json: Record<string, any>
+}
+
+function harness(): Harness {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-questions-"))
+  return {
+    db: openMemoryDb(":memory:"),
+    home,
+    notified: [],
+    close() {
+      this.db.close()
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+function fakeRequest(body: unknown): IncomingMessage {
+  const text = body === undefined ? "" : JSON.stringify(body)
+  const chunks = text === "" ? [] : [Buffer.from(text, "utf8")]
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const chunk of chunks) yield chunk
+    },
+  } as unknown as IncomingMessage
+}
+
+function context(h: Harness): AppContext {
+  return {
+    agentHome: h.home,
+    memory: { handle: () => h.db },
+    scheduler: { notify: (source: string) => h.notified.push(source) },
+    turns: { start: () => true, state: () => ({ running: false }) },
+  } as unknown as AppContext
+}
+
+async function call(h: Harness, method: string, segments: string[], body?: unknown): Promise<Reply> {
+  let status = 0
+  let payload = ""
+  const raw = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return raw
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      raw.writableEnded = true
+      return raw
+    },
+  }
+  const response = raw as unknown as ServerResponse
+  const url = new URL("http://127.0.0.1/api/questions")
+  try {
+    await handleMemoryRoutes(fakeRequest(body), response, context(h), url, method, segments)
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error
+    status = error.status
+    payload = JSON.stringify({ error: error.message })
+  }
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
+}
+
+function blockedOn(h: Harness, focusId: string, questionId: string, note: string): void {
+  transitionFocus(h.db, {
+    id: focusId,
+    text: `等 ${questionId}`,
+    state: "blocked",
+    blockedBy: [{ kind: "user", id: questionId, note }],
+  })
+}
+
+function metResolve(ref: BlockedRef): ResolvedRef {
+  return { kind: ref.kind, id: "id" in ref ? String(ref.id) : "", met: true, detail: "" }
+}
+
+async function focusRow(h: Harness, id: string): Promise<Record<string, any>> {
+  const reply = await call(h, "GET", ["", "focus"])
+  assert.equal(reply.status, 200, JSON.stringify(reply.json))
+  const row = (reply.json.items as Record<string, any>[]).find((item) => item.id === id)
+  assert.ok(row !== undefined, `focus ${id} must be on the panel`)
+  return row as Record<string, any>
+}
+
+test("setQuestionFocus records the focus a question opened", () => {
+  const db = openMemoryDb(":memory:")
+  const question = createQuestion(db, { text: "问一句" })
+  assert.equal(question.focusId, undefined, "a question starts with no focus")
+  assert.equal(setQuestionFocus(db, question.id, "foc-1")?.focusId, "foc-1")
+  assert.equal(getQuestion(db, question.id)?.focusId, "foc-1")
+  assert.equal(setQuestionFocus(db, "ask-missing", "foc-1"), undefined, "a missing question is not invented")
+})
+
+test("withdrawing a question drops the focus it held instead of releasing it", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要 force push", focusId: "foc-w" })
+    blockedOn(h, "foc-w", question.id, questionNote(question))
+    const reply = await call(h, "POST", ["", "questions", question.id, "withdraw"], { reason: "自己看代码就行" })
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    assert.equal(reply.json.question.id, question.id)
+    assert.equal(reply.json.question.status, QUESTION_WITHDRAWN)
+    assert.equal(reply.json.question.closedReason, "自己看代码就行")
+    assert.equal(getQuestion(h.db, question.id)?.status, QUESTION_WITHDRAWN)
+    const focus = getFocus(h.db, "foc-w")
+    assert.equal(focus?.state, "dropped", "a question closed without an answer stops the work it held")
+    assert.equal(focus?.reason, WITHDRAWN_QUESTION_FOCUS_REASON, "the dropped item says why it stopped")
+    assert.deepEqual(focus?.blockedBy ?? [], [], "nothing waits on a question nobody will answer")
+    assert.deepEqual(
+      schedulerReadiness([focus as NonNullable<typeof focus>], metResolve).ready.map((item) => item.id),
+      [],
+      "even with every ref met, a dropped focus is never dispatched",
+    )
+    assert.deepEqual(h.notified, ["focus"], "the scheduler is woken once the question closes")
+  } finally {
+    h.close()
+  }
+})
+
+test("withdrawing without a reason still closes the question", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "还用做吗" })
+    const reply = await call(h, "POST", ["", "questions", question.id, "withdraw"])
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    assert.equal(reply.json.question.status, QUESTION_WITHDRAWN)
+    assert.equal(reply.json.question.closedReason, null, "no reason, no closed_reason")
+  } finally {
+    h.close()
+  }
+})
+
+test("withdraw only moves an open question and refuses a long reason", async () => {
+  const h = harness()
+  try {
+    const answered = createQuestion(h.db, { text: "已经答过" })
+    answerQuestion(h.db, { id: answered.id, answer: "答了" })
+    assert.equal(getQuestion(h.db, answered.id)?.status, QUESTION_ANSWERED)
+    const closed = await call(h, "POST", ["", "questions", answered.id, "withdraw"])
+    assert.equal(closed.status, 404, "an answered question cannot be withdrawn")
+    assert.equal(getQuestion(h.db, answered.id)?.status, QUESTION_ANSWERED, "the answer stays")
+    assert.equal((await call(h, "POST", ["", "questions", "ask-missing", "withdraw"])).status, 404)
+
+    const open = createQuestion(h.db, { text: "还在等" })
+    const refused = await call(h, "POST", ["", "questions", open.id, "withdraw"], { reason: "x".repeat(81) })
+    assert.equal(refused.status, 400)
+    assert.equal(getQuestion(h.db, open.id)?.status, QUESTION_OPEN, "a refused withdraw leaves the question open")
+    const longest = await call(h, "POST", ["", "questions", open.id, "withdraw"], { reason: "x".repeat(80) })
+    assert.equal(longest.status, 200, JSON.stringify(longest.json))
+    assert.equal(getQuestion(h.db, open.id)?.status, QUESTION_WITHDRAWN)
+    assert.equal(h.notified.at(-1), "focus")
+  } finally {
+    h.close()
+  }
+})
+
+test("answering a question wakes the scheduler on focus", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要花这笔钱" })
+    createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })
+    const reply = await call(h, "POST", ["", "questions", question.id, "answer"], { text: "花" })
+    assert.equal(reply.status, 202, JSON.stringify(reply.json))
+    assert.equal(reply.json.started, true)
+    assert.equal(reply.json.question.status, QUESTION_ANSWERED)
+    assert.deepEqual(h.notified, ["focus"], "the answer reconciles the focus and then wakes the scheduler")
+  } finally {
+    h.close()
+  }
+})
+
+test("the focus view carries the question a user ref waits on", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要 force push", options: ["要", "不要"], focusId: "foc-q" })
+    blockedOn(h, "foc-q", question.id, questionNote(question))
+    const row = await focusRow(h, "foc-q")
+    assert.deepEqual(row.blockedBy, [
+      {
+        kind: "user",
+        id: question.id,
+        met: false,
+        detail: "要不要 force push",
+        question: {
+          text: "要不要 force push",
+          options: ["要", "不要"],
+          askedAt: question.askedAt,
+          status: QUESTION_OPEN,
+        },
+      },
+    ])
+    assert.equal(row.ready, false)
+  } finally {
+    h.close()
+  }
+})
+
+test("a question without options adds no options field", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "去哪儿吃饭", focusId: "foc-free" })
+    blockedOn(h, "foc-free", question.id, questionNote(question))
+    const row = await focusRow(h, "foc-free")
+    const carried = (row.blockedBy as Record<string, any>[])[0]?.question as Record<string, unknown>
+    assert.equal(carried.text, "去哪儿吃饭")
+    assert.equal("options" in carried, false, "an omitted choice stays omitted")
+    assert.equal(carried.status, QUESTION_OPEN)
+  } finally {
+    h.close()
+  }
+})
+
+test("the carried question keeps its full text while the ref detail stays clipped", async () => {
+  const h = harness()
+  try {
+    const long = `要不要 force push 到 main？${"再确认一遍历史的完整性".repeat(10)}`
+    assert.ok(long.length > 100 && long.length < 400, "the fixture sits between the note cap and the question cap")
+    const question = createQuestion(h.db, { text: long, focusId: "foc-long" })
+    blockedOn(h, "foc-long", question.id, questionNote(question))
+    const row = await focusRow(h, "foc-long")
+    const ref = (row.blockedBy as Record<string, any>[])[0] as Record<string, any>
+    assert.equal(ref.detail.length, 80, "the ref note is still the clipped one")
+    assert.equal(ref.question.text, long, "the question is carried whole, never clipped twice")
+  } finally {
+    h.close()
+  }
+})
+
+test("the other ref kinds keep exactly the keys they had", async () => {
+  const h = harness()
+  try {
+    transitionFocus(h.db, {
+      id: "foc-legacy",
+      text: "老 ref",
+      state: "blocked",
+      blockedBy: [{ kind: "user", note: "等我确认一下" }],
+    })
+    const legacy = await focusRow(h, "foc-legacy")
+    assert.deepEqual(legacy.blockedBy, [{ kind: "user", id: "等我确认一下", met: false, detail: "等我确认一下" }])
+
+    transitionFocus(h.db, {
+      id: "foc-signal",
+      text: "等信号",
+      state: "blocked",
+      blockedBy: [{ kind: "signal", name: "deploy", until: new Date(Date.now() - 1000).toISOString() }],
+    })
+    const signal = await focusRow(h, "foc-signal")
+    assert.deepEqual(signal.blockedBy, [{ kind: "signal", id: "deploy", met: true, detail: "due" }])
+  } finally {
+    h.close()
+  }
+})
+
+test("a withdrawn question takes its focus off the panel instead of handing it back", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要 force push", focusId: "foc-keep" })
+    blockedOn(h, "foc-keep", question.id, questionNote(question))
+    await call(h, "POST", ["", "questions", question.id, "withdraw"], { reason: "不用了" })
+    const withdrawn = await call(h, "GET", ["", "questions"])
+    assert.equal(withdrawn.status, 200)
+    assert.equal((withdrawn.json.open as unknown[]).length, 0, "a withdrawn question leaves the open list")
+    const panel = await call(h, "GET", ["", "focus"])
+    assert.equal(panel.status, 200)
+    assert.deepEqual(
+      (panel.json.items as Record<string, any>[]).map((item) => item.id),
+      [],
+      "the row it held leaves the panel instead of reopening as work",
+    )
+    assert.equal(getFocus(h.db, "foc-keep")?.state, "dropped")
+  } finally {
+    h.close()
+  }
+})
+
+test("a question nobody can see is adopted onto a decision ticket", async () => {
+  const h = harness()
+  try {
+    const orphan = createQuestion(h.db, { text: "还用做吗" })
+    const lost = createQuestion(h.db, { text: "这条还做吗", focusId: "foc-missing" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    const focusId = getQuestion(h.db, orphan.id)?.focusId
+    assert.notEqual(focusId, undefined, "the open question is attached to a focus now")
+    const focus = getFocus(h.db, String(focusId))
+    assert.equal(focus?.kind, "decision")
+    assert.equal(focus?.state, "blocked")
+    assert.equal(focus?.text, "还用做吗")
+    assert.deepEqual(focus?.blockedBy, [{ kind: "user", id: orphan.id, note: "还用做吗" }])
+    const row = await focusRow(h, String(focusId))
+    assert.equal(row.state, "blocked", "the question reaches the panel that answers it")
+    const lostFocusId = getQuestion(h.db, lost.id)?.focusId
+    assert.notEqual(lostFocusId, undefined, "a ref to a focus that is gone is adopted too")
+    assert.equal(getFocus(h.db, String(lostFocusId))?.state, "blocked")
+  } finally {
+    h.close()
+  }
+})
+
+test("a question left on a finished focus is adopted, not stranded", () => {
+  const h = harness()
+  try {
+    for (const end of ["dropped", "done"] as const) {
+      const question = createQuestion(h.db, { text: `方向还要改吗（${end}）`, focusId: `foc-${end}` })
+      blockedOn(h, `foc-${end}`, question.id, questionNote(question))
+      if (end === "done") completeFocus(h.db, `foc-${end}`)
+      else transitionFocus(h.db, { id: `foc-${end}`, state: "dropped", reason: "方向变了" })
+      reconcileTickets({ db: h.db, agentHome: h.home })
+      const adopted = getQuestion(h.db, question.id)?.focusId
+      assert.notEqual(adopted, undefined, `a question on a ${end} focus keeps a row to answer`)
+      assert.notEqual(adopted, `foc-${end}`, `the ${end} focus is not the one it hangs on`)
+      assert.equal(getFocus(h.db, String(adopted))?.state, "blocked")
+      assert.equal(getFocus(h.db, String(adopted))?.kind, "decision")
+    }
+  } finally {
+    h.close()
+  }
+})
+
+test("the adoption is idempotent across passes and ticks", () => {
+  const h = harness()
+  try {
+    const orphan = createQuestion(h.db, { text: "还用做吗" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    const focusId = getQuestion(h.db, orphan.id)?.focusId
+    const rows = listFocus(h.db, { limit: "all" })
+    assert.deepEqual(rows.map((item) => item.id), [focusId], "one question, one focus, no row per tick")
+  } finally {
+    h.close()
+  }
+})
+
+async function askUser(h: Harness, args: Record<string, unknown>): Promise<{ ok: boolean; output: string }> {
+  const result = await createAskTool({ db: h.db }).execute(args, {} as never)
+  return result as { ok: boolean; output: string }
+}
+
+test("a question asked without a focus id opens a decision ticket of its own", async () => {
+  const h = harness()
+  try {
+    const result = await askUser(h, { question: "三栏拖动要不要顺带记住宽度？" })
+    assert.equal(result.ok, true)
+    const question = listQuestions(h.db, { status: QUESTION_OPEN })[0]
+    assert.ok(question !== undefined)
+    const focus = question.focusId === undefined ? undefined : getFocus(h.db, question.focusId)
+    assert.equal(focus?.kind, "decision")
+    assert.equal(focus?.state, "blocked")
+    assert.equal(focus?.text, "三栏拖动要不要顺带记住宽度？")
+    assert.deepEqual(focus?.blockedBy, [{ kind: "user", id: question.id, note: questionNote(question) }])
+  } finally {
+    h.close()
+  }
+})
+
+test("answering a decision ticket closes it instead of handing the question to a worker", async () => {
+  const h = harness()
+  try {
+    await askUser(h, { question: "三栏拖动要不要顺带记住宽度？" })
+    const question = listQuestions(h.db, { status: QUESTION_OPEN })[0]
+    const focusId = question?.focusId
+    assert.ok(focusId !== undefined)
+    answerQuestion(h.db, { id: question.id, answer: "要，记住。" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    assert.equal(getFocus(h.db, focusId)?.state, "done")
+    const ready = schedulerReadiness([getFocus(h.db, focusId)!], (ref) => ({
+      kind: ref.kind,
+      id: "id" in ref ? String(ref.id) : "",
+      met: true,
+      detail: "",
+    }))
+    assert.deepEqual(ready.ready, [], "a settled decision is never dispatched")
+  } finally {
+    h.close()
+  }
+})

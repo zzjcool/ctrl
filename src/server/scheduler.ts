@@ -377,7 +377,7 @@ function candidateItems(
 ): FocusItem[] {
   const held = goalsHeldByChildren(items)
   return items.filter(
-    (item) => open(item.state) && !held.has(item.id) && isReady(item, resolve) && !hasAppliedEvidence(item),
+    (item) => open(item.state) && item.kind !== "decision" && !held.has(item.id) && isReady(item, resolve) && !hasAppliedEvidence(item),
   )
 }
 

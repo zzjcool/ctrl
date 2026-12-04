@@ -26,20 +26,24 @@ import {
   normalizeEvidenceEntry,
   reconcileTickets,
   resolveBlocked,
+  transitionFocus,
   upsertFocusStrict,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusEvidence, FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
+import type { BlockedRef, FocusEvidence, FocusItem, FocusState, ListFocusOptions, ResolvedRef } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
 import {
   QUESTION_ANSWERED,
+  QUESTION_NOTE_MAX,
   QUESTION_OPEN,
+  WITHDRAWN_QUESTION_FOCUS_REASON,
   answerQuestion,
   formatAnswerMessage,
   getQuestion,
   listQuestions,
   openQuestionCount,
+  withdrawQuestion,
 } from "../memory/questions.ts"
 import type { Question } from "../memory/questions.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
@@ -136,12 +140,26 @@ async function handleQuestions(
     })
     return
   }
-  if (segments[3] !== "answer") {
+  if (segments[3] !== "answer" && segments[3] !== "withdraw") {
     methodNotAllowed(response, method)
     return
   }
   if (method !== "POST") {
     methodNotAllowed(response, method)
+    return
+  }
+  if (segments[3] === "withdraw") {
+    const body = await readJson(request)
+    const reason = typeof body.reason === "string" ? body.reason.trim() : ""
+    if (reason.length > QUESTION_NOTE_MAX) {
+      throw new HttpError(400, `reason must be at most ${QUESTION_NOTE_MAX} characters`)
+    }
+    const withdrawn = withdrawQuestion(db, { id, reason })
+    if (withdrawn === undefined) throw new HttpError(404, `question ${id} is not open`)
+    dropQuestionFocus(db, withdrawn)
+    reconcileTickets({ db, agentHome: ctx.agentHome })
+    notifyScheduler(ctx, "focus")
+    sendJson(response, 200, { question: questionView(withdrawn) })
     return
   }
   const body = await readJson(request)
@@ -150,10 +168,40 @@ async function handleQuestions(
   const answered = answerQuestion(db, { id, answer: text })
   if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
   reconcileTickets({ db, agentHome: ctx.agentHome })
+  notifyScheduler(ctx, "focus")
   const message = formatAnswerMessage(answered, text)
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
   sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
+}
+
+function dropQuestionFocus(db: DatabaseSync, question: Question): void {
+  const focus = question.focusId === undefined ? undefined : getFocus(db, question.focusId)
+  if (focus === undefined || focus.state !== "blocked") return
+  const holds = (focus.blockedBy ?? []).some((ref) => ref.kind === "user" && ref.id === question.id)
+  if (!holds) return
+  transitionFocus(db, {
+    id: focus.id,
+    state: "dropped",
+    reason: WITHDRAWN_QUESTION_FOCUS_REASON,
+    blockedBy: [],
+    system: true,
+    systemReason: "the question was closed on the panel without an answer",
+  })
+}
+
+function questionRef(db: DatabaseSync, ref: ResolvedRef): Record<string, unknown> {
+  const question = ref.kind === "user" ? getQuestion(db, ref.id) : undefined
+  if (question === undefined) return { ...ref }
+  return {
+    ...ref,
+    question: {
+      text: question.text,
+      ...(question.options.length > 0 ? { options: question.options } : {}),
+      askedAt: question.askedAt,
+      status: question.status,
+    },
+  }
 }
 
 function questionView(question: Question): Record<string, unknown> {
@@ -577,6 +625,7 @@ function focusView(
   auto?: Map<string, FocusDispatchability>,
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
+  const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
@@ -597,7 +646,7 @@ function focusView(
     ...(item.why !== undefined ? { why: item.why } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
-    blockedBy: blocked.blockedBy,
+    blockedBy,
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,
     backedOff: dispatchable.backedOff,

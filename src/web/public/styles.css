@@ -1780,42 +1780,47 @@ body {
   padding: 8px 8px 12px;
 }
 
-.inbox-list {
+.focus-wait-head {
+  margin: 8px 0 0;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+}
+
+.focus-wait {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
   gap: 4px;
+  max-height: var(--clamp-focus);
+  overflow-y: auto;
 }
 
-.inbox-item {
+.focus-answer {
+  grid-column: 2 / -1;
   display: grid;
-  gap: 4px;
-  padding: 8px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
+  gap: var(--space-2);
+  padding: var(--space-2) 0 0 var(--space-4);
 }
 
-.inbox-text {
+.focus-question {
   margin: 0;
   font-size: var(--text-small);
   line-height: 1.45;
   color: var(--fg);
+  word-break: break-word;
 }
 
-.inbox-meta {
-  margin: 0;
-  font-size: var(--text-micro);
-  color: var(--fg-dim);
-}
-
-.inbox-options {
+.focus-options {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.inbox-option {
+.focus-option {
   font: inherit;
   font-size: var(--text-micro);
   padding: 4px 8px;
@@ -1826,18 +1831,12 @@ body {
   cursor: pointer;
 }
 
-.inbox-option:hover,
-.inbox-option:focus-visible {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.inbox-answer {
+.focus-reply {
   display: flex;
   gap: 4px;
 }
 
-.inbox-input {
+.focus-reply-input {
   flex: 1 1 auto;
   min-width: 0;
   font: inherit;
@@ -1849,12 +1848,8 @@ body {
   color: var(--fg);
 }
 
-.inbox-input:focus-visible {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.inbox-send {
+.focus-reply-send,
+.focus-close {
   font: inherit;
   font-size: var(--text-micro);
   padding: 4px 8px;
@@ -1865,8 +1860,13 @@ body {
   cursor: pointer;
 }
 
-.inbox-send:hover,
-.inbox-send:focus-visible {
+.focus-option:hover,
+.focus-option:focus-visible,
+.focus-reply-input:focus-visible,
+.focus-reply-send:hover,
+.focus-reply-send:focus-visible,
+.focus-close:hover,
+.focus-close:focus-visible {
   border-color: var(--accent);
   outline: none;
 }

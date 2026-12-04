@@ -1,4 +1,4 @@
-import { FOCUS_API, FOCUS_MAX } from "./constants.js"
+import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { numberOf, toDate } from "./time-format.js"
@@ -71,6 +71,18 @@ function readFocusIds(value) {
 
 function readFocusBlocked(value) {
   if (!Array.isArray(value)) return []
+  const readQuestion = (raw) => {
+    if (!raw || typeof raw !== "object") return null
+    const text = typeof raw.text === "string" ? raw.text.trim() : ""
+    if (!text) return null
+    const options = Array.isArray(raw.options) ? raw.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
+    return {
+      text,
+      options,
+      askedAt: typeof raw.askedAt === "string" ? raw.askedAt : "",
+      status: typeof raw.status === "string" ? raw.status : "",
+    }
+  }
   const refs = []
   for (const entry of value) {
     if (!entry || typeof entry !== "object") continue
@@ -78,7 +90,8 @@ function readFocusBlocked(value) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     if (!kind || !id) continue
     const detail = kind === "signal" && typeof entry.detail === "string" ? entry.detail.trim() : ""
-    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}) })
+    const asked = kind === "user" ? readQuestion(entry.question) : null
+    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}), ...(asked === null ? {} : { question: asked }) })
   }
   return refs
 }
@@ -256,6 +269,96 @@ function focusItemEl(item, depth) {
   return row
 }
 
+const questionBusy = new Set()
+
+async function answerQuestion(id, text, button) {
+  if (questionBusy.has(id)) return
+  questionBusy.add(id)
+  button.disabled = true
+  try {
+    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
+    void refreshFocus()
+  } catch (error) {
+    toast(`回答没送出去：${messageOf(error)}`)
+  } finally {
+    questionBusy.delete(id)
+    button.disabled = false
+  }
+}
+
+async function withdrawQuestion(id, button) {
+  if (questionBusy.has(id)) return
+  questionBusy.add(id)
+  button.disabled = true
+  try {
+    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
+    void refreshFocus()
+  } catch (error) {
+    toast(`关不掉这一问：${messageOf(error)}`)
+  } finally {
+    questionBusy.delete(id)
+    button.disabled = false
+  }
+}
+
+function focusAnswerEl(ref) {
+  const question = ref.question
+  const answer = el("div", "focus-answer")
+  answer.dataset.questionId = ref.id
+  answer.appendChild(el("p", "focus-question", oneLine(question.text)))
+  const options = Array.isArray(question.options) ? question.options : []
+  if (options.length > 0) {
+    const bar = el("div", "focus-options")
+    for (const option of options) {
+      const button = el("button", "focus-option", option)
+      button.type = "button"
+      button.addEventListener("click", () => void answerQuestion(ref.id, option, button))
+      bar.appendChild(button)
+    }
+    answer.appendChild(bar)
+  }
+  const form = el("form", "focus-reply")
+  const input = document.createElement("input")
+  input.type = "text"
+  input.className = "focus-reply-input"
+  input.maxLength = 4000
+  input.autocomplete = "off"
+  input.placeholder = options.length > 0 ? "或者自己写一句" : "写一句回答，Enter 回答"
+  input.setAttribute("aria-label", "回答")
+  input.enterKeyHint = "done"
+  const send = el("button", "focus-reply-send", "回答")
+  send.type = "submit"
+  const close = el("button", "focus-close", "不答，停掉")
+  close.type = "button"
+  close.title = "关掉这条问句，并把等着它的事情停掉（dropped）"
+  form.append(input, send, close)
+  form.addEventListener("submit", (event) => {
+    event.preventDefault()
+    const text = input.value.trim()
+    if (text === "") return
+    void answerQuestion(ref.id, text, send)
+  })
+  close.addEventListener("click", () => void withdrawQuestion(ref.id, close))
+  answer.appendChild(form)
+  return answer
+}
+
+function focusWaitEl(item, refs) {
+  const row = el("li", "focus-item is-waiting")
+  row.dataset.id = item.id
+  row.dataset.state = item.state
+  row.tabIndex = 0
+  row.setAttribute("role", "button")
+  row.title = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
+  const dot = el("span", "focus-dot")
+  dot.setAttribute("aria-hidden", "true")
+  const text = el("span", "focus-text", item.text)
+  text.title = item.text
+  row.append(dot, text, el("span", "focus-state", item.state))
+  for (const ref of refs) row.appendChild(focusAnswerEl(ref))
+  return row
+}
+
 function focusChainMoreEl(depth) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : FOCUS_CHAIN_DEPTH
   const row = el("li", "focus-chain-more", "…")
@@ -323,19 +426,46 @@ function focusChainRows(items) {
 }
 
 function renderFocus() {
+  const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
+  const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
+  const waitingIds = new Set(waiting.map((item) => item.id))
   const rows = focusChainRows(state.focus)
-  const shown = rows.slice(0, FOCUS_MAX)
+  const waitRows = []
+  const restRows = []
+  let waitDepth = 0
+  for (const entry of rows) {
+    const depth = Number(entry.depth) || 1
+    if (waitDepth > 0 && depth > waitDepth) {
+      waitRows.push(entry)
+      continue
+    }
+    waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
+    if (waitDepth > 0) waitRows.push(entry)
+    else restRows.push(entry)
+  }
+  const shown = restRows.slice(0, FOCUS_MAX)
+  if (els.focusWait) {
+    els.focusWait.textContent = ""
+    els.focusWait.hidden = waitRows.length === 0
+    for (const entry of waitRows) {
+      els.focusWait.appendChild(entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
+    }
+  }
+  if (els.focusWaitHead) {
+    els.focusWaitHead.hidden = waiting.length === 0
+    els.focusWaitHead.textContent = `等你处理 ${waiting.length}`
+  }
   els.focusList.textContent = ""
   for (const entry of shown) {
     if (entry.more) els.focusList.appendChild(focusChainMoreEl(entry.depth))
     else els.focusList.appendChild(focusItemEl(entry.item, entry.depth))
   }
 
-  const rest = rows.length - shown.length
+  const rest = restRows.length - shown.length
   els.focusMore.hidden = rest <= 0
   if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条，做梦会收拾）`
 
-  els.focusEmpty.hidden = shown.length > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = shown.length + waitRows.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
@@ -500,4 +630,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

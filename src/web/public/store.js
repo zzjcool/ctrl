@@ -49,14 +49,6 @@ const state = {
 
   focus: [],
 
-  questions: [],
-
-  questionsLoaded: false,
-
-  questionsBusy: false,
-
-  questionsError: false,
-
   focusLoaded: false,
 
   focusError: false,
@@ -201,16 +193,11 @@ const els = {
   focusForm: document.getElementById("focus-add"),
   focusInput: document.getElementById("focus-input"),
   focusList: document.getElementById("focus-list"),
+  focusWait: document.getElementById("focus-wait"),
+  focusWaitHead: document.getElementById("focus-wait-head"),
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),
-  inboxBlock: document.getElementById("inbox-block"),
-  inboxEmpty: document.getElementById("inbox-empty"),
-  statusInboxItem: document.getElementById("status-inbox-item"),
-  statusInbox: document.getElementById("status-inbox"),
-  inboxCount: document.getElementById("inbox-count"),
-  inboxList: document.getElementById("inbox-list"),
-  inboxError: document.getElementById("inbox-error"),
   workerCount: document.getElementById("worker-count"),
   workerList: document.getElementById("worker-list"),
   workerEmpty: document.getElementById("worker-empty"),

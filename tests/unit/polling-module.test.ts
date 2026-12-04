@@ -12,18 +12,16 @@ const polling = moduleText("polling.js")
 const app = moduleText("app.js")
 const store = moduleText("store.js")
 
-const MOVE_NAMES = ["pollOnce", "refreshPanel", "refreshQuestions", "refreshMemories"]
+const MOVE_NAMES = ["pollOnce", "refreshPanel", "refreshMemories"]
 
 const BASELINE = new Map<string, number>([
   ["pollOnce", 2],
   ["refreshPanel", 3],
-  ["refreshQuestions", 3],
   ["refreshMemories", 6],
   ["memoriesBusy", 4],
-  ["questionsBusy", 4],
 ])
 
-const REPLAY = new Set(["refreshQuestions", "refreshMemories"])
+const REPLAY = new Set(["refreshMemories"])
 
 function occurrences(source: string, needle: string): number {
   return source.split(needle).length - 1
@@ -76,36 +74,6 @@ function pendingRequest(state: Deferred): (path: string) => Promise<unknown> {
   }
 }
 
-interface QuestionsState {
-  questionsBusy: boolean
-  questions: { id: string }[]
-  questionsLoaded: boolean
-  questionsError: boolean
-}
-
-interface QuestionsView {
-  refreshQuestions: () => Promise<boolean>
-}
-
-function questionsHarness(): (
-  state: QuestionsState,
-  request: (path: string) => Promise<unknown>,
-  readQuestions: (payload: unknown) => unknown,
-  renderQuestions: () => void,
-  api: string,
-) => QuestionsView {
-  const pending = "let questionsPending = false"
-  assert.ok(polling.includes(pending), "polling.js keeps the dropped questions tick beside the refresh")
-  const body = [pending, functionBody(polling, "export async function refreshQuestions()"), "return { refreshQuestions }"].join("\n")
-  return new Function("state", "request", "readQuestions", "renderQuestions", "QUESTIONS_API", body) as unknown as (
-    state: QuestionsState,
-    request: (path: string) => Promise<unknown>,
-    readQuestions: (payload: unknown) => unknown,
-    renderQuestions: () => void,
-    api: string,
-  ) => QuestionsView
-}
-
 interface MemoriesState {
   drawerQuery: string
   drawerAll: boolean
@@ -154,8 +122,8 @@ test("polling.js is the module that owns the poll group", () => {
   assert.match(polling, /import \{ state \} from "\.\/store\.js"/, "polling.js takes the shared state from the store instead of copying it")
   assert.match(polling, /export async function pollOnce\(\)/)
   assert.match(polling, /export function refreshPanel\(force\)/)
-  assert.match(polling, /export async function refreshQuestions\(\)/)
   assert.match(polling, /export async function refreshMemories\(\)/)
+  assert.doesNotMatch(polling, /refreshQuestions/, "questions arrive with the focus reply, so the poll group has none of its own")
   assert.match(polling, /export function wirePolling\(deps\)/)
 })
 
@@ -166,39 +134,6 @@ test("app.js imports the poll group instead of declaring it", () => {
   for (const name of MOVE_NAMES) assert.doesNotMatch(app, new RegExp(`function ${name}\\(`))
   assert.doesNotMatch(app, /let memoriesBusy/)
   assert.match(app, /wirePolling\(\{/, "app.js hands the poll group its callbacks")
-})
-
-test("a busy questions refresh replays the dropped tick exactly once", async () => {
-  const state: QuestionsState = { questionsBusy: false, questions: [], questionsLoaded: false, questionsError: false }
-  const requests = deferred()
-  const view = questionsHarness()(state, pendingRequest(requests), (payload) => (payload as { open?: unknown }).open, () => {}, "/api/questions")
-  const first = view.refreshQuestions()
-  assert.equal(await view.refreshQuestions(), false, "the busy tick is remembered instead of dropped")
-  assert.equal(requests.queue.length, 1, "the busy tick sends no parallel request")
-  requests.queue.shift()?.({ open: [{ id: "ask-1" }] })
-  assert.equal(await first, true)
-  assert.equal(requests.queue.length, 1, "the remembered tick starts one more request once the first settles")
-  requests.queue.shift()?.({ open: [{ id: "ask-2" }] })
-  await settle()
-  assert.deepEqual(
-    state.questions.map((item) => item.id),
-    ["ask-2"],
-  )
-  assert.equal(requests.calls, 2, "one dropped tick means one replay, never a loop")
-  assert.equal(state.questionsBusy, false)
-})
-
-test("an idle questions refresh asks once", async () => {
-  const state: QuestionsState = { questionsBusy: false, questions: [], questionsLoaded: false, questionsError: false }
-  const requests = deferred()
-  const view = questionsHarness()(state, pendingRequest(requests), (payload) => (payload as { open?: unknown }).open, () => {}, "/api/questions")
-  const first = view.refreshQuestions()
-  assert.equal(requests.queue.length, 1)
-  requests.queue.shift()?.({ open: [{ id: "ask-1" }] })
-  assert.equal(await first, true)
-  await settle()
-  assert.equal(requests.calls, 1)
-  assert.equal(state.questionsBusy, false)
 })
 
 test("a busy memories refresh replays the dropped tick exactly once", async () => {

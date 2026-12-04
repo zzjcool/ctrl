@@ -32,12 +32,15 @@ in the commit message — do not quietly break it.
    A counter that has not loaded says `—`, never `0`: `0` is a measurement, `—` is the absence of
    one. A phone that shows `workers 0` while the job list is still in flight tells the user
    something false. The same `—` carries "not known yet" for every counter in the status bar and the
-   side panel; only a value the client has actually received may be rendered as a number. The five
-   rail counters — 收件箱, focus, worker, 变更 and 记忆 — are one measurement, taken once by one reply
-   (`GET /api/counts`), so they arrive together and, when that reply fails, all five say `—` in the
-   same frame: five numbers that each appear or vanish on their own read as five broken things. A
-   field the server could not compute is `—` on its own while the other four keep their numbers; it
+   side panel; only a value the client has actually received may be rendered as a number. The four
+   rail counters — focus, worker, 变更 and 记忆 — are one measurement, taken once by one reply
+   (`GET /api/counts`), so they arrive together and, when that reply fails, all four say `—` in the
+   same frame: numbers that each appear or vanish on their own read as broken things. A
+   field the server could not compute is `—` on its own while the others keep their numbers; it
    is never spelled `0`.
+   The reply still counts the inbox, because a question is something the server measures for the
+   agent; the rail paints four of its five fields, and the questions themselves are on the focus
+   panel (§1.8), so a field with no row of its own is never painted as a number nobody placed.
 4. Hierarchy comes from type weight, text color, and space. Not from borders, backgrounds,
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
@@ -91,16 +94,37 @@ in the commit message — do not quietly break it.
    handles leave the tab order with the column. While a preview collapses the work track (below
    1720px) the work width steps aside too, so the two columns keep their exclusive rule and a
    dragged 640px cannot revive a track the layout closed.
-   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the five pages
+   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the four pages
    become views inside it — the same `#work` node moved into the rail's scroll area, one page shown
    at a time, the rail's rows leaving the flow, and 返回 puts the menu back. No second sheet is
    raised above the rail.
    The rail is one level of navigation, not a stack of disclosures: a group caption (编排 / 记忆)
    above rows of icon + name, the count after the name where the module has one, and no chevron on
    any row. Every row is a `button` carrying `data-work-open`; a click opens the page that row names
-   — 收件箱, focus, worker, 变更 or 记忆 — in the 界面 column, and the row of the open page carries
-   `aria-current="page"`. The five pages are siblings in that one column, so switching one for
-   another costs a hidden attribute, never a second layer; the rail itself never grows.
+   — focus, worker, 变更 or 记忆 — in the 界面 column, and the row of the open page carries
+   `aria-current="page"`. The four pages are siblings in that one column, so switching one for
+   another costs a hidden attribute, never a second layer; the rail itself never grows. 收件箱 is
+   not one of them: the questions that wait for a human belong to the focus item they block, so
+   that page carries them (§1.8).
+8. The focus panel opens with 等你处理, and the questions live there. A `blocked` focus whose
+   blocker is a person — a `user` ref that carries a question — is listed in that area once, above
+   the list, and leaves the list below for as long as it waits: one row, one place, never both. A
+   row that moves up takes its child rows with it, flat, so a child is never left indented under
+   nothing; the area is clamped and scrolls like the list below it. The row shows the whole question
+   in a single paragraph (the full sentence, never a prefix of it), one `button` per option where
+   the question offered options, one field with 回答 for a typed answer, and 不答，停掉 for a
+   question the human decides not to answer. Those controls act on the question, not on the row: an
+   answer is the text of the option or the field, 不答，停掉 withdraws the question with a reason
+   that says so and drops the focus that was waiting on it — closing a question stops that work for
+   good, it never releases it — and a click inside that answer block never cycles the focus state
+   the row owns. The panel re-reads the focus list after either call instead of removing the row on
+   its own word, and the controls are disabled while the call is in flight, so a second click cannot
+   answer twice. A `decision` focus is the shape this rule makes: the agent asked without naming an
+   item, so the question opened one — `blocked` while nobody has answered, `done` once someone has,
+   and never `open` again, because nothing left to decide is nothing to dispatch. An open question
+   whose focus is gone — none was ever opened, or it settled — gets a fresh `decision` focus on the
+   next reconcile, so no question waits where the panel cannot draw it. A `user` ref written before
+   questions existed carries no question, so it keeps its 你回答 line and offers no control.
 
 ## 2. Color
 
