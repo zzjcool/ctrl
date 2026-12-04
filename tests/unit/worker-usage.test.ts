@@ -71,7 +71,7 @@ test("one assistant response is counted once even though turn_end repeats its us
   ].join("\n")
   assert.deepEqual(parseWorkerUsage(text), {
     calls: 1,
-    promptTokens: 100,
+    promptTokens: 140,
     completionTokens: 20,
     cachedTokens: 40,
     model: "deepseek-v4.1-flash",
@@ -79,7 +79,7 @@ test("one assistant response is counted once even though turn_end repeats its us
   assert.equal(usageEventOf(line({ type: "turn_end", message: body })), undefined)
   assert.deepEqual(usageEventOf(line({ type: "message_end", message: body })), {
     calls: 1,
-    promptTokens: 100,
+    promptTokens: 140,
     completionTokens: 20,
     cachedTokens: 40,
     model: "deepseek-v4.1-flash",
@@ -99,7 +99,7 @@ test("two turns add up, and a turn_end without a message_end still counts once",
   ].join("\n")
   assert.deepEqual(parseWorkerUsage(both), {
     calls: 2,
-    promptTokens: 40,
+    promptTokens: 41,
     completionTokens: 6,
     cachedTokens: 1,
     model: "response-model",
@@ -112,6 +112,51 @@ test("two turns add up, and a turn_end without a message_end still counts once",
   assert.deepEqual(parseWorkerUsage(onlyTurnEnd), {
     calls: 1,
     promptTokens: 7,
+    completionTokens: 1,
+    cachedTokens: 0,
+    model: "deepseek-v4.1-flash",
+  })
+})
+
+test("a cached prefix is part of the prompt, never an extra on top of it", () => {
+  const one = line({
+    type: "message_end",
+    message: message({ usage: { input: 100, output: 20, cacheRead: 40, cacheWrite: 0 } }),
+  })
+  assert.deepEqual(parseWorkerUsage(one), {
+    calls: 1,
+    promptTokens: 140,
+    completionTokens: 20,
+    cachedTokens: 40,
+    model: "deepseek-v4.1-flash",
+  })
+})
+
+test("many message_end events in one job never report more cached tokens than prompt tokens", () => {
+  const text = [
+    message({ usage: { input: 14442, output: 167, cacheRead: 6144, cacheWrite: 0 } }),
+    message({ usage: { input: 1027, output: 181, cacheRead: 20480, cacheWrite: 0 } }),
+    message({ usage: { input: 652, output: 69, cacheRead: 21632, cacheWrite: 0 } }),
+  ]
+    .map((each) => line({ type: "message_end", message: each }))
+    .join("\n")
+  const usage = parseWorkerUsage(text)
+  assert.equal(usage?.calls, 3)
+  assert.equal(usage?.cachedTokens, 48256)
+  assert.equal(usage?.promptTokens, 48256 + 16121, "the cached prefix and the uncached remainder are both prompt tokens")
+  assert.ok((usage?.cachedTokens ?? 0) <= (usage?.promptTokens ?? 0), "a cached token is a prompt token that was cached")
+  const hitRate = (usage?.cachedTokens ?? 0) / (usage?.promptTokens ?? 1)
+  assert.ok(hitRate <= 1, `the cache hit rate is a share of the prompt, not a multiple of it: ${hitRate}`)
+})
+
+test("tokens written to the cache are prompt tokens too", () => {
+  const one = line({
+    type: "message_end",
+    message: message({ usage: { input: 10, output: 1, cacheRead: 0, cacheWrite: 5 } }),
+  })
+  assert.deepEqual(parseWorkerUsage(one), {
+    calls: 1,
+    promptTokens: 15,
     completionTokens: 1,
     cachedTokens: 0,
     model: "deepseek-v4.1-flash",
@@ -137,7 +182,7 @@ test("a continuation only parses the new byte range of its own log", async () =>
 
   await appendFile(paths.logPath, "\n")
   const tail = collectJobUsage(home, id, head.from)
-  assert.deepEqual(tail.usage, { calls: 1, promptTokens: 4, completionTokens: 2, cachedTokens: 1, model: "deepseek-v4.1-flash" })
+  assert.deepEqual(tail.usage, { calls: 1, promptTokens: 5, completionTokens: 2, cachedTokens: 1, model: "deepseek-v4.1-flash" })
   assert.ok(tail.from > head.from)
 })
 

@@ -136,7 +136,7 @@ export async function handleApiRequest(
     if (url.pathname === PREVIEW_PATH) return await handlePreviewRoute(response, url, method, ctx)
 
     if (segments[0] === "api" && segments[1] === "jobs") {
-      await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "")
+      await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "", request)
       return true
     }
 
