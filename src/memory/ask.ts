@@ -24,7 +24,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       "back to you as a user message starting with `回复问句 <id>：`. " +
       "Pass `focus_id` when a focus item must wait for the answer: that item becomes blocked on this question and " +
       "returns to open by itself the moment the question is answered, so nothing has to be undone by hand. " +
-      "Without `focus_id` the question is still delivered, it just does not hold any work. " +
+      "The question is delivered either way; `focus_id` is what holds that work until the answer. " +
       "Give `options` when the answer is a choice, so it can be answered with one tap. " +
       "Do not ask about something you can undo; ask about what you cannot undo or what costs money.",
     parameters: {

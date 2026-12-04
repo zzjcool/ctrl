@@ -405,7 +405,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
-        "You normally do not need this: a finished job wakes you by itself. Use it for a quick look, or pass wait to block (up to 120s). " +
+        "A finished job wakes you by itself, so this is for a quick look mid-flight, or pass wait to block (up to 120s). " +
         "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from delegate. Omit to list the recent jobs." },

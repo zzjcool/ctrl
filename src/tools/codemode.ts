@@ -36,7 +36,7 @@ const DESCRIPTION_HEAD =
   "For a single file, call the read tool directly; for a shell command, a test run or an edit, delegate a worker. " +
   "Inside the snippet: tools.<name>(args) runs a read-only tool and resolves to its text output; " +
   "text(value) adds a line to the answer, console.* comes back too, and a returned value comes back when nothing was printed. " +
-  "The snippet has no filesystem, network, timer or process: it can only call the tools listed below. " +
+  "The snippet's inputs are the read-only tools listed below, plus text(), console.* and a top-level return. " +
   "Intermediate tool results never reach you; only the snippet's own output does."
 
 let wasmCache: Promise<CodemodeWasmModule> | undefined
@@ -75,7 +75,7 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
           type: "string",
           description:
             "Async JavaScript function body. Read-only tools are on tools.<name>(args); text() adds to the answer; " +
-            "top-level await works; the snippet has no filesystem.",
+            "top-level await works; the snippet's inputs are the tools listed below.",
         },
       },
       required: ["code"],

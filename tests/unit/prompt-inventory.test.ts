@@ -1,0 +1,33 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { createAskTool } from "../../src/memory/ask.ts"
+import { agentSystemPrompt } from "../../src/server/routes.ts"
+import { createCodemodeTool } from "../../src/tools/codemode.ts"
+
+const ABSENCE = /\b(do not (?:edit|run|read|access|see|execute)|cannot (?:edit|run|read|access|see|execute)|(?:has|have) no|lack(?:s)?)\b/iu
+
+test("the persona states the tool surface as an inventory", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  assert.match(prompt, /Your tools are read, grep, find and ls/u)
+  for (const tool of ["read", "grep", "find", "ls", "codemode", "delegate", "self_edit", "search_context", "ask_user"]) {
+    assert.ok(prompt.includes(tool), `${tool} is named in the persona`)
+  }
+})
+
+test("the persona describes reach as what the agent holds, never as what it lacks", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  const offender = prompt.match(ABSENCE)
+  assert.equal(offender, null, `name the tools that answer, not the ones that are missing: ${offender?.[0] ?? ""}`)
+})
+
+test("the codemode description names the snippet's inputs instead of what is missing from it", () => {
+  const description = createCodemodeTool({ tools: [] }).description
+  assert.match(description, /The snippet's inputs are the read-only tools listed below/u)
+  assert.equal(/\bhas no\b/iu.test(description), false, "the snippet is described by its inputs")
+})
+
+test("the ask_user description says when the question holds work, not what it fails to do", () => {
+  const description = createAskTool({ db: undefined }).description
+  assert.match(description, /`focus_id` is what holds that work until the answer/u)
+  assert.equal(/^Without `focus_id`/u.test(description), false)
+})
