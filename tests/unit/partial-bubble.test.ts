@@ -25,7 +25,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "function readQuestions")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
+const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "let lastAgentSnapshot = 0")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")

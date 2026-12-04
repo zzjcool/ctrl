@@ -9,7 +9,7 @@ import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, QUESTIONS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -27,7 +27,7 @@ import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, 
 import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardFor, createJobCard, fillJobCall, imageThumb, registerJob, resultInto, callInto, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
-import { pollOnce, refreshPanel, refreshQuestions, refreshMemories, wirePolling } from "./polling.js"
+import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsBreakpoint, settingsFoldsLoad, settingsInline, settingsNotesFit, settingsReveal, settingsViewMark, watchSettingsMount, wireSettings } from "./settings.js"
 import "./splitter.js"
@@ -40,8 +40,6 @@ wirePending({ syncPartial })
 wireScroll({ settingsNotesFit, scheduleTaskMeasure })
 wireSettings({ closeSettingsDrawer })
 wirePolling({
-  renderQuestions,
-  readQuestions,
   refreshCounts: () => countsRail.refreshCounts(),
   agentSnapshotAge: () => Date.now() - lastAgentSnapshot,
   noteAgentSnapshot: () => {
@@ -845,84 +843,6 @@ function syncPartial() {
   if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
   revealPush(text)
   scheduleStickToBottom()
-}
-
-function readQuestions(payload) {
-  if (!payload || typeof payload !== "object") return null
-  const open = Array.isArray(payload.open) ? payload.open : null
-  if (!open) return null
-  return open.filter((item) => item && typeof item.id === "string")
-}
-
-function renderQuestions() {
-  const items = Array.isArray(state.questions) ? state.questions : []
-  if (els.inboxBlock) els.inboxBlock.hidden = false
-  if (els.inboxEmpty) els.inboxEmpty.hidden = !state.questionsLoaded || items.length > 0 || state.questionsError
-  if (els.inboxError) els.inboxError.hidden = !state.questionsError
-  if (els.statusInbox) els.statusInbox.textContent = String(items.length)
-  if (els.statusInboxItem) els.statusInboxItem.hidden = items.length === 0
-  if (!els.inboxList) return
-  els.inboxList.textContent = ""
-  for (const item of items) els.inboxList.appendChild(inboxItemEl(item))
-}
-
-function inboxItemEl(item) {
-  const row = el("li", "inbox-item")
-  row.dataset.id = item.id
-  row.appendChild(el("p", "inbox-text", String(item.text ?? "")))
-  const meta = [item.focusId ? `focus ${shortJobId(item.focusId)}` : "", timeAgo(item.askedAt)]
-    .filter((part) => part !== "")
-    .join(" · ")
-  if (meta !== "") row.appendChild(el("p", "inbox-meta", meta))
-  const options = Array.isArray(item.options) ? item.options : []
-  if (options.length > 0) {
-    const bar = el("div", "inbox-options")
-    for (const option of options) {
-      const button = el("button", "inbox-option", String(option))
-      button.type = "button"
-      button.addEventListener("click", () => void sendAnswer(item.id, String(option)))
-      bar.appendChild(button)
-    }
-    row.appendChild(bar)
-  }
-  const form = el("form", "inbox-answer")
-  const input = document.createElement("input")
-  input.type = "text"
-  input.className = "inbox-input"
-  input.maxLength = 4000
-  input.autocomplete = "off"
-  input.placeholder = options.length > 0 ? "或者自己写一句" : "写一句回答，Enter 发送"
-  input.setAttribute("aria-label", "回答")
-  input.enterKeyHint = "done"
-  const submit = el("button", "inbox-send", "发送")
-  submit.type = "submit"
-  form.append(input, submit)
-  form.addEventListener("submit", (event) => {
-    event.preventDefault()
-    const text = input.value.trim()
-    if (text === "") return
-    void sendAnswer(item.id, text)
-  })
-  row.appendChild(form)
-  return row
-}
-
-async function sendAnswer(id, text) {
-  const item = state.questions.find((entry) => entry.id === id)
-  if (!item || item.busy === true) return
-  item.busy = true
-  const index = state.questions.indexOf(item)
-  state.questions = state.questions.filter((entry) => entry.id !== id)
-  renderQuestions()
-  try {
-    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
-    void refreshFocus()
-  } catch (error) {
-    state.questions = [...state.questions.slice(0, index), item, ...state.questions.slice(index)]
-    item.busy = false
-    renderQuestions()
-    toast(`回答没送出去：${messageOf(error)}`)
-  }
 }
 
 let lastAgentSnapshot = 0
@@ -2211,7 +2131,6 @@ async function tryLoadAgent() {
     setConnected(true)
     state.loaded = true
     updateHead()
-    void refreshQuestions()
     void countsRail.refreshCounts()
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
     if (state.stickToBottom) scrollToBottom()
@@ -2241,6 +2160,22 @@ function composerKey(event) {
   if (event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
   void sendMessage()
+}
+
+function wireFocusLists(activateFocus) {
+  for (const list of [els.focusList, els.focusWait]) {
+    if (!list) continue
+    list.addEventListener("click", (event) => {
+      if (event.target instanceof Element) activateFocus(event.target)
+    })
+    list.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return
+      if (!(event.target instanceof Element)) return
+      if (event.target.closest(".focus-answer")) return
+      event.preventDefault()
+      activateFocus(event.target)
+    })
+  }
 }
 
 function bind() {
@@ -2331,6 +2266,7 @@ function bind() {
   const activateFocus = (target) => {
     if (target.closest("[data-job-id]")) return
     if (target.closest(".focus-jobs")) return
+    if (target.closest(".focus-answer")) return
     const row = target.closest("li.focus-item")
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
@@ -2338,16 +2274,7 @@ function bind() {
     void cycleFocus(row.dataset.id)
   }
 
-  els.focusList.addEventListener("click", (event) => {
-    if (event.target instanceof Element) activateFocus(event.target)
-  })
-
-  els.focusList.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return
-    if (!(event.target instanceof Element)) return
-    event.preventDefault()
-    activateFocus(event.target)
-  })
+  wireFocusLists(activateFocus)
 
   els.workerList.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null
@@ -2688,7 +2615,8 @@ function backToFocus() {
   setPanelOpen(true)
   refreshFocus()
   if (!focusId) return
-  const row = els.focusList.querySelector(`li.focus-item[data-id="${focusId}"]`)
+  const selector = `li.focus-item[data-id="${focusId}"]`
+  const row = els.focusList.querySelector(selector) ?? (els.focusWait ? els.focusWait.querySelector(selector) : null)
   if (!row) return
   row.scrollIntoView({ block: "nearest" })
   row.focus()

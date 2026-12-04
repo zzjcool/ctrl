@@ -7,9 +7,12 @@ import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
 import { NOTIFY_SCRIPT, notifyQuestion, questionNotification } from "../../src/server/notify.ts"
-import { getFocus, reconcileTickets, resolveRef, transitionFocus } from "../../src/memory/focus.ts"
+import { formatFocusLine, getFocus, listFocus, reconcileTickets, resolveRef, staleFocusLines, transitionFocus, WAITING_QUESTION_MAX } from "../../src/memory/focus.ts"
+import type { FocusItem } from "../../src/memory/focus.ts"
 import {
   QUESTION_ANSWERED,
+  QUESTION_FOCUS_ACCEPT,
+  QUESTION_FOCUS_TEXT_MAX,
   QUESTION_OPEN,
   QUESTION_WITHDRAWN,
   answerQuestion,
@@ -19,7 +22,7 @@ import {
   questionAnswered,
   questionNote,
 } from "../../src/memory/questions.ts"
-import { appSources } from "./app-source.ts"
+import { appSources, moduleText } from "./app-source.ts"
 
 function tempHome(): { home: string; cleanup: () => void } {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-inbox-"))
@@ -103,7 +106,7 @@ test("two questions on one focus keep it blocked until both are answered", () =>
   assert.equal(getFocus(db, "foc-b")?.state, "open")
 })
 
-test("dropping the focus withdraws its open questions", () => {
+test("dropping the focus leaves its open questions in the inbox", () => {
   const db = openMemoryDb(":memory:")
   const question = createQuestion(db, { text: "还用做吗", focusId: "foc-c" })
   transitionFocus(db, {
@@ -113,10 +116,13 @@ test("dropping the focus withdraws its open questions", () => {
     blockedBy: [{ kind: "user", id: question.id, note: questionNote(question) }],
   })
   transitionFocus(db, { id: "foc-c", state: "dropped", reason: "方向变了" })
-  const after = listQuestions(db, { status: QUESTION_WITHDRAWN })
-  assert.equal(after.length, 1, "the question leaves the inbox instead of waiting forever")
-  assert.equal(after[0]?.closedReason, "focus dropped")
-  assert.equal(openQuestionCount(db), 0)
+  const open = listQuestions(db, { status: QUESTION_OPEN })
+  assert.equal(open.length, 1, "the question stays in the inbox until a human answers or withdraws it")
+  assert.equal(open[0]?.id, question.id)
+  assert.equal(open[0]?.status, QUESTION_OPEN, "dropping the focus never answers the question for the human")
+  assert.equal(open[0]?.closedReason, undefined, "a dropped focus leaves closed_reason empty")
+  assert.equal(openQuestionCount(db), 1)
+  assert.equal(listQuestions(db, { status: QUESTION_WITHDRAWN }).length, 0, "nothing is withdrawn behind the human's back")
 })
 
 test("the inbox survives a reopen", () => {
@@ -152,7 +158,46 @@ test("ask_user records the question and blocks the focus it names", async () => 
   const focus = getFocus(db, "foc-d")
   assert.equal(focus?.state, "blocked", "the named focus waits")
   assert.equal(focus?.blockedBy?.[0]?.kind, "user")
-  assert.match(result.output, /收件箱/)
+  assert.match(result.output, /已挂到 focus foc-d/)
+})
+
+test("ask_user without a focus_id opens a focus item and blocks it on the question", async () => {
+  const db = openMemoryDb(":memory:")
+  const tool = createAskTool({ db, lastSeq: () => 7 })
+  const result = await tool.execute(
+    { question: "要不要现在花这笔钱？" },
+    { cwd: "/w", allowBash: false, timeoutMs: 1000, maxOutputChars: 2000 },
+  )
+  assert.equal(result.ok, true, result.output)
+  const [question] = listQuestions(db, { status: QUESTION_OPEN })
+  assert.ok(question !== undefined, "the question is recorded")
+  assert.notEqual(question.focusId, undefined, "the question knows the focus it opened")
+  const focus = getFocus(db, String(question.focusId))
+  assert.ok(focus !== undefined, "a question always lands on a focus item")
+  assert.equal(focus.state, "blocked")
+  assert.equal(focus.kind, "decision", "a question is a decision ticket, so it closes itself when answered")
+  assert.equal(focus.source, "agent")
+  assert.equal(focus.text, "要不要现在花这笔钱？")
+  assert.equal(focus.accept, QUESTION_FOCUS_ACCEPT)
+  assert.deepEqual(focus.blockedBy, [{ kind: "user", id: question.id, note: "要不要现在花这笔钱？" }])
+  assert.match(result.output, new RegExp(`已开 focus ${focus.id}`))
+})
+
+test("ask_user squeezes a long question into the focus text", async () => {
+  const db = openMemoryDb(":memory:")
+  const long = `要不要 force push 到 main？这会改写三个提交，让远端历史分叉，还要通知所有协作者重新拉取；${"再确认一次".repeat(20)}`
+  assert.ok(long.length > QUESTION_FOCUS_TEXT_MAX, "the fixture is longer than the focus text cap")
+  const tool = createAskTool({ db })
+  const result = await tool.execute(
+    { question: long },
+    { cwd: "/w", allowBash: false, timeoutMs: 1000, maxOutputChars: 2000 },
+  )
+  assert.equal(result.ok, true, result.output)
+  const [question] = listQuestions(db, { status: QUESTION_OPEN })
+  const focus = getFocus(db, String(question?.focusId))
+  assert.equal(focus?.text.length, QUESTION_FOCUS_TEXT_MAX, "the one-line question is clipped to 120 characters")
+  assert.equal(focus?.text.endsWith("…"), true)
+  assert.equal(focus?.text.includes("\n"), false)
 })
 
 test("ask_user refuses a focus that does not exist", async () => {
@@ -166,6 +211,48 @@ test("ask_user refuses a focus that does not exist", async () => {
   assert.equal(openQuestionCount(db), 0, "no question is recorded for a focus that is not there")
 })
 
+test("asking the same question twice keeps one question and one focus", async () => {
+  const db = openMemoryDb(":memory:")
+  const tool = createAskTool({ db })
+  const context = { cwd: "/w", allowBash: false, timeoutMs: 1000, maxOutputChars: 2000 }
+  const first = await tool.execute({ question: "要不要现在花这笔钱" }, context)
+  const second = await tool.execute({ question: "  要不要现在花这笔钱。 " }, context)
+  assert.equal(first.ok, true, first.output)
+  assert.equal(second.ok, true, second.output)
+  const rows = listQuestions(db)
+  assert.equal(rows.length, 1, "one question, whatever the punctuation says")
+  const question = rows[0]
+  assert.ok(question !== undefined)
+  assert.notEqual(question.focusId, undefined)
+  assert.match(second.output, new RegExp(`这句已经在问了：${question.id}`), second.output)
+  assert.match(second.output, new RegExp(`（focus ${question.focusId}）`), "the reply names the focus the first ask opened")
+  const focus = listFocus(db, { limit: "all" })
+  assert.deepEqual(focus.map((item) => item.id), [question.focusId], "one focus, never a second twin")
+  assert.deepEqual(focus[0]?.blockedBy, [{ kind: "user", id: question.id, note: question.text }], "the first question keeps the only ref")
+
+  const third = await tool.execute({ question: "要不要现在改这笔预算？" }, context)
+  assert.equal(third.ok, true, third.output)
+  assert.equal(listQuestions(db, { status: QUESTION_OPEN }).length, 2, "a different question is a new question")
+})
+
+test("a stale decision ticket is not listed as the agent's debt", () => {
+  const db = openMemoryDb(":memory:")
+  const old = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000)
+  const question = createQuestion(db, { text: "还用做吗" })
+  transitionFocus(db, {
+    id: "foc-decision",
+    text: "还用做吗",
+    kind: "decision",
+    state: "blocked",
+    blockedBy: [{ kind: "user", id: question.id, note: "还用做吗" }],
+    now: old,
+  })
+  transitionFocus(db, { id: "foc-task", text: "改图标", state: "open", accept: "面板上一起改完", now: old })
+  const lines = staleFocusLines(db)
+  assert.equal(lines.length, 1, "three days on a question is not a debt the agent may drop")
+  assert.match(lines[0] ?? "", /foc-task/, "the work the agent owns is still named")
+})
+
 test("a legacy user ref with no id still blocks and still resolves as unanswered", () => {
   const db = blockedOn("foc-e", "ask-legacy")
   const legacy = { kind: "user" as const, note: "等我确认一下" }
@@ -174,28 +261,55 @@ test("a legacy user ref with no id still blocks and still resolves as unanswered
   assert.equal(resolved.detail, "等我确认一下")
 })
 
+test("the prompt line names the question a blocked focus waits on", () => {
+  const db = openMemoryDb(":memory:")
+  const long = "要不要 force push 到 main？这会改写三个提交，让远端历史分叉，还要通知所有协作者重新拉取，落库前得再确认一遍"
+  assert.ok(long.length > WAITING_QUESTION_MAX, "the fixture is longer than the suffix cap")
+  const question = createQuestion(db, { text: long, focusId: "foc-p" })
+  transitionFocus(db, {
+    id: "foc-p",
+    text: "发版",
+    state: "blocked",
+    blockedBy: [{ kind: "user", id: question.id, note: questionNote(question) }],
+  })
+  const now = new Date()
+  const line = formatFocusLine(getFocus(db, "foc-p") as FocusItem, now)
+  assert.match(line, new RegExp(` 等用户回答：${long.slice(0, WAITING_QUESTION_MAX)}$`), line)
+  assert.equal(line.split("等用户回答").length, 2, "the question is named once")
+
+  transitionFocus(db, {
+    id: "foc-legacy",
+    text: "老 ref",
+    state: "blocked",
+    blockedBy: [{ kind: "user", note: "等我确认一下" }],
+  })
+  const legacy = formatFocusLine(getFocus(db, "foc-legacy") as FocusItem, now)
+  assert.match(legacy, /（0-1d, no evidence）$/, "a ref with no question id adds nothing to the line")
+
+  transitionFocus(db, { id: "foc-doing", text: "在做的", state: "doing", evidence: ["开工"] })
+  const doing = formatFocusLine(getFocus(db, "foc-doing") as FocusItem, now)
+  assert.match(doing, /（0-1d, evidence: 开工）$/, "only a blocked row names what it waits on")
+})
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
-test("the sidebar carries the inbox and shows the question on the waiting focus row", () => {
+test("the questions reach the focus panel instead of an inbox rail row", () => {
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+  const focusJs = moduleText("focus.js")
   const appJs = appSources()
-  assert.match(html, /data-work-open="inbox"/, "the inbox is a rail row")
-  assert.match(html, /id="inbox-list"/, "the inbox has a list to fill")
-  assert.doesNotMatch(
-    html,
-    /id="inbox-block"[^>]* hidden/,
-    "the inbox is a place the human checks, so it stays in the rail even at zero",
-  )
-  assert.match(html, /id="inbox-empty"/, "an empty inbox says so instead of disappearing")
-  assert.match(html, /id="status-inbox-item"/, "the bar can show the count without opening the rail")
-  assert.doesNotMatch(
-    appJs,
-    /els\.inboxBlock\.hidden = items\.length === 0/,
-    "the rail block must never be hidden by the count again",
-  )
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 4, "the rail carries four rows")
+  assert.doesNotMatch(html, /data-work-open="inbox"/, "收件箱 is no longer a place of its own")
+  assert.doesNotMatch(html, /id="inbox-list"|id="inbox-block"|id="inbox-empty"|id="status-inbox-item"/, "the inbox page and its bar badge left with the row")
+  assert.doesNotMatch(html, /data-work-page="inbox"/, "the work column has no inbox page")
+  assert.match(html, /id="focus-wait"/, "the focus panel carries the questions that wait for a human")
   assert.match(appJs, /const QUESTIONS_API = "\/api\/questions"/)
-  assert.match(appJs, /\/answer`, \{ method: "POST"/, "answering posts to the question")
-  assert.match(appJs, /你回答：\$\{String\(ref\.note \?\? ref\.id/, "the waiting row shows the question, not an empty id")
+  assert.match(focusJs, /\/answer`, \{ method: "POST"/, "answering posts to the question")
+  assert.match(focusJs, /\/withdraw`, \{ method: "POST"/, "closing posts to the question")
+  assert.match(focusJs, /reason: "在面板上关掉"/, "a question closed from the panel says where it was closed")
+  assert.match(focusJs, /el\("button", "focus-close", "不答，停掉"\)/, "the button says what closing does to the work")
+  assert.match(focusJs, /close\.title = "关掉这条问句，并把等着它的事情停掉（dropped）"/, "the title spells the consequence out")
+  assert.match(focusJs, /你回答：\$\{String\(ref\.note \?\? ref\.id/, "the waiting row shows the question, not an empty id")
+  assert.doesNotMatch(appJs, /els\.inboxBlock|statusInbox|inboxItemEl|renderQuestions|readQuestions|refreshQuestions/, "the inbox renderer left no wiring behind")
 })
 
 test("the question is announced once, through osascript, without string interpolation", () => {
@@ -213,11 +327,21 @@ test("the question is announced once, through osascript, without string interpol
     NOTIFY_SCRIPT.map(() => "-e"),
     "each script line is passed as -e",
   )
-  assert.deepEqual(args.slice(-2), ["ctrl 收件箱", "要不要 force push focus foc-a 在等这一句"])
+  assert.deepEqual(args.slice(-2), ["ctrl 有问题等你", "要不要 force push focus foc-a 在等这一句"])
   assert.equal(
     args.some((arg) => arg.includes('display notification (item 2 of argv)')),
     true,
     "the text travels as an argument, so a quote in the question cannot break the script",
+  )
+})
+
+test("the heartbeat reads its stale list from staleFocusLines", () => {
+  const serverText = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
+  assert.match(serverText, /staleFocusTexts: \(\) => withDb\(memory, \[\] as string\[\], \(db\) => staleFocusLines\(db\)\)/)
+  assert.match(
+    readFileSync(path.join(repoRoot, "src/server/heartbeat.ts"), "utf8"),
+    /staleFocus: deps\.staleFocusTexts === undefined \? \[\] : deps\.staleFocusTexts\(\)/,
+    "the heartbeat still asks for that list",
   )
 })
 
@@ -237,131 +361,4 @@ test("ask_user announces the new question", async () => {
     { cwd: "/w", allowBash: false, timeoutMs: 1000, maxOutputChars: 2000 },
   )
   assert.deepEqual(asked, ["要不要现在花这笔钱"])
-})
-
-function appFunctionSource(name: string): string {
-  const source = appSources()
-  const start = source.indexOf(`function ${name}(`)
-  assert.ok(start >= 0, `app.js is missing function ${name}`)
-  const open = source.indexOf("{", start)
-  let depth = 0
-  for (let index = open; index < source.length; index += 1) {
-    if (source[index] === "{") depth += 1
-    if (source[index] === "}") depth -= 1
-    if (depth === 0) return source.slice(start, index + 1)
-  }
-  assert.fail(`function ${name} never closes`)
-}
-
-class FakeNode {
-  tagName: string
-  className = ""
-  textContent = ""
-  hidden = false
-  type = ""
-  value = ""
-  dataset: Record<string, string> = {}
-  children: FakeNode[] = []
-  constructor(tagName: string) {
-    this.tagName = tagName
-  }
-  appendChild(child: FakeNode): FakeNode {
-    this.children.push(child)
-    return child
-  }
-  append(...nodes: FakeNode[]): void {
-    for (const node of nodes) this.children.push(node)
-  }
-  addEventListener(): void {}
-  setAttribute(): void {}
-}
-
-function inboxRender(token: string) {
-  const els = {
-    inboxBlock: new FakeNode("section"),
-    inboxCount: new FakeNode("span"),
-    inboxEmpty: new FakeNode("p"),
-    inboxError: new FakeNode("p"),
-    inboxList: new FakeNode("ul"),
-    statusInbox: new FakeNode("span"),
-    statusInboxItem: new FakeNode("span"),
-  }
-  const state: Record<string, unknown> = { questions: [], questionsLoaded: true, questionsError: false }
-  const document = { createElement: (tag: string) => new FakeNode(tag) }
-  const body = [
-    appFunctionSource("readQuestions"),
-    appFunctionSource("renderQuestions"),
-    appFunctionSource("inboxItemEl"),
-    "return { renderQuestions, readQuestions }",
-  ].join("\n\n")
-  const build = new Function(
-    "document",
-    "els",
-    "state",
-    "el",
-    "countText",
-    "shortJobId",
-    "timeAgo",
-    body,
-  ) as (
-    document: unknown,
-    els: unknown,
-    state: unknown,
-    el: (tag: string, className?: string, text?: string) => FakeNode,
-    countText: (known: boolean, value: number) => string,
-    shortJobId: (id: string) => string,
-    timeAgo: (value: string) => string,
-  ) => { renderQuestions: () => void; readQuestions: (payload: unknown) => unknown[] | null }
-  return {
-    els,
-    state,
-    ...build(
-      document,
-      els,
-      state,
-      (tag: string, className?: string, text?: string) => {
-        const node = new FakeNode(tag)
-        if (className) node.className = className
-        if (text !== undefined) node.textContent = String(text)
-        return node
-      },
-      (known: boolean, value: number) => (known ? String(value) : "—"),
-      (id: string) => id,
-      () => "刚刚",
-    ),
-  }
-}
-
-test("an open question reaches the rail list, the empty line steps aside, and the bar shows the count", () => {
-  const view = inboxRender("x")
-  view.state.questions = [{ id: "ask-1", text: "选 A 还是 B？", options: ["A", "B"], askedAt: new Date().toISOString() }]
-  view.renderQuestions()
-  assert.equal(view.els.inboxList.children.length, 1, "the question is in the rail")
-  assert.equal(view.els.inboxList.children[0]?.children[0]?.textContent, "选 A 还是 B？")
-  assert.equal(
-    view.els.inboxCount.textContent,
-    "",
-    "the rail counter waits for the counts reply; this render only fills the panel",
-  )
-  assert.equal(view.els.inboxEmpty.hidden, true, "no empty line while something waits")
-  assert.equal(view.els.statusInboxItem.hidden, false, "the bar carries the count on a phone")
-  assert.equal(view.els.statusInbox.textContent, "1")
-  assert.equal(view.els.inboxBlock.hidden, false, "the rail block is a place, it never disappears")
-})
-
-test("an empty inbox keeps the block, says so, and hides the bar badge", () => {
-  const view = inboxRender("x")
-  view.state.questions = []
-  view.renderQuestions()
-  assert.equal(view.els.inboxList.children.length, 0)
-  assert.equal(view.els.inboxBlock.hidden, false, "an empty inbox is still a place you can look at")
-  assert.equal(view.els.inboxEmpty.hidden, false, "and it says it is empty")
-  assert.equal(view.els.statusInboxItem.hidden, true, "no badge for zero")
-})
-
-test("the payload reader drops anything without an id", () => {
-  const view = inboxRender("x")
-  const items = view.readQuestions({ open: [{ id: "ask-1", text: "a" }, null, { text: "no id" }], count: 1 })
-  assert.deepEqual(items?.map((item) => (item as { id: string }).id), ["ask-1"])
-  assert.equal(view.readQuestions({}), null, "a payload without a list is not an empty inbox")
 })

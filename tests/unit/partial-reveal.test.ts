@@ -25,7 +25,7 @@ function sliceModule(source: string, marker: string, until: string): string {
 }
 
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
-const syncPartialSource = sliceFrom("function syncPartial()", "function readQuestions")
+const syncPartialSource = sliceFrom("function syncPartial()", "let lastAgentSnapshot = 0")
 const clearPartialSource = sliceFrom("function clearPartial(", "function partialText")
 const visibilitySource = sliceFrom('document.addEventListener("visibilitychange"', 'window.addEventListener("focus"')
 

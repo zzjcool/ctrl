@@ -14,9 +14,9 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const WORK_CLOSE_IDS = ["work-close", "work-back"]
 
-export const WORK_NAMES = ["inbox", "focus", "worker", "changes", "memory"]
+export const WORK_NAMES = ["focus", "worker", "changes", "memory"]
 
-const WORK_TITLES = { inbox: "收件箱", focus: "focus", worker: "worker", changes: "变更", memory: "记忆" }
+const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memory: "记忆" }
 
 let wired = false
 let home = null

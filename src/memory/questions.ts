@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { normalizeMemoryText } from "./memory-text.ts"
 
 export const QUESTION_OPEN = "open"
 
@@ -19,6 +20,12 @@ export const QUESTION_OPTION_MAX = 120
 export const QUESTION_OPTIONS_MAX = 6
 
 export const QUESTION_NOTE_MAX = 80
+
+export const QUESTION_FOCUS_TEXT_MAX = 120
+
+export const QUESTION_FOCUS_ACCEPT = "用户在面板上回答或关闭这条问句"
+
+export const WITHDRAWN_QUESTION_FOCUS_REASON = "用户在面板上关掉了问句，没有回答"
 
 export interface Question {
   id: string
@@ -140,6 +147,12 @@ export function openQuestions(db: DatabaseSync): Question[] {
   return listQuestions(db, { status: QUESTION_OPEN })
 }
 
+export function findOpenQuestion(db: DatabaseSync, text: string): Question | undefined {
+  const wanted = normalizeMemoryText(text)
+  if (wanted === "") return undefined
+  return openQuestions(db).find((question) => normalizeMemoryText(question.text) === wanted)
+}
+
 export function openQuestionCount(db: DatabaseSync): number {
   const row = db.prepare("SELECT count(*) AS n FROM questions WHERE status = ?").get(QUESTION_OPEN) as
     | Record<string, unknown>
@@ -168,28 +181,16 @@ export function withdrawQuestion(db: DatabaseSync, input: WithdrawQuestionInput)
   return getQuestion(db, input.id)
 }
 
-export function withdrawQuestionsForFocus(
-  db: DatabaseSync,
-  focusId: string,
-  reason: string,
-  now: Date = new Date(),
-): string[] {
-  const rows = db
-    .prepare("SELECT id FROM questions WHERE focus_id = ? AND status = ?")
-    .all(focusId, QUESTION_OPEN) as Array<Record<string, unknown>>
-  const withdrawn: string[] = []
-  for (const row of rows) {
-    const id = String(row.id ?? "")
-    if (id === "") continue
-    if (withdrawQuestion(db, { id, reason, now }) !== undefined) withdrawn.push(id)
-  }
-  return withdrawn
+export function setQuestionFocus(db: DatabaseSync, id: string, focusId: string): Question | undefined {
+  const changed = db.prepare("UPDATE questions SET focus_id = ? WHERE id = ?").run(focusId, id)
+  if (Number(changed.changes ?? 0) === 0) return undefined
+  return getQuestion(db, id)
 }
 
 export function questionAnswered(db: DatabaseSync, id: string): boolean {
   const row = db.prepare("SELECT status FROM questions WHERE id = ?").get(id) as Record<string, unknown> | undefined
   if (row === undefined) return false
-  return String(row.status ?? "") !== QUESTION_OPEN
+  return String(row.status ?? "") === QUESTION_ANSWERED
 }
 
 export function questionNote(question: Question): string {

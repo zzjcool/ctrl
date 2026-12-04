@@ -6,7 +6,6 @@ const PANEL_MARKER = "export function refreshPanel(force) {"
 const PANEL_THROTTLE = "if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS)"
 const FOCUS_POLL = "void refreshFocus()"
 const COUNTS_POLL = "void refreshCounts()"
-const QUESTIONS_POLL = "void refreshQuestions()"
 
 const pollingJs = moduleText("polling.js")
 const appJs = moduleText("app.js")
@@ -27,19 +26,32 @@ function throttleStart(start: number): number {
   return end
 }
 
-test("every panel refresh also refreshes questions", () => {
+test("every panel refresh also refreshes the focus panel and the rail counters", () => {
   const start = panelStart()
   const end = throttleStart(start)
   const panel = pollingJs.slice(start, end)
-  for (const call of [FOCUS_POLL, COUNTS_POLL, QUESTIONS_POLL]) {
+  for (const call of [FOCUS_POLL, COUNTS_POLL]) {
     assert.ok(panel.includes(call), `the panel refresh must also run ${call}`)
   }
-  assert.equal(occurrences(panel, QUESTIONS_POLL), 1, "the panel refresh asks for the inbox once per tick")
+  assert.equal(occurrences(panel, FOCUS_POLL), 1, "the panel asks for the focus list once per tick")
+  assert.equal(occurrences(panel, COUNTS_POLL), 1, "the panel asks for the rail counters once per tick")
+  assert.equal(
+    occurrences(panel, "refreshQuestions"),
+    0,
+    "the questions arrive on the focus reply, so a second poll would read the same question twice",
+  )
 })
 
-test("a panel refresh is not throttled for questions", () => {
-  assert.equal(occurrences(appJs, QUESTIONS_POLL), 1, "the boot keeps its own question load in tryLoadAgent")
-  assert.equal(occurrences(pollingJs, QUESTIONS_POLL), 2, "the panel asks once per tick and the busy lock replays one dropped tick")
-  const replay = pollingJs.indexOf(QUESTIONS_POLL, pollingJs.indexOf("export async function refreshQuestions()"))
-  assert.ok(replay >= 0 && replay < panelStart(), "the replay lives in the questions refresh, not the panel")
+test("the focus list and the counters are refreshed before the agent throttle can return", () => {
+  const start = panelStart()
+  const throttle = throttleStart(start)
+  const focusAt = pollingJs.indexOf(FOCUS_POLL, start)
+  const countsAt = pollingJs.indexOf(COUNTS_POLL, start)
+  assert.ok(focusAt > start && focusAt < throttle, "the focus list is read before the throttle can hand back a stale panel")
+  assert.ok(countsAt > start && countsAt < throttle, "the counters are read before the throttle can hand back stale numbers")
+})
+
+test("nothing asks for the questions separately any more", () => {
+  assert.equal(occurrences(pollingJs, "refreshQuestions"), 0, "the poll group owns no question refresh")
+  assert.equal(occurrences(appJs, "refreshQuestions"), 0, "the boot does not read the questions behind the focus panel's back")
 })

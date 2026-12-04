@@ -160,7 +160,7 @@ test("a system prompt built twice around a moving focus is the same bytes", asyn
     assert.equal(afterPrompt, before)
     assert.equal(Buffer.from(afterPrompt).toString("hex"), Buffer.from(before).toString("hex"))
     assert.doesNotMatch(before, /只说中文/, "the profile rides on the tail, not on the system prompt")
-    assert.doesNotMatch(before, /focus/iu)
+    assert.doesNotMatch(before, /先把 focus 搬走|foc-[0-9a-z]/u, "no focus row rides in the prompt; the tail is what carries them")
     assert.notEqual(blockAfter, blockBefore, "the tail is what moves")
     assert.match(blockAfter, /新的重点/)
     assert.match(blockBefore, /先把 focus 搬走/)

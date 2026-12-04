@@ -5,7 +5,6 @@ import { element, loadApp, reply, requests, resetRequests, respondWith } from ".
 const app = await loadApp()
 
 const RAIL = [
-  ["inbox", "inbox-count"],
   ["focus", "focus-count"],
   ["workers", "worker-count"],
   ["changes", "proposal-count"],
@@ -37,19 +36,18 @@ async function paint(handler: (call: { path: string; init: Record<string, unknow
   return await (app.refreshCounts() as Promise<boolean>)
 }
 
-test("one reply paints all five rail counters", async () => {
+test("one reply paints all four rail counters", async () => {
   const ok = await paint(() => reply(counts()))
-  assert.equal(ok, true, "a 200 with all five fields is a successful read")
+  assert.equal(ok, true, "a 200 with every field the rail needs is a successful read")
   assert.equal(requests.length, 1, "refreshCounts asks once, not once per counter")
   assert.equal(requests[0]?.path, "/api/counts")
-  assert.equal(textOf("inbox-count"), "2")
   assert.equal(textOf("focus-count"), "1")
   assert.equal(textOf("worker-count"), "0", "a measured zero is a number, not a dash")
   assert.equal(textOf("proposal-count"), "3")
   assert.equal(textOf("memory-btn-count"), "4")
 })
 
-test("a failed reply turns all five to a dash at once", async () => {
+test("a failed reply turns all four to a dash at once", async () => {
   await paint(() => reply(counts()))
   assert.equal(textOf("focus-count"), "1", "the counters held numbers before the failure")
 
@@ -69,7 +67,7 @@ test("a failed reply turns all five to a dash at once", async () => {
   }
 })
 
-test("a 200 carrying something that is not counts leaves all five unknown", async () => {
+test("a 200 carrying something that is not counts leaves all four unknown", async () => {
   const ok = await paint(() => ({ ok: true, status: 200, text: async () => "<html>not json</html>" }))
   assert.equal(ok, true, "the reply itself was a 200")
   for (const id of IDS) {
@@ -77,22 +75,22 @@ test("a 200 carrying something that is not counts leaves all five unknown", asyn
   }
 })
 
-test("one field the server could not read is a dash while the other four keep their numbers", async () => {
-  const ok = await paint(() => reply(counts({ inbox: { count: null, known: false } })))
+test("one field the server could not read is a dash while the other three keep their numbers", async () => {
+  const ok = await paint(() => reply(counts({ changes: { count: null, known: false } })))
   assert.equal(ok, true, "the reply arrived; only one field is unknown")
-  assert.equal(textOf("inbox-count"), "—")
+  assert.equal(textOf("proposal-count"), "—")
   assert.equal(textOf("focus-count"), "1")
   assert.equal(textOf("worker-count"), "0")
-  assert.equal(textOf("proposal-count"), "3")
   assert.equal(textOf("memory-btn-count"), "4")
 })
 
-test("a known zero still reads as zero for the four counters, and as nothing for 记忆", async () => {
+test("a known zero still reads as zero for three counters, and as nothing for 记忆", async () => {
   const ok = await paint(() =>
-    reply(counts({ inbox: { count: 0, known: true }, memories: { count: 0, known: true } })),
+    reply(counts({ focus: { count: 0, known: true }, workers: { count: 0, known: true }, memories: { count: 0, known: true } })),
   )
   assert.equal(ok, true)
-  assert.equal(textOf("inbox-count"), "0")
+  assert.equal(textOf("focus-count"), "0")
+  assert.equal(textOf("worker-count"), "0")
   assert.equal(textOf("memory-btn-count"), "", "the memory row has always gone blank at zero; a dash there would claim it never loaded")
 })
 
@@ -105,11 +103,10 @@ test("one refresh is one request, so the rail cannot be assembled from four repl
   assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/counts"])
 })
 
-test("a worker count the server could not read is a dash while the other four keep their numbers", async () => {
+test("a worker count the server could not read is a dash while the other three keep their numbers", async () => {
   const ok = await paint(() => reply(counts({ workers: { count: null, known: false } })))
   assert.equal(ok, true, "the reply arrived; only the worker field is unknown")
   assert.equal(textOf("worker-count"), "—", "an unreadable worker count must not paint a 0")
-  assert.equal(textOf("inbox-count"), "2")
   assert.equal(textOf("focus-count"), "1")
   assert.equal(textOf("proposal-count"), "3")
   assert.equal(textOf("memory-btn-count"), "4")

@@ -1,4 +1,4 @@
-import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, PROPOSALS_API, QUESTIONS_API } from "./constants.js"
+import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, PROPOSALS_API } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
 import { applyJobs } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
@@ -10,8 +10,6 @@ import { state } from "./store.js"
 import { numberOf } from "./time-format.js"
 import { oneLine } from "./web-utils.js"
 
-let renderQuestions = () => {}
-let readQuestions = () => null
 let refreshCounts = () => {}
 let agentSnapshotAge = () => Number.POSITIVE_INFINITY
 let noteAgentSnapshot = () => {}
@@ -34,39 +32,9 @@ let updateLoadEarlier = () => {}
 let updateComposer = () => {}
 let schedulePoll = () => {}
 
-let questionsPending = false
-
-export async function refreshQuestions() {
-  if (state.questionsBusy) {
-    questionsPending = true
-    return false
-  }
-  state.questionsBusy = true
-  try {
-    const items = readQuestions(await request(QUESTIONS_API))
-    if (!items) return false
-    state.questions = items
-    state.questionsLoaded = true
-    state.questionsError = false
-    renderQuestions()
-    return true
-  } catch {
-    state.questionsError = true
-    renderQuestions()
-    return false
-  } finally {
-    state.questionsBusy = false
-    if (questionsPending) {
-      questionsPending = false
-      void refreshQuestions()
-    }
-  }
-}
-
 export function refreshPanel(force) {
   void refreshFocus()
   void refreshCounts()
-  void refreshQuestions()
   if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS) return
   noteAgentSnapshot()
   void (async () => {
@@ -216,8 +184,6 @@ export async function pollOnce() {
 
 export function wirePolling(deps) {
   ({
-    renderQuestions,
-    readQuestions,
     refreshCounts,
     agentSnapshotAge,
     noteAgentSnapshot,

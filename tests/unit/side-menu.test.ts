@@ -15,7 +15,7 @@ const html = read("index.html")
 const styles = read("styles.css")
 const sideMenuJs = read("side-menu.js")
 
-const WORK_NAMES = ["inbox", "focus", "worker", "changes", "memory"]
+const WORK_NAMES = ["focus", "worker", "changes", "memory"]
 
 function harness(t: TestContext, overrides: SideMenuStateOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -123,9 +123,9 @@ test("the pointer is not wired to the rail at all", () => {
   assert.doesNotMatch(styles, /\.side-menu[^{]*:hover[^{]*\{/, "no hover rule may grow a rail panel")
 })
 
-test("a rail row is a navigation entry, and the page it names is one of the column's five", () => {
+test("a rail row is a navigation entry, and the page it names is one of the column's four", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
-  assert.equal(WORK_NAMES.length, 5)
+  assert.equal(WORK_NAMES.length, 4)
   for (const name of WORK_NAMES) {
     const row = rowMarkup(name)
     assert.match(row, new RegExp(`data-work-open="${name}"`), `${name} needs its own hook`)

@@ -32,11 +32,8 @@ import {
   backfillDispatchTickets,
   claimTicketForDispatch,
   clearFocusExhausted,
-  formatFocusLine,
   getFocus,
-  isStale,
   listFocus,
-  listFocusForPrompt,
   listSchedulableFocus,
   noteFocusExhausted,
   openFocusCount,
@@ -45,6 +42,7 @@ import {
   resolveRef,
   settleDeadDependencies,
   settleDispatchTicket,
+  staleFocusLines,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
@@ -1003,13 +1001,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         withDb(memory, [] as string[], (db) =>
           listFocus(db, { limit: HEARTBEAT_FOCUS_LINES }).map((item) => item.text),
         ),
-      staleFocusTexts: () =>
-        withDb(memory, [] as string[], (db) => {
-          const now = new Date()
-          return listFocusForPrompt(db)
-            .filter((item) => isStale(item, now))
-            .map((item) => formatFocusLine(item, now))
-        }),
+      staleFocusTexts: () => withDb(memory, [] as string[], (db) => staleFocusLines(db)),
       openProposals: () =>
         withDb(memory, [] as ProposalSummary[], (db) =>
           listProposals(db, { status: "open", limit: MAX_PROPOSAL_LIMIT }).map((proposal) =>

@@ -29,15 +29,8 @@
         </div>
 
         <div class="aside-scroll">
-          <section class="side-block" aria-label="收件箱" id="inbox-block">
-            <p class="nav-group">编排</p>
-            <button class="side-title side-entry" type="button" data-work-open="inbox" aria-current="false">
-              <span class="icon" data-icon="menu" aria-hidden="true"></span>
-              <span class="side-name">收件箱</span>
-              <span class="side-count is-mono" id="inbox-count">—</span>
-            </button>
-          </section>
           <section class="side-block" aria-label="focus">
+            <p class="nav-group">编排</p>
             <button class="side-title side-entry" type="button" data-work-open="focus" aria-current="false">
               <span class="icon" data-icon="clock" aria-hidden="true"></span>
               <span class="side-name">focus</span>
@@ -146,17 +139,12 @@
               />
               <button class="focus-submit" type="submit">保存</button>
             </form>
+            <p class="focus-wait-head" id="focus-wait-head" hidden>等你处理 0</p>
+            <ul class="focus-wait" id="focus-wait" hidden></ul>
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
             <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
-          </div>
-        </section>
-        <section class="work-page" data-work-page="inbox" aria-label="收件箱" hidden>
-          <div class="work-body side-menu-panel" id="inbox-panel">
-            <ul class="inbox-list" id="inbox-list"></ul>
-            <p class="panel-empty" id="inbox-empty">没有等你回答的</p>
-            <p class="panel-note is-fail" id="inbox-error" hidden>收件箱拉不到：后端可能还没接上。</p>
           </div>
         </section>
         <section class="work-page" data-work-page="worker" aria-label="worker" hidden>
@@ -216,10 +204,6 @@
                 <span class="icon" data-icon="workers" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-workers">—</span>
-            </span>
-            <span class="status-item" hidden id="status-inbox-item" title="收件箱里等你回答的条数">
-              <span class="status-key">待答</span>
-              <span class="status-value is-mono" id="status-inbox">0</span>
             </span>
             <span class="status-item" hidden id="status-selfedit-item">
               <span class="status-key">self_edit</span>
