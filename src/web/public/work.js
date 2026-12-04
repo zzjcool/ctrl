@@ -12,7 +12,7 @@ const SHEET_QUERY = "(max-width: 900px)"
 const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
-const WORK_CLOSE_IDS = ["work-close", "work-back", "side-close", "panel-backdrop"]
+const WORK_CLOSE_IDS = ["work-close", "work-back"]
 
 export const WORK_NAMES = ["inbox", "focus", "worker", "changes", "memory"]
 
@@ -127,4 +127,11 @@ export function closeWork() {
   if (page) page.classList.remove(PAGE_HAS_WORK)
   markRows(null)
   return true
+}
+
+export function releaseRailWork() {
+  const aside = byId(ASIDE_ID)
+  const parked = Boolean(aside && aside.dataset.view === ASIDE_VIEW)
+  if (parked) closeWork()
+  return parked
 }
