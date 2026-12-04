@@ -13,6 +13,8 @@ import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../engine/ty
 
 export const CODEMODE_TOOL_NAMES = ["read", "grep", "find", "ls", "read_file", "list_dir"]
 
+export const CODEMODE_TOOL_NAME = "codemode"
+
 export const CODEMODE_SCRIPT_TIMEOUT_MS = 60_000
 
 export const CODEMODE_MAX_WARNINGS = 6
@@ -64,7 +66,7 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
   const callable = scriptCallableTools(opts.tools)
   const timeoutMs = positiveInteger(opts.timeoutMs, CODEMODE_SCRIPT_TIMEOUT_MS)
   return {
-    name: "codemode",
+    name: CODEMODE_TOOL_NAME,
     timeoutMs: timeoutMs + TIMEOUT_GRACE_MS,
     truncateMode: "head-tail",
     description: renderCodemodeDescription(callable),

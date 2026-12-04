@@ -11,18 +11,25 @@ import {
 } from "../engine/durable.ts"
 import type { LlmClient, LlmDelta, PromptTailNote, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
 import type { EventsReadKind } from "../engine/durable.ts"
+import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { readJobMeta } from "../jobs/store.ts"
+import { JOB_TOOL_NAMES } from "../jobs/tools.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
+import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { lastDreamAt, readProfile } from "../memory/dream.ts"
+import { ASK_USER_TOOL_NAME } from "../memory/ask.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
 import { composePromptTail, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
+import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
+import { CODEMODE_TOOL_NAME } from "../tools/codemode.ts"
+import { readOnlyToolNames } from "../tools/pi-readonly.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
@@ -676,10 +683,23 @@ export function buildSystemPrompt(opts: { name: string; cwd: string }): string {
   return agentSystemPrompt({ name: opts.name, cwd: opts.cwd })
 }
 
+export function toolNamesForPrompt(): string[] {
+  return [
+    ...readOnlyToolNames(),
+    CODEMODE_TOOL_NAME,
+    ...JOB_TOOL_NAMES,
+    ...MEMORY_TOOL_NAMES,
+    ASK_USER_TOOL_NAME,
+    ...CORE_MEMORY_TOOL_NAMES,
+    VIEW_IMAGE_TOOL,
+  ]
+}
+
 export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
   return (
     `You are ${opts.name}, a persistent agent with long-term memory. ` +
-    "Your tools are read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
+    `Your tools are ${toolNamesForPrompt().join(", ")}. ` +
+    "read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
     "several lookups in one shot. " +
     "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
     "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +

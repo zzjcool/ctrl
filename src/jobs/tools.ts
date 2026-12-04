@@ -57,6 +57,24 @@ export const JOB_DIFF_TIMEOUT_MS = 120_000
 export const JOB_CLEANUP_TIMEOUT_MS = 150_000
 
 export const RUNNING_TAIL_LINES = 12
+
+const JOB_TOOL = {
+  delegate: "delegate",
+  status: "job_status",
+  resume: "job_continue",
+  diff: "job_diff",
+  cleanup: "job_cleanup",
+  stop: "job_stop",
+} as const
+
+export const JOB_TOOL_NAMES: readonly string[] = [
+  JOB_TOOL.delegate,
+  JOB_TOOL.status,
+  JOB_TOOL.resume,
+  JOB_TOOL.diff,
+  JOB_TOOL.cleanup,
+  JOB_TOOL.stop,
+]
 import type { JobState, JobView } from "./store.ts"
 
 export interface JobToolsOptions {
@@ -269,7 +287,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
 
   return [
     {
-      name: "delegate",
+      name: JOB_TOOL.delegate,
       timeoutMs: DELEGATE_TIMEOUT_MS,
       description:
         "Hand a background pi worker a declared task and return immediately with a job id. " +
@@ -417,7 +435,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       },
     },
     {
-      name: "job_status",
+      name: JOB_TOOL.status,
       timeoutMs: JOB_STATUS_TIMEOUT_MS,
       hidden: false,
       parallel: true,
@@ -478,7 +496,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       },
     },
     {
-      name: "job_continue",
+      name: JOB_TOOL.resume,
       timeoutMs: JOB_CONTINUE_TIMEOUT_MS,
       description:
         "Continue a finished worker in its own pi session: pass the job id and a follow-up message. " +
@@ -549,7 +567,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       },
     },
     {
-      name: "job_diff",
+      name: JOB_TOOL.diff,
       timeoutMs: JOB_DIFF_TIMEOUT_MS,
       description:
         "Show what a worker changed in its delegate worktree: git status --short, the diffstat against the fork " +
@@ -581,7 +599,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       },
     },
     {
-      name: "job_cleanup",
+      name: JOB_TOOL.cleanup,
       timeoutMs: JOB_CLEANUP_TIMEOUT_MS,
       description:
         "Remove a finished worker's delegate worktree and delete its delegate/* branch. " +
@@ -606,7 +624,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       },
     },
     {
-      name: "job_stop",
+      name: JOB_TOOL.stop,
       description:
         "Stop a running worker with SIGTERM, or drop a queued job before it starts. " +
         "Returns once the job is gone.",

@@ -21,7 +21,7 @@ import {
   resolveRoot,
   trashStamp,
 } from "../../src/server/agents.ts"
-import { agentSystemPrompt } from "../../src/server/routes.ts"
+import { agentSystemPrompt, toolNamesForPrompt } from "../../src/server/routes.ts"
 
 const roots: string[] = []
 
@@ -226,10 +226,16 @@ test("rm of a missing agent is a not-found, not a crash", async () => {
 
 test("the system prompt names the agent and states what it holds", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.equal(
-    prompt,
-    "You are builder, a persistent agent with long-term memory. " +
-      "Your tools are read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
+  assert.ok(
+    prompt.startsWith("You are builder, a persistent agent with long-term memory. "),
+    prompt.slice(0, 80),
+  )
+  assert.ok(
+    prompt.includes(`Your tools are ${toolNamesForPrompt().join(", ")}. `),
+    "the tool surface is the registry's, not a copy of it",
+  )
+  const tail = [
+    "read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
       "several lookups in one shot. " +
       "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
       "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
@@ -243,12 +249,12 @@ test("the system prompt names the agent and states what it holds", () => {
       "what it waits on — for the one moment you are not sure you already opened this work: that read is a round trip, " +
       "so a focus_set repeating the same key is what answers it otherwise. " +
       "The log is your memory; every turn replays the recent window of it. " +
-
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
       "Your workspace is /srv/proj." +
       " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
       " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be.",
-  )
+  ].join("")
+  assert.ok(prompt.endsWith(tail), "the behaviour guidance is stated verbatim, in order, after the inventory")
   assert.notEqual(
     prompt,
     agentSystemPrompt({ name: "builder", cwd: "/tmp" }),

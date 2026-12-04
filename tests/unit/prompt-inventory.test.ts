@@ -1,28 +1,31 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createAskTool } from "../../src/memory/ask.ts"
-import { agentSystemPrompt } from "../../src/server/routes.ts"
+import { agentSystemPrompt, toolNamesForPrompt } from "../../src/server/routes.ts"
 import { createCodemodeTool } from "../../src/tools/codemode.ts"
 
 const ABSENCE = /\b(do not (?:edit|run|read|access|see|execute)|cannot (?:edit|run|read|access|see|execute)|(?:has|have) no|lack(?:s)?)\b/iu
 
 test("the persona states the tool surface as an inventory", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /Your tools are read, grep, find and ls/u)
+  const inventory = `Your tools are ${toolNamesForPrompt().join(", ")}. `
+  assert.ok(prompt.includes(inventory), "the persona prints the registry in its own order")
+  assert.equal(prompt.split(inventory).length - 1, 1, "the inventory is stated once")
   for (const tool of [
-    "read",
-    "grep",
-    "find",
-    "ls",
-    "codemode",
-    "delegate",
+    ...toolNamesForPrompt(),
     "self_edit",
-    "search_context",
-    "ask_user",
-    "focus_set",
-    "focus_list",
   ]) {
     assert.ok(prompt.includes(tool), `${tool} is named in the persona`)
+  }
+})
+
+test("every tool in the registry is named in the persona", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  const names = toolNamesForPrompt()
+  assert.ok(names.length > 0, "the registry is not empty")
+  assert.equal(new Set(names).size, names.length, "the inventory names each tool once, the registry has no duplicate")
+  for (const name of names) {
+    assert.ok(prompt.includes(name), `${name} is registered but the persona never names it`)
   }
 })
 

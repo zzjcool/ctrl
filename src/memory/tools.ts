@@ -90,12 +90,24 @@ function offsetArg(value: unknown): number | undefined {
   return parsed !== undefined && Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
+export const MEMORY_TOOL = {
+  searchContext: "search_context",
+  focusSet: "focus_set",
+  focusList: "focus_list",
+} as const
+
+export const MEMORY_TOOL_NAMES: readonly string[] = [
+  MEMORY_TOOL.searchContext,
+  MEMORY_TOOL.focusSet,
+  MEMORY_TOOL.focusList,
+]
+
 export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
   const { index } = opts
   const defaultLimit = Math.max(1, Math.min(opts.defaultLimit ?? DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT))
 
   return {
-    name: "search_context",
+    name: MEMORY_TOOL.searchContext,
     parallel: true,
     description:
       "Search your entire history — every past user message, reply, tool call and tool result — and your memories, " +
@@ -294,7 +306,7 @@ const FOCUS_SET_DESCRIPTION =
 
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
   return {
-    name: "focus_set",
+    name: MEMORY_TOOL.focusSet,
     description: FOCUS_SET_DESCRIPTION,
     parameters: schema(
       {
@@ -505,7 +517,7 @@ export interface FocusListToolOptions {
 
 export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
   return {
-    name: "focus_list",
+    name: MEMORY_TOOL.focusList,
     parallel: true,
     description:
       "Read the focus list you already hold: every item with its id, key, state, text, age, why, accept and what it " +

@@ -113,3 +113,7 @@ export function createPiReadOnlyTools(cwd: string = process.cwd()): ToolSpec[] {
     adapt(asPiTool(createLsToolDefinition(cwd))),
   ]
 }
+
+export function readOnlyToolNames(): string[] {
+  return createPiReadOnlyTools().map((tool) => tool.name)
+}

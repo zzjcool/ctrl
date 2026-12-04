@@ -26,9 +26,16 @@ function schema(properties: Record<string, unknown>, required: string[]): Record
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+const CORE_MEMORY_TOOL = {
+  remember: "remember",
+  recall: "recall",
+} as const
+
+export const CORE_MEMORY_TOOL_NAMES: readonly string[] = [CORE_MEMORY_TOOL.remember, CORE_MEMORY_TOOL.recall]
+
 const tools: ToolSpec[] = [
   {
-    name: "remember",
+    name: CORE_MEMORY_TOOL.remember,
     description:
       "Write a durable memory to long-term memory. Pick kind deliberately: fact for stable facts about the user, " +
       "the codebase or the environment; preference for how the user wants you to work; event for something that " +
@@ -84,7 +91,7 @@ const tools: ToolSpec[] = [
     },
   },
   {
-    name: "recall",
+    name: CORE_MEMORY_TOOL.recall,
     parallel: true,
     description:
       "Search long-term memory for relevant entries. kinds=[skill] also returns lessons, since lessons are " +
