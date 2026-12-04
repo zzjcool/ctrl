@@ -71,6 +71,12 @@
   overflow: hidden;
 }
 
+@media (min-width: 920px) {
+  .stage.has-preview {
+    grid-template-columns: minmax(0, 1fr) min(var(--pane, 560px), 100vw - var(--rail) - 360px);
+  }
+}
+
 .preview-panel {
   grid-column: 2;
   grid-row: 1 / -1;
