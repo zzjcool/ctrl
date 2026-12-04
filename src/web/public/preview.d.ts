@@ -1,3 +1,7 @@
+export const PREVIEW_FILE_LIMIT: number
+
+export function previewSourceTooLarge(source: string): boolean
+
 export function previewName(file: string): string
 
 export function previewRequest(file: string): string

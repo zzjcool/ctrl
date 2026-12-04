@@ -838,4 +838,5 @@ place: the client takes the basename of the path written in the fence and asks f
 file a message names outside `~/.ctrl/preview/` is the caller's to copy in under a unique name; the
 client never sends a directory, a `..` or an absolute path. Until the server is restarted with this
 route, opening a card shows the failure line with its status and the 重试 button — never a blank
-panel.
+panel. The panel's own ceiling is that same 1MB: a document the route serves is never refused by the
+client, and §10.5's 64KB belongs to an embedded fence, not to this panel.

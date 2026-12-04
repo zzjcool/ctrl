@@ -318,9 +318,9 @@ export function htmlPaint(host) {
   return htmlMount(host, String(host.getAttribute(HTML_SRC) ?? ""))
 }
 
-export function htmlMount(host, source, fit) {
+export function htmlMount(host, source, fit, limit) {
   if (!host || typeof host.getAttribute !== "function") return null
-  const checked = htmlParse(String(source ?? ""))
+  const checked = htmlParse(String(source ?? ""), limit)
   if (!checked.ok) {
     htmlDegrade(host, checked.note)
     return null
