@@ -327,30 +327,22 @@ exactly that; §1.4 says hierarchy does not come from borders or backgrounds. A 
 step of lightness — it marks where to type without drawing a second box and without spending the
 accent on a surface.
 
-An adjustable row in the settings drawer is three stacked lines at every width, never five:
-the
-label owns its own line, the control owns the next one, and one meta line carries the bounds,
-the
-unit and the state badges, with 保存 · 恢复默认 closing it. The settings table never had a wide
-host to
-spend: above 900px it lives in a `min(560px, 100%)` drawer box, and below that the sheet is
-the
-phone's own width, so a label and its control were dividing 213px to 526px of line between them
-at
-best. The `max-content` label column with `auto` beside it is what broke. `auto` takes the
-widest
-option of a select (197–300px), the label track then collapses to 0px, and a `white-space:
-nowrap`
-on the label lets it paint straight across the control — measured at 390,
-`grid-template-columns:
-0px 197.562px` with `turnModel` overlapping by 54px and `maxWorkers` by 68.
-One `minmax(0, 1fr)`
-column at every width and no nowrap is the whole fix: the label wraps inside
-its own line, the
-control starts under it, and neither can reach the other. The control still shows
-the value, so the
-row does not print it a second time, and no piece of the row earns a band of its
-own.
+An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
+narrow host, never five: above 900px the label and its control share one line (a two column grid,
+the label sized to its own text and the control taking the rest), and one meta line carries the
+bounds, the unit and the state badges, with 保存 · 恢复默认 closing it. Below 900px, and again under
+620px, the label owns its own line, the control owns the next one, and the action band keeps the
+row's right end. The settings table never had a wide host to spend: above 900px it lives in a
+`min(560px, 100%)` drawer box, and below that the sheet is the phone's own width, so a label and its
+control were dividing 213px to 526px of line between them at best. The narrow rule is what broke:
+it wrote `minmax(0, 1fr) auto`, `auto` takes the widest option of a select (197–300px), the label
+track then collapsed to 0px, and a `white-space: nowrap` on the label let it paint straight across
+the control — measured at 390, `grid-template-columns: 0px 197.562px` with `turnModel` overlapping
+by 54px and `maxWorkers` by 68. One `minmax(0, 1fr)` track below 900px, no nowrap, and the control
+starts under its label. The drawer keeps the two tracks: there the label never divides its width
+with a select option, because `max-content` sits beside `1fr` in a 560px box. The control still
+shows the value, so the row does not print it a second time, and no piece of the row earns a band
+of its own.
 
 The notes were the one piece measured in characters instead of lines. `SETTING_NOTES_INLINE_MAX
 =
@@ -386,24 +378,19 @@ meta line and nothing in its notes draws no band at all: the action bar collapse
 instead of
 reserving 44px for no word and no control.
 
-The label column sized to its own text (`max-content`) is gone with the shared line. The
-first
-layout sized the label column at `1fr`: the label stretched to whatever the control did not
-need,
-and at 1280 the label's right edge sat 163.62px from its control on average and 230px on the
-worst
-row — two columns pulled to the ends of the screen, with the eye travelling a gap that said
-nothing.
-`max-content` answered that by measuring the text instead of the line, which is exactly
-what
-collapses to 0px the moment the other track wants the room. Stacking the two costs one line per
-row
-and buys the thing the table could not do at 390: the label never divides its width with
-anything.
-The settings box still stops at 560px, and takes the drawer's own width below that.
+The label column sized to its own text (`max-content`) is what the drawer still uses, and what the
+first layout replaced with `1fr`: the label stretched to whatever the control did not need, and at
+1280 the label's right edge sat 163.62px from its control on average and 230px on the worst row — two
+columns pulled to the ends of the screen, with the eye travelling a gap that said nothing. `max-content`
+answers that by measuring the text instead of the line. It is also what collapses to 0px the moment
+a track sized to a select's widest option wants the room, which is why it never sits beside `auto`:
+the narrow host takes one `minmax(0, 1fr)` track and stacks, and only the wide drawer pairs
+`max-content` with `minmax(0, 1fr)`. Stacking at 390 costs one line per row and buys the thing the
+table could not do there: the label never divides its width with anything. The settings box still
+stops at 560px, and takes the drawer's own width below that.
 
-The control line takes the whole first column; the 44px action band keeps the right end of the
-row
+Below 900px the control line takes the whole first column; the 44px action band keeps the right end
+of the row
 (`grid-template-columns: minmax(0, 1fr) auto` on the row, the band in the second column,
 and
 `align-self: end` so it lines up with the control line instead of the gap above it). The band
@@ -436,7 +423,8 @@ and the 说明 mark draw a 24px box with a pseudo element that fills the band it
 10px below the box under 900px, 12px above and below it above that). A 44px drawn
 box would read as
 a second control band and would push the row past the height it already pays for
-stacking. That is
+its two lines on a
+narrow host. That is
 also why the hit areas cannot simply overlap: the mark's pseudo element reaches
 20px *down* under
 900px and never up across the action band, and the action band keeps a `--space-1`

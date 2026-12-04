@@ -138,21 +138,23 @@ test("the row anchors its actions right and the meta line absorbs the slack", ()
   assert.equal(base(".setting-meta").get("width"), undefined, "a fixed meta width breaks the moment a chip is added")
 })
 
-test("every width stacks the label over its control", () => {
+test("a wide drawer keeps the label beside its control, and a narrow host stacks them", () => {
   const desktop = base(".setting-main")
   assert.equal(
     desktop.get("grid-template-columns"),
-    "minmax(0, 1fr)",
-    "the label takes the whole line on its own and the control starts under it",
+    "max-content minmax(0, 1fr)",
+    "the label column is only as wide as its own text, so the control follows right after it on the same line",
   )
   assert.equal(desktop.get("gap"), "var(--space-2)")
-  assert.ok(tokenPx("--space-2") <= 80, "the label's bottom edge to the control's top edge stays inside 80px")
-  assert.equal(desktop.get("align-items"), "start", "two stacked lines align to the top, not against each other")
+  assert.ok(tokenPx("--space-2") <= 80, "the label's right edge to the control's left edge stays inside 80px")
+  assert.equal(desktop.get("align-items"), "center", "the control is centred against the label it shares the line with")
 
   const stacked = narrow(".setting-main")
   assert.equal(stacked.get("grid-template-columns"), "minmax(0, 1fr)", "a phone gives the label the whole line instead of a 128px sliver")
   assert.equal(stacked.get("align-items"), "start", "stacked bands align to the top, not against each other")
   assert.equal(stacked.get("gap"), "var(--space-1)")
+  const sheet = declarationsIn(mediaBodies("(max-width: 900px)"), ".settings-body .setting-main")
+  assert.equal(sheet.get("grid-template-columns"), "minmax(0, 1fr)", "the sheet keeps one track, because a select's widest option beside the label collapsed that column to 0px")
   assert.equal(base(".setting-main .setting-head").get("display"), "block", "the label is a line, not a box fighting the control for width")
 })
 

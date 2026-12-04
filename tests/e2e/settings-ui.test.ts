@@ -750,6 +750,28 @@ function baseDeclarations(selector: string): Map<string, string> {
   return declarationsOf(selector, withoutMedia(styles))
 }
 
+function mediaBodies(query: string): string {
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const opener = new RegExp(`@media ${escaped} \\{`, "g")
+  let out = ""
+  for (const match of styles.matchAll(opener)) {
+    const start = (match.index ?? 0) + match[0].length
+    let depth = 1
+    let index = start
+    while (index < styles.length && depth > 0) {
+      if (styles[index] === "{") depth += 1
+      else if (styles[index] === "}") depth -= 1
+      index += 1
+    }
+    out += styles.slice(start, index - 1)
+  }
+  return out
+}
+
+function narrowDeclarations(selector: string, query = "(max-width: 620px)"): Map<string, string> {
+  return declarationsOf(selector, mediaBodies(query))
+}
+
 
 function tokenPx(name: string): number {
   const match = new RegExp(`\\${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(styles)
@@ -772,7 +794,7 @@ function minHeightOf(selector: string): number {
   return lengthPx(declared)
 }
 
-test("a setting row stacks its label over its control above a single action bar", async () => {
+test("a setting row keeps the label beside its control on a wide host and stacks them on a narrow one", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -822,10 +844,15 @@ test("a setting row stacks its label over its control above a single action bar"
   const main = baseDeclarations(".setting-main")
   assert.equal(
     main.get("grid-template-columns"),
-    "minmax(0, 1fr)",
-    "the label owns the whole line and the control starts under it",
+    "max-content minmax(0, 1fr)",
+    "the drawer keeps two tracks: the label is only as wide as its own text, so the control starts right after it on the same line",
   )
-  assert.equal(main.get("align-items"), "start", "the two lines align to the top, not against each other")
+  assert.equal(main.get("align-items"), "center", "the control is centred against the label that shares its line")
+  const stacked = narrowDeclarations(".setting-main")
+  assert.equal(stacked.get("grid-template-columns"), "minmax(0, 1fr)", "a phone has one track, so the control starts under its label")
+  assert.equal(stacked.get("align-items"), "start", "stacked lines align to the top, not against each other")
+  const sheet = narrowDeclarations(".settings-body .setting-main", "(max-width: 900px)")
+  assert.equal(sheet.get("grid-template-columns"), "minmax(0, 1fr)", "the sheet sets one track too, because a select's widest option beside the label collapsed that column to 0px")
 })
 
 test("no plain text line repeats the value the control already shows", async () => {

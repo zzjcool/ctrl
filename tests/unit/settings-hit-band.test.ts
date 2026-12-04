@@ -126,6 +126,21 @@ const scan = String.raw`(() => {
     const own = getComputedStyle(el)
     return { inset: after.inset, top: after.top, bottom: after.bottom, content: after.content, minHeight: own.minHeight }
   }
+  const lines = []
+  for (const row of rows) {
+    const main = row.querySelector(".setting-main")
+    const head = row.querySelector(".setting-head")
+    const control = row.querySelector(".setting-control")
+    if (main === null || head === null || control === null) continue
+    const a = head.getBoundingClientRect()
+    const b = control.getBoundingClientRect()
+    lines.push({
+      key: row.dataset.key,
+      tracks: getComputedStyle(main).gridTemplateColumns.split(" ").length,
+      head: { top: Math.round(a.top), bottom: Math.round(a.bottom), left: Math.round(a.left), right: Math.round(a.right) },
+      control: { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) },
+    })
+  }
   const bar = document.querySelector(".setting-bar")
   const gaps = []
   for (const row of document.querySelectorAll(".setting-row")) {
@@ -142,6 +157,7 @@ const scan = String.raw`(() => {
     hoverNone: matchMedia("(hover: none)").matches,
     pointerCoarse: matchMedia("(pointer: coarse)").matches,
     width: window.innerWidth,
+    lines,
     pairs,
     folds: Array.from(document.querySelectorAll(".settings-group-fold")).filter(shown).map(band),
     advanced: Array.from(document.querySelectorAll(".settings-advanced")).filter(shown).map(band),
@@ -175,10 +191,18 @@ interface Pair {
   bandOverlap: number
 }
 
+type Line = {
+  key: string
+  tracks: number
+  head: { top: number; bottom: number; left: number; right: number }
+  control: { top: number; bottom: number; left: number; right: number }
+}
+
 interface Scan {
   hoverNone: boolean
   pointerCoarse: boolean
   width: number
+  lines: Line[]
   pairs: Pair[]
   folds: Band[]
   advanced: Band[]
@@ -294,6 +318,32 @@ async function measure(devtools: Devtools, width: number, height: number, mobile
   return value as Scan
 }
 
+function assertStackedRows(scan: Scan): void {
+  assert.equal(scan.lines.length, 5, "five fixture rows carry both a label line and a control line")
+  for (const line of scan.lines) {
+    assert.equal(line.tracks, 1, `${line.key} must hold one track on a phone, got ${line.tracks}`)
+    assert.ok(
+      line.head.bottom <= line.control.top + 1,
+      `${line.key} must paint its control under its label, but the label ends at ${line.head.bottom} and the control starts at ${line.control.top}`,
+    )
+  }
+}
+
+function assertPairedRows(scan: Scan): void {
+  assert.equal(scan.lines.length, 5, "five fixture rows carry both a label line and a control line")
+  for (const line of scan.lines) {
+    assert.equal(line.tracks, 2, `${line.key} must keep two tracks in the drawer, got ${line.tracks}`)
+    assert.ok(
+      line.head.top < line.control.bottom && line.control.top < line.head.bottom,
+      `${line.key} must share one line with its control, but the label is ${line.head.top}-${line.head.bottom} and the control is ${line.control.top}-${line.control.bottom}`,
+    )
+    assert.ok(
+      line.control.left >= line.head.right - 1,
+      `${line.key} must start its control right of the label, but the label ends at ${line.head.right} and the control starts at ${line.control.left}`,
+    )
+  }
+}
+
 test("settings hit bands do not overlap on a phone and desktop keeps its geometry", async () => {
   const profile = await mkdtemp(path.join(tmpdir(), "ctrl-hit-band-"))
   const port = await freePort()
@@ -324,6 +374,7 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     assert.equal(phone.hoverNone, true, "the phone probe has to claim a touch screen")
     assert.equal(phone.pointerCoarse, true, "the phone probe has to claim a coarse pointer")
     assert.equal(phone.pairs.length, 5, "five rows carry both 恢复默认 and 说明")
+    assertStackedRows(phone)
     for (const pair of phone.pairs) {
       assert.ok(pair.reset.height >= 44, `恢复默认 in ${pair.key} is a 44px press target, got ${pair.reset.height}px (${pair.reset.top}-${pair.reset.bottom})`)
       assert.equal(pair.reset.centerOwn, true, `the middle of 恢复默认 in ${pair.key} belongs to it, but it hits ${pair.reset.centerHit}`)
@@ -348,6 +399,7 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     assert.equal(desktop.morePseudo.inset, "-12px 0px", "above 900px 说明 keeps its 12px reach")
     assert.equal(desktop.savePseudo.inset, "-12px 0px", "above 900px 保存 keeps its 12px reach")
     assert.equal(desktop.barMinHeight, "44px", "above 900px the action band is still 44px")
+    assertPairedRows(desktop)
     for (const pair of desktop.pairs) {
       assert.equal(pair.reset.drawnHeight, 24, "the desktop box still draws 24px")
       assert.equal(pair.more.drawnHeight, 24, "the desktop 说明 box still draws 24px")
