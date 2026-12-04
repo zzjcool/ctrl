@@ -135,7 +135,7 @@
   --space-gutter: max(var(--space-5), calc((100vw - var(--rail) - var(--content-max)) / 2));
   --content-max: 720px;
   --rail-full: 320px;
-  --rail: var(--rail-full); --work: 0px;
+  --rail: var(--rail-full); --work: 0px; --pane: 560px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -237,7 +237,17 @@ body {
   display: grid;
   grid-template-columns: var(--rail) var(--work) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  position: relative;
 }
+
+.splitter {
+  position: absolute; top: 0; bottom: 0; width: 5px;
+  z-index: 4; cursor: col-resize; touch-action: none;
+}
+.splitter[data-splitter="rail"] { left: calc(var(--rail) - 2px); }
+.splitter[data-splitter="work"] { left: calc(var(--rail) + var(--work) - 2px); }
+.splitter[data-splitter="pane"] { right: calc(min(var(--pane, 560px), 100vw - var(--rail) - 360px) - 2px); }
+.splitter:hover, .splitter:focus-visible { background: var(--line-strong); }
 
 .stage {
   grid-column: 3;

@@ -98,6 +98,10 @@
     --work: 0px;
   }
 
+  .splitter {
+    display: none;
+  }
+
   .work {
     display: none;
   }

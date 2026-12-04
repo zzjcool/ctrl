@@ -111,7 +111,14 @@ test("nothing schedules a close behind an open state", (t) => {
 })
 
 test("the pointer is not wired to the rail at all", () => {
-  assert.equal((appJs.match(/pointer/g) ?? []).length, 0, "no pointer listener may open or close the rail")
+  for (const name of ["app.js", "work.js", "side-menu.js"]) {
+    assert.equal((read(name).match(/pointer/g) ?? []).length, 0, `no pointer listener may open or close the rail — ${name}`)
+  }
+  assert.match(
+    read("splitter.js"),
+    /addEventListener\("pointerdown"/,
+    "the column splitters are the one pointer surface, and they size a track instead of opening the rail",
+  )
   assert.doesNotMatch(functionSource("wireWorkEntries"), /mouseenter|mouseover|mouseleave/, "the rail rows react to clicks, not to a passing cursor")
   assert.doesNotMatch(styles, /\.side-menu[^{]*:hover[^{]*\{/, "no hover rule may grow a rail panel")
 })
