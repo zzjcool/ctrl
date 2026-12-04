@@ -327,62 +327,123 @@ exactly that; §1.4 says hierarchy does not come from borders or backgrounds. A 
 step of lightness — it marks where to type without drawing a second box and without spending the
 accent on a surface.
 
-An adjustable row in the settings drawer is two bands on a wide screen and three stacked lines on a
-phone, never five: the label and its control share one line (a two column grid, control on the
-right), and one meta line carries the bounds, the unit and the state badges, with 保存 · 恢复默认
-closing it, and 详情 first on that line above 900px. The control shows the value, so the row does not
-print it a second time, and no piece of it earns a band of its own.
+An adjustable row in the settings drawer is three stacked lines at every width, never five:
+the
+label owns its own line, the control owns the next one, and one meta line carries the bounds,
+the
+unit and the state badges, with 保存 · 恢复默认 closing it. The settings table never had a wide
+host to
+spend: above 900px it lives in a `min(560px, 100%)` drawer box, and below that the sheet is
+the
+phone's own width, so a label and its control were dividing 213px to 526px of line between them
+at
+best. The `max-content` label column with `auto` beside it is what broke. `auto` takes the
+widest
+option of a select (197–300px), the label track then collapses to 0px, and a `white-space:
+nowrap`
+on the label lets it paint straight across the control — measured at 390,
+`grid-template-columns:
+0px 197.562px` with `turnModel` overlapping by 54px and `maxWorkers` by 68.
+One `minmax(0, 1fr)`
+column at every width and no nowrap is the whole fix: the label wraps inside
+its own line, the
+control starts under it, and neither can reach the other. The control still shows
+the value, so the
+row does not print it a second time, and no piece of the row earns a band of its
+own.
 
-The notes were the one piece measured in characters instead of lines. `SETTING_NOTES_INLINE_MAX = 60`
-printed a note inline only when it was short, and on the real table it never fired: the shortest of
-the 38 notes is 98 characters, so every row folded its notes behind a 详情 that then held a 24px band
-of its own, while `-webkit-line-clamp: 2` sat under a `display: none` and could never run. A character
-count has nothing to do with typesetting — 60 characters is three lines on a 390px row and half a
-line at 1280. On a phone the notes are therefore shown inline and clamped to two lines
-(`display: -webkit-box`, `-webkit-box-orient: vertical`, `-webkit-line-clamp: 2`, `overflow: hidden`),
-because two lines is a visual unit. 详情 appears only when the note runs past those two lines, decided
-by the rendered line count (`scrollHeight > clientHeight` on the clamped box) and never by a character
-count, and it sits at the right end of the notes line so that it shares that line instead of earning a
-band of its own. A row with nothing in its meta line and nothing in its notes draws no band at all:
-the action bar collapses instead of reserving 44px for no word and no control. Above 900px the row
-keeps what it already had — the notes folded behind 详情 on the meta line — because the desktop row's
-heights are not what this change is allowed to spend.
+The notes were the one piece measured in characters instead of lines. `SETTING_NOTES_INLINE_MAX
+=
+60` printed a note inline only when it was short, and on the real table it never fired: the
+shortest
+note is 98 characters, so every row folded its notes behind a 详情 word that then held a
+24px band of
+its own, while `-webkit-line-clamp: 2` sat under a `display: none` and could never run.
+A character
+count has nothing to do with typesetting, and neither has a rendered line count: 60
+characters is
+three lines on a 390px row and half a line at 1280, and a two line clamp throws away
+the rest of a
+paragraph the user opened on purpose. Every row with a note therefore carries one 说明
+mark on its
+label line — a 24px box inside a 44px press target, an 18px icon as its accessible name,
+and
+`aria-describedby` pointing into the note it opens — and the note itself is one layer:
+`position:
+absolute` under the row that owns it, `max-width: min(320px, 100vw - 32px)`, opened by a
+press or by
+keyboard focus, shut by Escape, by a press outside it, or by a second press on the mark.
+The layer
+keeps the whole text and scrolls inside itself — `max-height: var(--clamp-help)` with
+`overflow-y:
+auto` — because a note is a paragraph the row owes the reader, not a preview of one.
+`--clamp-help`
+is `min(280px, 60dvh)`: 280px is about ten lines at `--text-small`, and 60dvh keeps
+the layer's own
+scroll port inside a short viewport instead of pushing it off the screen. A row with
+nothing in its
+meta line and nothing in its notes draws no band at all: the action bar collapses
+instead of
+reserving 44px for no word and no control.
 
-A wide screen sizes the label column to its own text (`max-content`) and gives the rest to the
-control, so the two are one `--space-2` step apart. The first layout sized the label column at
-`1fr`: the label stretched to whatever the control did not need, and at 1280 the label's right edge
-sat 163.62px from its control on average and 230px on the worst row — two columns pulled to the ends
-of the screen, with the eye travelling a gap that said nothing. The settings box still stops at
-560px, and takes the drawer's own width below that.
+The label column sized to its own text (`max-content`) is gone with the shared line. The
+first
+layout sized the label column at `1fr`: the label stretched to whatever the control did not
+need,
+and at 1280 the label's right edge sat 163.62px from its control on average and 230px on the
+worst
+row — two columns pulled to the ends of the screen, with the eye travelling a gap that said
+nothing.
+`max-content` answered that by measuring the text instead of the line, which is exactly
+what
+collapses to 0px the moment the other track wants the room. Stacking the two costs one line per
+row
+and buys the thing the table could not do at 390: the label never divides its width with
+anything.
+The settings box still stops at 560px, and takes the drawer's own width below that.
 
-On a phone the row is two lines, not three: the label and its control keep the first line and the
-44px action band rides the right end of it (`grid-template-columns: minmax(0, 1fr) auto` on the row,
-the band in the second column, the notes spanning both), so the band stops spending a band of its
-own and the notes start 4px under the value instead of 52px. The 390 row measures 105.78px — 4 + 52
-(the band's 44 plus its two 4px margins) + 44.78 notes + 1 hairline + 4 — against 149.78 before, and
-that is the same 44px press target the band always had: the boxes still draw 24px, the pseudo
-elements still reach −11 −10, and the band is still the floor under them. The label never wraps and
-no label competes with a control for width, because the control sits in the row's own second column
-with `minmax(0, 1fr)` on the label's. The band is capped at 240px so a long meta line truncates
-instead of eating the value beside it, and the row keeps one `--space-2` step between the value
-column and the band: the meta line starts at the band's own left edge, so two touching columns
-printed `6` and `1 – 12 个` as one string. Only a row that draws a meta line pays that step — a row
-with no bounds, no unit and no action still ends its control on the row's right edge. On a 1280
-desktop the same table stays 93–95px a row. The row is allowed to be tall, it is not allowed to be
-crooked, and it is not allowed to spend a band on nothing. The height is what makes folding worth
-having — a block folds from its title
-(`收起` / `展开`, remembered per browser, `ctrl-settings-folds`), and three folded blocks (并发与任务,
-自动调度, 记忆与召回) bring the whole table down to 9 rows and 2.3 screens.
+The control line takes the whole first column; the 44px action band keeps the right end of the
+row
+(`grid-template-columns: minmax(0, 1fr) auto` on the row, the band in the second column,
+and
+`align-self: end` so it lines up with the control line instead of the gap above it). The band
+is
+capped at 240px so a long meta line truncates instead of eating the value beside it, and the
+row
+keeps one `--space-2` step between the value column and the band: the meta line starts at the
+band's
+own left edge, so two touching columns printed `6` and `1 – 12 个` as one string. Only a row
+that
+draws a meta line pays that step — a row with no bounds, no unit and no action still ends
+its
+control on the row's right edge. On a 1280 desktop the band takes the row's own width under
+the
+control, and a row measures about 130px. The row is allowed to be tall, it is not allowed to
+be
+crooked, and it is not allowed to spend a band on nothing. The height is what makes folding
+worth
+having — a block folds from its title (`收起` / `展开`, remembered per browser,
+`ctrl-settings-folds`),
+and three folded blocks (并发与任务, 自动调度, 记忆与召回) bring the whole
+table down to 9 rows and 2.3 screens.
 
-The row's action band is 44px tall and its boxes draw 24px. The band is the press target, the box is
-the ink: the 44px floor above is what a thumb needs, and this row keeps a 24px line, so `保存` and
-`恢复默认` draw a 24px box with a pseudo element that fills the band it sits in (11px above and 10px
-below the box under 900px, 12px above and below it above that). A 44px drawn box would read as a
-second control band and would push the row past the height it already pays for stacking. The band is
-why the hit areas cannot simply overlap: 详情 shares the notes line with the row's bottom edge, so
-its pseudo element reaches 20px *down* the notes line and never up across the action band, and the
-action band keeps a `--space-1` margin below it so the two presses never share a pixel. Stacking two
-expanded pseudo elements on a 0-gap edge is what let a tap in the middle of `恢复默认` land on 详情.
+The row's action band is 44px tall and its boxes draw 24px. The band is the press target, the box
+is
+the ink: the 44px floor above is what a thumb needs, and this row keeps a 24px line, so `保存`, `
+恢复默认`
+and the 说明 mark draw a 24px box with a pseudo element that fills the band it sits in
+(11px above and
+10px below the box under 900px, 12px above and below it above that). A 44px drawn
+box would read as
+a second control band and would push the row past the height it already pays for
+stacking. That is
+also why the hit areas cannot simply overlap: the mark's pseudo element reaches
+20px *down* under
+900px and never up across the action band, and the action band keeps a `--space-1`
+margin of its
+own, so the two presses never share a pixel. Stacking two expanded pseudo elements on
+a 0-gap edge
+is what once let a tap in the middle of `恢复默认` land on the note mark.
 
 The inline row actions anchor to the row's right edge (`justify-content: flex-end`, the meta line
 absorbs the slack), so every 恢复默认 in the table starts at the same x and a 保存 appearing beside
@@ -461,7 +522,7 @@ back onto the accent value or picks up a hue of its own.
 
 `--text-micro` (12px) is for counters, ids and log text only. It is never used for a label or a
 sentence. One exception, stated so the pair of rules stops contradicting each other: a 24px inline
-control (详情, 收起, 恢复默认) may carry its word at micro. The row reserves a 24px line for those
+control (收起, 恢复默认) may carry its word at micro. The row reserves a 24px line for those
 actions (§5), and 14px body text does not fit a 24px box with room to breathe; the box is the
 affordance and the word is its name, not a label for data elsewhere on the row. The other is the
 composer's run panel and its queue bar: those are machine status lines — a stage name, a duration, a

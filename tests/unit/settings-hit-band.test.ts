@@ -17,13 +17,14 @@ const NOTE = "官方文档里这一行的说明会很长，超过两行以后才
 function row(key: string): string {
   return [
     `<div class="setting-row" data-key="${key}" data-block="turn" data-tier="basic">`,
-    `<div class="setting-main"><div class="setting-head"><span class="setting-label">${key}</span></div>`,
+    `<div class="setting-main"><div class="setting-head"><span class="setting-label">${key}</span>`,
+    `<button class="setting-more" type="button" aria-label="说明" aria-describedby="setting-notes-${key}"></button></div>`,
     `<div class="setting-control"><input class="setting-input setting-number" type="text" value="12"></div></div>`,
     `<div class="setting-bar"><span class="setting-meta"><span class="setting-bounds">1 – 12</span>`,
     `<span class="setting-unit">个</span><span class="setting-default">默认 2</span></span>`,
     `<button class="btn-setting-save" type="button" hidden>保存</button>`,
     `<button class="btn-setting-reset" type="button">恢复默认</button></div>`,
-    `<div class="setting-notes-wrap"><p class="setting-notes">${NOTE}</p><button class="setting-more" type="button">详情</button></div>`,
+    `<div class="setting-notes-wrap" id="setting-notes-${key}" hidden><p class="setting-notes">${NOTE}</p></div>`,
     `</div>`,
   ].join("")
 }
@@ -78,6 +79,8 @@ const scan = String.raw`(() => {
       centerHit: label(center),
       centerOwn: center === el || (center !== null && el.contains(center)),
       box: { top: Math.round(box.top), bottom: Math.round(box.bottom) },
+      left: Math.round(box.left),
+      right: Math.round(box.right),
     }
   }
   const pairs = []
@@ -103,13 +106,17 @@ const scan = String.raw`(() => {
     }
     const overlapTop = Math.max(a.top, b.top)
     const overlapBottom = Math.min(a.bottom, b.bottom)
+    const overlapLeft = Math.max(a.left, b.left)
+    const overlapRight = Math.min(a.right, b.right)
+    const bandHeight = overlapBottom >= overlapTop ? overlapBottom - overlapTop + 1 : 0
+    const bandWidth = overlapRight >= overlapLeft ? overlapRight - overlapLeft + 1 : 0
     pairs.push({
       key: row.dataset.key,
       reset: a,
       more: b,
       stolen,
       stolenRange,
-      bandOverlap: overlapBottom >= overlapTop ? overlapBottom - overlapTop + 1 : 0,
+      bandOverlap: bandHeight * bandWidth,
     })
   }
   const pseudo = (selector) => {
@@ -155,6 +162,8 @@ interface Band {
   centerHit: string
   centerOwn: boolean
   box: { top: number; bottom: number }
+  left: number
+  right: number
 }
 
 interface Pair {
@@ -314,19 +323,19 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     const phone = await measure(devtools, 390, 1400, true)
     assert.equal(phone.hoverNone, true, "the phone probe has to claim a touch screen")
     assert.equal(phone.pointerCoarse, true, "the phone probe has to claim a coarse pointer")
-    assert.equal(phone.pairs.length, 5, "five rows carry both 恢复默认 and 详情")
+    assert.equal(phone.pairs.length, 5, "five rows carry both 恢复默认 and 说明")
     for (const pair of phone.pairs) {
       assert.ok(pair.reset.height >= 44, `恢复默认 in ${pair.key} is a 44px press target, got ${pair.reset.height}px (${pair.reset.top}-${pair.reset.bottom})`)
       assert.equal(pair.reset.centerOwn, true, `the middle of 恢复默认 in ${pair.key} belongs to it, but it hits ${pair.reset.centerHit}`)
-      assert.ok(pair.more.height >= 44, `详情 in ${pair.key} is a 44px press target, got ${pair.more.height}px`)
-      assert.equal(pair.stolen, 0, `no pixel of 恢复默认 in ${pair.key} may belong to 详情, but ${pair.stolen}px do (${JSON.stringify(pair.stolenRange)})`)
-      assert.equal(pair.bandOverlap, 0, `the two bands in ${pair.key} may not overlap, but they share ${pair.bandOverlap}px (${pair.reset.top}-${pair.reset.bottom} vs ${pair.more.top}-${pair.more.bottom})`)
+      assert.ok(pair.more.height >= 44, `说明 in ${pair.key} is a 44px press target, got ${pair.more.height}px`)
+      assert.equal(pair.stolen, 0, `no pixel of 恢复默认 in ${pair.key} may belong to 说明, but ${pair.stolen}px do (${JSON.stringify(pair.stolenRange)})`)
+      assert.equal(pair.bandOverlap, 0, `the two bands in ${pair.key} may not share a pixel, but they overlap by ${pair.bandOverlap}px² (${pair.reset.top}-${pair.reset.bottom} vs ${pair.more.top}-${pair.more.bottom})`)
     }
     for (const fold of phone.folds) assert.ok(fold.height >= 44, `组详情 stays a 44px press target, got ${fold.height}px`)
     for (const advanced of phone.advanced) assert.ok(advanced.height >= 44, `高级配置 stays a 44px press target, got ${advanced.height}px`)
     assert.equal(phone.barMinHeight, "44px", "the phone action band keeps its 44px floor")
     assert.equal(phone.resetPseudo.inset, "-11px 0px -10px", "恢复默认 reaches one band, not one band plus a neighbour")
-    assert.equal(phone.morePseudo.inset, "0px 0px -20px", "详情 reaches down instead of up across the bar boundary")
+    assert.equal(phone.morePseudo.inset, "0px 0px -20px", "说明 reaches down instead of up across the bar boundary")
     assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint beside its value")
     for (const { key, gap } of phone.gaps) {
       assert.ok(gap >= 4, `the value and its range hint in ${key} must not touch, got ${gap}px`)
@@ -336,13 +345,13 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     const desktop = await measure(devtools, 1280, 1400, false)
     assert.equal(desktop.hoverNone, false, "the desktop probe keeps a hovering pointer")
     assert.equal(desktop.resetPseudo.inset, "-12px 0px", "above 900px 恢复默认 keeps its 12px reach")
-    assert.equal(desktop.morePseudo.inset, "-12px 0px", "above 900px 详情 keeps its 12px reach")
+    assert.equal(desktop.morePseudo.inset, "-12px 0px", "above 900px 说明 keeps its 12px reach")
     assert.equal(desktop.savePseudo.inset, "-12px 0px", "above 900px 保存 keeps its 12px reach")
     assert.equal(desktop.barMinHeight, "44px", "above 900px the action band is still 44px")
     for (const pair of desktop.pairs) {
       assert.equal(pair.reset.drawnHeight, 24, "the desktop box still draws 24px")
-      assert.equal(pair.more.drawnHeight, 24, "the desktop 详情 box still draws 24px")
-      assert.ok(pair.more.height >= 44, `desktop 详情 stays a press target, got ${pair.more.height}px`)
+      assert.equal(pair.more.drawnHeight, 24, "the desktop 说明 box still draws 24px")
+      assert.ok(pair.more.height >= 44, `desktop 说明 stays a press target, got ${pair.more.height}px`)
     }
   } finally {
     chrome.kill("SIGTERM")

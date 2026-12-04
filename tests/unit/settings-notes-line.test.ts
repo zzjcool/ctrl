@@ -8,6 +8,7 @@ import { appSources } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const appJs = appSources()
+const settingsJs = readFileSync(path.join(repoRoot, "src/web/public/settings.js"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
 function mediaBodies(query: string): string {
@@ -83,55 +84,52 @@ function mediaQueries(): string[] {
   return [...styles.matchAll(/@media\s*\(([^)]*)\)/g)].map((match) => match[1].trim())
 }
 
-test("a setting note is drawn inline and clamped to two lines", () => {
-  const drawn = phone(".settings-body .setting-notes")
-  assert.equal(drawn.get("display"), "-webkit-box", "a phone draws the note, it does not hide it behind a button")
-  assert.equal(drawn.get("-webkit-box-orient"), "vertical", "the clamp only stacks vertically")
-  assert.equal(drawn.get("-webkit-line-clamp"), "2", "two lines is the ceiling")
-  assert.equal(drawn.get("overflow"), "hidden", "the third line is clipped, not scrolled")
-  const opened = phone(".settings-body .setting-notes.is-open")
-  assert.equal(opened.get("display"), "block", "the opened note leaves the clamp")
-  assert.equal(opened.get("overflow"), "visible")
+test("a setting note is one whole layer that scrolls inside the row it belongs to", () => {
+  const layer = base(".setting-notes-wrap")
+  assert.equal(layer.get("position"), "absolute", "the note hangs over the row instead of taking a line of it")
+  assert.equal(layer.get("top"), "100%", "it opens under the row that owns it")
+  assert.equal(layer.get("overflow-y"), "auto", "the whole note stays reachable: the layer scrolls instead of clipping")
+  assert.equal(layer.get("max-height"), "var(--clamp-help)", "the cap is a clamp token, not a typed height")
+  assert.equal(layer.get("max-width"), "min(320px, 100vw - 32px)", "it never draws past a narrow viewport")
+  assert.equal(base(".setting-row").get("position"), "relative", "the row anchors its own layer")
+  assert.match(styles, /--clamp-help:\s*min\(280px, 60dvh\)/, "60dvh keeps the layer inside a short viewport")
   const note = base(".setting-notes")
-  assert.equal(note.get("display"), undefined, "the base note carries no display, so nothing overrides the clamp")
-  assert.equal(note.get("flex"), "1 1 auto", "the note takes the line and the action sits beside it")
-  assert.equal(note.get("min-width"), "0")
-  assert.equal(
-    /\.setting-notes\s*\{[^{}]*display:\s*none/.test(styles),
-    false,
-    "a display:none on the note is what made -webkit-line-clamp a dead rule",
-  )
+  assert.equal(note.get("-webkit-line-clamp"), undefined, "nothing clips the note to two lines any more")
+  assert.equal(note.get("display"), undefined, "the note keeps its paragraph flow inside the layer")
+  assert.equal(note.get("overflow"), undefined, "the layer is the scroll port, not the note")
+  assert.equal(phone(".settings-body .setting-notes").size, 0, "the phone block puts no line clamp on the note")
   assert.equal(
     appJs.includes("SETTING_NOTES_INLINE_MAX"),
     false,
     "a character count says nothing about how many lines a note takes",
   )
-  assert.match(appJs, /text\.scrollHeight/, "the fold decision is the rendered line count")
-  assert.match(appJs, /text\.clientHeight/)
+  assert.equal(settingsJs.includes("scrollHeight"), false, "a rendered line count is not the reason to hide a note either")
 })
 
-test("详情 shares the notes line and exists only when the note runs past it", () => {
-  const wrap = base(".setting-notes-wrap")
-  assert.equal(wrap.get("display"), "flex", "the note and its action are one line")
-  assert.equal(wrap.get("align-items"), "flex-start", "both boxes start at the same y, so 详情 rides the note's top edge")
-  assert.equal(wrap.get("gap"), "var(--space-2)")
-  assert.equal(wrap.get("min-width"), "0")
-  assert.equal(base(".setting-notes-wrap [hidden]").get("display"), "none", "a hidden 详情 leaves no slot on the line")
-  assert.equal(base(".setting-more").get("flex"), "0 0 auto", "the note may not squeeze 详情")
-  assert.match(appJs, /entry\.wrap\.append\(entry\.toggle\)/, "on a phone 详情 is mounted on the notes line")
-  assert.match(
-    appJs,
-    /toggle\.hidden = notes === "" \|\| !\(open \|\| settingNotesClips\(text\)\)/,
-    "详情 is shown exactly when the note overflows two lines, or when the row is already open",
-  )
-  assert.match(appJs, /meta\.insertBefore\(entry\.toggle/, "above 900px 详情 goes back to the head of the meta line")
+test("a question mark opens the note, and exists only when the row has one", () => {
+  const layer = base(".setting-notes-wrap")
+  assert.equal(layer.get("z-index"), "5", "the layer paints over the rows under it")
+  assert.equal(base(".setting-more").get("flex"), "0 0 auto", "the label may not squeeze the question mark")
+  assert.equal(base(".setting-notes-wrap [hidden]").get("display"), "none", "a shut layer leaves no box on the row")
+  assert.match(settingsJs, /const SETTING_HELP_LABEL = "说明"/, "the mark's word is 说明, not a second 详情")
+  assert.match(settingsJs, /more\.setAttribute\("aria-label", SETTING_HELP_LABEL\)/, "the icon alone carries the accessible name")
+  assert.match(settingsJs, /more\.setAttribute\("aria-describedby", id\)/, "and the note it opens is its description")
+  assert.match(settingsJs, /more\.innerHTML = iconMarkup\("help"\)/, "the mark is the vendored icon, never a ? glyph")
+  assert.match(settingsJs, /more\.hidden = notes === ""/, "a row with no note draws no mark")
+  assert.match(settingsJs, /wrap\.hidden = !open/, "the layer stays shut until the mark opens it")
+  assert.match(settingsJs, /body\.addEventListener\("pointerdown", settingsHelpDismiss\)/, "a press outside the layer closes it")
+  assert.match(settingsJs, /event\.key === "Escape"/, "and Escape closes it from the keyboard")
 })
 
 test("a row with no meta and no notes draws no action band", () => {
   const collapsed = phone(".settings-body .setting-bar:not(:has(> :not([hidden])))")
   assert.equal(collapsed.get("display"), "none", "an empty band would spend 44px on nothing")
   assert.equal(base(".setting-bar").get("min-height"), "44px", "a band that does carry words keeps the 44px press target")
-  assert.equal(phone(".settings-body .setting-notes-wrap").get("padding-top"), "0", "the collapsed band leaves no step of its own")
+  assert.equal(
+    base(".setting-notes-wrap").get("padding"),
+    "var(--space-2) var(--space-3)",
+    "the layer pays its own inset, so no line pads it for the text",
+  )
 })
 
 test("the drawer close button keeps the 16px gutter", () => {
@@ -174,14 +172,14 @@ test("the 详情 hit area stays 44 tall on a phone", () => {
   assert.equal(more.get("min-width"), "44px", "the drawn box is at least a thumb wide")
   assert.equal(base(".setting-more::after").get("inset"), "-12px 0", "the pseudo element reaches 12px above and below")
   const reach = 24 + 2 * 12
-  assert.ok(reach >= 44, `the 详情 hit area is ${reach}px tall and the phone floor is 44`)
+  assert.ok(reach >= 44, `the 说明 hit area is ${reach}px tall and the phone floor is 44`)
 })
 
 test("a wide screen keeps its rail, its composer edge and its action band", () => {
   assert.equal(tokenPx("--rail-full"), 260, "the desktop rail is 260 wide")
   assert.equal(base(".composer-box").get("border"), "1px solid var(--line)", "the desktop input keeps its 1px outline")
   assert.equal(base(".side-close").get("display"), "none", "the drawer close button belongs to the sheet only")
-  assert.equal(base(".setting-notes-wrap").get("padding-top"), "var(--space-2)", "the desktop notes keep their offset")
+  assert.equal(base(".setting-notes-wrap").get("padding"), "var(--space-2) var(--space-3)", "the desktop layer keeps its own inset")
   assert.equal(base(".setting-notes").get("-webkit-line-clamp"), undefined, "the desktop note is not clamped")
   const blocks = mediaQueries().filter((query) => query === "max-width: 900px" || query === "max-width: 620px")
   assert.deepEqual(
@@ -191,8 +189,8 @@ test("a wide screen keeps its rail, its composer edge and its action band", () =
   )
   assert.equal(blocks.length, 4, "the sheet lives in four max-width blocks, not five")
   assert.equal(
-    declarationsIn(mediaBodies("(max-width: 900px)"), ".settings-body .setting-notes").get("display"),
-    "-webkit-box",
-    "the clamp is the only display the note takes on a phone",
+    declarationsIn(mediaBodies("(max-width: 900px)"), ".settings-body .setting-notes").size,
+    0,
+    "the phone block writes nothing on the note: the layer scrolls it whole at every width",
   )
 })

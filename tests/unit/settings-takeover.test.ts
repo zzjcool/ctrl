@@ -331,13 +331,15 @@ test("a phone row puts the action band on the label line and the notes under it"
   assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "grid-column").get("grid-column"), "2", "the 44px band rides the label line instead of spending a band of its own")
   assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-main", "grid-column").get("grid-column"), "1")
   const notes = declarationsIn(PHONE_BLOCK, ".settings-body .setting-notes-wrap")
-  assert.equal(notes.get("grid-column"), "1 / -1", "the notes keep the full width")
-  assert.equal(notes.get("padding-top"), "0", "nothing opens a gap between the value and its notes")
+  assert.equal(notes.size, 0, "the phone block places no notes: the note is a layer over the row, not a grid item")
+  const layer = declarationsIn(withoutMedia(styles), ".setting-notes-wrap")
+  assert.equal(layer.get("position"), "absolute", "the note hangs over its own row at every width")
+  assert.equal(layer.get("top"), "100%", "it opens under the row instead of inside it")
   const band = declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "min-height")
   assert.equal(band.get("min-height"), "44px", "the band is still the press target")
   assert.equal(declarationsIn(PHONE_BLOCK, ".aside-scroll .settings-body .setting-bar").size, 0, "and it is still 44 where the rows live in the rail")
   assert.match(PHONE_BLOCK, /\.btn-setting-save::after,\s*\.btn-setting-reset::after \{\s*inset: -11px 0 -10px;/, "the two reach bands are untouched")
-  assert.match(PHONE_BLOCK, /\.setting-more::after \{\s*inset: 0 0 -20px;/, "and 详情 still reaches down, never up across the band")
+  assert.match(PHONE_BLOCK, /\.setting-more::after \{\s*inset: 0 0 -20px;/, "and 说明 still reaches down, never up across the band")
 })
 
 test("the stylesheet still carries four max-width blocks and four !important", () => {

@@ -36,6 +36,7 @@ interface FakeNode {
   min: string
   max: string
   listeners: Map<string, Array<(event: unknown) => void>>
+  innerHTML: string
   classList: {
     add: (name: string) => void
     remove: (name: string) => void
@@ -66,6 +67,7 @@ function makeNode(tagName: string): FakeNode {
     min: "",
     max: "",
     listeners: new Map(),
+    innerHTML: "",
     classList: {
       add: (name) => {
         node.className = [...new Set([...node.className.split(" ").filter(Boolean), name])].join(" ")
@@ -112,6 +114,10 @@ function makeNode(tagName: string): FakeNode {
 
 const fakeDocument = {
   createElement: (tagName: string) => makeNode(tagName),
+}
+
+function iconStub(name: string, className?: string): string {
+  return `<span class="icon${className === undefined ? "" : ` ${className}`}" aria-hidden="true"><svg data-icon="${name}"></svg></span>`
 }
 
 function walk(root: FakeNode, match: (node: FakeNode) => boolean, found: FakeNode[] = []): FakeNode[] {
@@ -245,14 +251,22 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     settingsSource,
     "return { openSettingsDrawer, closeSettingsDrawer, renderSettings, saveSetting, resetSetting }",
   ].join("\n")
-  const factory = new Function("els", "state", "document", "fetch", "window", body) as (
+  const factory = new Function("els", "state", "document", "fetch", "window", "iconMarkup", body) as (
     els: Record<string, FakeNode>,
     state: Record<string, unknown>,
     document: unknown,
     fetch: unknown,
     window: unknown,
+    iconMarkup: (name: string, className?: string) => string,
   ) => SettingsApi
-  return { els, state, calls, queue, storage, api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }) }
+  return {
+    els,
+    state,
+    calls,
+    queue,
+    storage,
+    api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub),
+  }
 }
 
 async function settle(): Promise<void> {
@@ -758,7 +772,7 @@ function minHeightOf(selector: string): number {
   return lengthPx(declared)
 }
 
-test("a setting row puts the label and its control on one line over a single action bar", async () => {
+test("a setting row stacks its label over its control above a single action bar", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -775,17 +789,17 @@ test("a setting row puts the label and its control on one line over a single act
     assert.deepEqual(
       main.children.map((child) => child.className),
       ["setting-head", "setting-control"],
-      `row ${row.dataset.key} must keep the label and the control in the same band`,
+      `row ${row.dataset.key} must keep the label line above the control line`,
     )
     assert.equal(
       walk(main, (node) => node.tagName === "INPUT" || node.tagName === "SELECT").length,
       1,
-      `row ${row.dataset.key} must place its control next to its label`,
+      `row ${row.dataset.key} must place its control under its label`,
     )
     const bar = row.children[1]
     assert.deepEqual(
       walk(bar, (node) => node.tagName === "BUTTON").map((node) => node.className),
-      ["setting-more", "btn-setting-save", "btn-setting-reset"],
+      ["btn-setting-save", "btn-setting-reset"],
       `row ${row.dataset.key} must carry one action bar`,
     )
     const meta = walk(bar, (node) => hasClass(node, "setting-meta"))
@@ -795,9 +809,11 @@ test("a setting row puts the label and its control on one line over a single act
     const reset = resetButtonOf(row)
     assert.equal(save.parent, bar, `save escaped the action bar of ${row.dataset.key}`)
     assert.equal(reset.parent, bar, `reset escaped the action bar of ${row.dataset.key}`)
+    const head = walk(row, (node) => hasClass(node, "setting-head"))
+    assert.equal(head.length, 1, `row ${row.dataset.key} needs one label line`)
     const more = walk(row, (node) => hasClass(node, "setting-more"))
-    assert.equal(more.length, 1, `row ${row.dataset.key} needs one 详情 switch`)
-    assert.equal(more[0]?.parent, meta[0], `详情 must ride the meta line of ${row.dataset.key}, not the action row`)
+    assert.equal(more.length, 1, `row ${row.dataset.key} needs one 说明 mark`)
+    assert.equal(more[0]?.parent, head[0], `说明 must ride the label line of ${row.dataset.key}, not the action band`)
     for (const node of walk(meta[0], (inner) => hasClass(inner, "setting-bounds") || hasClass(inner, "setting-badge"))) {
       assert.equal(node.parent, meta[0], `${node.className} must share the meta line of ${row.dataset.key}`)
     }
@@ -917,7 +933,7 @@ test("a settings row budgets 128px on a phone", async () => {
   assert.ok(controlBand >= 44, "the control still owes a 44px touch target")
 })
 
-test("详情 expands the notes in place and folds them again", async () => {
+test("说明 opens the note as a layer over the row, and folds it again", async () => {
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsDrawer()
@@ -925,28 +941,29 @@ test("详情 expands the notes in place and folds them again", async () => {
 
   const row = rowFor(view.els.settingsBody, "turnModel")
   const more = walk(row, (node) => hasClass(node, "setting-more"))
-  assert.equal(more.length, 1, "the row needs one 详情 switch")
+  assert.equal(more.length, 1, "the row needs one 说明 mark")
   const wrap = row.children[2]
   assert.equal(hasClass(wrap, "setting-notes-wrap"), true)
-  assert.equal(wrap.hidden, true, "the notes start folded")
-  assert.equal(textOf(more[0]), "详情")
+  assert.equal(wrap.hidden, true, "the note starts shut")
+  assert.equal(textOf(more[0]), "", "the mark draws no word of its own")
+  assert.equal(more[0].getAttribute("aria-label"), "说明", "its accessible name is the word the icon stands in for")
+  assert.equal(more[0].getAttribute("aria-describedby"), wrap.getAttribute("id"), "and it describes the note it opens")
+  assert.match(more[0].innerHTML, /data-icon="help"/, "the mark is the vendored icon")
   assert.equal(more[0].getAttribute("aria-expanded"), "false")
 
   more[0].dispatch("click")
-  assert.equal(wrap.hidden, false, "详情 must unfold the notes in place")
-  assert.equal(textOf(more[0]), "收起")
+  assert.equal(wrap.hidden, false, "说明 must open the note")
   assert.equal(more[0].getAttribute("aria-expanded"), "true")
   const notes = walk(wrap, (node) => hasClass(node, "setting-notes"))
   assert.equal(notes.length, 1)
-  assert.equal(notes[0].classList.contains("is-collapsed"), false)
-  assert.ok(textOf(wrap).includes("model"), "the opened notes must be the API's own text")
+  assert.ok(textOf(wrap).includes("model"), "the opened note must be the API's own text")
 
   more[0].dispatch("click")
-  assert.equal(wrap.hidden, true, "a second click folds them again")
-  assert.equal(textOf(more[0]), "详情")
+  assert.equal(wrap.hidden, true, "a second click folds it again")
+  assert.equal(more[0].getAttribute("aria-expanded"), "false")
 })
 
-test("详情 rides the meta line with the bounds and the 已改 chip, in one order everywhere", async () => {
+test("说明 rides the label line, and the meta line keeps its bounds and chips in one order everywhere", async () => {
   const marked = {
     settings: payload.settings.map((setting) =>
       setting.key === "maxRecall" ? { ...setting, overridden: true } : setting,
@@ -964,15 +981,21 @@ test("详情 rides the meta line with the bounds and the 已改 chip, in one ord
   const line = meta[0]
   assert.deepEqual(
     line.children.map((child) => child.className),
-    ["setting-more", "setting-bounds", "setting-unit", "setting-default", "setting-badge"],
-    "详情, the bounds and the 已改 chip share one meta line, and the order is fixed",
+    ["setting-bounds", "setting-unit", "setting-default", "setting-badge"],
+    "the bounds and the 已改 chip share one meta line, and the order is fixed",
   )
-  assert.equal(textOf(line.children[0] ?? line).trim().startsWith("详情"), true)
-  assert.equal(textOf(line.children[4] ?? line), "已改", "the chip keeps its own text")
+  assert.equal(textOf(line.children[3] ?? line), "已改", "the chip keeps its own text")
   assert.equal(
     walk(line, (node) => node.tagName === "BUTTON").length,
-    1,
-    "the meta line carries one control: 详情",
+    0,
+    "the meta line carries no control: the only action on the row is 说明, on the label line",
+  )
+  const head = walk(row, (node) => hasClass(node, "setting-head"))
+  assert.equal(head.length, 1, "the row needs exactly one label line")
+  assert.deepEqual(
+    head[0].children.map((child) => child.className),
+    ["setting-label", "setting-more"],
+    "the label and its 说明 mark share the label line, and the order is fixed",
   )
   assert.equal(
     walk(row.children[1] ?? row, (node) => hasClass(node, "setting-meta")).length,
