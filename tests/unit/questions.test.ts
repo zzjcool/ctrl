@@ -5,9 +5,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { createSession } from "../../src/engine/durable.ts"
+import { createSession, openSession } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { completeFocus, getFocus, listFocus, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
+import { completeFocus, getFocus, listFocus, openQuestionTicket, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
 import type { BlockedRef, ResolvedRef } from "../../src/memory/focus.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
 import { schedulerReadiness } from "../../src/server/scheduler.ts"
@@ -22,6 +22,7 @@ import {
   listQuestions,
   questionNote,
   setQuestionFocus,
+  findOpenQuestion,
 } from "../../src/memory/questions.ts"
 import { HttpError } from "../../src/server/http.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -31,6 +32,7 @@ interface Harness {
   db: DatabaseSync
   home: string
   notified: string[]
+  startTurns: boolean
   close(): void
 }
 
@@ -45,6 +47,7 @@ function harness(): Harness {
     db: openMemoryDb(":memory:"),
     home,
     notified: [],
+    startTurns: true,
     close() {
       this.db.close()
       rmSync(home, { recursive: true, force: true })
@@ -67,7 +70,7 @@ function context(h: Harness): AppContext {
     agentHome: h.home,
     memory: { handle: () => h.db },
     scheduler: { notify: (source: string) => h.notified.push(source) },
-    turns: { start: () => true, state: () => ({ running: false }) },
+    turns: { start: () => h.startTurns, state: () => ({ running: false }) },
   } as unknown as AppContext
 }
 
@@ -406,6 +409,50 @@ test("answering a decision ticket closes it instead of handing the question to a
       detail: "",
     }))
     assert.deepEqual(ready.ready, [], "a settled decision is never dispatched")
+  } finally {
+    h.close()
+  }
+})
+
+test("a trailing question mark does not make it a second question", () => {
+  const db = openMemoryDb(":memory:")
+  const first = createQuestion(db, { text: "要不要记住宽度" })
+  assert.equal(findOpenQuestion(db, "要不要记住宽度？")?.id, first.id, "the trailing mark is punctuation, not content")
+  assert.equal(findOpenQuestion(db, "要不要记住宽度?")?.id, first.id)
+  assert.equal(findOpenQuestion(db, "要不要记住高度")?.id, undefined)
+})
+
+test("dropping a decision ticket closes the question instead of asking it again next tick", () => {
+  const db = openMemoryDb(":memory:")
+  const question = createQuestion(db, { text: "要不要 force push" })
+  const ticket = openQuestionTicket(db, question, new Date())
+  assert.ok(ticket !== undefined)
+  setQuestionFocus(db, question.id, ticket.id)
+  transitionFocus(db, { id: ticket.id, state: "dropped", reason: "不再问了", evidence: ["x"] })
+  assert.equal(getQuestion(db, question.id)?.status, QUESTION_WITHDRAWN, "the question dies with its ticket")
+  reconcileTickets({ db, agentHome: "/nonexistent-question-home" })
+  reconcileTickets({ db, agentHome: "/nonexistent-question-home" })
+  const waiting = listFocus(db, { limit: "all" }).filter((item) => item.state === "blocked")
+  assert.deepEqual(waiting, [], "a dropped question is never adopted back onto the panel")
+})
+
+test("closing a question on the panel tells the agent it was not answered", async () => {
+  const h = harness()
+  try {
+    createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })
+    const question = createQuestion(h.db, { text: "要不要 force push", focusId: "foc-closed" })
+    blockedOn(h, "foc-closed", question.id, questionNote(question))
+    h.startTurns = false
+    const reply = await call(h, "POST", ["", "questions", question.id, "withdraw"], { reason: "自己看代码就行" })
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    assert.equal(reply.json.started, false, "no turn was running, so the note lands in the log")
+    const texts = openSession("main", { home: h.home })
+      .events()
+      .map((event) => (event.type === "user_message" ? String((event.data as { text?: string }).text ?? "") : ""))
+    assert.ok(
+      texts.some((text) => text.includes(`[面板] 你关掉了问句 ${question.id}`)),
+      `the agent must learn the question was closed, saw ${JSON.stringify(texts.slice(-3))}`,
+    )
   } finally {
     h.close()
   }

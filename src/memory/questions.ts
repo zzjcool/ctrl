@@ -147,10 +147,28 @@ export function openQuestions(db: DatabaseSync): Question[] {
   return listQuestions(db, { status: QUESTION_OPEN })
 }
 
+export function questionKey(text: string): string {
+  return normalizeMemoryText(text).replace(/[?？]+$/u, "")
+}
+
 export function findOpenQuestion(db: DatabaseSync, text: string): Question | undefined {
-  const wanted = normalizeMemoryText(text)
+  const wanted = questionKey(text)
   if (wanted === "") return undefined
-  return openQuestions(db).find((question) => normalizeMemoryText(question.text) === wanted)
+  return openQuestions(db).find((question) => questionKey(question.text) === wanted)
+}
+
+export function closeQuestionsForFocus(db: DatabaseSync, focusId: string, reason: string): string[] {
+  const closed: string[] = []
+  for (const question of openQuestions(db)) {
+    if (question.focusId !== focusId) continue
+    if (withdrawQuestion(db, { id: question.id, reason }) === undefined) continue
+    closed.push(question.id)
+  }
+  return closed
+}
+
+export function formatClosedMessage(question: Question): string {
+  return `[面板] 你关掉了问句 ${question.id}，没有回答，那件事已停止\n\n问题：${question.text}`
 }
 
 export function openQuestionCount(db: DatabaseSync): number {

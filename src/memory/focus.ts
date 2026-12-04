@@ -8,6 +8,7 @@ import {
   setQuestionFocus,
 } from "./questions.ts"
 import type { Question } from "./questions.ts"
+import { closeQuestionsForFocus } from "./questions.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobState } from "../jobs/store.ts"
 import { timed } from "../server/slow-op.ts"
@@ -1405,6 +1406,9 @@ export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): 
     throw new FocusError("missing-field", `moving focus ${label} to blocked requires blocked_by`, "blocked_by")
   }
 
+  if (existing !== undefined && moving && state === "dropped" && (input.kind ?? existing.kind) === "decision") {
+    closeQuestionsForFocus(db, existing.id, "decision ticket dropped")
+  }
   return upsertFocus(db, {
     ...input,
     ...(id !== undefined ? { id } : {}),

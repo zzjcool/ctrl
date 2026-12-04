@@ -40,6 +40,7 @@ import {
   WITHDRAWN_QUESTION_FOCUS_REASON,
   answerQuestion,
   formatAnswerMessage,
+  formatClosedMessage,
   getQuestion,
   listQuestions,
   openQuestionCount,
@@ -159,7 +160,8 @@ async function handleQuestions(
     dropQuestionFocus(db, withdrawn)
     reconcileTickets({ db, agentHome: ctx.agentHome })
     notifyScheduler(ctx, "focus")
-    sendJson(response, 200, { question: questionView(withdrawn) })
+    const started = tellAgentQuestionClosed(ctx, withdrawn)
+    sendJson(response, 200, { question: questionView(withdrawn), started })
     return
   }
   const body = await readJson(request)
@@ -173,6 +175,17 @@ async function handleQuestions(
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
   sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
+}
+
+function tellAgentQuestionClosed(ctx: AppContext, question: Question): boolean {
+  const message = formatClosedMessage(question)
+  try {
+    if (startUserTurn(ctx, message)) return true
+  } catch {}
+  try {
+    openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
+  } catch {}
+  return false
 }
 
 function dropQuestionFocus(db: DatabaseSync, question: Question): void {
