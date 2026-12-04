@@ -57,3 +57,22 @@ test("no rule or state resizes the output row, so one label rule sizes it in bot
     "the row height is the shared label row: one padding rule, no per-state height",
   )
 })
+
+test("the job toggle holds its row before anything is measured", () => {
+  const build = slice("function createJobCard(name) {", "function registerJob")
+  assert.match(build, /toggle\.style\.visibility = "hidden"/, "the builder reserves the toggle row itself")
+  assert.equal(/scheduleTaskMeasure|measureJobTask/.test(build), false, "and needs no mounted measurement to do it")
+  assert.equal(
+    /card\.toggle\.hidden = !card\.taskOverflows/.test(cards),
+    false,
+    "the toggle is never dropped from the flow when the task fits",
+  )
+  assert.equal(/toggle\.style\.display/.test(cards), false, "and never leaves the flow by display either")
+  const measure = slice("function measureJobTask(card) {", "function measureJobTasks()")
+  assert.match(
+    measure,
+    /card\.toggle\.style\.visibility = card\.taskOverflows \? "" : "hidden"/,
+    "measurement only uncovers the reserved row",
+  )
+  assert.equal(/requestAnimationFrame|scheduleTaskMeasure/.test(measure), false, "and it neither waits nor schedules")
+})

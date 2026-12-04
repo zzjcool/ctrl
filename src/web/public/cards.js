@@ -141,6 +141,7 @@ function createJobCard(name) {
   const toggle = el("button", "job-toggle", "展开全文")
   toggle.type = "button"
   toggle.hidden = true
+  toggle.style.visibility = "hidden"
   const metaEl = el("div", "job-meta", "")
   body.append(taskEl, toggle, metaEl)
 
@@ -194,13 +195,11 @@ function registerJob(card, id) {
 }
 
 function measureJobTask(card) {
-  if (!card.taskEl.isConnected) return
-  if (card.root.dataset.open === "true") {
-    card.toggle.hidden = !card.taskOverflows
-    return
+  if (card.taskEl.isConnected && card.root.dataset.open !== "true") {
+    card.taskOverflows = card.taskEl.scrollHeight > card.taskEl.clientHeight + 1
   }
-  card.taskOverflows = card.taskEl.scrollHeight > card.taskEl.clientHeight + 1
-  card.toggle.hidden = !card.taskOverflows
+  card.toggle.hidden = !card.taskEl.textContent
+  card.toggle.style.visibility = card.taskOverflows ? "" : "hidden"
 }
 
 function measureJobTasks() {
