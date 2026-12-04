@@ -224,7 +224,7 @@ test("asking the same question twice keeps one question and one focus", async ()
   const question = rows[0]
   assert.ok(question !== undefined)
   assert.notEqual(question.focusId, undefined)
-  assert.match(second.output, new RegExp(`这句已经在问了：${question.id}`), second.output)
+  assert.match(second.output, new RegExp(`这件事已经在问了：${question.id}`), second.output)
   assert.match(second.output, new RegExp(`（focus ${question.focusId}）`), "the reply names the focus the first ask opened")
   const focus = listFocus(db, { limit: "all" })
   assert.deepEqual(focus.map((item) => item.id), [question.focusId], "one focus, never a second twin")

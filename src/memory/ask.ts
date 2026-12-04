@@ -102,8 +102,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       try {
         opts.onQuestionAsked?.(question)
       } catch {}
-      const note = questionNote(question)
-      return { ok: true, output: askedOutput({ question, note, opened, blocked, focus }) }
+      return { ok: true, output: askedOutput({ question, note: questionNote(question), opened, blocked, focus }) }
     },
   }
 }
