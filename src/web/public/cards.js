@@ -339,23 +339,31 @@ function finishCard(card, data, ts) {
   card.details.hidden = false
 }
 
+function fileLabel(file) {
+  return String(file).split("/").pop() || String(file)
+}
+
+function fileChip(file) {
+  const chip = el("span", "user-file", fileLabel(file))
+  chip.title = String(file)
+  return chip
+}
+
 function imageThumb(file) {
   const name = mediaName(file)
+  if (!name) return fileChip(file)
   const link = el("a", "user-image")
-  if (!name) {
-    const chip = el("span", "user-file", String(file).split("/").pop() || String(file))
-    chip.title = String(file)
-    return chip
-  }
   link.href = mediaUrl(file)
   link.target = "_blank"
   link.rel = "noopener"
   link.title = String(file)
+  link.setAttribute("aria-label", fileLabel(file))
   const img = document.createElement("img")
-  img.src = link.href
   img.alt = "图片"
   img.loading = "lazy"
   img.decoding = "async"
+  img.addEventListener("error", () => link.replaceWith(fileChip(file)))
+  img.src = link.href
   link.appendChild(img)
   return link
 }

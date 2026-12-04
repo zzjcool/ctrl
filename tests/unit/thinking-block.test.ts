@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { splitImageMarkers } from "../../src/web/public/images.js"
 import { appSources, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -791,7 +792,12 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     "dayKey",
     "iconMarkup",
     "renderProse",
-    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
+    "paintMessage",
+    "userLine",
+    "splitImageMarkers",
+    "appendTextWithJobLinks",
+    "imageThumb",
+    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
     document: unknown,
@@ -802,6 +808,11 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     dayKey: (date: Date) => string,
     iconMarkup: (name: string, className?: string) => string,
     renderProse: (body: FakeNode, text: string) => void,
+    paintMessage: (body: FakeNode, text: string, paintText: (body: FakeNode, prose: string) => void) => boolean,
+    userLine: (body: FakeNode, prose: string) => void,
+    splitImageMarkers: (text: unknown) => { text: string; images: string[] },
+    appendTextWithJobLinks: (line: FakeNode, text: string) => void,
+    imageThumb: (file: unknown) => FakeNode,
   ) => { recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null }
   const api = factory(
     state,
@@ -821,6 +832,13 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     () => "2026-11-27",
     iconMarkup,
     () => {},
+    () => true,
+    () => {},
+    splitImageMarkers,
+    (line, text) => {
+      line.textContent = text
+    },
+    () => new FakeNode("img"),
   )
   const rows: FakeNode[] = []
   for (const event of events) {
