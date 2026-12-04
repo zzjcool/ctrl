@@ -496,8 +496,8 @@ so that a new ceiling has to be argued for instead of typed into a rule.
    - the column's 返回 and ✕ close it, and Escape closes the page before the drawers and the rail,
    - the rail has no disclosure left: no row carries a chevron, a panel, `aria-expanded` or
      `aria-controls`, so a click outside the rail has nothing to close,
-   - a phone opens the same page as a view inside its one sheet (§1.6), and 返回 returns to the
-     menu instead of closing the sheet.
+   - a phone opens the same page as a view inside its one sheet (§1.6), and that sheet's own ✕
+     is the only close there: it drops the page with the rail, so the next open is the menu.
    Nothing schedules a close: an open page stays open until one of those acts. Every row is a real
    `button`, and the only hover left in the rail is the pointer's own fade (§8.1).
 4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`

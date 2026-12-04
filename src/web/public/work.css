@@ -120,7 +120,7 @@
   }
 
   .aside[data-view="work"] .work-head {
-    padding: var(--space-2) var(--space-4);
+    display: none;
   }
 
   .aside[data-view="work"] .work-body {

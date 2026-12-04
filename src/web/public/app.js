@@ -1,5 +1,5 @@
 import { NARROW_BREAKPOINT_PX, nextEscapeTarget } from "./side-menu.js"
-import { closeWork, openWork, workOpen } from "./work.js"
+import { closeWork, openWork, releaseRailWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -1674,6 +1674,7 @@ function setPanelOpen(open) {
   if (!open) {
     if (state.drawerOpen) closeDrawer()
     if (state.settingsOpen) closeSettingsDrawer()
+    releaseRailWork()
   }
 }
 
@@ -2313,8 +2314,9 @@ function bind() {
   })
 
   els.panelToggle.addEventListener("click", () => {
-    if (railBreakpoint.matches) togglePanel()
-    else toggleRail()
+    if (!railBreakpoint.matches) return toggleRail()
+    if (railExpanded()) return setPanelOpen(false)
+    togglePanel()
   })
 
   els.panelBackdrop.addEventListener("click", () => {
