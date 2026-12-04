@@ -12,6 +12,7 @@ import {
   type MemoryRow,
 } from "./memories.ts"
 import { reinforceMemory } from "./decay.ts"
+import { memoryOrigin } from "./provenance.ts"
 import type { QueryEmbedder } from "./embeddings.ts"
 
 const ENGINE_KINDS: readonly MemoryKind[] = ["fact", "preference", "decision", "event", "skill", "lesson"]
@@ -128,7 +129,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
         ...(input.salience !== undefined ? { importance: input.salience } : {}),
         now: now(),
       })
-      return toEntry(written.memory)
+      return toEntry(written.memory, written.supersededIds)
     },
 
     recall(query: MemoryQuery): MemoryHit[] {
@@ -157,7 +158,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
         .slice(0, limit)
       if (primary.length > 0) reinforceMemory(db, primary.map((hit) => hit.row.id), at)
       const minPrimary = primary.at(-1)?.score ?? 0
-      const hits: MemoryHit[] = primary.map((hit) => ({ entry: toEntry(hit.row), score: hit.score, source: "memory" as const }))
+      const hits: MemoryHit[] = primary.map((hit) => ({ entry: toEntry(hit.row), score: hit.score, source: "memory" as const, origin: memoryOrigin(hit.row) }))
       for (const related of relatedHits(db, primary.map((hit) => hit.row.id), kinds, limit - hits.length, at, minPrimary)) {
         hits.push(related)
       }
@@ -184,7 +185,7 @@ function relatedHits(
     seen.add(row.id)
     const raw = memoryScore(row, now)
     const capped = minPrimary > 0 ? Math.min(raw, minPrimary) * RELATED_RECALL_SCALE : raw * RELATED_RECALL_SCALE
-    out.push({ entry: toEntry(row), score: capped, source: "memory" })
+    out.push({ entry: toEntry(row), score: capped, source: "memory", origin: memoryOrigin(row) })
     if (out.length >= room) break
   }
   out.sort((a, b) => b.score - a.score)
@@ -203,7 +204,7 @@ function isEngineKind(value: unknown): value is MemoryKind {
   return typeof value === "string" && (ENGINE_KINDS as readonly string[]).includes(value)
 }
 
-export function toEntry(row: MemoryRow): MemoryEntry {
+export function toEntry(row: MemoryRow, supersededIds?: string[]): MemoryEntry {
   return {
     id: row.id,
     seq: row.sourceTo ?? row.sourceFrom ?? 0,
@@ -213,5 +214,6 @@ export function toEntry(row: MemoryRow): MemoryEntry {
     tags: row.tags,
     salience: row.importance,
     ...(row.supersededBy !== undefined ? { supersededBy: row.supersededBy } : {}),
+    ...(supersededIds !== undefined ? { supersededIds } : {}),
   }
 }

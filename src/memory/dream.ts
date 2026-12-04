@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { charLength, clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
 import { addMemoryEdge } from "./edges.ts"
+import { writeDreamMemory } from "./dream-writes.ts"
 import {
   createHttpEmbedder,
   embeddingConfig,
@@ -16,20 +17,13 @@ import {
   maybeRunGc,
   trimProfileHistory,
 } from "./gc.ts"
-import {
-  addMemory,
-  cleanKindHint,
-  keywords,
-  listMemories,
-  supersedeMemory,
-  type MemoryRow,
-} from "./memories.ts"
+import { cleanKindHint, isLiveMemory, keywords, listMemories, supersedeMemory, type MemoryRow } from "./memories.ts"
 import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
 import { extractJsonObject } from "./dream-json.ts"
-import type { DreamBatch, DreamEvent } from "./dream-json.ts"
+import type { DreamBatch, DreamEvent, DreamMemoryDraft } from "./dream-json.ts"
 
 export { extractJsonObject } from "./dream-json.ts"
-export type { DreamBatch, DreamEvent } from "./dream-json.ts"
+export type { DreamBatch, DreamEvent, DreamMemoryDraft } from "./dream-json.ts"
 import { REASONING_EFFORT_VALUES, isQuotaBody } from "../engine/llm.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { DREAM_IDLE_MS, DREAM_TICK_MS, DEFAULT_DREAM_REASONING_EFFORT } from "../settings/defaults.ts"
@@ -130,15 +124,6 @@ export interface DreamLlm {
     reasoningEffort?: string
     attempts?: number
   }): Promise<{ text: string }>
-}
-
-export interface DreamMemoryDraft {
-  text: string
-  kind?: string
-  tags?: string[]
-  importance?: number
-  sourceSeqs?: number[]
-  supersedes?: string[]
 }
 
 export interface DreamFocusDraft {
@@ -490,11 +475,14 @@ export const DREAM_INSTRUCTIONS =
   "`supports` (one is evidence for the other), `derives` (one was inferred from the other), `related` (otherwise " +
   "connected). Both ends must be ids that already exist; omit ids you did not see above.\n" +
   "- `profilePatches` edit one section of `profile.md` at a time: `append` adds lines under that section, " +
-  "`replace` rewrites it. Use them for a stable preference or habit that changed; the four sections above are " +
-  "the only ones that exist.\n" +
+  "`replace` rewrites it. Use them for a stable preference or habit that changed; when the new events contradict " +
+  "a line, replace that line and write the date into the line you write in its place; never keep two mutually " +
+  "exclusive conclusions; the four sections above are the only ones that exist.\n" +
   "- `profileRewrite` only when the whole `profile.md` must change shape; omit it otherwise. When you do send it, " +
   "rewrite the whole file starting from the current profile shown below: keep every long-term preference " +
-  "it already states, drop nothing that is still true, and only add or correct what the new events justify.\n" +
+  "it already states, but when the new events contradict a line, replace that line and write the date into the " +
+  "line you write in its place; never keep two mutually exclusive conclusions, and only add or correct what the " +
+  "new events justify.\n" +
   '- Reply `{}` when nothing is worth keeping.'
 
 export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], profile?: string): string {
@@ -1019,24 +1007,18 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     ctx.db.exec("BEGIN")
     try {
       for (const draft of payload.memories) {
-        const written = addMemory(ctx.db, {
-          text: draft.text,
-          ...(draft.kind !== undefined ? { kind: draft.kind } : {}),
-          ...(draft.tags !== undefined ? { tags: draft.tags } : {}),
-          ...(draft.importance !== undefined ? { importance: draft.importance } : {}),
-          sourceSeqs: draft.sourceSeqs ?? sourceSeqs,
-          now: now(),
-        })
+        const written = writeDreamMemory(ctx.db, draft, { sourceSeqs, now: now() })
         if (written.created) result.added += 1
         else result.merged += 1
+        result.superseded += written.contradicted
         for (const oldId of draft.supersedes ?? []) {
-          if (!allowedSupersedes.has(oldId)) {
-            warn(ctx, `dream: ignored supersedes ${oldId} — not one of the existing memories shown to the model`)
+          if (!allowedSupersedes.has(oldId) && !isLiveMemory(ctx.db, oldId)) {
+            warn(ctx, `dream: ignored supersedes ${oldId} — no live memory with that id`)
             continue
           }
-          if (supersedeMemory(ctx.db, oldId, written.memory.id, now())) {
+          if (supersedeMemory(ctx.db, oldId, written.id, now())) {
             result.superseded += 1
-            addMemoryEdge(ctx.db, written.memory.id, oldId, "refines", now())
+            addMemoryEdge(ctx.db, written.id, oldId, "refines", now())
           }
         }
       }

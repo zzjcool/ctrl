@@ -5,6 +5,15 @@ export interface DreamEvent {
   text: string
 }
 
+export interface DreamMemoryDraft {
+  text: string
+  kind?: string
+  tags?: string[]
+  importance?: number
+  sourceSeqs?: number[]
+  supersedes?: string[]
+}
+
 export interface DreamBatch {
   events: DreamEvent[]
 

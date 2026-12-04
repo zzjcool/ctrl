@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { clipChars, errorMessage } from "./events.ts"
+import { errorMessage } from "./events.ts"
 import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
@@ -19,8 +19,10 @@ import {
 import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
+import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { reinforceMemory } from "./decay.ts"
 import { searchMemories, type MemoryRow } from "./memories.ts"
+import { memoryLine } from "./provenance.ts"
 import type { QueryEmbedder } from "./embeddings.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
@@ -46,7 +48,7 @@ export function pagingHint(oldestSeq: number): string {
 
 export function renderMemoryHit(row: MemoryRow): string {
   const at = formatEventTime(row.updatedAt !== "" ? row.updatedAt : row.createdAt)
-  return `[${at} memory ${row.id}] ${row.text.replace(/\s+/g, " ").trim()}`
+  return `[${at} ${memoryLine(row)}] ${row.text.replace(/\s+/g, " ").trim()}`
 }
 
 export const MEMORY_RESULT_LIMIT = 3
@@ -71,6 +73,13 @@ function integerArg(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
   if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
   return undefined
+}
+
+function offsetArg(value: unknown): number | undefined {
+  if (value === undefined) return 0
+  const parsed =
+    typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : undefined
+  return parsed !== undefined && Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
 export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
@@ -103,13 +112,8 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           minimum: 0,
           description: "Paging token from a previous call: only hits older than this seq are returned.",
         },
-        seq: {
-          type: "integer",
-          minimum: 0,
-          description:
-            "Fetch one logged event verbatim by seq. A replay may replace an old tool result with a pointer line " +
-            "that names its seq; pass that seq here (query may stay empty) to read the original output again.",
-        },
+        seq: { type: "integer", minimum: 0, description: SEQ_SEARCH_NOTE },
+        offset: { type: "integer", minimum: 0, description: OFFSET_SEARCH_NOTE },
         queries: {
           type: "array",
           items: { type: "string" },
@@ -129,6 +133,8 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
         return { ok: true, output: "search_context needs a non-empty query or a seq" }
       }
+      const offset = offsetArg(args.offset)
+      if (offset === undefined) return { ok: false, output: `search_context: offset must be a non-negative integer (got ${JSON.stringify(args.offset)})` }
       if (!index.available) {
 
         return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
@@ -143,12 +149,8 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           : `[${formatEventTime(fetched.ts)} seq ${fetched.seq} ${eventKind(fetched.type)}] ${fetched.body}`
       if (queries.length === 0) {
         if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
-        const cap = getIntSetting("maxSearchChars")
-        if (fetchedLine.length <= cap) return { ok: true, output: fetchedLine }
-        const total = Array.from(fetchedLine).length
-        const footer = `\n…(truncated; shown ${Math.max(1, cap - 40)} of ${total} chars)`
-        const kept = clipChars(fetchedLine, Math.max(1, cap - footer.length))
-        return { ok: true, output: `${kept}${footer}` }
+        const window = seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars"))
+        return { ok: true, output: window }
       }
 
       const requested = integerArg(args.limit)

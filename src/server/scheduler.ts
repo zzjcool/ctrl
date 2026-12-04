@@ -1,3 +1,4 @@
+import { EVIDENCE_TASK_LINE } from "../jobs/evidence.ts"
 import { delegateWorkKind } from "../jobs/write-guard.ts"
 import {
   evaluateBlocked,
@@ -127,7 +128,6 @@ export interface SchedulerStats {
 }
 
 export type SchedulerHeldReason = "turnRunning" | "jobRunning"
-
 export type SchedulerSkipReason = SchedulerHeldReason | "overBudget" | "cooldown" | "other"
 
 export interface SchedulerSkipCounts {
@@ -301,7 +301,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [],
     "动手前先核实这件事是不是已经做完了：",
     "- 先读仓库、数据库和日志的现状，确认这条任务描述仍然成立——它可能已经过时；",
     "- 如果已经做完，直接报告「已完成」并给出证据（改了哪些文件、跑了什么命令、输出是什么），不要为了显得有产出而重做或加码；",
-    "- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；",
+    `- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；\n- ${EVIDENCE_TASK_LINE}`,
     "- 不要问人、不要等批准；做不到的部分明确写出卡在哪里。",
   )
   lines.push(...focusOutcomeTaskLines())

@@ -11,6 +11,7 @@ import type {
   ToolSpec,
   TruncateMode,
 } from "./types.ts"
+import { hasAssertionEvidence, isCountClaim } from "../memory/claims.ts"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
@@ -60,6 +61,14 @@ const tools: ToolSpec[] = [
       const text = args.text
       if (!isMemoryKind(kind) || typeof text !== "string") {
         return { ok: false, output: "remember requires a valid kind and text" }
+      }
+      if (isCountClaim(text) && !hasAssertionEvidence(text)) {
+        return {
+          ok: false,
+          output:
+            'a count is a claim: quote the assertion as tests/unit/foo.test.ts:79 "断言原文", ' +
+            "or write 未核实 and say where the evidence would be.",
+        }
       }
       const tags = stringArray(args.tags)
 

@@ -498,7 +498,10 @@ async function handleMemoriesRoot(
       ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
       ...(typeof body.importance === "number" ? { importance: body.importance } : {}),
     })
-    sendJson(response, 201, { memory: memoryView(written.memory) })
+    sendJson(response, 201, {
+      memory: memoryView(written.memory),
+      ...(written.supersededIds !== undefined ? { supersededIds: written.supersededIds } : {}),
+    })
     return
   }
   methodNotAllowed(response, method)

@@ -27,7 +27,18 @@ import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, readBody, readJson, sendJson } from "./http.ts"
-import { conversationEvents, errorMessage, JOB_MESSAGE_KIND, methodNotAllowed, notFound, pageEvents, pageEventsAt, sinceWindow } from "./route-shared.ts"
+import {
+  conversationEvents,
+  errorMessage,
+  HEARTBEAT_MESSAGE_KIND,
+  JOB_MESSAGE_KIND,
+  methodNotAllowed,
+  notFound,
+  pageEvents,
+  pageEventsAt,
+  sinceWindow,
+  SYSTEM_MESSAGE_KIND,
+} from "./route-shared.ts"
 import type { AppContext, EventPage, EventQuery } from "./route-shared.ts"
 import { createAbortableLlm } from "./turns.ts"
 import type { TurnAbortReason } from "./turns.ts"
@@ -529,11 +540,13 @@ function importAfterTurn(ctx: AppContext): void {
   }
 }
 
-function jobLifecycleSession(log: Session): SessionSink {
+export function turnSession(log: Session, origin: UsageKind): SessionSink {
+  const kind = messageKindFor(origin)
+  if (kind === undefined) return log
   return {
     sessionId: log.sessionId,
     events: () => log.events(),
-    appendUserMessage: (text, promptTail) => log.append(taggedUserMessage(text, promptTail)),
+    appendUserMessage: (text, promptTail) => log.append(taggedUserMessage(text, kind, promptTail)),
     appendAssistantMessage: (input) => log.appendAssistantMessage(input),
     appendAssistantPending: (input) => log.appendAssistantPending(input),
     appendToolCall: (input) => log.appendToolCall(input),
@@ -545,13 +558,21 @@ function jobLifecycleSession(log: Session): SessionSink {
   }
 }
 
+function messageKindFor(origin: UsageKind): string | undefined {
+  if (origin === "wake") return JOB_MESSAGE_KIND
+  if (origin === "heartbeat") return HEARTBEAT_MESSAGE_KIND
+  if (origin === "scheduler") return SYSTEM_MESSAGE_KIND
+  return undefined
+}
+
 function taggedUserMessage(
   text: string,
+  kind: string,
   promptTail?: PromptTailNote,
 ): ReturnType<typeof makeUserMessage> {
   const draft = makeUserMessage(text, promptTail)
   const tagged = draft as typeof draft & { data: { kind?: string } }
-  tagged.data.kind = JOB_MESSAGE_KIND
+  tagged.data.kind = kind
   return draft
 }
 
@@ -593,8 +614,7 @@ async function runTurnBody(
     throw error
   }
 
-  const sink = origin === "wake" ? jobLifecycleSession(log) : log
-  const session = attachmentSink(sink, ctx.attachments, (text) => {
+  const session = attachmentSink(turnSession(log, origin), ctx.attachments, (text) => {
     log.appendUserMessage(text)
   })
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
@@ -670,6 +690,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "The log is your memory; there is no conversation. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
     `Your workspace is ${opts.cwd}.` +
-    " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there."
+    " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
+    " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )
 }

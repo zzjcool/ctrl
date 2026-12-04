@@ -4,6 +4,7 @@ import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.
 import type { JobView } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
+import { evidenceFromLog } from "../jobs/evidence.ts"
 import { repoAlertText, stripRepoAlertLines } from "../jobs/repo-ledger.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../memory/proposals.ts"
@@ -47,6 +48,8 @@ export { WAKE_TAIL_LINES } from "../settings/defaults.ts"
 
 export const WAKE_TAIL_CHARS = 1_200
 
+export { WAKE_EVIDENCE_CHARS, evidenceBlock, evidenceFromLog } from "../jobs/evidence.ts"
+
 export const PENDING_WAKE_LIMIT = 50
 
 export const PENDING_WAKE_WINDOW_MS = 24 * 60 * 60 * 1_000
@@ -60,10 +63,21 @@ export function wakeText(job: JobView, agentHome = ""): string {
   const exit = noisy && code !== undefined ? `, exit ${code}` : noisy && signal !== undefined ? `, signal ${signal}` : ""
   const head = `${WAKE_PREFIX} ${job.id} finished (${job.state}${exit}, ${formatElapsed(job.elapsedMs)}) — report the result to the user.`
   const alert = repoAlertText(job)
+  const evidence = jobEvidence(agentHome, job)
   const tail = jobTail(agentHome, job)
-  const parts = alert === "" ? [head, tail] : [head, alert, tail]
-  const text = parts.filter((part) => part !== "").join("\n\n")
+  const parts = [head, alert, evidence, tail].filter((part) => part !== "")
+  const text = parts.join("\n\n")
   return text
+}
+
+function jobEvidence(agentHome: string, job: JobView): string {
+  try {
+    const log = readJobLog(agentHome, job.id, { lines: 0 })
+    const block = evidenceFromLog(log.text)
+    return block === "" ? "" : `evidence:\n${block}`
+  } catch {
+    return ""
+  }
 }
 
 function jobTail(agentHome: string, job: JobView): string {

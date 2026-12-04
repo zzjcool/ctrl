@@ -200,12 +200,12 @@ test("the SDK session stays in memory: no session, settings or model file is wri
 
 test("the official compaction lands in the log and in the summaries table", async () => {
   const { session } = await newSession("/w")
-  const fill = (tag: string) => `${tag} ${"x".repeat(30_000)}`
+  const fill = (tag: string) => `${tag} ${"x".repeat(60_000)}`
   for (let index = 0; index < 4; index += 1) {
     session.appendUserMessage(fill(`question ${index}`))
     session.appendAssistantMessage({ text: fill(`answer ${index}`) })
   }
-  const heavy = { promptTokens: 500_000, completionTokens: 10, totalTokens: 500_010 }
+  const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
   let turns = 0
   const { llm, requests } = scriptedLlm([
     (req) => {

@@ -241,7 +241,8 @@ test("the system prompt names the agent and gives it eyes but no hands", () => {
 
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
       "Your workspace is /srv/proj." +
-      " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there.",
+      " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
+      " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be.",
   )
   assert.notEqual(
     prompt,

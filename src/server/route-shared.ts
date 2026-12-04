@@ -76,6 +76,10 @@ export const MAX_EVENTS_PER_CALL = 200
 
 export const JOB_MESSAGE_KIND = "job"
 
+export const HEARTBEAT_MESSAGE_KIND = "heartbeat"
+
+export const SYSTEM_MESSAGE_KIND = "system"
+
 export function isJobLifecycleMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
 }

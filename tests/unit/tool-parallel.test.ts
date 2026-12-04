@@ -58,5 +58,5 @@ test("the context window matches the model, and compaction is a deliberate polic
   assert.equal(window, 1_000_000)
   assert.ok(reserve > 16_384, "the reserve must be a policy choice, not the sdk default")
   const trigger = window - reserve
-  assert.ok(trigger >= 300_000 && trigger <= 500_000, `compaction should trigger in the 300k-500k band, got ${trigger}`)
+  assert.equal(trigger, 400_000, `a 1M window with a 600k reserve starts compacting at 400k, got ${trigger}`)
 })

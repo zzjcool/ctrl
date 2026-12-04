@@ -10,12 +10,11 @@ import {
   addMemory,
   getMemory,
   isMemoryKind,
-  memoryHash,
-  normalizeMemoryText,
   searchMemories,
   supersedeMemory,
   tombstoneMemory,
 } from "../../src/memory/memories.ts"
+import { memoryHash, normalizeMemoryText } from "../../src/memory/memory-text.ts"
 
 function legacyDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:")

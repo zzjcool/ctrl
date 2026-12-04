@@ -339,13 +339,13 @@ test("parseDreamPayload rejects an object whose keys it does not recognise", () 
   assert.equal(parseDreamPayload('{"profileRewrite":"# p"}')?.profileRewrite, "# p")
 })
 
-test("supersedes only accepts ids that were shown to the model", async () => {
+test("supersedes accepts shown and live ids and refuses the ones that do not exist", async () => {
   const r = await rig()
   const shown = addMemory(r.db, { text: "窗口压缩放在每轮开始前，用中文写", kind: "fact" })
   const hidden = addMemory(r.db, { text: "unrelated note about postgres tuning", kind: "fact" })
   const events = [prose(0, "窗口压缩这次要改成每轮开始前")]
   try {
-    const hallucinated = await dream(
+    const written = await dream(
       r,
       events,
       replyingLlm(
@@ -355,18 +355,15 @@ test("supersedes only accepts ids that were shown to the model", async () => {
         }),
       ),
     )
-    assert.equal(hallucinated.error, undefined, `unexpected error: ${hallucinated.error}`)
-    assert.equal(hallucinated.superseded, 1, "only the id that was in the prompt comes down")
+    assert.equal(written.error, undefined, `unexpected error: ${written.error}`)
+    assert.equal(written.superseded, 2, "every live id comes down, shown or not")
     assert.equal(getMemory(r.db, shown.memory.id)?.supersededBy !== undefined, true)
-    assert.equal(getMemory(r.db, hidden.memory.id)?.supersededBy, undefined, "an id outside the prompt is refused")
+    assert.equal(getMemory(r.db, hidden.memory.id)?.supersededBy !== undefined, true, "a live memory outside the prompt is still real")
     assert.ok(
-      r.warns.filter((message) => message.includes("ignored supersedes")).length === 2,
-      `both refused ids must warn: ${JSON.stringify(r.warns)}`,
+      r.warns.filter((message) => message.includes("ignored supersedes")).length === 1,
+      `a made-up id still warns: ${JSON.stringify(r.warns)}`,
     )
-    assert.deepEqual(listMemories(r.db).map((row) => row.text).sort(), [
-      "unrelated note about postgres tuning",
-      "窗口压缩被重写了",
-    ].sort())
+    assert.deepEqual(listMemories(r.db).map((row) => row.text), ["窗口压缩被重写了"])
   } finally {
     r.close()
   }
