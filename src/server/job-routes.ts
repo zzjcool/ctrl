@@ -1,10 +1,11 @@
 import { statSync } from "node:fs"
-import type { ServerResponse } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { jobPaths, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
+import { ORPHAN_JOBS_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
 
@@ -85,7 +86,12 @@ export async function handleJobsRoute(
   id = "",
   url?: URL,
   action = "",
+  request?: IncomingMessage,
 ): Promise<void> {
+  if (id === ORPHAN_JOBS_SEGMENT && action === "" && request !== undefined) {
+    await handleOrphanJobsRoute(request, response, ctx, method, url)
+    return
+  }
   if (id !== "" && action !== "") {
     await handleJobAction(response, ctx, method, id, action)
     return

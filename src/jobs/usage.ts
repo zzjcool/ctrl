@@ -37,10 +37,11 @@ function parseEvent(line: string): Record<string, unknown> | undefined {
 function usageOfMessage(message: Record<string, unknown>): JobUsage | undefined {
   const usage = asRecord(message.usage)
   if (usage === undefined) return undefined
-  const promptTokens = countTokens(usage.input)
-  const completionTokens = countTokens(usage.output)
   const cachedTokens = countTokens(usage.cacheRead)
-  if (promptTokens + completionTokens + cachedTokens === 0) return undefined
+  const cacheWriteTokens = countTokens(usage.cacheWrite)
+  const promptTokens = countTokens(usage.input) + cachedTokens + cacheWriteTokens
+  const completionTokens = countTokens(usage.output)
+  if (promptTokens + completionTokens === 0) return undefined
   const name = typeof message.responseModel === "string" && message.responseModel.trim() !== ""
     ? message.responseModel.trim()
     : typeof message.model === "string" && message.model.trim() !== ""

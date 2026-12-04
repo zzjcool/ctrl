@@ -173,7 +173,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.notEqual(childId, parentId, "reusing the parent id would double count its tokens")
   assert.deepEqual(child.usage, {
     calls: 1,
-    promptTokens: 11,
+    promptTokens: 13,
     completionTokens: 3,
     cachedTokens: 2,
     model: "test-model",
@@ -196,7 +196,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.equal(rows.length, 1)
   const row = rows[0] as Record<string, unknown>
   assert.equal(row.job_id, childId)
-  assert.equal(row.prompt_tokens, 11)
+  assert.equal(row.prompt_tokens, 13)
   assert.equal(row.completion_tokens, 3)
   assert.equal(row.cached_tokens, 2)
   assert.equal(row.model, "test-model")
