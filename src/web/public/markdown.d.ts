@@ -27,13 +27,15 @@ export type CardChecked = { ok: true; card: CardPayload } | { ok: false; note: s
 
 export type HtmlChecked = { ok: true; source: string } | { ok: false; note: string }
 
+export const HTML_SOURCE_LIMIT: number
+
 export function renderMarkdown(text: string): string
 
 export function cardParse(source: string): CardChecked
 
 export type PreviewChecked = { ok: true; paths: string[] } | { ok: false; note: string }
 
-export function htmlParse(source: string): HtmlChecked
+export function htmlParse(source: string, limit?: number): HtmlChecked
 
 export function previewParse(source: string): PreviewChecked
 

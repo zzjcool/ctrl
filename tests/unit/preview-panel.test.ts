@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import {
   closePreview,
   openPreview,
+  PREVIEW_FILE_LIMIT,
   previewClick,
   previewKeydown,
   previewName,
@@ -589,29 +590,48 @@ test("the back button closes the panel and a second card replaces the content", 
   }
 })
 
-test("a file over the embedded source limit reports it with a retry and mounts no frame", async () => {
+test("a file over the preview ceiling reports it with a retry and mounts no frame", async () => {
   const ui = install()
   try {
-    ui.replies.push({ ok: true, status: 200, text: "a".repeat(64 * 1024 + 1) })
+    ui.replies.push({ ok: true, status: 200, text: "a".repeat(PREVIEW_FILE_LIMIT + 1) })
     await openPreview("/tmp/x/huge.html", null)
     await flush()
     assert.equal(ui.body.querySelectorAll("iframe").length, 0, "an oversized file is never mounted")
     const status = ui.body.querySelector(".preview-status")
     assert.ok(status, "the panel says why instead of staying blank")
-    assert.match(String(status.textContent), /65536/, "the line names the ceiling that was hit")
+    assert.match(String(status.textContent), /1MB/, "the line names the real ceiling in the unit a reader uses")
+    assert.match(
+      String(status.textContent),
+      new RegExp(String(PREVIEW_FILE_LIMIT)),
+      "and repeats the exact number the guard compares",
+    )
+    assert.equal(String(status.textContent).includes("右栏放不下"), false, "the width of the column is not the reason")
     assert.ok(ui.body.querySelector(".preview-retry"), "the oversized file offers a retry")
   } finally {
     uninstall()
   }
 })
 
-test("a file exactly at the embedded source limit still mounts one frame", async () => {
+test("a file exactly at the preview ceiling still mounts one frame", async () => {
   const ui = install()
   try {
-    ui.replies.push({ ok: true, status: 200, text: "a".repeat(64 * 1024) })
+    ui.replies.push({ ok: true, status: 200, text: "a".repeat(PREVIEW_FILE_LIMIT) })
     await openPreview("/tmp/x/edge.html", null)
     await flush()
-    assert.equal(ui.body.querySelectorAll("iframe").length, 1, "the limit is inclusive, as in html.js")
+    assert.equal(ui.body.querySelectorAll("iframe").length, 1, "the limit is inclusive, as in the preview route")
+    assert.equal(ui.body.querySelector(".preview-retry"), null)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a 300KB draft mounts, even though the same payload refuses as an embedded block", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: "a".repeat(300 * 1024) })
+    await openPreview("/tmp/x/draft.html", null)
+    await flush()
+    assert.equal(ui.body.querySelectorAll("iframe").length, 1, "the embedded 64KB ceiling does not reach this path")
     assert.equal(ui.body.querySelector(".preview-retry"), null)
   } finally {
     uninstall()

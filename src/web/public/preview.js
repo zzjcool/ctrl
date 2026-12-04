@@ -1,7 +1,7 @@
 import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
-import { HTML_SOURCE_LIMIT, previewParse } from "./markdown.js"
+import { previewParse } from "./markdown.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
@@ -38,7 +38,9 @@ const PREVIEW_NOT_FOUND = "404"
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_SLIDE_MS = 240
-const PREVIEW_TOO_LARGE = `文件超过 ${HTML_SOURCE_LIMIT} 字符，右栏放不下；拆小后再试`
+export const PREVIEW_FILE_LIMIT = 1024 * 1024
+const PREVIEW_FILE_CEILING = `${PREVIEW_FILE_LIMIT / (1024 * 1024)}MB`
+const PREVIEW_TOO_LARGE = `文件超过 ${PREVIEW_FILE_CEILING}（${PREVIEW_FILE_LIMIT} 字符，服务端预览上限）；拆小后再试`
 
 let previewListening = null
 let previewTrigger = null
@@ -287,6 +289,10 @@ function previewImageMount(doc, body, files, seq) {
   return host
 }
 
+export function previewSourceTooLarge(source) {
+  return String(source ?? "").length > PREVIEW_FILE_LIMIT
+}
+
 function previewStatus(doc, body, text, retry) {
   body.replaceChildren()
   const line = doc.createElement("p")
@@ -331,7 +337,7 @@ async function previewLoad(doc, file, seq) {
     previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
     return null
   }
-  if (source.length > HTML_SOURCE_LIMIT) {
+  if (previewSourceTooLarge(source)) {
     previewStatus(doc, body, PREVIEW_TOO_LARGE, true)
     return null
   }
@@ -339,7 +345,7 @@ async function previewLoad(doc, file, seq) {
   const host = doc.createElement("div")
   host.className = PREVIEW_DOC
   body.appendChild(host)
-  const mounted = htmlMount(host, source, true)
+  const mounted = htmlMount(host, source, true, PREVIEW_FILE_LIMIT)
   if (mounted !== null) {
     previewWatch(body, host)
     return mounted

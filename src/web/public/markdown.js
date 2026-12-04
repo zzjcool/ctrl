@@ -285,17 +285,18 @@ function htmlFail(reason) {
   return { ok: false, note: `${HTML_INVALID_NOTE}；${reason}` }
 }
 
-function htmlCheckSource(text) {
+function htmlCheckSource(text, limit = HTML_SOURCE_LIMIT) {
   if (!text.trim()) return htmlFail("这段 HTML 是空的")
-  if (text.length > HTML_SOURCE_LIMIT) return htmlFail(`这段 HTML 超过 ${HTML_SOURCE_LIMIT} 字符`)
+  if (text.length > limit) return htmlFail(`这段 HTML 超过 ${limit} 字符`)
   return { ok: true, source: text }
 }
 
-export function htmlParse(source) {
+export function htmlParse(source, limit = HTML_SOURCE_LIMIT) {
   const text = String(source ?? "")
+  if (limit !== HTML_SOURCE_LIMIT) return htmlCheckSource(text, limit)
   const cached = htmlCache.get(text)
   if (cached !== undefined) return cached
-  const checked = htmlCheckSource(text)
+  const checked = htmlCheckSource(text, limit)
   if (htmlCache.size >= HTML_CACHE_LIMIT) htmlCache.clear()
   htmlCache.set(text, checked)
   return checked
