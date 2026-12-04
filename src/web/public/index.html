@@ -176,47 +176,86 @@
         </section>
         <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
           <div class="work-body side-menu-panel" id="observe-panel">
-            <p class="observe-stamp" id="observe-stamp">—</p>
-            <p class="observe-verdict" id="observe-verdict" data-level="none">—</p>
-            <ul class="observe-list observe-checks" id="observe-checks"></ul>
+            <div class="observe-stack">
+              <div class="observe-deck">
+                <p class="observe-badge" id="observe-verdict" data-level="none">—</p>
+                <p class="observe-stamp is-mono" id="observe-stamp">—</p>
+              </div>
+              <ul class="observe-checks" id="observe-checks"></ul>
 
-            <p class="observe-group">成本与吞吐</p>
-            <ul class="observe-list" id="observe-cost"></ul>
-            <ul class="observe-days" id="observe-days"></ul>
-            <ul class="observe-list" id="observe-kinds"></ul>
-            <ul class="observe-list" id="observe-notes"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">成本与吞吐</h2>
+                  <p class="observe-card-note">高度 = 调用次数</p>
+                </header>
+                <div class="observe-stats" id="observe-cost"></div>
+                <ul class="observe-days" id="observe-days"></ul>
+                <ul class="observe-kinds" id="observe-kinds"></ul>
+                <details class="observe-fold">
+                  <summary class="observe-fold-label">数据说明</summary>
+                  <ul class="observe-notes" id="observe-notes"></ul>
+                </details>
+              </section>
 
-            <p class="observe-group">调度与泵</p>
-            <ul class="observe-list" id="observe-scheduler"></ul>
-            <ul class="observe-list" id="observe-ticks"></ul>
-            <ul class="observe-list" id="observe-pump"></ul>
-            <p class="observe-flag" id="observe-pump-flag" hidden></p>
-            <ul class="observe-list" id="observe-heartbeat"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">调度与泵</h2>
+                </header>
+                <ul class="observe-funnel" id="observe-funnel"></ul>
+                <p class="observe-flag" id="observe-pump-flag" hidden></p>
+                <div class="observe-part" id="observe-budget"></div>
+                <ul class="observe-dists" id="observe-ticks"></ul>
+                <ul class="observe-dists" id="observe-skipped"></ul>
+                <div class="observe-part" id="observe-pump"></div>
+                <div class="observe-part" id="observe-heartbeat"></div>
+                <div class="observe-part" id="observe-clock"></div>
+              </section>
 
-            <p class="observe-group">延迟与阻塞</p>
-            <ul class="observe-list" id="observe-lag"></ul>
-            <ul class="observe-list" id="observe-slow"></ul>
-            <p class="panel-note">慢操作只有均值与最大值，没有分位。</p>
-            <ul class="observe-list" id="observe-reads"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">延迟与阻塞</h2>
+                  <p class="observe-card-note">只有均值与最大值，没有分位</p>
+                </header>
+                <div class="observe-part" id="observe-lag"></div>
+                <div class="observe-part" id="observe-slow"></div>
+                <div class="observe-part" id="observe-reads"></div>
+              </section>
 
-            <p class="observe-group">记忆</p>
-            <ul class="observe-list" id="observe-memory"></ul>
-            <ul class="observe-list" id="observe-dreams"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">记忆</h2>
+                </header>
+                <div class="observe-part" id="observe-ring"></div>
+                <div class="observe-part" id="observe-dreams"></div>
+              </section>
 
-            <p class="observe-group">队列与磁盘</p>
-            <p class="observe-cache" id="observe-cache">—</p>
-            <button class="observe-recalc" id="observe-recalc" type="button" hidden>立即重算</button>
-            <ul class="observe-list" id="observe-queue"></ul>
-            <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
-            <ul class="observe-list" id="observe-storage"></ul>
-            <ul class="observe-list" id="observe-audit"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">队列与磁盘</h2>
+                  <span class="observe-card-tail">
+                    <span class="observe-cache" id="observe-cache">—</span>
+                    <button class="observe-recalc" id="observe-recalc" type="button" hidden>立即重算</button>
+                  </span>
+                </header>
+                <div class="observe-part" id="observe-queue"></div>
+                <ul class="observe-disks" id="observe-storage"></ul>
+                <div class="observe-part" id="observe-workers"></div>
+                <div class="observe-part" id="observe-git"></div>
+                <div class="observe-part" id="observe-audit"></div>
+                <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
+              </section>
 
-            <p class="observe-group">异常与静默失败</p>
-            <p class="observe-window" id="observe-window" hidden></p>
-            <ul class="observe-list" id="observe-anomalies"></ul>
+              <section class="observe-card">
+                <header class="observe-card-head">
+                  <h2 class="observe-card-title">异常与静默失败</h2>
+                </header>
+                <div class="observe-part" id="observe-window" hidden></div>
+                <div class="observe-tiles" id="observe-anomalies"></div>
+              </section>
 
-            <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
-            <p class="panel-note is-fail" id="observe-error" hidden>观测拉不到：后端可能还没接上。</p>
+              <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
+              <p class="panel-note is-fail" id="observe-error" hidden>观测拉不到：后端可能还没接上。</p>
+            </div>
           </div>
         </section>
       </aside>

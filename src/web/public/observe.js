@@ -1,409 +1,83 @@
 import { els } from "./store.js"
 import { el } from "./web-utils.js"
-import { numberOf, toDate, absoluteTime, formatDuration } from "./time-format.js"
+import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
+import {
+  DASH,
+  countText,
+  tokenText,
+  bytesText,
+  millisText,
+  ratioText,
+  stampText,
+  epochText,
+  agoText,
+  sharePercent,
+  spanPercent,
+  tickPercent,
+  metricKindOf,
+  metricPairText,
+} from "./observe-format.js"
+import { dotOf, levelOf, stackBar, trackBar, meterRow, progressRow, statCard, distRow, funnelRow, ringOf, dreamCell, tileOf, foldOf, readRow, opRow, diskRow, miniCell, miniRow, rulerOf } from "./observe-parts.js"
+import { objectOf, readObserve } from "./observe-read.js"
 
 const OBSERVE_API = "/api/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_SLOW_LIMIT = 8
 const OBSERVE_DREAM_LIMIT = 10
-const DASH = "—"
+const OBSERVE_DREAM_GRID = 40
+const OBSERVE_DREAM_FLOOR = 4
+const OBSERVE_RING_BAD = 0.5
+const OBSERVE_RING_WARN = 0.2
+const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
+const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
-const OBSERVE_DIRECTIONS = { above: "越高越差", below: "越低越差" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
-const OBSERVE_BYTES = [
-  ["GB", 1024 ** 3],
-  ["MB", 1024 ** 2],
-  ["KB", 1024],
+const DISK_FIELDS = [
+  ["memory.db", "memoryDbBytes"],
+  ["store.sqlite", "storeSqliteBytes"],
+  ["events.jsonl", "eventsJsonlBytes"],
+  ["jobs", "jobsBytes"],
+  ["worktrees", "worktreesBytes"],
 ]
-const HEARTBEAT_STAMPS = ["lastCheckAt", "lastDispatchAt", "lastTickAt", "lastSettleAt"]
+const TONES = ["a", "b", "c"]
 
 const observeView = { data: null, loaded: false, error: false }
-
-function stringOrNull(value) {
-  if (typeof value !== "string") return null
-  const text = value.trim()
-  return text === "" ? null : text
-}
-
-function objectOf(value) {
-  return value !== null && typeof value === "object" ? value : null
-}
-
-function shown(value) {
-  return value === null || value === undefined ? DASH : String(value)
-}
-
-function count(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  return String(Math.trunc(amount)).replace(/\B(?=(\d{3})+(?!\d))/gu, ",")
-}
-
-function tokens(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(amount < 10_000_000 ? 1 : 0)}M`
-  if (amount >= 1_000) return `${(amount / 1_000).toFixed(amount < 10_000 ? 1 : 0)}k`
-  return String(Math.round(amount))
-}
-
-function figure(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  if (Number.isInteger(amount)) return count(amount)
-  return String(Math.round(amount * 100) / 100)
-}
-
-function ratioText(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  const percent = amount * 100
-  const held = percent > 100 ? 100 : percent < 0 ? 0 : percent
-  return `${held.toFixed(held < 10 ? 1 : 0)}%`
-}
-
-function millis(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  const text = formatDuration(amount)
-  return text === "" ? `${Math.round(amount)}ms` : text
-}
-
-function bytes(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  for (const [unit, size] of OBSERVE_BYTES) {
-    if (amount >= size) return `${(amount / size).toFixed(1)}${unit}`
-  }
-  return `${Math.round(amount)}B`
-}
-
-function stamp(value) {
-  const date = toDate(value)
-  if (date === null) return DASH
-  const text = absoluteTime(date)
-  return text === "" ? DASH : text
-}
-
-function epoch(value) {
-  const ms = numberOf(value)
-  return ms === null ? DASH : stamp(ms)
-}
-
-function hoursBetween(from, to) {
-  const start = toDate(from)
-  const end = toDate(to)
-  if (start === null || end === null) return null
-  const hours = (end.getTime() - start.getTime()) / 3_600_000
-  return Number.isFinite(hours) && hours >= 0 ? Math.round(hours * 10) / 10 : null
-}
-
-function ratioOf(part, whole) {
-  const left = numberOf(part)
-  const right = numberOf(whole)
-  if (left === null || right === null || right === 0) return null
-  return left / right
-}
-
-function readNumbers(value, names) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const out = {}
-  for (const name of names) out[name] = numberOf(raw[name])
-  return out
-}
-
-function readUsage(value) {
-  return readNumbers(value, ["calls", "promptTokens", "completionTokens", "cachedTokens", "ms"])
-}
-
-function readKinds(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const bucket = readUsage(entry)
-    if (bucket === null) continue
-    list.push({ ...bucket, kind: String(entry.kind ?? ""), cacheHitRate: numberOf(entry.cacheHitRate) })
-  }
-  return list
-}
-
-function readDays(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const numbers = readNumbers(entry, ["calls", "promptTokens", "completionTokens", "cachedTokens"])
-    if (numbers === null) continue
-    list.push({ date: String(entry.date ?? ""), ...numbers })
-  }
-  return list
-}
-
-function readNotes(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const text = stringOrNull(entry)
-    if (text !== null) list.push(text)
-  }
-  return list
-}
-
-function readChecks(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const raw = objectOf(entry)
-    if (raw === null) continue
-    const metric = String(raw.metric ?? "")
-    const direction = raw.direction === "above" || raw.direction === "below" ? raw.direction : null
-    list.push({
-      metric,
-      label: stringOrNull(raw.label) ?? metric,
-      value: numberOf(raw.value),
-      threshold: numberOf(raw.threshold),
-      direction,
-      breached: raw.breached === true,
-      detail: stringOrNull(raw.detail),
-      since: stringOrNull(raw.since),
-      knownBad: stringOrNull(raw.knownBad),
-    })
-  }
-  return list
-}
-
-function readVerdict(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const level = raw.level === "ok" || raw.level === "warn" || raw.level === "fail" ? raw.level : null
-  return { level, items: readChecks(raw.items) }
-}
-
-function readCost(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  return {
-    today: readUsage(raw.today),
-    yesterday: readUsage(raw.yesterday),
-    avg7d: readUsage(raw.avg7d),
-    days: readDays(raw.days),
-    byKind: readKinds(raw.byKind),
-    notes: readNotes(raw.notes),
-  }
-}
-
-function readDistribution(value) {
-  const raw = objectOf(value)
-  if (raw === null) return []
-  const list = []
-  for (const [key, entry] of Object.entries(raw)) list.push({ key, count: numberOf(entry) })
-  list.sort((left, right) => (right.count ?? -1) - (left.count ?? -1))
-  return list
-}
-
-function readPump(value) {
-  const numbers = readNumbers(value, ["ready", "pumpable", "pumped", "workersStarted", "backoffFailures", "wakesToday", "wakeCap", "lastReasonAt"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { enabled: raw.enabled === true, lastReason: stringOrNull(raw.lastReason), ...numbers }
-}
-
-function readHeartbeat(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const stamps = {}
-  for (const name of HEARTBEAT_STAMPS) stamps[name] = stringOrNull(raw[name])
-  return {
-    blocked: raw.blocked === true,
-    lastError: stringOrNull(raw.lastError),
-    lastSkipReason: stringOrNull(raw.lastSkipReason),
-    ...stamps,
-  }
-}
-
-function readScheduler(value) {
-  const numbers = readNumbers(value, ["budget", "todayTokens", "todayBillableTokens", "countersSince", "lastTickAt", "suppressed"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return {
-    paused: raw.paused === true,
-    reason: stringOrNull(raw.reason),
-    lastSkipReason: stringOrNull(raw.lastSkipReason),
-    ticks: readDistribution(raw.ticksBySource),
-    skipped: readDistribution(raw.skipped),
-    pump: readPump(raw.pump),
-    heartbeat: readHeartbeat(raw.heartbeat),
-    ...numbers,
-  }
-}
-
-function readLoopLag(value) {
-  const numbers = readNumbers(value, ["samples", "p50Ms", "p95Ms", "p99Ms", "maxMs", "over200", "blockedCount"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { enabled: raw.enabled === true, lastBlockedAt: stringOrNull(raw.lastBlockedAt), ...numbers }
-}
-
-function readOps(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const numbers = readNumbers(entry, ["count", "totalMs", "avgMs", "maxMs", "lastMs"])
-    const raw = objectOf(entry)
-    if (numbers === null || raw === null) continue
-    list.push({ op: String(raw.op ?? ""), lastAt: stringOrNull(raw.lastAt), ...numbers })
-  }
-  return list
-}
-
-function readSlowOps(value) {
-  const numbers = readNumbers(value, ["thresholdMs", "total"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { enabled: raw.enabled === true, ops: readOps(raw.ops), ...numbers }
-}
-
-function readReadBucket(value) {
-  return readNumbers(value, ["reads", "rows", "ms", "sqlMs"])
-}
-
-function readEventReads(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const buckets = {}
-  for (const name of ["hit", "full", "incr", "window"]) buckets[name] = readReadBucket(raw[name])
-  return { uptimeMs: numberOf(raw.uptimeMs), incremental: raw.incremental === true, ...buckets }
-}
-
-function readLatency(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  return { loopLag: readLoopLag(raw.loopLag), slowOps: readSlowOps(raw.slowOps), eventReads: readEventReads(raw.eventReads) }
-}
-
-function readDreamRun(value) {
-  const numbers = readNumbers(value, ["ms", "added", "merged", "superseded", "lessons"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { id: String(raw.id ?? ""), startedAt: stringOrNull(raw.startedAt), error: stringOrNull(raw.error), ...numbers }
-}
-
-function readDreams(value) {
-  const numbers = readNumbers(value, ["totalRuns", "failedRuns", "failureRate", "consecutiveFailures", "batchScale"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  const recent = []
-  for (const entry of Array.isArray(raw.recent) ? raw.recent : []) {
-    const run = readDreamRun(entry)
-    if (run !== null) recent.push(run)
-  }
-  return { retryAfter: stringOrNull(raw.retryAfter), recent, ...numbers }
-}
-
-function readMemory(value) {
-  const numbers = readNumbers(value, ["memories", "neverRecalled", "neverRecalledRatio", "edges", "embeddings", "summaries"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { lastDreamAt: stringOrNull(raw.lastDreamAt), dreams: readDreams(raw.dreams), ...numbers }
-}
-
-function readAudit(value) {
-  const numbers = readNumbers(value, ["totalMerges", "audited", "unaudited", "coverageRatio"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { ok: raw.ok === true, ...numbers }
-}
-
-function readQueue(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  return {
-    cachedAt: stringOrNull(raw.cachedAt),
-    stale: raw.stale === true,
-    error: stringOrNull(raw.error),
-    workers: readNumbers(raw.workers, ["total", "succeeded", "failed", "timedOut", "killed", "running", "queued", "successRate", "timeoutRate"]),
-    jobsDirs: readNumbers(raw.jobsDirs, ["total", "orphan", "totalBytes", "orphanBytes"]),
-    git: readNumbers(raw.git, ["worktrees", "selfBranches", "workerBranches", "pendingEdits"]),
-    disk: readNumbers(raw.disk, ["memoryDbBytes", "storeSqliteBytes", "eventsJsonlBytes", "jobsBytes", "worktreesBytes"]),
-    mergeAudit: readAudit(raw.mergeAudit),
-  }
-}
-
-function readAnomalyCounts(value) {
-  if (!Array.isArray(value)) return []
-  const list = []
-  for (const entry of value) {
-    const raw = objectOf(entry)
-    if (raw === null) continue
-    list.push({
-      key: String(raw.key ?? ""),
-      label: stringOrNull(raw.label) ?? String(raw.key ?? ""),
-      count: numberOf(raw.count),
-      lastAt: stringOrNull(raw.lastAt),
-      sample: stringOrNull(raw.sample),
-    })
-  }
-  return list
-}
-
-function readAnomalies(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const window = objectOf(raw.window)
-  return {
-    window: { from: window === null ? null : stringOrNull(window.from), to: window === null ? null : stringOrNull(window.to) },
-    truncated: raw.truncated === true,
-    counts: readAnomalyCounts(raw.counts),
-  }
-}
-
-function readObserve(payload) {
-  const raw = objectOf(payload)
-  if (raw === null) return null
-  return {
-    generatedAt: stringOrNull(raw.generatedAt),
-    days: numberOf(raw.days),
-    verdict: readVerdict(raw.verdict),
-    cost: readCost(raw.cost),
-    scheduler: readScheduler(raw.scheduler),
-    latency: readLatency(raw.latency),
-    memory: readMemory(raw.memory),
-    queue: readQueue(raw.queue),
-    anomalies: readAnomalies(raw.anomalies),
-  }
-}
-
-function listRow(label, value, sub) {
-  const row = el("li", "observe-row")
-  row.append(el("span", "observe-key", label), el("span", "observe-val is-mono", value))
-  if (typeof sub === "string" && sub !== "") row.append(el("span", "observe-sub", sub))
-  return row
-}
 
 function fill(node, rows) {
   if (!node) return
   node.replaceChildren(...rows)
 }
 
-function checkRow(item) {
-  const row = el("li", item.breached ? "observe-check is-breached" : "observe-check")
-  row.dataset.metric = item.metric
-  row.dataset.level = item.breached ? "breached" : "within"
-  if (item.knownBad !== null) row.dataset.known = "bad"
-  row.append(el("span", "observe-key", item.label), el("span", "observe-val is-mono", `${figure(item.value)} / 阈值 ${figure(item.threshold)}`))
-  row.append(el("span", "observe-sub", OBSERVE_DIRECTIONS[item.direction] ?? "方向未知"))
-  if (item.detail !== null) row.append(el("span", "observe-sub", item.detail))
-  if (item.since !== null) row.append(el("span", "observe-sub", `自 ${stamp(item.since)}`))
-  if (item.knownBad !== null) row.append(el("span", "observe-bad", `${OBSERVE_KNOWN_BAD}：${item.knownBad}`))
-  return row
+function listOf(className, rows) {
+  const list = el("ul", className)
+  for (const row of rows) list.append(row)
+  return list
 }
 
-function bucketRow(label, bucket) {
-  if (bucket === null) return listRow(label, DASH)
-  const sub = `prompt ${tokens(bucket.promptTokens)} · completion ${tokens(bucket.completionTokens)} · cached ${tokens(bucket.cachedTokens)} · ${millis(bucket.ms)}`
-  return listRow(label, `${count(bucket.calls)} 次`, sub)
+function bucketSegments(bucket) {
+  if (bucket === null) return []
+  const prompt = bucket.promptTokens ?? 0
+  const completion = bucket.completionTokens ?? 0
+  const cached = bucket.cachedTokens ?? 0
+  const total = prompt + completion + cached
+  return [
+    { tone: "a", percent: sharePercent(prompt, total), title: `prompt ${tokenText(bucket.promptTokens)}` },
+    { tone: "b", percent: sharePercent(completion, total), title: `completion ${tokenText(bucket.completionTokens)}` },
+    { tone: "c", percent: sharePercent(cached, total), title: `cached ${tokenText(bucket.cachedTokens)}` },
+  ]
+}
+
+function usageTitle(bucket) {
+  return `${countText(bucket.calls)} 次 · prompt ${tokenText(bucket.promptTokens)} · completion ${tokenText(bucket.completionTokens)} · cached ${tokenText(bucket.cachedTokens)}`
+}
+
+function statOf(name, bucket, today) {
+  if (bucket === null) return statCard({ name, value: DASH, segments: [], today })
+  const card = statCard({ name, value: countText(bucket.calls), segments: bucketSegments(bucket), today })
+  card.title = usageTitle(bucket)
+  return card
 }
 
 function dayBars(days) {
@@ -412,262 +86,517 @@ function dayBars(days) {
     const calls = numberOf(day.calls)
     if (calls !== null && calls > peak) peak = calls
   }
-  const bars = []
-  for (const day of days) {
-    const calls = numberOf(day.calls)
-    const item = el("li", "observe-day")
-    const bar = el("span", calls !== null && peak > 0 && calls === peak ? "observe-bar is-peak" : "observe-bar")
-    const share = calls === null || peak === 0 ? 0 : calls / peak
-    bar.style.height = `${Math.round(share * 100)}%`
-    item.title = `${day.date} · ${count(calls)} 次 · prompt ${tokens(day.promptTokens)} / completion ${tokens(day.completionTokens)} / cached ${tokens(day.cachedTokens)}`
-    const track = el("span", "observe-track")
-    track.append(bar)
-    item.append(track, el("span", "observe-day-label", day.date === "" ? DASH : day.date.slice(-2)))
-    bars.push(item)
-  }
-  return bars
+  const last = days.length === 0 ? "" : days[days.length - 1].date
+  return days.map((day) => {
+    const bar = el("span", day.date === last ? "observe-day-bar is-today" : "observe-day-bar")
+    bar.style.height = `${Math.round(spanPercent(day.calls, peak))}%`
+    bar.title = `${day.date} · ${countText(day.calls)} 次 · prompt ${tokenText(day.promptTokens)} · completion ${tokenText(day.completionTokens)} · cached ${tokenText(day.cachedTokens)}`
+    const item = el("li", day.date === last ? "observe-day is-today" : "observe-day")
+    item.append(bar)
+    return item
+  })
 }
 
-function kindRow(entry) {
-  const sub = `命中 ${ratioText(entry.cacheHitRate)} · prompt ${tokens(entry.promptTokens)} · completion ${tokens(entry.completionTokens)} · cached ${tokens(entry.cachedTokens)}`
-  return listRow(entry.kind === "" ? DASH : entry.kind, `${count(entry.calls)} 次`, sub)
+function kindRows(kinds) {
+  let peak = 0
+  for (const entry of kinds) {
+    const calls = numberOf(entry.calls)
+    if (calls !== null && calls > peak) peak = calls
+  }
+  return kinds.map((entry) => {
+    const bar = stackBar(bucketSegments(entry))
+    bar.style.width = `${Math.max(2, Math.round(spanPercent(entry.calls, peak)))}%`
+    bar.title = `${countText(entry.calls)} 次 · 命中 ${ratioText(entry.cacheHitRate)} · prompt ${tokenText(entry.promptTokens)} · completion ${tokenText(entry.completionTokens)} · cached ${tokenText(entry.cachedTokens)}`
+    const row = el("li", "observe-kind")
+    row.append(el("span", "observe-kind-name", entry.kind === "" ? DASH : entry.kind), bar, el("span", "observe-kind-value is-mono", countText(entry.calls)))
+    return row
+  })
+}
+
+function rowLevel(item) {
+  if (item.breached) return "fail"
+  if (item.knownBad !== null) return "warn"
+  return "ok"
+}
+
+function checkRow(item) {
+  const row = el("li", item.breached ? "observe-check is-breached" : "observe-check")
+  row.dataset.metric = item.metric
+  row.dataset.level = item.breached ? "breached" : "within"
+  if (item.knownBad !== null) row.dataset.known = "bad"
+  row.append(
+    dotOf(rowLevel(item)),
+    el("span", "observe-check-name", item.label),
+    trackBar(item.direction, tickPercent(item.value, item.threshold)),
+    el("span", "observe-check-value is-mono", metricPairText(item.value, item.threshold, metricKindOf(item.metric))),
+  )
+  const lines = []
+  if (item.detail !== null) lines.push(item.detail)
+  if (item.since !== null) lines.push(`自 ${stampText(item.since)}`)
+  if (item.knownBad !== null) lines.push(`${OBSERVE_KNOWN_BAD}：${item.knownBad}`)
+  if (lines.length > 0 && (item.breached || item.knownBad !== null)) {
+    row.append(foldOf({ label: "展开", className: "observe-more", lines }))
+  }
+  return row
+}
+
+function badgeText(verdict) {
+  if (verdict === null || verdict.level === null) return DASH
+  const word = OBSERVE_LEVELS[verdict.level] ?? DASH
+  const breached = verdict.items.filter((item) => item.breached).length
+  return breached === 0 ? word : `${word} · ${breached} 项越界`
 }
 
 function renderVerdict(verdict) {
-  const level = verdict === null ? null : verdict.level
-  const label = level === null ? null : OBSERVE_LEVELS[level]
+  const level = verdict === null ? "none" : levelOf(verdict.level)
   if (els.observeVerdict) {
-    els.observeVerdict.textContent = label === undefined || label === null ? DASH : label
-    els.observeVerdict.dataset.level = level === null ? "none" : level
+    els.observeVerdict.dataset.level = level
+    els.observeVerdict.replaceChildren(dotOf(level), el("span", "observe-badge-text", badgeText(verdict)))
   }
   fill(els.observeChecks, verdict === null ? [] : verdict.items.map(checkRow))
 }
 
 function renderCost(cost) {
-  const rows = cost === null ? [] : [bucketRow("今天", cost.today), bucketRow("昨天", cost.yesterday), bucketRow("近 7 天均值", cost.avg7d)]
-  fill(els.observeCost, rows)
+  const cards = cost === null ? [] : [statOf("今天", cost.today, true), statOf("昨天", cost.yesterday, false), statOf("近 7 天均值", cost.avg7d, false)]
+  fill(els.observeCost, cards)
   fill(els.observeDays, cost === null ? [] : dayBars(cost.days))
-  fill(els.observeKinds, cost === null ? [] : cost.byKind.map(kindRow))
+  fill(els.observeKinds, cost === null ? [] : kindRows(cost.byKind))
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))
 }
 
-function distributionRows(prefix, entries) {
-  return entries.map((entry) => listRow(`${prefix} · ${entry.key}`, count(entry.count)))
+function distributionShape(entries) {
+  const live = entries.filter((entry) => (entry.count ?? 0) > 0)
+  let total = 0
+  for (const entry of entries) total += entry.count ?? 0
+  const segments = live.map((entry, index) => ({
+    tone: TONES[index % TONES.length],
+    percent: sharePercent(entry.count, total),
+    title: `${entry.key} ${countText(entry.count)}`,
+  }))
+  const summary = live.map((entry) => `${entry.key} ${countText(entry.count)}`).join(" · ")
+  return { total, segments, summary }
 }
 
-function pumpRows(pump) {
+function distributionRow(name, entries) {
+  const shape = distributionShape(entries)
+  return distRow({ name, segments: shape.segments, value: countText(shape.total), title: shape.summary })
+}
+
+function funnelParts(pump) {
   if (pump === null) return []
-  return [
-    listRow("泵", pump.enabled ? "开" : "关"),
-    listRow("ready / pumpable", `${count(pump.ready)} / ${count(pump.pumpable)}`),
-    listRow("已泵 / 起的 worker", `${count(pump.pumped)} / ${count(pump.workersStarted)}`),
-    listRow("连续失败", count(pump.backoffFailures)),
-    listRow("今日唤醒", `${count(pump.wakesToday)} / ${count(pump.wakeCap)}`),
-    listRow("上次原因", shown(pump.lastReason), pump.lastReasonAt === null ? "" : epoch(pump.lastReasonAt)),
+  const ready = pump.ready
+  const steps = [
+    ["ready", pump.ready],
+    ["pumpable", pump.pumpable],
+    ["pumped", pump.pumped],
+    ["workersStarted", pump.workersStarted],
   ]
+  let peak = 0
+  for (const [, value] of steps) peak = Math.max(peak, value ?? 0)
+  if (peak <= 0) peak = 1
+  const broken = ready !== null && ready > 0 && pump.pumpable === 0
+  return steps.map(([name, value], index) =>
+    funnelRow({ name, value: countText(value), percent: Math.round(spanPercent(value, peak)), cut: broken && index === 1 }),
+  )
 }
 
-function pumpFlag(pump) {
+function pumpFlagText(pump) {
   if (pump === null) return null
   const ready = numberOf(pump.ready)
   const pumpable = numberOf(pump.pumpable)
   if (ready === null || pumpable === null) return null
   if (ready <= 0 || pumpable !== 0) return null
-  return `ready ${count(ready)} 个可跑，pumpable 0：有空闲 worker，却没有可派的活`
+  return "断流"
 }
 
-function heartbeatRows(heartbeat) {
-  if (heartbeat === null) return []
+function pumpParts(scheduler) {
+  if (scheduler === null) return []
+  const pump = scheduler.pump
+  if (pump === null) return []
+  const cells = [
+    miniCell("泵", pump.enabled ? "开" : "关"),
+    miniCell("暂停", scheduler.paused ? "是" : "否"),
+    miniCell("连续失败", countText(pump.backoffFailures)),
+    miniCell("今日唤醒", `${countText(pump.wakesToday)} / ${countText(pump.wakeCap)}`),
+  ]
+  if (scheduler.reason !== null) cells[1].title = scheduler.reason
+  const parts = [miniRow(cells, "observe-mini")]
+  const lines = []
+  if (pump.lastReason !== null) lines.push(`${pump.lastReason} · ${stampText(pump.lastReasonAt)}`)
+  if (scheduler.lastSkipReason !== null) lines.push(`跳过：${scheduler.lastSkipReason}`)
+  if (lines.length > 0) parts.push(foldOf({ label: "上次原因", lines }))
+  return parts
+}
+
+function budgetParts(scheduler) {
+  if (scheduler === null) return []
   return [
-    listRow("心跳", heartbeat.blocked ? "卡住" : "通"),
-    listRow("上次错误", shown(heartbeat.lastError)),
-    listRow("上次跳过", shown(heartbeat.lastSkipReason)),
-    listRow("检查 / 派单", `${stamp(heartbeat.lastCheckAt)} / ${stamp(heartbeat.lastDispatchAt)}`),
-    listRow("tick / 结算", `${stamp(heartbeat.lastTickAt)} / ${stamp(heartbeat.lastSettleAt)}`),
+    progressRow({
+      name: "预算",
+      value: `${tokenText(scheduler.todayTokens)} / ${tokenText(scheduler.budget)}`,
+      fill: sharePercent(scheduler.todayTokens, scheduler.budget),
+      title: `计费 ${tokenText(scheduler.todayBillableTokens)} · 已抑制 ${countText(scheduler.suppressed)}`,
+    }),
+  ]
+}
+
+function heartbeatParts(heartbeat) {
+  if (heartbeat === null) return []
+  const row = el("div", heartbeat.blocked ? "observe-heart is-blocked" : "observe-heart")
+  row.append(dotOf(heartbeat.blocked ? "fail" : "ok"), el("span", "observe-heart-name", "心跳"), el("span", "observe-heart-value", heartbeat.blocked ? "卡住" : "通"))
+  const lines = []
+  if (heartbeat.lastError !== null) lines.push(`上次错误：${heartbeat.lastError}`)
+  if (heartbeat.lastSkipReason !== null) lines.push(`上次跳过：${heartbeat.lastSkipReason}`)
+  if (lines.length > 0) row.append(foldOf({ label: "详情", className: "observe-more", lines }))
+  return [row]
+}
+
+function clockParts(scheduler) {
+  if (scheduler === null) return []
+  const beat = scheduler.heartbeat
+  const beatAt = (name) => (beat === null ? DASH : stampText(beat[name]))
+  return [
+    miniRow(
+      [
+        miniCell("上次 tick", epochText(scheduler.lastTickAt)),
+        miniCell("计数起点", epochText(scheduler.countersSince)),
+        miniCell("检查", beatAt("lastCheckAt")),
+        miniCell("派单", beatAt("lastDispatchAt")),
+        miniCell("tick", beatAt("lastTickAt")),
+        miniCell("结算", beatAt("lastSettleAt")),
+      ],
+      "observe-clock",
+    ),
   ]
 }
 
 function renderScheduler(scheduler) {
-  const paused = scheduler === null ? "" : scheduler.paused ? (scheduler.reason === null ? "是" : `是 · ${scheduler.reason}`) : "否"
-  fill(
-    els.observeScheduler,
-    scheduler === null
-      ? []
-      : [
-          listRow("暂停", paused),
-          listRow("预算", `今天 ${tokens(scheduler.todayTokens)} / 上限 ${tokens(scheduler.budget)}`, `计费 ${tokens(scheduler.todayBillableTokens)}`),
-          listRow("已抑制", count(scheduler.suppressed)),
-          listRow("上次 tick", epoch(scheduler.lastTickAt)),
-          listRow("上次跳过", shown(scheduler.lastSkipReason)),
-          listRow("计数起点", epoch(scheduler.countersSince)),
-        ],
-  )
-  fill(els.observeTicks, scheduler === null ? [] : [...distributionRows("tick", scheduler.ticks), ...distributionRows("跳过", scheduler.skipped)])
-  fill(els.observePump, scheduler === null ? [] : pumpRows(scheduler.pump))
-  const flag = scheduler === null ? null : pumpFlag(scheduler.pump)
+  fill(els.observeFunnel, funnelParts(scheduler === null ? null : scheduler.pump))
   if (els.observePumpFlag) {
+    const flag = scheduler === null ? null : pumpFlagText(scheduler.pump)
     els.observePumpFlag.textContent = flag === null ? "" : flag
     els.observePumpFlag.hidden = flag === null
   }
-  fill(els.observeHeartbeat, scheduler === null ? [] : heartbeatRows(scheduler.heartbeat))
+  fill(els.observeBudget, budgetParts(scheduler))
+  fill(els.observeTicks, scheduler === null ? [] : [distributionRow("tick", scheduler.ticks)])
+  fill(els.observeSkipped, scheduler === null ? [] : [distributionRow("跳过", scheduler.skipped)])
+  fill(els.observePump, scheduler === null ? [] : pumpParts(scheduler))
+  fill(els.observeHeartbeat, scheduler === null ? [] : heartbeatParts(scheduler.heartbeat))
+  fill(els.observeClock, clockParts(scheduler))
 }
 
-function lagRows(lag) {
-  if (lag === null) return []
-  return [
-    listRow("loopLag", lag.enabled ? "采样中" : "未启用"),
-    listRow("p50 / p95 / p99", `${millis(lag.p50Ms)} / ${millis(lag.p95Ms)} / ${millis(lag.p99Ms)}`),
-    listRow("最大 / 样本", `${millis(lag.maxMs)} / ${count(lag.samples)}`),
-    listRow("超 200ms", `${count(lag.over200)} 次`, `阻塞 ${count(lag.blockedCount)} 次`),
-    listRow("上次阻塞", stamp(lag.lastBlockedAt)),
-  ]
+function thresholdOf(verdict, metric, fallback) {
+  if (verdict === null) return fallback
+  const item = verdict.items.find((entry) => entry.metric === metric)
+  if (item === undefined || item.threshold === null) return fallback
+  return item.threshold
 }
 
-function slowRows(slow) {
-  if (slow === null) return []
-  const rows = [listRow("慢操作", slow.enabled ? `阈值 ${millis(slow.thresholdMs)} · 共 ${count(slow.total)} 次` : "未启用")]
-  for (const op of slow.ops.slice(0, OBSERVE_SLOW_LIMIT)) {
-    const sub = `${count(op.count)} 次 · 最近 ${millis(op.lastMs)} · ${stamp(op.lastAt)}`
-    rows.push(listRow(op.op === "" ? DASH : op.op, `均 ${millis(op.avgMs)} · 最大 ${millis(op.maxMs)}`, sub))
+function markPercents(values, scale) {
+  const marks = []
+  for (const value of values) {
+    const amount = numberOf(value)
+    if (amount === null) continue
+    marks.push(Math.round((amount / scale) * 1000) / 10)
   }
-  return rows
+  return marks
 }
 
-function readRow(label, bucket) {
-  if (bucket === null) return listRow(label, DASH)
-  const average = ratioOf(bucket.ms, bucket.reads) === null ? null : bucket.ms / bucket.reads
-  return listRow(label, `${count(bucket.reads)} 次`, `均 ${millis(average)} · rows ${count(bucket.rows)} · sql ${millis(bucket.sqlMs)}`)
+function lagParts(lag, threshold) {
+  if (lag === null) return []
+  const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_LAG_THRESHOLD
+  let peak = limit
+  for (const value of [lag.p50Ms, lag.p95Ms, lag.p99Ms, lag.maxMs]) {
+    const amount = numberOf(value)
+    if (amount !== null && amount > peak) peak = amount
+  }
+  const scale = peak <= 0 ? 1 : peak * 1.04
+  const ruler = rulerOf({ marks: markPercents([lag.p50Ms, lag.p95Ms, lag.p99Ms, lag.maxMs], scale), threshold: Math.round((limit / scale) * 1000) / 10 })
+  const legend = miniRow(
+    [
+      miniCell("p50", millisText(lag.p50Ms)),
+      miniCell("p95", millisText(lag.p95Ms)),
+      miniCell("p99", millisText(lag.p99Ms)),
+      miniCell("max", millisText(lag.maxMs)),
+      miniCell("阈值", millisText(limit)),
+    ],
+    "observe-mini",
+  )
+  const meta = miniRow(
+    [
+      miniCell("采样", countText(lag.samples)),
+      miniCell("超 200ms", countText(lag.over200)),
+      miniCell("阻塞", countText(lag.blockedCount)),
+    ],
+    "observe-mini",
+  )
+  return [ruler, legend, meta]
 }
 
-function renderLatency(latency) {
-  fill(els.observeLag, latency === null ? [] : lagRows(latency.loopLag))
-  fill(els.observeSlow, latency === null ? [] : slowRows(latency.slowOps))
-  const reads = latency === null ? null : latency.eventReads
-  fill(
-    els.observeReads,
-    reads === null
-      ? []
-      : [
-          listRow("事件读", reads.incremental ? "增量" : "全量", `uptime ${millis(reads.uptimeMs)}`),
-          readRow("hit", reads.hit),
-          readRow("full", reads.full),
-          readRow("incr", reads.incr),
-          readRow("window", reads.window),
-        ],
+function opParts(slow) {
+  if (slow === null) return []
+  const ops = slow.ops.slice().sort((left, right) => (numberOf(right.avgMs) ?? 0) - (numberOf(left.avgMs) ?? 0)).slice(0, OBSERVE_SLOW_LIMIT)
+  let peak = 0
+  for (const op of ops) {
+    peak = Math.max(peak, numberOf(op.avgMs) ?? 0, numberOf(op.maxMs) ?? 0)
+  }
+  const rows = ops.map((op) =>
+    opRow({
+      name: op.op === "" ? DASH : op.op,
+      avgPercent: Math.max(2, Math.round(spanPercent(op.avgMs, peak))),
+      maxPercent: Math.max(4, Math.round(spanPercent(op.maxMs, peak))),
+      value: millisText(op.avgMs),
+      title: `${countText(op.count)} 次 · 均 ${millisText(op.avgMs)} · 最大 ${millisText(op.maxMs)} · 最近 ${millisText(op.lastMs)} · ${stampText(op.lastAt)}`,
+    }),
+  )
+  const meta = miniRow([miniCell("阈值", millisText(slow.thresholdMs)), miniCell("共", countText(slow.total))], "observe-mini")
+  return [meta, listOf("observe-ops", rows)]
+}
+
+function readParts(reads) {
+  if (reads === null) return []
+  const order = [
+    ["hit", reads.hit],
+    ["full", reads.full],
+    ["incr", reads.incr],
+    ["window", reads.window],
+  ]
+  let peakReads = 0
+  let peakMs = 0
+  for (const [, bucket] of order) {
+    if (bucket === null) continue
+    peakReads = Math.max(peakReads, numberOf(bucket.reads) ?? 0)
+    peakMs = Math.max(peakMs, numberOf(bucket.ms) ?? 0)
+  }
+  const rows = order.map(([name, bucket]) => {
+    const focus = name === "full"
+    if (bucket === null) return readRow({ name, readsPercent: 0, msPercent: 0, value: DASH, focus })
+    const count = numberOf(bucket.reads) ?? 0
+    const perRead = count > 0 ? (numberOf(bucket.ms) ?? 0) / count : null
+    return readRow({
+      name,
+      readsPercent: Math.max(2, Math.round(spanPercent(bucket.reads, peakReads))),
+      msPercent: Math.max(2, Math.round(spanPercent(bucket.ms, peakMs))),
+      value: perRead === null ? DASH : `${millisText(perRead)}/次`,
+      focus,
+      title: `${countText(bucket.reads)} 次 · rows ${countText(bucket.rows)} · ${millisText(bucket.ms)} · sql ${millisText(bucket.sqlMs)}`,
+    })
+  })
+  const meta = miniRow([miniCell("读法", reads.incremental ? "增量" : "全量"), miniCell("uptime", millisText(reads.uptimeMs))], "observe-mini")
+  return [meta, listOf("observe-reads-list", rows)]
+}
+
+function renderLatency(latency, verdict) {
+  const lagThreshold = thresholdOf(verdict, "loopLag.p99Ms", OBSERVE_DEFAULT_LAG_THRESHOLD)
+  fill(els.observeLag, latency === null ? [] : lagParts(latency.loopLag, lagThreshold))
+  fill(els.observeSlow, latency === null ? [] : opParts(latency.slowOps))
+  fill(els.observeReads, latency === null ? [] : readParts(latency.eventReads))
+}
+
+function ringLevel(ratio) {
+  const amount = numberOf(ratio)
+  if (amount === null) return "none"
+  if (amount >= OBSERVE_RING_BAD) return "fail"
+  if (amount >= OBSERVE_RING_WARN) return "warn"
+  return "ok"
+}
+
+function memoryParts(memory) {
+  if (memory === null) return []
+  const ratio = numberOf(memory.neverRecalledRatio)
+  const cell = el("div", "observe-ring-cell")
+  cell.append(
+    ringOf({ arc: ratio === null ? 0 : Math.round(ratio * 1000) / 10, value: ratioText(memory.neverRecalledRatio), caption: "从未回忆", level: ringLevel(memory.neverRecalledRatio) }),
+    el("span", "observe-ring-count is-mono", `${countText(memory.neverRecalled)} / ${countText(memory.memories)}`),
+  )
+  const side = miniRow(
+    [
+      miniCell("edges", countText(memory.edges)),
+      miniCell("embeddings", countText(memory.embeddings)),
+      miniCell("summaries", countText(memory.summaries)),
+      miniCell("上次整理", stampText(memory.lastDreamAt)),
+    ],
+    "observe-mini is-column",
+  )
+  const row = el("div", "observe-memory-row")
+  row.append(cell, side)
+  return [row]
+}
+
+function dreamParts(dreams) {
+  if (dreams === null) return []
+  const recent = dreams.recent.slice(0, OBSERVE_DREAM_LIMIT)
+  let peak = 0
+  for (const run of recent) peak = Math.max(peak, numberOf(run.ms) ?? 0)
+  const cells = recent.map((run) => {
+    const share = peak <= 0 ? 0 : ((numberOf(run.ms) ?? 0) / peak) * OBSERVE_DREAM_GRID
+    return dreamCell({
+      height: Math.max(OBSERVE_DREAM_FLOOR, Math.round(share)),
+      fail: run.error !== null,
+      title: `${stampText(run.startedAt)} · ${millisText(run.ms)} · 新增 ${countText(run.added)} · 合并 ${countText(run.merged)} · 替代 ${countText(run.superseded)} · 教训 ${countText(run.lessons)}${run.error === null ? "" : ` · ${run.error}`}`,
+    })
+  })
+  const stats = miniRow(
+    [
+      miniCell("做梦", countText(dreams.totalRuns)),
+      miniCell("失败率", ratioText(dreams.failureRate)),
+      miniCell("连续失败", countText(dreams.consecutiveFailures)),
+      miniCell("批次", dreams.batchScale === null ? DASH : `${countText(dreams.batchScale)}%`),
+      miniCell("重试", stampText(dreams.retryAfter)),
+    ],
+    "observe-mini",
+  )
+  return [stats, listOf("observe-dreams", cells)]
+}
+
+function renderMemory(memory) {
+  fill(els.observeRing, memory === null ? [] : memoryParts(memory))
+  fill(els.observeDreams, memory === null ? [] : dreamParts(memory.dreams))
+}
+
+function dirRow(name, bar, value, dot) {
+  const row = el("div", "observe-dir")
+  if (dot !== undefined) row.append(dot)
+  row.append(el("span", "observe-dir-name", name), bar, el("span", "observe-dir-value is-mono", value))
+  return row
+}
+
+function jobDirParts(dirs) {
+  if (dirs === null) return []
+  const orphan = numberOf(dirs.orphanBytes)
+  const total = numberOf(dirs.totalBytes)
+  const live = Math.max(0, (total ?? 0) - (orphan ?? 0))
+  const bar = stackBar([
+    { tone: "a", percent: sharePercent(orphan, total), title: `孤儿 ${bytesText(orphan)}` },
+    { tone: "c", percent: sharePercent(live, total), title: `有记录 ${bytesText(live)}` },
+  ])
+  bar.title = `孤儿 ${countText(dirs.orphan)} 个 ${bytesText(orphan)} · 共 ${countText(dirs.total)} 个 ${bytesText(total)}`
+  const counts = miniRow([miniCell("孤儿", countText(dirs.orphan)), miniCell("共", countText(dirs.total))], "observe-mini")
+  return [dirRow("job 目录", bar, `${bytesText(orphan)} / ${bytesText(total)}`), counts]
+}
+
+function diskParts(disk) {
+  if (disk === null) return []
+  const entries = DISK_FIELDS.map(([name, field]) => ({ name, bytes: numberOf(disk[field]) }))
+  entries.sort((left, right) => (right.bytes ?? 0) - (left.bytes ?? 0))
+  let peak = 0
+  for (const entry of entries) peak = Math.max(peak, entry.bytes ?? 0)
+  return entries.map((entry) =>
+    diskRow({
+      name: entry.name,
+      percent: entry.bytes === null ? 0 : Math.max(2, Math.round(spanPercent(entry.bytes, peak))),
+      value: bytesText(entry.bytes),
+    }),
   )
 }
 
-function memoryRows(memory) {
-  if (memory === null) return []
-  const rows = [
-    listRow("记忆", `${count(memory.memories)} 条`, `边 ${count(memory.edges)} · embedding ${count(memory.embeddings)} · 摘要 ${count(memory.summaries)}`),
-    listRow("从未回忆", ratioText(memory.neverRecalledRatio), `${count(memory.neverRecalled)} 条`),
-    listRow("上次整理", stamp(memory.lastDreamAt)),
-  ]
-  const dreams = memory.dreams
-  if (dreams === null) return rows
-  rows.push(listRow("做梦", `${count(dreams.totalRuns)} 次`, `失败 ${count(dreams.failedRuns)} · 失败率 ${ratioText(dreams.failureRate)}`))
-  rows.push(listRow("连续失败", count(dreams.consecutiveFailures), dreams.retryAfter === null ? "" : `重试 ${stamp(dreams.retryAfter)}`))
-  if (dreams.batchScale !== null) rows.push(listRow("批次缩放", figure(dreams.batchScale)))
-  for (const run of dreams.recent.slice(0, OBSERVE_DREAM_LIMIT)) {
-    const sub = `新增 ${count(run.added)} · 合并 ${count(run.merged)} · 替代 ${count(run.superseded)} · 教训 ${count(run.lessons)}`
-    rows.push(listRow(stamp(run.startedAt), millis(run.ms), run.error === null ? sub : `${sub} · ${run.error}`))
-  }
-  return rows
-}
-
-function queueRows(queue) {
-  const workers = queue.workers
+function workerParts(workers) {
   if (workers === null) return []
-  const spread = `成功 ${count(workers.succeeded)} · 失败 ${count(workers.failed)} · 超时 ${count(workers.timedOut)} · 杀掉 ${count(workers.killed)}`
+  const bar = stackBar([
+    { tone: "a", percent: sharePercent(workers.succeeded, workers.total), title: `成功 ${countText(workers.succeeded)}` },
+    { tone: "b", percent: sharePercent(workers.failed, workers.total), title: `失败 ${countText(workers.failed)}` },
+    { tone: "c", percent: sharePercent(workers.timedOut, workers.total), title: `超时 ${countText(workers.timedOut)}` },
+    { tone: "d", percent: sharePercent(workers.killed, workers.total), title: `杀掉 ${countText(workers.killed)}` },
+  ])
+  bar.title = `成功 ${countText(workers.succeeded)} · 失败 ${countText(workers.failed)} · 超时 ${countText(workers.timedOut)} · 杀掉 ${countText(workers.killed)}`
+  const numbers = miniRow(
+    [
+      miniCell("在跑", countText(workers.running)),
+      miniCell("排队", countText(workers.queued)),
+      miniCell("成功率", ratioText(workers.successRate)),
+      miniCell("超时率", ratioText(workers.timeoutRate)),
+    ],
+    "observe-mini",
+  )
+  return [dirRow("worker", bar, countText(workers.total)), numbers]
+}
+
+function gitParts(git, threshold) {
+  if (git === null) return []
+  const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_WORKTREE_THRESHOLD
   return [
-    listRow("worker 总数", count(workers.total), spread),
-    listRow("在跑 / 排队", `${count(workers.running)} / ${count(workers.queued)}`),
-    listRow("成功率 / 超时率", `${ratioText(workers.successRate)} / ${ratioText(workers.timeoutRate)}`),
+    meterRow({
+      name: "worktree",
+      value: `${countText(git.worktrees)} / ${countText(limit)}`,
+      fill: tickPercent(git.worktrees, limit),
+      direction: "above",
+      title: `self ${countText(git.selfBranches)} · worker ${countText(git.workerBranches)} · 未提交 ${countText(git.pendingEdits)}`,
+    }),
   ]
 }
 
-function storageRows(queue) {
-  const rows = []
-  const dirs = queue.jobsDirs
-  if (dirs !== null) {
-    rows.push(listRow("job 目录", count(dirs.total), `孤儿 ${count(dirs.orphan)} 个 · 孤儿 ${bytes(dirs.orphanBytes)} / 共 ${bytes(dirs.totalBytes)}`))
-  }
-  const git = queue.git
-  if (git !== null) {
-    rows.push(listRow("worktree", count(git.worktrees), `自带 ${count(git.selfBranches)} · worker ${count(git.workerBranches)} · 未提交 ${count(git.pendingEdits)}`))
-  }
-  const disk = queue.disk
-  if (disk !== null) {
-    rows.push(listRow("记忆库", bytes(disk.memoryDbBytes)))
-    rows.push(listRow("store.sqlite", bytes(disk.storeSqliteBytes)))
-    rows.push(listRow("events.jsonl", bytes(disk.eventsJsonlBytes)))
-    rows.push(listRow("jobs", bytes(disk.jobsBytes)))
-    rows.push(listRow("worktrees", bytes(disk.worktreesBytes)))
-  }
-  return rows
-}
-
-function auditRows(audit) {
+function auditParts(audit) {
   if (audit === null) return []
-  const sub = `合并 ${count(audit.totalMerges)} · 已审 ${count(audit.audited)} · 未审 ${count(audit.unaudited)} · 覆盖 ${ratioText(audit.coverageRatio)}`
-  return [listRow("合并审计", audit.ok ? "对齐" : "有缺口", sub)]
+  const bar = stackBar([
+    { tone: "a", percent: sharePercent(audit.audited, audit.totalMerges), title: `已审 ${countText(audit.audited)}` },
+    { tone: "c", percent: sharePercent(audit.unaudited, audit.totalMerges), title: `未审 ${countText(audit.unaudited)}` },
+  ])
+  return [dirRow("合并审计", bar, ratioText(audit.coverageRatio), dotOf(audit.ok ? "ok" : "warn"))]
 }
 
-function cacheText(queue) {
-  if (queue === null) return DASH
-  return `缓存 ${queue.cachedAt === null ? DASH : stamp(queue.cachedAt)} · ${queue.stale ? "过期" : "新鲜"}`
-}
-
-function renderQueue(queue) {
-  if (els.observeCache) els.observeCache.textContent = cacheText(queue)
+function renderCache(queue) {
+  if (!els.observeCache) return
+  if (queue === null) {
+    els.observeCache.replaceChildren(el("span", "observe-cache-text is-mono", DASH))
+  } else {
+    const dot = dotOf(queue.stale ? "warn" : "ok")
+    dot.title = queue.stale ? "缓存已过期" : "缓存新鲜"
+    els.observeCache.replaceChildren(dot, el("span", "observe-cache-text is-mono", `缓存 ${stampText(queue.cachedAt)}`))
+  }
   if (els.observeRecalc) els.observeRecalc.hidden = queue === null || queue.stale !== true
+}
+
+function renderQueue(queue, verdict) {
+  renderCache(queue)
   if (els.observeQueueError) {
     els.observeQueueError.textContent = queue === null || queue.error === null ? "" : `队列读不到：${queue.error}`
     els.observeQueueError.hidden = queue === null || queue.error === null
   }
-  fill(els.observeQueue, queue === null ? [] : queueRows(queue))
-  fill(els.observeStorage, queue === null ? [] : storageRows(queue))
-  fill(els.observeAudit, queue === null ? [] : auditRows(queue.mergeAudit))
+  fill(els.observeQueue, queue === null ? [] : jobDirParts(queue.jobsDirs))
+  fill(els.observeStorage, queue === null ? [] : diskParts(queue.disk))
+  fill(els.observeWorkers, queue === null ? [] : workerParts(queue.workers))
+  fill(els.observeGit, queue === null ? [] : gitParts(queue.git, thresholdOf(verdict, "git.worktrees", OBSERVE_DEFAULT_WORKTREE_THRESHOLD)))
+  fill(els.observeAudit, queue === null ? [] : auditParts(queue.mergeAudit))
 }
 
-function windowText(anomalies) {
-  const from = stamp(anomalies.window.from)
-  const to = stamp(anomalies.window.to)
-  if (!anomalies.truncated) return `窗口 自 ${from} 至 ${to}`
-  const hours = hoursBetween(anomalies.window.from, anomalies.window.to)
-  return `日志只覆盖 ${hours === null ? DASH : `${hours} 小时`}，历史已被 rotate 掉 · 自 ${from} 至 ${to}`
-}
-
-function anomalyRows(anomalies) {
-  if (anomalies === null) return []
-  const rows = []
-  for (const entry of anomalies.counts) {
-    rows.push(listRow(entry.label, count(entry.count), `${stamp(entry.lastAt)}${entry.sample === null ? "" : ` · ${entry.sample}`}`))
-  }
-  return rows
+function anomalyTiles(anomalies) {
+  return anomalies.counts.map((entry) =>
+    tileOf({
+      count: countText(entry.count),
+      label: entry.label,
+      when: agoText(entry.lastAt),
+      zero: (numberOf(entry.count) ?? 0) <= 0,
+      sample: entry.sample,
+    }),
+  )
 }
 
 function renderAnomalies(anomalies) {
   if (els.observeWindow) {
-    els.observeWindow.textContent = anomalies === null ? "" : windowText(anomalies)
-    els.observeWindow.hidden = anomalies === null
+    const truncated = anomalies !== null && anomalies.truncated
+    els.observeWindow.hidden = !truncated
+    if (truncated) {
+      const lines = [`自 ${stampText(anomalies.window.from)} 至 ${stampText(anomalies.window.to)}`]
+      els.observeWindow.replaceChildren(foldOf({ label: "窗口被截断", lines }))
+    } else {
+      els.observeWindow.replaceChildren()
+    }
   }
-  fill(els.observeAnomalies, anomalyRows(anomalies))
+  fill(els.observeAnomalies, anomalies === null ? [] : anomalyTiles(anomalies))
 }
 
 function renderObserve() {
   if (!els.observeVerdict || typeof document === "undefined") return
   const data = observeView.data
   if (els.observeStamp) {
-    els.observeStamp.textContent = data === null ? DASH : `生成 ${stamp(data.generatedAt)} · 近 ${count(data.days)} 天`
+    els.observeStamp.textContent = data === null ? DASH : `生成 ${stampText(data.generatedAt)} · 近 ${countText(data.days)} 天`
   }
   renderVerdict(data === null ? null : data.verdict)
   renderCost(data === null ? null : data.cost)
   renderScheduler(data === null ? null : data.scheduler)
-  renderLatency(data === null ? null : data.latency)
-  fill(els.observeMemory, data === null ? [] : memoryRows(data.memory))
-  renderQueue(data === null ? null : data.queue)
+  renderLatency(data === null ? null : data.latency, data === null ? null : data.verdict)
+  renderMemory(data === null ? null : data.memory)
+  renderQueue(data === null ? null : data.queue, data === null ? null : data.verdict)
   renderAnomalies(data === null ? null : data.anomalies)
   if (els.observeEmpty) els.observeEmpty.hidden = observeView.loaded || observeView.error
   if (els.observeError) els.observeError.hidden = !observeView.error
@@ -728,4 +657,17 @@ export function stopObserve() {
   return true
 }
 
-export { OBSERVE_API, OBSERVE_FRESH_QUERY, OBSERVE_POLL_MS, OBSERVE_SLOW_LIMIT, OBSERVE_DREAM_LIMIT, DASH, OBSERVE_LEVELS, OBSERVE_DIRECTIONS, OBSERVE_KNOWN_BAD, observeView, stringOrNull, objectOf, shown, count, tokens, figure, ratioText, millis, bytes, stamp, epoch, hoursBetween, ratioOf, readNumbers, readUsage, readKinds, readDays, readNotes, readChecks, readVerdict, readCost, readDistribution, readPump, readHeartbeat, readScheduler, readLoopLag, readOps, readSlowOps, readReadBucket, readEventReads, readLatency, readDreamRun, readDreams, readMemory, readAudit, readQueue, readAnomalyCounts, readAnomalies, readObserve, listRow, fill, checkRow, bucketRow, dayBars, kindRow, renderVerdict, renderCost, distributionRows, pumpRows, pumpFlag, heartbeatRows, renderScheduler, lagRows, slowRows, readRow, renderLatency, memoryRows, queueRows, storageRows, auditRows, cacheText, renderQueue, windowText, anomalyRows, renderAnomalies, renderObserve, observeBusy, refreshObserve, ensureObserveWired }
+export {
+  OBSERVE_API,
+  OBSERVE_FRESH_QUERY,
+  OBSERVE_POLL_MS,
+  OBSERVE_SLOW_LIMIT,
+  OBSERVE_DREAM_LIMIT,
+  OBSERVE_LEVELS,
+  OBSERVE_KNOWN_BAD,
+  observeView,
+  readObserve,
+  renderObserve,
+  refreshObserve,
+  ensureObserveWired,
+}

@@ -55,6 +55,17 @@ function meterRow(options) {
   return row
 }
 
+function progressRow(options) {
+  const row = el("div", "observe-meter")
+  const track = el("span", "observe-track")
+  const fill = el("span", "observe-fill")
+  fill.style.width = `${options.fill}%`
+  track.append(fill)
+  row.append(el("span", "observe-meter-name", options.name), track, el("span", "observe-meter-value is-mono", options.value))
+  if (typeof options.title === "string" && options.title !== "") row.title = options.title
+  return row
+}
+
 function statCard(options) {
   const card = el("div", options.today ? "observe-stat is-today" : "observe-stat")
   card.append(el("span", "observe-stat-name", options.name), el("span", "observe-stat-value is-mono", options.value), stackBar(options.segments))
@@ -71,9 +82,11 @@ function distRow(options) {
 
 function funnelRow(options) {
   const row = el("li", options.cut ? "observe-funnel-row is-cut" : "observe-funnel-row")
+  const track = el("span", "observe-funnel-track")
   const bar = el("span", "observe-funnel-bar")
   bar.style.width = `${options.percent}%`
-  row.append(el("span", "observe-funnel-name", options.name), bar, el("span", "observe-funnel-value is-mono", options.value))
+  track.append(bar)
+  row.append(el("span", "observe-funnel-name", options.name), track, el("span", "observe-funnel-value is-mono", options.value))
   return row
 }
 
@@ -123,19 +136,15 @@ function dreamCell(options) {
 }
 
 function tileOf(options) {
-  const shell = options.sample === null ? el("div", "observe-tile") : el("details", "observe-tile")
-  if (options.zero) shell.classList.add("is-zero")
+  const shell = options.sample === null ? el("div", options.zero ? "observe-tile is-zero" : "observe-tile") : el("details", options.zero ? "observe-tile is-zero" : "observe-tile")
   const head = el(options.sample === null ? "div" : "summary", "observe-tile-head")
   head.append(
     el("span", "observe-tile-count is-mono", options.count),
     el("span", "observe-tile-label", options.label),
+    el("span", "observe-tile-when is-mono", options.when),
   )
-  const when = el("span", "observe-tile-when is-mono", options.when)
-  shell.append(head, when)
-  if (options.sample !== null) {
-    head.title = options.sample
-    shell.append(el("p", "observe-sample is-mono", options.sample))
-  }
+  shell.append(head)
+  if (options.sample !== null) shell.append(el("p", "observe-sample is-mono", options.sample))
   if (typeof options.title === "string" && options.title !== "") shell.title = options.title
   return shell
 }
@@ -218,6 +227,7 @@ export {
   stackBar,
   trackBar,
   meterRow,
+  progressRow,
   statCard,
   distRow,
   funnelRow,
