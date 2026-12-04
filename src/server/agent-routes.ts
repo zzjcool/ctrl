@@ -698,7 +698,8 @@ export function toolNamesForPrompt(): string[] {
 export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
   return (
     `You are ${opts.name}, a persistent agent with long-term memory. ` +
-    "Your tools are read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
+    `Your tools are ${toolNamesForPrompt().join(", ")}. ` +
+    "read, grep, find and ls — absolute paths outside the repo included — plus codemode for " +
     "several lookups in one shot. " +
     "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
     "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
