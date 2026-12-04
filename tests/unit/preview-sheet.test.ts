@@ -25,6 +25,13 @@ function narrowSheet(): string {
   return css.slice(from)
 }
 
+function sheetShape(): string {
+  const css = read("src/web/public/sheet.css")
+  const from = css.indexOf("@media (max-width: 919px) {")
+  assert.notEqual(from, -1, "sheet.css has no 919px block")
+  return css.slice(from)
+}
+
 function block(source: string, selector: string): string {
   return between(source, `${selector} {`, "}")
 }
@@ -39,6 +46,14 @@ test("the narrow panel is the rail's bottom sheet, not a full-screen overlay", (
     "bottom: 0;",
     "left: 0;",
     "width: 100%;",
+  ]) {
+    assert.equal(panel.includes(declaration), true, `the sheet is pinned by ${declaration}`)
+  }
+  assert.equal(panel.includes("top: 0;"), false, "the sheet no longer sits at the top edge")
+  assert.equal(panel.includes("left: var(--rail);"), false, "and no longer starts at the rail's edge")
+  assert.equal(panel.includes("calc(100vw - var(--rail))"), false, "nor spans the viewport less the rail")
+  const shape = block(sheetShape(), ".sheet")
+  for (const declaration of [
     "height: var(--clamp-rail-sheet);",
     "max-height: var(--clamp-rail-sheet);",
     "border-top: 1px solid var(--line-strong);",
@@ -47,17 +62,14 @@ test("the narrow panel is the rail's bottom sheet, not a full-screen overlay", (
     "padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));",
     "transform: translateY(101%);",
   ]) {
-    assert.equal(panel.includes(declaration), true, `the sheet carries ${declaration}`)
+    assert.equal(shape.includes(declaration), true, `the one sheet shape carries ${declaration}`)
   }
-  assert.equal(panel.includes("top: 0;"), false, "the sheet no longer sits at the top edge")
-  assert.equal(panel.includes("left: var(--rail);"), false, "and no longer starts at the rail's edge")
-  assert.equal(panel.includes("calc(100vw - var(--rail))"), false, "nor spans the viewport less the rail")
-  assert.match(panel, /max-height: var\(--clamp-rail-sheet\);/, "the cap is the rail's own clamp token, not a typed height")
+  assert.match(shape, /max-height: var\(--clamp-rail-sheet\);/, "the cap is the rail's own clamp token, not a typed height")
 })
 
 test("the sheet draws the rail's grab handle and grows through its own class", () => {
-  const sheet = narrowSheet()
-  const handle = block(sheet, ".preview-panel::before")
+  const shape = block(sheetShape(), ".sheet")
+  const handle = block(sheetShape(), ".sheet::before")
   for (const declaration of [
     'content: "";',
     "position: absolute;",
@@ -71,13 +83,14 @@ test("the sheet draws the rail's grab handle and grows through its own class", (
   ]) {
     assert.equal(handle.includes(declaration), true, `the handle carries ${declaration}`)
   }
-  const max = block(sheet, ".preview-panel.is-max")
+  assert.equal(shape.includes("height: 4px;"), false, "the shape itself draws no handle")
+  const max = block(narrowSheet(), ".preview-panel.is-max")
   assert.match(max, /top: 44px;/, "fullscreen leaves the chat's 44px top line visible")
   assert.match(max, /max-height: none;/, "and releases the clamp above it")
   assert.match(max, /border-radius: 0;/, "with square corners once it reaches the viewport's edges")
-  const toggle = block(sheet, "#preview-max")
+  const toggle = block(narrowSheet(), "#preview-max")
   assert.match(toggle, /display: inline-flex;/, "the toggle is on the sheet head on a phone")
-  assert.equal(sheet.includes("display: none"), false, "nothing in the break hides the toggle")
+  assert.equal(narrowSheet().includes("display: none"), false, "nothing in the break hides the toggle")
 })
 
 test("openPreview, the toggle and closePreview all keep the sheet's is-max in step", () => {

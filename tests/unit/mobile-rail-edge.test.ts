@@ -7,6 +7,7 @@ import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const sheetCss = readFileSync(path.join(repoRoot, "src/web/public/sheet.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const appJs = appSources()
 
@@ -39,20 +40,20 @@ function rulesIn(source: string): Rule[] {
   return found
 }
 
-function mediaBodies(query: string): string {
+function mediaBodies(query: string, source = styles): string {
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const opener = new RegExp(`@media ${escaped} \\{`, "g")
   let out = ""
-  for (const match of styles.matchAll(opener)) {
+  for (const match of source.matchAll(opener)) {
     const start = (match.index ?? 0) + match[0].length
     let depth = 1
     let index = start
-    while (index < styles.length && depth > 0) {
-      if (styles[index] === "{") depth += 1
-      else if (styles[index] === "}") depth -= 1
+    while (index < source.length && depth > 0) {
+      if (source[index] === "{") depth += 1
+      else if (source[index] === "}") depth -= 1
       index += 1
     }
-    out += styles.slice(start, index - 1)
+    out += source.slice(start, index - 1)
   }
   return out
 }
@@ -265,15 +266,17 @@ test("the phone meta line clips at 48px so the 详情 hit band survives", () => 
 })
 
 test("the phone drawer keeps its sheet shape and its four footer rows", () => {
-  const sheet = declared(phone, ".page .aside")
-  assert.equal(sheet.get("width"), "100%", "the sheet is as wide as the viewport")
-  assert.equal(sheet.get("border-radius"), "var(--radius-sheet) var(--radius-sheet) 0 0", "only the top corners are cut")
+  const frame = declared(phone, ".page .aside")
+  assert.equal(frame.get("width"), "100%", "the sheet is as wide as the viewport")
+  const shapeCss = mediaBodies("(max-width: 919px)", sheetCss)
+  const shape = declared(shapeCss, ".sheet")
+  assert.equal(shape.get("border-radius"), "var(--radius-sheet) var(--radius-sheet) 0 0", "only the top corners are cut")
   assert.equal(px(token("--radius-sheet"), "--radius-sheet"), 20, "the sheet corner is the 20px rung")
-  assert.equal(sheet.get("max-height"), "var(--clamp-rail-sheet)")
+  assert.equal(shape.get("max-height"), "var(--clamp-rail-sheet)")
   assert.match(token("--clamp-rail-sheet"), /80dvh/, "the sheet never takes more than 80dvh")
-  const grab = declared(phone, ".aside::before")
-  assert.equal(px(grab.get("width"), ".aside::before width"), 36)
-  assert.equal(px(grab.get("height"), ".aside::before height"), 4)
+  const grab = declared(shapeCss, ".sheet::before")
+  assert.equal(px(grab.get("width"), ".sheet::before width"), 36)
+  assert.equal(px(grab.get("height"), ".sheet::before height"), 4)
   assert.equal(grab.get("left"), "50%")
   assert.equal(grab.get("transform"), "translateX(-50%)")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle", "autonomy-toggle"]) {
