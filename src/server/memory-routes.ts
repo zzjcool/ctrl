@@ -28,7 +28,7 @@ import {
   resolveBlocked,
   upsertFocusStrict,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
+import type { BlockedRef, FocusEvidence, FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
 import type { MemoryRow } from "../memory/memories.ts"
@@ -276,10 +276,7 @@ async function handleFocusRoot(
 ): Promise<void> {
   const db = requireMemoryDb(ctx)
   if (method === "GET") {
-    const items = listFocus(db, {
-      includeDone: url.searchParams.get("all") === "1",
-      limit: intParam(url.searchParams.get("limit")) ?? undefined,
-    })
+    const items = listFocus(db, focusListOptions(url))
     const jobs = jobsByFocus(ctx.agentHome)
     const children = focusChildren(db)
     const auto = focusAuto(ctx)
@@ -360,6 +357,23 @@ async function handleFocusRoot(
     return
   }
   methodNotAllowed(response, method)
+}
+
+function focusListOptions(url: URL): ListFocusOptions {
+  const states: FocusState[] = []
+  for (const part of (url.searchParams.get("state") ?? "").split(",")) {
+    const state = part.trim()
+    if (state === "") continue
+    if (!isFocusState(state)) throw new HttpError(400, `state must be one of ${FOCUS_STATES.join(", ")}`)
+    if (!states.includes(state)) states.push(state)
+  }
+  const rawLimit = (url.searchParams.get("limit") ?? "").trim()
+  const limit: ListFocusOptions["limit"] = rawLimit === "all" ? "all" : intParam(rawLimit)
+  return {
+    includeDone: url.searchParams.get("all") === "1",
+    ...(states.length > 0 ? { states } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  }
 }
 
 function routeBlockedBy(value: unknown): BlockedRef[] | undefined {

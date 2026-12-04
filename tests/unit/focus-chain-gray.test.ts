@@ -120,6 +120,8 @@ const sandboxSource = [
   constSource("const FOCUS_MAX"),
   constSource("const FOCUS_CHAIN_DEPTH"),
   constSource("const FOCUS_FETCH_LIMIT"),
+  constSource("const FOCUS_OPEN_STATES"),
+  constSource("const FOCUS_FINISHED_STATES"),
   constSource("const FOCUS_FINISHED"),
   constSource("const expandedFocusJobs"),
   constSource("let focusBusy"),
@@ -220,7 +222,8 @@ function panel(reply: unknown = null): Panel {
   const calls: string[] = []
   const request = async (fullPath: string) => {
     calls.push(fullPath)
-    return reply
+    const value = typeof reply === "function" ? (reply as (path: string) => unknown)(fullPath) : reply
+    return value
   }
   const build = new Function(
     "document",
@@ -386,10 +389,21 @@ test("the panel asks for the finished follow-ups, then dims them from the same s
     const droppedReply = await postFocus(h, { id: follow, state: "dropped", reason: "不值得做" })
     assert.equal(droppedReply.status, 200, JSON.stringify(droppedReply.json))
     const reply = await call(h, "GET", ["", "focus"], "?all=1&limit=50")
-
-    const built = panel(reply.json)
+    const finishedStates = new Set(["done", "dropped"])
+    const built = panel((path: string) => ({
+      items: (reply.json.items as Array<Record<string, any>>).filter((item) =>
+        path.includes("state=done,dropped") ? finishedStates.has(item.state) : !finishedStates.has(item.state),
+      ),
+    }))
     assert.equal(await built.refreshFocus(), true)
-    assert.deepEqual(built.calls, ["/api/focus?all=1&limit=50"], "one request, and it asks for the finished rows too")
+    assert.deepEqual(
+      built.calls,
+      [
+        "/api/focus?state=open,doing,blocked,review&limit=all",
+        "/api/focus?state=done,dropped&limit=50",
+      ],
+      "the live rows are asked for without the 50 ceiling; only the finished follow-ups stay paged",
+    )
     assert.deepEqual(
       rows(built.els.focusList as FakeEl).map((row) => row.dataset.id),
       [root, follow],

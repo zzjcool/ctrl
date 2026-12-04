@@ -1,0 +1,364 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { openFocusCount, upsertFocus } from "../../src/memory/focus.ts"
+import { readCounts } from "../../src/server/counts-routes.ts"
+import { HttpError } from "../../src/server/http.ts"
+import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
+import type { AppContext } from "../../src/server/routes.ts"
+import { appSources } from "./app-source.ts"
+
+const appJs = appSources()
+
+const OPEN_LIMIT = 64
+const FINISHED_LIMIT = 60
+const PANEL_ROWS = 10
+
+const OPEN_STATES = ["open", "doing", "blocked", "review"] as const
+
+const OPEN_URL = "/api/focus?state=open,doing,blocked,review&limit=all"
+const FINISHED_URL = "/api/focus?state=done,dropped&limit=50"
+
+interface Harness {
+  db: DatabaseSync
+  home: string
+  close(): void
+}
+
+interface Reply {
+  status: number
+  json: Record<string, any>
+}
+
+function harness(): Harness {
+  const home = mkdtempSync(path.join(tmpdir(), "focus-limit-"))
+  return {
+    db: openMemoryDb(":memory:"),
+    home,
+    close() {
+      this.db.close()
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+function fakeRequest(body: unknown): IncomingMessage {
+  const text = body === undefined ? "" : JSON.stringify(body)
+  const chunks = text === "" ? [] : [Buffer.from(text, "utf8")]
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const chunk of chunks) yield chunk
+    },
+  } as unknown as IncomingMessage
+}
+
+async function call(h: Harness, method: string, query = "", body?: unknown): Promise<Reply> {
+  let status = 0
+  let payload = ""
+  const raw = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return raw
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      raw.writableEnded = true
+      return raw
+    },
+  }
+  const response = raw as unknown as ServerResponse
+  const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
+  const url = new URL(`http://127.0.0.1/api/focus${query}`)
+  await handleMemoryRoutes(fakeRequest(body), response, ctx, url, method, ["", "focus"])
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
+}
+
+async function page(h: Harness, query = ""): Promise<Record<string, any>[]> {
+  const reply = await call(h, "GET", query)
+  assert.equal(reply.status, 200, JSON.stringify(reply.json))
+  return reply.json.items as Record<string, any>[]
+}
+
+function liveId(index: number): string {
+  return `foc-live-${String(index).padStart(2, "0")}`
+}
+
+function settledId(index: number): string {
+  return `foc-settled-${String(index).padStart(2, "0")}`
+}
+
+function seed(h: Harness): void {
+  for (let index = 0; index < OPEN_LIMIT; index += 1) {
+    const state = OPEN_STATES[index % OPEN_STATES.length]
+    upsertFocus(h.db, {
+      id: liveId(index),
+      text: `未完成 ${index}`,
+      state,
+      now: new Date(Date.UTC(2026, 11, 4, 0, 0, index)),
+      ...(state === "doing" ? { evidence: ["测试用的在跑证据"] } : {}),
+      ...(state === "blocked" ? { why: "测试用的阻塞原因" } : {}),
+    })
+  }
+  for (let index = 0; index < FINISHED_LIMIT; index += 1) {
+    upsertFocus(h.db, {
+      id: settledId(index),
+      text: `已完成 ${index}`,
+      state: index % 2 === 0 ? "done" : "dropped",
+      now: new Date(Date.UTC(2026, 11, 3, 0, 0, index)),
+    })
+  }
+}
+
+function functionSource(name: string): string {
+  const marker = `function ${name}(`
+  const at = appJs.indexOf(marker)
+  assert.ok(at >= 0, `app.js is missing function ${name}`)
+  const start = at >= 6 && appJs.slice(at - 6, at) === "async " ? at - 6 : at
+  const open = appJs.indexOf("{", at)
+  let depth = 0
+  for (let index = open; index < appJs.length; index += 1) {
+    const char = appJs[index]
+    if (char === "{") depth += 1
+    if (char === "}") depth -= 1
+    if (depth === 0) return appJs.slice(start, index + 1)
+  }
+  return assert.fail(`function ${name} never closes`)
+}
+
+function constSource(head: string): string {
+  const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)
+  assert.ok(match !== null, `app.js is missing ${head}`)
+  return match[0]
+}
+
+const sandboxSource = [
+  constSource("const FOCUS_RANK"),
+  constSource("const FOCUS_NEXT"),
+  constSource("const FOCUS_MAX"),
+  constSource("const FOCUS_CHAIN_DEPTH"),
+  constSource("const FOCUS_FETCH_LIMIT"),
+  constSource("const FOCUS_OPEN_STATES"),
+  constSource("const FOCUS_FINISHED_STATES"),
+  constSource("const FOCUS_FINISHED"),
+  constSource("const expandedFocusJobs"),
+  constSource("let focusBusy"),
+  constSource("const countText"),
+  functionSource("el"),
+  functionSource("oneLine"),
+  functionSource("numberOf"),
+  functionSource("toDate"),
+  functionSource("isFocusFinished"),
+  functionSource("normalizeFocusState"),
+  functionSource("focusTime"),
+  functionSource("compareFocus"),
+  functionSource("readFocusJobs"),
+  functionSource("readFocusParent"),
+  functionSource("readFocusIds"),
+  functionSource("readFocusBlocked"),
+  functionSource("readFocus"),
+  functionSource("shortJobId"),
+  functionSource("shortTask"),
+  functionSource("focusJobsEl"),
+  functionSource("focusItemEl"),
+  functionSource("focusChainMoreEl"),
+  functionSource("focusChainRows"),
+  functionSource("renderFocus"),
+  functionSource("refreshFocus"),
+  "return { readFocus, focusChainRows, refreshFocus, renderFocus }",
+].join("\n\n")
+
+class FakeEl {
+  readonly tagName: string
+  className = ""
+  textContent = ""
+  type = ""
+  title = ""
+  hidden = false
+  tabIndex = -1
+  readonly children: FakeEl[] = []
+  readonly dataset: Record<string, string> = {}
+  readonly attributes: Record<string, string> = {}
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  append(...nodes: FakeEl[]): void {
+    this.children.push(...nodes)
+  }
+
+  appendChild(node: FakeEl): FakeEl {
+    this.children.push(node)
+    return node
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null
+  }
+
+  addEventListener(): void {}
+
+  find(predicate: (node: FakeEl) => boolean): FakeEl | undefined {
+    if (predicate(this)) return this
+    for (const child of this.children) {
+      const hit = child.find(predicate)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+}
+
+const fakeDocument = {
+  createElement(tag: string) {
+    return new FakeEl(tag)
+  },
+}
+
+interface PanelEls {
+  focusList: FakeEl
+  focusMore: FakeEl
+  focusEmpty: FakeEl
+  focusError: FakeEl
+  focusCount: FakeEl
+}
+
+interface Panel {
+  state: Record<string, any>
+  els: PanelEls
+  calls: string[]
+  readFocus: (data: unknown) => Array<Record<string, any>> | null
+  refreshFocus: () => Promise<boolean>
+  renderFocus: () => void
+}
+
+function panel(open: unknown, finished: unknown): Panel {
+  const els: PanelEls = {
+    focusList: new FakeEl("ul"),
+    focusMore: new FakeEl("p"),
+    focusEmpty: new FakeEl("p"),
+    focusError: new FakeEl("p"),
+    focusCount: new FakeEl("span"),
+  }
+  const state: Record<string, any> = { focus: [], focusLoaded: false, focusError: false }
+  const calls: string[] = []
+  const replies = new Map<string, unknown>([
+    [OPEN_URL, open],
+    [FINISHED_URL, finished],
+  ])
+  const request = async (fullPath: string) => {
+    calls.push(fullPath)
+    const reply = replies.get(fullPath)
+    assert.ok(reply !== undefined, `the panel asked for an unexpected path: ${fullPath}`)
+    return reply
+  }
+  const build = new Function("document", "state", "els", "request", "FOCUS_API", sandboxSource) as (
+    document: unknown,
+    state: unknown,
+    els: unknown,
+    request: unknown,
+    focusApi: string,
+  ) => Omit<Panel, "state" | "els" | "calls">
+  const api = build(fakeDocument, state, els, request, "/api/focus")
+  return { ...api, state, els, calls }
+}
+
+function unfinished(items: Array<Record<string, any>>): Array<Record<string, any>> {
+  return items.filter((item) => item.state !== "done" && item.state !== "dropped")
+}
+
+test("the live list is no longer capped at 50, while finished rows stay paged", async () => {
+  const h = harness()
+  try {
+    seed(h)
+    const oldPage = await page(h, "?all=1&limit=50")
+    assert.equal(oldPage.length, 50, "the old one page window is what dropped the rows past fifty")
+    assert.ok(oldPage.length < OPEN_LIMIT, "the fixture has more live rows than the old window held")
+
+    const live = await page(h, "?state=open,doing,blocked,review&limit=all")
+    assert.equal(live.length, OPEN_LIMIT, "limit=all returns every live row, not the first fifty")
+    assert.equal(unfinished(live).length, OPEN_LIMIT, "the live request carries only unfinished rows")
+    assert.deepEqual(
+      [...new Set(live.map((item) => item.state))].sort(),
+      ["blocked", "doing", "open", "review"],
+      "every unfinished state is asked for, review included",
+    )
+
+    const finished = await page(h, "?state=done,dropped&limit=50")
+    assert.equal(finished.length, 50, "finished rows keep the fifty row page")
+    assert.ok(
+      finished.every((item) => item.state === "done" || item.state === "dropped"),
+      "the finished page carries no live row",
+    )
+
+    const blocked = await page(h, "?state=blocked&limit=all")
+    assert.ok(blocked.length > 0)
+    assert.ok(blocked.every((item) => item.state === "blocked"), "a state filter says exactly which states come back")
+  } finally {
+    h.close()
+  }
+})
+
+test("an unknown state is refused instead of silently returning the whole table", async () => {
+  const h = harness()
+  try {
+    await assert.rejects(
+      () => call(h, "GET", "?state=open,nonsense"),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpError, "a bad state is a client error")
+        assert.equal(error.status, 400)
+        assert.match(error.message, /state must be one of/u)
+        return true
+      },
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("the panel holds every live row and reconciles its rows with the rail count", async () => {
+  const h = harness()
+  try {
+    seed(h)
+    const openReply = { items: await page(h, "?state=open,doing,blocked,review&limit=all") }
+    const finishedReply = { items: await page(h, "?state=done,dropped&limit=50") }
+    const built = panel(openReply, finishedReply)
+
+    assert.equal(await built.refreshFocus(), true)
+    assert.deepEqual(built.calls, [OPEN_URL, FINISHED_URL], "live rows and finished rows are two requests")
+
+    const live = unfinished(built.state.focus)
+    assert.equal(live.length, OPEN_LIMIT, "every live row survives the merge")
+    const ids = new Set(built.state.focus.map((item: Record<string, any>) => item.id))
+    for (let index = 0; index < OPEN_LIMIT; index += 1) {
+      assert.ok(ids.has(liveId(index)), `${liveId(index)} fell outside the old fifty row window`)
+    }
+    assert.equal(built.state.focus.length, OPEN_LIMIT + 50, "the merge adds the finished page on top")
+
+    assert.equal(built.els.focusList.children.length, PANEL_ROWS, "the panel still caps how many rows it draws")
+    assert.equal(built.els.focusMore.hidden, false)
+    const rest = Number(/还有 (\d+) 条/u.exec(built.els.focusMore.textContent)?.[1])
+    assert.equal(PANEL_ROWS + rest, OPEN_LIMIT, "the note counts the live rows that do not fit")
+
+    const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
+    const counts = readCounts(ctx)
+    assert.equal(counts.focus.known, true)
+    assert.equal(counts.focus.count, openFocusCount(h.db))
+    assert.equal(
+      PANEL_ROWS + rest,
+      counts.focus.count,
+      "the rows on screen plus the rows the note counts are exactly the number #focus-count paints",
+    )
+  } finally {
+    h.close()
+  }
+})
