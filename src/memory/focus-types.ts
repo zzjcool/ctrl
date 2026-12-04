@@ -21,3 +21,5 @@ export interface EvidenceRef {
 }
 
 export type FocusEvidence = string | EvidenceRef
+
+export type FocusWriteOutcome = "created" | "reused-key" | "reused-name" | "updated"

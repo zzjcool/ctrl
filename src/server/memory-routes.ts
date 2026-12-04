@@ -27,9 +27,17 @@ import {
   reconcileTickets,
   resolveBlocked,
   transitionFocus,
-  upsertFocusStrict,
+  writeFocus,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusEvidence, FocusItem, FocusState, ListFocusOptions, ResolvedRef } from "../memory/focus.ts"
+import type {
+  BlockedRef,
+  FocusEvidence,
+  FocusItem,
+  FocusState,
+  FocusWriteResult,
+  ListFocusOptions,
+  ResolvedRef,
+} from "../memory/focus.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
@@ -379,19 +387,15 @@ async function handleFocusRoot(
       )
     }
     const blockedBy = routeBlockedBy(body.blocked_by)
-    const landsNew = updateId === undefined || updateId === "" ? true : getFocus(db, updateId) === undefined
+    const landsNew = updateId === undefined || updateId === "" || getFocus(db, updateId) === undefined
     const landsOpen = body.state === undefined || body.state === DEFAULT_FOCUS_STATE
-    const accept =
-      typeof body.accept === "string"
-        ? body.accept
-        : landsNew && landsOpen
-          ? PANEL_FOCUS_ACCEPT
-          : undefined
-    let item: FocusItem
+    const accept = typeof body.accept === "string" ? body.accept : landsNew && landsOpen ? PANEL_FOCUS_ACCEPT : undefined
+    let written: FocusWriteResult
     try {
-      item = upsertFocusStrict(db, {
+      written = writeFocus(db, {
         ...(updateId !== undefined && updateId !== "" ? { id: updateId } : {}),
         ...(text !== undefined && text !== "" ? { text } : {}),
+        ...(typeof body.key === "string" ? { key: body.key } : {}),
         ...(body.state !== undefined ? { state: String(body.state) } : {}),
         ...(Array.isArray(body.evidence) ? { evidence: body.evidence as FocusEvidence[] } : {}),
         ...(accept !== undefined ? { accept } : {}),
@@ -414,10 +418,12 @@ async function handleFocusRoot(
       }
       throw error
     }
+    const item = written.item
     notifyScheduler(ctx, "focus")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
       item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
+      outcome: written.outcome,
     })
     return
   }

@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { focusKeySlug } from "../../src/memory/focus-key.ts"
-import { getFocus, listFocus, transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { FocusError, getFocus, listFocus, transitionFocus, upsertFocus, writeFocus } from "../../src/memory/focus.ts"
+import { isDuplicateFocusKey } from "../../src/memory/focus-row.ts"
 import { findFocusByKey, focusIdsBlockedOnQuestion } from "../../src/memory/focus-lookup.ts"
 import { createQuestion, questionNote } from "../../src/memory/questions.ts"
 
@@ -17,15 +18,68 @@ test("a focus key is a slug, so spacing and case cannot fork it", () => {
   assert.equal(focusKeySlug("!!!"), "")
 })
 
-test("a key names the thing: a second live row under the same key is refused", () => {
+test("a key names the thing: a second write under the same key lands on the same row", () => {
   const db = openMemoryDb(":memory:")
   const first = upsertFocus(db, { text: "改侧栏", key: "rail-nav" })
   assert.equal(first.key, "rail-nav")
+  const again = writeFocus(db, { text: "把侧栏改成单层导航", key: "rail-nav", accept: "侧栏是单层" })
+  assert.equal(again.outcome, "reused-key", "the key, not the text, is what names the row")
+  assert.equal(again.item.id, first.id)
+  assert.equal(again.item.text, "把侧栏改成单层导航")
+  const live = listFocus(db, { limit: "all" }).filter((item) => item.key === "rail-nav")
+  assert.equal(live.length, 1, "one live row per key, whatever the text says")
+  db.close()
+})
+
+test("a key another live row already holds is refused, and the refusal names that row", () => {
+  const db = openMemoryDb(":memory:")
+  const holder = upsertFocus(db, { text: "甲", key: "rail-nav" })
+  const other = upsertFocus(db, { text: "乙", key: "other" })
   assert.throws(
-    () => upsertFocus(db, { text: "把侧栏改成单层导航", key: "rail-nav" }),
-    /UNIQUE constraint failed: index 'focus_key'/u,
-    "the database, not a comparison, is what refuses the twin",
+    () => upsertFocus(db, { id: other.id, key: "rail-nav" }),
+    (error: unknown) =>
+      error instanceof FocusError && error.code === "duplicate-key" && error.message.includes(holder.id),
+    "the caller gets a focus error that names the holder, never the sqlite wording",
   )
+  assert.equal(getFocus(db, other.id)?.key, "other", "a refused write changes nothing")
+  assert.equal(isDuplicateFocusKey(new Error("UNIQUE constraint failed: index 'focus_key'")), true)
+  assert.equal(isDuplicateFocusKey(new Error("UNIQUE constraint failed: focus.key")), true)
+  assert.equal(isDuplicateFocusKey(new Error("CHECK constraint failed: state")), false)
+  db.close()
+})
+
+test("a twin only exists inside its own parent", () => {
+  const db = openMemoryDb(":memory:")
+  const goal = upsertFocus(db, { text: "侧栏改版", kind: "goal" })
+  const top = upsertFocus(db, { text: "改导航", accept: "导航改了" })
+  const child = writeFocus(db, { text: "  改导航  ", parent: goal.id, accept: "导航改了" })
+  assert.equal(child.outcome, "created", "the same words under another parent are another thing")
+  assert.notEqual(child.item.id, top.id)
+  assert.equal(child.item.parent, goal.id)
+  const again = writeFocus(db, { text: "改导航", parent: goal.id, accept: "导航改了" })
+  assert.equal(again.outcome, "reused-name")
+  assert.equal(again.item.id, child.item.id)
+  assert.equal(again.item.parent, goal.id, "reusing never rewrites the parent")
+  assert.equal(getFocus(db, top.id)?.parent, undefined, "the row outside the goal keeps no parent")
+  db.close()
+})
+
+test("every write says what it did with the row", () => {
+  const db = openMemoryDb(":memory:")
+  const created = writeFocus(db, { text: "写文档", accept: "文档在" })
+  assert.equal(created.outcome, "created")
+  const named = writeFocus(db, { text: "  写文档。", accept: "文档在" })
+  assert.equal(named.outcome, "reused-name")
+  assert.equal(named.item.id, created.item.id)
+  const keyed = writeFocus(db, { text: "写 README", key: "readme", accept: "README 在" })
+  assert.equal(keyed.outcome, "created")
+  const byKey = writeFocus(db, { text: "写 README 第二版", key: "readme", accept: "README 在" })
+  assert.equal(byKey.outcome, "reused-key")
+  assert.equal(byKey.item.id, keyed.item.id)
+  const updated = writeFocus(db, { id: created.item.id, state: "doing", evidence: ["开工"] })
+  assert.equal(updated.outcome, "updated")
+  assert.equal(getFocus(db, created.item.id)?.state, "doing")
+  assert.equal(new Set([created.item.id, keyed.item.id]).size, 2, "two different things stay two rows")
   db.close()
 })
 

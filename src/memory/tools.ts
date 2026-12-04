@@ -11,10 +11,11 @@ import {
   isFocusKind,
   isFocusState,
   normalizeBlockedRefs,
-  transitionFocus,
-  upsertFocus,
+  writeFocus,
   type FocusEvidence,
   type FocusItem,
+  type FocusWriteOutcome,
+  type UpsertFocusInput,
 } from "./focus.ts"
 import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
@@ -234,6 +235,16 @@ export function renderFocus(item: FocusItem): string {
   return `[${item.state}] ${item.id}${seq} ${item.text.replace(/\s+/g, " ").trim()}`
 }
 
+const FOCUS_SET_SYSTEM_REASON = "focus_set wrote the row"
+
+export function focusSetReply(item: FocusItem, outcome: FocusWriteOutcome | undefined): string {
+  const line = renderFocus(item)
+  if (outcome === "created") return `已新建：${line}`
+  if (outcome === "reused-key") return `已有同 key 的 focus，复用它：${line}`
+  if (outcome === "reused-name") return `已有同名 focus，复用它：${line}`
+  return line
+}
+
 export interface FocusToolOptions {
 
   db: DatabaseSync | undefined
@@ -241,32 +252,35 @@ export interface FocusToolOptions {
   onFocusChange?: (id: string) => void
 }
 
+const FOCUS_SET_DESCRIPTION =
+  "Keep your own focus list — what you are working on right now (at most a few items). " +
+  "Call it with `text` to add an item (state open), or with `id` (and optional `text`/`state`) to move an " +
+  "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
+  "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
+  "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
+  "`parent` links this item to the focus it follows up on: it is the earlier item's id, and the panel shows " +
+  "the chain oldest first. `parent` is a permanent belonging, not a wait: it is independent of `blocked_by`. " +
+  "An evidence entry that is exactly a job id or a proposal id is stored as a {kind,id} reference. " +
+  "`blocked_by` is what the item is waiting on: focus (another item id), job (a job id), proposal (a " +
+  "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp), or " +
+  "condition (a check plus a target: signal, file, http or command). " +
+  "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
+  "`evidence` that unblocked you. " +
+  "`kind` marks a goal container: the scheduler never dispatches a goal that still has unsettled children, " +
+  "and the goal converges by itself once every child is done or dropped. " +
+  "`schedule` makes the item repeat: a standard 5-field cron (分 时 日 月 周, in UTC), a @hourly/@daily/@weekly " +
+  "alias, or `every 30m`. A done item with a schedule re-arms as blocked until the next run. " +
+  "The scheduler hands `text` to the worker that picks this item up, so open it with a declaration of how the " +
+  "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
+  "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
+  "a proposal a human applies. " +
+  "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row "
+  "your key named, or reused the row that already carries those words."
+
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
   return {
     name: "focus_set",
-    description:
-      "Keep your own focus list — what you are working on right now (at most a few items). " +
-      "Call it with `text` to add an item (state open), or with `id` (and optional `text`/`state`) to move an " +
-      "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
-      "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
-      "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
-      "`parent` links this item to the focus it follows up on: it is the earlier item's id, and the panel shows " +
-      "the chain oldest first. `parent` is a permanent belonging, not a wait: it is independent of `blocked_by`. " +
-      "An evidence entry that is exactly a job id or a proposal id is stored as a {kind,id} reference. " +
-      "`blocked_by` is what the item is waiting on: focus (another item id), job (a job id), proposal (a " +
-      "proposal id), user (a note, never clears by itself), signal (a name plus an `until` timestamp), or " +
-      "condition (a check plus a target: signal, file, http or command). " +
-      "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
-      "`evidence` that unblocked you. " +
-      "`kind` marks a goal container: the scheduler never dispatches a goal that still has unsettled children, " +
-      "and the goal converges by itself once every child is done or dropped. " +
-      "`schedule` makes the item repeat: a standard 5-field cron (分 时 日 月 周, in UTC), a @hourly/@daily/@weekly " +
-      "alias, or `every 30m`. A done item with a schedule re-arms as blocked until the next run. " +
-      "The scheduler hands `text` to the worker that picks this item up, so open it with a declaration of how the " +
-      "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
-      "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
-      "a proposal a human applies. " +
-      "It answers with the item it wrote, including its id.",
+    description: FOCUS_SET_DESCRIPTION,
     parameters: schema(
       {
         text: { type: "string", description: "The item's text. Required when creating a new item." },
@@ -418,8 +432,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
               "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)",
           }
         }
-        const write = id !== undefined && id !== "" ? transitionFocus : upsertFocus
-        const item = write(db, {
+        const asked: UpsertFocusInput = {
           ...(id !== undefined && id !== "" ? { id } : {}),
           ...(text !== undefined && text !== "" ? { text } : {}),
           ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
@@ -437,13 +450,19 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
           source: "agent",
+        }
+        const opening = id === undefined || id === ""
+        const written = writeFocus(db, {
+          ...asked,
+          ...(opening ? { system: true, systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
         })
+        const item = written.item
         try {
           opts.onFocusChange?.(item.id)
         } catch (error) {
           process.stderr.write(`ctrl: focus_set change hook failed: ${errorMessage(error)}\n`)
         }
-        return { ok: true, output: renderFocus(item) }
+        return { ok: true, output: focusSetReply(item, written.outcome) }
       } catch (error) {
         return { ok: true, output: `focus_set failed: ${errorMessage(error)}` }
       }

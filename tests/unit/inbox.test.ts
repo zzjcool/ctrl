@@ -6,8 +6,9 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
+import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { NOTIFY_SCRIPT, notifyQuestion, questionNotification } from "../../src/server/notify.ts"
-import { formatFocusLine, getFocus, listFocus, reconcileTickets, resolveRef, staleFocusLines, transitionFocus, WAITING_QUESTION_MAX } from "../../src/memory/focus.ts"
+import { decisionTicketKey, formatFocusLine, getFocus, listFocus, openQuestionTicket, reconcileTickets, resolveRef, staleFocusLines, transitionFocus, WAITING_QUESTION_MAX } from "../../src/memory/focus.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
 import {
   QUESTION_ANSWERED,
@@ -233,6 +234,25 @@ test("asking the same question twice keeps one question and one focus", async ()
   const third = await tool.execute({ question: "要不要现在改这笔预算？" }, context)
   assert.equal(third.ok, true, third.output)
   assert.equal(listQuestions(db, { status: QUESTION_OPEN }).length, 2, "a different question is a new question")
+})
+
+test("a decision ticket carries the question key, and the same question never opens a second row", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const keyed = createQuestion(db, { text: "要不要把侧栏改成单层", key: "rail-nav" })
+    const first = openQuestionTicket(db, keyed)
+    assert.ok(first !== undefined)
+    assert.equal(findFocusByKey(db, decisionTicketKey("rail-nav"))?.id, first.id)
+    const second = openQuestionTicket(db, createQuestion(db, { text: "侧栏的单层导航要不要现在上", key: "rail-nav" }))
+    assert.equal(second?.id, first.id, "the same decision is the same row")
+    assert.equal(listFocus(db, { limit: "all" }).length, 1)
+
+    const plain = createQuestion(db, { text: "没有 key 的问句" })
+    const unkeyed = openQuestionTicket(db, plain)
+    assert.equal(unkeyed?.key, undefined, "a question without a key leaves the ticket unkeyed")
+  } finally {
+    db.close()
+  }
 })
 
 test("a stale decision ticket is not listed as the agent's debt", () => {

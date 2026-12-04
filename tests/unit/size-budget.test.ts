@@ -57,7 +57,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/thinking-block.test.ts::harness", 182],
   ["tests/unit/partial-bubble.test.ts::harness", 176],
   ["src/tools/no-comments.ts::scanJavaScript", 175],
-  ["src/memory/focus.ts::upsertFocus", 127],
+  ["src/memory/focus.ts::upsertFocus", 3],
   ["src/server/heartbeat.ts::createHeartbeat", 160],
   ["src/jobs/attach.ts::attachLiveJobs", 159],
   ["src/cli/index.ts::parseArgs", 154],
@@ -113,7 +113,7 @@ export const GRANDFATHERED_FILE_TOTAL = 32369
 
 export const GRANDFATHERED_FUNCTION_ENTRIES = 60
 
-export const GRANDFATHERED_FUNCTION_TOTAL = 9103
+export const GRANDFATHERED_FUNCTION_TOTAL = 8979
 
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 

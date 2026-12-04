@@ -1,6 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { openMemoryDb } from "../memory/db.ts"
-import { FocusError, getFocus, reconcileTickets, resolveBlocked, transitionFocus } from "../memory/focus.ts"
+import {
+  FocusError,
+  getFocus,
+  reconcileTickets,
+  resolveBlocked,
+  transitionFocus,
+  upsertFocus,
+  writeFocus,
+} from "../memory/focus.ts"
 import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
 import { addMemory, searchMemoriesScored } from "../memory/memories.ts"
 import { createProposal, getProposal } from "../memory/proposals.ts"
@@ -75,8 +83,8 @@ export const RECALL_CORPUS: readonly RecallCorpusEntry[] = [
     query: "transition focus illegal jump review back doing",
   },
   {
-    text: "every state change funnels through transitionFocus and never writes a raw state column",
-    query: "state change funnels transitionFocus raw state column",
+    text: "every focus state change funnels through one guarded writer and never writes a raw state column",
+    query: "focus state change guarded writer raw state column",
   },
   {
     text: "heartbeat daily checkup opens one focus per breached health metric",
@@ -163,6 +171,7 @@ export function runWorkflowChecks(): EvalMetric {
     checkIllegalTransition,
     checkBlockedNeedsRefs,
     checkDependencyUnlock,
+    checkFocusWriteFunnel,
     checkSelfHealReasonFilter,
     checkBoundedSelfHeal,
     checkReconcileKeepsParked,
@@ -249,6 +258,37 @@ function checkIllegalTransition(): boolean {
     } catch (error) {
       return error instanceof FocusError && error.code === "illegal-transition" && getFocus(db, "eval-illegal")?.state === "review"
     }
+  } catch {
+    return false
+  } finally {
+    db.close()
+  }
+}
+
+function checkFocusWriteFunnel(): boolean {
+  const db = openMemoryDb(":memory:")
+  try {
+    transitionFocus(db, {
+      id: "eval-funnel",
+      text: "eval funnel",
+      state: "review",
+      accept: "green",
+      system: true,
+      systemReason: "eval",
+    })
+    try {
+      upsertFocus(db, { text: "eval funnel", state: "doing" })
+      return false
+    } catch (error) {
+      if (!(error instanceof FocusError) || error.code !== "illegal-transition") return false
+    }
+    if (getFocus(db, "eval-funnel")?.state !== "review") return false
+    const reused = writeFocus(db, { text: "eval funnel", state: "open", accept: "green" })
+    if (reused.outcome !== "reused-name" || reused.item.id !== "eval-funnel") return false
+    if (reused.item.state !== "open") return false
+    const keyed = writeFocus(db, { text: "eval keyed", key: "eval-key", state: "open", accept: "green" })
+    const second = writeFocus(db, { text: "eval other", key: "eval-key", state: "open", accept: "green" })
+    return keyed.outcome === "created" && second.outcome === "reused-key" && second.item.id === keyed.item.id
   } catch {
     return false
   } finally {

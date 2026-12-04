@@ -12,6 +12,10 @@ export const DIAGNOSTICS_CHECKUP_SOURCE = "heartbeat"
 
 export const DIAGNOSTICS_CHECKUP_PREFIX = "体检异常"
 
+export function checkupFocusKey(metric: DiagnosticsMetric, day: string): string {
+  return `checkup/${metric}/${day}`
+}
+
 export interface DiagnosticsThresholds {
   minPromptTokensForCache: number
   minCacheHitRate: number
@@ -181,6 +185,7 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
       state: "open",
       accept: checkupAccept(breach),
       evidence: [checkupEvidence(date, breach)],
+      key: checkupFocusKey(breach.metric, date),
       source: DIAGNOSTICS_CHECKUP_SOURCE,
       now,
     })
