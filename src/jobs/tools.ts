@@ -10,6 +10,7 @@ import {
   listFocus,
   openDispatchTicket,
 } from "../memory/focus.ts"
+import type { FocusItem } from "../memory/focus.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
@@ -123,6 +124,26 @@ async function abandonDelegate(
     notes.push(...(await discardDelegateWorktree({ root: isolation.root, worktree: isolation.worktree })))
   }
   return notes.length === 0 ? "" : `\n${notes.join("\n")}`
+}
+
+interface OpenedTicket {
+  ticket?: FocusItem
+  refused?: string
+}
+
+async function openTicketOrAbandon(
+  db: DatabaseSync | undefined,
+  attribution: FocusAttribution,
+  isolation: DelegateIsolation,
+  task: string,
+): Promise<OpenedTicket> {
+  if (db === undefined || attribution.focusId !== undefined) return {}
+  try {
+    return { ticket: openDispatchTicket(db, { task, source: "chat" }) }
+  } catch (error) {
+    const rollback = await abandonDelegate(db, undefined, isolation)
+    return { refused: `the ticket for this dispatch could not be opened: ${errorMessage(error)}${rollback}` }
+  }
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -334,10 +355,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
           const workerTaskText = appendSopsToTask(isolation.task, relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
-          const ticket =
-            attribution.focusId !== undefined || db === undefined
-              ? undefined
-              : openDispatchTicket(db, { task: isolation.task, source: "chat" })
+          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task)
+          if (opened.refused !== undefined) return { ok: false, output: opened.refused }
+          const ticket = opened.ticket
           const ticketFocusId = attribution.focusId ?? ticket?.id
           const reply = runner.delegate(
             {

@@ -1,6 +1,6 @@
 import { normalizeMemoryText } from "./memory-text.ts"
 
-export const FOCUS_KEY_MAX = 60
+export const FOCUS_KEY_MAX = 64
 
 export function focusKeySlug(raw: string): string {
   const slug = normalizeMemoryText(raw)

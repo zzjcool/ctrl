@@ -495,3 +495,43 @@ test("a focus never carries two open questions", async () => {
     h.close()
   }
 })
+
+test("an answer reaches the agent even when the focus sweep cannot finish", async () => {
+  const h = harness()
+  const written: string[] = []
+  const original = process.stderr.write.bind(process.stderr)
+  try {
+    const question = createQuestion(h.db, { text: "要不要现在发版" })
+    const ticket = openQuestionTicket(h.db, question)
+    assert.ok(ticket !== undefined)
+    setQuestionFocus(h.db, question.id, ticket.id)
+    const stuck = transitionFocus(h.db, {
+      id: "foc-stuck",
+      text: "每天都要做的那件事",
+      state: "done",
+      evidence: ["做过一次"],
+      schedule: "every 30m",
+      system: true,
+      systemReason: "test",
+    })
+    h.db.exec(
+      `CREATE TRIGGER foul_focus BEFORE UPDATE ON focus WHEN OLD.id = '${stuck.id}' ` +
+        "BEGIN SELECT RAISE(ABORT, 'the focus table is not writable'); END",
+    )
+    createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    const reply = await call(h, "POST", ["", "questions", question.id, "answer"], { text: "发" })
+    assert.equal(reply.status, 202, JSON.stringify(reply.json))
+    assert.equal(reply.json.question.status, QUESTION_ANSWERED, "the answer is stored")
+    assert.equal(reply.json.started, true, "the turn still starts, so the agent hears the answer")
+    const said = written.join("")
+    assert.ok(said.includes(question.id), `the report names the question: ${said}`)
+    assert.match(said, /could not reconcile its focus/u, said)
+  } finally {
+    process.stderr.write = original
+    h.close()
+  }
+})

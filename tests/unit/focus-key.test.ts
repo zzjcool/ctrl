@@ -1,11 +1,20 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { focusKeySlug } from "../../src/memory/focus-key.ts"
-import { FocusError, getFocus, listFocus, transitionFocus, upsertFocus, writeFocus } from "../../src/memory/focus.ts"
+import { FOCUS_KEY_MAX, focusKeySlug } from "../../src/memory/focus-key.ts"
+import {
+  FocusError,
+  decisionTicketKey,
+  getFocus,
+  listFocus,
+  openQuestionTicket,
+  transitionFocus,
+  upsertFocus,
+  writeFocus,
+} from "../../src/memory/focus.ts"
 import { isDuplicateFocusKey } from "../../src/memory/focus-row.ts"
 import { findFocusByKey, focusIdsBlockedOnQuestion } from "../../src/memory/focus-lookup.ts"
-import { createQuestion, questionNote } from "../../src/memory/questions.ts"
+import { QUESTION_KEY_MAX, createQuestion, questionNote } from "../../src/memory/questions.ts"
 
 function settle(db: ReturnType<typeof openMemoryDb>, id: string): void {
   transitionFocus(db, { id, state: "done", evidence: ["settled"], system: true, systemReason: "test" })
@@ -38,8 +47,11 @@ test("a key another live row already holds is refused, and the refusal names tha
   assert.throws(
     () => upsertFocus(db, { id: other.id, key: "rail-nav" }),
     (error: unknown) =>
-      error instanceof FocusError && error.code === "duplicate-key" && error.message.includes(holder.id),
-    "the caller gets a focus error that names the holder, never the sqlite wording",
+      error instanceof FocusError &&
+      error.code === "duplicate-key" &&
+      error.message.includes(holder.id) &&
+      error.message.includes('focus key "rail-nav" is already held by'),
+    "the caller gets a focus error that names the holder and its key, never the sqlite wording",
   )
   assert.equal(getFocus(db, other.id)?.key, "other", "a refused write changes nothing")
   assert.equal(isDuplicateFocusKey(new Error("UNIQUE constraint failed: index 'focus_key'")), true)
@@ -92,6 +104,22 @@ test("a settled key may be opened again, because the same kind of work recurs", 
   const live = listFocus(db, { limit: "all" }).filter((item) => item.key === "recon" && item.state !== "done")
   assert.equal(live.length, 1, "one live row per key at a time")
   db.close()
+})
+
+test("a settled row that comes back gives up a key a live row already took", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const first = upsertFocus(db, { text: "只读侦察", key: "recon", accept: "报告" })
+    settle(db, first.id)
+    const second = upsertFocus(db, { text: "只读侦察（第二次）", key: "recon", accept: "报告" })
+    const revived = transitionFocus(db, { id: first.id, state: "open" })
+    assert.equal(revived.state, "open", "the previous round is live again")
+    assert.equal(revived.key, undefined, "it releases the key rather than colliding with the live row")
+    assert.equal(getFocus(db, second.id)?.key, "recon", "the live row keeps the key it took")
+    assert.equal(getFocus(db, second.id)?.state, "open")
+  } finally {
+    db.close()
+  }
 })
 
 test("the same key under two parents is two things", () => {
@@ -152,4 +180,30 @@ test("a condition ticket releases itself once the probe says so", async () => {
   reconcileTickets({ db, agentHome: "/nonexistent-cond-home" })
   assert.equal(getFocus(db, "foc-cond")?.state, "open", "the probe is what releases it")
   db.close()
+})
+
+test("a decision ticket keeps the whole question key, so two long keys never share a ticket", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const base = "a".repeat(58)
+    const first = createQuestion(db, { text: "第一个问题", key: `${base}xy` })
+    const second = createQuestion(db, { text: "第二个问题", key: `${base}zw` })
+    assert.equal(first.key?.length, QUESTION_KEY_MAX, "the question key uses its whole budget")
+    assert.notEqual(first.key, second.key, "the two keys differ only in their last two characters")
+    const ticketKey = focusKeySlug(decisionTicketKey(first.key ?? ""))
+    assert.ok(ticketKey.length <= FOCUS_KEY_MAX, `a decision key is ${ticketKey.length} chars, budget ${FOCUS_KEY_MAX}`)
+    assert.equal(ticketKey.slice(-2), "xy", "the slug keeps the last characters of the question key, never cuts them")
+    assert.notEqual(
+      focusKeySlug(decisionTicketKey(second.key ?? "")),
+      ticketKey,
+      "two question keys that differ only at their end stay two focus keys",
+    )
+    const a = openQuestionTicket(db, first)
+    const b = openQuestionTicket(db, second)
+    assert.ok(a !== undefined && b !== undefined)
+    assert.notEqual(a.id, b.id, "two different question keys are two tickets, never one shared row")
+    assert.notEqual(a.key, b.key)
+  } finally {
+    db.close()
+  }
 })

@@ -244,16 +244,18 @@ export function renderFocus(item: FocusItem): string {
 
 const FOCUS_SET_SYSTEM_REASON = "focus_set wrote the row"
 
-export function focusSetReply(item: FocusItem, outcome: FocusWriteOutcome | undefined, key?: string): string {
+export function focusSetReply(
+  item: FocusItem,
+  outcome: FocusWriteOutcome | undefined,
+  changed: readonly string[] = [],
+): string {
   const line = renderFocus(item)
   if (outcome === "created") return `已新建：${line}`
-  if (outcome === "reused-key") {
-    return `已有同 key 的 focus，没有新建：${line}；要改它就带上这个 id。`
-  }
+  const edit = changed.length === 0 ? "这一笔没有改动" : `这一笔改了 ${changed.join("、")}`
+  if (outcome === "reused-key") return `已有同 key 的 focus，没有新建，${edit}：${line}；要改它就带上这个 id。`
   if (outcome === "reused-name") {
-    return `已有同名 focus，没有新建：${line}；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。`
+    return `已有同名 focus，没有新建，${edit}：${line}；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。`
   }
-  void key
   return line
 }
 
@@ -483,7 +485,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         } catch (error) {
           process.stderr.write(`ctrl: focus_set change hook failed: ${errorMessage(error)}\n`)
         }
-        return { ok: true, output: focusSetReply(item, written.outcome, key) }
+        return { ok: true, output: focusSetReply(item, written.outcome, written.changed) }
       } catch (error) {
         return { ok: true, output: `focus_set failed: ${errorMessage(error)}` }
       }
@@ -507,7 +509,8 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
     parallel: true,
     description:
       "Read the focus list you already hold: every item with its id, key, state, text, age, why, accept and what it " +
-      "waits on. Call it before you open an item or ask a question, so the work that is already there answers first. " +
+      "waits on. Reach for it when you are not sure this work is already open: a focus_set that repeats its key " +
+      "answers the same question without the round trip. " +
       "One line per item: id key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]. " +
       "`state` keeps one state (default: every item that is not done or dropped), `key` keeps one key, and `limit` " +
       "caps the rows.",

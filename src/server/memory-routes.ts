@@ -167,7 +167,7 @@ async function handleQuestions(
     const withdrawn = withdrawQuestion(db, { id, reason })
     if (withdrawn === undefined) throw new HttpError(404, `question ${id} is not open`)
     dropQuestionFocus(db, withdrawn)
-    reconcileTickets({ db, agentHome: ctx.agentHome })
+    reconcileQuestionFocus(db, ctx.agentHome, id)
     notifyScheduler(ctx, "focus")
     const started = tellAgentQuestionClosed(ctx, withdrawn)
     sendJson(response, 200, { question: questionView(withdrawn), started })
@@ -178,12 +178,22 @@ async function handleQuestions(
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
   const answered = answerQuestion(db, { id, answer: text })
   if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
-  reconcileTickets({ db, agentHome: ctx.agentHome })
+  reconcileQuestionFocus(db, ctx.agentHome, id)
   notifyScheduler(ctx, "focus")
   const message = formatAnswerMessage(answered, text)
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
   sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
+}
+
+function reconcileQuestionFocus(db: DatabaseSync, agentHome: string, questionId: string): void {
+  try {
+    reconcileTickets({ db, agentHome })
+  } catch (error) {
+    process.stderr.write(
+      `ctrl: question ${questionId} could not reconcile its focus: ${errorMessage(error)} — the answer is stored and still goes to the agent\n`,
+    )
+  }
 }
 
 function tellAgentQuestionClosed(ctx: AppContext, question: Question): boolean {

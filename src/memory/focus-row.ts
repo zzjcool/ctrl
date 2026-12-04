@@ -20,6 +20,7 @@ export interface FocusRowInput {
   parentProposalId: string | null
   kind: string | null
   schedule: string | null
+  releaseKey?: boolean
 }
 
 export function blockedByJson(refs: BlockedRef[]): string | null {
@@ -101,7 +102,7 @@ export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     "reason = ?",
     "blocked_by = ?",
     "parent = ?",
-    "key = COALESCE(?, key)",
+    "key = CASE WHEN ? THEN NULL ELSE COALESCE(?, key) END",
     "dispatch_kind = COALESCE(?, dispatch_kind)",
     "repo = COALESCE(?, repo)",
     "kind = COALESCE(?, kind)",
@@ -119,6 +120,7 @@ export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     row.reason,
     row.blockedBy,
     row.parent,
+    row.releaseKey === true ? 1 : 0,
     row.key,
     row.dispatchKind,
     row.repo,

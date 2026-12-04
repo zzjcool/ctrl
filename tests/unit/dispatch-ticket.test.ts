@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -497,6 +497,114 @@ test("the ticket text is the first task line, cut at 200 characters", () => {
   assert.equal(ticketText("\n\n第一行\n第二行"), "第一行")
   assert.equal(ticketText("   "), "")
   assert.equal(ticketText("字".repeat(500)).length, 200)
+})
+
+test("a review item is claimed, ticketed and dispatched instead of refused", async () => {
+  const home = scratchDir("ctrl-ticket-review-")
+  const repo = gitRepo()
+  const db = openMemoryDb(":memory:")
+  const runner = fakeRunner()
+  try {
+    upsertFocus(db, { id: "foc-review", text: "复核过的活再派一遍", state: "review" })
+    assert.equal(
+      claimTicketForDispatch(db, { focusId: "foc-review" })?.state,
+      "doing",
+      "review is pumpable, so its claim lands instead of being refused",
+    )
+    releaseTicketClaim(db, { focusId: "foc-review", previous: "review" })
+    assert.equal(getFocus(db, "foc-review")?.state, "review", "a dispatch that never starts hands the review state back")
+
+    upsertFocus(db, { id: "foc-review-twin", text: "复核第二条", state: "review" })
+    const ticket = openDispatchTicket(db, { task: "复核第二条", source: "chat" })
+    assert.equal(ticket.id, "foc-review-twin", "the review twin becomes the ticket instead of a second row")
+    assert.equal(ticket.state, "doing")
+
+    const dispatch = createSchedulerDispatch({
+      runner: runner as unknown as JobRunner,
+      agentHome: home,
+      workspace: repo,
+      db,
+    })
+    assert.equal(
+      await dispatch("foc-review", "复核过的活再派一遍\n\n任务书正文", "delegate"),
+      JOB_ID,
+      "the pump dispatches a review item",
+    )
+    assert.equal(getFocus(db, "foc-review")?.state, "doing")
+    assert.equal(runner.calls.at(-1)?.focusId, "foc-review")
+  } finally {
+    db.close()
+  }
+})
+
+test("a self_edit on a review twin moves that twin to doing instead of being refused", async () => {
+  const home = scratchDir("ctrl-ticket-selfedit-review-")
+  const db = openMemoryDb(":memory:")
+  const gate = { activeJobId: () => JOB_ID }
+  const outer: ToolSpec = {
+    name: "self_edit",
+    description: "test double",
+    parameters: { type: "object", properties: {}, required: [] },
+    execute: async () => ({ ok: true, output: "started" }),
+  }
+  try {
+    upsertFocus(db, { text: "把 focus 做成派单的唯一真相", state: "review" })
+    const wrapped = withSelfEditTicket(outer, { gate: gate as never, agentHome: home, db })
+    const result = await wrapped.execute({ task: "把 focus 做成派单的唯一真相" }, jobContext(home))
+    assert.equal(result.ok, true, String(result.output))
+    const items = listFocus(db, { includeDone: true })
+    assert.equal(items.length, 1, "the review twin is the ticket, not a second row")
+    assert.equal(items[0]?.state, "doing", "the twin moved to doing instead of the dispatch being refused")
+  } finally {
+    db.close()
+  }
+})
+
+test("a delegate on a review twin moves that twin to doing instead of being refused", async () => {
+  const home = scratchDir("ctrl-ticket-delegate-review-")
+  const work = scratchDir("ctrl-ticket-work-review-")
+  const db = openMemoryDb(":memory:")
+  const runner = fakeRunner()
+  try {
+    upsertFocus(db, { id: "foc-review-delegate", text: "只读：复核 delegate 的派单路径", state: "review" })
+    const tool = delegateTool(runner, db, home)
+    const result = await tool.execute(
+      { task: "只读：复核 delegate 的派单路径", wait: 0, worktree: "off" },
+      jobContext(work),
+    )
+    assert.equal(result.ok, true, String(result.output))
+    assert.equal(getFocus(db, "foc-review-delegate")?.state, "doing")
+    assert.equal(runner.calls[0]?.focusId, "foc-review-delegate", "the job carries the review twin")
+    assert.equal(listFocus(db, { includeDone: true }).length, 1, "no second ticket is opened")
+  } finally {
+    db.close()
+  }
+})
+
+test("a ticket that cannot be opened discards the worktree the delegate already made", async () => {
+  const home = scratchDir("ctrl-ticket-leak-")
+  const repo = gitRepo()
+  const db = openMemoryDb(":memory:")
+  const runner = fakeRunner()
+  try {
+    db.exec(
+      "CREATE TRIGGER focus_not_writable BEFORE INSERT ON focus WHEN NEW.state = 'doing' " +
+        "BEGIN SELECT RAISE(ABORT, 'the focus table is not writable'); END",
+    )
+    const tool = delegateTool(runner, db, home)
+    const result = await tool.execute({ task: "只读：看一眼 README", wait: 0 }, jobContext(repo))
+    assert.equal(result.ok, false, String(result.output))
+    assert.match(String(result.output), /the focus table is not writable/u, String(result.output))
+    assert.equal(runner.calls.length, 0, "no worker starts without a ticket")
+    const root = path.join(home, "worktrees", "delegate")
+    assert.deepEqual(
+      existsSync(root) ? readdirSync(root) : [],
+      [],
+      "the worktree the delegate already opened is discarded, not leaked",
+    )
+  } finally {
+    db.close()
+  }
 })
 
 test("a dispatch ticket that lands on a parked twin moves it and keeps its last park note", () => {

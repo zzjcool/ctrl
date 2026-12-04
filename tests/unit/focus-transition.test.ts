@@ -149,7 +149,7 @@ test("a twin reuse cannot skip the transition table", () => {
   const opened = db()
   try {
     review(opened)
-    const skipped = codeOf(() => upsertFocus(opened, { text: "活干完了等复核", state: "doing" }))
+    const skipped = codeOf(() => upsertFocusStrict(opened, { text: "活干完了等复核", state: "doing" }))
     assert.equal(skipped.code, "illegal-transition", skipped.message)
     assert.match(String(skipped.message), /from review to doing/u)
     assert.equal(getFocus(opened, "foc-review")?.state, "review", "the refused write leaves the twin where it was")
@@ -159,15 +159,17 @@ test("a twin reuse cannot skip the transition table", () => {
   }
 })
 
-test("focus_set cannot walk a twin past the table either", async () => {
+test("focus_set cannot walk a settled row past the table either", async () => {
   const opened = db()
   try {
     review(opened)
     const tool = createFocusSetTool({ db: opened })
-    const skipped = await tool.execute({ text: " 活干完了等复核 ", state: "doing" }, context)
-    assert.match(String(skipped.output), /cannot move focus foc-review from review to doing/u, String(skipped.output))
-    assert.equal(getFocus(opened, "foc-review")?.state, "review")
-    assert.equal(listFocus(opened, { limit: "all" }).length, 1)
+    const done = await tool.execute({ id: "foc-review", state: "done", evidence: ["npm test 全绿"] }, context)
+    assert.match(String(done.output), /^\[done\] /u, done.output)
+    const skipped = await tool.execute({ id: "foc-review", state: "doing", evidence: ["再来一次"] }, context)
+    assert.match(String(skipped.output), /cannot move focus foc-review from done to doing/u, String(skipped.output))
+    assert.equal(getFocus(opened, "foc-review")?.state, "done")
+    assert.equal(listFocus(opened, { limit: "all", includeDone: true }).length, 1, "no second row was opened either")
   } finally {
     opened.close()
   }
@@ -186,7 +188,8 @@ test("every state-changing path in focus.ts and focus_set goes through the one g
   for (const name of ["completeFocus", "settleDispatchTicket", "settleDeadDependencies", "writeReconciledTicket"]) {
     assert.match(body(name), /transitionFocus\(/u, `${name} must go through transitionFocus`)
   }
-  assert.match(body("reconcileTickets"), /writeReconciledTicket\(/u, "reconcileTickets writes through the same funnel")
+  assert.match(body("reconcileTicketRow"), /writeReconciledTicket\(/u, "the row reconciler writes through the same funnel")
+  assert.match(body("reconcileTickets"), /reconcileTicketRow\(/u, "reconcileTickets hands every row to the reconciler")
   assert.match(tools, /writeFocus/u, "focus_set routes its writes through the funnel")
   assert.equal(tools.includes("upsertFocus"), false, "focus_set never reaches around the funnel")
   assert.equal(source.includes("UPDATE focus SET state"), false, "no raw state write is left in focus.ts")

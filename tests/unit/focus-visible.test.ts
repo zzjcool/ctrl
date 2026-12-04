@@ -6,6 +6,7 @@ import {
   completeFocus,
   formatFocusLine,
   getFocus,
+  listFocus,
   transitionFocus,
   upsertFocus,
   type FocusItem,
@@ -42,16 +43,40 @@ test("the focus_set reply tells a new item apart from one that was already there
   assert.equal(focusSetReply(item, "updated"), "[open] foc-1 改侧栏")
   assert.equal(
     focusSetReply({ ...item, key: "rail-nav" }, "reused-key"),
-    "已有同 key 的 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id。",
+    "已有同 key 的 focus，没有新建，这一笔没有改动：[open] foc-1 改侧栏；要改它就带上这个 id。",
   )
   assert.equal(
-    focusSetReply(item, "reused-key", "rail-nav"),
-    "已有同 key 的 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id。",
+    focusSetReply({ ...item, key: "rail-nav", state: "doing" }, "reused-key", ["state", "evidence"]),
+    "已有同 key 的 focus，没有新建，这一笔改了 state、evidence：[doing] foc-1 改侧栏；要改它就带上这个 id。",
+    "a hit that moved the row says what it changed",
   )
   assert.equal(
     focusSetReply(item, "reused-name"),
-    "已有同名 focus，没有新建：[open] foc-1 改侧栏；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。",
+    "已有同名 focus，没有新建，这一笔没有改动：[open] foc-1 改侧栏；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。",
   )
+  assert.equal(
+    focusSetReply({ ...item, state: "doing" }, "reused-name", ["state"]),
+    "已有同名 focus，没有新建，这一笔改了 state：[doing] foc-1 改侧栏；要改它就带上这个 id，或者给它一个 key 表明这是另一件事。",
+  )
+})
+
+test("focus_set says which fields this call changed, not only that the row was already there", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createFocusSetTool({ db })
+    const created = await tool.execute({ text: "改侧栏" }, CONTEXT)
+    assert.match(String(created.output), /^已新建：/u, String(created.output))
+    const same = await tool.execute({ text: "改侧栏" }, CONTEXT)
+    assert.match(String(same.output), /没有新建，这一笔没有改动/u, String(same.output))
+    const moved = await tool.execute({ text: "改侧栏", state: "doing", evidence: ["动工了"] }, CONTEXT)
+    assert.match(String(moved.output), /没有新建，这一笔改了 state、evidence/u, String(moved.output))
+    assert.match(String(moved.output), /\[doing\]/u, String(moved.output))
+    const row = listFocus(db, { limit: "all" })[0]
+    assert.equal(row?.state, "doing", "the receipt describes the row it wrote")
+    assert.deepEqual(row?.evidence, ["动工了"])
+  } finally {
+    db.close()
+  }
 })
 
 test("focus_set offers key as the way to name one piece of work and reserves id for updates", () => {
@@ -111,10 +136,16 @@ test("a blocked prompt line carries why, squeezed to one line and capped", () =>
     "- [blocked] foc-b 发版（0-1d, no evidence） why=依赖 job 2026 run 等你确认",
     "the why reaches the prompt as a single line",
   )
+  assert.equal(BLOCKED_WHY_LINE_MAX, 40, "the why is clipped at 40 characters, so the row count wins over the field")
   const long: FocusItem = { ...blocked, why: "等".repeat(BLOCKED_WHY_LINE_MAX + 20) }
   assert.ok(
     formatFocusLine(long, NOW).endsWith(` why=${"等".repeat(BLOCKED_WHY_LINE_MAX)}…`),
     formatFocusLine(long, NOW),
+  )
+  assert.equal(
+    focusLineId(formatFocusLine(long, NOW)),
+    "foc-b",
+    "a clipped why still reads back as one focus row, so the omission line can name it",
   )
   const quiet: FocusItem = { ...blocked, why: undefined }
   assert.equal(formatFocusLine(quiet, NOW).includes("why="), false, "a blocked row with no why adds nothing")

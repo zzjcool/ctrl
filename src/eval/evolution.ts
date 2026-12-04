@@ -276,13 +276,23 @@ function checkFocusWriteFunnel(): boolean {
       system: true,
       systemReason: "eval",
     })
+    const claimed = upsertFocus(db, { text: "eval funnel", state: "doing", evidence: ["eval claim"] })
+    if (claimed.id !== "eval-funnel" || claimed.state !== "doing") return false
+    transitionFocus(db, {
+      id: "eval-agent",
+      text: "eval agent",
+      state: "review",
+      accept: "green",
+      system: true,
+      systemReason: "eval",
+    })
     try {
-      upsertFocus(db, { text: "eval funnel", state: "doing" })
+      transitionFocus(db, { id: "eval-agent", state: "doing", evidence: ["eval again"] })
       return false
     } catch (error) {
       if (!(error instanceof FocusError) || error.code !== "illegal-transition") return false
     }
-    if (getFocus(db, "eval-funnel")?.state !== "review") return false
+    if (getFocus(db, "eval-agent")?.state !== "review") return false
     const reused = writeFocus(db, { text: "eval funnel", state: "open", accept: "green" })
     if (reused.outcome !== "reused-name" || reused.item.id !== "eval-funnel") return false
     if (reused.item.state !== "open") return false

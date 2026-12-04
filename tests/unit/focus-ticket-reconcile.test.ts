@@ -8,6 +8,7 @@ import { LOG_FILENAME, writeJobMeta } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   getFocus,
+  transitionFocus,
   reconcileTickets,
   upsertFocus,
 } from "../../src/memory/focus.ts"
@@ -375,6 +376,96 @@ test("focus_set never stores a blocked ticket without a why", async () => {
     assert.match(why, new RegExp(CLEAN, "u"))
     assert.match(why, /exit=0/u)
   } finally {
+    h.close()
+  }
+})
+
+test("a row that re-arms gives up a key another live row already took", () => {
+  const h = bench()
+  const now = new Date(NOW)
+  try {
+    const first = upsertFocus(h.db, {
+      text: "站会",
+      key: "standup",
+      schedule: "every 30m",
+      state: "open",
+      accept: "开完",
+      now,
+    })
+    transitionFocus(h.db, { id: first.id, state: "done", evidence: ["开完了"], system: true, systemReason: "test", now })
+    const second = upsertFocus(h.db, { text: "再开一次", key: "standup", accept: "开完", now })
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW + 60_000) })
+    assert.deepEqual(
+      result.changed.map((entry) => [entry.id, entry.rule]),
+      [[first.id, "schedule-rearm"]],
+      "the sweep re-arms instead of throwing a duplicate key out",
+    )
+    const rearmed = getFocus(h.db, first.id)
+    assert.equal(rearmed?.state, "blocked", "the row repeats as blocked, waiting on its signal")
+    assert.equal(rearmed?.key, undefined, "the previous round releases the key: the live row is the key now")
+    assert.equal(rearmed?.schedule, "every 30m", "the schedule stays on the row that repeats")
+    assert.equal(getFocus(h.db, second.id)?.key, "standup", "the live row keeps its key")
+    assert.equal(getFocus(h.db, second.id)?.state, "open", "the live row is otherwise untouched")
+    assert.equal(
+      (h.db.prepare("SELECT count(*) AS n FROM focus WHERE key = 'standup' AND state <> 'done'").get() as { n: number }).n,
+      1,
+      "one live row per key survives the re-arm",
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("a row the sweep cannot write is reported and never stops the rest of the pass", () => {
+  const h = bench()
+  const now = new Date(NOW)
+  const written: string[] = []
+  const original = process.stderr.write.bind(process.stderr)
+  try {
+    const poison = upsertFocus(h.db, {
+      text: "有毒的定时项",
+      key: "poison",
+      schedule: "every 30m",
+      state: "open",
+      accept: "跑一次",
+      now,
+    })
+    transitionFocus(h.db, { id: poison.id, state: "done", evidence: ["跑过"], system: true, systemReason: "test", now })
+    h.db.exec(
+      `CREATE TRIGGER poison_focus BEFORE UPDATE ON focus WHEN OLD.id = '${poison.id}' ` +
+        "BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: focus.key'); END",
+    )
+    const sibling = upsertFocus(h.db, {
+      text: "正常的定时项",
+      key: "fine",
+      schedule: "every 30m",
+      state: "open",
+      accept: "跑一次",
+      now,
+    })
+    transitionFocus(h.db, { id: sibling.id, state: "done", evidence: ["跑过"], system: true, systemReason: "test", now })
+    const goal = upsertFocus(h.db, { text: "收尾的目标", kind: "goal", now })
+    upsertFocus(h.db, { text: "做完了的子任务", parent: goal.id, state: "done", evidence: ["done"], now })
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW + 60_000) })
+    assert.deepEqual(
+      result.changed.map((entry) => [entry.id, entry.rule]),
+      [
+        [sibling.id, "schedule-rearm"],
+        [goal.id, "goal-settled"],
+      ],
+      "the sibling behind the poisoned row still re-arms and the goal behind the re-arm still settles",
+    )
+    assert.equal(getFocus(h.db, poison.id)?.state, "done", "the row that could not be written keeps its state")
+    const said = written.join("")
+    assert.ok(said.includes(poison.id), `the report names the ticket: ${said}`)
+    assert.ok(said.includes("key=poison"), `the report names the key: ${said}`)
+    assert.match(said, /could not reconcile/u)
+  } finally {
+    process.stderr.write = original
     h.close()
   }
 })

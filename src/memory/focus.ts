@@ -74,7 +74,7 @@ export const FOCUS_EVIDENCE_MAX_CHARS = 40
 
 export const WAITING_QUESTION_MAX = 60
 
-export const BLOCKED_WHY_LINE_MAX = 80
+export const BLOCKED_WHY_LINE_MAX = 40
 
 export const FOCUS_DISPATCH_KINDS = ["delegate", "self-edit"] as const
 export type FocusDispatchKind = (typeof FOCUS_DISPATCH_KINDS)[number]
@@ -127,7 +127,7 @@ export const SYSTEM_FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "done", "dropped"],
   doing: ["review", "blocked", "open", "done", "dropped"],
   blocked: ["doing", "review", "open", "done", "dropped"],
-  review: ["done", "open", "blocked", "dropped"],
+  review: ["doing", "done", "open", "blocked", "dropped"],
   done: ["open", "review", "blocked"],
   dropped: ["open", "done"],
 }
@@ -934,45 +934,14 @@ export function reconcileTickets(input: TicketReconcileInput): TicketReconcileRe
   for (let pass = 0; pass < RECONCILE_PASSES; pass += 1) {
     let touched = 0
     for (const item of unsettledFocus(db)) {
-      if (item.state === "doing") {
-        const settled = reconcileExitedTicket(db, agentHome, item, now)
-        if (settled !== undefined) {
-          touched += 1
-          changed.push(settled)
-        }
-        continue
-      }
-      if (item.state !== "blocked") continue
-      const refs = item.blockedBy ?? []
-      const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
-      const jobs = refs.flatMap((ref) => (ref.kind === "job" ? [readJobRef(agentHome, ref.id)] : []))
-      const target = blockedTicketTarget({ refs, resolved, jobs, kind: item.kind })
-      if (target === "done") {
-        const succeeded = jobs.filter((reading) => reading.outcome === "succeeded")
-        const evidence = mergeTicketEvidence(item.evidence, [
-          ...refs.filter((ref) => ref.kind === "job").map((ref) => ({ kind: "job" as const, id: ref.id })),
-          ...succeeded.map(() => "exit=0"),
-        ])
-        if (writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) {
-          touched += 1
-          changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "done" })
-        }
-        continue
-      }
-      if (target === "open") {
-        const evidence = mergeTicketEvidence(item.evidence, ["dependencies met"])
-        if (writeReconciledTicket(db, item, { state: "open", why: null, evidence }, now)) {
-          touched += 1
-          changed.push({ id: item.id, rule: "dependencies-met", from: item.state, to: "open" })
-        }
-        continue
-      }
-      if (cleanFocusField(item.why) !== undefined) continue
-      const note = blockedWhyNote(source, refs, now.getTime())
-      if (writeReconciledTicket(db, item, { state: "blocked", why: note, evidence: item.evidence ?? [] }, now)) {
-        whyFilled += 1
+      try {
+        const settled = reconcileTicketRow(db, item, source, agentHome, now)
+        if (settled === undefined) continue
         touched += 1
-        changed.push({ id: item.id, rule: "why-filled", from: "blocked", to: "blocked" })
+        if (settled.whyFilled === true) whyFilled += 1
+        changed.push(settled.change)
+      } catch (error) {
+        absorbDuplicateKey(item, error)
       }
     }
     changed.push(...rearmScheduledFocus(db, now))
@@ -981,6 +950,64 @@ export function reconcileTickets(input: TicketReconcileInput): TicketReconcileRe
     if (touched === 0 && goals.length === 0) break
   }
   return { changed, whyFilled }
+}
+
+function absorbDuplicateKey(item: FocusItem, error: unknown): void {
+  if (!(error instanceof FocusError) || error.code !== "duplicate-key") throw error
+  process.stderr.write(`ctrl: focus ${item.id} key=${item.key ?? "-"} could not reconcile: ${error.message}\n`)
+}
+
+function writeOrAbsorb(item: FocusItem, write: () => void): boolean {
+  try {
+    write()
+    return true
+  } catch (error) {
+    absorbDuplicateKey(item, error)
+    return false
+  }
+}
+
+interface ReconciledRow {
+  change: TicketReconcileChange
+  whyFilled?: true
+}
+
+function reconcileTicketRow(
+  db: DatabaseSync,
+  item: FocusItem,
+  source: RefContext,
+  agentHome: string,
+  now: Date,
+): ReconciledRow | undefined {
+  if (item.state === "doing") {
+    const settled = reconcileExitedTicket(db, agentHome, item, now)
+    return settled === undefined ? undefined : { change: settled }
+  }
+  if (item.state !== "blocked") return undefined
+  const refs = item.blockedBy ?? []
+  const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
+  const jobs = refs.flatMap((ref) => (ref.kind === "job" ? [readJobRef(agentHome, ref.id)] : []))
+  const target = blockedTicketTarget({ refs, resolved, jobs, kind: item.kind })
+  if (target === "done") {
+    const succeeded = jobs.filter((reading) => reading.outcome === "succeeded")
+    const evidence = mergeTicketEvidence(item.evidence, [
+      ...refs.filter((ref) => ref.kind === "job").map((ref) => ({ kind: "job" as const, id: ref.id })),
+      ...succeeded.map(() => "exit=0"),
+    ])
+    if (!writeReconciledTicket(db, item, { state: "done", why: null, evidence }, now)) return undefined
+    return { change: { id: item.id, rule: "dependencies-met", from: item.state, to: "done" } }
+  }
+  if (target === "open") {
+    const evidence = mergeTicketEvidence(item.evidence, ["dependencies met"])
+    if (!writeReconciledTicket(db, item, { state: "open", why: null, evidence }, now)) return undefined
+    return { change: { id: item.id, rule: "dependencies-met", from: item.state, to: "open" } }
+  }
+  if (cleanFocusField(item.why) !== undefined) return undefined
+  const note = blockedWhyNote(source, refs, now.getTime())
+  if (!writeReconciledTicket(db, item, { state: "blocked", why: note, evidence: item.evidence ?? [] }, now)) {
+    return undefined
+  }
+  return { change: { id: item.id, rule: "why-filled", from: "blocked", to: "blocked" }, whyFilled: true }
 }
 
 function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
@@ -995,16 +1022,18 @@ function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange
     const nextRunAt = nextScheduleAt(schedule, now.getTime())
     if (nextRunAt === undefined) continue
     const until = new Date(nextRunAt).toISOString()
-    transitionFocus(db, {
-      id: item.id,
-      state: "blocked",
-      why: `定时重臂：下次 ${until}`,
-      blockedBy: [{ kind: "signal", name: SCHEDULE_SIGNAL_NAME, until }],
-      system: true,
-      systemReason: SCHEDULE_REARM_REASON,
-      now,
-    })
-    changes.push({ id: item.id, rule: "schedule-rearm", from: "done", to: "blocked" })
+    const armed = writeOrAbsorb(item, () =>
+      transitionFocus(db, {
+        id: item.id,
+        state: "blocked",
+        why: `定时重臂：下次 ${until}`,
+        blockedBy: [{ kind: "signal", name: SCHEDULE_SIGNAL_NAME, until }],
+        system: true,
+        systemReason: SCHEDULE_REARM_REASON,
+        now,
+      }),
+    )
+    if (armed) changes.push({ id: item.id, rule: "schedule-rearm", from: "done", to: "blocked" })
   }
   return changes
 }
@@ -1023,31 +1052,35 @@ function settleGoalFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
     if (!states.every((state) => isSettledFocusState(state))) continue
     const done = states.filter((state) => state === "done").length
     if (done > 0) {
-      transitionFocus(db, {
-        id: goal.id,
-        state: "review",
-        evidence: [`children ${done}/${states.length} done`],
-        system: true,
-        systemReason: GOAL_SETTLED_REASON,
-        now,
-      })
-      changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "review" })
+      const settled = writeOrAbsorb(goal, () =>
+        transitionFocus(db, {
+          id: goal.id,
+          state: "review",
+          evidence: [`children ${done}/${states.length} done`],
+          system: true,
+          systemReason: GOAL_SETTLED_REASON,
+          now,
+        }),
+      )
+      if (settled) changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "review" })
       continue
     }
     const alreadyParked =
       goal.state === "blocked" &&
       (goal.blockedBy ?? []).some((ref) => ref.kind === "user" && ref.note === GOAL_CHILD_DROPPED_NOTE)
     if (alreadyParked) continue
-    transitionFocus(db, {
-      id: goal.id,
-      state: "blocked",
-      why: GOAL_CHILD_DROPPED_WHY,
-      blockedBy: [{ kind: "user", note: GOAL_CHILD_DROPPED_NOTE }],
-      system: true,
-      systemReason: GOAL_SETTLED_REASON,
-      now,
-    })
-    changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "blocked" })
+    const parked = writeOrAbsorb(goal, () =>
+      transitionFocus(db, {
+        id: goal.id,
+        state: "blocked",
+        why: GOAL_CHILD_DROPPED_WHY,
+        blockedBy: [{ kind: "user", note: GOAL_CHILD_DROPPED_NOTE }],
+        system: true,
+        systemReason: GOAL_SETTLED_REASON,
+        now,
+      }),
+    )
+    if (parked) changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "blocked" })
   }
   return changes
 }
@@ -1273,6 +1306,7 @@ export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusIte
 export interface FocusWriteResult {
   item: FocusItem
   outcome: FocusWriteOutcome
+  changed: string[]
 }
 
 interface FocusWritePlan {
@@ -1323,8 +1357,12 @@ function focusKeyHolder(db: DatabaseSync, key: string | null, parent: string | u
 }
 
 function duplicateKeyError(db: DatabaseSync, key: string | null, parent: string | undefined): FocusError {
-  const holder = focusKeyHolder(db, key, parent) ?? "another live row"
-  return new FocusError("duplicate-key", `focus key "${key ?? ""}" is already held by ${holder}`, "key")
+  const holder = findKeyedFocus(db, key, parent)
+  if (holder !== undefined) {
+    return new FocusError("duplicate-key", `focus key "${holder.key ?? ""}" is already held by ${holder.id}`, "key")
+  }
+  const label = key === null || key === "" ? "this focus key" : `focus key "${key}"`
+  return new FocusError("duplicate-key", `${label} is already held by another live row`, "key")
 }
 
 interface ExistingFocusWrite {
@@ -1352,8 +1390,12 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
   assertNoFocusCycle(db, target.id, refs)
   assertFocusParent(db, target.id, args.parent)
   const scope = args.parent ?? target.parent
-  const holder = focusKeyHolder(db, plan.key, scope)
-  if (holder !== undefined && holder !== target.id) throw duplicateKeyError(db, plan.key, scope)
+  const nextKey = plan.outcome === "updated" || target.key === undefined ? plan.key : null
+  const carried = nextKey ?? target.key ?? null
+  const holder = focusKeyHolder(db, carried, scope)
+  const revives = isSettledFocusState(target.state) && !isSettledFocusState(state)
+  const releasing = revives && holder !== undefined && holder !== target.id
+  if (holder !== undefined && holder !== target.id && !releasing) throw duplicateKeyError(db, carried, scope)
   const merging = args.clearBlockedBy || plan.outcome !== "updated"
   const evidence = merging
     ? evidenceJson(mergeTicketEvidence(target.evidence, args.evidence ?? []))
@@ -1381,7 +1423,8 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     reason: mergeFocusField(args.reason, target.reason),
     blockedBy: blockedByJson(refs),
     parent: args.parent ?? target.parent ?? null,
-    key: plan.outcome === "updated" || target.key === undefined ? plan.key : null,
+    key: nextKey,
+    releaseKey: releasing,
     dispatchKind: inputDispatchKind(input),
     repo: cleanFocusField(input.repo) ?? null,
     parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
@@ -1456,11 +1499,29 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
             clearWhy,
             now,
           })
-    return { item, outcome: plan.outcome }
+    return { item, outcome: plan.outcome, changed: existing === undefined ? [] : focusFieldDiff(existing, item) }
   } catch (error) {
     if (!isDuplicateFocusKey(error)) throw error
     throw duplicateKeyError(db, key, parent)
   }
+}
+
+function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
+  const changed: string[] = []
+  if (before.text !== after.text) changed.push("text")
+  if (before.state !== after.state) changed.push("state")
+  if (before.accept !== after.accept) changed.push("accept")
+  if (before.why !== after.why) changed.push("why")
+  if (before.reason !== after.reason) changed.push("reason")
+  if (before.key !== after.key) changed.push("key")
+  if (before.parent !== after.parent) changed.push("parent")
+  if (before.kind !== after.kind) changed.push("kind")
+  if (before.dispatchKind !== after.dispatchKind) changed.push("dispatch_kind")
+  if (before.repo !== after.repo) changed.push("repo")
+  if (before.schedule !== after.schedule) changed.push("schedule")
+  if (evidenceJson(before.evidence ?? []) !== evidenceJson(after.evidence ?? [])) changed.push("evidence")
+  if (blockedByJson(before.blockedBy ?? []) !== blockedByJson(after.blockedBy ?? [])) changed.push("blocked_by")
+  return changed
 }
 
 export interface TransitionFocusInput extends UpsertFocusInput {

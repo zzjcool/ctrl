@@ -930,3 +930,21 @@ client never sends a directory, a `..` or an absolute path. Until the server is 
 route, opening a card shows the failure line with its status and the 重试 button — never a blank
 panel. The panel's own ceiling is that same 1MB: a document the route serves is never refused by the
 client, and §10.5's 64KB belongs to an embedded fence, not to this panel.
+
+## 12. The focus lines the agent reads
+
+This section is not CSS: it fixes what the focus list may cost in the prompt of every turn, and it
+is checked by `tests/unit/focus-visible.test.ts` and `tests/unit/agents.test.ts`.
+
+1. A visible item is worth more than a longer field. One line per item carries id, key, state, text,
+   age and evidence, and a blocked row's why is clipped to 40 characters
+   (`BLOCKED_WHY_LINE_MAX`). Adding `key=` and `why=` to the line already costs rows inside the same
+   budget: the same 2500 characters hold fewer items than they did before those two fields, because
+   every field that rides along on a row is a row the agent cannot see. A new field is therefore
+   added only when it replaces one, or when the block still fits the same row count.
+2. `focus_list` sits in the request every turn whether it runs or not: its schema and description
+   are about a thousand characters (on the order of 250 tokens) of standing context. That cost is
+   accepted because the tool is the agent's only way to read the list back, and the persona
+   therefore names it as the answer to one question — "is this work already open?" — instead of a
+   step to take before every write. A `focus_set` that repeats the same key answers that question
+   for free; a `focus_list` before each write would pay that cost twice.
