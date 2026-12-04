@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import vm from "node:vm"
 import { SPLITTER_BOUNDS, SPLITTER_KEYS, clampWidth, mountSplitters } from "../../src/web/public/splitter.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -506,4 +507,88 @@ test("a hidden rail keeps its stored width for when it comes back", () => {
   } finally {
     session.close()
   }
+})
+
+const bootSource = read("src/web/public/widths.js")
+
+interface BootOptions {
+  storage?: Record<string, string>
+  blocked?: boolean
+  phone?: boolean
+  railHidden?: boolean
+}
+
+function bootWidths(options: BootOptions = {}): Record<string, string> {
+  const written = new Map<string, string>()
+  const store = new Map<string, string>(Object.entries(options.storage ?? {}))
+  const attributes = new Map<string, string>()
+  if (options.railHidden === true) attributes.set("data-rail", "hidden")
+  const sandbox = {
+    window: {
+      localStorage: {
+        getItem: (key: string) => {
+          if (options.blocked === true) throw new Error("storage blocked")
+          return store.get(key) ?? null
+        },
+      },
+      matchMedia: (query: string) => ({ matches: options.phone === true && query === "(max-width: 919px)" }),
+    },
+    document: {
+      documentElement: {
+        getAttribute: (name: string) => attributes.get(name) ?? null,
+        style: {
+          setProperty: (name: string, value: string) => {
+            written.set(name, value)
+          },
+        },
+      },
+    },
+  }
+  vm.runInNewContext(bootSource, sandbox)
+  return Object.fromEntries(written)
+}
+
+test("the head applies the stored widths before the stylesheet paints", () => {
+  const html = read("src/web/public/index.html")
+  const boot = html.indexOf('src="/widths.js"')
+  assert.ok(boot >= 0, "index.html no longer loads widths.js")
+  assert.ok(boot > html.indexOf('src="/rail.js"'), "widths.js reads the rail state rail.js writes, so it runs after it")
+  assert.ok(
+    boot < html.indexOf('href="/styles.css"'),
+    "widths.js must run before styles.css or the first frame flashes the 320px default",
+  )
+})
+
+test("the boot script writes the stored width on the root, on the same properties a drag writes", () => {
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" } }), { "--rail": "260px", "--rail-full": "260px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" } }), { "--pane": "660px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" } }), { "--rail": "284px", "--rail-full": "284px" })
+})
+
+test("the boot script keeps the bounds the splitters clamp to and drops anything else", () => {
+  for (const kind of ["rail", "pane"] as const) {
+    const [low, high] = SPLITTER_BOUNDS[kind]
+    const property = kind === "rail" ? "--rail" : "--pane"
+    const key = SPLITTER_KEYS[kind]
+    assert.equal(bootWidths({ storage: { [key]: String(low) } })[property], `${low}px`, `${key} at the floor paints`)
+    assert.equal(bootWidths({ storage: { [key]: String(high) } })[property], `${high}px`, `${key} at the ceiling paints`)
+    for (const junk of ["", "nonsense", "260px", String(low - 1), String(high + 1)]) {
+      assert.deepEqual(bootWidths({ storage: { [key]: junk } }), {}, `${key}=${JSON.stringify(junk)} leaves the stylesheet's default in place`)
+    }
+  }
+  assert.deepEqual(
+    bootWidths({ storage: { "ctrl-work-w": "520" } }),
+    {},
+    "the work track belongs to .page, which does not exist when the head runs",
+  )
+})
+
+test("the boot script leaves a collapsed rail and the phone's sheet to the stylesheet", () => {
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railHidden: true }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, phone: true }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" }, phone: true }), { "--pane": "660px" })
+})
+
+test("blocked storage boots on the stylesheet's default instead of throwing", () => {
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, blocked: true }), {})
 })

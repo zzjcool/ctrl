@@ -123,9 +123,12 @@ function writeVar(ctx, kind) {
   const style = element.style
   const width = ctx.widths[kind]
   const using = applies(ctx, kind) && width !== null
+  const next = using ? `${width}px` : ""
   for (const name of VARS[kind]) {
+    const settled = typeof style.getPropertyValue === "function" ? style.getPropertyValue(name) : ""
+    if (next !== "" && settled === next) continue
     if (typeof style.removeProperty === "function") style.removeProperty(name)
-    if (using && typeof style.setProperty === "function") style.setProperty(name, `${width}px`)
+    if (next !== "" && typeof style.setProperty === "function") style.setProperty(name, next)
   }
 }
 
