@@ -91,6 +91,10 @@
   .page.has-work.has-preview {
     --work: 0px;
   }
+
+  .page.has-work.has-preview .work {
+    display: none;
+  }
 }
 
 @media (max-width: 919px) {

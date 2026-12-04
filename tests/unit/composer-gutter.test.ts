@@ -179,6 +179,30 @@ test("the column leaves the composer the content width at every width the work c
   )
 })
 
+test("below 1720px a preview takes the work column out of the grid, hairline and all", () => {
+  const sheet = parseStyles(read("src/web/public/work.css"))
+  const collapsed = mediaBody(sheet, "(max-width: 1719px)")
+  assert.equal(
+    declarationValue(declarationsFor(".page.has-work.has-preview", { rules: rules(collapsed), media: [] }), "--work"),
+    "0px",
+    "the preview wins the width the two columns cannot share",
+  )
+  const hidden = declarationsFor(".page.has-work.has-preview .work", { rules: rules(collapsed), media: [] })
+  assert.equal(hidden.length, 1, `the collapsed column is named once inside the 1719px block, got ${hidden.length}`)
+  assert.equal(
+    declarationValue(hidden, "display"),
+    "none",
+    "a zero-width column still paints its border-right, so the collapsed state has to leave the grid and take the 1px hairline with it",
+  )
+  const work = declarationsFor(".work", sheet)
+  assert.equal(declarationValue(work, "display"), "flex", "while it owns a track the column still paints")
+  assert.equal(
+    declarationValue(work, "border-right"),
+    "1px solid var(--line)",
+    "the hairline that separates the column from the conversation is the reason the collapsed state has to hide the element",
+  )
+})
+
 test("the composer is the one place in the sheet that spends the gutter", () => {
   const spenders = cssFiles()
     .map((file) => [file, (readPublic(file).match(/var\(--space-gutter\)/g) ?? []).length] as const)
