@@ -25,7 +25,8 @@ import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
-import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock } from "../memory/prompt-tail.ts"
+import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
+import { lastTurnProseQuestions } from "../memory/prose-question.ts"
 import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
@@ -635,6 +636,7 @@ async function runTurnBody(
       renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
       focus.block,
       renderAgentsMdPromptBlock(readAgentsMd(ctx.agentHome) ?? ""),
+      askGateBlock(log.events(), before),
     ])
     await runAgent({
       sessionId: LOG_ID,
@@ -685,6 +687,10 @@ async function runTurnBody(
 
 export function buildSystemPrompt(opts: { name: string; cwd: string }): string {
   return agentSystemPrompt({ name: opts.name, cwd: opts.cwd })
+}
+
+export function askGateBlock(events: readonly SessionEvent[], before?: number): string {
+  return renderProseQuestionPromptBlock(lastTurnProseQuestions(events, before))
 }
 
 export function toolNamesForPrompt(): string[] {

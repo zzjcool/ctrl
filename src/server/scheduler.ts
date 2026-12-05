@@ -302,7 +302,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [],
     "- 先读仓库、数据库和日志的现状，确认这条任务描述仍然成立——它可能已经过时；",
     "- 如果已经做完，直接报告「已完成」并给出证据（改了哪些文件、跑了什么命令、输出是什么），不要为了显得有产出而重做或加码；",
     `- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；\n- ${EVIDENCE_TASK_LINE}`,
-    "- 不要问人、不要等批准；做不到的部分明确写出卡在哪里。",
+    "- 该推进的直接推进；遇到只有用户能定的岔路，用 ask_user 把它挂成一条 focus 等用户判断，别继续猜；做不到的部分明确写出卡在哪里。",
   )
   lines.push(...focusOutcomeTaskLines())
   return lines.join("\n")
@@ -335,7 +335,7 @@ export function schedulerTidyMessage(reason: SchedulerPumpReason, ready: number)
     "- 还差一点的，用 focus_set 写清楚差什么，state 保持 open；",
     "- 做不了的，用 focus_set 设成 dropped 并写 reason；",
     "- 确实还有活要干，就用 focus_set 补一条能直接上手的 open 项。",
-    "不要等批准，处理完就结束这一轮。",
+    "该自己定的直接定，遇到只有用户能定的岔路就用 ask_user 挂起来等用户判断；处理完就结束这一轮。",
   ].join("\n")
 }
 

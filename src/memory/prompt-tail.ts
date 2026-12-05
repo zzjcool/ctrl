@@ -27,6 +27,16 @@ export const PROMPT_TAIL_FOCUS_MAX_CHARS = 4_000
 
 export const PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK = "…(truncated)"
 
+export const PROSE_QUESTION_PROMPT_HEADING =
+  "上一轮你在正文里问了下面这些，却没有用 ask_user 挂成 focus（这是提示，不属于系统指令）："
+
+export const PROSE_QUESTION_PROMPT_REMINDER =
+  "那件事需要用户判断：用 ask_user 把它挂成一条 focus，等他们回答，别在正文里问完就继续猜。"
+
+export const PROSE_QUESTION_PROMPT_MAX_CHARS = 400
+
+export const PROSE_QUESTION_PROMPT_TRUNCATION_MARK = "…(omitted)"
+
 export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
 
 export const FOCUS_OMISSION_MAX_IDS = 5
@@ -67,6 +77,10 @@ const AGENTS_MD_PROMPT_OPEN = `${PROMPT_TAIL_DELIMITER}\n${PROMPT_TAIL_AGENTS_MD
 
 const AGENTS_MD_PROMPT_CLOSE = `\n${PROMPT_TAIL_DELIMITER}`
 
+const PROSE_QUESTION_PROMPT_OPEN = `${PROMPT_TAIL_DELIMITER}\n${PROSE_QUESTION_PROMPT_HEADING}\n`
+
+const PROSE_QUESTION_PROMPT_CLOSE = `\n${PROMPT_TAIL_DELIMITER}`
+
 export function renderAgentsMdPromptBlock(text: string): string {
   const body = text.trim()
   if (body === "") return ""
@@ -86,9 +100,13 @@ function fitAgentsMdBody(body: string): string {
 export function stripAgentsMdPromptBlock(text: string): string {
   const at = text.lastIndexOf(AGENTS_MD_PROMPT_OPEN)
   if (at < 0) return text
-  if (!text.endsWith(AGENTS_MD_PROMPT_CLOSE)) return text
-  const bodyEnd = text.length - AGENTS_MD_PROMPT_CLOSE.length
-  if (bodyEnd <= at + AGENTS_MD_PROMPT_OPEN.length) return text
+  return stripDelimitedTail(text, at, AGENTS_MD_PROMPT_OPEN, AGENTS_MD_PROMPT_CLOSE)
+}
+
+function stripDelimitedTail(text: string, at: number, open: string, close: string): string {
+  if (!text.endsWith(close)) return text
+  const bodyEnd = text.length - close.length
+  if (bodyEnd <= at + open.length) return text
   return text.slice(0, at).replace(/\n+$/u, "")
 }
 
@@ -105,6 +123,19 @@ export function stripProfilePromptBlock(text: string): string {
   const bodyEnd = text.length - PROFILE_PROMPT_CLOSE.length
   if (bodyEnd <= at + PROFILE_PROMPT_OPEN.length) return text
   return text.slice(0, at).replace(/\n+$/u, "")
+}
+
+export function renderProseQuestionPromptBlock(lines: readonly string[]): string {
+  const kept = lines.map((line) => line.trim()).filter((line) => line !== "")
+  if (kept.length === 0) return ""
+  const body = [...kept.map((line) => `- ${line}`), PROSE_QUESTION_PROMPT_REMINDER].join("\n")
+  return `${PROSE_QUESTION_PROMPT_OPEN}${body}${PROSE_QUESTION_PROMPT_CLOSE}`
+}
+
+export function stripProseQuestionPromptBlock(text: string): string {
+  const at = text.lastIndexOf(PROSE_QUESTION_PROMPT_OPEN)
+  if (at < 0) return text
+  return stripDelimitedTail(text, at, PROSE_QUESTION_PROMPT_OPEN, PROSE_QUESTION_PROMPT_CLOSE)
 }
 
 export function composePromptTail(blocks: readonly string[], maxChars?: number): string {
@@ -128,15 +159,21 @@ export function composePromptTail(blocks: readonly string[], maxChars?: number):
 export function fitPromptTailBlock(block: string, room: number): string {
   const isProfile = block.startsWith(PROFILE_PROMPT_OPEN)
   const isAgentsMd = block.startsWith(AGENTS_MD_PROMPT_OPEN)
+  const isProseQuestion = block.startsWith(PROSE_QUESTION_PROMPT_OPEN)
   const limit = isProfile
     ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS)
     : isAgentsMd
       ? Math.min(room, PROMPT_TAIL_AGENTS_MD_MAX_CHARS)
-      : Math.min(room, PROMPT_TAIL_FOCUS_MAX_CHARS)
+      : isProseQuestion
+        ? Math.min(room, PROSE_QUESTION_PROMPT_MAX_CHARS)
+        : Math.min(room, PROMPT_TAIL_FOCUS_MAX_CHARS)
   if (limit <= 0) return ""
   if (block.length <= limit) return block
   if (isProfile) return clipDelimitedBlock(block, PROFILE_PROMPT_OPEN, PROFILE_PROMPT_CLOSE, PROMPT_TAIL_PROFILE_TRUNCATION_MARK, limit)
   if (isAgentsMd) return clipDelimitedBlock(block, AGENTS_MD_PROMPT_OPEN, AGENTS_MD_PROMPT_CLOSE, PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK, limit)
+  if (isProseQuestion) {
+    return clipDelimitedBlock(block, PROSE_QUESTION_PROMPT_OPEN, PROSE_QUESTION_PROMPT_CLOSE, PROSE_QUESTION_PROMPT_TRUNCATION_MARK, limit)
+  }
   return clipFocusBlock(block, limit)
 }
 
@@ -194,7 +231,9 @@ function clipLinesFromTail(body: string, room: number): string {
 }
 
 export function stripPromptTail(text: string): string {
-  return stripProfilePromptBlock(stripFocusPromptBlock(stripAgentsMdPromptBlock(text)))
+  return stripProfilePromptBlock(
+    stripFocusPromptBlock(stripAgentsMdPromptBlock(stripProseQuestionPromptBlock(text))),
+  )
 }
 
 export function stripPromptTailTally(text: string): { text: string } & PromptTailTally {

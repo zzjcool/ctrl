@@ -39,7 +39,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       "Give a short stable `key` naming the thing being decided (e.g. rail-width-persist); asking again under " +
       "the same key returns the question that is already waiting instead of opening a second one. " +
       "Give `options` when the answer is a choice, so it can be answered with one tap. " +
-      "Do not ask about something you can undo; ask about what you cannot undo or what costs money.",
+      "Ask whenever the call belongs to the human: the direction, a spend, a change to what they see or use, a step that cannot be undone — a small step that looks reversible is still theirs to decide; the focus list is where they answer it.",
     parameters: {
       type: "object",
       properties: {
