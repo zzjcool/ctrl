@@ -22,14 +22,6 @@ CREATE TABLE IF NOT EXISTS events (
   data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS turns (
-  id INTEGER PRIMARY KEY,
-  started_at TEXT,
-  ended_at TEXT,
-  user_text TEXT,
-  assistant_text TEXT
-);
-
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
   kind TEXT,
@@ -95,7 +87,6 @@ CREATE TABLE IF NOT EXISTS focus (
   blocked_by TEXT,
   parent TEXT,
   key TEXT,
-  attempts INTEGER DEFAULT 0,
   dispatch_kind TEXT,
   repo TEXT,
   parent_proposal_id TEXT
@@ -321,6 +312,8 @@ export function migrate(db: DatabaseSync): void {
   ensureMemoryIndex(db)
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
+  migrateDropFocusAttempts(db)
+  migrateDropTurnsTable(db)
   ensureFocusKeyIndex(db)
   ensureFocusConditionsTable(db)
   ensureQuestionsTable(db)
@@ -415,13 +408,36 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("reason")) db.exec("ALTER TABLE focus ADD COLUMN reason TEXT")
   if (!existing.has("blocked_by")) db.exec("ALTER TABLE focus ADD COLUMN blocked_by TEXT")
   if (!existing.has("parent")) db.exec("ALTER TABLE focus ADD COLUMN parent TEXT")
-  if (!existing.has("attempts")) db.exec("ALTER TABLE focus ADD COLUMN attempts INTEGER DEFAULT 0")
   if (!existing.has("dispatch_kind")) db.exec("ALTER TABLE focus ADD COLUMN dispatch_kind TEXT")
   if (!existing.has("repo")) db.exec("ALTER TABLE focus ADD COLUMN repo TEXT")
   if (!existing.has("kind")) db.exec("ALTER TABLE focus ADD COLUMN kind TEXT")
   if (!existing.has("schedule")) db.exec("ALTER TABLE focus ADD COLUMN schedule TEXT")
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
   if (!existing.has("key")) db.exec("ALTER TABLE focus ADD COLUMN key TEXT")
+}
+
+export function dropColumnIfPresent(db: DatabaseSync, table: string, column: string): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+  if (!columns.some((row) => String(row.name ?? "") === column)) return false
+  try {
+    db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function migrateDropFocusAttempts(db: DatabaseSync): void {
+  dropColumnIfPresent(db, "focus", "attempts")
+  dropColumnIfPresent(db, "focus_archive", "attempts")
+}
+
+export function migrateDropTurnsTable(db: DatabaseSync): void {
+  const present = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'turns'").get()
+  if (present === undefined) return
+  const counted = db.prepare("SELECT count(*) AS n FROM turns").get()
+  if (Number(counted?.n ?? 0) > 0) return
+  db.exec("DROP TABLE turns")
 }
 
 export function ensureFocusKeyIndex(db: DatabaseSync): void {

@@ -304,7 +304,6 @@ export interface FocusItem {
   schedule?: string
 
   repo?: string
-  attempts?: number
 }
 
 export interface ListFocusOptions {
@@ -1841,8 +1840,6 @@ export function focusFromRow(raw: unknown): FocusItem {
   const blockedBy = parseBlockedBy(row.blocked_by)
   const parent = cleanFocusField(row.parent)
   const parentProposalId = cleanFocusField(row.parent_proposal_id)
-  const attempts =
-    typeof row.attempts === "number" ? row.attempts : typeof row.attempts === "bigint" ? Number(row.attempts) : 0
   const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
   const kind = isFocusKind(row.kind) ? row.kind : undefined
   const schedule = cleanFocusField(row.schedule)
@@ -1867,7 +1864,6 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(kind !== undefined ? { kind } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(repo !== undefined ? { repo } : {}),
-    attempts,
   }
 }
 

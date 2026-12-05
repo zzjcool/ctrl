@@ -51,7 +51,6 @@ test("dispatch_kind and repo survive the round trip and stay absent when unset",
     const plain = getFocus(opened, "foc-plain")
     assert.deepEqual(Object.keys(plain ?? {}).sort(), [
       "accept",
-      "attempts",
       "evidence",
       "id",
       "source",

@@ -310,11 +310,6 @@ function focusColumns(db: DatabaseSync): Map<string, Record<string, unknown>> {
   return new Map(rows.map((row) => [String(row.name ?? ""), row]))
 }
 
-function attemptsOfLegacyRows(db: DatabaseSync): unknown[] {
-  const rows = db.prepare("SELECT attempts FROM focus").all() as Array<Record<string, unknown>>
-  return rows.map((row) => row.attempts)
-}
-
 test("migrating the real memory database twice adds the columns and keeps every row", () => {
   const copy = legacyDatabase()
   try {
@@ -328,16 +323,10 @@ test("migrating the real memory database twice adds the columns and keeps every 
       migrate(db)
       const first = focusColumns(db)
       assert.equal(first.has("blocked_by"), true)
-      assert.equal(first.has("attempts"), true)
+      assert.equal(first.has("attempts"), false, "the always-zero attempts column is never added back")
       assert.equal(schemaVersion(db), 10)
       assert.equal(focusRowCount(db), copy.rows)
       assert.equal(SCHEMA_VERSION, 10)
-      const attempts = attemptsOfLegacyRows(db)
-      assert.equal(attempts.length, copy.rows)
-      if (copy.rows > 0) {
-        assert.deepEqual([...new Set(attempts)], [0], "old rows read 0, never null")
-        assert.equal(typeof attempts[0], "number")
-      }
       assert.deepEqual(
         db.prepare(`SELECT ${FOCUS_V6_COLUMNS} FROM focus ORDER BY updated_at DESC, id ASC LIMIT 1`).get(),
         copy.newest,
@@ -347,14 +336,13 @@ test("migrating the real memory database twice adds the columns and keeps every 
       migrate(db)
       const second = focusColumns(db)
       assert.equal(second.has("blocked_by"), true)
-      assert.equal(second.has("attempts"), true)
+      assert.equal(second.has("attempts"), false)
       assert.equal(schemaVersion(db), 10)
       assert.equal(focusRowCount(db), copy.rows)
       assert.deepEqual(
         db.prepare(`SELECT ${FOCUS_V6_COLUMNS} FROM focus ORDER BY updated_at DESC, id ASC LIMIT 1`).get(),
         copy.newest,
       )
-      if (copy.rows > 0) assert.deepEqual([...new Set(attemptsOfLegacyRows(db))], [0])
     } finally {
       db.close()
     }
@@ -364,6 +352,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
       assert.equal(schemaVersion(reopened), 10)
       assert.equal(focusRowCount(reopened), copy.rows)
       assert.equal(focusColumns(reopened).has("blocked_by"), true)
+      assert.equal(focusColumns(reopened).has("attempts"), false)
     } finally {
       reopened.close()
     }
