@@ -575,9 +575,34 @@ chrome. `dvh` follows the viewport that actually draws, so the drawer and the ra
 where the screen stops. The rail sheet caps at 680px as well so that a tablet-sized viewport does not
 hand a 900px-tall sheet to a 700px-tall window.
 
+Chart series carry no hue of their own (§2.2): a chart is six steps of ink plus the one accent.
+`--chart-1` … `--chart-6` run from the strongest ink to the faintest, so a series order reads as a
+weight ramp in both themes; `--chart-accent` is the accent itself and marks the one series that
+matters; `--chart-grid` and `--chart-axis` are the hairline and the muted label of an axis. They are
+declared in all three palettes as references to the ink tokens, so a chart needs no new colour and
+follows the theme without a second table.
+
 The em pair is the only derived one — `lines × 1.6` against the consuming element's own size, which
 is why it is em and not px. The others carry the value they already had; they are written down once
 so that a new ceiling has to be argued for instead of typed into a rule.
+
+### 7.1 The breakpoint registry
+
+Every `@media` query in `src/web/public/styles.css` must appear in this table, and a query that is
+not registered fails `tests/unit/styles-single-definition.test.ts`. Adding a breakpoint is a
+two-sided change: register it here with its reason, then use it. A row marked `yes` must also stay
+present in the stylesheet, so a load-bearing breakpoint cannot disappear silently. How many times a
+registered query is used is free — only the set is pinned.
+
+| query | required | why |
+| --- | --- | --- |
+| `@media (hover: hover)` | yes | the secondary actions that fade in only for a real pointer |
+| `@media (hover: hover) and (pointer: fine)` | yes | the hint block that only a mouse can use |
+| `@media (max-width: 620px)` | yes | reading text steps down here and nowhere else (§3) |
+| `@media (max-width: 900px)` | yes | the phone layout: no work column, the pages become rail views (§1.7) |
+| `@media (min-width: 901px)` | yes | the desktop half of the same split |
+| `@media (prefers-color-scheme: dark)` | yes | the system dark palette (§2.5) |
+| `@media (prefers-reduced-motion: reduce)` | yes | motion is dropped for a reader who asked for less of it (§8.5) |
 
 ## 8. Interaction
 
