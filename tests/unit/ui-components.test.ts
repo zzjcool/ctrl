@@ -28,6 +28,7 @@ interface UiNode {
   children?: unknown[]
   style?: Record<string, string>
   tagName: string
+  getAttribute(name: string): string | null
 }
 
 const node = (value: unknown): UiNode => value as UiNode
