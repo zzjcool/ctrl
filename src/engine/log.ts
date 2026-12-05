@@ -28,6 +28,8 @@ import type {
   ToolCall,
 } from "./types.ts"
 import { zeroPromptTailNote } from "./types.ts"
+import { EventBodies, archivedAway, isLazyEvent, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
+import type { EventMetaRow } from "./event-rows.ts"
 import { timed } from "../server/slow-op.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -508,10 +510,10 @@ export function isSessionEvent(value: unknown): value is SessionEvent {
     typeof candidate.seq !== "number" ||
     !Number.isFinite(candidate.seq) ||
     typeof candidate.ts !== "string" ||
-    !EVENT_TYPES.has(String(candidate.type)) ||
-    candidate.data === null ||
-    typeof candidate.data !== "object"
+    !EVENT_TYPES.has(String(candidate.type))
   ) return false
+  if (isLazyEvent(value)) return true
+  if (candidate.data === null || typeof candidate.data !== "object") return false
 
   const data = candidate.data as Record<string, unknown>
   switch (candidate.type) {
@@ -757,17 +759,6 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
-  const stored = Number(row.seq)
-  return {
-    id: String(row.id),
-    seq: Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq,
-    ts: String(row.ts),
-    type: String(row.type),
-    data: JSON.parse(String(row.data_json)) as Record<string, unknown>,
-  } as SessionEvent
-}
-
 export function readSessionEvents(
   paths: DurablePaths,
   sessionId: string,
@@ -778,33 +769,29 @@ export function readSessionEvents(
   if (!handle) return undefined
   const readStarted = performance.now()
   try {
-    let rows: Record<string, unknown>[] = []
+    let rows: EventMetaRow[] = []
     let sqlMs = 0
     const op = afterSeq === undefined ? "events.read" : "events.read.incr"
     const parsed = timed(
       op,
       () => {
-        const sql = afterSeq === undefined
-          ? "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq"
-          : "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq > ? ORDER BY seq"
         const started = performance.now()
-        rows = afterSeq === undefined
-          ? handle.db.prepare(sql).all(sessionId)
-          : handle.db.prepare(sql).all(sessionId, afterSeq)
+        rows = readEventMetaRows(handle.db, sessionId, afterSeq)
         sqlMs = performance.now() - started
         return rows
       },
       () => ({
         afterSeq: afterSeq === undefined ? "none" : afterSeq,
         rows: rows.length,
-        bytes: dataBytes(rows),
+        bytes: metaBytes(rows),
         sqlMs: Math.round(sqlMs * 10) / 10,
         cache,
       }),
     )
+    const bodies = new EventBodies(() => openStore(paths)?.db, sessionId)
     countRead(afterSeq === undefined ? "full" : "incr", parsed.length, performance.now() - readStarted, sqlMs)
     return {
-      events: parsed.map((row, seq) => toSessionEvent(row, seq)),
+      events: parsed.map((row, slot) => lazySessionEvent(row, slot, bodies)),
       maxTableSeq: maxTableSeqOf(rows, afterSeq),
     }
   } catch {
@@ -820,7 +807,6 @@ export interface CompactionPointer {
 }
 
 const COMPACTION_POINTER_KEY = "compaction_boundary"
-
 
 const CONTEXT_EVENTS_SQL =
   "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
@@ -964,13 +950,10 @@ export function readSessionEventsWindow(
       "events.read.incr",
       () => {
         const started = performance.now()
-        const counted = handle.db.prepare(
-          "SELECT count(*) AS n FROM events WHERE session_id = ?",
-        ).get(sessionId)
+        const counted = handle.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = ?").get(sessionId)
         total = Number(counted?.n ?? 0)
-        rows = handle.db.prepare(
-          "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?",
-        ).all(sessionId, from, limit)
+        const page = "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?"
+        rows = handle.db.prepare(page).all(sessionId, from, limit)
         sqlMs = performance.now() - started
         return rows
       },
@@ -993,9 +976,16 @@ export function readSessionEventsWindow(
   }
 }
 
-function maxTableSeqOf(rows: Record<string, unknown>[], afterSeq: number | undefined): number | undefined {
+function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
+  const stored = Number(row.seq)
+  const at = Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq
+  return { id: String(row.id), seq: at, ts: String(row.ts), type: String(row.type), data: JSON.parse(String(row.data_json)) } as SessionEvent
+}
+
+function maxTableSeqOf(rows: ReadonlyArray<unknown>, afterSeq: number | undefined): number | undefined {
   if (rows.length === 0) return afterSeq
-  const seq = Number(rows[rows.length - 1]!.seq)
+  const last = rows[rows.length - 1]
+  const seq = Number(typeof last === "object" && last !== null ? (last as { seq?: unknown }).seq : undefined)
   return Number.isFinite(seq) ? seq : undefined
 }
 
@@ -1172,9 +1162,11 @@ function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; 
   db.exec("BEGIN IMMEDIATE")
   try {
     db.exec("DELETE FROM events; DELETE FROM sessions; DELETE FROM memories;")
+    const marks = storeArchiveMarks(db)
     for (const session of source.sessions) {
-      for (const event of session.events) writeEvent(db, session.sessionId, event)
-      writeSessionMeta(db, session.sessionId, session.events)
+      const kept = session.events.filter((event) => !archivedAway(marks, session.sessionId, event.seq))
+      for (const event of kept) writeEvent(db, session.sessionId, event)
+      writeSessionMeta(db, session.sessionId, kept)
     }
     const statement = db.prepare(
       "INSERT INTO memories(id, seq, ts, kind, text, tags_json, salience, superseded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

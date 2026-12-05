@@ -26,6 +26,7 @@ import { focusKeySlug } from "./focus-key.ts"
 import { focusAgeDays } from "./focus-age.ts"
 import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
+import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { reinforceMemory } from "./decay.ts"
@@ -188,7 +189,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       let cursor: number | undefined
 
       for (const query of queries) {
-        const hits = index.search(query, {
+        const hits = searchWithArchives(index, query, {
           limit,
           ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
         })

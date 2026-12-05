@@ -113,7 +113,6 @@ test("memory.db is created next to the agent, with WAL, foreign keys and the who
     }>).map((row) => row.name)
     for (const table of [
       "events",
-      "turns",
       "memories",
       "memory_edges",
       "summaries",
@@ -126,6 +125,10 @@ test("memory.db is created next to the agent, with WAL, foreign keys and the who
       assert.ok(names.includes(table), `missing table ${table} (got ${names.join(", ")})`)
     }
 
+    assert.equal(names.includes("turns"), false, "the dead turns table is never created again")
+    const focusColumns = (db.prepare("PRAGMA table_info(focus)").all() as Array<{ name: string }>).map((row) => row.name)
+    assert.equal(focusColumns.includes("attempts"), false, "the always-zero attempts column is gone")
+
     const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name = 'events_fts'").get() as { sql: string }).sql
     assert.match(ftsSql, /tokenize='trigram'/)
     assert.match(ftsSql, /content=''/)
@@ -134,7 +137,7 @@ test("memory.db is created next to the agent, with WAL, foreign keys and the who
     assert.equal(String(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), String(SCHEMA_VERSION))
     assert.equal(lastIndexedSeq(db), -1, "an empty mirror has indexed nothing")
 
-    for (const table of ["turns", "memories", "summaries", "focus", "dream_runs"]) {
+    for (const table of ["memories", "summaries", "focus", "dream_runs"]) {
       assert.equal(Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n), 0, `${table} is empty in M1`)
     }
   } finally {

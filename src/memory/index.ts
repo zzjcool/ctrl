@@ -8,6 +8,7 @@ import {
   openMemoryDb,
   writeMeta,
 } from "./db.ts"
+import { memoryArchiveWatermark } from "./events-archive.ts"
 import { timed } from "../server/slow-op.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8
@@ -261,12 +262,7 @@ export class MemoryIndex {
       this.ensureEventsIndex(db)
 
       const cached = this.cursors.get(this.eventsFile)
-      if (
-        cached !== undefined &&
-        cached.offset === info.size &&
-        cached.mtimeMs === info.mtimeMs &&
-        cached.ino === info.ino
-      ) {
+      if (cached !== undefined && cached.offset === info.size && cached.mtimeMs === info.mtimeMs && cached.ino === info.ino) {
         importEventsStats.skipped += 1
         result.unchanged = cached.known
         result.lastSeq = cached.lastSeq
@@ -290,6 +286,7 @@ export class MemoryIndex {
       }
 
       const completeBytes = raw.lastIndexOf(0x0a) + 1
+      const watermark = memoryArchiveWatermark(db)
       const parsed = parseEventsText(raw.subarray(0, completeBytes).toString("utf8"), startSlot)
       const torn = raw.subarray(completeBytes).toString("utf8")
       const offset = from + completeBytes
@@ -314,6 +311,7 @@ export class MemoryIndex {
 
       try {
         for (const event of parsed.events) {
+          if (event.seq <= watermark) { result.skipped += 1; maxSeq = Math.max(maxSeq, event.seq); continue }
           const data = JSON.stringify(event.data)
           const existing = statements.select.get(event.seq)
           if (
