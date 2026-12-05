@@ -349,6 +349,8 @@ function settingsFoldToggle(blockId) {
   state.settingsFolded = next
   settingsFoldsSave(next)
   settingsApplyTier()
+  settingsRailApply()
+  settingsRailBind()
 }
 
 function settingsBlockOf(setting) {
@@ -409,6 +411,7 @@ function settingsApplyTier() {
       toggle.textContent = folded ? "展开" : "收起"
       toggle.setAttribute("aria-expanded", folded ? "false" : "true")
     }
+    section.dataset.empty = allowed === 0 ? "1" : "0"
     section.hidden = allowed === 0
   }
 }
@@ -504,10 +507,91 @@ async function resetSetting(key) {
   renderSettings()
 }
 
+let settingsRailOpen = false
+let settingsRailBlock = ""
+
+let settingsRailBound = false
+
+function settingsRailTabs() {
+  const rail = els.settingsRail
+  if (!rail || typeof rail.querySelectorAll !== "function") return []
+  return Array.from(rail.querySelectorAll("[data-settings-block]"))
+}
+
+function settingsRailApply() {
+  const rail = els.settingsRail
+  if (rail) rail.classList.toggle("is-open", settingsRailOpen)
+  const expand = els.settingsRailExpand
+  if (expand) {
+    expand.setAttribute("aria-expanded", settingsRailOpen ? "true" : "false")
+    expand.setAttribute("aria-label", settingsRailOpen ? "收起分类" : "展开分类")
+  }
+  for (const tab of settingsRailTabs()) {
+    const on = String(tab.dataset.settingsBlock || "") === settingsRailBlock
+    tab.setAttribute("aria-current", on ? "true" : "false")
+  }
+  const body = els.settingsBody
+  if (!body) return
+  for (const section of body.children) {
+    if (section.dataset.block === undefined) continue
+    const picked = settingsRailBlock === "" || section.dataset.block === settingsRailBlock
+    section.hidden = !picked || section.dataset.empty === "1"
+  }
+}
+
+function settingsRailBlockOf(block) {
+  return block === "" || [...SETTING_BLOCKS, SETTING_BLOCK_OTHER].some((item) => item.id === block) ? block : ""
+}
+
+function settingsRailSelect(block) {
+  const next = settingsRailBlockOf(String(block ?? ""))
+  settingsRailBlock = next === settingsRailBlock ? "" : next
+  settingsRailApply()
+}
+
+function settingsRailToggle(open) {
+  settingsRailOpen = open === undefined ? !settingsRailOpen : open === true
+  settingsRailApply()
+}
+
+function settingsRailOutside(event) {
+  if (!settingsRailOpen || !els.settingsRail || !event) return
+  if (typeof els.settingsRail.contains === "function" && els.settingsRail.contains(event.target)) return
+  settingsRailToggle(false)
+}
+
+function settingsRailKey(event) {
+  if (!event || !settingsRailOpen) return
+  if (event.key === "Escape") {
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    settingsRailToggle(false)
+  }
+}
+
+function settingsRailBind() {
+  if (settingsRailBound) return
+  if (!els.settingsRail) return
+  settingsRailBound = true
+  if (els.settingsRailExpand) els.settingsRailExpand.addEventListener("click", () => settingsRailToggle())
+  for (const tab of settingsRailTabs()) {
+    tab.addEventListener("click", () => settingsRailSelect(tab.dataset.settingsBlock))
+  }
+  if (typeof els.settingsRail.addEventListener === "function") {
+    els.settingsRail.addEventListener("keydown", settingsRailKey)
+  }
+  if (typeof document !== "undefined" && document && typeof document.addEventListener === "function") {
+    document.addEventListener("pointerdown", settingsRailOutside)
+  }
+}
+
 export {
   onSettingsApplied,
   settingsAdvancedStored,
   settingsFoldsLoad,
   renderSettings,
   loadSettings,
+  settingsRailApply,
+  settingsRailBind,
+  settingsRailSelect,
+  settingsRailToggle,
 }

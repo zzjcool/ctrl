@@ -12,6 +12,20 @@ const workJs = readFileSync(path.join(repoRoot, "src/web/public/work.js"), "utf8
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const settingsJs = readFileSync(path.join(repoRoot, "src/web/public/settings.js"), "utf8")
 
+function declarationsOf(source: string, selector: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = match[1].split(",").map((part) => part.trim())
+    if (!selectors.includes(selector)) continue
+    for (const chunk of match[2].split(";")) {
+      const colon = chunk.indexOf(":")
+      if (colon <= 0) continue
+      found.set(chunk.slice(0, colon).trim(), chunk.slice(colon + 1).trim())
+    }
+  }
+  return found
+}
+
 function between(source: string, start: string, end: string): string {
   const from = source.indexOf(start)
   assert.notEqual(from, -1, `${start} is missing`)
@@ -103,6 +117,14 @@ test("the settings rows are one node, and that node is the sixth page of the wor
   const scrollEnd = html.indexOf('<div class="aside-foot">')
   assert.ok(scrollStart >= 0 && scrollEnd > scrollStart, "the rail still has one scroll area above the footer")
   assert.equal(html.slice(scrollStart, scrollEnd).includes("settings-panel"), false, "the rail may not carry a second copy of the rows")
+  assert.equal((html.match(/data-settings-block="/g) ?? []).length, 6, "the settings rail carries one tab per block")
+  for (const block of ["model", "memory", "jobs", "automation", "appearance", "other"]) {
+    assert.match(page, new RegExp(`data-settings-block="${block}"`), `${block} has no tab on the settings rail`)
+  }
+  const tabs = page.slice(page.indexOf('class="settings-rail"'), page.indexOf('class="settings-content"'))
+  assert.equal((tabs.match(/<button/g) ?? []).length, 7, "six tabs and one expander, and nothing else presses")
+  assert.match(page, /settings-rail-expand"[^>]*aria-expanded="false"/, "the rail starts folded and says so")
+  assert.ok(page.indexOf('class="settings-rail"') < page.indexOf('class="settings-content"'), "the tabs stand left of the rows")
 })
 
 test("the footer row opens the page the column already holds", () => {
@@ -130,7 +152,11 @@ test("no drawer of its own survives in app.js or settings.js", () => {
     assert.doesNotMatch(source, /state\.settingsOpen/, "设置 is a page in the column, so it owns no layer state")
   }
   assert.equal(settingsJs.includes("NARROW_BREAKPOINT_PX"), false, "settings.js no longer reads a breakpoint of its own")
-  assert.match(settingsJs, /export \{\n  onSettingsApplied,\n  settingsAdvancedStored,\n  settingsFoldsLoad,\n  renderSettings,\n  loadSettings,\n\}/, "the module exports the rows and the loader, nothing else")
+  assert.match(
+    settingsJs,
+    /export \{\n  onSettingsApplied,\n  settingsAdvancedStored,\n  settingsFoldsLoad,\n  renderSettings,\n  loadSettings,\n  settingsRailApply,\n  settingsRailBind,\n  settingsRailSelect,\n  settingsRailToggle,\n\}/,
+    "the module exports the rows, the loader and the rail's own four moves",
+  )
   assert.doesNotMatch(appJs, /settingsDrawer/, "Escape has no settings layer to unwrap")
 })
 
@@ -175,4 +201,62 @@ test("the stylesheet still carries four max-width blocks and four !important", (
   assert.equal((styles.match(/@media \(max-width: 900px\) \{/g) ?? []).length, 1)
   assert.equal((styles.match(/@media \(max-width: 620px\) \{/g) ?? []).length, 3)
   assert.equal((styles.match(/!important/g) ?? []).length, 4)
+})
+
+test("the rail is a 44px strip that opens over the rows instead of pushing them", () => {
+  const rail = declarationsOf(workCss, ".settings-rail")
+  assert.equal(rail.get("flex"), "0 0 44px", "the strip keeps its 44px no matter what the rows want")
+  assert.equal(rail.get("width"), "44px")
+  const tab = declarationsOf(workCss, ".settings-rail-tab")
+  assert.equal(tab.get("width"), "44px", "every tab is the full width of the folded strip")
+  assert.equal(tab.get("min-height"), "44px", "and every tab is a 44px press target")
+  assert.equal(declarationsOf(workCss, ".settings-rail-list").get("width"), "44px")
+  const open = declarationsOf(workCss, ".settings-rail.is-open .settings-rail-list")
+  assert.equal(open.get("width"), "132px", "the open layer is 132px wide")
+  assert.equal(open.get("position"), undefined, "only the list is positioned; the open layer must not leave the flow twice")
+  const list = declarationsOf(workCss, ".settings-rail-list")
+  assert.equal(list.get("position"), "absolute", "the layer floats over the rows")
+  assert.equal(list.get("z-index"), "1", "folded it sits under the rows it covers, open it rises above them")
+  assert.equal(open.get("z-index"), "5")
+  const content = declarationsOf(workCss, ".settings-content")
+  assert.equal(content.get("flex"), "1 1 auto", "the rows take whatever the strip leaves, and that does not change when it opens")
+  assert.equal(content.get("min-width"), "0", "a long row is squeezed, never the track")
+  assert.equal(declarationsOf(workCss, ".settings-rail.is-open .settings-rail-tab").get("width"), "132px")
+  assert.equal(declarationsOf(workCss, ".settings-rail-name").get("display"), "none", "a folded tab shows its icon only")
+  assert.equal(declarationsOf(workCss, ".settings-rail.is-open .settings-rail-name").get("display"), "inline")
+})
+
+test("Escape folds the rail first, and only a folded rail lets the page close", () => {
+  const key = settingsJs.slice(settingsJs.indexOf("function settingsRailKey("), settingsJs.indexOf("function settingsRailBind("))
+  assert.match(key, /if \(!event \|\| !settingsRailOpen\) return/, "a folded rail leaves Escape alone")
+  assert.match(key, /event\.key === "Escape"/)
+  assert.match(key, /event\.stopPropagation\(\)/, "an open rail swallows the key so the page stays up")
+  assert.ok(key.indexOf("stopPropagation") < key.indexOf("settingsRailToggle(false)"), "it stops the event before it folds itself")
+  assert.doesNotMatch(key, /closeWork|setTimeout|requestAnimationFrame/, "the rail never closes the page on its own")
+  assert.match(settingsJs, /els\.settingsRail\.addEventListener\("keydown", settingsRailKey\)/, "the rail is the surface that hears the key")
+  assert.match(settingsJs, /document\.addEventListener\("pointerdown", settingsRailOutside\)/, "a press outside the open layer folds it")
+  assert.doesNotMatch(settingsJs, /mouseenter|mouseover/, "the layer opens on a press, not on a passing cursor")
+  const none = mediaBody(workCss, "(hover: none)")
+  assert.doesNotMatch(none, /display: inline|width: 132px|is-open/, "a touch screen never grows the layer from a hover")
+  assert.match(none, /\.settings-rail-tab:hover \{/, "it only neutralises the hover tone it cannot use")
+})
+
+test("a tab selects its block, and the empty ones stay hidden", () => {
+  const apply = settingsJs.slice(settingsJs.indexOf("function settingsRailApply("), settingsJs.indexOf("function settingsRailBlockOf("))
+  assert.match(apply, /section\.dataset\.block === settingsRailBlock/, "a tab picks the section whose block it names")
+  assert.match(apply, /section\.hidden = !picked \|\| section\.dataset\.empty === "1"/, "an empty block never shows even when its tab is picked")
+  assert.match(settingsJs, /section\.dataset\.empty = allowed === 0 \? "1" : "0"/, "the tier gate records emptiness for the rail to read")
+  const select = settingsJs.slice(settingsJs.indexOf("function settingsRailSelect("), settingsJs.indexOf("function settingsRailToggle("))
+  assert.match(select, /settingsRailBlock = next === settingsRailBlock \? "" : next/, "pressing the picked tab again shows every block")
+  assert.match(settingsJs, /rail\.classList\.toggle\("is-open", settingsRailOpen\)/, "the open state is one class on the strip")
+  assert.match(settingsJs, /expand\.setAttribute\("aria-expanded", settingsRailOpen \? "true" : "false"\)/, "the expander reports the layer it owns")
+})
+
+test("the column wires the rail when the settings page opens", () => {
+  assert.match(workJs, /import \{ settingsRailBind, settingsRailSelect, settingsRailToggle \} from "\.\/settings\.js"/, "the column reaches the rail's own moves")
+  const open = between(workJs, "export function openWork(", "\nexport function closeWork(")
+  assert.match(open, /if \(name === "settings"\)/, "only the settings page arms the rail")
+  assert.match(open, /settingsRailBind\(\)/, "the tabs and the expander answer a press once, when the page first opens")
+  assert.match(open, /settingsRailSelect\(""\)/, "a page that opens shows every block, like the rows it just painted")
+  assert.match(open, /settingsRailToggle\(false\)/, "and arrives folded at 44px instead of covering the rows on arrival")
 })

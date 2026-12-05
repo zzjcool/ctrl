@@ -175,9 +175,9 @@ const RAIL_BLOCK = ".aside-scroll > .side-block"
 
 const RAIL_GROUP_SELECTOR = /^\.aside-scroll > \.side-block(?::(?:last|first)-of-type)?$/
 
-const RAIL_GROUPS = ["focus", "worker", "变更", "memory", "观测"]
+const RAIL_GROUPS = ["focus", "worker", "变更", "memory", "观测", "设置"]
 
-const RAIL_KEYS: Record<string, string> = { 变更: "changes", 观测: "observe" }
+const RAIL_KEYS: Record<string, string> = { 变更: "changes", 观测: "observe", 设置: "settings" }
 
 type RailPosition = { index: number; total: number }
 
@@ -328,14 +328,14 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
   assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
 })
 
-test("the scroll area holds the five groups in order, with no spacer between 观测 and the footer", () => {
+test("the scroll area holds the six groups in order, with no spacer between 设置 and the footer", () => {
   const open = html.indexOf('<div class="aside-scroll">')
   const foot = html.indexOf('<div class="aside-foot">')
   assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
   const inner = html.slice(open, foot)
   const order = RAIL_GROUPS.map((name) => html.indexOf(`data-work-open="${RAIL_KEYS[name] ?? name}"`))
-  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory / 观测 keep one order")
-  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the five groups")
+  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory / 观测 / 设置 keep one order")
+  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the six groups")
   assert.equal(
     inner.slice('<div class="aside-scroll">'.length, inner.indexOf("<section")).trim(),
     "",
@@ -381,14 +381,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's five rows navigate", () => {
+test("the three footer rows stay whole 44px boxes and the rail's six rows navigate", () => {
   assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
   assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
   for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
   }
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "focus / worker / 变更 / memory / 观测 open from five rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 6, "the six pages of the work column: the five rows plus 设置 in the footer")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "focus / worker / 变更 / memory / 观测 / 设置 open from six rows")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 6, "the six pages of the work column: one page per row, and 设置 also opens from the footer")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

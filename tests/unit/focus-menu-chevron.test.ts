@@ -14,7 +14,7 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["focus", "worker", "changes", "memory", "observe"]
+const RAIL_ROWS = ["focus", "worker", "changes", "memory", "observe", "settings"]
 
 const ROW_COUNT: Record<string, string> = {
   focus: "focus-count",
@@ -29,6 +29,7 @@ const RAIL_ICON: Record<string, string> = {
   changes: "pencil",
   memory: "book",
   observe: "refresh",
+  settings: "settings",
 }
 
 function closingBrace(source: string, open: number): number {
@@ -150,8 +151,8 @@ test("every rail row carries a leading icon, a name, and a count where one is me
     assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-  assert.equal(RAIL_ROWS.length, 5)
-  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
+  assert.equal(RAIL_ROWS.length, 6)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 6, "the rail carries exactly six navigation rows")
 })
 
 test("the focus row carries the wait badge between its name and its count", () => {

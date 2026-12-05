@@ -320,7 +320,7 @@ test("the questions reach the focus panel instead of an inbox rail row", () => {
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
   const focusJs = moduleText("focus.js")
   const appJs = appSources()
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "the rail carries five rows")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "the rail carries six rows")
   assert.doesNotMatch(html, /data-work-open="inbox"/, "收件箱 is no longer a place of its own")
   assert.doesNotMatch(html, /id="inbox-list"|id="inbox-block"|id="inbox-empty"|id="status-inbox-item"/, "the inbox page and its bar badge left with the row")
   assert.doesNotMatch(html, /data-work-page="inbox"/, "the work column has no inbox page")

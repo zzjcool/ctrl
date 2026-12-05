@@ -135,7 +135,7 @@ test("the pointer is not wired to the rail at all", () => {
 test("a rail row is a navigation entry, and the page it names is one of the column's six", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
   assert.equal(WORK_NAMES.length, 6)
-  for (const name of WORK_NAMES.filter((entry) => entry !== "settings")) {
+  for (const name of WORK_NAMES) {
     const row = rowMarkup(name)
     assert.match(row, new RegExp(`data-work-open="${name}"`), `${name} needs its own hook`)
     assert.match(row, /aria-current="false"/, `${name} starts not current and says so`)
@@ -147,10 +147,10 @@ test("a rail row is a navigation entry, and the page it names is one of the colu
     assert.match(page, / hidden>/, `${name} starts hidden, like every page but the one that is open`)
   }
   const entry = footerEntry()
-  assert.doesNotMatch(entry, /data-work-open/, "设置 opens from the footer, not from a sixth navigation row")
+  assert.doesNotMatch(entry, /data-work-open/, "the footer row is a second way in, not a navigation row itself")
   assert.doesNotMatch(entry, /aria-expanded|aria-controls|chevron/, "the footer row opens a page; it discloses nothing")
   assert.match(entry, /title="设置"/, "the row keeps the tooltip that names it")
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "the rail keeps its five navigation rows")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "the rail keeps its six navigation rows")
 })
 
 test("a click on a row opens the page it names", () => {

@@ -132,19 +132,20 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
 })
 
-test("the rail is one level: five navigation rows over one column of six pages", () => {
+test("the rail is one level: six navigation rows over one column of six pages", () => {
   const scroll = between(html, '<div class="aside-scroll">', '<div class="aside-foot">')
   for (const caption of ["编排", "记忆"]) {
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
   }
   const rows = scroll.match(/data-work-open="/g) ?? []
-  assert.equal(rows.length, 5, "five modules are five navigation rows")
+  assert.equal(rows.length, 6, "six modules are six navigation rows")
   const modules: Array<[string, string, string | null]> = [
     ["focus", "clock", "focus-count"],
     ["worker", "workers", "worker-count"],
     ["changes", "pencil", "proposal-count"],
     ["memory", "book", "memory-btn-count"],
     ["observe", "refresh", null],
+    ["settings", "settings", null],
   ]
   for (const [name, icon, count] of modules) {
     const row = rowOf(scroll, name)

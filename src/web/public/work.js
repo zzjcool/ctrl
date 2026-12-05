@@ -1,6 +1,7 @@
 import { refreshFocus } from "./focus.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { closePreview } from "./preview.js"
+import { settingsRailBind, settingsRailSelect, settingsRailToggle } from "./settings.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
@@ -119,6 +120,11 @@ export function openWork(name) {
   if (name === "observe") startObserve()
   else stopObserve()
   if (name === "focus") void refreshFocus()
+  if (name === "settings") {
+    settingsRailBind()
+    settingsRailSelect("")
+    settingsRailToggle(false)
+  }
   return true
 }
 
