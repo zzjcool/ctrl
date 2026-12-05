@@ -111,7 +111,8 @@ in the commit message — do not quietly break it.
    blocker is a person — a `user` ref that carries a question — is listed in that area once, above
    the list, and leaves the list below for as long as it waits: one row, one place, never both. A
    row that moves up takes its child rows with it, flat, so a child is never left indented under
-   nothing; the area is clamped and scrolls like the list below it. The row shows the whole question
+   nothing; the area is never capped, so a question shows whole and the page scrolls for it, while
+   the list below keeps its own cap and its own scroll. The row shows the whole question
    in a single paragraph (the full sentence, never a prefix of it), one `button` per option where
    the question offered options, one field with 回答 for a typed answer, and 不答，停掉 for a
    question the human decides not to answer. Those controls act on the question, not on the row: an

@@ -1801,8 +1801,6 @@ body {
   list-style: none;
   display: grid;
   gap: 4px;
-  max-height: var(--clamp-focus);
-  overflow-y: auto;
 }
 
 .focus-answer {
