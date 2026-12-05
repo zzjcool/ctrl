@@ -974,15 +974,15 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
 
 test("a dream-written memory is recalled into the next turn's prompt", async () => {
 
+  const startSeq = await mark()
   fixture.fake.reset()
   fixture.fake.push({ content: "那条记忆是做梦时写下的" })
   assert.equal((await send("做梦写下的那条记忆是什么？")).status, 202)
   const snapshot = await settle()
 
-  const recalls = snapshot.events.filter((event) => event.type === "memory_recall") as Extract<
-    SessionEvent,
-    { type: "memory_recall" }
-  >[]
+  const recalls = ownTurn(eventsAfter(snapshot, startSeq)).filter(
+    (event) => event.type === "memory_recall",
+  ) as Extract<SessionEvent, { type: "memory_recall" }>[]
   const last = recalls.at(-1)
   assert.ok(last, "the turn recorded a recall")
   assert.ok(last.data.memoryIds.length > 0, `expected recalled ids, got ${JSON.stringify(last.data)}`)
