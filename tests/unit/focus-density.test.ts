@@ -279,3 +279,20 @@ test("the focus list stays a grid so its rows keep the 4px rhythm", () => {
     `the list must stay a grid, got: ${declarations.join(" | ")}`,
   )
 })
+
+test("the waiting question is never capped and never scrolls inside itself", () => {
+  const declarations = baseDeclarationsFor(".focus-wait")
+  assert.ok(declarations.length > 0, ".focus-wait has no rule")
+  assert.ok(
+    declarations.every((declaration) => !/max-height|max-block-size/.test(declaration)),
+    `the question must show whole, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    declarations.every((declaration) => !/(?:^|;)\s*overflow(?:-y)?\s*:/.test(declaration)),
+    `the question must not scroll inside a box, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    declarations.some((declaration) => hasDeclaration([declaration], "display", "grid")),
+    `the questions must stay a grid, got: ${declarations.join(" | ")}`,
+  )
+})
