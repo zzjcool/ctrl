@@ -72,6 +72,14 @@
               <span class="side-name">观测</span>
             </button>
           </section>
+
+          <section class="side-block" aria-label="settings">
+            <p class="nav-group">设置</p>
+            <button class="side-title side-entry" type="button" data-work-open="settings" aria-current="false">
+              <span class="icon" data-icon="settings" aria-hidden="true"></span>
+              <span class="side-name">设置</span>
+            </button>
+          </section>
         </div>
 
         <div class="side-update" id="update-row" hidden>
@@ -252,14 +260,54 @@
             </div>
           </div>
         </section>
-        <section class="work-page" data-work-page="settings" aria-label="settings" hidden>
-          <div class="work-body">
-            <section class="settings-panel" id="settings-panel" aria-label="设置">
-              <div class="settings-tools" id="settings-tools"></div>
-              <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
-              <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
-              <div class="settings-body" id="settings-body"></div>
-            </section>
+        <section class="work-page" data-work-page="settings" aria-label="设置" hidden>
+          <div class="settings-rail" id="settings-rail">
+            <div class="settings-rail-list" id="settings-rail-list">
+              <button
+                class="settings-rail-tab settings-rail-expand"
+                id="settings-rail-expand"
+                type="button"
+                aria-label="展开分类"
+                aria-expanded="false"
+              >
+                <span class="icon" data-icon="chevron-right" aria-hidden="true"></span>
+                <span class="settings-rail-name">分类</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="model" aria-label="模型与推理">
+                <span class="icon" data-icon="settings" aria-hidden="true"></span>
+                <span class="settings-rail-name">模型与推理</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="memory" aria-label="记忆与召回">
+                <span class="icon" data-icon="book" aria-hidden="true"></span>
+                <span class="settings-rail-name">记忆与召回</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="jobs" aria-label="并发与任务">
+                <span class="icon" data-icon="workers" aria-hidden="true"></span>
+                <span class="settings-rail-name">并发与任务</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="automation" aria-label="自动调度">
+                <span class="icon" data-icon="clock" aria-hidden="true"></span>
+                <span class="settings-rail-name">自动调度</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="appearance" aria-label="外观">
+                <span class="icon" data-icon="pencil" aria-hidden="true"></span>
+                <span class="settings-rail-name">外观</span>
+              </button>
+              <button class="settings-rail-tab" type="button" data-settings-block="other" aria-label="其他">
+                <span class="icon" data-icon="file" aria-hidden="true"></span>
+                <span class="settings-rail-name">其他</span>
+              </button>
+            </div>
+          </div>
+          <div class="settings-content" id="settings-content">
+            <div class="work-body">
+              <section class="settings-panel" id="settings-panel" aria-label="设置">
+                <div class="settings-tools" id="settings-tools"></div>
+                <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
+                <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
+                <div class="settings-body" id="settings-body"></div>
+              </section>
+            </div>
           </div>
         </section>
       </aside>
