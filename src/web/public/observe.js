@@ -463,16 +463,26 @@ function dirRow(name, bar, value, dot) {
 
 function jobDirParts(dirs) {
   if (dirs === null) return []
-  const orphan = numberOf(dirs.orphanBytes)
   const total = numberOf(dirs.totalBytes)
-  const live = Math.max(0, (total ?? 0) - (orphan ?? 0))
+  const unrecorded = numberOf(dirs.unrecordedBytes)
+  const preLedger = numberOf(dirs.preLedgerBytes)
+  const recorded = Math.max(0, (total ?? 0) - (unrecorded ?? 0) - (preLedger ?? 0))
   const bar = stackBar([
-    { tone: "a", percent: sharePercent(orphan, total), title: `孤儿 ${bytesText(orphan)}` },
-    { tone: "c", percent: sharePercent(live, total), title: `有记录 ${bytesText(live)}` },
+    { tone: "b", percent: sharePercent(preLedger, total), title: `表之前的历史 ${bytesText(preLedger)}` },
+    { tone: "d", percent: sharePercent(unrecorded, total), title: `表之后没记录 ${bytesText(unrecorded)}` },
+    { tone: "c", percent: sharePercent(recorded, total), title: `有记录 ${bytesText(recorded)}` },
   ])
-  bar.title = `孤儿 ${countText(dirs.orphan)} 个 ${bytesText(orphan)} · 共 ${countText(dirs.total)} 个 ${bytesText(total)}`
-  const counts = miniRow([miniCell("孤儿", countText(dirs.orphan)), miniCell("共", countText(dirs.total))], "observe-mini")
-  return [dirRow("job 目录", bar, `${bytesText(orphan)} / ${bytesText(total)}`), counts]
+  const since = dirs.ledgerStart === null ? "" : ` （表始于 ${stampText(dirs.ledgerStart)}）`
+  bar.title = `历史 ${countText(dirs.preLedger)} 个 ${bytesText(preLedger)} · 可疑 ${countText(dirs.unrecorded)} 个 ${bytesText(unrecorded)} · 共 ${countText(dirs.total)} 个 ${bytesText(total)}${since}`
+  const counts = miniRow(
+    [
+      miniCell("历史", countText(dirs.preLedger)),
+      miniCell("可疑", countText(dirs.unrecorded)),
+      miniCell("共", countText(dirs.total)),
+    ],
+    "observe-mini",
+  )
+  return [dirRow("job 目录", bar, `${bytesText(preLedger)} / ${bytesText(total)}`), counts]
 }
 
 function diskParts(disk) {

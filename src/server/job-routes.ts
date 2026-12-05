@@ -5,7 +5,7 @@ import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { sendJson } from "./http.ts"
-import { ORPHAN_JOBS_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
+import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
 
@@ -88,8 +88,8 @@ export async function handleJobsRoute(
   action = "",
   request?: IncomingMessage,
 ): Promise<void> {
-  if (id === ORPHAN_JOBS_SEGMENT && action === "" && request !== undefined) {
-    await handleOrphanJobsRoute(request, response, ctx, method, url)
+  if (id === ORPHAN_JOBS_SEGMENT && (action === "" || action === ORPHAN_RESTORE_SEGMENT) && request !== undefined) {
+    await handleOrphanJobsRoute(request, response, ctx, method, url, action)
     return
   }
   if (id !== "" && action !== "") {

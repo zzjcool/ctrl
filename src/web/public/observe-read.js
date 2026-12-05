@@ -221,6 +221,13 @@ function readAudit(value) {
   return { ok: raw.ok === true, ...numbers }
 }
 
+function readJobDirNumbers(value) {
+  const numbers = readNumbers(value, ["total", "orphan", "totalBytes", "orphanBytes", "unrecorded", "unrecordedBytes", "preLedger", "preLedgerBytes"])
+  const raw = objectOf(value)
+  if (numbers === null || raw === null) return null
+  return { ledgerStart: stringOrNull(raw.ledgerStart), ...numbers }
+}
+
 function readQueue(value) {
   const raw = objectOf(value)
   if (raw === null) return null
@@ -229,7 +236,7 @@ function readQueue(value) {
     stale: raw.stale === true,
     error: stringOrNull(raw.error),
     workers: readNumbers(raw.workers, ["total", "succeeded", "failed", "timedOut", "killed", "running", "queued", "successRate", "timeoutRate"]),
-    jobsDirs: readNumbers(raw.jobsDirs, ["total", "orphan", "totalBytes", "orphanBytes"]),
+    jobsDirs: readJobDirNumbers(raw.jobsDirs),
     git: readNumbers(raw.git, ["worktrees", "selfBranches", "workerBranches", "pendingEdits"]),
     disk: readNumbers(raw.disk, ["memoryDbBytes", "storeSqliteBytes", "eventsJsonlBytes", "jobsBytes", "worktreesBytes"]),
     mergeAudit: readAudit(raw.mergeAudit),

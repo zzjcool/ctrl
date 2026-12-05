@@ -229,7 +229,17 @@ function queueBlock(overrides: Record<string, unknown> = {}): Record<string, unk
     cachedAt: "2026-05-01T06:20:00.000Z",
     stale: true,
     workers: { total: 40, succeeded: 30, failed: 4, timedOut: 2, killed: 1, running: 1, queued: 2, successRate: 0.75, timeoutRate: 0.05 },
-    jobsDirs: { total: 300, orphan: 1_176, totalBytes: 5_600_000_000, orphanBytes: 5_067_000_000 },
+    jobsDirs: {
+      total: 1_677,
+      orphan: 0,
+      totalBytes: 6_150_000_000,
+      orphanBytes: 0,
+      unrecorded: 0,
+      unrecordedBytes: 0,
+      preLedger: 1_175,
+      preLedgerBytes: 5_040_000_000,
+      ledgerStart: "2026-11-30T03:24:58.000Z",
+    },
     git: { worktrees: 3, selfBranches: 2, workerBranches: 1, pendingEdits: 0 },
     disk: { memoryDbBytes: 1_000, storeSqliteBytes: 2_000, eventsJsonlBytes: 3_000, jobsBytes: 4_000, worktreesBytes: 5_000 },
     mergeAudit: { ok: false, totalMerges: 10, audited: 8, unaudited: 2, coverageRatio: 0.8 },
@@ -434,7 +444,17 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
           cachedAt: null,
           stale: false,
           workers: { total: null, succeeded: null, failed: null, timedOut: null, killed: null, running: null, queued: null, successRate: null, timeoutRate: null },
-          jobsDirs: { total: null, orphan: null, totalBytes: null, orphanBytes: null },
+          jobsDirs: {
+            total: null,
+            orphan: null,
+            totalBytes: null,
+            orphanBytes: null,
+            unrecorded: null,
+            unrecordedBytes: null,
+            preLedger: null,
+            preLedgerBytes: null,
+            ledgerStart: null,
+          },
           git: null,
           disk: null,
           mergeAudit: null,
@@ -451,7 +471,7 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.equal(textOf("observe-budget"), "预算 — / —", "a missing budget is two dashes on one bar")
   assert.match(textOf("observe-lag"), /p50 — p95 — p99 — max — 阈值 200ms/)
   assert.match(textOf("observe-lag"), /采样 — 超 200ms — 阻塞 —/)
-  assert.match(textOf("observe-queue"), /^job 目录 — \/ — 孤儿 — 共 —$/, "a directory whose weights did not arrive is all dashes")
+  assert.match(textOf("observe-queue"), /^job 目录 — \/ — 历史 — 可疑 — 共 —$/, "a directory whose weights did not arrive is all dashes")
   assert.match(textOf("observe-workers"), /^worker — 在跑 — 排队 — 成功率 — 超时率 —$/)
   assert.equal(textOf("observe-git"), "", "a git block that did not arrive draws no scale")
   assert.deepEqual(kidsOf("observe-storage"), [])
@@ -648,16 +668,20 @@ test("dream runs are a status grid of the last ten, colour for failure and heigh
   assert.match(String(marked[1]?.title), /llm 429/, "the error rides the cell rather than a table row")
 })
 
-test("the queue block says how old its cache is, what the orphans weigh and offers a recompute", async () => {
+test("the queue block says how old its cache is, what the history weighs and offers a recompute", async () => {
   await paint()
   assert.equal(textOf("observe-cache"), `缓存 ${stampOf(Date.parse("2026-05-01T06:20:00.000Z"))}`)
   assert.equal(within("observe-cache", ".observe-dot")[0]?.dataset.level, "warn", "a stale cache is a state dot, not a sentence")
   assert.equal(node("observe-recalc").hidden, false, "a stale cache offers the one button that refreshes it")
 
   const dir = within("observe-queue", ".observe-dir")[0]
-  assert.deepEqual(cellTexts(dir), ["job 目录", "4.7GB / 5.2GB"], "what the orphans weigh against the whole directory")
-  assert.deepEqual(widthsOf((dir.children as FakeElement[])[1]), ["90.5%", "9.5%"], "orphans take the lion's share of the bar")
-  assert.match(textOf("observe-queue"), /孤儿 1,176 共 300/)
+  assert.deepEqual(cellTexts(dir), ["job 目录", "4.7GB / 5.7GB"], "what the pre-ledger history weighs against the whole directory")
+  assert.deepEqual(
+    widthsOf((dir.children as FakeElement[])[1]),
+    ["82%", "0%", "18%"],
+    "history, then the unrecorded, then the recorded dirs",
+  )
+  assert.match(textOf("observe-queue"), /历史 1,175 可疑 0 共 1,677/)
 
   const disks = kidsOf("observe-storage")
   assert.deepEqual(disks.map((row) => cellTexts(row)[0]), ["worktrees", "jobs", "events.jsonl", "store.sqlite", "memory.db"], "the volumes are listed biggest first")

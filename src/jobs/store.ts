@@ -518,8 +518,51 @@ export async function waitForJob(
   return job
 }
 
-export function readJob(agentHome: string, id: string, now: number = Date.now()): JobView | undefined {
+interface MetaCacheEntry {
+  key: string
+  meta: JobMeta | undefined
+}
+
+const META_CACHE_LIMIT = 8_192
+
+const metaCache = new Map<string, MetaCacheEntry>()
+
+export function jobMetaCacheSize(): number {
+  return metaCache.size
+}
+
+export function __resetJobMetaCacheForTests(): void {
+  metaCache.clear()
+}
+
+export function readJobMetaCached(agentHome: string, id: string): JobMeta | undefined {
+  if (!isJobId(id)) return undefined
+  const file = jobPaths(agentHome, id).metaPath
+  let key: string
+  try {
+    const info = statSync(file)
+    key = `${info.ino}:${info.mtimeMs}:${info.size}`
+  } catch {
+    metaCache.delete(file)
+    return undefined
+  }
+  const hit = metaCache.get(file)
+  if (hit !== undefined && hit.key === key) return hit.meta
   const meta = readJobMeta(agentHome, id)
+  if (metaCache.size >= META_CACHE_LIMIT) metaCache.clear()
+  metaCache.set(file, { key, meta })
+  return meta
+}
+
+export function readJob(agentHome: string, id: string, now: number = Date.now()): JobView | undefined {
+  return viewOfMeta(readJobMeta(agentHome, id), now)
+}
+
+function readJobCached(agentHome: string, id: string, now: number): JobView | undefined {
+  return viewOfMeta(readJobMetaCached(agentHome, id), now)
+}
+
+function viewOfMeta(meta: JobMeta | undefined, now: number): JobView | undefined {
   if (meta === undefined) return undefined
   const view: JobView = {
     ...meta,
@@ -556,7 +599,7 @@ export interface FocusJobRef {
 export function jobsByFocus(agentHome: string, now: number = Date.now()): Map<string, FocusJobRef[]> {
   const index = new Map<string, FocusJobRef[]>()
   for (const id of listJobIds(agentHome)) {
-    const meta = readJobMeta(agentHome, id)
+    const meta = readJobMetaCached(agentHome, id)
     const focusId = meta?.focusId
     if (meta === undefined || focusId === undefined) continue
     const ref: FocusJobRef = {
@@ -584,7 +627,7 @@ export function listJobs(
   const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : getIntSetting("jobsListLimit")
   const offset = opts.offset !== undefined && Number.isFinite(opts.offset) ? Math.max(0, Math.floor(opts.offset)) : 0
   const jobs = listJobIds(agentHome)
-    .map((id) => readJob(agentHome, id, now))
+    .map((id) => readJobCached(agentHome, id, now))
     .filter((job): job is JobView => job !== undefined)
   jobs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
   const window = offset > 0 ? jobs.slice(offset) : jobs
