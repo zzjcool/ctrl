@@ -72,7 +72,7 @@ test("a pinned memory never decays, and the kind decides the half-life", () => {
   }
 })
 
-test("only a real recall reinforces access_count and last_recalled_at", () => {
+test("only what reaches the rendered block reinforces access_count and last_recalled_at", () => {
   const db = openMemoryDb(":memory:")
   try {
     const row = addMemory(db, { text: "缓存要查实例生命周期", importance: 0.5, now: NOW }).memory
@@ -82,12 +82,15 @@ test("only a real recall reinforces access_count and last_recalled_at", () => {
 
     const memory = createSqliteAgentMemory({ db, now: () => NOW })
     memory.recall({ text: "缓存", limit: 3 })
+    assert.deepEqual(accessOf(db, row.id), { count: 0 }, "ranking a row is not a recall; only the caller that renders it reinforces")
+
+    memory.reinforce?.([row.id])
     const first = accessOf(db, row.id)
     assert.equal(first.count, 1)
     assert.equal(first.at, NOW.toISOString())
 
-    memory.recall({ text: "缓存", limit: 3 })
-    assert.equal(accessOf(db, row.id).count, 2, "every real recall adds one")
+    memory.reinforce?.([row.id])
+    assert.equal(accessOf(db, row.id).count, 2, "every rendered recall adds one")
 
     searchMemoriesScored(db, "缓存", { now: NOW, reinforce: true })
     assert.equal(accessOf(db, row.id).count, 3, "the explicit opt-in reinforces too")
@@ -226,7 +229,7 @@ test("runDream writes edges in the same transaction and a supersede leaves a ref
   }
 })
 
-test("recall only reinforces returned primary hits and keeps related hits ranked below primary hits", () => {
+test("a recall ranks related hits below primary hits and reinforces nothing by itself", () => {
   const db = openMemoryDb(":memory:")
   try {
     const primary = addMemory(db, {
@@ -252,7 +255,11 @@ test("recall only reinforces returned primary hits and keeps related hits ranked
     assert.equal(hits[0]?.entry.id, primary.id)
     assert.equal(hits[1]?.entry.id, neighbor.id)
     assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0), "a 1-hop neighbor must score below its primary hit")
-    assert.equal(accessOf(db, primary.id).count, 1)
+    assert.equal(accessOf(db, primary.id).count, 0, "ranking is not recalling")
+
+    memory.reinforce?.(hits.map((hit) => hit.entry.id))
+    assert.equal(accessOf(db, primary.id).count, 1, "the rendered pair reinforces both rows")
+    assert.equal(accessOf(db, neighbor.id).count, 1)
   } finally {
     db.close()
   }

@@ -76,6 +76,7 @@ export type SessionSink = Pick<
 export interface AgentMemory {
   remember(input: { kind: MemoryKind; text: string; tags?: string[] }): MemoryEntry
   recall(query: MemoryQuery): MemoryHit[]
+  reinforce?(ids: readonly string[]): void
 }
 
 export interface AgentRunOptions {
@@ -205,10 +206,8 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
   )
   pendingWrites.push({ seq: userEvent.seq, role: "user" })
-
   const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
   const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
-
   const budget = compactionBudgetFor(opts.llm.model, getIntSetting("compactionReserveTokens"))
   const settingsManager = SettingsManager.inMemory({
     compaction: {
@@ -229,7 +228,6 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     noPromptTemplates: true,
     noThemes: true,
     ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
-
   })
   await loader.reload()
 
@@ -1152,6 +1150,7 @@ function recallInto(
     const rendered = renderRecall(selected)
     const block = rendered.text
     const ids = rendered.hits.map((hit) => hit.entry.id)
+    memory.reinforce?.(ids)
     recalled.push(...ids)
     session.appendMemoryRecall({ memoryIds: ids, query: opts.input, ...(block !== "" ? { text: block } : {}) })
     return block
@@ -1185,6 +1184,7 @@ function buildToolContext(
   context.recall = (query) => {
     const hits = memory.recall(query)
     const ids = hits.map((hit) => hit.entry.id)
+    memory.reinforce?.(ids)
     recalled.push(...ids)
     session.appendMemoryRecall({ memoryIds: ids, query: query.text })
     return hits

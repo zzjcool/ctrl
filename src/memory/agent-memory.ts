@@ -156,7 +156,6 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
         }))
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
-      if (primary.length > 0) reinforceMemory(db, primary.map((hit) => hit.row.id), at)
       const minPrimary = primary.at(-1)?.score ?? 0
       const hits: MemoryHit[] = primary.map((hit) => ({ entry: toEntry(hit.row), score: hit.score, source: "memory" as const, origin: memoryOrigin(hit.row) }))
       for (const related of relatedHits(db, primary.map((hit) => hit.row.id), kinds, limit - hits.length, at, minPrimary)) {
@@ -165,7 +164,13 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
       if (kinds !== undefined || hits.length >= EVENT_FALLBACK_BELOW) return hits
       return [...hits, ...recallEvents(query.text, limit - hits.length)]
     },
+    reinforce: (ids) => reinforceIds(opts.db, ids, now()),
   }
+}
+
+function reinforceIds(db: DatabaseSync | undefined, ids: readonly string[], at: Date): void {
+  if (db === undefined || ids.length === 0) return
+  reinforceMemory(db, ids, at)
 }
 
 function relatedHits(

@@ -39,7 +39,7 @@ export const BM25_RELEVANCE_WEIGHT = 0.2
 
 export const RRF_RELEVANCE_WEIGHT = 12
 
-export const LENGTH_NORMALIZATION = 40
+export const LENGTH_REFERENCE_CHARS = 150
 
 export const CONFIDENCE_FLOOR = 0.2
 
@@ -519,7 +519,7 @@ function rankScored(
     const similarity = cosines?.get(row.id) ?? 0
     if (hits < floor && similarity < MIN_VECTOR_SIMILARITY) continue
     const coverage = Math.min(1, hits / coverageUnits)
-    const lengthFactor = 1 / (1 + Math.log1p(charLength(row.text)) / LENGTH_NORMALIZATION)
+    const lengthFactor = Math.min(1, LENGTH_REFERENCE_CHARS / Math.max(1, charLength(row.text)))
     let relevance = coverage * (1 + BM25_RELEVANCE_WEIGHT * bm25Rel(row.id))
     if (vectorRank !== undefined) {
       const lexical = bm25Rank.get(row.id) ?? rows.length + 1

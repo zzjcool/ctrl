@@ -813,13 +813,62 @@ test("a row that covers two of eleven characters is admitted without a character
   }
 })
 
-test("the score is coverage times bm25, length normalisation and decay, not hits times weight", () => {
+test("the score is coverage times bm25, a length normalisation and decay, not hits times weight", () => {
   const source = readFileSync(new URL("../../src/memory/memories.ts", import.meta.url), "utf8")
   assert.match(source, /export const MIN_RELEVANCE = /, "a relative relevance gate exists")
   assert.match(source, /const floor = Math\.max\(Math\.min\(MIN_MATCHED_UNITS/, "the gate has an absolute floor")
-  assert.match(source, /Math\.log1p\(charLength\(row\.text\)\) \/ LENGTH_NORMALIZATION/, "long rows are normalised by length")
+  assert.match(
+    source,
+    /Math\.min\(1, LENGTH_REFERENCE_CHARS \/ Math\.max\(1, charLength\(row\.text\)\)\)/,
+    "a row past the reference length is discounted by its length, so a wall of text cannot buy coverage",
+  )
   assert.match(source, /bm25\(memories_fts\)/, "bm25 feeds the candidate query")
   assert.equal(source.includes("score: hits * weight(row, now)"), false, "the character-count score is gone")
+})
+
+test("a short row that answers the question outranks a long row that merely contains the words", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const question = "缓存失效排查要先看实例生命周期再看连接池配置是否正确"
+    const filler = "这一段是无关的填充只有闲聊与别的结论".repeat(32)
+    const short = addMemory(db, { text: "缓存失效先看实例生命周期连接池配置", importance: 0.5, now }).memory
+    const long = addMemory(db, { text: `${filler}${question}`, importance: 0.5, now }).memory
+    assert.ok(long.text.length > 500, `the long row has to be production-sized, got ${long.text.length}`)
+    const scored = searchMemoriesScored(db, question, { limit: 8, now })
+    const order = scored.map((entry) => entry.row.id)
+    assert.ok(order.includes(short.id) && order.includes(long.id), `both rows cover the question: ${JSON.stringify(order)}`)
+    assert.ok(
+      order.indexOf(short.id) < order.indexOf(long.id),
+      `a 600-character row cannot win on character count alone: ${JSON.stringify(order)}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("the block delivers the memories that were ranked, not only the longest two", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const now = new Date("2026-11-20T09:00:00.000Z")
+    const question = "缓存失效排查要先看实例生命周期再看连接池配置是否正确"
+    const filler = "这一段是无关的填充只有闲聊与别的结论".repeat(32)
+    for (let index = 0; index < 4; index += 1) {
+      addMemory(db, { text: `${filler}${question}${index}`, importance: 0.5, now })
+    }
+    for (let index = 0; index < 4; index += 1) {
+      addMemory(db, { text: `缓存失效先看实例生命周期连接池配置${index}`, importance: 0.5, now })
+    }
+    const memory = createSqliteAgentMemory({ db, now: () => now })
+    const hits = memory.recall({ text: question, limit: 8 })
+    const { RECALL_BLOCK_MAX_CHARS, renderMemories } = await import("../../src/engine/sdk-agent.ts")
+    const block = renderMemories(hits)
+    const rendered = block.split("\n").filter((line) => line.startsWith("- [")).length
+    assert.ok(block.length <= RECALL_BLOCK_MAX_CHARS, `the block must stay inside the budget: ${block.length}`)
+    assert.ok(rendered >= 4, `four short rows must reach the prompt, not two walls of text: ${rendered}`)
+  } finally {
+    db.close()
+  }
 })
 
 test("overlapping n-grams no longer double count, so 退出状态 does not score by n-gram length", () => {

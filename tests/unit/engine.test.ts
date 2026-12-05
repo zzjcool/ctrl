@@ -445,6 +445,48 @@ test("a turn never recalls the message it is answering", async () => {
   assert.deepEqual(recall?.data.memoryIds, ["event:0", "mem-1"])
 })
 
+test("a turn reinforces exactly the memories that reached the block, not the ones the budget withheld", async () => {
+  const { session } = await newSession()
+  const { llm } = scriptedLlm([reply("answered")])
+  const fat = (index: number): MemoryHit => ({
+    entry: {
+      id: `mem-fat-${index}`,
+      seq: 0,
+      ts: "2026-11-25T00:00:00.000Z",
+      kind: "lesson",
+      text: `第${index}条`.repeat(120),
+      tags: [],
+      salience: 0.8,
+    },
+    score: 9 - index,
+    source: "memory",
+  })
+  const reinforced: string[][] = []
+
+  await runAgent({
+    sessionId: "main",
+    input: "q",
+    session,
+    llm,
+    tools: [],
+    cwd: "/w",
+    maxRecall: 8,
+    memory: {
+      remember: () => {
+        throw new Error("this turn writes no memory")
+      },
+      recall: () => Array.from({ length: 8 }, (_, index) => fat(index)),
+      reinforce: (ids) => reinforced.push([...ids]),
+    },
+  })
+
+  const record = session.events().find((event) => event.type === "memory_recall")
+  const rendered = (record?.data.memoryIds ?? []) as string[]
+  assert.ok(rendered.length > 0, "something has to reach the prompt")
+  assert.ok(rendered.length < 8, `the budget withheld part of the eight: ${rendered.length}`)
+  assert.deepEqual(reinforced, [rendered], "a withheld memory was never recalled, so it must not be reinforced")
+})
+
 test("a turn stores the reasoning it answered with on that message", async () => {
   const { home, session } = await newSession()
   const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])
