@@ -60,6 +60,8 @@ export const FOCUS_ORDER: Record<FocusState, number> = {
 }
 export const MAX_FOCUS_TEXT = 500
 
+export const MAX_FOCUS_TITLE = 120
+
 export const DEFAULT_FOCUS_LIMIT = 10
 export const MAX_FOCUS_LIMIT = 50
 
@@ -278,6 +280,7 @@ export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
 export interface FocusItem {
   id: string
   text: string
+  title?: string
   state: FocusState
   updatedAt: string
   evidence?: FocusEvidence[]
@@ -320,6 +323,7 @@ export interface ListFocusForPromptOptions {
 export interface UpsertFocusInput {
   id?: string
   text?: string
+  title?: string
   key?: string
   state?: string
   evidence?: FocusEvidence[]
@@ -1249,6 +1253,7 @@ function blockedRefKey(ref: BlockedRef): string {
 interface OpenFocusRowArgs {
   id: string
   text: string
+  title: string | undefined
   state: FocusState
   stamp: string
   evidence: FocusEvidence[]
@@ -1278,6 +1283,7 @@ function openFocusRow(db: DatabaseSync, args: OpenFocusRowArgs): FocusItem {
   insertFocusRow(db, {
     id: args.id,
     text: args.text,
+    title: args.title ?? null,
     state: args.state,
     stamp: args.stamp,
     source: args.input.source ?? "agent",
@@ -1372,6 +1378,7 @@ interface ExistingFocusWrite {
   state: FocusState
   stamp: string
   text: string | undefined
+  title: string | undefined
   evidence: FocusEvidence[] | undefined
   parent: string | undefined
   accept: string | undefined
@@ -1404,6 +1411,7 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
   updateFocusRow(db, {
     id: target.id,
     text: args.text === undefined || args.text === "" ? target.text : args.text,
+    title: mergeFocusField(args.title, target.title),
     state,
     stamp: args.stamp,
     source: input.source ?? target.source ?? "agent",
@@ -1437,6 +1445,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   const now = input.now ?? new Date()
   const stamp = now.toISOString()
   const text = input.text === undefined ? undefined : input.text.trim().slice(0, MAX_FOCUS_TEXT)
+  const title = cleanFocusField(input.title)?.slice(0, MAX_FOCUS_TITLE)
   const id = typeof input.id === "string" && input.id.trim() !== "" ? input.id.trim() : undefined
   if (id === undefined && (text === undefined || text === "")) throw new Error("focus needs text or an id")
   const parent = cleanFocusField(input.parent)
@@ -1468,6 +1477,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
         ? openFocusRow(db, {
             id: id ?? newFocusId(now),
             text: text ?? "",
+            title,
             state,
             stamp,
             evidence: evidence ?? [],
@@ -1488,6 +1498,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
             state,
             stamp,
             text,
+            title,
             evidence,
             parent,
             accept,
@@ -1508,6 +1519,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
 function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
   const changed: string[] = []
   if (before.text !== after.text) changed.push("text")
+  if (before.title !== after.title) changed.push("title")
   if (before.state !== after.state) changed.push("state")
   if (before.accept !== after.accept) changed.push("accept")
   if (before.why !== after.why) changed.push("why")
@@ -1845,6 +1857,7 @@ export function focusFromRow(raw: unknown): FocusItem {
   const schedule = cleanFocusField(row.schedule)
   const repo = cleanFocusField(row.repo)
   const key = cleanFocusField(row.key)
+  const title = cleanFocusField(row.title)
   return {
     id: typeof row.id === "string" ? row.id : "",
     text: typeof row.text === "string" ? row.text : "",
@@ -1852,6 +1865,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
     evidence: parseFocusEvidence(row.evidence),
     ...(parent !== undefined ? { parent } : {}),
+    ...(title !== undefined ? { title } : {}),
     ...(key !== undefined ? { key } : {}),
     ...(parentProposalId !== undefined ? { parentProposalId } : {}),
     ...(seq !== undefined ? { seq } : {}),

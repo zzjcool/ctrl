@@ -411,6 +411,7 @@ async function handleFocusRoot(
       written = writeFocus(db, {
         ...(updateId !== undefined && updateId !== "" ? { id: updateId } : {}),
         ...(text !== undefined && text !== "" ? { text } : {}),
+        ...(typeof body.title === "string" ? { title: body.title } : {}),
         ...(typeof body.key === "string" ? { key: body.key } : {}),
         ...(body.state !== undefined ? { state: String(body.state) } : {}),
         ...(Array.isArray(body.evidence) ? { evidence: body.evidence as FocusEvidence[] } : {}),
@@ -641,6 +642,7 @@ function focusView(
     source: item.source ?? null,
     children: kids,
     ...(item.kind !== undefined ? { kind: item.kind } : {}),
+    ...(item.title !== undefined ? { title: item.title } : {}),
     ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
     ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
