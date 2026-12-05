@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS summaries (
 CREATE TABLE IF NOT EXISTS focus (
   id TEXT PRIMARY KEY,
   text TEXT,
+  title TEXT,
   state TEXT,
   updated_at TEXT,
   source TEXT,
@@ -414,6 +415,7 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   if (!existing.has("schedule")) db.exec("ALTER TABLE focus ADD COLUMN schedule TEXT")
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
   if (!existing.has("key")) db.exec("ALTER TABLE focus ADD COLUMN key TEXT")
+  if (!existing.has("title")) db.exec("ALTER TABLE focus ADD COLUMN title TEXT")
 }
 
 export function dropColumnIfPresent(db: DatabaseSync, table: string, column: string): boolean {

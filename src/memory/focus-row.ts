@@ -4,6 +4,7 @@ import type { BlockedRef, FocusEvidence, FocusState } from "./focus-types.ts"
 export interface FocusRowInput {
   id: string
   text: string
+  title: string | null
   state: FocusState
   stamp: string
   source: string
@@ -46,6 +47,7 @@ export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
   const columns = [
     "id",
     "text",
+    "title",
     "state",
     "updated_at",
     "source",
@@ -65,6 +67,7 @@ export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
   const values: Array<string | number | null> = [
     row.id,
     row.text,
+    row.title,
     row.state,
     row.stamp,
     row.source,
@@ -92,6 +95,7 @@ export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
 export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
   const assignments = [
     "text = ?",
+    "title = COALESCE(?, title)",
     "state = ?",
     "updated_at = ?",
     "source = ?",
@@ -110,6 +114,7 @@ export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
   ]
   const values: Array<string | number | null> = [
     row.text,
+    row.title,
     row.state,
     row.stamp,
     row.source,

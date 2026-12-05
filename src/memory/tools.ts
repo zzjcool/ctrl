@@ -311,7 +311,13 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
     description: FOCUS_SET_DESCRIPTION,
     parameters: schema(
       {
-        text: { type: "string", description: "The item's text. Required when creating a new item." },
+        text: { type: "string", description: "The item's text: what the work is, and the body the panel shows under the title. Required when creating a new item." },
+        title: {
+          type: "string",
+          description:
+            "One short line naming the item, drawn above `text` in the panel. `title` says what it is, `text` says " +
+            "what to do; leave it out and the item carries its text alone.",
+        },
         id: { type: "string", description: "Id of an existing item to update. Updating is all it does: to open a new item call focus_set without an id and name it with a `key`." },
         key: {
           type: "string",
@@ -461,15 +467,12 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         const nextState = rawState !== undefined && rawState !== "" ? rawState : target?.state ?? DEFAULT_FOCUS_STATE
         const nextRefs = clearBlockedBy ? [] : blockedBy ?? target?.blockedBy ?? []
         if (nextState === "blocked" && !clearBlockedBy && nextRefs.length === 0) {
-          return {
-            ok: true,
-            output:
-              "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)",
-          }
+          return { ok: true, output: "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)" }
         }
         const asked: UpsertFocusInput = {
           ...(id !== undefined && id !== "" ? { id } : {}),
           ...(text !== undefined && text !== "" ? { text } : {}),
+          ...(typeof args.title === "string" ? { title: args.title } : {}),
           ...(key !== "" ? { key } : {}),
           ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
           ...(evidence !== undefined ? { evidence } : {}),
