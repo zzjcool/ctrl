@@ -302,7 +302,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [],
     "- 先读仓库、数据库和日志的现状，确认这条任务描述仍然成立——它可能已经过时；",
     "- 如果已经做完，直接报告「已完成」并给出证据（改了哪些文件、跑了什么命令、输出是什么），不要为了显得有产出而重做或加码；",
     `- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；\n- ${EVIDENCE_TASK_LINE}`,
-    "- 该推进的直接推进；遇到只有用户能定的岔路，用 ask_user 把它挂成一条 focus 等用户判断，别继续猜；做不到的部分明确写出卡在哪里。",
+    "- 该推进的直接推进；遇到只有用户能定的岔路，停下来把岔路和你的建议写进输出，等用户回来定，别继续猜；做不到的部分明确写出卡在哪里。",
   )
   lines.push(...focusOutcomeTaskLines())
   return lines.join("\n")
