@@ -251,3 +251,12 @@ test("a tab selects its block, and the empty ones stay hidden", () => {
   assert.match(settingsJs, /rail\.classList\.toggle\("is-open", settingsRailOpen\)/, "the open state is one class on the strip")
   assert.match(settingsJs, /expand\.setAttribute\("aria-expanded", settingsRailOpen \? "true" : "false"\)/, "the expander reports the layer it owns")
 })
+
+test("the column wires the rail when the settings page opens", () => {
+  assert.match(workJs, /import \{ settingsRailBind, settingsRailSelect, settingsRailToggle \} from "\.\/settings\.js"/, "the column reaches the rail's own moves")
+  const open = between(workJs, "export function openWork(", "\nexport function closeWork(")
+  assert.match(open, /if \(name === "settings"\)/, "only the settings page arms the rail")
+  assert.match(open, /settingsRailBind\(\)/, "the tabs and the expander answer a press once, when the page first opens")
+  assert.match(open, /settingsRailSelect\(""\)/, "a page that opens shows every block, like the rows it just painted")
+  assert.match(open, /settingsRailToggle\(false\)/, "and arrives folded at 44px instead of covering the rows on arrival")
+})
