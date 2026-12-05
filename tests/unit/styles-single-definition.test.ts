@@ -163,18 +163,25 @@ test("the components that used to be restated in the override layer are defined 
   assert.equal(titleVariants.filter((definition) => definition.selector === ".side-title").length, 1)
 })
 
-test("the stylesheet keeps the breakpoints the design already has", () => {
-  const queries = [...new Set(found.flatMap((definition) => definition.context.split(" << ")))].map((entry) => entry.replace(/@\d+$/, ""))
-    .filter((query) => query.startsWith("@media"))
-  const counts = new Map<string, number>()
-  for (const query of queries) counts.set(query, (counts.get(query) ?? 0) + 1)
-  assert.deepEqual([...counts.entries()].sort((left, right) => (left[0] < right[0] ? -1 : 1)), [
-    ["@media (hover: hover)", 2],
-    ["@media (hover: hover) and (pointer: fine)", 1],
-    ["@media (max-width: 620px)", 3],
-    ["@media (max-width: 900px)", 1],
-    ["@media (min-width: 901px)", 1],
-    ["@media (prefers-color-scheme: dark)", 1],
-    ["@media (prefers-reduced-motion: reduce)", 1],
-  ])
+function registeredBreakpoints(): Map<string, boolean> {
+  const design = readFileSync(path.join(repoRoot, "DESIGN.md"), "utf8")
+  const registry = new Map<string, boolean>()
+  for (const row of design.matchAll(/^\|\s*`(@media [^`]+)`\s*\|\s*(yes|no)\s*\|/gm)) {
+    registry.set(row[1], row[2] === "yes")
+  }
+  return registry
+}
+
+test("every breakpoint the stylesheet uses is registered in DESIGN.md §7.1", () => {
+  const used = new Set(
+    [...new Set(found.flatMap((definition) => definition.context.split(" << ")))]
+      .map((entry) => entry.replace(/@\d+$/, ""))
+      .filter((query) => query.startsWith("@media")),
+  )
+  const registry = registeredBreakpoints()
+  assert.ok(registry.size > 0, "DESIGN.md §7.1 registers no breakpoint, so the registry cannot be read")
+  const unregistered = [...used].filter((query) => !registry.has(query)).sort()
+  assert.deepEqual(unregistered, [], "register a breakpoint in DESIGN.md §7.1 before the stylesheet uses it")
+  const lost = [...registry.entries()].filter(([query, required]) => required && !used.has(query)).map(([query]) => query).sort()
+  assert.deepEqual(lost, [], "a breakpoint DESIGN.md marks required is no longer in the stylesheet")
 })
