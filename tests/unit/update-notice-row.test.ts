@@ -8,6 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const workStyles = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
+const store = readFileSync(path.join(repoRoot, "src/web/public/store.js"), "utf8")
 
 function mediaBody(query: string, source: string = styles): string {
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -41,35 +42,64 @@ function declarations(source: string, selector: string): Map<string, string> {
   return found
 }
 
-test("the update notice is a block above the footer, never a fifth footer row", () => {
-  const notice = html.indexOf('<div class="side-update" id="update-row"')
-  const foot = html.indexOf('<div class="aside-foot">')
-  const noticeEnd = html.indexOf("</div>", notice)
-  assert.ok(notice >= 0, "index.html ships the update notice")
-  assert.ok(foot > notice, "the notice sits above the footer")
-  assert.ok(
-    noticeEnd > notice && noticeEnd < foot,
-    "the notice closes before the footer opens; a notice inside .aside-foot is a fifth row and the four footer rows are the menu's fixed shape",
+test("the rail carries no update notice; the version sits at the bottom of the settings page", () => {
+  const asideStart = html.indexOf("<aside")
+  const asideEnd = html.indexOf("</aside>", asideStart)
+  const aside = html.slice(asideStart, asideEnd)
+  assert.equal(aside.includes("side-update"), false, "the rail no longer ships a notice block")
+  assert.equal(aside.includes('id="update-row"'), false, "the version is not a rail row under any name")
+  const panel = html.indexOf('<section class="settings-panel"')
+  const body = html.indexOf('<div class="settings-body" id="settings-body">')
+  const about = html.indexOf('<section class="settings-about" id="settings-version"')
+  assert.ok(panel > 0 && body > panel, "the settings page keeps its rows")
+  assert.ok(about > body, "版本 reads under the rows, the way an about block does in the settings of any other app")
+  assert.ok(about > 0 && about < html.indexOf("</aside>", about), "the block ships inside the settings page")
+  assert.equal(
+    aside.slice(aside.indexOf('<div class="aside-foot">')).includes("settings-about"),
+    false,
+    "a block under the rows is not a fifth footer row; the four rows are the menu's fixed shape",
   )
   assert.equal(
-    (html.slice(foot, html.indexOf("</aside>")).match(/class="side-row/g) ?? []).length,
+    (aside.slice(aside.indexOf('<div class="aside-foot">')).match(/class="side-row/g) ?? []).length,
     4,
     "记忆 · 设置 · dev · 自治 are the footer's only rows",
   )
+  const block = html.slice(about, html.indexOf("</section>", about))
+  assert.match(block, /id="settings-version-line"/, "the status line moves with the block")
+  assert.match(block, /id="settings-version-install"[^>]*hidden/, "安装更新 stays hidden until a release is there to install")
 })
 
-test("the phone's settings view takes the notice off the sheet with the footer", () => {
-  const phone = mediaBody("(max-width: 919px)", workStyles)
-  const hidden = declarations(phone, '.aside[data-view="work"] .side-update')
+test("the settings sheet keeps the 关于 block on the same 16px inset as the rows", () => {
+  assert.equal(styles.includes(".side-update"), false, "the rail's notice rules left with the notice")
+  assert.equal(workStyles.includes(".side-update"), false, "the phone's rail rules no longer name a notice either")
+  const page = declarations(mediaBody("(max-width: 919px)", workStyles), '.aside[data-view="work"] .work-body')
   assert.equal(
-    hidden.get("display"),
-    "none",
-    "设置 already hides the four sections and the footer; a notice left on the sheet would sit above rows it does not belong to",
+    page.get("padding"),
+    "var(--space-2) var(--space-4) var(--space-4)",
+    "the block lands on the same 16px inset the rows use",
   )
-  const notice = declarations(mediaBody("(max-width: 900px)"), ".aside .side-update")
+  const about = declarations(mediaBody("(max-width: 900px)", styles), ".aside-scroll .settings-about")
   assert.equal(
-    notice.get("padding"),
-    "var(--space-1) var(--space-4) var(--space-2)",
-    "on a phone the notice starts on the 16px inset the footer rows use, so the notice and the menu share one left edge",
+    about.get("padding"),
+    "var(--space-4) 0 var(--space-6)",
+    "the sheet's work body already spends the 16px inset, so the block spends it once",
+  )
+})
+
+test("update.js keeps its renderer and only the mount point moved into the settings page", () => {
+  assert.match(
+    store,
+    /updateLine: document\.getElementById\("settings-version-line"\)/,
+    "the status line is the settings block's own node",
+  )
+  assert.match(
+    store,
+    /updateInstall: document\.getElementById\("settings-version-install"\)/,
+    "安装更新 is the settings block's own button",
+  )
+  assert.match(
+    store,
+    /updateRow: document\.getElementById\("settings-version"\)/,
+    "the block itself is what the status hides when there is nothing to say",
   )
 })

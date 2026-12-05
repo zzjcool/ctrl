@@ -1949,6 +1949,20 @@ body {
   background: var(--ok);
 }
 
+.focus-body {
+  grid-column: 2;
+  display: grid;
+  min-width: 0;
+}
+
+.focus-title {
+  color: var(--fg);
+  word-break: break-word;
+  font-size: var(--text-small);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .focus-text {
   color: var(--fg-body);
   word-break: break-word;
@@ -2209,23 +2223,6 @@ body {
   border-top: 0;
   gap: 0;
   padding: var(--space-2) var(--space-2) var(--space-2);
-}
-
-.side-update {
-  display: grid;
-  gap: 4px;
-  padding: var(--space-1) calc(var(--space-2) + var(--space-3)) var(--space-2);
-}
-
-.side-update-line {
-  margin: 0;
-  color: var(--fg-mute);
-  font-size: var(--text-micro);
-  line-height: 1.4;
-}
-
-.side-update .side-row {
-  padding: 8px 0;
 }
 
 .composer {
@@ -3193,6 +3190,39 @@ body {
   padding: 8px 16px 0;
 }
 
+.settings-about {
+  flex: 0 0 auto;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  border-top: 1px solid var(--line);
+}
+
+.settings-about-line {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.settings-about-install {
+  justify-self: start;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.settings-about-install:hover {
+  color: var(--fg);
+}
+
 .settings-group {
   display: grid;
   min-width: 0;
@@ -3563,10 +3593,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding: var(--space-3) var(--space-4) var(--space-4);
   }
 
-  .aside .side-update {
-    padding: var(--space-1) var(--space-4) var(--space-2);
-  }
-
   .aside .aside-foot::before {
     content: "";
     position: absolute;
@@ -3745,6 +3771,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     overflow: visible;
     max-height: none;
     padding: var(--space-2) 0 var(--space-6);
+  }
+
+  .aside-scroll .settings-about {
+    padding: var(--space-4) 0 var(--space-6);
   }
 
   .aside-scroll .settings-advanced {

@@ -111,8 +111,7 @@
   }
 
   .aside[data-view="work"] .aside-scroll > .side-block,
-  .aside[data-view="work"] .aside-foot,
-  .aside[data-view="work"] .side-update {
+  .aside[data-view="work"] .aside-foot {
     display: none;
   }
 

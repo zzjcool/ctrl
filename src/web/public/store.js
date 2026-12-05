@@ -276,9 +276,9 @@ const els = {
   settingsBody: document.getElementById("settings-body"),
   settingsRail: document.getElementById("settings-rail"),
   settingsRailExpand: document.getElementById("settings-rail-expand"),
-  updateRow: document.getElementById("update-row"),
-  updateLine: document.getElementById("update-line"),
-  updateInstall: document.getElementById("update-install"),
+  updateRow: document.getElementById("settings-version"),
+  updateLine: document.getElementById("settings-version-line"),
+  updateInstall: document.getElementById("settings-version-install"),
 }
 
 export { state, els }

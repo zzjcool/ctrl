@@ -105,12 +105,14 @@ function readFocus(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || !text) continue
+    const title = typeof entry.title === "string" ? entry.title.trim() : ""
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     items.push({
       id,
       text,
+      ...(title === "" ? {} : { title }),
       state: normalizeFocusState(entry.state),
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
       seq: numberOf(entry.seq),
@@ -187,10 +189,14 @@ function focusItemEl(item, depth) {
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
   text.title = item.text
+  const body = el("div", "focus-body")
+  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
+  if (name !== null) body.append(name)
+  body.append(text)
   const running = item.state === "doing"
   const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
   stateEl.title = running ? "doing · 在跑" : item.state
-  row.append(dot, text, stateEl)
+  row.append(dot, body, stateEl)
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length > 0) {
     const goal = el("div", "focus-goal")
@@ -256,20 +262,53 @@ function focusItemEl(item, depth) {
   }
   const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
   if (schedule !== "") row.appendChild(el("div", "focus-schedule", `定时 ${schedule}`))
-  const auto = {
-    "agent-in-progress": "agent 自己在做",
-    "in-flight": "worker 在跑",
-    "attempts-exhausted": "今日额度用完",
-    "backed-off": "连续失败退避中",
-    "no-worker": "没有空闲 worker 能力",
-    "no-slot": "worker 槽位满",
-  }[item.whyNotDispatchable]
+  const auto = { "agent-in-progress": "agent 自己在做", "in-flight": "worker 在跑", "attempts-exhausted": "今日额度用完", "backed-off": "连续失败退避中", "no-worker": "没有空闲 worker 能力", "no-slot": "worker 槽位满" }[item.whyNotDispatchable]
   if (typeof auto === "string") row.appendChild(el("div", "focus-why", auto))
   row.appendChild(focusJobsEl(item))
   return row
 }
 
 const questionBusy = new Set()
+const focusDrafts = new Map()
+
+function keepFocusDraft(input, id) {
+  if (!id) return
+  if (input.value === "") {
+    focusDrafts.delete(id)
+    return
+  }
+  const start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length
+  const end = typeof input.selectionEnd === "number" ? input.selectionEnd : start
+  focusDrafts.set(id, { value: input.value, start, end })
+}
+
+function restoreFocusDraft(input, id) {
+  const draft = id ? focusDrafts.get(id) : null
+  if (!draft) return
+  input.value = draft.value
+  if (typeof input.setSelectionRange === "function") input.setSelectionRange(draft.start, draft.end)
+}
+
+function focusedDraftId() {
+  const active = typeof document === "undefined" ? null : document.activeElement
+  const name = active && typeof active.className === "string" ? active.className : ""
+  if (!name.split(" ").includes("focus-reply-input")) return ""
+  return active.dataset ? String(active.dataset.questionId || "") : ""
+}
+
+function focusDraftInput(node, id) {
+  if (!id) return
+  for (const child of Array.from(node.children || [])) {
+    const name = typeof child.className === "string" ? child.className.split(" ") : []
+    if (name.includes("focus-reply-input") && child.dataset && child.dataset.questionId === id) {
+      const draft = focusDrafts.get(id)
+      if (typeof child.focus === "function") child.focus()
+      if (draft && typeof child.setSelectionRange === "function") child.setSelectionRange(draft.start, draft.end)
+      return
+    }
+    focusDraftInput(child, id)
+  }
+}
 
 async function answerQuestion(id, text, button) {
   if (questionBusy.has(id)) return
@@ -277,6 +316,7 @@ async function answerQuestion(id, text, button) {
   button.disabled = true
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
+    focusDrafts.delete(id)
     void refreshFocus()
   } catch (error) {
     toast(`回答没送出去：${messageOf(error)}`)
@@ -292,6 +332,7 @@ async function withdrawQuestion(id, button) {
   button.disabled = true
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
+    focusDrafts.delete(id)
     void refreshFocus()
   } catch (error) {
     toast(`关不掉这一问：${messageOf(error)}`)
@@ -303,6 +344,7 @@ async function withdrawQuestion(id, button) {
 
 function focusAnswerEl(ref) {
   const question = ref.question
+  const id = typeof ref.id === "string" ? ref.id.trim() : ""
   const answer = el("div", "focus-answer")
   answer.dataset.questionId = ref.id
   answer.appendChild(el("p", "focus-question", oneLine(question.text)))
@@ -324,6 +366,9 @@ function focusAnswerEl(ref) {
   input.maxLength = 4000
   input.autocomplete = "off"
   input.placeholder = options.length > 0 ? "或者自己写一句" : "写一句回答，Enter 回答"
+  input.dataset.questionId = id
+  for (const type of ["input", "keyup", "select"]) input.addEventListener(type, () => keepFocusDraft(input, id))
+  restoreFocusDraft(input, id)
   input.setAttribute("aria-label", "回答")
   input.enterKeyHint = "done"
   const send = el("button", "focus-reply-send", "回答")
@@ -354,7 +399,11 @@ function focusWaitEl(item, refs) {
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
   text.title = item.text
-  row.append(dot, text, el("span", "focus-state", item.state))
+  const body = el("div", "focus-body")
+  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
+  if (name !== null) body.append(name)
+  body.append(text)
+  row.append(dot, body, el("span", "focus-state", item.state))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row
 }
@@ -426,6 +475,7 @@ function focusChainRows(items) {
 }
 
 function renderFocus() {
+  const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
   const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
   const waitingIds = new Set(waiting.map((item) => item.id))
@@ -454,6 +504,7 @@ function renderFocus() {
     for (const entry of waitRows) {
       els.focusWait.appendChild(entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
     }
+    focusDraftInput(els.focusWait, keepFocus)
   }
   if (els.focusWaitHead) {
     els.focusWaitHead.hidden = waiting.length === 0
@@ -634,4 +685,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

@@ -89,6 +89,7 @@ function sandboxSource(): string {
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
     "const expandedFocusJobs = new Set()",
+    "const focusDrafts = new Map()",
     constSource("const countText"),
     functionSource("el"),
     functionSource("oneLine"),
@@ -109,7 +110,9 @@ function sandboxSource(): string {
     functionSource("focusItemEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
-    functionSource("renderFocus"),
+    functionSource("focusedDraftId"),
+  functionSource("focusDraftInput"),
+  functionSource("renderFocus"),
     "return { readFocus, focusChainRows, focusItemEl, renderFocus }",
   ].join("\n\n")
 }
