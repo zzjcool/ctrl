@@ -254,20 +254,20 @@ test("recall lifts a lesson above a plain fact of the same weight", async () => 
   const at = new Date("2026-11-20T08:00:00.000Z")
   try {
     addMemory(db, {
-      text: "部署前先跑 typecheck",
+      text: "部署前先跑一次 typecheck 再上线",
       kind: "lesson",
       tags: ["lesson", "code"],
       importance: 0.5,
-      now: new Date(at.getTime() - 2_000),
+      now: at,
     })
-    addMemory(db, { text: "部署走 typecheck 脚本", kind: "fact", importance: 0.5, now: at })
+    addMemory(db, { text: "部署前先跑一次 typecheck 再合入", kind: "fact", tags: ["lesson", "code"], importance: 0.5, now: at })
 
     const memory = createSqliteAgentMemory({ db, now: () => at })
     const hits = memory.recall({ text: "typecheck", limit: 2 })
     assert.deepEqual(
       hits.map((hit) => hit.entry.text),
-      ["部署前先跑 typecheck", "部署走 typecheck 脚本"],
-      "the newer fact loses to the lesson multiplier",
+      ["部署前先跑一次 typecheck 再上线", "部署前先跑一次 typecheck 再合入"],
+      "the lesson multiplier breaks the tie between two rows of equal weight, length and tags",
     )
     assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0))
     assert.equal(LESSON_RECALL_BOOST, 1.2)

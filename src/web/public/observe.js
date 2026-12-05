@@ -406,7 +406,7 @@ function memoryParts(memory) {
   const ratio = numberOf(memory.neverRecalledRatio)
   const cell = el("div", "observe-ring-cell")
   cell.append(
-    ringOf({ arc: ratio === null ? 0 : Math.round(ratio * 1000) / 10, value: ratioText(memory.neverRecalledRatio), caption: "从未回忆", level: ringLevel(memory.neverRecalledRatio) }),
+    ringOf({ arc: ratio === null ? 0 : Math.round(ratio * 1000) / 10, value: ratioText(memory.neverRecalledRatio), caption: "从未进入上下文", level: ringLevel(memory.neverRecalledRatio) }),
     el("span", "observe-ring-count is-mono", `${countText(memory.neverRecalled)} / ${countText(memory.memories)}`),
   )
   const side = miniRow(

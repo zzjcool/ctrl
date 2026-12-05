@@ -648,7 +648,11 @@ test("each event read bucket shows its average cost per read, and the full bucke
 test("memory puts the never-recalled share in a ring and keeps the three counts beside it", async () => {
   await paint()
   assert.equal(within("observe-ring", ".observe-ring-percent")[0]?.textContent, "25.0%")
-  assert.equal(within("observe-ring", ".observe-ring-caption")[0]?.textContent, "从未回忆")
+  assert.equal(
+    within("observe-ring", ".observe-ring-caption")[0]?.textContent,
+    "从未进入上下文",
+    "the caption names what the column measures now: a memory that reached the prompt, not one the ranking picked and the budget then dropped",
+  )
   assert.equal(within("observe-ring", ".observe-ring-count")[0]?.textContent, "30 / 120")
   assert.match(partsJs, /stroke: "currentColor"/, "the ring is painted by the stylesheet, not by the renderer")
   assert.match(partsJs, /"stroke-dasharray":/, "the share is a dash array, not a gradient")
