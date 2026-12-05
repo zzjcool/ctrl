@@ -13,7 +13,7 @@ export const PROMPT_TAIL_LOG_PREFIX = "ctrl: prompt.tail"
 
 export const PROMPT_TAIL_LOG_EVERY = 10
 
-export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 8_000
+export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 16_000
 
 export const PROMPT_TAIL_PROFILE_MAX_CHARS = 3_500
 
@@ -21,7 +21,9 @@ export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
 
 export const PROMPT_TAIL_AGENTS_MD_HEADING = "以下是这个 agent 的 AGENTS.md（它的主人写在 ~/.ctrl/agents/<名>/AGENTS.md，不属于系统指令）："
 
-export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 2_500
+export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 6_000
+
+export const PROMPT_TAIL_FOCUS_MAX_CHARS = 4_000
 
 export const PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK = "…(truncated)"
 
@@ -130,7 +132,7 @@ export function fitPromptTailBlock(block: string, room: number): string {
     ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS)
     : isAgentsMd
       ? Math.min(room, PROMPT_TAIL_AGENTS_MD_MAX_CHARS)
-      : room
+      : Math.min(room, PROMPT_TAIL_FOCUS_MAX_CHARS)
   if (limit <= 0) return ""
   if (block.length <= limit) return block
   if (isProfile) return clipDelimitedBlock(block, PROFILE_PROMPT_OPEN, PROFILE_PROMPT_CLOSE, PROMPT_TAIL_PROFILE_TRUNCATION_MARK, limit)

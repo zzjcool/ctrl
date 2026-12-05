@@ -10,6 +10,7 @@ import {
 import type { MemoryHit, SessionEvent } from "../../src/engine/types.ts"
 import {
   DEFAULT_PROMPT_TAIL_MAX_CHARS,
+  PROMPT_TAIL_FOCUS_MAX_CHARS,
   PROMPT_TAIL_PROFILE_MAX_CHARS,
   PROMPT_TAIL_PROFILE_TRUNCATION_MARK,
   composePromptTail,
@@ -97,13 +98,16 @@ function focusLines(count: number): string[] {
   )
 }
 
-test("the prompt tail respects one total character budget", () => {
+test("each tail block fills its own budget, so the total is a fuse and not the limiter", () => {
   const tail = composePromptTail([
     profile(`${CORE}${"- 旧档案行\n".repeat(2_000)}`),
     renderFocusPromptBlock(focusLines(200)),
   ])
   assert.ok(tail.length <= DEFAULT_PROMPT_TAIL_MAX_CHARS, `tail is ${tail.length} chars`)
-  assert.ok(tail.length > DEFAULT_PROMPT_TAIL_MAX_CHARS - 400, "the budget is actually used")
+  assert.ok(
+    tail.length >= PROMPT_TAIL_PROFILE_MAX_CHARS + PROMPT_TAIL_FOCUS_MAX_CHARS - 400,
+    `tail is ${tail.length} chars, so a block was cut short of its own budget`,
+  )
   assert.match(tail, /只说中文/u, "the profile core survives")
   assert.match(tail, /以下是你当前的 focus 列表/u, "the focus heading survives")
   assert.match(tail, /foc-0 /u, "the first, highest priority item survives")

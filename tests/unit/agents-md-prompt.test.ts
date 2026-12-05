@@ -177,7 +177,7 @@ test("a home without AGENTS.md injects no AGENTS.md block at all", async () => {
 })
 
 test("AGENTS.md over its own budget is cut at the budget and marked, never dropped", async () => {
-  const body = `${"能力说明一行\n".repeat(400)}尾巴`
+  const body = `${"能力说明一行\n".repeat(Math.ceil(PROMPT_TAIL_AGENTS_MD_MAX_CHARS / 6) + 100)}尾巴`
   const block = renderAgentsMdPromptBlock(body)
   const inner = block.slice(block.indexOf(PROMPT_TAIL_AGENTS_MD_HEADING) + PROMPT_TAIL_AGENTS_MD_HEADING.length + 1, -4)
   assert.ok(inner.length <= PROMPT_TAIL_AGENTS_MD_MAX_CHARS, `the block keeps ${inner.length} chars, over budget`)
