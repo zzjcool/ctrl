@@ -400,6 +400,15 @@ the narrow host takes one `minmax(0, 1fr)` track and stacks, and only the wide d
 table could not do there: the label never divides its width with anything. The settings box still
 stops at 560px, and takes the drawer's own width below that.
 
+设置 is a page of the work column like focus and worker, not a layer of its own: the column is a
+44px strip of six icon tabs — 模型与推理, 记忆与召回, 并发与任务, 自动调度, 外观 and 其他 — with the
+rows of the picked block beside it. The strip's expander unfolds it to 132px as an absolutely
+positioned layer over the rows, so the content track keeps its width and nothing is squeezed; a
+press outside folds it, and Escape folds that layer first, handing the key to the page only once
+the strip is folded again. A touch screen opens the layer on the press and never on a hover. The
+wide host and the phone share the strip: the phone mounts the same page inside the sheet, so the
+tabs stay 44px there and no block is appended under the menu.
+
 Below 900px the control line takes the whole first column; the 44px action band keeps the right end
 of the row
 (`grid-template-columns: minmax(0, 1fr) auto` on the row, the band in the second column,
