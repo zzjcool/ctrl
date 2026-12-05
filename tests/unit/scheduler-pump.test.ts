@@ -649,7 +649,7 @@ test("the worker task book carries the focus context and the check-first order",
     assert.match(task, /动手前先核实这件事是不是已经做完了/u, "the worker checks the现状 first")
     assert.match(task, /如果已经做完，直接报告「已完成」并给出证据/u, "finished work is reported, not redone")
     assert.match(task, /不要为了显得有产出而重做或加码/u)
-    assert.match(task, /不要问人、不要等批准/u)
+    assert.deepEqual([/该推进的直接推进/u.test(task), /遇到只有用户能定的岔路，用 ask_user 把它挂成一条 focus 等用户判断/u.test(task), /不要问人|不要等批准/u.test(task)], [true, true, false], "a fork only the human can settle goes to ask_user, not to a guess")
   } finally {
     scheduler.stop()
   }
@@ -1348,5 +1348,5 @@ test("the worker task book tells it to report the focus outcome and not to stay 
   assert.match(text, /会被再次派发，造成重复劳动/u)
   const tidy = schedulerTidyMessage("all-exhausted", 2)
   assert.match(tidy, /^\[ctrl\] 没有可派出的 focus：all-exhausted/u)
-  assert.match(tidy, /2 条 ready/u)
+  assert.deepEqual([/2 条 ready/u.test(tidy), /遇到只有用户能定的岔路就用 ask_user 挂起来等用户判断/u.test(tidy), /不要等批准/u.test(tidy)], [true, true, false])
 })

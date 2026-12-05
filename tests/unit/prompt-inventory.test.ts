@@ -66,3 +66,12 @@ test("the ask_user description says when the question holds work, not what it fa
   assert.match(description, /`focus_id` is what holds that work until the answer/u)
   assert.equal(/^Without `focus_id`/u.test(description), false)
 })
+
+test("the ask_user description states when the decision is the human's, never which questions to skip", () => {
+  const description = createAskTool({ db: undefined }).description
+  assert.match(description, /Ask whenever the call belongs to the human/u, description.slice(-320))
+  assert.match(description, /a small step that looks reversible is still theirs to decide/u)
+  assert.equal(/do not ask about/iu.test(description), false, "the old rule listed what to keep quiet about")
+  assert.equal(/something you can undo/iu.test(description), false, "an undoable step is still a decision to hand over")
+  assert.equal(ABSENCE.test(description), false, "the description says when to ask, never what the tool cannot do")
+})
