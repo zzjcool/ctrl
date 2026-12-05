@@ -118,9 +118,25 @@ function barItem(entry) {
   return item
 }
 
+const MAX_AXIS_LABELS = 6
+
+function thinAxis(ticks) {
+  const total = ticks.length
+  if (total <= MAX_AXIS_LABELS) return ticks
+  const step = Math.ceil(total / (MAX_AXIS_LABELS - 1))
+  const keep = new Set([0, total - 1])
+  for (let index = 0; index < total; index += 1) {
+    if (ticks[index].highlight === true) keep.add(index)
+  }
+  for (let index = 0; index < total; index += step) keep.add(index)
+  return ticks.map((tick, index) => (keep.has(index) ? tick : { text: "", highlight: false }))
+}
+
 function axisOf(ticks) {
   const axis = el("div", "ui-axis")
-  for (const tick of ticks) axis.append(el("span", tick.highlight === true ? "ui-axis-value is-highlight is-mono" : "ui-axis-value is-mono", tick.text))
+  for (const tick of thinAxis(ticks)) {
+    axis.append(el("span", tick.highlight === true ? "ui-axis-value is-highlight is-mono" : "ui-axis-value is-mono", tick.text))
+  }
   return axis
 }
 

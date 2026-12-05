@@ -172,3 +172,15 @@ test("the shared sheet is loaded before the page sheet, so a page may override a
   assert.ok(work > ui, "ui.css comes before work.css")
   assert.equal(html.split('/ui.css').length - 1, 1, "and it is linked once")
 })
+
+test("a long axis keeps one slot per bar but only labels the ones that fit", () => {
+  const ticks = Array.from({ length: 14 }, (_, index) => ({ text: String(1000 + index), highlight: index === 13 }))
+  const chart = ui.barChart({ series: ticks.map((tick) => ({ percent: 50, highlight: tick.highlight })), axis: ticks })
+  const slots = chart.querySelectorAll(".ui-axis-value")
+  assert.equal(slots.length, 14, "one slot per bar keeps every label under its own bar")
+  const labelled = [...slots].filter((slot) => (slot.textContent ?? "") !== "")
+  assert.ok(labelled.length <= 6, `only ${labelled.length} labels are painted, so they cannot collide`)
+  assert.equal(slots[0].textContent, "1000", "the first bar keeps its label")
+  assert.equal(slots[13].textContent, "1013", "the last bar keeps its label")
+  assert.match(slots[13].className, /is-highlight/, "the highlighted bar keeps its emphasis")
+})
