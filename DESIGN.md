@@ -288,11 +288,11 @@ both ends of the range: the memory group sits one step above the footer, and the
 keep their 4px rhythm rather than being spread down the rail. A rail whose footer follows the last
 row, with the slack pooling underneath it, leaves a hole at the bottom of the column; a rail whose
 sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
-either — a rule in the middle of that step decorates the footer (§1.2). The update notice is not a
-fifth row: it sits above the footer as its own block, because the four rows are the menu's fixed
-shape while a notice exists only until its update is installed. A navigation row is one line and
-nothing else: the page it names opens in the 界面 column, so the rail never grows and never scrolls
-a module's own content.
+either — a rule in the middle of that step decorates the footer (§1.2). A release is not a rail
+concern: the version and its update live in a 关于 block under the settings page's rows, where an
+app's own about block belongs, instead of hanging a fifth block over the four footer rows that are
+the menu's fixed shape. A navigation row is one line and nothing else: the page it names opens in
+the 界面 column, so the rail never grows and never scrolls a module's own content.
 
 At or below 919px the rail is no longer a left column. It is the phone's one bottom sheet, and that
 sheet is one shape declared once: `.sheet` (`sheet.css`) pins it to the bottom edge, full width,
