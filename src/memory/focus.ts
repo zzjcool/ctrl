@@ -1440,6 +1440,10 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   const id = typeof input.id === "string" && input.id.trim() !== "" ? input.id.trim() : undefined
   if (id === undefined && (text === undefined || text === "")) throw new Error("focus needs text or an id")
   const parent = cleanFocusField(input.parent)
+  const accept = cleanFocusField(input.accept)
+  if (input.accept !== undefined && accept === undefined) {
+    throw new FocusError("missing-field", "accept must be a non-empty string", "accept")
+  }
   const key = focusKeyOf(input.key)
   const plan = planFocusWrite(db, { id, text, parent, key })
   const existing = plan.target
@@ -1448,7 +1452,6 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   }
   const state = isFocusState(input.state) ? input.state : existing?.state ?? DEFAULT_FOCUS_STATE
   const evidence = input.evidence === undefined ? undefined : normalizeEvidence(input.evidence)
-  const accept = cleanFocusField(input.accept)
   const clearWhy = input.clearWhy === true
   const why = clearWhy ? undefined : cleanFocusField(input.why)
   const reason = cleanFocusField(input.reason)
