@@ -29,8 +29,6 @@ CREATE TABLE IF NOT EXISTS focus_conditions (
 
 export const CONDITION_UNCHECKED = "unchecked"
 
-export const CONDITION_SIGNAL_DETAIL = "signal received"
-
 export const DEFAULT_CONDITION_HTTP_TIMEOUT_MS = 5_000
 
 export const DEFAULT_CONDITION_COMMAND_TIMEOUT_MS = 5_000
@@ -125,44 +123,6 @@ export function writeConditionState(db: DatabaseSync, state: ConditionState): Co
     state.checkedAt,
   )
   return state
-}
-
-export function markConditionSignal(db: DatabaseSync, name: string, now: Date = new Date()): ConditionState[] {
-  const target = name.trim()
-  if (target === "") return []
-  ensureFocusConditionsTable(db)
-  const stamp = now.toISOString()
-  const bareKey = conditionKey({ check: "signal", target })
-  const rows = db
-    .prepare("SELECT condition_key, check_kind, target, expect FROM focus_conditions WHERE check_kind = 'signal' AND target = ?")
-    .all(target) as Array<Record<string, unknown>>
-  const states: ConditionState[] = [
-    writeConditionState(db, {
-      key: bareKey,
-      check: "signal",
-      target,
-      met: true,
-      detail: CONDITION_SIGNAL_DETAIL,
-      checkedAt: stamp,
-    }),
-  ]
-  for (const row of rows) {
-    const key = String(row.condition_key ?? "")
-    if (key === bareKey) continue
-    const expect = typeof row.expect === "string" && row.expect !== "" ? row.expect : undefined
-    states.push(
-      writeConditionState(db, {
-        key,
-        check: "signal",
-        target,
-        ...(expect === undefined ? {} : { expect }),
-        met: true,
-        detail: CONDITION_SIGNAL_DETAIL,
-        checkedAt: stamp,
-      }),
-    )
-  }
-  return states
 }
 
 export function pendingConditionRefs(db: DatabaseSync): ConditionRef[] {

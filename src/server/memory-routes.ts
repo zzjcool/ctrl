@@ -4,7 +4,6 @@ import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
 import type { FocusJobRef } from "../jobs/store.ts"
-import { markConditionSignal } from "../memory/conditions.ts"
 import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
 import type { DreamTrigger, DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
@@ -77,7 +76,6 @@ export function isMemoryPath(pathname: string, segments: string[]): boolean {
     MEMORY_ROOT_PATHS.has(pathname) ||
     segments[1] === "focus" ||
     segments[1] === "questions" ||
-    segments[1] === "focus-signals" ||
     segments[1] === "memories"
   )
 }
@@ -112,10 +110,6 @@ export async function handleMemoryRoutes(
   }
   if (segments[1] === "questions") {
     await handleQuestions(request, response, ctx, url, method, segments)
-    return
-  }
-  if (segments[1] === "focus-signals") {
-    await handleFocusSignals(response, ctx, method, segments)
     return
   }
   if (segments[1] === "focus") {
@@ -480,45 +474,8 @@ function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
   return normalizeBlockedRefs(value)
 }
 
-function handleFocusSignals(
-  response: ServerResponse,
-  ctx: AppContext,
-  method: string,
-  segments: string[],
-): void {
-  if (method !== "POST") {
-    methodNotAllowed(response, method)
-    return
-  }
-  const name = typeof segments[2] === "string" ? safeSegment(segments[2]).trim() : ""
-  if (name === "" || segments[3] !== undefined) throw new HttpError(400, "POST /api/focus-signals/:name needs one signal name")
-  const db = requireMemoryDb(ctx)
-  const states = markConditionSignal(db, name)
-  let changed: Array<{ id: string; from: string; to: string }> = []
-  try {
-    changed = reconcileTickets({ db, agentHome: ctx.agentHome }).changed.map((entry) => ({
-      id: entry.id,
-      from: entry.from,
-      to: entry.to,
-    }))
-  } catch (error) {
-    process.stderr.write(`ctrl: focus signal ${name} could not reconcile: ${errorMessage(error)}\n`)
-  }
-  notifyScheduler(ctx, "focus")
-  for (const entry of changed) ctx.eventBus?.publish("focus.update", { id: entry.id, state: entry.to })
-  sendJson(response, 200, { signal: name, met: true, conditions: states, changed })
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function safeSegment(raw: string): string {
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
 }
 
 async function handleMemories(

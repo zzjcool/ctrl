@@ -6,6 +6,8 @@ const DEFAULT_INTERVAL_MS = 50
 
 const DEFAULT_SUMMARY_MS = 600_000
 
+export const BLOCKED_REPORT_MS = 300_000
+
 export interface LagSummary {
   n: number
   p50: number
@@ -83,6 +85,7 @@ export interface LoopLagOptions {
   intervalMs?: number
   warnMs?: number
   summaryMs?: number
+  blockedReportMs?: number
   tasks?: () => string
   write?: (line: string) => void
   now?: () => number
@@ -137,6 +140,7 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
   const warnMs = options.warnMs ?? LAG_WARN_MS
   const summaryMs = options.summaryMs ?? DEFAULT_SUMMARY_MS
+  const blockedReportMs = options.blockedReportMs ?? BLOCKED_REPORT_MS
   const now = options.now ?? hrNow
   const write =
     options.write ??
@@ -148,6 +152,9 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
   let last = now()
   let lastCpu = cpuUsage()
   let windowStart = last
+  let worstReported = 0
+  let folded = 0
+  let lastBlockedLineAt = Number.NEGATIVE_INFINITY
   const timer = setInterval(() => {
     const tick = now()
     const gapMs = tick - last
@@ -161,9 +168,17 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
     if (lagMs > warnMs) {
       blockedCount += 1
       lastBlockedAt = new Date().toISOString()
-      write(
-        `loop-lag: BLOCKED ${round(gapMs)}ms (lag ${round(lagMs)}ms) at ${new Date().toISOString()} tasks=${labelTasks(options)} cpu=${round(Math.max(0, cpuMs))}ms`,
-      )
+      folded += 1
+      const newWorst = lagMs > worstReported
+      if (newWorst || tick - lastBlockedLineAt >= blockedReportMs) {
+        if (newWorst) worstReported = lagMs
+        const held = folded === 1 ? "" : ` folded=${folded}`
+        lastBlockedLineAt = tick
+        folded = 0
+        write(
+          `loop-lag: BLOCKED ${round(gapMs)}ms (lag ${round(lagMs)}ms) at ${new Date().toISOString()} tasks=${labelTasks(options)} cpu=${round(Math.max(0, cpuMs))}ms${held}`,
+        )
+      }
     }
     const elapsedMs = tick - windowStart
     if (elapsedMs >= summaryMs) {
@@ -173,6 +188,7 @@ export function startLoopLagMonitor(options: LoopLagOptions = {}): LoopLagHandle
       )
       window = []
       windowStart = tick
+      worstReported = 0
     }
   }, intervalMs)
   timer.unref()

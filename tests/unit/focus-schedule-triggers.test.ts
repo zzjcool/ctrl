@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -9,8 +8,6 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   conditionKey,
   evaluatePendingConditions,
-  listConditionStates,
-  markConditionSignal,
   probeFile,
 } from "../../src/memory/conditions.ts"
 import {
@@ -22,8 +19,6 @@ import {
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem } from "../../src/memory/focus.ts"
 import { isValidSchedule, nextScheduleAt, parseSchedule } from "../../src/memory/schedule.ts"
-import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
-import type { AppContext } from "../../src/server/routes.ts"
 import { createScheduler, earliestSignalDue, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
 
@@ -33,43 +28,6 @@ const BASE = Date.UTC(2026, 10, 26, 9, 0, 0)
 
 function home(): string {
   return mkdtempSync(path.join(tmpdir(), "focus-schedule-"))
-}
-
-function fakeRequest(body: unknown): IncomingMessage {
-  const text = body === undefined ? "" : JSON.stringify(body)
-  const chunks = text === "" ? [] : [Buffer.from(text, "utf8")]
-  return {
-    async *[Symbol.asyncIterator]() {
-      for (const chunk of chunks) yield chunk
-    },
-  } as unknown as IncomingMessage
-}
-
-interface Reply {
-  status: number
-  json: Record<string, any>
-}
-
-async function call(db: DatabaseSync, dir: string, method: string, segments: string[], body?: unknown): Promise<Reply> {
-  let status = 0
-  let payload = ""
-  const raw = {
-    writableEnded: false,
-    writeHead(code: number) {
-      status = code
-      return raw
-    },
-    end(chunk?: string) {
-      payload = typeof chunk === "string" ? chunk : ""
-      raw.writableEnded = true
-      return raw
-    },
-  }
-  const response = raw as unknown as ServerResponse
-  const ctx = { agentHome: dir, memory: { handle: () => db } } as unknown as AppContext
-  const url = new URL(`http://127.0.0.1/${segments.filter((part) => part !== "").join("/")}`)
-  await handleMemoryRoutes(fakeRequest(body), response, ctx, url, method, segments)
-  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
 }
 
 type ConditionBlockedRef = Extract<BlockedRef, { kind: "condition" }>
@@ -244,53 +202,6 @@ test("a done focus without a schedule, or with a broken one, keeps its rest", ()
   }
 })
 
-test("a pushed signal is cached and unlocks the focus that waits on it", async () => {
-  const dir = home()
-  const db = openMemoryDb(":memory:")
-  try {
-    const created = await call(db, dir, "POST", ["", "focus"], {
-      text: "等 CI 变绿",
-      accept: "CI 绿了再合",
-      state: "blocked",
-      why: "等 CI 信号",
-      blocked_by: [{ kind: "condition", check: "signal", target: "ci-green" }],
-    })
-    assert.equal(created.status, 200, JSON.stringify(created.json))
-    const focusId = created.json.item.id as string
-    assert.deepEqual(created.json.item.blockedBy, [
-      { kind: "condition", id: "ci-green", met: false, detail: "unchecked" },
-    ])
-    assert.equal(created.json.item.ready, false)
-
-    const pushed = await call(db, dir, "POST", ["", "focus-signals", "ci-green"])
-    assert.equal(pushed.status, 200, JSON.stringify(pushed.json))
-    assert.equal(pushed.json.signal, "ci-green")
-    assert.equal(pushed.json.met, true)
-    assert.deepEqual(pushed.json.changed, [{ id: focusId, from: "blocked", to: "open" }])
-
-    const unlocked = getFocus(db, focusId) as FocusItem
-    assert.equal(unlocked.state, "open")
-    assert.equal(
-      resolveRef(db, (unlocked.blockedBy ?? [])[0] as BlockedRef, Date.now()).met,
-      true,
-      "the condition stays on the row as a met record",
-    )
-    const cache = listConditionStates(db).find((state) => state.check === "signal" && state.target === "ci-green")
-    assert.ok(cache !== undefined, "the push wrote the probe cache")
-    assert.equal(cache.met, true)
-
-    const listed = await call(db, dir, "GET", ["", "focus"], undefined)
-    const row = (listed.json.items as Array<Record<string, any>>).find((entry) => entry.id === focusId)
-    assert.ok(row !== undefined)
-
-    assert.equal((await call(db, dir, "GET", ["", "focus-signals", "ci-green"])).status, 405)
-    await assert.rejects(() => call(db, dir, "POST", ["", "focus-signals"]), /needs one signal name/u)
-  } finally {
-    db.close()
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test("the file probe reads the cache synchronously and only unlocks once it met", async () => {
   const dir = home()
   const db = openMemoryDb(":memory:")
@@ -403,21 +314,6 @@ test("the command probe runs no shell, keeps an allowlist and watches the exit c
   } finally {
     db.close()
     rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test("a pushed signal never rewrites a condition the cache has not seen", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    const states = markConditionSignal(db, "deploy")
-    assert.equal(states.length, 1)
-    assert.equal(states[0]?.met, true)
-    assert.deepEqual(markConditionSignal(db, ""), [])
-    const ref = conditionRef({ check: "signal", target: "deploy" })
-    assert.equal(resolveRef(db, ref, BASE).met, true)
-    assert.equal(resolveRef(db, conditionRef({ check: "signal", target: "other" }), BASE).met, false)
-  } finally {
-    db.close()
   }
 })
 
