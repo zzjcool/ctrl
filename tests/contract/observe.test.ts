@@ -366,7 +366,20 @@ const SECTION_SHAPES: Shape[] = [
       "total",
     ],
   },
-  { path: "queue.jobsDirs", keys: ["orphan", "orphanBytes", "total", "totalBytes"] },
+  {
+    path: "queue.jobsDirs",
+    keys: [
+      "ledgerStart",
+      "orphan",
+      "orphanBytes",
+      "preLedger",
+      "preLedgerBytes",
+      "total",
+      "totalBytes",
+      "unrecorded",
+      "unrecordedBytes",
+    ],
+  },
   { path: "queue.git", keys: ["pendingEdits", "selfBranches", "workerBranches", "worktrees"] },
   { path: "queue.mergeAudit", keys: ["audited", "coverageRatio", "ok", "totalMerges", "unaudited"] },
   {

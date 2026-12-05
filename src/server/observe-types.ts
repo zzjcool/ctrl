@@ -201,6 +201,11 @@ export interface ObserveJobsDirs {
   orphan: number
   totalBytes: number
   orphanBytes: number
+  unrecorded: number
+  unrecordedBytes: number
+  preLedger: number
+  preLedgerBytes: number
+  ledgerStart: string | null
 }
 
 export interface ObserveQueueGit {
@@ -283,7 +288,17 @@ export function emptyQueueWorkers(): ObserveQueueWorkers {
 }
 
 export function emptyJobsDirs(): ObserveJobsDirs {
-  return { total: 0, orphan: 0, totalBytes: 0, orphanBytes: 0 }
+  return {
+    total: 0,
+    orphan: 0,
+    totalBytes: 0,
+    orphanBytes: 0,
+    unrecorded: 0,
+    unrecordedBytes: 0,
+    preLedger: 0,
+    preLedgerBytes: 0,
+    ledgerStart: null,
+  }
 }
 
 export function emptyQueueGit(): ObserveQueueGit {

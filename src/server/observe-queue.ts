@@ -84,7 +84,17 @@ export async function computeExpensive(input: ObserveExpensiveInput): Promise<Ob
     const jobsDirs =
       guardedSync("jobsDirs", errors, () => {
         const scan = scanOrphanJobDirs(input.agentHome)
-        return { total: scan.total, orphan: scan.orphan, totalBytes: scan.totalBytes, orphanBytes: scan.orphanBytes }
+        return {
+          total: scan.total,
+          orphan: scan.orphan,
+          totalBytes: scan.totalBytes,
+          orphanBytes: scan.orphanBytes,
+          unrecorded: scan.unrecorded,
+          unrecordedBytes: scan.unrecordedBytes,
+          preLedger: scan.preLedger,
+          preLedgerBytes: scan.preLedgerBytes,
+          ledgerStart: scan.ledgerStart,
+        }
       }) ?? emptyJobsDirs()
     const disk = guardedSync("disk", errors, () => agentDisk(input.agentHome)) ?? emptyDisk()
     return {
