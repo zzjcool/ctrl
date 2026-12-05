@@ -104,6 +104,11 @@ test("below 1720px the work column and the preview never paint together", () => 
     /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;[\s\S]*?overflow: visible;/,
     "a page taller than the sheet scrolls in the rail's own box instead of being clipped at the column's edge",
   )
+  assert.match(
+    narrow,
+    /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;[\s\S]*?background: transparent;/,
+    "the column fills the sheet, so the sheet's own surface is the one that shows through it",
+  )
 })
 
 test("the work column sits between the rail and the stage, and the focus page lives in it", () => {

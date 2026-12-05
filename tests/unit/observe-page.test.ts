@@ -386,6 +386,24 @@ test("a breached row is a dot, a name, a threshold scale and a value over the th
   assert.match(workCss, /\.observe-track\[data-direction="below"\] \{[\s\S]*?flex-direction: row-reverse;/, "a floor metric fills from the other end")
 })
 
+test("the deck wraps and the stamp shrinks instead of widening the phone sheet", () => {
+  assert.match(
+    workCss,
+    /\.observe-deck \{[^}]*?flex-wrap: wrap;/,
+    "a badge and a stamp that cannot share 296px stack, so the pair never sets a floor under the sheet's width",
+  )
+  assert.match(
+    workCss,
+    /\.observe-stamp \{[^}]*?min-width: 0;/,
+    "the stamp is a flex child sized by its own text, so it has to be allowed below that text",
+  )
+  assert.doesNotMatch(
+    workCss,
+    /\.observe-stamp \{[^}]*?white-space: nowrap;/,
+    "nowrap on the stamp is a floor on the deck's width, which is the 11px the phone sheet could not hold",
+  )
+})
+
 test("a known-bad metric carries a mark and its caveat inside the fold", async () => {
   const bad = check({ metric: "workerTimeoutRate", label: "worker 超时率", value: null, threshold: 0.1, direction: "above", breached: false, detail: "样本不足", since: null, knownBad: "分母只统计今天的 job" })
   respondWith(() => reply(payload({ verdict: { level: "warn", items: [bad] } })))

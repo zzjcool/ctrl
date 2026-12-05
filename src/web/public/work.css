@@ -125,6 +125,7 @@
     flex: 1 1 auto;
     min-height: 0;
     border-right: 0;
+    background: transparent;
     overflow: visible;
   }
 
@@ -146,6 +147,7 @@
 
 .observe-deck {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -187,9 +189,9 @@
 
 .observe-stamp {
   margin: 0;
+  min-width: 0;
   font-size: var(--text-micro);
   color: var(--fg-faint);
-  white-space: nowrap;
 }
 
 .observe-dot {
