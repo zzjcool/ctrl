@@ -171,6 +171,22 @@ test("the status bar squeezes its badges before it squeezes the page title", () 
   )
 })
 
+test("the root scroller refuses the sideways rubber band iOS hands it by default", () => {
+  for (const selector of ["html", "body"]) {
+    const declarations = declared(selector)
+    assert.ok(declarations.length > 0, `${selector} has no base rule`)
+    assert.ok(
+      hasDeclaration(declarations, "overscroll-behavior-x", "none"),
+      `§8: iOS Safari rubber-bands the root scroller sideways even when a descendant clips its own overflow, and the chat column keeps 717px code fences in the DOM behind the work page; ${selector} must carry overscroll-behavior-x: none, got: ${declarations.join(" | ")}`,
+    )
+    assert.equal(
+      declarations.filter((declaration) => /overscroll-behavior-x\s*:/.test(declaration)).length,
+      1,
+      `${selector} declares it once, in the rule it already had`,
+    )
+  }
+})
+
 test("the page does not hide a sideways overflow it should have fixed", () => {
   for (const selector of ["html", "body", ".page"]) {
     for (const declarations of declared(selector)) {

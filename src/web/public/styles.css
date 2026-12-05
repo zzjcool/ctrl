@@ -216,11 +216,13 @@
 
 html {
   height: 100%;
+  overscroll-behavior-x: none;
 }
 
 body {
   height: 100%;
   margin: 0;
+  overscroll-behavior-x: none;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);

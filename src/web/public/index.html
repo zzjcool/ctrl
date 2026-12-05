@@ -10,6 +10,7 @@
     <script src="/rail.js"></script>
     <script src="/widths.js"></script>
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/ui.css" />
     <link rel="stylesheet" href="/composer.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
@@ -179,80 +180,88 @@
         <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
           <div class="work-body side-menu-panel" id="observe-panel">
             <div class="observe-stack">
+              <section class="ui-card observe-cost-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">成本与吞吐</h2>
+                  <p class="ui-card-note">今日 token 与调用</p>
+                </header>
+                <div class="ui-stat-row" id="observe-tokens"></div>
+                <div class="ui-stat-row" id="observe-cost"></div>
+                <div class="observe-part" id="observe-budget"></div>
+              </section>
+
               <div class="observe-deck">
                 <p class="observe-badge" id="observe-verdict" data-level="none">—</p>
                 <p class="observe-stamp is-mono" id="observe-stamp">—</p>
               </div>
               <ul class="observe-checks" id="observe-checks"></ul>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">成本与吞吐</h2>
-                  <p class="observe-card-note">高度 = 调用次数</p>
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">成本趋势</h2>
+                  <p class="ui-card-note">高度 = 调用次数</p>
                 </header>
-                <div class="observe-stats" id="observe-cost"></div>
-                <ul class="observe-days" id="observe-days"></ul>
-                <ul class="observe-kinds" id="observe-kinds"></ul>
-                <details class="observe-fold">
-                  <summary class="observe-fold-label">数据说明</summary>
+                <div class="observe-part" id="observe-chart"></div>
+                <div class="ui-list observe-kinds" id="observe-kinds"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">数据说明</summary>
                   <ul class="observe-notes" id="observe-notes"></ul>
                 </details>
               </section>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">调度与泵</h2>
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">调度与泵</h2>
                 </header>
-                <ul class="observe-funnel" id="observe-funnel"></ul>
+                <div class="ui-list" id="observe-funnel"></div>
                 <p class="observe-flag" id="observe-pump-flag" hidden></p>
-                <div class="observe-part" id="observe-budget"></div>
-                <ul class="observe-dists" id="observe-ticks"></ul>
-                <ul class="observe-dists" id="observe-skipped"></ul>
+                <div class="ui-list" id="observe-ticks"></div>
+                <div class="ui-list" id="observe-skipped"></div>
                 <div class="observe-part" id="observe-pump"></div>
                 <div class="observe-part" id="observe-heartbeat"></div>
                 <div class="observe-part" id="observe-clock"></div>
               </section>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">延迟与阻塞</h2>
-                  <p class="observe-card-note">只有均值与最大值，没有分位</p>
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">延迟与阻塞</h2>
+                  <p class="ui-card-note">只有均值与最大值，没有分位</p>
                 </header>
                 <div class="observe-part" id="observe-lag"></div>
                 <div class="observe-part" id="observe-slow"></div>
                 <div class="observe-part" id="observe-reads"></div>
               </section>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">记忆</h2>
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">记忆</h2>
                 </header>
                 <div class="observe-part" id="observe-ring"></div>
                 <div class="observe-part" id="observe-dreams"></div>
               </section>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">队列与磁盘</h2>
-                  <span class="observe-card-tail">
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">队列与磁盘</h2>
+                  <span class="ui-card-tail">
                     <span class="observe-cache" id="observe-cache">—</span>
                     <button class="observe-recalc" id="observe-recalc" type="button" hidden>立即重算</button>
                   </span>
                 </header>
                 <div class="observe-part" id="observe-queue"></div>
-                <ul class="observe-disks" id="observe-storage"></ul>
+                <div class="ui-list" id="observe-storage"></div>
                 <div class="observe-part" id="observe-workers"></div>
                 <div class="observe-part" id="observe-git"></div>
                 <div class="observe-part" id="observe-audit"></div>
                 <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
               </section>
 
-              <section class="observe-card">
-                <header class="observe-card-head">
-                  <h2 class="observe-card-title">异常与静默失败</h2>
+              <section class="ui-card">
+                <header class="ui-card-head">
+                  <h2 class="ui-card-title">异常与静默失败</h2>
                 </header>
                 <div class="observe-part" id="observe-window" hidden></div>
-                <div class="observe-tiles" id="observe-anomalies"></div>
+                <div class="observe-part" id="observe-anomalies"></div>
               </section>
 
               <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
