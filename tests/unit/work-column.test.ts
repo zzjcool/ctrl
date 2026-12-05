@@ -97,7 +97,7 @@ test("below 1720px the work column and the preview never paint together", () => 
   assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
   assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")
   assert.match(narrow, /\.aside\[data-view="work"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
-  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-foot,/)
+  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-foot\s*\{/, "the sheet's settings view hides the footer with the six sections")
   assert.match(narrow, /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;/, "the work column is the view the sheet shows")
   assert.match(
     narrow,
