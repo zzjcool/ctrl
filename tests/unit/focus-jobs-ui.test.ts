@@ -353,6 +353,7 @@ function focusPanelSandbox(): FocusPanel {
   const state = { focus: [] as Array<Record<string, unknown>>, focusLoaded: true, focusError: false, focusOpen: null as number | null }
   const source = [
     "const expandedFocusJobs = new Set()",
+    "const focusDrafts = new Map()",
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),
@@ -363,6 +364,8 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusItemEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
+    functionSource("focusedDraftId"),
+    functionSource("focusDraftInput"),
     functionSource("renderFocus"),
     "return { renderFocus, expandedFocusJobs }",
   ].join("\n\n")
