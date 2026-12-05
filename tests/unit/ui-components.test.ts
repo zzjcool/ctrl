@@ -184,3 +184,16 @@ test("a long axis keeps one slot per bar but only labels the ones that fit", () 
   assert.equal(slots[13].textContent, "1013", "the last bar keeps its label")
   assert.match(slots[13].className, /is-highlight/, "the highlighted bar keeps its emphasis")
 })
+
+test("the axis numbers are decorative and each bar carries the data a reader hears", () => {
+  const chart = ui.barChart({
+    series: [{ percent: 40, title: "2026-12-01 · 665 次" }, { percent: 90, title: "2026-12-02 · 950 次", highlight: true }],
+    axis: [{ text: "665" }, { text: "950", highlight: true }],
+  })
+  const axis = kids(chart).find((child) => child.className === "ui-axis")
+  assert.equal(axis?.getAttribute("aria-hidden"), "true", "adjacent axis numbers would otherwise be read as one digit string")
+  const bars = kids(kids(chart)[0]).filter((child) => child.className === "ui-bars")
+  const first = kids(bars[0]!)[0]!
+  assert.equal(first.getAttribute("aria-label"), "2026-12-01 · 665 次", "the bar itself says what it stands for")
+  assert.equal(first.getAttribute("role"), "img")
+})

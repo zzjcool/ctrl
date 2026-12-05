@@ -114,7 +114,11 @@ function barItem(entry) {
   const bar = el("span", "ui-bar")
   bar.style.height = `${entry.percent}%`
   item.append(bar)
-  if (typeof entry.title === "string" && entry.title !== "") item.title = entry.title
+  if (typeof entry.title === "string" && entry.title !== "") {
+    item.title = entry.title
+    item.setAttribute("role", "img")
+    item.setAttribute("aria-label", entry.title)
+  }
   return item
 }
 
@@ -134,6 +138,7 @@ function thinAxis(ticks) {
 
 function axisOf(ticks) {
   const axis = el("div", "ui-axis")
+  axis.setAttribute("aria-hidden", "true")
   for (const tick of thinAxis(ticks)) {
     axis.append(el("span", tick.highlight === true ? "ui-axis-value is-highlight is-mono" : "ui-axis-value is-mono", tick.text))
   }
