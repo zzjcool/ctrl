@@ -105,12 +105,14 @@ function readFocus(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || !text) continue
+    const title = typeof entry.title === "string" ? entry.title.trim() : ""
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     items.push({
       id,
       text,
+      ...(title === "" ? {} : { title }),
       state: normalizeFocusState(entry.state),
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
       seq: numberOf(entry.seq),
@@ -187,10 +189,14 @@ function focusItemEl(item, depth) {
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
   text.title = item.text
+  const body = el("div", "focus-body")
+  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
+  if (name !== null) body.append(name)
+  body.append(text)
   const running = item.state === "doing"
   const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
   stateEl.title = running ? "doing · 在跑" : item.state
-  row.append(dot, text, stateEl)
+  row.append(dot, body, stateEl)
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length > 0) {
     const goal = el("div", "focus-goal")
@@ -256,14 +262,7 @@ function focusItemEl(item, depth) {
   }
   const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
   if (schedule !== "") row.appendChild(el("div", "focus-schedule", `定时 ${schedule}`))
-  const auto = {
-    "agent-in-progress": "agent 自己在做",
-    "in-flight": "worker 在跑",
-    "attempts-exhausted": "今日额度用完",
-    "backed-off": "连续失败退避中",
-    "no-worker": "没有空闲 worker 能力",
-    "no-slot": "worker 槽位满",
-  }[item.whyNotDispatchable]
+  const auto = { "agent-in-progress": "agent 自己在做", "in-flight": "worker 在跑", "attempts-exhausted": "今日额度用完", "backed-off": "连续失败退避中", "no-worker": "没有空闲 worker 能力", "no-slot": "worker 槽位满" }[item.whyNotDispatchable]
   if (typeof auto === "string") row.appendChild(el("div", "focus-why", auto))
   row.appendChild(focusJobsEl(item))
   return row
@@ -354,7 +353,11 @@ function focusWaitEl(item, refs) {
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
   text.title = item.text
-  row.append(dot, text, el("span", "focus-state", item.state))
+  const body = el("div", "focus-body")
+  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
+  if (name !== null) body.append(name)
+  body.append(text)
+  row.append(dot, body, el("span", "focus-state", item.state))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row
 }

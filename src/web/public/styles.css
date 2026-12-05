@@ -1920,6 +1920,20 @@ body {
   background: var(--ok);
 }
 
+.focus-body {
+  grid-column: 2;
+  display: grid;
+  min-width: 0;
+}
+
+.focus-title {
+  color: var(--fg);
+  word-break: break-word;
+  font-size: var(--text-small);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .focus-text {
   color: var(--fg-body);
   word-break: break-word;
