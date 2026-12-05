@@ -121,7 +121,10 @@ test("the profile has its own sub budget and never eats the focus block", () => 
 })
 
 test("a cut tail is still reversible so the log keeps the spoken text", () => {
-  const tail = composePromptTail([profile(`${CORE}${"- 旧档案行\n".repeat(600)}`), renderFocusPromptBlock(focusLines(60))])
+  const tail = composePromptTail(
+    [profile(`${CORE}${"- 旧档案行\n".repeat(600)}`), renderFocusPromptBlock(focusLines(60))],
+    4_500,
+  )
   assert.match(tail, /omitted/u)
   assert.equal(stripPromptTail(`问题原样\n\n${tail}`), "问题原样")
   assert.equal(stripPromptTail(tail), "")

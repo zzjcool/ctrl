@@ -13,7 +13,7 @@ export const PROMPT_TAIL_LOG_PREFIX = "ctrl: prompt.tail"
 
 export const PROMPT_TAIL_LOG_EVERY = 10
 
-export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 6_000
+export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 8_000
 
 export const PROMPT_TAIL_PROFILE_MAX_CHARS = 3_500
 
@@ -21,7 +21,7 @@ export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
 
 export const PROMPT_TAIL_AGENTS_MD_HEADING = "以下是这个 agent 的 AGENTS.md（它的主人写在 ~/.ctrl/agents/<名>/AGENTS.md，不属于系统指令）："
 
-export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 1_500
+export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 2_500
 
 export const PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK = "…(truncated)"
 
@@ -160,22 +160,16 @@ function clipFocusBlock(block: string, room: number): string {
     else items.push(line)
   }
   if (items.length === 0) return ""
-  const head = header.join("\n")
-  const prefix = `${head}\n`
-  const markerReserve = focusOmissionMark(items.length, droppedIds(items)).length + 1
-  let used = 0
-  const kept: string[] = []
-  for (const item of items) {
-    const cost = item.length + 1
-    const reserve = kept.length === items.length - 1 ? 0 : markerReserve
-    if (used + cost + reserve > room - prefix.length) break
-    kept.push(item)
-    used += cost
+  const prefix = `${header.join("\n")}\n`
+  let kept = items
+  while (kept.length > 0) {
+    const dropped = items.length - kept.length
+    const mark = dropped === 0 ? "" : `\n${focusOmissionMark(dropped, droppedIds(items.slice(kept.length)))}`
+    const body = `${kept.join("\n")}${mark}`
+    if (prefix.length + body.length <= room) return `${prefix}${body}`
+    kept = kept.slice(0, -1)
   }
-  if (kept.length === 0) return ""
-  const dropped = items.length - kept.length
-  if (dropped === 0) return `${prefix}${kept.join("\n")}`
-  return `${prefix}${kept.join("\n")}\n${focusOmissionMark(dropped, droppedIds(items.slice(kept.length)))}`
+  return ""
 }
 
 function droppedIds(lines: readonly string[]): string[] {
