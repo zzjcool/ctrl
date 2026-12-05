@@ -165,6 +165,10 @@ function sandboxSource(): string {
     "shortTask",
     "focusJobsEl",
     "focusItemEl",
+    "keepFocusDraft",
+    "restoreFocusDraft",
+    "focusedDraftId",
+    "focusDraftInput",
     "answerQuestion",
     "withdrawQuestion",
     "focusAnswerEl",
@@ -184,6 +188,7 @@ function sandboxSource(): string {
     "const FOCUS_FINISHED",
     "const expandedFocusJobs",
     "const questionBusy",
+    "const focusDrafts",
   ]
   return [
     ...consts.map(constSource),
