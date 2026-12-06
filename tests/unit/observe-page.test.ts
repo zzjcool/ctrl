@@ -68,12 +68,21 @@ function widthsOf(bar: FakeElement): string[] {
   return segmentsOf(bar).map((segment) => String(segment.style.width))
 }
 
-function trendFigures(row: FakeElement): string[] {
-  return (row.querySelectorAll(".observe-trend-figure") as FakeElement[]).map((cell) => String(cell.textContent ?? ""))
+function trendCells(row: FakeElement): string[] {
+  return ((row.children ?? []) as unknown[]).filter(isElement).map((cell) => flat(cell))
 }
 
-function trendWidths(row: FakeElement): string[] {
-  return (row.querySelectorAll(".observe-trend-bar") as FakeElement[]).map((bar) => String(bar.style.width))
+function trendWidths(): string[] {
+  const found: string[] = []
+  const walk = (parent: FakeElement): void => {
+    for (const child of ((parent.children ?? []) as unknown[]).filter(isElement)) {
+      const width = String(child.style.width ?? "")
+      if (width !== "") found.push(width)
+      walk(child)
+    }
+  }
+  walk(node("observe-trend"))
+  return found
 }
 
 function findClass(root: FakeElement, name: string): FakeElement | undefined {
@@ -406,38 +415,57 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   assert.equal(within("observe-trend", ".observe-trend-row").length, 3, "the token rows below them answer today against yesterday against the week")
 })
 
-test("each token row is normalized to its own maximum, so a small token still shows its trend", async () => {
+test("each token row reads across four columns, and the last one is today against the week", async () => {
   await paint()
   const rows = within("observe-trend", ".observe-trend-row")
   assert.equal(rows.length, 3, "prompt, completion and cached are three rows, not one mixed bar")
-  assert.deepEqual(
-    rows.map((row) => (row.children as FakeElement[])[0].textContent),
-    ["prompt", "completion", "cached"],
-    "each row names the token it carries",
-  )
-  assert.deepEqual(rows.map((row) => row.dataset.tone), ["a", "b", "c"], "and each hangs on the series colour its legend dot uses")
+  assert.deepEqual(rows.map(trendCells), [
+    ["prompt", "3.4M", "—", "—", "—"],
+    ["completion", "900k", "—", "900k", "100.0%"],
+    ["cached", "1.2M", "—", "1.2M", "100.0%"],
+  ], "today, yesterday, the seven day average and the ratio between today and that average: a bucket that never arrived leaves the ratio without a denominator")
+  assert.deepEqual(rows.map((row) => row.dataset.tone), ["a", "b", "c"], "and each row hangs on the series colour its legend dot uses")
+  assert.deepEqual(trendWidths(), [], "no cell of the trend carries a width: nothing here is normalized to a maximum")
+  assert.equal((node("observe-trend").children[0] as FakeElement).tagName, "TABLE", "the block is a table, not a stack of drawn rows")
+  assert.match(String((node("observe-trend").children[0] as FakeElement).getAttribute("aria-label")), /近 7 天均值/, "and the table names itself once for a reader landing on it")
 
-  assert.deepEqual(trendFigures(rows[0]), ["3.4M", "—", "—"], "yesterday never arrived and the seven day prompt is a hole")
-  assert.deepEqual(trendWidths(rows[0]), ["100%", "0%", "0%"], "prompt fills its own row")
-  assert.deepEqual(trendFigures(rows[1]), ["900k", "—", "900k"], "completion today and its seven day average")
-  assert.deepEqual(trendWidths(rows[1]), ["100%", "0%", "100%"], "completion is a quarter of prompt, and a shared scale would draw it as a quarter bar")
-  assert.deepEqual(trendFigures(rows[2]), ["1.2M", "—", "1.2M"])
-  assert.deepEqual(trendWidths(rows[2]), ["100%", "0%", "100%"], "and cached fills its own row too, so no row is measured against another")
-
-  assert.equal(rows[0].getAttribute("role"), "img", "a row is one spoken sentence, like a canvas")
-  assert.equal(
-    rows[1].getAttribute("aria-label"),
-    "completion：今天 900k · 昨天 — · 近 7 天均值 900k，条长按 completion 自己的最大值归一化",
-    "the sentence names the three numbers and the scale they share",
-  )
-  assert.equal((within("observe-trend", ".observe-trend-head")[0].getAttribute("aria-hidden")), "true", "the column labels are for the eye: the row already says all three")
-  assert.deepEqual(
-    (within("observe-trend", ".observe-trend-head")[0].querySelectorAll(".observe-trend-figure") as FakeElement[]).map((cell) => cell.textContent),
-    ["今天", "昨天", "近 7 天均值"],
-    "the header names the three slots the segments sit in",
-  )
-  assert.equal(within("observe-trend", ".observe-caption")[0]?.textContent, "条长按该 token 自己的最大值归一化", "and the block says how the bars are scaled")
+  const head = within("observe-trend", ".observe-trend-head")[0]
+  assert.equal(head.tagName, "TR")
+  assert.equal((head.parentElement as FakeElement).tagName, "THEAD", "the column labels are a header row, not a div")
+  assert.deepEqual(((head.children ?? []) as FakeElement[]).map(flat), ["token", "今天", "昨天", "近 7 天均值", "今天 vs 7 日均值"], "the header names the row dimension and one label per column")
+  assert.deepEqual(((head.children ?? []) as FakeElement[]).map((cell) => cell.getAttribute("scope")), ["col", "col", "col", "col", "col"], "every one of them is scoped to its column")
+  assert.equal((rows[0].parentElement as FakeElement).tagName, "TBODY")
+  assert.equal((rows[0].children[0] as FakeElement).getAttribute("scope"), "row", "the token name is scoped to its row, so a reader hears prompt today 3.4M")
+  assert.equal(rows.every((row) => row.getAttribute("role") === null), true, "the row is a table row now, not an image standing in for a sentence")
+  assert.equal(within("observe-trend", ".observe-trend-dot").length, 3, "the three rows keep the three identity dots")
+  assert.equal(within("observe-trend", ".observe-caption").length, 0, "and the caption that explained the scaling is gone with the scaling")
+  assert.doesNotMatch(observeJs, /归一化/, "the module no longer says a bar is measured against a maximum")
   assert.equal(within("observe-cost-legend", ".observe-legend-item").length, 3, "the three legend dots now stand for the three rows")
+})
+
+test("the ratio column divides today by the week, with no ceiling and no division by zero", async () => {
+  respondWith(() =>
+    reply(
+      payload({
+        cost: costBlock({
+          today: usage({ promptTokens: 3_400_000, completionTokens: 900_000, cachedTokens: 1_200_000 }),
+          avg7d: usage({ calls: 9, promptTokens: 6_800_000, completionTokens: 450_000, cachedTokens: 2_400_000 }),
+        }),
+      }),
+    ),
+  )
+  await app.refreshObserve()
+  const ratios = (): string[] => within("observe-trend", ".observe-trend-row").map((row) => trendCells(row)[4])
+  assert.deepEqual(ratios(), ["50.0%", "200.0%", "50.0%"], "3.4M of 6.8M, 900k of 450k — a day above the week is not clipped at 100 — and 1.2M of 2.4M")
+  assert.equal(trendCells(within("observe-trend", ".observe-trend-row")[0])[3], "6.8M", "the column the ratio divides by is printed beside it")
+
+  respondWith(() => reply(payload({ cost: costBlock({ avg7d: usage({ calls: 9, promptTokens: 0, completionTokens: 0, cachedTokens: 0 }) }) })))
+  await app.refreshObserve()
+  assert.deepEqual(ratios(), ["—", "—", "—"], "a seven day average of nothing has no ratio to state, and a dash is not an invented infinity")
+
+  respondWith(() => reply(payload({ cost: costBlock({ today: usage({ promptTokens: 0, completionTokens: 0, cachedTokens: 0 }) }) })))
+  await app.refreshObserve()
+  assert.deepEqual(ratios(), ["—", "0.0%", "0.0%"], "a measured zero today is nought percent of the week, while a week that never arrived stays a dash")
 })
 
 test("a token the reply never carried is a dash, never a zero", async () => {
@@ -445,18 +473,18 @@ test("a token the reply never carried is a dash, never a zero", async () => {
   await app.refreshObserve()
   assert.equal(textOf("observe-tokens"), "prompt — completion — cached —")
   assert.doesNotMatch(textOf("observe-tokens"), /今日/, "no share is claimed over a total the reply did not give")
-  assert.deepEqual(trendFigures(within("observe-trend", ".observe-trend-row")[0]), ["—", "—", "—"], "today with no prompt tokens is a dash in its own row too")
+  assert.deepEqual(trendCells(within("observe-trend", ".observe-trend-row")[0]), ["prompt", "—", "—", "—", "—"], "today with no prompt tokens is a dash in its own row too, and so is the ratio over it")
 
   respondWith(() => reply(payload({ cost: costBlock({ today: null }) })))
   await app.refreshObserve()
   assert.deepEqual(kidsOf("observe-tokens"), [], "a bill that did not arrive draws no cells at all")
-  assert.deepEqual(trendFigures(within("observe-trend", ".observe-trend-row")[1]), ["—", "—", "900k"], "a bucket that is not there is a dash beside the one that is")
-  assert.deepEqual(trendWidths(within("observe-trend", ".observe-trend-row")[1]), ["0%", "0%", "100%"], "and a missing bucket draws a nought bar while the seven day average keeps its own full bar")
+  assert.deepEqual(trendCells(within("observe-trend", ".observe-trend-row")[1]), ["completion", "—", "—", "900k", "—"], "a bucket that is not there is a dash beside the one that is, and an absent today leaves the ratio a dash")
+  assert.deepEqual(trendWidths(), [], "and no column draws a length to make up for it")
   assert.equal(within("observe-cost-legend", ".observe-legend-item").length, 3, "the legend follows the rows: coloured rows never appear without the dots that name them")
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [], notes: [] } })))
   await app.refreshObserve()
-  assert.deepEqual(kidsOf("observe-trend"), [], "three empty buckets draw no rows at all")
+  assert.deepEqual(kidsOf("observe-trend"), [], "three empty buckets draw no table at all")
   assert.deepEqual(kidsOf("observe-cost-legend"), [], "and no legend for rows that were not drawn")
 })
 
@@ -496,22 +524,16 @@ test("a judge row is a dot, the whole metric name, value over threshold and the 
   assert.match(workCss, /\.observe-check-margin \{[\s\S]*?grid-column: 2 \/ -1;/, "the margin is the row's second line, under the name")
 })
 
-test("the token rows hold three bars and three numbers inside the phone column", () => {
-  assert.match(
-    workCss,
-    /\.observe-trend-head,\n\.observe-trend-row \{\n  display: grid;\n  grid-template-columns: 4\.5rem minmax\(0, 1fr\);/,
-    "the token name is a fixed column, so the three slots line up down the whole block",
-  )
-  assert.match(
-    workCss,
-    /\.observe-trend-slots,\n\.observe-trend-figures \{\n  display: grid;\n  grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
-    "the segments and the numbers share one three column grid, so a number sits under its own bar",
-  )
-  assert.match(workCss, /\.observe-trend-slot \{[\s\S]*?height: 8px;/, "a slot is one thin bar, the same weight as a meter")
-  assert.match(workCss, /\.observe-trend-row\[data-tone="b"\] \.observe-trend-bar \{[^}]*background: var\(--series-2\);/, "completion paints in the second series hue")
-  assert.match(workCss, /\.observe-trend-row\[data-tone="c"\] \.observe-trend-bar \{[^}]*background: var\(--series-3\);/, "and cached in the third, so the three rows are the three legend dots")
-  assert.doesNotMatch(workCss, /\.observe-trend-(?:figure|name) \{[^}]*text-overflow: ellipsis;/, "no token number may end in an ellipsis")
-  assert.doesNotMatch(workCss, /\.observe-trend-(?:figure|name) \{[^}]*white-space: nowrap;/, "nowrap would set a floor under the phone column, which is what made the old stamp too wide")
+test("the token table paints no bar and no cell is sized as a share of a maximum", () => {
+  assert.match(workCss, /\.observe-trend-table \{[\s\S]*?width: 100%;[\s\S]*?border-collapse: collapse;/, "the trend is a table that fills the card instead of a stack of drawn rows")
+  assert.match(workCss, /\.observe-trend-head th \{[\s\S]*?overflow-wrap: anywhere;/, "a column label wraps instead of setting a floor under the phone column")
+  assert.match(workCss, /\.observe-trend-table th:first-child,[\s\S]*?white-space: nowrap;/, "the row name is one unbreakable line, so its dot never leaves it alone on a second line")
+  assert.match(workCss, /\.observe-trend-table td \{[\s\S]*?white-space: nowrap;/, "a four character number stays on one line, which is the one place a floor is cheap")
+  assert.equal(/\.observe-trend-(?:bar|slot|slots|body|figures)\b/.test(workCss), false, "the slot and bar geometry is gone from the sheet")
+  assert.doesNotMatch(workCss, /\.observe-trend[a-z-]* \{[^}]*width: (?!100%;)\d+%/, "no rule sizes a trend cell as a percentage of anything; the table fills the card and that is the only 100% there is")
+  assert.match(workCss, /\.observe-trend-row\[data-tone="b"\] \.observe-trend-dot \{[^}]*background: var\(--series-2\);/, "completion paints its dot in the second series hue")
+  assert.match(workCss, /\.observe-trend-row\[data-tone="c"\] \.observe-trend-dot \{[^}]*background: var\(--series-3\);/, "and cached in the third, so the three rows are the three legend dots")
+  assert.doesNotMatch(workCss, /\.observe-trend[a-z-]* \{[^}]*text-overflow: ellipsis;/, "no token number may end in an ellipsis")
 })
 
 test("the deck wraps and the stamp shrinks instead of widening the phone sheet", () => {
@@ -556,9 +578,17 @@ test("a null is a dash and a measured zero stays a zero", async () => {
   assert.equal((cards[0].children as FakeElement[]).length, 2, "a card is a label and a number: the stacked bar that mixed three tokens is gone")
   assert.equal(within("observe-cost", ".ui-stack").length, 0, "no card draws a bar any more")
   const trend = within("observe-trend", ".observe-trend-row")
-  assert.equal(trend.length, 3, "the token rows are the one place a token trend is drawn")
-  assert.deepEqual(trend.map(trendFigures), [["—", "—", "—"], ["—", "—", "—"], ["—", "—", "—"]], "a bucket with no tokens is three dashes per row")
-  assert.deepEqual(trend.map(trendWidths), [["0%", "0%", "0%"], ["0%", "0%", "0%"], ["0%", "0%", "0%"]], "and a bar of no length, not a bar of full length")
+  assert.equal(trend.length, 3, "the token table is the one place a token trend is read")
+  assert.deepEqual(
+    trend.map(trendCells),
+    [
+      ["prompt", "—", "—", "—", "—"],
+      ["completion", "—", "—", "—", "—"],
+      ["cached", "—", "—", "—", "—"],
+    ],
+    "a bucket with no tokens is a dash in every column, and the ratio over a dash is a dash",
+  )
+  assert.deepEqual(trendWidths(), [], "and not a bar of no length either")
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "chat", calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: null }], notes: [] } })))
   await app.refreshObserve()

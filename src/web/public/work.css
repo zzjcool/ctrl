@@ -157,71 +157,69 @@
   min-width: 0;
 }
 
-.observe-trend-head,
-.observe-trend-row {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  align-items: center;
-  gap: 4px var(--space-2);
+.observe-trend-table {
+  width: 100%;
   min-width: 0;
-}
-
-.observe-trend-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  border-collapse: collapse;
   font-size: var(--text-micro);
-  color: var(--fg-muted);
-}
-
-.observe-trend-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.observe-trend-slots,
-.observe-trend-figures {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  min-width: 0;
-}
-
-.observe-trend-slot {
-  display: block;
-  min-width: 0;
-  height: 8px;
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--surface-soft);
-}
-
-.observe-trend-bar {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-xs);
-  background: var(--series-1);
-}
-
-.observe-trend-row[data-tone="b"] .observe-trend-bar {
-  background: var(--series-2);
-}
-
-.observe-trend-row[data-tone="c"] .observe-trend-bar {
-  background: var(--series-3);
-}
-
-.observe-trend-figure {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--text-micro);
-  color: var(--fg);
   font-variant-numeric: tabular-nums;
 }
 
-.observe-trend-head .observe-trend-figure {
+.observe-trend-table th,
+.observe-trend-table td {
+  padding: 4px 0;
+  text-align: right;
+  font-weight: var(--weight-regular);
+}
+
+.observe-trend-table th + th,
+.observe-trend-table th + td,
+.observe-trend-table td + th,
+.observe-trend-table td + td {
+  padding-left: var(--space-2);
+}
+
+.observe-trend-table td {
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.observe-trend-table th:first-child,
+.observe-trend-table td:first-child {
+  padding-right: 4px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.observe-trend-name {
+  color: var(--fg-muted);
+}
+
+.observe-trend-head th {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   color: var(--fg-faint);
+}
+
+.observe-trend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 8px;
+  background: var(--fg-faint);
+}
+
+.observe-trend-row[data-tone="a"] .observe-trend-dot {
+  background: var(--series-1);
+}
+
+.observe-trend-row[data-tone="b"] .observe-trend-dot {
+  background: var(--series-2);
+}
+
+.observe-trend-row[data-tone="c"] .observe-trend-dot {
+  background: var(--series-3);
 }
 
 .observe-deck {

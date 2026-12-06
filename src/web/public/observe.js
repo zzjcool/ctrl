@@ -33,13 +33,15 @@ const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"
-const OBSERVE_TREND_NOTE = "条长按该 token 自己的最大值归一化"
 const USAGE_PARTS = [
   { tone: "a", name: "prompt", field: "promptTokens" },
   { tone: "b", name: "completion", field: "completionTokens" },
   { tone: "c", name: "cached", field: "cachedTokens" },
 ]
-const TREND_SLOTS = [{ name: "今天" }, { name: "昨天" }, { name: "近 7 天均值" }]
+const TREND_NAME = "token"
+const TREND_SLOTS = ["今天", "昨天", "近 7 天均值"]
+const TREND_VERSUS = "今天 vs 7 日均值"
+const TREND_VERSUS_NOTE = "每种 token 的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
 const DISK_FIELDS = [
   ["memory.db", "memoryDbBytes"],
   ["store.sqlite", "storeSqliteBytes"],
@@ -87,50 +89,60 @@ function trendValue(bucket, field) {
   return bucket === null ? null : numberOf(bucket[field])
 }
 
-function trendBar(value, peak) {
-  const slot = el("span", "observe-trend-slot")
-  const bar = el("span", "observe-trend-bar")
-  bar.style.width = value === null || peak <= 0 ? "0%" : `${spanPercent(value, peak)}%`
-  slot.append(bar)
-  return slot
+function versusText(today, average) {
+  const left = numberOf(today)
+  const right = numberOf(average)
+  if (left === null || right === null || right <= 0) return DASH
+  return `${((left / right) * 100).toFixed(1)}%`
+}
+
+function trendDot() {
+  const dot = el("span", "observe-trend-dot")
+  dot.setAttribute("aria-hidden", "true")
+  return dot
+}
+
+function trendHeadCell(name, scope, className) {
+  const cell = el("th", className, name)
+  cell.setAttribute("scope", scope)
+  return cell
 }
 
 function trendHead() {
-  const head = el("div", "observe-trend-head")
-  head.setAttribute("aria-hidden", "true")
-  const body = el("div", "observe-trend-body")
-  const names = el("div", "observe-trend-figures")
-  for (const slot of TREND_SLOTS) names.append(el("span", "observe-trend-figure", slot.name))
-  body.append(names)
-  head.append(el("span", "observe-trend-name", ""), body)
+  const row = el("tr", "observe-trend-head")
+  row.append(trendHeadCell(TREND_NAME, "col", "observe-trend-name"))
+  for (const slot of TREND_SLOTS) row.append(trendHeadCell(slot, "col"))
+  row.append(trendHeadCell(TREND_VERSUS, "col"))
+  const head = el("thead")
+  head.append(row)
   return head
 }
 
 function trendRow(part, buckets) {
-  const values = buckets.map((bucket) => trendValue(bucket, part.field))
-  const peak = values.reduce((most, value) => (value !== null && value > most ? value : most), 0)
-  const sentence = TREND_SLOTS.map((slot, index) => `${slot.name} ${tokenText(values[index])}`).join(" · ")
-  const row = el("div", "observe-trend-row")
+  const today = trendValue(buckets.today, part.field)
+  const yesterday = trendValue(buckets.yesterday, part.field)
+  const average = trendValue(buckets.avg7d, part.field)
+  const row = el("tr", "observe-trend-row")
   row.dataset.tone = part.tone
-  row.title = `${part.name} ${sentence}`
-  row.setAttribute("role", "img")
-  row.setAttribute("aria-label", `${part.name}：${sentence}，条长按 ${part.name} 自己的最大值归一化`)
-  const body = el("div", "observe-trend-body")
-  const slots = el("div", "observe-trend-slots")
-  const figures = el("div", "observe-trend-figures")
-  for (const [index, value] of values.entries()) {
-    slots.append(trendBar(value, peak))
-    figures.append(el("span", "observe-trend-figure is-mono", tokenText(value)))
-  }
-  body.append(slots, figures)
-  row.append(el("span", "observe-trend-name", part.name), body)
+  const name = el("th")
+  name.setAttribute("scope", "row")
+  name.append(trendDot(), el("span", "observe-trend-name", part.name))
+  row.append(name)
+  for (const value of [today, yesterday, average]) row.append(el("td", "is-mono", tokenText(value)))
+  row.append(el("td", "is-mono", versusText(today, average)))
   return row
 }
 
 function trendParts(cost) {
-  const buckets = cost === null ? [] : [cost.today, cost.yesterday, cost.avg7d]
-  if (buckets.every((bucket) => bucket === null)) return []
-  return [trendHead(), ...USAGE_PARTS.map((part) => trendRow(part, buckets)), el("p", "observe-caption", OBSERVE_TREND_NOTE)]
+  if (cost === null) return []
+  const buckets = { today: cost.today, yesterday: cost.yesterday, avg7d: cost.avg7d }
+  if (buckets.today === null && buckets.yesterday === null && buckets.avg7d === null) return []
+  const body = el("tbody")
+  for (const part of USAGE_PARTS) body.append(trendRow(part, buckets))
+  const table = el("table", "observe-trend-table")
+  table.setAttribute("aria-label", TREND_VERSUS_NOTE)
+  table.append(trendHead(), body)
+  return [table]
 }
 
 function rowLevel(item) {
