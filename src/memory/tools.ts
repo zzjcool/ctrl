@@ -252,7 +252,12 @@ export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
-  return `[${item.state}] ${item.id}${seq} ${item.text.replace(/\s+/g, " ").trim()}`
+  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${item.text.replace(/\s+/g, " ").trim()}`
+}
+
+function focusTitleNote(item: FocusItem): string {
+  const title = item.title === undefined ? "" : oneLine(item.title)
+  return title === "" ? "" : `「${title}」 `
 }
 
 const FOCUS_SET_SYSTEM_REASON = "focus_set wrote the row"
@@ -524,10 +529,11 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
     name: MEMORY_TOOL.focusList,
     parallel: true,
     description:
-      "Read the focus list you already hold: every item with its id, key, state, text, age, why, accept and what it " +
+      "Read the focus list you already hold: every item with its id, title, key, state, text, age, why, accept and what it " +
       "waits on. Reach for it when you are not sure this work is already open: a focus_set that repeats its key " +
       "answers the same question without the round trip. " +
-      "One line per item: id key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]. " +
+      "One line per item: id title= key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]; " +
+      "title= rides along only when the item carries one. " +
       "`state` keeps one state (default: every item that is not done or dropped), `key` keeps one key, and `limit` " +
       "caps the rows.",
     parameters: schema({
@@ -583,6 +589,8 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
 
 function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
   const parts = [item.id]
+  const title = item.title === undefined ? "" : oneLine(item.title)
+  if (title !== "") parts.push(`title=${title}`)
   if (item.key !== undefined) parts.push(`key=${item.key}`)
   parts.push(`state=${item.state}`, oneLine(item.text), `age=${focusAgeDays(item.updatedAt, now)}d`)
   if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
