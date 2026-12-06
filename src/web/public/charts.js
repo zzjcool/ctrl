@@ -34,6 +34,7 @@ const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DREAM_DIRECTION = "左新右旧"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
+const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度" }
 
 let chartLoad = null
 let chartWatched = false
@@ -276,11 +277,15 @@ function daySpec(days, width) {
   }
 }
 
+function kindNameOf(kind) {
+  return KIND_NAMES[kind] === undefined ? kind : `${KIND_NAMES[kind]} ${kind}`
+}
+
 function kindsSpec(kinds, marker) {
   const p = palette()
   const calls = kinds.map((kind) => numberOf(kind.calls) ?? 0)
   const total = calls.reduce((sum, value) => sum + value, 0)
-  const names = kinds.map((kind) => (kind.kind === "" ? DASH : kind.kind))
+  const names = kinds.map((kind) => (kind.kind === "" ? DASH : kindNameOf(kind.kind)))
   const ink = inkOf(p, 0)
   const quiet = blended(ink, p.surface)
   const markOf = () => (marker === undefined || marker === null ? -1 : marker.index)

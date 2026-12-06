@@ -192,6 +192,11 @@
   flex-basis: 112px;
 }
 
+.ui-row[data-file="true"] .ui-row-label {
+  flex-basis: 96px;
+  font-family: var(--font-mono);
+}
+
 .ui-row-value {
   flex: 0 0 auto;
   white-space: nowrap;

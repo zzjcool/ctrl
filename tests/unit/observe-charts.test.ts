@@ -118,7 +118,7 @@ test("the kind split is a bar chart in one ink, because six readable fills do no
   ])
   assert.equal(spec.type, "bar", "a doughnut needs six distinguishable fills; there are five readable inks, so length carries the count instead")
   assert.equal(spec.options.indexAxis, "y", "the kind names read down the side of a horizontal bar")
-  assert.deepEqual(spec.data.labels, ["wake", "dream"])
+  assert.deepEqual(spec.data.labels, ["唤醒 wake", "做梦 dream"], "the axis names each kind in Chinese and keeps the term a reader can grep for")
   assert.deepEqual(spec.data.datasets[0].data, [4484, 2255])
   const fill = spec.data.datasets[0].backgroundColor
   assert.equal(fill({ dataIndex: 0 }), "#111111", "one ink for every bar: the length is the encoding, not the colour")
@@ -126,7 +126,7 @@ test("the kind split is a bar chart in one ink, because six readable fills do no
   assert.equal(spec.options.cutout, undefined, "no doughnut, so no cutout")
   assert.deepEqual(
     spec.legend.map((item: any) => `${item.name} ${item.value}`),
-    ["wake 4,484 次 · 66.5% · 命中 83.8%", "dream 2,255 次 · 33.5% · 命中 —"],
+    ["唤醒 wake 4,484 次 · 66.5% · 命中 83.8%", "做梦 dream 2,255 次 · 33.5% · 命中 —"],
     "the legend carries the share the length encodes and the hit rate the bar cannot show",
   )
   assert.equal(spec.legend.every((item: any) => item.color === "#111111"), true, "and every swatch is the same ink, because there is one series")

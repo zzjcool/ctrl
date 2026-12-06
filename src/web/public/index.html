@@ -257,6 +257,17 @@
                 <div class="observe-part" id="observe-workers"></div>
                 <div class="observe-part" id="observe-git"></div>
                 <div class="observe-part" id="observe-audit"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">任务占用：磁盘上 jobs 目录占了多少字节；工作树占用：worktrees 与 delegate 两个目录加起来的字节。</p>
+                    <p class="ui-fold-line">memory.db / store.sqlite / events.jsonl 是磁盘上的真实文件名（用等宽字体写），不翻译——照着这个名字去磁盘上找就行。events.jsonl 散在各会话目录里，这里算的是总和。</p>
+                    <p class="ui-fold-line">任务目录：jobs 目录里按账本拆开，表之前进来、表之后没记录、有记录各占多少字节。</p>
+                    <p class="ui-fold-line">工作树：git 里还留着的工作树个数 / 上限，超过上限就会报警；分支：自己的与子任务 worker 的分支各多少个，还有没提交的改动多少处。</p>
+                    <p class="ui-fold-line">worker 子任务：在跑 / 排队 / 成功率 / 超时率，分段条是成功 / 失败 / 超时 / 杀掉。</p>
+                    <p class="ui-fold-line">合并审计：合并进 base 的提交里，有审计记录与没有记录的比例。</p>
+                  </div>
+                </details>
                 <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
               </section>
 
@@ -266,6 +277,14 @@
                 </header>
                 <div class="observe-part" id="observe-window" hidden></div>
                 <div class="observe-part" id="observe-anomalies"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">数字是统计窗口里这类异常发生的次数，后面是最近一次多久以前。</p>
+                    <p class="ui-fold-line">点开一块看到的那一行是日志原文，原样引用、不翻译——照着它能在日志里搜到。</p>
+                    <p class="ui-fold-line">窗口被截断：日志刚起来或刚轮转过，覆盖不到整个窗口，次数只算到有记录的那一段。</p>
+                  </div>
+                </details>
               </section>
 
               <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>

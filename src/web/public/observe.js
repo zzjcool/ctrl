@@ -55,6 +55,12 @@ const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值�
 const TICK_NAMES = { turn: "回合", job: "任务", focus: "聚焦项", proposal: "提案", ticker: "定时轮" }
 const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", overBudget: "超预算", cooldown: "冷却中", other: "其他" }
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
+const OP_NAMES = {
+  "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
+  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "召回检索", "recall.scan": "召回扫描", "recall.hydrate": "召回补全",
+  "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表",
+  "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入",
+}
 const REASON_NAMES = {
   "no-ready": "没有就绪项", "agent-in-progress": "agent 正在跑", "turn-running": "回合没结束", "already-pumping": "已经在泵",
   cooldown: "冷却中", "wake-cap": "唤醒次数用满", "no-slot": "没有空位", "no-worker": "没有 worker",
@@ -64,7 +70,7 @@ const REASON_NAMES = {
   error: "出错", budget: "当天计费预算用完", "daily token budget is spent": "当天计费预算用完",
 }
 const MARGIN_NEAR = 0.2
-const DISK_FIELDS = [["memory.db", "memoryDbBytes"], ["store.sqlite", "storeSqliteBytes"], ["events.jsonl", "eventsJsonlBytes"], ["jobs", "jobsBytes"], ["worktrees", "worktreesBytes"]]
+const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
 
 const observeView = { data: null, loaded: false, error: false }
 
@@ -90,6 +96,11 @@ function sayLine(pairs) {
 
 function reasonOf(value) {
   return value === null ? "" : REASON_NAMES[value] ?? value
+}
+
+function opNameOf(op) {
+  const name = OP_NAMES[op]
+  return op === "" ? DASH : name === undefined ? op : `${name} ${op}`
 }
 
 function namedEntries(entries, names) {
@@ -450,12 +461,12 @@ function lagParts(lag, threshold) {
 
 function opRow(op) {
   const row = el("div", "observe-op")
-  row.append(el("span", "observe-op-name", op.op === "" ? DASH : op.op), el("span", "observe-op-figures is-mono", `均 ${millisText(op.avgMs)} · 最大 ${millisText(op.maxMs)} · ${countText(op.count)} 次`))
+  row.append(el("span", "observe-op-name", opNameOf(op.op)), el("span", "observe-op-figures is-mono", `均 ${millisText(op.avgMs)} · 最大 ${millisText(op.maxMs)} · ${countText(op.count)} 次`))
   return row
 }
 
 function opDetail(slow) {
-  const lines = slow.ops.map((op) => `${op.op}：最近 ${millisText(op.lastMs)} · ${stampText(op.lastAt)}`)
+  const lines = slow.ops.map((op) => `${opNameOf(op.op)}：最近 ${millisText(op.lastMs)} · ${stampText(op.lastAt)}`)
   return lines.length === 0 ? [] : [fold({ label: "每项最近一次", lines })]
 }
 
@@ -580,18 +591,15 @@ function jobDirParts(dirs) {
 
 function diskParts(disk) {
   if (disk === null) return []
-  const entries = DISK_FIELDS.map(([name, field]) => ({ name, bytes: numberOf(disk[field]) }))
+  const entries = DISK_FIELDS.map(([name, field, file]) => ({ name, bytes: numberOf(disk[field]), file: file === true }))
   entries.sort((left, right) => (right.bytes ?? 0) - (left.bytes ?? 0))
   let peak = 0
   for (const entry of entries) peak = Math.max(peak, entry.bytes ?? 0)
-  return entries.map((entry, index) =>
-    dataRow({
-      label: entry.name,
-      value: bytesText(entry.bytes),
-      labelSize: "mid",
-      visual: fillBar({ percent: entry.bytes === null ? 0 : Math.max(2, Math.round(spanPercent(entry.bytes, peak))), tone: index === 0 ? "accent" : undefined }),
-    }),
-  )
+  return entries.map((entry, index) => {
+    const row = dataRow({ label: entry.name, value: bytesText(entry.bytes), labelSize: "mid", visual: fillBar({ percent: entry.bytes === null ? 0 : Math.max(2, Math.round(spanPercent(entry.bytes, peak))), tone: index === 0 ? "accent" : undefined }) })
+    if (entry.file) row.dataset.file = "true"
+    return row
+  })
 }
 
 function workerParts(workers) {
@@ -616,7 +624,7 @@ function workerParts(workers) {
     { label: "成功率", value: ratioText(workers.successRate) },
     { label: "超时率", value: ratioText(workers.timeoutRate) },
   ])
-  return [dataRow({ label: "worker", value: countText(workers.total), visual: bar, title: "成功 / 失败 / 超时 / 杀掉" }), legend, numbers]
+  return [dataRow({ label: "子任务 worker", labelSize: "mid", value: countText(workers.total), visual: bar, title: "成功 / 失败 / 超时 / 杀掉" }), legend, numbers]
 }
 
 function gitParts(git, threshold) {
@@ -625,7 +633,7 @@ function gitParts(git, threshold) {
   const lines = [`自己的 ${countText(git.selfBranches)} 个 · worker 的 ${countText(git.workerBranches)} 个 · 未提交 ${countText(git.pendingEdits)} 处`]
   return [
     dataRow({
-      label: "worktree",
+      label: "工作树",
       value: `${countText(git.worktrees)} / ${countText(limit)}`,
       visual: meterBar({ percent: sharePercent(git.worktrees, limit) }),
     }),

@@ -636,7 +636,7 @@ test("a null is a dash and a measured zero stays a zero", async () => {
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "dream", calls: 1, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: 1 }], notes: [] } })))
   await app.refreshObserve()
-  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["dream 1 次 · 100% · 命中 100.0%"])
+  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["做梦 dream 1 次 · 100% · 命中 100.0%"])
 })
 
 test("every counted field that did not arrive is a dash, not a zero", async () => {
@@ -680,7 +680,7 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.match(textOf("observe-lag"), /p50 — p95 — p99 — 最大 — 阈值 200ms/, "each percentile names itself and carries its own number or dash")
   assert.match(textOf("observe-lag"), /采样数 — · 200ms 以上 — 条 · 阻塞 — 次/)
   assert.match(textOf("observe-queue"), /^任务目录 — \/ — 表之前 — 没记录 — 有记录 — 历史 — · 可疑 — · 共 — 个$/, "a directory whose weights did not arrive is all dashes")
-  assert.match(textOf("observe-workers"), /^worker — 成功 — 失败 — 超时 — 杀掉 — 在跑 — · 排队 — · 成功率 — · 超时率 —$/, "every worker outcome is named, even when its count did not arrive")
+  assert.match(textOf("observe-workers"), /^子任务 worker — 成功 — 失败 — 超时 — 杀掉 — 在跑 — · 排队 — · 成功率 — · 超时率 —$/, "every worker outcome is named, even when its count did not arrive")
   assert.equal(textOf("observe-git"), "", "a git block that did not arrive draws no scale")
   assert.deepEqual(kidsOf("observe-storage"), [])
   assert.deepEqual(kidsOf("observe-ring"), [], "a memory block that did not arrive renders nothing rather than zeros")
@@ -948,15 +948,15 @@ test("the queue block says how old its cache is, what the history weighs and off
   assert.match(textOf("observe-git"), /自己的 2 个 · worker 的 1 个 · 未提交 0 处/)
 
   const disks = kidsOf("observe-storage")
-  assert.deepEqual(disks.map((row) => cellTexts(row)[0]), ["worktrees", "jobs", "events.jsonl", "store.sqlite", "memory.db"], "the volumes are listed biggest first")
-  assert.deepEqual(cellTexts(disks[0]), ["worktrees", "4.9KB"])
+  assert.deepEqual(disks.map((row) => cellTexts(row)[0]), ["工作树占用", "任务占用", "events.jsonl", "store.sqlite", "memory.db"], "the volumes are listed biggest first, and the three real file names stay untranslated")
+  assert.deepEqual(cellTexts(disks[0]), ["工作树占用", "4.9KB"])
   assert.deepEqual(cellTexts(disks[4]), ["memory.db", "1000B"], "a volume under a kilobyte is bytes, not a rounded nothing")
   assert.equal(widthOf(disks[0], "ui-fill"), "100%")
 
-  assert.deepEqual(cellTexts(within("observe-workers", ".ui-row")[0]), ["worker", "40"])
+  assert.deepEqual(cellTexts(within("observe-workers", ".ui-row")[0]), ["子任务 worker", "40"])
   assert.match(textOf("observe-workers"), /在跑 1 · 排队 2/)
   assert.match(textOf("observe-workers"), /成功率 75\.0% · 超时率 5\.0%/)
-  assert.deepEqual(cellTexts(within("observe-git", ".ui-row")[0]), ["worktree", "3 / 6"], "worktrees ride a threshold scale")
+  assert.deepEqual(cellTexts(within("observe-git", ".ui-row")[0]), ["工作树", "3 / 6"], "worktrees ride a threshold scale")
   assert.equal(within("observe-audit", ".ui-dot")[0]?.dataset.level, "warn", "an audit with a gap is a state dot")
   assert.match(textOf("observe-audit"), /合并审计 80\.0%/)
 
