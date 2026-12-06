@@ -472,7 +472,6 @@ test("the composer input stays at 16px above the narrow breakpoint too", () => {
 })
 
 test("the running placeholder fits one line in the phone's field", () => {
-  const phone = 390
   const fontSize = firstPx(baseDeclarationsFor(".composer-input"), "font-size")
   assert.equal(fontSize, 16, `a full-width character is one em of the field's type, and the field is ${fontSize}px`)
   const pageEdge = firstPx(narrowDeclarationsFor(".composer"), "padding-left")
@@ -482,18 +481,56 @@ test("the running placeholder fits one line in the phone's field", () => {
     pageEdge !== undefined && bandEdge !== undefined && fieldEdge !== undefined,
     `the phone field's three insets are ${pageEdge}x${bandEdge}x${fieldEdge}px`,
   )
-  const contentWidth = phone - 2 * (pageEdge + bandEdge + fieldEdge)
-  const room = Math.floor(contentWidth / fontSize)
-  assert.equal(contentWidth, 334, `the phone field's content box is ${contentWidth}px wide; the measured field is 334px`)
-  assert.equal(room, 20, `a ${contentWidth}px field holds ${room} full-width characters; one line is 20 characters`)
+  const attach = firstPx(narrowDeclarationsFor(".icon-btn"), "width")
+  const send = firstPx(narrowDeclarationsFor(".btn-send"), "width")
+  const band = designTokens.get("--space-2")
+  assert.ok(
+    attach !== undefined && send !== undefined && band !== undefined,
+    `the field shares its band with a ${attach}px attach and a ${send}px send, ${band}px off`,
+  )
+  const toolbar = attach + send + band
+  const fields = [390, 360].map((phone) => {
+    const contentWidth = phone - 2 * (pageEdge + bandEdge + fieldEdge) - toolbar - band
+    return { phone, contentWidth, room: Math.floor(contentWidth / fontSize) }
+  })
+  assert.deepEqual(
+    fields.map((entry) => entry.contentWidth),
+    [230, 200],
+    `the phone field's content box is ${fields.map((entry) => entry.contentWidth).join("/")}px wide; the measured field is 230px at 390 and 200px at 360, because the 96px toolbar column sits beside it`,
+  )
+  assert.deepEqual(
+    fields.map((entry) => entry.room),
+    [14, 12],
+    `a ${fields[0]?.contentWidth}px field holds ${fields[0]?.room} full-width characters and a ${fields[1]?.contentWidth}px one holds ${fields[1]?.room}`,
+  )
   const match = /els\.input\.placeholder\s*=\s*running\s*\?\s*"([^"]*)"/.exec(appJs)
   assert.ok(match, "app.js must set the running placeholder")
   const runningText = String(match[1])
   const length = [...runningText].length
+  const narrowest = fields[fields.length - 1]
+  assert.ok(narrowest !== undefined, "the narrowest phone field is measured")
   assert.ok(
-    length <= room,
-    `the running placeholder is ${length} characters and the phone's field holds ${room}: "${runningText}" wraps, and the second line lands on a field only one line tall`,
+    length <= narrowest.room,
+    `the running placeholder is ${length} characters and the narrowest phone's field holds ${narrowest.room}: "${runningText}" wraps, and the second line lands on a field only one line tall`,
   )
+})
+
+test("the placeholder never wraps onto a line the field cannot show", () => {
+  const compact = readFileSync(path.join(repoRoot, "src/web/public/composer.css"), "utf8")
+  const pinned = rules(withoutMediaBlocks(stripComments(compact)))
+    .filter((rule) => rule.selectors.includes(".composer-input::placeholder"))
+    .map((rule) => rule.declarations)
+  assert.ok(pinned.length > 0, "composer.css must pin the placeholder to one line")
+  assert.ok(
+    hasDeclaration(pinned, "white-space", "nowrap"),
+    `the placeholder must refuse to wrap at any copy length, got: ${pinned.join(" | ")}`,
+  )
+  assert.ok(
+    hasDeclaration(pinned, "overflow", "hidden"),
+    `an overlong placeholder must clip at the field's edge, got: ${pinned.join(" | ")}`,
+  )
+  const order = [html.indexOf('href="/styles.css"'), html.indexOf('href="/composer.css"')]
+  assert.ok(order[1] > order[0] && order[0] >= 0, "the pin loads after the sheet it backstops")
 })
 
 test("the phone toolbar sits under the field in the flow, not over it", () => {
