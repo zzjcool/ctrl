@@ -8,7 +8,7 @@ import {
   setQuestionFocus,
 } from "./questions.ts"
 import type { Question } from "./questions.ts"
-import { closeQuestionsForFocus } from "./questions.ts"
+import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import { focusKeySlug } from "./focus-key.ts"
 import {
   blockedByJson,
@@ -1605,9 +1605,9 @@ function assertFocusLanding(
   if (state === "blocked" && !system && !unlocking && refs.length === 0) {
     throw new FocusError("missing-field", `moving focus ${label} to blocked requires blocked_by`, "blocked_by")
   }
-  if (existing !== undefined && moving && state === "dropped" && (input.kind ?? existing.kind) === "decision") {
-    closeQuestionsForFocus(db, existing.id, "decision ticket dropped")
-  }
+  const closes = existing !== undefined && moving && (input.kind ?? existing.kind) === "decision" ? existing : undefined
+  if (closes !== undefined && state === "dropped") closeQuestionsForFocus(db, closes.id, "decision ticket dropped")
+  if (closes !== undefined && state === "done") settleQuestionsForFocus(db, closes.id, SETTLED_QUESTION_ANSWER)
 }
 
 export function upsertFocusStrict(

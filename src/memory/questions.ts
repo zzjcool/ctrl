@@ -30,6 +30,8 @@ export const QUESTION_FOCUS_ACCEPT = "用户在面板上回答或关闭这条问
 
 export const WITHDRAWN_QUESTION_FOCUS_REASON = "用户在面板上关掉了问句，没有回答"
 
+export const SETTLED_QUESTION_ANSWER = "票已收成 done：答案在面板之外给出"
+
 export interface Question {
   id: string
   text: string
@@ -189,6 +191,16 @@ export function closeQuestionsForFocus(db: DatabaseSync, focusId: string, reason
     closed.push(question.id)
   }
   return closed
+}
+
+export function settleQuestionsForFocus(db: DatabaseSync, focusId: string, answer: string): string[] {
+  const settled: string[] = []
+  for (const question of openQuestions(db)) {
+    if (question.focusId !== focusId) continue
+    if (answerQuestion(db, { id: question.id, answer }) === undefined) continue
+    settled.push(question.id)
+  }
+  return settled
 }
 
 export function formatClosedMessage(question: Question): string {
