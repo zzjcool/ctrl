@@ -272,6 +272,7 @@ export function removeIndexRows(
     }
     const chunked = memory.prepare("DELETE FROM event_chunks WHERE seq <= ?").run(upTo)
     const events = memory.prepare("DELETE FROM events WHERE seq <= ?").run(upTo)
+    memory.exec("INSERT INTO events_fts(events_fts) VALUES('optimize')")
     writeMemoryArchiveWatermark(memory, upTo)
     memory.exec("COMMIT")
     return { events: Math.trunc(Number(events.changes) || 0), chunks: Math.trunc(Number(chunked.changes) || 0) }
