@@ -93,6 +93,8 @@ function declarationsIn(source: string, selector: string, extra?: string): Map<s
 }
 
 const PHONE_BLOCK = mediaBody(styles, "(max-width: 900px)")
+const DESKTOP_WORK = withoutMedia(workCss)
+const PHONE_WORK = mediaBody(workCss, "(max-width: 900px)")
 
 test("the settings rows are one node, and that node is the sixth page of the work column", () => {
   assert.equal((html.match(/id="settings-panel"/g) ?? []).length, 1, "index.html may hold exactly one settings panel")
@@ -166,6 +168,11 @@ test("the page body is the one scroll container", () => {
   const body = declarationsIn(workCss, '.work-page[data-work-page="settings"] .settings-body')
   assert.equal(body.get("overflow"), "visible", "the rows never scroll on their own inside a page")
   assert.equal(body.get("max-height"), "none", "there is no inner height cap to scroll")
+  assert.equal(
+    body.get("flex"),
+    "0 0 auto",
+    "the rows take their content height, so the about block below them is pushed down instead of being painted over by rows spilling out of a shrunk box",
+  )
   const tools = declarationsIn(workCss, '.work-page[data-work-page="settings"] .settings-tools')
   assert.match(tools.get("padding") ?? "", /^var\(--space-3\) var\(--space-4\) 0$/, "the tool row takes the column's inset, on the 4px grid")
   const panel = declarationsIn(withoutMedia(styles), ".settings-panel")
@@ -203,27 +210,65 @@ test("the stylesheet still carries four max-width blocks and four !important", (
   assert.equal((styles.match(/!important/g) ?? []).length, 4)
 })
 
-test("the rail is a 44px strip that opens over the rows instead of pushing them", () => {
-  const rail = declarationsOf(workCss, ".settings-rail")
+test("above 900px the rail is a 44px strip that opens over the rows instead of pushing them", () => {
+  assert.equal(PHONE_WORK.includes(".settings-rail"), true, "the phone bar is a second block, not a rewrite of this one")
+  const rail = declarationsOf(DESKTOP_WORK, ".settings-rail")
   assert.equal(rail.get("flex"), "0 0 44px", "the strip keeps its 44px no matter what the rows want")
   assert.equal(rail.get("width"), "44px")
-  const tab = declarationsOf(workCss, ".settings-rail-tab")
+  const tab = declarationsOf(DESKTOP_WORK, ".settings-rail-tab")
   assert.equal(tab.get("width"), "44px", "every tab is the full width of the folded strip")
   assert.equal(tab.get("min-height"), "44px", "and every tab is a 44px press target")
-  assert.equal(declarationsOf(workCss, ".settings-rail-list").get("width"), "44px")
-  const open = declarationsOf(workCss, ".settings-rail.is-open .settings-rail-list")
+  assert.equal(declarationsOf(DESKTOP_WORK, ".settings-rail-list").get("width"), "44px")
+  const open = declarationsOf(DESKTOP_WORK, ".settings-rail.is-open .settings-rail-list")
   assert.equal(open.get("width"), "132px", "the open layer is 132px wide")
   assert.equal(open.get("position"), undefined, "only the list is positioned; the open layer must not leave the flow twice")
-  const list = declarationsOf(workCss, ".settings-rail-list")
+  const list = declarationsOf(DESKTOP_WORK, ".settings-rail-list")
   assert.equal(list.get("position"), "absolute", "the layer floats over the rows")
   assert.equal(list.get("z-index"), "1", "folded it sits under the rows it covers, open it rises above them")
   assert.equal(open.get("z-index"), "5")
-  const content = declarationsOf(workCss, ".settings-content")
+  const content = declarationsOf(DESKTOP_WORK, ".settings-content")
   assert.equal(content.get("flex"), "1 1 auto", "the rows take whatever the strip leaves, and that does not change when it opens")
   assert.equal(content.get("min-width"), "0", "a long row is squeezed, never the track")
-  assert.equal(declarationsOf(workCss, ".settings-rail.is-open .settings-rail-tab").get("width"), "132px")
-  assert.equal(declarationsOf(workCss, ".settings-rail-name").get("display"), "none", "a folded tab shows its icon only")
-  assert.equal(declarationsOf(workCss, ".settings-rail.is-open .settings-rail-name").get("display"), "inline")
+  assert.equal(declarationsOf(DESKTOP_WORK, ".settings-rail.is-open .settings-rail-tab").get("width"), "132px")
+  assert.equal(declarationsOf(DESKTOP_WORK, ".settings-rail-name").get("display"), "none", "a folded tab shows its icon only")
+  assert.equal(declarationsOf(DESKTOP_WORK, ".settings-rail.is-open .settings-rail-name").get("display"), "inline")
+})
+
+test("at 900px and below the same six tabs are one bottom bar, never a folded strip", () => {
+  const page = declarationsIn(PHONE_WORK, '.work-page[data-work-page="settings"]')
+  assert.equal(page.get("flex-direction"), "column", "the rows and the bar stack instead of standing side by side")
+  assert.equal(page.get("flex"), "1 0 auto", "short rows still fill the sheet; long ones grow the box the bar sticks inside")
+  const rail = declarationsIn(PHONE_WORK, ".settings-rail")
+  assert.equal(rail.get("position"), "sticky", "the bar rides the sheet's one scroll area")
+  assert.equal(rail.get("bottom"), "0", "and it comes to rest on the bottom edge")
+  assert.equal(rail.get("order"), "2", "it is painted after the rows it switches, though the markup comes first")
+  assert.equal(rail.get("z-index"), "6", "the rows pass under it while the sheet scrolls")
+  assert.equal(rail.get("flex"), "0 0 auto", "the bar keeps its own height instead of squeezing the rows")
+  assert.equal(rail.get("width"), "auto", "six cells share the full width the sheet already has")
+  assert.equal(rail.get("margin"), "0 calc(-1 * var(--space-4))", "the bar bleeds to the sheet's edges, past the scroll area's inset")
+  assert.equal(rail.get("padding-bottom"), "calc(var(--space-2) + env(safe-area-inset-bottom, 0px))", "the home indicator keeps its band")
+  assert.equal(rail.get("border-top"), "1px solid var(--line-strong)", "one hairline replaces the strip's right edge")
+  const list = declarationsIn(PHONE_WORK, ".settings-rail-list")
+  assert.equal(list.get("position"), "static", "the bar takes its own row; it never floats over the rows")
+  assert.equal(list.get("flex-direction"), "row", "the tabs run left to right, not down")
+  assert.equal(list.get("width"), "auto")
+  const open = declarationsIn(PHONE_WORK, ".settings-rail.is-open .settings-rail-list")
+  assert.equal(open.get("width"), "auto", "a phone has no 132px layer to grow into")
+  assert.equal(open.get("box-shadow"), "none", "and no lifted edge to grow it with")
+  const tab = declarationsIn(PHONE_WORK, ".settings-rail-tab")
+  assert.equal(tab.get("flex"), "1 1 0", "every cell is one sixth of the bar")
+  assert.equal(tab.get("flex-direction"), "column", "icon over name")
+  assert.equal(tab.get("min-width"), "44px", "each cell is a real touch target")
+  assert.equal(tab.get("min-height"), "56px", "and taller than the floor, because the name can take two lines")
+  assert.equal(declarationsIn(PHONE_WORK, ".settings-rail.is-open .settings-rail-tab").get("width"), "auto")
+  assert.equal(declarationsIn(PHONE_WORK, ".settings-rail-expand").get("display"), "none", "the expander leaves: all six blocks show at once")
+  const name = declarationsIn(PHONE_WORK, ".settings-rail-name")
+  assert.equal(name.get("display"), "flex", "a folded tab shows its icon only; a bottom bar names every block")
+  assert.equal(name.get("font-size"), "var(--text-micro)")
+  assert.equal(name.get("white-space"), "normal", "a five-character block name wraps instead of crowding its neighbour")
+  assert.equal(name.get("text-wrap"), "balance", "and wraps evenly, so no cell is left with one orphan character")
+  const sheet = declarationsIn(PHONE_WORK, '.aside.sheet:has(.work-page[data-work-page="settings"]:not([hidden]))')
+  assert.equal(sheet.get("padding-bottom"), "0", "the sheet hands its bottom band to the bar, so the inset is counted once")
 })
 
 test("Escape folds the rail first, and only a folded rail lets the page close", () => {
@@ -241,6 +286,19 @@ test("Escape folds the rail first, and only a folded rail lets the page close", 
   assert.match(none, /\.settings-rail-tab:hover \{/, "it only neutralises the hover tone it cannot use")
 })
 
+test("a phone never opens the layer, so Escape has only the page left to close", () => {
+  assert.match(settingsJs, /function settingsRailPhone\(\) \{/, "the rail owns one phone test")
+  assert.match(settingsJs, /window\.matchMedia\("\(max-width: 900px\)"\)\.matches/, "and it is the same 900px break the sheet uses")
+  assert.match(
+    settingsJs,
+    /settingsRailOpen = settingsRailPhone\(\) \? false : open === undefined \? !settingsRailOpen : open === true/,
+    "every move the expander makes lands folded on a phone",
+  )
+  const bind = settingsJs.slice(settingsJs.indexOf("function settingsRailBind("), settingsJs.indexOf("export {"))
+  assert.match(bind, /els\.settingsRailExpand\.addEventListener\("click", \(\) => settingsRailToggle\(\)\)/, "the expander is still wired above 900px")
+  assert.doesNotMatch(settingsJs, /matchMedia\("\(max-width: 919px\)"\)/, "the rail does not borrow the work column's wider break")
+})
+
 test("a tab selects its block, and the empty ones stay hidden", () => {
   const apply = settingsJs.slice(settingsJs.indexOf("function settingsRailApply("), settingsJs.indexOf("function settingsRailBlockOf("))
   assert.match(apply, /section\.dataset\.block === settingsRailBlock/, "a tab picks the section whose block it names")
@@ -248,7 +306,11 @@ test("a tab selects its block, and the empty ones stay hidden", () => {
   assert.match(settingsJs, /section\.dataset\.empty = allowed === 0 \? "1" : "0"/, "the tier gate records emptiness for the rail to read")
   const select = settingsJs.slice(settingsJs.indexOf("function settingsRailSelect("), settingsJs.indexOf("function settingsRailToggle("))
   assert.match(select, /settingsRailBlock = next === settingsRailBlock \? "" : next/, "pressing the picked tab again shows every block")
-  assert.match(settingsJs, /rail\.classList\.toggle\("is-open", settingsRailOpen\)/, "the open state is one class on the strip")
+  assert.match(
+    settingsJs,
+    /rail\.classList\.toggle\("is-open", settingsRailOpen && !settingsRailPhone\(\)\)/,
+    "the open state is one class on the strip, and a phone never wears it",
+  )
   assert.match(settingsJs, /expand\.setAttribute\("aria-expanded", settingsRailOpen \? "true" : "false"\)/, "the expander reports the layer it owns")
 })
 

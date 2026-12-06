@@ -7,6 +7,28 @@ import { composerExpanded, createComposerShape, mountComposerShape } from "../..
 const repoRoot = path.resolve(import.meta.dirname, "../..")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
 
+function splitMedia(source: string): { base: string; media: Array<{ query: string; body: string }> } {
+  const media: Array<{ query: string; body: string }> = []
+  let base = ""
+  let cursor = 0
+  const opener = /@media\s*([^{]+)\{/g
+  for (let match = opener.exec(source); match; match = opener.exec(source)) {
+    const open = source.indexOf("{", match.index)
+    let depth = 0
+    let index = open
+    for (; index < source.length; index += 1) {
+      if (source[index] === "{") depth += 1
+      if (source[index] === "}") depth -= 1
+      if (depth === 0) break
+    }
+    base += source.slice(cursor, match.index)
+    media.push({ query: (match[1] ?? "").replace(/\s+/g, " ").trim(), body: source.slice(open + 1, index) })
+    cursor = index + 1
+    opener.lastIndex = cursor
+  }
+  return { base: base + source.slice(cursor), media }
+}
+
 interface Flight {
   keyframes: Array<Record<string, string>>
   options: { duration: number; easing: string }
@@ -273,13 +295,20 @@ test("the compact rules live beside styles.css, linked after it and served witho
   assert.match(read("src/server/auth.ts"), /"\/composer\.css",/, "the pairing page must be able to load it")
 })
 
-test("the compact state is one line with the toolbar beside the field, and nothing under 621px changes", () => {
+test("the compact state is one line with the toolbar beside the field at every width", () => {
   const css = read("src/web/public/composer.css")
-  const wide = css.slice(css.indexOf("@media (min-width: 621px)"), css.indexOf("@media (max-width: 900px)"))
-  assert.match(wide, /\.composer:not\(\.is-expanded\) \.composer-line \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) auto;\s*align-items: center;/)
-  assert.match(wide, /\.composer:not\(\.is-expanded\) \.composer-row \{\s*grid-column: 2;\s*grid-row: 1;\s*min-height: 0;/)
-  assert.match(wide, /\.composer:not\(\.is-expanded\) \.btn-send \{\s*min-width: 40px;\s*max-width: 40px;/, "the send control rests as the image control's square")
-  assert.match(wide, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition: min-width var\(--motion-base\) ease, max-width var\(--motion-base\) ease, padding var\(--motion-base\) ease/, "the label is clipped by the control and the width is interpolated by the stylesheet, in the base register")
+  const { base, media } = splitMedia(css)
+  assert.match(base, /\.composer:not\(\.is-expanded\) \.composer-line \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) auto;\s*align-items: center;/, "the resting band is a grid declared outside every media query, so a 390px page folds on the same rule as the desktop")
+  assert.match(base, /\.composer:not\(\.is-expanded\) \.composer-row \{\s*grid-column: 2;\s*grid-row: 1;\s*min-height: 0;/, "the toolbar rides the field's own band at every width")
+  assert.doesNotMatch(base, /\.composer:not\(\.is-expanded\) \.btn-send/, "the resting square is the width's own control, so no base rule may size it")
+  for (const block of media) {
+    assert.doesNotMatch(block.body, /\.composer:not\(\.is-expanded\) \.composer-(?:line|row)/, `@media ${block.query} restacks the resting composer instead of leaving the base rule alone`)
+  }
+  const wide = media.find((block) => block.query === "(min-width: 621px)")
+  assert.ok(wide !== undefined, "composer.css names the desktop register once")
+  assert.match(wide.body, /\.composer:not\(\.is-expanded\) \.btn-send \{\s*min-width: 40px;\s*max-width: 40px;/, "the send control rests as the desktop image control's square; the phone keeps the 44px one it already takes")
+  assert.match(wide.body, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition: min-width var\(--motion-base\) ease, max-width var\(--motion-base\) ease, padding var\(--motion-base\) ease/, "the label is clipped by the control and the width is interpolated by the stylesheet, in the base register")
+  assert.match(read("src/web/public/styles.css"), /@media \(max-width: 620px\) \{[\s\S]*?\.btn-send \{\s*flex-shrink: 0;\s*white-space: nowrap;\s*width: 44px;\s*min-width: 44px;\s*height: 44px;/, "the phone's resting send is the 44px square its own block declares")
   assert.doesNotMatch(css, /\.btn-send-label[^{]*\{[^}]*display: none/, "the label stays in the control and is clipped, never removed")
   assert.match(css, /@media \(max-width: 900px\) \{\s*\.composer \.btn-send \{\s*transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "below the desktop the control keeps only its hover fade")
   assert.doesNotMatch(css, /\b\d*\.?\d+(?:ms|s)\b/, "every duration is a motion token")

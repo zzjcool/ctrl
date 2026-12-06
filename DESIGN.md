@@ -76,6 +76,17 @@ in the commit message — do not quietly break it.
    and no `role="dialog"` — a view inside the phone's one overlay is not a second overlay. The
    `N 项 · 显示高级配置` line is that view's tool row, not a card: full width, 44px, left aligned,
    no outline.
+   At or below 900px the six block tabs of the settings page are not a left strip: they are one
+   bottom bar. Six equal cells sit in a row, each icon over a 12px name, 56px tall as a floor and
+   never under 44px wide (a name that wraps to two lines makes the bar taller, never narrower and
+   never a scroll box of its own), full bleed to the sheet's edges, `position: sticky` on the bottom of the sheet's one
+   scroll area and in the flow, so the rows come to rest above the bar instead of under it. The
+   sheet hands its own bottom padding to the bar (`.aside.sheet:has(...)`), so
+   `env(safe-area-inset-bottom)` is reserved once and the bar reaches the screen's edge on a phone
+   that has no inset at all. The bar shows every block at once: it has no folded 44px state and no
+   132px one either, the expander leaves the row, and a phone never opens the layer, so Escape keeps
+   one meaning there — it closes the page. Above 900px nothing moves: a 44px strip that opens to
+   132px over the rows, folding first on Escape, closing the page only once folded.
 7. A desktop is four columns, and the rail is one level. `.page` is
    `grid-template-columns: var(--rail) var(--work) minmax(0, 1fr)`. The 界面 column (`.work`,
    `grid-column: 2`) sits against the rail, between the rail and the conversation; `.stage` is
@@ -212,17 +223,21 @@ spinner draws is `--radius-lg` on a 12px box: radius clamps to half the side, wh
 is stated with a token — a literal `50%` is what this section forbids, and the guard reads the
 declaration, not the box.
 
-Below 900px the composer is 16 (`--radius-md`) instead. It is still three stacked bands, so it is
-not a control (8) and not a row (12); it is not 24 either, because the reasoning above borrows the
-drawer's rung for a surface that arrived over the page, and the phone composer never arrives — it
-is the page (§1). §1.1 already strips its border, its shadow and its blur at that width; a 24px
-corner on a fill is the drawer's shape drawn around a box that no longer floats, and the rung has to
-move with the material or the corner claims an elevation nothing else in the rule provides.
+Below 900px the composer is 16 (`--radius-md`) instead. It still stacks three bands once it holds
+text, so it is not a control (8) and not a row (12); it is not 24 either, because the reasoning
+above borrows the drawer's rung for a surface that arrived over the page, and the phone composer
+never arrives — it is the page (§1). §1.1 already strips its border, its shadow and its blur at
+that width; a 24px corner on a fill is the drawer's shape drawn around a box that no longer floats,
+and the rung has to move with the material or the corner claims an elevation nothing else in the
+rule provides.
 
-Above 620px the composer rests as one line while it holds nothing. The field and its toolbar share
-the field's band — the toolbar beside the field, not under it — and the send control rests as the
-image control's own 40px square, its arrow alone; the label is not removed, it is clipped, so the
-control still says 发送 to anything that reads it rather than looks at it. The moment the field holds
+The composer rests as one line at every width while it holds nothing. The field and its toolbar
+share the field's band — the toolbar beside the field, not under it — and the send control rests as
+the image control's own square: 40px above 620px, and on the phone the 44px square it already takes
+there, its arrow alone. The label is not removed, it is clipped, so the control still says 发送 to
+anything that reads it rather than looks at it. A 390px page still leaves the field 240px of the
+band beside those two squares, so the phone folds on the same rule as the desktop instead of resting
+two bands tall and reading as a field with a line of nothing under it. The moment the field holds
 text, or an image is dragged over it or is being uploaded into it, the box unfolds into the three
 bands: the box grows by the toolbar's height, the image control travels to the band's left end, and
 the send control widens to name itself. A change that lands while the previous one is still flying
@@ -230,10 +245,8 @@ starts from where the box visibly is and is measured against the shape it is fly
 against the height the last flight pinned. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
 measured and interpolated, the controls travel by transform from where the line kept them, and the
 send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
-its `transition: none` (§1.1) and the unfold happens in one step; below 621px the composer stays
-three bands whether or not it holds anything, because the phone field has no width to share. The
-resting shape is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite
-of them.
+its `transition: none` (§1.1) and the unfold happens in one step, at every width. The resting shape
+is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite of them.
 
 20 is the one rung added for the phone's bottom sheet (`--radius-sheet`, §1.6). It is not 16 because the sheet is
 full-bleed: two 16px corners on a 390px wide surface read as a slightly dented rectangle rather
