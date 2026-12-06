@@ -57,7 +57,6 @@ test("every rail counter paints through the guard that can say it does not know"
   )
   const body = bodyOf("renderCounts")
   const sites: [string, RegExp][] = [
-    ["inbox", /els\.inboxCount\.textContent = countLabel\(view\.inbox\)/],
     ["focus", /els\.focusCount\.textContent = countLabel\(view\.focus\)/],
     ["workers", /els\.workerCount\.textContent = countLabel\(view\.workers\)/],
     ["changes", /els\.proposalCount\.textContent = countLabel\(view\.changes\)/],
@@ -77,8 +76,8 @@ test("every rail counter paints through the guard that can say it does not know"
   )
 })
 
-test("each rail counter has one paint site, so the five numbers cannot arrive apart", () => {
-  const names = ["inboxCount", "focusCount", "workerCount", "proposalCount", "memoryBtnCount"]
+test("each rail counter has one paint site, so the four numbers cannot arrive apart", () => {
+  const names = ["focusCount", "workerCount", "proposalCount", "memoryBtnCount"]
   const painter = bodyOf("renderCounts")
   for (const name of names) {
     const target = `els.${name}.textContent =`
@@ -88,12 +87,12 @@ test("each rail counter has one paint site, so the five numbers cannot arrive ap
       1,
       `els.${name} is painted in ${sites.length} places; a second paint site is how one number lands before the others`,
     )
-    assert.ok(painter.includes(target), `els.${name} is painted outside renderCounts(), so it can contradict the other four`)
+    assert.ok(painter.includes(target), `els.${name} is painted outside renderCounts(), so it can contradict the others`)
   }
   assert.match(
     bodyOf("refreshCounts"),
     /renderCounts\(els, await request\(COUNTS_API\)\)/,
-    "one reply fills all five; asking per counter is how the rail used to disagree with itself",
+    "one reply fills all four; asking per counter is how the rail used to disagree with itself",
   )
 })
 

@@ -16,13 +16,11 @@ function countReading(payload, key) {
 
 export function renderCounts(els, payload) {
   const view = {
-    inbox: countReading(payload, "inbox"),
     focus: countReading(payload, "focus"),
     workers: countReading(payload, "workers"),
     changes: countReading(payload, "changes"),
     memories: countReading(payload, "memories"),
   }
-  if (els.inboxCount) els.inboxCount.textContent = countLabel(view.inbox)
   els.focusCount.textContent = countLabel(view.focus)
   els.workerCount.textContent = countLabel(view.workers)
   els.proposalCount.textContent = countLabel(view.changes)

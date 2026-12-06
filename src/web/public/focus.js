@@ -540,7 +540,11 @@ async function refreshFocus() {
     ])
     const open = readFocus(openReply)
     const finished = readFocus(finishedReply)
-    if (!open || !finished) return false
+    if (!open || !finished) {
+      state.focusError = true
+      renderFocus()
+      return false
+    }
     const byId = new Map()
     for (const item of open) byId.set(item.id, item)
     for (const item of finished) byId.set(item.id, item)

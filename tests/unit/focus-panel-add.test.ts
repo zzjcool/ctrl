@@ -29,6 +29,12 @@ function functionSource(name: string): string {
   assert.fail(`function ${name} never closes`)
 }
 
+function constSource(head: string): string {
+  const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)
+  assert.ok(match !== null, `app.js is missing ${head}`)
+  return match[0]
+}
+
 interface Sent {
   url: string
   method: string
@@ -61,6 +67,10 @@ function panel(reply: { status: number; body: unknown } = { status: 200, body: {
     functionSource("oneLine"),
     functionSource("messageOf"),
     'const FOCUS_API = "/api/focus"',
+    constSource("const REQUEST_TIMEOUT_MS"),
+    constSource("const LONG_REQUEST_MS"),
+    functionSource("timeoutOf"),
+    functionSource("timeoutError"),
     functionSource("request"),
     functionSource("parseFocusInput"),
     functionSource("addFocus"),

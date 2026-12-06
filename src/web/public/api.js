@@ -15,6 +15,23 @@ function messageOf(error) {
   return String(error)
 }
 
+const REQUEST_TIMEOUT_MS = 20_000
+
+const LONG_REQUEST_MS = 30 * 60 * 1000
+
+function timeoutOf(options) {
+  const asked = options && Number(options.timeoutMs)
+  if (Number.isFinite(asked) && asked > 0) return asked
+  return REQUEST_TIMEOUT_MS
+}
+
+function timeoutError(ms) {
+  const error = new Error(`请求超时：${Math.max(1, Math.round(ms / 1000))} 秒没有回应`)
+  error.code = "timeout"
+  error.timeoutMs = ms
+  return error
+}
+
 async function request(fullPath, options) {
   const init = {
     method: (options && options.method) || "GET",
@@ -24,7 +41,26 @@ async function request(fullPath, options) {
     init.headers["content-type"] = "application/json"
     init.body = JSON.stringify(options.body)
   }
-  const response = await fetch(fullPath, init)
+  const timeoutMs = timeoutOf(options)
+  const controller = new AbortController()
+  init.signal = controller.signal
+  let timer = null
+  let expired = false
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true
+      reject(timeoutError(timeoutMs))
+      controller.abort()
+    }, timeoutMs)
+  })
+  let response
+  try {
+    response = await Promise.race([fetch(fullPath, init), deadline])
+  } catch (error) {
+    throw expired ? timeoutError(timeoutMs) : error
+  } finally {
+    clearTimeout(timer)
+  }
   const raw = await response.text()
   let data = null
   if (raw) {
@@ -128,4 +164,4 @@ function toast(message) {
   }, 3600)
 }
 
-export { messageOf, request, api, apiRoot, applyAuth, renderAuth, refreshAuth, submitAuth, setConnected, toastTimer, toast, connectAuthLock }
+export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, applyAuth, renderAuth, refreshAuth, submitAuth, setConnected, toastTimer, toast, connectAuthLock }

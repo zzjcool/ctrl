@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { element, loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
+import { moduleText } from "./app-source.ts"
 
 const app = await loadApp()
 
@@ -21,7 +22,6 @@ function textOf(id: string): string {
 
 function counts(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    inbox: { count: 2, known: true },
     focus: { count: 1, known: true },
     workers: { count: 0, known: true },
     changes: { count: 3, known: true },
@@ -115,4 +115,19 @@ test("a worker count the server could not read is a dash while the other three k
 test("an entry that claims to be known without a number is a dash", async () => {
   await paint(() => reply(counts({ focus: { count: null, known: true } })))
   assert.equal(textOf("focus-count"), "—", "known without a count is not a measurement")
+})
+
+test("the rail reads no inbox field, because the row left with its page", async () => {
+  const source = moduleText("counts.js")
+  assert.doesNotMatch(source, /inbox/i, "the inbox row is gone, so no counter may still read a payload.inbox that is always undefined")
+  assert.doesNotMatch(source, /els\.inboxCount/, "els.inboxCount is undefined since the row left; reading it was a no-op that hid a dead field")
+})
+
+test("a reply carrying only the four remaining readings fills the whole rail", async () => {
+  const ok = await paint(() => reply(counts()))
+  assert.equal(ok, true, "the four readings the server still sends are enough for every counter")
+  assert.equal(textOf("focus-count"), "1")
+  assert.equal(textOf("worker-count"), "0")
+  assert.equal(textOf("proposal-count"), "3")
+  assert.equal(textOf("memory-btn-count"), "4")
 })
