@@ -1,5 +1,5 @@
 import { els } from "./store.js"
-import { request, toast } from "./api.js"
+import { LONG_REQUEST_MS, request, toast } from "./api.js"
 
 const UPDATE_API = "/api/update"
 
@@ -45,7 +45,7 @@ async function installUpdate() {
   button.disabled = true
   button.textContent = "正在安装…"
   try {
-    const applied = await request(UPDATE_API, { method: "POST", body: { confirm: true } })
+    const applied = await request(UPDATE_API, { method: "POST", body: { confirm: true }, timeoutMs: LONG_REQUEST_MS })
     if (els.updateLine) els.updateLine.textContent = `已切到 ${applied.to}，正在重启`
     toast(`已更新到 ${applied.to}`)
   } catch (error) {

@@ -20,7 +20,7 @@ import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./merma
 import { shortJobId, shortTask, renderWorkers, renderDream } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
-import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
+import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
@@ -1534,7 +1534,7 @@ async function applyProposal(id) {
   state.proposalNote = "正在应用…"
   syncProposalFoot()
   try {
-    const data = await request(`${PROPOSALS_API}/${encodeURIComponent(id)}/apply`, { method: "POST", body: {} })
+    const data = await request(`${PROPOSALS_API}/${encodeURIComponent(id)}/apply`, { method: "POST", body: {}, timeoutMs: LONG_REQUEST_MS })
     if (data && data.applied === false) throw new Error("后端没有应用成功")
     state.proposalNote = "服务正在重启"
     if (data && data.restarting === false) {
