@@ -1,0 +1,354 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { appSources } from "./app-source.ts"
+
+const appJs = appSources()
+
+function blockAfter(source: string, start: number): string {
+  const open = source.indexOf("{", start)
+  assert.ok(open > start, "the block never opens a body")
+  let depth = 0
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1
+    if (source[index] === "}") {
+      depth -= 1
+      if (depth === 0) return source.slice(start, index + 1)
+    }
+  }
+  return assert.fail("the block never closes")
+}
+
+function functionSource(name: string): string {
+  const marker = `function ${name}(`
+  const at = appJs.indexOf(marker)
+  assert.ok(at >= 0, `no module declares ${name}()`)
+  const start = at >= 6 && appJs.slice(at - 6, at) === "async " ? at - 6 : at
+  return blockAfter(appJs, start)
+}
+
+function constSource(head: string): string {
+  const match = new RegExp(`^${head} = .*$`, "m").exec(appJs)
+  assert.ok(match !== null, `no module declares ${head}`)
+  return match[0]
+}
+
+type Handler = (event?: unknown) => void
+
+class FakeEl {
+  readonly tagName: string
+  className = ""
+  title = ""
+  hidden = false
+  tabIndex = -1
+  value = ""
+  type = ""
+  disabled = false
+  readonly dataset: Record<string, string> = {}
+  readonly attributes: Record<string, string> = {}
+  readonly children: FakeEl[] = []
+  readonly handlers = new Map<string, Handler[]>()
+  private text = ""
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase()
+  }
+
+  get textContent(): string {
+    return this.text
+  }
+
+  set textContent(value: string) {
+    this.text = String(value)
+    if (this.text === "") this.children.length = 0
+  }
+
+  get classList(): { add: (name: string) => void } {
+    return {
+      add: (name: string) => {
+        const names = this.className.split(" ").filter((entry) => entry !== "")
+        if (names.includes(name)) return
+        this.className = [...names, name].join(" ")
+      },
+    }
+  }
+
+  append(...nodes: FakeEl[]): void {
+    for (const node of nodes) this.children.push(node)
+  }
+
+  appendChild(node: FakeEl): FakeEl {
+    this.children.push(node)
+    return node
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = String(value)
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null
+  }
+
+  addEventListener(type: string, handler: Handler): void {
+    const list = this.handlers.get(type) ?? []
+    list.push(handler)
+    this.handlers.set(type, list)
+  }
+
+  fire(type: string): void {
+    for (const handler of this.handlers.get(type) ?? []) handler({ preventDefault: () => undefined })
+  }
+}
+
+const fakeDocument = {
+  createElement(tag: string): FakeEl {
+    return new FakeEl(tag)
+  },
+}
+
+interface Panel {
+  state: Record<string, unknown>
+  els: Record<string, FakeEl>
+  sent: string[]
+  refreshFocus: () => Promise<boolean>
+  refreshAnswered: () => Promise<void>
+  readAnswered: (data: unknown) => Array<Record<string, unknown>>
+  serve(answered: Array<Record<string, unknown>>, open?: Array<Record<string, unknown>>): void
+  breakAnswered(): void
+}
+
+function sandboxSource(): string {
+  const functions = [
+    "el",
+    "oneLine",
+    "numberOf",
+    "toDate",
+    "dayKey",
+    "timeLabel",
+    "absoluteTime",
+    "isFocusFinished",
+    "normalizeFocusState",
+    "focusTime",
+    "compareFocus",
+    "readFocusJobs",
+    "readFocusParent",
+    "readFocusIds",
+    "readFocusBlocked",
+    "readFocus",
+    "shortJobId",
+    "shortTask",
+    "focusJobsEl",
+    "focusItemEl",
+    "keepFocusDraft",
+    "restoreFocusDraft",
+    "focusedDraftId",
+    "focusDraftInput",
+    "answerQuestion",
+    "withdrawQuestion",
+    "readAnswered",
+    "answeredRowEl",
+    "toggleAnswered",
+    "renderAnswered",
+    "refreshAnswered",
+    "focusAnswerEl",
+    "focusWaitEl",
+    "focusChainMoreEl",
+    "focusChainRows",
+    "renderFocus",
+    "refreshFocus",
+  ]
+  const consts = [
+    "const pad2",
+    "const FOCUS_RANK",
+    "const FOCUS_NEXT",
+    "const FOCUS_MAX",
+    "const FOCUS_CHAIN_DEPTH",
+    "const FOCUS_FETCH_LIMIT",
+    "const FOCUS_OPEN_STATES",
+    "const FOCUS_FINISHED_STATES",
+    "const FOCUS_FINISHED",
+    "const expandedFocusJobs",
+    "const questionBusy",
+    "const focusDrafts",
+    "let focusBusy",
+  ]
+  return [
+    ...consts.map(constSource),
+    ...functions.map(functionSource),
+    "return { readAnswered, refreshAnswered, refreshFocus }",
+  ].join("\n\n")
+}
+
+function panel(): Panel {
+  const els: Record<string, FakeEl> = {
+    focusWait: new FakeEl("ul"),
+    focusWaitHead: new FakeEl("p"),
+    focusList: new FakeEl("ul"),
+    focusMore: new FakeEl("p"),
+    focusEmpty: new FakeEl("p"),
+    focusError: new FakeEl("p"),
+    focusAnswered: new FakeEl("section"),
+    focusAnsweredToggle: new FakeEl("button"),
+    focusAnsweredList: new FakeEl("ul"),
+  }
+  els.focusAnswered.hidden = true
+  els.focusAnsweredList.hidden = true
+  const state: Record<string, unknown> = { focus: [], focusLoaded: true, focusError: false, focusCollapsed: new Set<string>() }
+  const sent: string[] = []
+  const served = { answered: [] as Array<Record<string, unknown>>, open: [] as Array<Record<string, unknown>>, broken: false }
+  const request = async (path: string) => {
+    sent.push(path)
+    if (path === "/api/questions") {
+      if (served.broken) throw new Error("问句接口睡了")
+      return { open: [], answered: served.answered, count: 0 }
+    }
+    const finished = path.startsWith("/api/focus?state=done,dropped")
+    return { items: finished ? [] : served.open }
+  }
+  const build = new Function(
+    "document",
+    "state",
+    "els",
+    "request",
+    "toast",
+    "messageOf",
+    "FOCUS_API",
+    "QUESTIONS_API",
+    sandboxSource(),
+  ) as (
+    document: unknown,
+    state: unknown,
+    els: unknown,
+    request: unknown,
+    toast: (text: string) => void,
+    messageOf: (error: unknown) => string,
+    focusApi: string,
+    questionsApi: string,
+  ) => Omit<Panel, "state" | "els" | "sent" | "serve" | "breakAnswered">
+  const api = build(
+    fakeDocument,
+    state,
+    els,
+    request,
+    () => undefined,
+    (error: unknown) => String(error),
+    "/api/focus",
+    "/api/questions",
+  )
+  return {
+    ...api,
+    state,
+    els,
+    sent,
+    serve(answered: Array<Record<string, unknown>>, open: Array<Record<string, unknown>> = []) {
+      served.answered = answered
+      served.open = open
+    },
+    breakAnswered() {
+      served.broken = true
+    },
+  }
+}
+
+function answeredQuestion(id: string, text: string, answer: string): Record<string, unknown> {
+  return {
+    id,
+    text,
+    answer,
+    options: [],
+    askedAt: "2026-12-06T07:00:00.000Z",
+    status: "answered",
+    closedAt: "2026-12-06T07:30:00.000Z",
+  }
+}
+
+function focusItem(id: string, text: string): Record<string, unknown> {
+  return { id, text, state: "open", updatedAt: "2026-12-06T07:00:00.000Z", children: [], jobs: [] }
+}
+
+test("every refresh asks for the answered questions", async () => {
+  const built = panel()
+  await built.refreshFocus()
+  assert.deepEqual(
+    built.sent,
+    ["/api/questions", "/api/focus?state=open,doing,blocked,review&limit=all", "/api/focus?state=done,dropped&limit=50"],
+    "the panel reads the questions endpoint next to the two focus pages",
+  )
+})
+
+test("nothing answered keeps the archive out of the panel", async () => {
+  const built = panel()
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "an empty archive never paints a header")
+  assert.equal(built.els.focusAnsweredToggle.textContent, "已回答 0 条")
+})
+
+test("one answered question unfolds the block and names the count", async () => {
+  const built = panel()
+  built.serve([answeredQuestion("qst-1", "部署到哪台机器？", "staging-2")])
+  await built.refreshFocus()
+  const box = built.els.focusAnswered
+  const toggle = built.els.focusAnsweredToggle
+  assert.equal(box.hidden, false, "one answered question is enough to show the block")
+  assert.match(toggle.textContent, /1/u, `the toggle carries the count, got: ${toggle.textContent}`)
+  assert.equal(toggle.getAttribute("aria-expanded"), "false", "the list starts folded")
+  assert.equal(built.els.focusAnsweredList.hidden, true, "the list starts folded")
+  assert.equal(built.els.focusAnsweredList.children.length, 1, "one answered question is one row")
+  const row = built.els.focusAnsweredList.children[0] as FakeEl
+  assert.deepEqual(
+    row.children.slice(0, 2).map((child) => child.textContent),
+    ["部署到哪台机器？", "staging-2"],
+    "each row is the question, then the answer",
+  )
+  assert.match(String(row.children[2]?.textContent), /\d\d:\d\d/u, "and the clock it closed")
+})
+
+test("the toggle unfolds the archive and keeps aria in step", async () => {
+  const built = panel()
+  built.serve([answeredQuestion("qst-1", "部署到哪台机器？", "staging-2")])
+  await built.refreshFocus()
+  const toggle = built.els.focusAnsweredToggle
+  const list = built.els.focusAnsweredList
+  toggle.fire("click")
+  assert.equal(list.hidden, false, "one click unfolds the archive")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  toggle.fire("click")
+  assert.equal(list.hidden, true, "a second click folds it again")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+})
+
+test("two reads rebuild the rows instead of stacking them", async () => {
+  const built = panel()
+  built.serve([answeredQuestion("qst-1", "部署到哪台机器？", "staging-2")])
+  await built.refreshFocus()
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnsweredList.children.length, 1, "the second read replaces the first row, never adds a twin")
+  await built.refreshAnswered()
+  await built.refreshAnswered()
+  assert.equal(built.els.focusAnsweredList.children.length, 1, "the archive rebuilds from scratch on every read")
+  const clicks = built.els.focusAnsweredToggle.handlers.get("click") ?? []
+  assert.equal(clicks.length, 1, "the toggle is wired once, so one click is one flip")
+})
+
+test("an answered read that fails hides the block and leaves the error line alone", async () => {
+  const built = panel()
+  built.serve([answeredQuestion("qst-1", "部署到哪台机器？", "staging-2")])
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, false)
+  built.breakAnswered()
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "a failed read shows nothing rather than a stale count")
+  assert.equal(built.els.focusError.hidden, true, "the focus error line belongs to the focus read, not to this one")
+})
+
+test("the archive never takes the focus list down with it", async () => {
+  const built = panel()
+  built.breakAnswered()
+  built.serve([], [focusItem("foc-1", "把闸门跑一遍")])
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "the archive stays out of the way")
+  assert.equal(built.els.focusList.children.length, 1, "the focus snapshot still paints")
+  const row = built.els.focusList.children[0] as FakeEl
+  assert.equal(row.dataset.id, "foc-1")
+  assert.equal(built.els.focusError.hidden, true, "and the panel reports no failure")
+})

@@ -105,7 +105,8 @@ test("a hung focus read releases the guard, so the next poll still asks", async 
   resetRequests()
   const again = await app.refreshFocus()
   assert.equal(again, true, "the guard is free again, so the next poll reads instead of returning early")
-  assert.equal(requests.length, 2, "the retry really went back to the server")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/focus")).length, 2, "the retry really went back to the server")
+  assert.equal(requests.filter((call) => call.path === "/api/questions").length, 1, "the answered archive rides along with the same poll instead of a second visit")
   assert.deepEqual(listIds(), ["foc-after-hang"])
 })
 

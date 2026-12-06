@@ -151,6 +151,10 @@
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
             <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
+            <section class="focus-answered" id="focus-answered" hidden aria-label="已回答的问句">
+              <button class="focus-answered-toggle" id="focus-answered-toggle" type="button" aria-expanded="false">已回答 0 条</button>
+              <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
+            </section>
           </div>
         </section>
         <section class="work-page" data-work-page="worker" aria-label="worker" hidden>
