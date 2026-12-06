@@ -1,7 +1,7 @@
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
-import { numberOf, toDate } from "./time-format.js"
+import { numberOf, toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
 
@@ -342,6 +342,74 @@ async function withdrawQuestion(id, button) {
   }
 }
 
+function readAnswered(data) {
+  const list = data && Array.isArray(data.answered) ? data.answered : []
+  const items = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    const text = typeof entry.text === "string" ? oneLine(entry.text) : ""
+    if (!id || text === "") continue
+    const title = typeof entry.title === "string" ? oneLine(entry.title) : ""
+    const answer = typeof entry.answer === "string" ? oneLine(entry.answer) : ""
+    const at = typeof entry.closedAt === "string" && entry.closedAt !== "" ? entry.closedAt : typeof entry.askedAt === "string" ? entry.askedAt : ""
+    items.push({ id, title, text, answer, at })
+  }
+  return items
+}
+
+function answeredRowEl(item) {
+  const row = el("li", "focus-answered-row")
+  row.dataset.questionId = item.id
+  row.appendChild(el("p", "focus-answered-ask", item.title === "" ? item.text : item.title))
+  row.appendChild(el("p", "focus-answered-reply", item.answer === "" ? "（没有回答内容）" : item.answer))
+  const at = toDate(item.at)
+  const stamp = el("span", "focus-answered-time", at === null ? "" : timeLabel(at))
+  if (at !== null) stamp.title = absoluteTime(item.at)
+  row.appendChild(stamp)
+  return row
+}
+
+function toggleAnswered() {
+  const list = els.focusAnsweredList
+  if (!list) return
+  const open = list.hidden
+  list.hidden = !open
+  if (els.focusAnsweredToggle) els.focusAnsweredToggle.setAttribute("aria-expanded", open ? "true" : "false")
+}
+
+function renderAnswered(items) {
+  const box = els.focusAnswered
+  if (!box) return
+  const list = els.focusAnsweredList
+  const toggle = els.focusAnsweredToggle
+  const rows = Array.isArray(items) ? items : []
+  box.hidden = rows.length === 0
+  if (list) {
+    list.textContent = ""
+    if (rows.length === 0) list.hidden = true
+  }
+  if (toggle) {
+    toggle.textContent = `已回答 ${rows.length} 条`
+    toggle.setAttribute("aria-expanded", list && list.hidden === false ? "true" : "false")
+    if (toggle.dataset && toggle.dataset.answeredWired !== "true") {
+      toggle.dataset.answeredWired = "true"
+      toggle.addEventListener("click", toggleAnswered)
+    }
+  }
+  if (!list || rows.length === 0) return
+  for (const item of rows) list.appendChild(answeredRowEl(item))
+}
+
+async function refreshAnswered() {
+  if (!els.focusAnswered) return
+  try {
+    renderAnswered(readAnswered(await request(QUESTIONS_API)))
+  } catch {
+    renderAnswered([])
+  }
+}
+
 function focusAnswerEl(ref) {
   const question = ref.question
   const id = typeof ref.id === "string" ? ref.id.trim() : ""
@@ -534,6 +602,7 @@ async function refreshFocus() {
   if (focusBusy) return false
   focusBusy = true
   try {
+    void refreshAnswered()
     const [openReply, finishedReply] = await Promise.all([
       request(`${FOCUS_API}?state=${FOCUS_OPEN_STATES}&limit=all`),
       request(`${FOCUS_API}?state=${FOCUS_FINISHED_STATES}&limit=${FOCUS_FETCH_LIMIT}`),
@@ -689,4 +758,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
