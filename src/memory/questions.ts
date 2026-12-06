@@ -26,6 +26,8 @@ export const QUESTION_KEY_MAX = 60
 
 export const QUESTION_FOCUS_TEXT_MAX = 120
 
+export const QUESTION_FOCUS_TITLE = "问句待答"
+
 export const QUESTION_FOCUS_ACCEPT = "用户在面板上回答或关闭这条问句"
 
 export const WITHDRAWN_QUESTION_FOCUS_REASON = "用户在面板上关掉了问句，没有回答"

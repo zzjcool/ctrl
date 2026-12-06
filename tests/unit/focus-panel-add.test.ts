@@ -73,6 +73,8 @@ function panel(reply: { status: number; body: unknown } = { status: 200, body: {
     functionSource("timeoutError"),
     functionSource("request"),
     functionSource("parseFocusInput"),
+    functionSource("focusTitleFor"),
+    constSource("const FOCUS_TITLE_CHARS"),
     functionSource("addFocus"),
     "return { addFocus }",
   ].join("\n\n")
@@ -171,7 +173,7 @@ test("Enter in the sidebar posts the typed text and the server stores an item th
   assert.ok(post !== undefined)
   assert.equal(post.url, "/api/focus")
   assert.equal(post.method, "POST")
-  assert.deepEqual(post.body, { text: "整理 面板密度" }, "the panel sends the typed line and nothing else")
+  assert.deepEqual(post.body, { text: "整理 面板密度", title: "整理 面板密度" }, "the panel sends the typed line with the title it derives from it")
   assert.equal(view.input.value, "", "a saved line clears the input")
   assert.equal(view.refreshes, 1, "the saved item is read back into the panel")
   assert.deepEqual(view.toasts, [], "a saved line never toasts an error")
@@ -199,7 +201,7 @@ test("Enter in the sidebar posts the typed text and the server stores an item th
 test("a declared accept survives, and an update never overwrites the stored one", async () => {
   const h = harness()
   try {
-    const declared = await call(h, "POST", { text: "带验收的一条", accept: "三处实测数字都对上" })
+    const declared = await call(h, "POST", { text: "带验收的一条", title: "带验收的一条", accept: "三处实测数字都对上" })
     assert.equal(declared.status, 200, JSON.stringify(declared.json))
     assert.equal(declared.json.item.accept, "三处实测数字都对上", "an explicit accept is stored verbatim")
 
@@ -226,6 +228,7 @@ test("a declared accept survives, and an update never overwrites the stored one"
 
     const blocked = await call(h, "POST", {
       text: "等联调",
+      title: "等联调",
       state: "blocked",
       why: "等接口",
       blocked_by: [{ kind: "user", note: "等接口" }],
@@ -270,6 +273,7 @@ test("等确认、等 job and 定时 ride the same line and reach the same field
   await confirm.add("发版，等用户确认")
   assert.deepEqual((confirm.sent[0] as Sent).body, {
     text: "发版",
+    title: "发版",
     state: "blocked",
     blocked_by: [{ kind: "user", note: "用户" }],
   })
@@ -278,6 +282,7 @@ test("等确认、等 job and 定时 ride the same line and reach the same field
   await job.add("跟进构建 等 job 20261130T100102Z-104cd5")
   assert.deepEqual((job.sent[0] as Sent).body, {
     text: "跟进构建",
+    title: "跟进构建",
     state: "blocked",
     blocked_by: [{ kind: "job", id: "20261130T100102Z-104cd5" }],
   })
@@ -286,13 +291,14 @@ test("等确认、等 job and 定时 ride the same line and reach the same field
   await proposal.add("合入后回归，等提案 20261130-180102")
   assert.deepEqual((proposal.sent[0] as Sent).body, {
     text: "合入后回归",
+    title: "合入后回归",
     state: "blocked",
     blocked_by: [{ kind: "proposal", id: "20261130-180102" }],
   })
 
   const repeat = panel()
   await repeat.add("每日巡检，定时 @daily")
-  assert.deepEqual((repeat.sent[0] as Sent).body, { text: "每日巡检", schedule: "@daily" })
+  assert.deepEqual((repeat.sent[0] as Sent).body, { text: "每日巡检", title: "每日巡检", schedule: "@daily" })
 
   const h = harness()
   try {
@@ -311,4 +317,17 @@ test("a wait the panel cannot read never leaves the box", async () => {
   assert.equal(view.sent.length, 0, "an unreadable time is not posted")
   assert.equal(view.toasts.length, 1)
   assert.match(view.toasts[0] ?? "", /看不懂/u)
+})
+
+test("a panel create with no title is refused with the field that is missing", async () => {
+  const h = harness()
+  try {
+    const reply = await call(h, "POST", { text: "没有标题的一条" })
+    assert.equal(reply.status, 400, JSON.stringify(reply.json))
+    assert.equal(reply.json.code, "missing-field")
+    assert.equal(reply.json.field, "title")
+    assert.deepEqual(await panelItems(h), [], "a refused create lands nothing")
+  } finally {
+    h.close()
+  }
 })

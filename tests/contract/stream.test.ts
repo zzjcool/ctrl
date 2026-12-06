@@ -119,7 +119,7 @@ test("a mutation on the running server arrives on the open stream", async () => 
     const created = await fetch(`${running.url}/api/focus`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "stream the focus change" }),
+      body: JSON.stringify({ text: "stream the focus change", title: "stream the focus change" }),
     })
     assert.equal(created.status, 200)
     await waitFor(() => stream.text().includes("event: focus.update"), "the focus frame")

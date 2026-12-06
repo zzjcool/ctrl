@@ -5,6 +5,8 @@ import { POST_BOOT_REASONS } from "./post-boot-failed.ts"
 import { failingTests, getProposal } from "./proposals.ts"
 import type { Proposal, ProposalReason } from "./proposals.ts"
 
+const SELF_HEAL_TITLE_CHARS = 40
+
 export const MAX_SELF_HEAL_RETRIES = 3
 
 export const SELF_HEAL_SOURCE = "self-heal"
@@ -89,6 +91,7 @@ export function handleSelfHealOnFailure(
   const retry = retries + 1
   const ticket = transitionFocus(db, {
     text: retryText(proposal, retry, detail),
+    title: retryTitle(proposal, retry),
     state: "open",
     parent: owning.id,
     key: selfHealTicketKey(proposal.id),
@@ -119,6 +122,11 @@ function parkExhausted(db: DatabaseSync, owning: FocusItem): void {
     system: true,
     systemReason: SELF_HEAL_EXHAUSTED_SYSTEM_REASON,
   })
+}
+
+function retryTitle(proposal: Proposal, retry: number): string {
+  const task = oneLine(proposal.task, SELF_HEAL_TITLE_CHARS)
+  return task === "" ? `重试: ${proposal.id}` : `重试 ${retry}: ${task}`
 }
 
 function retryText(proposal: Proposal, retry: number, detail: string | undefined): string {

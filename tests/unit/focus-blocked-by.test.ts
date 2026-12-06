@@ -16,6 +16,11 @@ import type { AppContext } from "../../src/server/routes.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+const FOCUS_VIEW_BASE =
+  "attempts,backedOff,blockedBy,children,dispatchedToday,id,jobs,parent,proposals,ready,seq,source,state,text,title,updatedAt,whyNotDispatchable"
+
+const FOCUS_VIEW_KEYS = `accept,${FOCUS_VIEW_BASE}`
+
 const RUNNING_JOB = "20261123T101010Z-abc123"
 const MISSING_JOB = "20261124T121212Z-zzz999"
 
@@ -93,8 +98,13 @@ async function call(h: Harness, method: string, segments: string[], body?: unkno
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
 }
 
+function withFocusTitle(body: Record<string, unknown>): Record<string, unknown> {
+  if (body.id !== undefined || body.title !== undefined || typeof body.text !== "string") return body
+  return { ...body, title: body.text.split("\n")[0].slice(0, 40) }
+}
+
 function postFocus(h: Harness, body: Record<string, unknown>): Promise<Reply> {
-  return call(h, "POST", ["", "focus"], body)
+  return call(h, "POST", ["", "focus"], withFocusTitle(body))
 }
 
 async function listFocus(h: Harness): Promise<Record<string, any>[]> {
@@ -474,25 +484,7 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
   try {
     const open = await postFocus(h, { text: "老键全在", accept: "能读到" })
     assert.equal(open.status, 200, JSON.stringify(open.json))
-    assert.deepEqual(Object.keys(open.json.item).sort(), [
-      "accept",
-      "attempts",
-      "backedOff",
-      "blockedBy",
-      "children",
-      "dispatchedToday",
-      "id",
-      "jobs",
-      "parent",
-      "proposals",
-      "ready",
-      "seq",
-      "source",
-      "state",
-      "text",
-      "updatedAt",
-      "whyNotDispatchable",
-    ])
+    assert.equal(Object.keys(open.json.item).sort().join(","), FOCUS_VIEW_KEYS)
     assert.deepEqual(open.json.item.jobs, [])
     assert.deepEqual(open.json.item.proposals, [])
     assert.equal(open.json.item.ready, true)
@@ -504,47 +496,11 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       why: "等 job",
       blocked_by: [{ kind: "job", id: RUNNING_JOB }],
     })
-    assert.deepEqual(Object.keys(blocked.json.item).sort(), [
-      "attempts",
-      "backedOff",
-      "blockedBy",
-      "children",
-      "dispatchedToday",
-      "id",
-      "jobs",
-      "parent",
-      "proposals",
-      "ready",
-      "seq",
-      "source",
-      "state",
-      "text",
-      "updatedAt",
-      "why",
-      "whyNotDispatchable",
-    ])
+    assert.equal(Object.keys(blocked.json.item).sort().join(","), FOCUS_VIEW_BASE.replace(",whyNotDispatchable", ",why,whyNotDispatchable"))
     assert.equal(blocked.json.item.ready, false)
 
     const dropped = await postFocus(h, { text: "放弃的也在", state: "dropped", reason: "不做了" })
-    assert.deepEqual(Object.keys(dropped.json.item).sort(), [
-      "attempts",
-      "backedOff",
-      "blockedBy",
-      "children",
-      "dispatchedToday",
-      "id",
-      "jobs",
-      "parent",
-      "proposals",
-      "ready",
-      "reason",
-      "seq",
-      "source",
-      "state",
-      "text",
-      "updatedAt",
-      "whyNotDispatchable",
-    ])
+    assert.equal(Object.keys(dropped.json.item).sort().join(","), FOCUS_VIEW_BASE.replace("ready,", "ready,reason,"))
     assert.deepEqual(dropped.json.item.blockedBy, [])
 
     for (const row of await listFocus(h)) {

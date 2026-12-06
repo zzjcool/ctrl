@@ -12,6 +12,12 @@ const FOCUS_FETCH_LIMIT = 50
 const FOCUS_OPEN_STATES = "open,doing,blocked,review"
 const FOCUS_FINISHED_STATES = "done,dropped"
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
+const FOCUS_TITLE_CHARS = 60
+
+function focusTitleFor(text) {
+  const line = String(text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
+  return line.length > FOCUS_TITLE_CHARS ? `${line.slice(0, FOCUS_TITLE_CHARS - 1)}…` : line
+}
 
 function isFocusFinished(item) {
   return item !== null && typeof item === "object" && Object.hasOwn(FOCUS_FINISHED, item.state)
@@ -745,7 +751,7 @@ async function addFocus(text) {
     toast("先写要做什么，再写等到什么时候")
     return
   }
-  const body = { text: parsed.text }
+  const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
   if (parsed.state) body.state = parsed.state
   if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
   if (parsed.schedule) body.schedule = parsed.schedule
@@ -758,4 +764,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

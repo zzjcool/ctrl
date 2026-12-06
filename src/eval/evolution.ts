@@ -296,7 +296,7 @@ function checkFocusWriteFunnel(): boolean {
     const reused = writeFocus(db, { text: "eval funnel", state: "open", accept: "green" })
     if (reused.outcome !== "reused-name" || reused.item.id !== "eval-funnel") return false
     if (reused.item.state !== "open") return false
-    const keyed = writeFocus(db, { text: "eval keyed", key: "eval-key", state: "open", accept: "green" })
+    const keyed = writeFocus(db, { text: "eval keyed", title: "eval keyed", key: "eval-key", state: "open", accept: "green" })
     const second = writeFocus(db, { text: "eval other", key: "eval-key", state: "open", accept: "green" })
     return keyed.outcome === "created" && second.outcome === "reused-key" && second.item.id === keyed.item.id
   } catch {

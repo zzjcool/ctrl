@@ -404,6 +404,7 @@ async function handleFocusRoot(
     }
     const blockedBy = routeBlockedBy(body.blocked_by)
     const landsNew = updateId === undefined || updateId === "" || getFocus(db, updateId) === undefined
+    const title = typeof body.title === "string" ? body.title.trim() : ""
     const landsOpen = body.state === undefined || body.state === DEFAULT_FOCUS_STATE
     const accept = typeof body.accept === "string" ? body.accept : landsNew && landsOpen ? PANEL_FOCUS_ACCEPT : undefined
     let written: FocusWriteResult
@@ -411,7 +412,7 @@ async function handleFocusRoot(
       written = writeFocus(db, {
         ...(updateId !== undefined && updateId !== "" ? { id: updateId } : {}),
         ...(text !== undefined && text !== "" ? { text } : {}),
-        ...(typeof body.title === "string" ? { title: body.title } : {}),
+        ...(title === "" ? {} : { title }),
         ...(typeof body.key === "string" ? { key: body.key } : {}),
         ...(body.state !== undefined ? { state: String(body.state) } : {}),
         ...(Array.isArray(body.evidence) ? { evidence: body.evidence as FocusEvidence[] } : {}),
@@ -430,7 +431,7 @@ async function handleFocusRoot(
       })
     } catch (error) {
       if (error instanceof FocusError) {
-        sendJson(response, 400, { error: error.message, code: error.code })
+        sendJson(response, 400, { error: error.message, code: error.code, field: error.field })
         return
       }
       throw error

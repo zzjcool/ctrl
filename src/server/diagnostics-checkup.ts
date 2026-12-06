@@ -203,6 +203,7 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
   for (const breach of report.breaches) {
     const item = upsertFocus(input.db, {
       text: checkupFocusText(breach),
+      title: checkupFocusTitle(breach),
       state: "open",
       accept: checkupAccept(breach),
       evidence: [checkupEvidence(date, breach)],
@@ -219,6 +220,10 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
 
 export function checkupFocusText(breach: DiagnosticsBreach): string {
   return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric} 超出阈值`
+}
+
+export function checkupFocusTitle(breach: DiagnosticsBreach): string {
+  return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric}`
 }
 
 function checkupAccept(breach: DiagnosticsBreach): string {

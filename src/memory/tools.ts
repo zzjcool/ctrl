@@ -493,7 +493,6 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
           source: "agent",
-          requireTitle: true,
         }
         const opening = id === undefined || id === ""
         const written = writeFocus(db, {

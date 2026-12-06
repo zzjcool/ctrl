@@ -125,7 +125,7 @@ function counterIn(agentHome: string, date: string): string | undefined {
 }
 
 async function seedFocus(fixture: Fixture, text: string): Promise<void> {
-  const reply = await api(fixture, "POST", "/api/focus", { text, accept: `${text} 做完的标准` })
+  const reply = await api(fixture, "POST", "/api/focus", { text, title: text, accept: `${text} 做完的标准` })
   assert.equal(reply.status, 200, JSON.stringify(reply.json))
   assert.equal(reply.json?.item?.accept, `${text} 做完的标准`)
 }

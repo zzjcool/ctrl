@@ -91,7 +91,7 @@ async function seedFocusAndIdle(running: RunningServer, text: string): Promise<v
   const response = await fetch(`${running.url}/api/focus`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text, accept: `${text} 做完的标准` }),
+    body: JSON.stringify({ text, title: text, accept: `${text} 做完的标准` }),
   })
   assert.equal(response.status, 200, await response.text())
   await new Promise((resolve) => setTimeout(resolve, 250))

@@ -135,6 +135,7 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
   try {
     const created = await api(fixture, "POST", "/api/focus", {
       text: "把 scheduler 接上",
+      title: "把 scheduler 接上",
       accept: "回合真的发出来了",
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
@@ -169,7 +170,7 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
     const today = schedulerDay(Date.now())
     assert.equal(metaIn(fixture.running.ctx.agentHome, schedulerAttemptKey(focusId, today)), "1")
 
-    await api(fixture, "POST", "/api/focus", { text: "第二条也在等", accept: "冷却期过了才轮到它" })
+    await api(fixture, "POST", "/api/focus", { text: "第二条也在等", title: "第二条也在等", accept: "冷却期过了才轮到它" })
     await new Promise((resolve) => setTimeout(resolve, 200))
     assert.equal(llm.calls.length, 1, "the cooldown swallowed the second event")
     assert.equal(fixture.running.ctx.scheduler?.stats().dispatched, 1)
@@ -201,6 +202,7 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
   try {
     const blocked = await api(fixture, "POST", "/api/focus", {
       text: "等用户拍板",
+      title: "等用户拍板",
       state: "blocked",
       why: "等用户拍板",
       blocked_by: [{ kind: "user", note: "等用户拍板" }],
