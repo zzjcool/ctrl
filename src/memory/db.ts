@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS dream_runs (
   superseded INTEGER,
   lessons INTEGER,
   summary_id TEXT,
+  candidates INTEGER,
+  written INTEGER,
+  truncated INTEGER,
+  filtered INTEGER,
   error TEXT
 );
 
@@ -306,6 +310,7 @@ export function migrate(db: DatabaseSync): void {
   ensureJobsTable(db)
   ensureSopsTable(db)
   ensureDreamLessonsColumn(db)
+  migrateDreamRunsColumns(db)
   migrateMemoriesColumns(db)
   ensureMemoryEdgesTable(db)
   ensureMemoryEmbeddingsTable(db)
@@ -390,6 +395,16 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
     "UPDATE proposals SET status = 'failed', error = CASE WHEN error IS NULL OR trim(error) = '' THEN ? ELSE error END WHERE id = ? AND status = 'open'",
   )
   for (const row of stale) update.run(VERIFICATION_FAILED_ERROR, String(row.id ?? ""))
+}
+
+export function migrateDreamRunsColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(dream_runs)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  if (!existing.has("candidates")) db.exec("ALTER TABLE dream_runs ADD COLUMN candidates INTEGER")
+  if (!existing.has("written")) db.exec("ALTER TABLE dream_runs ADD COLUMN written INTEGER")
+  if (!existing.has("truncated")) db.exec("ALTER TABLE dream_runs ADD COLUMN truncated INTEGER")
+  if (!existing.has("filtered")) db.exec("ALTER TABLE dream_runs ADD COLUMN filtered INTEGER")
 }
 
 export function migrateSummariesColumns(db: DatabaseSync): void {
