@@ -295,21 +295,20 @@ control beside it.
 
 Vertical rhythm of the sidebar rail: a navigation row is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
-controls take under 620px), rows stack with a 4px gap, and footer rows are 44px with no gap
-between them: the row is the target, so a gap would only push two tappable boxes apart. The footer
-holds the menu's own controls — 记忆, 设置, dev and 自治 — and `自治` is the row under `dev` rather
-than a chip at the header's right end, because both rows are switches about what the agent may do
-by itself, while the header's right end belongs to the counters: on a phone that one 30px line
-already carries the connection words, the panel control and `workers N/M`, so a chip beside them
-would have to be words the line has no room for. The row is the same 44px target the other three
-are, its words read `冻结自治` until the freeze is on and `已冻结` after it, and a 6px mark at that
-row's right end turns from the faint grey to the neutral warn grey — the state is carried by the
-word and the weight, not by a hue of its own (§2.2). The row appears once the server has told the
-page what that state is; a menu that cannot read it draws no switch rather than a dead one. The rail
-fills its own height: the scroll area is the one box that grows, so the footer lands on the rail's
-bottom pad (16px) instead of hanging 202.23px above it on a 390×844 phone. The last section takes
-the leftover height as a `margin-top: auto`, which is what keeps the footer's `--space-6` step at
-both ends of the range: the memory group sits one step above the footer, and the groups before it
+controls take under 620px), rows stack with a 4px gap, and nothing hangs under the sixth group:
+the rail has no footer. The menu's own controls — 记忆, 设置, dev and 自治 — used to sit there, and
+that put two entries into 记忆 and two into 设置; 记忆 and 设置 are the navigation rows, and the two
+switches moved to the settings page's 系统 block, because a control that changes what the agent may
+do by itself belongs beside the things it configures rather than in the menu that opens them.
+`自治` is the row under `dev` rather than a chip at the header's right end: on a phone that one 30px
+line already carries the connection words, the panel control and `workers N/M`, so a chip beside
+them would have to be words the line has no room for. The row is the same 44px target the page's
+rows are, its words read `冻结自治` until the freeze is on and `已冻结` after it, and a 6px mark at
+that row's right end turns from the faint grey to the neutral warn grey — the state is carried by
+the word and the weight, not by a hue of its own (§2.2). The row appears once the server has told
+the page what that state is; a page that cannot read it draws no switch rather than a dead one. The
+rail fills its own height: the scroll area is the one box that grows, so the six groups end on the
+rail's bottom pad (16px) instead of hanging above it on a 390×844 phone, and the groups before it
 keep their 4px rhythm rather than being spread down the rail. A rail whose footer follows the last
 row, with the slack pooling underneath it, leaves a hole at the bottom of the column; a rail whose
 sections are all stretched to fill it reads as three floating islands. The footer carries no hairline
@@ -427,7 +426,9 @@ stops at 560px, and takes the drawer's own width below that.
 
 设置 is a page of the work column like focus and worker, not a layer of its own: the column is a
 44px strip of six icon tabs — 模型与推理, 记忆与召回, 并发与任务, 自动调度, 外观 and 其他 — with the
-rows of the picked block beside it. The strip's expander unfolds it to 132px as an absolutely
+rows of the picked block beside it. The 系统 block sits under those rows and above 关于: dev and
+冻结自治 are state the page reports, not a block the strip's tabs filter, so they stay reachable
+whichever block is picked. The strip's expander unfolds it to 132px as an absolutely
 positioned layer over the rows, so the content track keeps its width and nothing is squeezed; a
 press outside folds it, and Escape folds that layer first, handing the key to the page only once
 the strip is folded again. A touch screen opens the layer on the press and never on a hover. The

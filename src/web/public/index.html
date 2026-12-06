@@ -83,41 +83,6 @@
           </section>
         </div>
 
-        <div class="aside-foot">
-          <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
-            <span class="side-label">
-              <span class="icon" data-icon="book" aria-hidden="true"></span>
-              <span>记忆</span>
-            </span>
-          </button>
-          <button class="side-row" id="settings-toggle" type="button" title="设置">
-            <span class="side-label">
-              <span class="icon" data-icon="settings" aria-hidden="true"></span>
-              <span>设置</span>
-            </span>
-          </button>
-          <button
-            class="side-row side-dev"
-            id="dev-mode-toggle"
-            type="button"
-            title="开发模式：关（打开后 self_edit / apply_proposal 从下一轮起装配）"
-          >
-            <span>dev</span>
-            <span class="side-count is-mono" id="dev-mode-value">关</span>
-          </button>
-          <button
-            class="side-row side-autonomy"
-            id="autonomy-toggle"
-            type="button"
-            hidden
-            aria-label="冻结自治"
-            aria-pressed="false"
-            title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
-          >
-            <span class="autonomy-label" id="autonomy-label">冻结自治</span>
-            <span class="autonomy-mark" aria-hidden="true"></span>
-          </button>
-        </div>
       </aside>
 
       <aside class="work" id="work" aria-label="界面" hidden>
@@ -173,6 +138,12 @@
         </section>
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>
           <div class="work-body side-menu-panel" id="memory-panel">
+            <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
+              <span class="side-label">
+                <span class="icon" data-icon="book" aria-hidden="true"></span>
+                <span>记忆列表</span>
+              </span>
+            </button>
             <p class="panel-note" id="dream-line"></p>
           </div>
         </section>
@@ -315,6 +286,32 @@
                 <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
                 <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
                 <div class="settings-body" id="settings-body"></div>
+                <section class="settings-system" id="settings-system" aria-label="系统">
+                  <h3 class="settings-group-title">
+                    <span class="settings-group-name">系统</span>
+                  </h3>
+                  <button
+                    class="side-row side-dev"
+                    id="dev-mode-toggle"
+                    type="button"
+                    title="开发模式：关（打开后 self_edit / apply_proposal 从下一轮起装配）"
+                  >
+                    <span>dev</span>
+                    <span class="side-count is-mono" id="dev-mode-value">关</span>
+                  </button>
+                  <button
+                    class="side-row side-autonomy"
+                    id="autonomy-toggle"
+                    type="button"
+                    hidden
+                    aria-label="冻结自治"
+                    aria-pressed="false"
+                    title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
+                  >
+                    <span class="autonomy-label" id="autonomy-label">冻结自治</span>
+                    <span class="autonomy-mark" aria-hidden="true"></span>
+                  </button>
+                </section>
                 <section class="settings-about" id="settings-version" aria-label="关于" hidden>
                   <h3 class="settings-group-title">
                     <span class="settings-group-name">关于</span>
