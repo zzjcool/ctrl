@@ -132,15 +132,8 @@ test("one model call returns memories, lessons, edges and profile patches", asyn
     assert.equal(runs.length, 1, "one row per dream, not one per pass")
     assert.equal(runs[0]?.lessons, 1)
     assert.deepEqual(Object.keys(runs[0] ?? {}).sort(), [
-      "added",
-      "endedAt",
-      "fromSeq",
-      "id",
-      "lessons",
-      "merged",
-      "startedAt",
-      "superseded",
-      "toSeq",
+      "added", "candidates", "endedAt", "filtered", "fromSeq", "id", "lessons",
+      "merged", "startedAt", "superseded", "toSeq", "truncated", "written",
     ])
   } finally {
     db.close()

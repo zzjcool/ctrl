@@ -330,17 +330,15 @@ test("a collection triggered by a dream prunes the run history and the profile h
   }
 })
 
-test("a collection never changes the nine keys a dream run reports", async () => {
+test("a collection never changes the keys a dream run reports", async () => {
   const db = openMemoryDb(":memory:")
   try {
     dreamRun(db, "run-a", NOW.toISOString())
-    assert.equal(Object.keys(listDreamRuns(db)[0] ?? {}).length, 9)
-    await runGc(db, { now: NOW })
-    const rows = listDreamRuns(db)
-    assert.equal(rows.length, 1)
-    assert.deepEqual(Object.keys(rows[0] ?? {}).sort(), [
+    assert.deepEqual(Object.keys(listDreamRuns(db)[0] ?? {}).sort(), [
       "added",
+      "candidates",
       "endedAt",
+      "filtered",
       "fromSeq",
       "id",
       "lessons",
@@ -348,6 +346,26 @@ test("a collection never changes the nine keys a dream run reports", async () =>
       "startedAt",
       "superseded",
       "toSeq",
+      "truncated",
+      "written",
+    ])
+    await runGc(db, { now: NOW })
+    const rows = listDreamRuns(db)
+    assert.equal(rows.length, 1)
+    assert.deepEqual(Object.keys(rows[0] ?? {}).sort(), [
+      "added",
+      "candidates",
+      "endedAt",
+      "filtered",
+      "fromSeq",
+      "id",
+      "lessons",
+      "merged",
+      "startedAt",
+      "superseded",
+      "toSeq",
+      "truncated",
+      "written",
     ])
     assert.equal(listMemories(db).length, 0)
   } finally {
