@@ -179,7 +179,9 @@ in the commit message — do not quietly break it.
    away from the page — darker in the light theme, lighter in the dark theme — and its edge
    carries one hairline. Never paint the rail with the page colour: a sidebar that melts into the
    content is a defect, not minimalism. `tests/unit/rail-surface.test.ts` fails if the step
-   disappears or grows into a card.
+   disappears or grows into a card, in every colour system (§2.6), and a colour system's step must
+   also be at least 1.5% of the page's relative luminance: a tinted rail and a tinted page can pass
+   a contrast ratio while still reading as one surface.
 5. Theme is a user choice with a system default, and the choice always wins. Three modes:
    `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The choice itself is the
    server setting `theme` (§8.4) — that is the truth, and every client on that root agrees on it.
@@ -196,6 +198,24 @@ in the commit message — do not quietly break it.
    the server and boots are flicker-free. The two dark palettes (the media block and
    `:root[data-theme="dark"]`) must stay byte-identical in their token values;
    `tests/unit/theme-toggle.test.ts` fails when they drift. Never hardcode a palette in JS.
+6. Colour system is the second user choice, and it is orthogonal to the first: depth (light/dark)
+   decides how bright the interface is, colour system decides the hue of its base and its accent.
+   Four systems, named by the `palette` setting (§8.4) and applied to `<html>` as `data-palette`:
+   `candy` (the default) is the neutral palette `:root` in `styles.css` already carries, and
+   `terracotta`, `forest`, `dusk` are the three warm, cool and violet ones in
+   `src/web/public/palettes.css`. `candy` is the absence of the attribute: no block restates it, so
+   there is exactly one definition of the default and nothing to drift against. A system restates
+   the whole colour layer — every surface, ink, line, accent, chart bar and series colour — because
+   a warm page under a neutral gray card is two palettes in one frame. Each system opens the same
+   three block shapes §7 lists, one attribute deeper: `:root[data-palette="terracotta"]`, the
+   system dark block `:root[data-palette="terracotta"]:not([data-theme="light"])` under
+   `prefers-color-scheme`, and the pin `:root[data-palette="terracotta"][data-theme="dark"]`,
+   which repeats the system dark block verbatim. The two axes cannot overwrite each other:
+   `data-palette="dusk" data-theme="light"` is a light dusk, and `data-palette="dusk"` on a dark
+   system is a dark one. The first-paint rule is the same one the mode uses: `ctrl-palette` in
+   `localStorage` is a cache painted by `theme.js` before the stylesheet runs, the setting is the
+   answer and overwrites it. Every law in §2.2 and §2.4 is measured on all four systems in both
+   modes, not just on the default: a colour system does not buy an exemption from the numbers.
 
 ## 3. Type
 
@@ -506,12 +526,20 @@ it moves nothing. Same-language buttons are one column, not 19 (§8.1).
 
 ## 7. Tokens (the enforced contract)
 
-Declared once per theme in `src/web/public/styles.css`; every other rule consumes them. Only
-three blocks may declare them: `:root`, the system dark block (`:root:not([data-theme="light"])`
-under `prefers-color-scheme`), and the pin `:root[data-theme="dark"]`, which repeats the system
-dark palette verbatim. The one typographic width exception is `--text-read`, redeclared in the
-`:root` of the `@media (max-width: 620px)` block: reading text steps
-down there and nowhere else, and no other `--text-*` token answers a media query. The layout
+Declared once per theme in `src/web/public/styles.css`; every other rule consumes them. In that
+file only three blocks may declare them: `:root`, the system dark block
+(`:root:not([data-theme="light"])` under `prefers-color-scheme`), and the pin
+`:root[data-theme="dark"]`, which repeats the system dark palette verbatim. The three non-default
+colour systems (§2.6) open the same three shapes in `src/web/public/palettes.css`, one attribute
+deeper: `:root[data-palette="terracotta"]`,
+`:root[data-palette="terracotta"]:not([data-theme="light"])` under the same media query, and
+`:root[data-palette="terracotta"][data-theme="dark"]`. Those shapes are the whole of the second
+axis: a `data-palette` value the contract does not name buys no token block, and neither does
+`candy`, which is what `:root` already is — a second block restating the default would be a copy
+with nothing keeping it true. `palettes.css` is linked after `styles.css`, because a colour system
+has to win the cascade against the default colours it replaces. The one typographic width exception
+is `--text-read`, redeclared in the `:root` of the `@media (max-width: 620px)` block: reading text
+steps down there and nowhere else, and no other `--text-*` token answers a media query. The layout
 tokens outside this table (`--rail`, `--content-max`) are not type and may. A guard
 test (`tests/unit/design-guard.test.ts`) fails the build when a rule
 outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
@@ -523,10 +551,11 @@ A `var(--x)` reference is a claim on one of those three blocks, and a claim nobo
 defect: an undeclared custom property makes its declaration invalid at computed-value time, so the
 property silently drops to `initial` instead of failing loudly (`--accent` was once consumed by the
 composer's send button but never declared, which painted the button transparent and left dark text
-on a dark canvas). Every `var()` in `styles.css` must therefore resolve in all three palettes —
-light, system dark, and pinned dark — and the guard test fails on a name that is missing from any
-one of them. The only exemption is a name the client sets from JavaScript, and that exemption is a
-literal name carrying a written reason in the guard's `RUNTIME_TOKENS` list; a wildcard, a prefix
+on a dark canvas). Every `var()` in `styles.css` and in `palettes.css` must therefore resolve in
+all three palettes of its own sheet — light, system dark, and pinned dark — and the guard test
+fails on a name that is missing from any one of them. The only exemption is a name the client sets
+from JavaScript, and that exemption is a literal name carrying a written reason in the guard's
+`RUNTIME_TOKENS` list; a wildcard, a prefix
 match or an unnamed allowance is not an exemption. Renaming a variable is a two-sided change: the
 reference and the declaration move in the same commit, or the guard is red.
 
@@ -627,8 +656,10 @@ the contract: one hue at two levels for one series, six hues for two or more in 
 `--series-1` … `--series-6` are six plain hues, read in the order a chart assigns them; the same
 index is the same hue family in both themes with the lightness its own background demands, and no
 index is one of the two bar levels. `charts.js` names exactly these six (`CHART_SERIES`) and reads
-them through `getComputedStyle`, like every other colour in the client, so a theme switch is a
-re-read and nothing else.
+them through `getComputedStyle`, like every other colour in the client, so a theme switch or a
+colour-system switch is a re-read and nothing else — the observer watches `data-palette` beside
+`data-theme`, because the canvas reads its colours once per draw and would otherwise keep painting
+the old system's bars.
 
 The em pair is the only derived one — `lines × 1.6` against the consuming element's own size, which
 is why it is em and not px. The others carry the value they already had; they are written down once
@@ -641,6 +672,9 @@ not registered fails `tests/unit/styles-single-definition.test.ts`. Adding a bre
 two-sided change: register it here with its reason, then use it. A row marked `yes` must also stay
 present in the stylesheet, so a load-bearing breakpoint cannot disappear silently. How many times a
 registered query is used is free — only the set is pinned.
+
+`palettes.css` (§2.6) reuses the registered `prefers-color-scheme` query for each colour system's
+system dark block, and registers no query of its own.
 
 | query | required | why |
 | --- | --- | --- |
@@ -685,12 +719,14 @@ registered query is used is free — only the set is pinned.
      is the only close there: it drops the page with the rail, so the next open is the menu.
    Nothing schedules a close: an open page stays open until one of those acts. Every row is a real
    `button`, and the only hover left in the rail is the pointer's own fade (§8.1).
-4. The appearance switch is one row in the settings drawer, in the `外观` block: the `theme`
-   setting is an enum select of `auto` / `light` / `dark` with the same 保存 and 恢复默认 actions as
-   every other row, so the theme is changed the way every other setting is changed and the server
-   owns it. Saving repaints in place — no reload, no second control. The sidebar carries no theme
-   row: a cycle there could only write the local cache, and the next settings load would silently
-   revert it.
+4. The appearance switch is two rows in the settings drawer, in the `外观` block: the `theme`
+   setting is an enum select of `auto` / `light` / `dark`, and the `palette` setting is an enum
+   select of `candy` / `terracotta` / `forest` / `dusk` (§2.6). Two axes, two rows: depth and hue
+   are chosen independently instead of walking a list of mode-and-hue combinations. Both have the
+   same 保存 and 恢复默认 actions as every other row, so they are changed the way every other setting
+   is changed and the server owns them. Saving repaints in place — no reload, no second control. The
+   sidebar carries no theme row: a cycle there could only write the local cache, and the next
+   settings load would silently revert it.
 5. Motion has three registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
    changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
    `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a

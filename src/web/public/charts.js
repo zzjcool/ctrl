@@ -599,7 +599,7 @@ function watchTheme() {
   const root = typeof document === "undefined" ? null : document.documentElement
   if (typeof MutationObserver === "function" && root) {
     const observer = new MutationObserver(retint)
-    observer.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-theme-mode"] })
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-theme-mode", "data-palette"] })
   }
 }
 

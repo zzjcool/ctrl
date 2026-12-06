@@ -6,23 +6,32 @@ import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const webDir = path.join(repoRoot, "src/web/public")
-const css = readFileSync(path.join(webDir, "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+const read = (name: string): string => readFileSync(path.join(webDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
 const chartSource = readFileSync(path.join(webDir, "charts.js"), "utf8")
 
 const GRAPHIC_CONTRAST = 3
 
-function blockAfter(source: string, opener: string): string {
-  const start = source.indexOf(opener)
-  assert.ok(start >= 0, `missing ${opener}`)
+type Rule = { prelude: string; body: string }
+
+function topRules(source: string): Rule[] {
+  const rules: Rule[] = []
   let depth = 0
-  for (let index = start; index < source.length; index += 1) {
-    if (source[index] === "{") depth += 1
-    else if (source[index] === "}") {
+  let start = 0
+  let open = -1
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === "{") {
+      if (depth === 0) open = index
+      depth += 1
+    } else if (source[index] === "}") {
       depth -= 1
-      if (depth === 0) return source.slice(start + opener.length, index)
+      if (depth === 0 && open >= 0) {
+        rules.push({ prelude: source.slice(start, open).trim(), body: source.slice(open + 1, index) })
+        start = index + 1
+        open = -1
+      }
     }
   }
-  throw new Error(`unbalanced ${opener}`)
+  return rules
 }
 
 function tokensOf(body: string): Map<string, string> {
@@ -31,16 +40,99 @@ function tokensOf(body: string): Map<string, string> {
   return found
 }
 
-const media = blockAfter(css, "@media (prefers-color-scheme: dark) {")
-const light = tokensOf(blockAfter(css, ":root {"))
-const systemDark = tokensOf(blockAfter(media, ':root:not([data-theme="light"]) {'))
-const pinnedDark = tokensOf(blockAfter(css, ':root[data-theme="dark"] {'))
+const DARK_MEDIA = "@media (prefers-color-scheme: dark)"
+
+const TOKEN_BLOCK = /^:root(?:\[data-palette="([a-z]+)"\])?(?:\[data-theme="dark"\])?(?::not\(\[data-theme="light"\]\))?$/
+
+type Shape = "base" | "system" | "pinned"
+
+type Block = { palette: string; shape: Shape; tokens: Map<string, string> }
+
+function tokenBlocks(source: string): Block[] {
+  const found: Block[] = []
+  const take = (prelude: string, body: string, media: string): void => {
+    const selector = prelude.replace(/\s+/g, "")
+    const match = TOKEN_BLOCK.exec(selector)
+    if (match === null) return
+    const system = selector.includes(':not([data-theme="light"])')
+    if (system && media !== DARK_MEDIA) return
+    const pinned = selector.includes('[data-theme="dark"]')
+    if (!system && !pinned && media !== "") return
+    found.push({ palette: match[1] ?? "candy", shape: system ? "system" : pinned ? "pinned" : "base", tokens: tokensOf(body) })
+  }
+  for (const rule of topRules(source)) {
+    if (rule.prelude.startsWith("@media")) {
+      for (const inner of topRules(rule.body)) take(inner.prelude, inner.body, rule.prelude)
+      continue
+    }
+    take(rule.prelude, rule.body, "")
+  }
+  return found
+}
+
+const sheets = ["styles.css", "palettes.css"].map((name) => ({ name, blocks: tokenBlocks(read(name)) }))
+
+const groups = new Map<string, Map<string, string>>()
+for (const block of sheets.flatMap((sheet) => sheet.blocks)) {
+  const key = `${block.palette}/${block.shape}`
+  assert.equal(groups.has(key), false, `the ${key} palette is declared twice, so one block silently overrides the other`)
+  groups.set(key, block.tokens)
+}
+
+function tokensFor(palette: string, shape: Shape): Map<string, string> {
+  const found = groups.get(`${palette}/${shape}`)
+  assert.ok(found !== undefined, `no ${shape} block carries the ${palette} palette`)
+  return found
+}
+
+const PALETTES = [...new Set(sheets.flatMap((sheet) => sheet.blocks).map((block) => block.palette))]
+  .filter((palette) => palette !== "candy")
+  .sort()
+
+function layered(palette: string, shape: Shape): Map<string, string> {
+  return new Map([...tokensFor("candy", shape), ...tokensFor(palette, shape)])
+}
 
 const THEMES: Array<[string, Map<string, string>]> = [
-  ["light", light],
-  ["dark (system)", systemDark],
-  ["dark (pinned)", pinnedDark],
+  ["light", tokensFor("candy", "base")],
+  ["dark (system)", tokensFor("candy", "system")],
+  ["dark (pinned)", tokensFor("candy", "pinned")],
 ]
+for (const palette of PALETTES) {
+  THEMES.push([`${palette} (light)`, layered(palette, "base")])
+  THEMES.push([`${palette} (dark, system)`, layered(palette, "system")])
+  THEMES.push([`${palette} (dark, pinned)`, layered(palette, "pinned")])
+}
+
+test("the palette axis is exactly the three colour systems DESIGN.md names, and candy is the default", () => {
+  assert.deepEqual(PALETTES, ["dusk", "forest", "terracotta"], "palettes.css declares the three non-default colour systems")
+  const defined = sheets.find((sheet) => sheet.name === "palettes.css")?.blocks ?? []
+  assert.deepEqual(
+    defined.filter((block) => block.palette === "candy"),
+    [],
+    "candy is what :root already carries, so palettes.css must not restate it as a second source of the same values",
+  )
+})
+
+test("a colour system's pinned dark block repeats its system dark block verbatim", () => {
+  for (const palette of PALETTES) {
+    assert.deepEqual(
+      [...tokensFor(palette, "pinned").entries()].sort(),
+      [...tokensFor(palette, "system").entries()].sort(),
+      `${palette}'s pinned dark palette drifted from its media block; both must carry the identical tokens`,
+    )
+  }
+})
+
+test("a colour system declares the same tokens in both themes", () => {
+  for (const palette of PALETTES) {
+    assert.deepEqual(
+      [...tokensFor(palette, "base").keys()].sort(),
+      [...tokensFor(palette, "pinned").keys()].sort(),
+      `${palette} must name the same tokens in light and dark, or one theme silently inherits candy's value`,
+    )
+  }
+})
 
 function resolve(tokens: Map<string, string>, name: string, depth = 0): string {
   assert.ok(depth < 8, `${name} resolves through more than eight var() hops`)

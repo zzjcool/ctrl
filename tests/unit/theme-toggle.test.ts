@@ -15,11 +15,13 @@ const themeSource = read("theme.js")
 const appSource = appSources()
 
 const THEME_KEY = "ctrl-theme"
+const PALETTE_KEY = "ctrl-palette"
 
-function runTheme(saved: string | null, blocked = false): Record<string, string> {
+function runTheme(saved: string | null, blocked = false, palette: string | null = null): Record<string, string> {
   const attrs: Record<string, string> = {}
   const store = new Map<string, string>()
   if (saved !== null) store.set(THEME_KEY, saved)
+  if (palette !== null) store.set(PALETTE_KEY, palette)
   const sandbox = {
     window: {
       localStorage: {
@@ -146,4 +148,47 @@ test("the server setting reaches the palette through the settings hook", () => {
   assert.match(appSource, /onSettingsApplied\(\(settings\) => \{/, "the theme must subscribe to the settings payload")
   assert.match(appSource, /applyThemeMode\(setting\.value\)/, "the applied mode must come from the payload, not a literal")
   assert.match(appSource, /void loadSettings\(\)/, "boot must fetch settings once so the server value lands after the first paint")
+})
+
+test("palettes.css loads after styles.css so a colour system can override the default", () => {
+  const styles = html.indexOf('href="/styles.css"')
+  const palettes = html.indexOf('href="/palettes.css"')
+  assert.ok(palettes >= 0, "index.html no longer loads palettes.css")
+  assert.ok(styles < palettes, "palettes.css must come after styles.css, or the default colours win the cascade")
+})
+
+test("a saved colour system is painted before the first frame, and the default leaves the attribute off", () => {
+  assert.equal(runTheme(null, false, "terracotta")["data-palette"], "terracotta")
+  assert.equal(runTheme(null, false, "forest")["data-palette"], "forest")
+  assert.equal(runTheme(null, false, "dusk")["data-palette"], "dusk")
+  assert.equal(runTheme(null, false, null)["data-palette"], undefined, "candy is what the :root blocks already carry")
+  assert.equal(runTheme(null, false, "candy")["data-palette"], undefined, "candy must not pin an attribute")
+  assert.equal(runTheme(null, false, "purple")["data-palette"], undefined, "an unknown stored palette falls back to candy")
+  assert.equal(runTheme(null, true, "dusk")["data-palette"], undefined, "blocked storage still boots on candy")
+})
+
+test("the colour system and the light-dark mode are two axes and neither overwrites the other", () => {
+  const pinned = runTheme("light", false, "dusk")
+  assert.equal(pinned["data-theme"], "light")
+  assert.equal(pinned["data-theme-mode"], "light")
+  assert.equal(pinned["data-palette"], "dusk", "a palette must survive an explicit light mode")
+  const system = runTheme(null, false, "terracotta")
+  assert.equal(system["data-theme"], undefined, "a palette must not pin a light-dark mode")
+  assert.equal(system["data-theme-mode"], "auto")
+})
+
+test("the client accepts exactly the colour systems the setting offers, under one storage key", () => {
+  const spec = SETTING_SPECS.find((entry) => entry.key === "palette")
+  assert.ok(spec !== undefined, "the registry must describe the palette setting")
+  assert.equal(spec.block, "appearance")
+  assert.equal(spec.group, "advanced")
+  assert.deepEqual([...(spec.options ?? [])], ["candy", "terracotta", "forest", "dusk"])
+  assert.equal(spec.fallback(), "candy", "an untouched install keeps the styles.css colours")
+  assert.ok(spec.notes.includes("正交"), "the notes must say the colour system is orthogonal to light and dark")
+  assert.match(appSource, /const PALETTES = \["candy", "terracotta", "forest", "dusk"\]/)
+  assert.match(appSource, new RegExp(`const PALETTE_KEY = "${PALETTE_KEY}"`))
+  assert.match(themeSource, new RegExp(`var paletteKey = "${PALETTE_KEY}"`), "theme.js and app.js must agree on the palette key")
+  assert.match(appSource, /localStorage\.removeItem\(PALETTE_KEY\)/, "candy must clear the stored palette")
+  assert.match(appSource, /localStorage\.setItem\(PALETTE_KEY, next\)/, "a colour system must persist")
+  assert.match(appSource, /applyPalette\(chosen\.value\)/, "the applied palette must come from the payload, not a literal")
 })

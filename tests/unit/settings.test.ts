@@ -74,9 +74,10 @@ const EXPECTED_KEYS = [
   "compactionReserveTokens",
   "sdkMaxTokens",
   "theme",
+  "palette",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "theme"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "theme", "palette"])
 
 const STRING_KEYS = new Set(["modelsUri"])
 

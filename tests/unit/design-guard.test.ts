@@ -165,7 +165,7 @@ export function scanCssDeclarations(css: string): Declaration[] {
   return declarations
 }
 
-const TOKEN_SELECTOR = /^:root(?:\[data-theme=(?:"(?:light|dark)"|light|dark)\]|:not\(\[data-theme=(?:"light"|light)\]\))?$/
+const TOKEN_SELECTOR = /^:root(?:\[data-palette=(?:"(?:terracotta|forest|dusk)"|terracotta|forest|dusk)\])?(?:\[data-theme=(?:"(?:light|dark)"|light|dark)\]|:not\(\[data-theme=(?:"light"|light)\]\))?$/
 
 function isTokenBlock(declaration: Declaration): boolean {
   const own = declaration.ancestors[declaration.ancestors.length - 1]
@@ -695,21 +695,19 @@ test("an attribute-scoped :root holds tokens, but its descendants do not", () =>
 })
 
 test("only the :root forms DESIGN.md names may open a token block", () => {
-  const unauthorized = fixtureSource(
-    "unauthorized.css",
-    [
-      ':root[data-anything="x"] { --bg: #000000; }',
-      ":root:hover { --bg: #000000; }",
-      ':root[data-theme="purple"] { --bg: #000000; }',
-      ':root[data-theme="dark"] { --bg: #000000; }',
-      ':root:not([data-theme="light"]) { --bg: #000000; }',
-    ].join("\n"),
-  )
-  assert.deepEqual(
-    colorViolations(unauthorized, "unauthorized.css").map((violation) => violation.line),
-    [1, 2, 3],
-    "an attribute or pseudo-class DESIGN.md does not name must not buy a token block",
-  )
+  const unauthorized = fixtureSource("unauthorized.css", [
+    ':root[data-anything="x"] { --bg: #000000; }',
+    ":root:hover { --bg: #000000; }",
+    ':root[data-theme="purple"] { --bg: #000000; }',
+    ':root[data-theme="dark"] { --bg: #000000; }',
+    ':root:not([data-theme="light"]) { --bg: #000000; }',
+    ':root[data-palette="nope"] { --bg: #000000; }',
+    ':root[data-palette="candy"] { --bg: #000000; }',
+    ':root[data-palette="terracotta"] { --bg: #000000; }',
+    ':root[data-palette="terracotta"][data-theme="dark"] { --bg: #000000; }',
+  ].join("\n"))
+  const lines = colorViolations(unauthorized, "unauthorized.css").map((violation) => violation.line)
+  assert.deepEqual(lines, [1, 2, 3, 6, 7], "an attribute or pseudo-class DESIGN.md does not name must not buy a token block")
 })
 
 test("an id selector that looks like a short hex is not a color", () => {
@@ -1120,8 +1118,8 @@ test("every src/web/public stylesheet caps with --clamp-* or none", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("styles.css declares every variable it references, in all three palettes", () => {
-  const violations = undeclaredVariableViolations(requirePublic("styles.css"), "src/web/public/styles.css")
+test("every token stylesheet declares the variables it references, in all three palettes", () => {
+  const violations = ["styles.css", "palettes.css"].flatMap((name) => undeclaredVariableViolations(requirePublic(name), `src/web/public/${name}`))
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 

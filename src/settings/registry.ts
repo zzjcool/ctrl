@@ -715,6 +715,21 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "优先级：浏览器 localStorage 里那份 ctrl-theme 只是首屏防闪烁的缓存，打开页面时先按它上色，等服务端设置加载完再对齐成这里的值，之后一直以这里为准；" +
       "没访问过的设备本地没有缓存，会先按跟随系统画一帧、再翻到你选的主题，之后不再翻。",
   },
+  {
+    key: "palette",
+    group: "advanced",
+    block: "appearance",
+    tier: "advanced",
+    kind: "enum",
+    options: ["candy", "terracotta", "forest", "dusk"],
+    fallback: () => "candy",
+    label: "色系",
+    notes:
+      "界面色系，默认 candy，和上面的深浅色正交：深浅色决定亮暗，色系决定底子和强调色的色相，两轴各选各的、互不覆盖（暖陶也能配深色页）。" +
+      "candy 是 styles.css 那套默认的中性色；terracotta 暖陶、forest 青柠森、dusk 霞紫写在 palettes.css 里，浅色和深色两套值都跟着换。" +
+      "四个值以外写不进来（400），改完当场生效、下次打开页面也生效，不用重启 ctrl。" +
+      "优先级：浏览器 localStorage 里那份 ctrl-palette 只是首屏防闪烁的缓存，打开页面时先按它上色，等服务端设置加载完再对齐成这里的值，之后一直以这里为准。",
+  },
 ]
 
 const BY_KEY = new Map<string, SettingSpec>(SETTING_SPECS.map((spec) => [spec.key, spec]))
