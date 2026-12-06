@@ -149,6 +149,7 @@ const sandboxSource = [
   functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
+  functionSource("refreshAnswered"),
   functionSource("refreshFocus"),
   "return { readFocus, focusChainRows, refreshFocus, renderFocus }",
 ].join("\n\n")
