@@ -487,6 +487,75 @@ test("a turn reinforces exactly the memories that reached the block, not the one
   assert.deepEqual(reinforced, [rendered], "a withheld memory was never recalled, so it must not be reinforced")
 })
 
+test("a recall event keeps the ids and a short preview instead of a second copy of the prompt", async () => {
+  const { session } = await newSession()
+  const { llm } = scriptedLlm([reply("answered"), reply("answered again")])
+  const hit: MemoryHit = {
+    entry: {
+      id: "mem-1",
+      seq: 0,
+      ts: "2026-11-25T00:00:00.000Z",
+      kind: "fact",
+      text: "用户住在杭州",
+      tags: [],
+      salience: 0.8,
+    },
+    score: 4,
+    source: "memory",
+  }
+  const question = `提问 ${`很长的内容`.repeat(120)} 结束`
+
+  await runAgent({
+    sessionId: "main",
+    input: question,
+    session,
+    llm,
+    tools: [],
+    cwd: "/w",
+    maxRecall: 4,
+    memory: {
+      remember: () => {
+        throw new Error("this turn writes no memory")
+      },
+      recall: () => [hit],
+    },
+  })
+
+  const events = session.events()
+  const asked = events.find((event) => event.type === "user_message")
+  const recall = events.find((event) => event.type === "memory_recall")
+  assert.equal(asked?.data.text, question, "the whole question is stored once, on the message")
+  assert.ok(recall, "the turn still records that it recalled")
+  assert.deepEqual(recall?.data.memoryIds, ["mem-1"], "the recalled ids stay on the event")
+  const preview = typeof recall?.data.query === "string" ? recall.data.query : ""
+  assert.equal(Array.from(preview).length, 200, `the stored query is capped at a preview, got ${preview.length}`)
+  assert.ok(preview.endsWith("…(query truncated)"), `the preview says it was cut: ${preview.slice(-40)}`)
+  assert.ok(question.startsWith(preview.slice(0, -"…(query truncated)".length)), "the preview begins with what was asked")
+  assert.ok(!preview.includes("结束"), "the tail of the prompt never rides on the event")
+
+  await runAgent({
+    sessionId: "main",
+    input: "还问一句",
+    session,
+    llm,
+    tools: [],
+    cwd: "/w",
+    maxRecall: 4,
+    memory: {
+      remember: () => {
+        throw new Error("this turn writes no memory")
+      },
+      recall: () => [hit],
+    },
+  })
+
+  const last = session
+    .events()
+    .filter((event) => event.type === "memory_recall")
+    .at(-1)
+  assert.equal(last?.data.query, "还问一句", "a short question is kept as it was asked")
+})
+
 test("a turn stores the reasoning it answered with on that message", async () => {
   const { home, session } = await newSession()
   const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])
