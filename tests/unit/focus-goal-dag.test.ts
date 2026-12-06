@@ -190,7 +190,7 @@ test("the focus_set tool carries kind and schedule and rejects a schedule it can
   try {
     const tool = createFocusSetTool({ db })
     const created = await tool.execute(
-      { text: "目标：把 DAG 拆出来", accept: "子任务全清", kind: "goal", schedule: "every 30m" },
+      { text: "目标：把 DAG 拆出来", title: "DAG 拆出来", accept: "子任务全清", kind: "goal", schedule: "every 30m" },
       CONTEXT,
     )
     assert.match(String(created.output), /^已新建：\[open\] /u)

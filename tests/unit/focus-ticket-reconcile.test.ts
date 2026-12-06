@@ -365,7 +365,7 @@ test("focus_set never stores a blocked ticket without a why", async () => {
   const tool = createFocusSetTool({ db: h.db, agentHome: h.dir })
   try {
     const result = await tool.execute(
-      { text: "工具写进来的票", state: "blocked", blocked_by: [{ kind: "job", id: CLEAN }] },
+      { text: "工具写进来的票", title: "工具写的票", state: "blocked", blocked_by: [{ kind: "job", id: CLEAN }] },
       { cwd: h.dir, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 },
     )
     assert.equal(result.ok, true)

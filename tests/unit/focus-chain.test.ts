@@ -142,7 +142,10 @@ test("a parent that does not exist is refused with the missing id in the message
     assert.deepEqual(await listFocus(h), [], "a refused write stores nothing")
 
     const tool = createFocusSetTool({ db: h.db })
-    const refused = await tool.execute({ text: "工具也指到空气", accept: "写完", parent: "foc-missing" }, toolContext())
+    const refused = await tool.execute(
+      { text: "工具也指到空气", title: "指到空气", accept: "写完", parent: "foc-missing" },
+      toolContext(),
+    )
     assert.equal(refused.ok, true)
     assert.match(String(refused.output), /foc-missing/)
     assert.equal((await listFocus(h)).length, 0)

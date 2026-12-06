@@ -64,7 +64,7 @@ test("focus_set says which fields this call changed, not only that the row was a
   const db = openMemoryDb(":memory:")
   try {
     const tool = createFocusSetTool({ db })
-    const created = await tool.execute({ text: "改侧栏" }, CONTEXT)
+    const created = await tool.execute({ text: "改侧栏", title: "侧栏收口" }, CONTEXT)
     assert.match(String(created.output), /^已新建：/u, String(created.output))
     const same = await tool.execute({ text: "改侧栏" }, CONTEXT)
     assert.match(String(same.output), /没有新建，这一笔没有改动/u, String(same.output))
@@ -93,7 +93,7 @@ test("focus_set offers key as the way to name one piece of work and reserves id 
 test("focus_set carries the key through to the stored row", async () => {
   const db = openMemoryDb(":memory:")
   try {
-    const created = await createFocusSetTool({ db }).execute({ text: "改侧栏导航", key: "Rail Nav" }, CONTEXT)
+    const created = await createFocusSetTool({ db }).execute({ text: "改侧栏导航", title: "侧栏导航", key: "Rail Nav" }, CONTEXT)
     const id = /\[open\] (\S+)/.exec(String(created.output))?.[1] as string
     assert.ok(id, String(created.output))
     assert.equal(getFocus(db, id)?.key, "rail-nav", "the key lands as the slug the rest of the code compares")

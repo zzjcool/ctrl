@@ -632,7 +632,7 @@ test("focus_set creates, edits and never throws", async () => {
     assert.equal(tool.name, "focus_set")
     assert.deepEqual(tool.parameters.required, [], "text or id — the model may send either")
 
-    const created = await tool.execute({ text: "修窗口" }, context)
+    const created = await tool.execute({ text: "修窗口", title: "修窗口" }, context)
     assert.equal(created.ok, true)
     const id = /\[open\] (\S+)/.exec(created.output)?.[1]
     assert.ok(id, `unexpected output: ${created.output}`)

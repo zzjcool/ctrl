@@ -286,8 +286,8 @@ export interface FocusToolOptions {
 
 const FOCUS_SET_DESCRIPTION =
   "Keep your own focus list — what you are working on right now (at most a few items). " +
-  "Call it with `text` to add an item (state open), or with `id` (and optional `text`/`state`) to move an " +
-  "existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
+  "Call it with `text` and a required `title` naming the item to add one (state open), or with `id` (and " +
+  "optional `text`/`state`) to move an existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
   "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
   "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
   "`key` is a stable short name for the piece of work: the same key means the same item. " +
@@ -320,8 +320,8 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         title: {
           type: "string",
           description:
-            "One short line naming the item, drawn above `text` in the panel. `title` says what it is, `text` says " +
-            "what to do; leave it out and the item carries its text alone.",
+            "One short line naming the item, drawn above `text` in the panel. Required when creating a new item; " +
+            "on an update leave it out and the item keeps the title it has.",
         },
         id: { type: "string", description: "Id of an existing item to update. Updating is all it does: to open a new item call focus_set without an id and name it with a `key`." },
         key: {
@@ -437,7 +437,6 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const db = opts.db
       if (db === undefined) {
-
         return { ok: true, output: "focus_set is unavailable: the memory database is not open" }
       }
       const text = typeof args.text === "string" ? args.text.trim() : undefined
@@ -494,6 +493,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
           source: "agent",
+          requireTitle: true,
         }
         const opening = id === undefined || id === ""
         const written = writeFocus(db, {
