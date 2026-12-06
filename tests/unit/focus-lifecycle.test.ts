@@ -141,8 +141,8 @@ test("the applied and closed syncs declare exactly the edges they need", () => {
     assert.deepEqual(FOCUS_TRANSITIONS.open, ["doing", "review", "blocked", "dropped"], "open keeps the applied edge")
     assert.deepEqual(
       FOCUS_TRANSITIONS.blocked,
-      ["doing", "dropped"],
-      "a park is released by a retry; the merge that releases it is the sync's edge, not the general one",
+      ["doing", "done", "dropped"],
+      "a park is released by a retry, settled by the answer it waited on, or dropped",
     )
     assert.deepEqual(
       FOCUS_TRANSITIONS.done,
@@ -183,14 +183,16 @@ test("the applied and closed syncs declare exactly the edges they need", () => {
     assert.match(toDropped.message, /from done to dropped/)
 
     const blocked = create(db, {
-      text: "停着不能直接完成",
+      text: "停着等回答",
       state: "blocked",
       why: "等上游",
       blockedBy: [{ kind: "focus", id: "foc-upstream" }],
     })
-    const toDone = refusal(db, { id: blocked.id, state: "done", evidence: ["green"] })
-    assert.equal(toDone.code, "illegal-transition", "a parked focus is released through review, not straight to done")
-    assert.match(toDone.message, /from blocked to done/)
+    const bareDone = refusal(db, { id: blocked.id, state: "done" })
+    assert.equal(bareDone.code, "missing-field", "a parked focus still has to show what settled it")
+    assert.equal(getFocus(db, blocked.id)?.state, "blocked", "the refused move leaves the park alone")
+    const settledFromBlocked = upsertFocusStrict(db, { id: blocked.id, state: "done", evidence: ["答过了"] })
+    assert.equal(settledFromBlocked.state, "done", "the answer settles the park, so a caller never has to drop it")
   } finally {
     db.close()
   }
