@@ -98,7 +98,7 @@ test("focus_set can pin the dispatch kind and the repo", async () => {
   try {
     const tool = createFocusSetTool({ db: opened })
     const created = await tool.execute(
-      { text: "改后台", dispatch_kind: "self-edit", repo: "ctrl" },
+      { text: "改后台", title: "改后台", dispatch_kind: "self-edit", repo: "ctrl" },
       context,
     )
     assert.equal(created.ok, true)

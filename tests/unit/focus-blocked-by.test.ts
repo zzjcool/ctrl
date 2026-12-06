@@ -581,6 +581,7 @@ test("the focus_set tool carries blocked_by, refuses a bare blocked item and can
     const created = await tool.execute(
       {
         text: "tool 写入的依赖",
+        title: "依赖",
         state: "blocked",
         why: "等 job",
         blocked_by: [{ kind: "job", id: RUNNING_JOB }],

@@ -324,6 +324,7 @@ export interface UpsertFocusInput {
   id?: string
   text?: string
   title?: string
+  requireTitle?: boolean
   key?: string
   state?: string
   evidence?: FocusEvidence[]
@@ -1458,6 +1459,9 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   const existing = plan.target
   if (existing === undefined && (text === undefined || text === "")) {
     throw new Error("focus needs text when the id is new")
+  }
+  if (existing === undefined && input.requireTitle === true && title === undefined) {
+    throw new FocusError("missing-field", "title must be a non-empty string", "title")
   }
   const state = isFocusState(input.state) ? input.state : existing?.state ?? DEFAULT_FOCUS_STATE
   const evidence = input.evidence === undefined ? undefined : normalizeEvidence(input.evidence)
