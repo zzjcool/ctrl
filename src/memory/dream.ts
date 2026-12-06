@@ -478,6 +478,8 @@ export const DREAM_INSTRUCTIONS =
   "if one is now wrong, put its id in `supersedes`.\n" +
   "- `lessons` are things to do differently next time: at most 3, each at most 300 characters, written as an " +
   "instruction. Do not narrate the batch, do not restate a plain fact, drop what you are not sure about.\n" +
+  "- Most batches carry no new insight: write at most 3 memories, each something the existing memories do not " +
+  'already say, and return \"memories\":[] when nothing here is new. `importance` under 0.5 is dropped.\n' +
   "- `edges` record how memories relate: `refines` (a sharper restatement), `contradicts` (both cannot be true), " +
   "`supports` (one is evidence for the other), `derives` (one was inferred from the other), `related` (otherwise " +
   "connected). Both ends must be ids that already exist; omit ids you did not see above.\n" +
