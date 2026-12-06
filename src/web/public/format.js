@@ -110,6 +110,16 @@ function metricKindOf(metric) {
   return "integer"
 }
 
+const METRIC_UNITS = new Map([
+  ["dreams.consecutiveFailures", "次"],
+  ["mergeAudit.recentUnaudited", "个"],
+  ["git.worktrees", "个"],
+])
+
+function metricUnitOf(metric) {
+  return METRIC_UNITS.get(String(metric ?? "")) ?? ""
+}
+
 function metricPairText(value, threshold, kind) {
   return `${formatMetric(value, kind)} / ${formatMetric(threshold, kind)}`
 }
@@ -130,5 +140,6 @@ export {
   spanPercent,
   formatMetric,
   metricKindOf,
+  metricUnitOf,
   metricPairText,
 }

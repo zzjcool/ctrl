@@ -75,12 +75,13 @@ test("a stat, a meter, a stack and a fill are built from the same four atoms", (
 
   assert.equal(ui.statCard({ label: "p50", value: "12ms", inline: true }).className, "ui-stat is-inline")
 
-  const meter = ui.meterBar({ percent: 56.7, tick: true, direction: "below" })
+  const meter = ui.meterBar({ percent: 56.7 })
   assert.equal(meter.className, "ui-track")
-  assert.equal(meter.dataset.direction, "below")
+  assert.equal(kids(meter).length, 1, "a meter is one fill, with no threshold marker nothing ever placed")
   assert.equal(kids(meter)[0]?.className, "ui-fill")
   assert.equal(kids(meter)[0]?.style?.width, "56.7%")
-  assert.equal(kids(meter)[1]?.className, "ui-tick")
+  assert.equal(meter.dataset.direction, undefined, "the direction the tick pointed at is gone with the tick")
+  assert.doesNotMatch(String(ui.meterBar), /ui-tick|direction/, "the renderer no longer knows either name")
 
   const stacked = ui.stackedBar({ segments: [{ tone: "a", percent: 30, title: "prompt 3" }, { tone: "b", percent: 70 }] })
   assert.equal(kids(stacked).length, 2)
@@ -90,7 +91,7 @@ test("a stat, a meter, a stack and a fill are built from the same four atoms", (
 })
 
 test("a row takes any visual, and the tiles and the section reuse the same atoms", () => {
-  const meter = ui.meterBar({ percent: 56.7, tick: true })
+  const meter = ui.meterBar({ percent: 56.7 })
   const row = ui.dataRow({ label: "dream", value: "5", visual: meter, labelSize: "mid" })
   const rowKids = kids(row)
   assert.equal(row.className, "ui-row")
@@ -143,6 +144,7 @@ test("the shared classes live in ui.css, and the page sheet keeps only its own",
     assert.ok(shared.includes(name), `ui.css is missing .${name}`)
   }
   assert.deepEqual(classesOf(workCss), [], "a page sheet may not redeclare the component layer; style it through a data attribute or a modifier instead")
+  assert.doesNotMatch(uiCss, /\.ui-tick/, "the meter's threshold tick had no caller, so it left with the rest of the hand drawn chart parts")
   const pageClasses = [...new Set([...workCss.matchAll(/\.(observe-[a-z-]+)/g)].map((match) => match[1] ?? ""))]
   assert.ok(pageClasses.length <= 60, `work.css still declares ${pageClasses.length} observe selectors; the page is supposed to lean on the component layer`)
 })

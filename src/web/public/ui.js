@@ -44,13 +44,11 @@ function fillBar(options) {
 
 function meterBar(options) {
   const track = el("span", "ui-track")
-  track.dataset.direction = options.direction === "below" ? "below" : "above"
   if (options.size !== undefined) track.dataset.size = options.size
   const fill = el("span", "ui-fill")
   fill.style.width = `${options.percent}%`
   if (options.tone !== undefined) fill.dataset.tone = options.tone
   track.append(fill)
-  if (options.tick === true) track.append(el("span", "ui-tick"))
   if (typeof options.title === "string" && options.title !== "") track.title = options.title
   return track
 }

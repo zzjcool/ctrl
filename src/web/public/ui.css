@@ -224,15 +224,6 @@
   height: 4px;
 }
 
-.ui-track[data-direction="below"] {
-  flex-direction: row-reverse;
-}
-
-.ui-track[data-direction="below"] .ui-tick {
-  right: 62%;
-  left: auto;
-}
-
 .ui-fill {
   height: 100%;
   border-radius: 8px;
@@ -253,15 +244,6 @@
 
 .ui-fill[data-tone="fail"] {
   background: var(--fail);
-}
-
-.ui-tick {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 62%;
-  width: 2px;
-  background: var(--fg-muted);
 }
 
 .ui-stack {

@@ -4,7 +4,7 @@ import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from 
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_TIMEOUT_MS = 8000
-const CHART_INK = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--chart-6"]
+const CHART_INK = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"]
 const CHART_ACCENT = "--chart-accent"
 const CHART_GRID = "--chart-grid"
 const CHART_AXIS = "--chart-axis"
@@ -16,10 +16,11 @@ const CHART_MISSING_NOTE = "图表库没加载出来，数字在图例里"
 const CHART_PAD = 8
 const CHART_RADIUS = 8
 const CHART_FONT_FLOOR = 12
-const CHART_TICK_MAX = 7
+const CHART_LABEL_MAX = 7
+const CHART_LABEL_MAX_DREAM = 4
 const CHART_BAR_MAX = 22
-const CHART_CUTOUT_PIE = "52%"
 const CHART_CUTOUT_RING = "72%"
+const CHART_CALLS = "调用次数（次）"
 const CHART_DAYS = "每日调用次数（次）"
 const CHART_DATE = "日期"
 const CHART_MILLIS = "毫秒 (ms)"
@@ -168,9 +169,23 @@ function shortDay(date) {
   return text.length >= 10 ? text.slice(5).replace("-", "/") : text
 }
 
-function clockOf(stamp) {
+function dayClockOf(stamp) {
   const text = String(stamp ?? "")
-  return text.length >= 16 ? text.slice(11, 16) : DASH
+  return text.length >= 16 ? `${text.slice(5, 7)}/${text.slice(8, 10)} ${text.slice(11, 16)}` : DASH
+}
+
+function sparseTicks(count, most, text) {
+  const step = Math.max(1, Math.ceil(count / most))
+  const last = count - 1
+  return (_value, index) => (last < 0 || (last - index) % step !== 0 ? "" : text(index))
+}
+
+function niceMax(peak) {
+  if (peak <= 0) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(peak))
+  const scaled = peak / magnitude
+  const steps = [1, 1.5, 2, 3, 4, 5, 7.5, 10]
+  return (steps.find((candidate) => scaled <= candidate) ?? 10) * magnitude
 }
 
 function daySpec(days) {
@@ -179,7 +194,7 @@ function daySpec(days) {
   const last = days.length - 1
   const peak = calls.reduce((most, value) => (value > most ? value : most), 0)
   const lastDate = last < 0 ? DASH : String(days[last].date ?? DASH)
-  const colors = calls.map((_value, index) => (index === last ? p.accent : inkOf(p, 1)))
+  const colors = calls.map((_value, index) => (index === last ? p.accent : inkOf(p, 0)))
   return {
     type: "bar",
     size: "tall",
@@ -187,7 +202,7 @@ function daySpec(days) {
     label: `柱状图：每日调用次数，近 ${days.length} 天，最高 ${countText(peak)} 次，最近一天 ${countText(calls[last])} 次`,
     legend: [
       { name: lastDate, value: `${countText(calls[last])} 次`, color: p.accent },
-      { name: "其他天", value: null, color: inkOf(p, 1) },
+      { name: "其他天", value: null, color: inkOf(p, 0) },
     ],
     data: {
       labels: days.map((day) => shortDay(day.date)),
@@ -213,7 +228,7 @@ function daySpec(days) {
         x: {
           grid: { display: false },
           border: { color: p.grid },
-          ticks: { color: p.axis, autoSkip: true, maxTicksLimit: CHART_TICK_MAX, maxRotation: 0 },
+          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(days.length, CHART_LABEL_MAX, (at) => shortDay(days[at]?.date)) },
           title: axisTitle(p, CHART_DATE),
         },
         y: valueAxis(p, CHART_DAYS, (value) => countText(value)),
@@ -227,34 +242,29 @@ function kindsSpec(kinds) {
   const calls = kinds.map((kind) => numberOf(kind.calls) ?? 0)
   const total = calls.reduce((sum, value) => sum + value, 0)
   const names = kinds.map((kind) => (kind.kind === "" ? DASH : kind.kind))
+  const ink = inkOf(p, 0)
+  const withShare = (value) => (total > 0 ? ` · ${sharePercent(value, total)}%` : "")
   return {
-    type: "doughnut",
+    type: "bar",
     size: "tall",
     title: "按 kind 的调用占比",
-    label: `环形图：调用次数按 kind 拆分，${kinds.map((kind, index) => `${names[index]} ${countText(calls[index])} 次`).join("，")}`,
+    label: `条形图：调用次数按 kind 拆分，${kinds.map((_kind, index) => `${names[index]} ${countText(calls[index])} 次${withShare(calls[index])}`).join("，")}`,
     legend: kinds.map((kind, index) => ({
       name: names[index],
-      value: `${countText(calls[index])} 次 · 命中 ${ratioText(kind.cacheHitRate)}`,
-      color: inkOf(p, index),
+      value: `${countText(calls[index])} 次${withShare(calls[index])} · 命中 ${ratioText(kind.cacheHitRate)}`,
+      color: ink,
     })),
     data: {
       labels: names,
-      datasets: [
-        {
-          label: "调用次数",
-          data: calls,
-          backgroundColor: kinds.map((_kind, index) => inkOf(p, index)),
-          borderColor: p.surface,
-          borderWidth: 2,
-        },
-      ],
+      datasets: [{ label: "调用次数", data: calls, backgroundColor: ink, borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX }],
     },
     options: {
       ...baseOptions(p, {
         title: (items) => (items.length === 0 ? "" : names[items[0].dataIndex]),
-        label: (item) => `${countText(item.parsed)} 次 · ${sharePercent(item.parsed, total)}% · 命中 ${ratioText(kinds[item.dataIndex]?.cacheHitRate)}`,
+        label: (item) => `${countText(item.parsed.x)} 次${withShare(item.parsed.x)} · 命中 ${ratioText(kinds[item.dataIndex]?.cacheHitRate)}`,
       }),
-      cutout: CHART_CUTOUT_PIE,
+      indexAxis: "y",
+      scales: { x: valueAxis(p, CHART_CALLS, (value) => countText(value)), y: nameAxis(p) },
     },
   }
 }
@@ -271,8 +281,8 @@ function neverSpec(memory) {
     label: `环形图：记忆共 ${countText(total)} 条，从未进入上下文 ${countText(never)} 条，进入过 ${countText(seen)} 条`,
     center: { value: ratioText(memory.neverRecalledRatio), label: `${countText(never)} / ${countText(total)}` },
     legend: [
-      { name: "从未进入上下文", value: `${countText(never)} 条`, color: inkOf(p, 1) },
-      { name: "进入过上下文", value: `${countText(seen)} 条`, color: inkOf(p, 5) },
+      { name: "从未进入上下文", value: `${countText(never)} 条`, color: inkOf(p, 0) },
+      { name: "进入过上下文", value: `${countText(seen)} 条`, color: inkOf(p, 3) },
     ],
     data: {
       labels: ["从未进入上下文", "进入过上下文"],
@@ -280,7 +290,7 @@ function neverSpec(memory) {
         {
           label: "记忆",
           data: [never, seen],
-          backgroundColor: [inkOf(p, 1), inkOf(p, 5)],
+          backgroundColor: [inkOf(p, 0), inkOf(p, 3)],
           borderColor: p.surface,
           borderWidth: 2,
         },
@@ -297,31 +307,33 @@ function lagSpec(lag, limit) {
   const p = palette()
   const values = CHART_LAG_FIELDS.map((field) => numberOf(lag[field]))
   const line = numberOf(limit) ?? 0
-  const known = values.filter((value) => value !== null)
-  const peak = known.reduce((most, value) => (value > most ? value : most), line)
+  const peak = values.reduce((most, value) => (value !== null && value > most ? value : most), 0)
+  const range = niceMax(peak)
+  const inRange = line > 0 && line <= range
+  const datasets = [
+    { type: "bar", label: "卡顿", data: values, backgroundColor: inkOf(p, 0), borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
+  ]
+  if (inRange) {
+    datasets.push({ type: "line", label: "阈值", data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false })
+  }
+  const beyond = inRange ? "" : `（在 ${millisText(range)} 量程之外）`
   return {
     type: "bar",
     size: "mid",
     title: "事件循环卡顿分位 vs 阈值",
-    label: `条形图：卡顿分位 ${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，阈值 ${millisText(line)}`,
+    label: `条形图：卡顿分位 ${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，量程 0 到 ${millisText(range)}，阈值 ${millisText(line)}${beyond}`,
     legend: [
-      ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: inkOf(p, 1) })),
-      { name: "阈值", value: millisText(line), shape: "rule", color: p.accent },
+      ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: inkOf(p, 0) })),
+      { name: "阈值", value: `${millisText(line)}${beyond}`, shape: "rule", color: p.accent },
     ],
-    data: {
-      labels: CHART_LAG_NAMES,
-      datasets: [
-        { type: "bar", label: "卡顿", data: values, backgroundColor: inkOf(p, 1), borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
-        { type: "line", label: "阈值", data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false },
-      ],
-    },
+    data: { labels: CHART_LAG_NAMES, datasets },
     options: {
       ...baseOptions(p, {
         label: (item) => (item.dataset.type === "line" ? `阈值 ${millisText(line)}` : `${millisText(item.parsed.x)}`),
       }),
       indexAxis: "y",
       scales: {
-        x: { ...valueAxis(p, CHART_MILLIS, (value) => millisText(value)), suggestedMax: peak },
+        x: { ...valueAxis(p, CHART_MILLIS, (value) => millisText(value)), suggestedMax: range },
         y: nameAxis(p),
       },
     },
@@ -346,16 +358,16 @@ function dreamSpec(runs) {
     title: `最近 ${runs.length} 次做梦耗时`,
     label: `柱状图：最近 ${runs.length} 次做梦耗时，最长 ${longest} 秒，失败 ${failures} 次`,
     legend: [
-      { name: "正常", value: `${runs.length - failures} 次`, color: inkOf(p, 1) },
+      { name: "正常", value: `${runs.length - failures} 次`, color: inkOf(p, 0) },
       { name: "失败", value: `${failures} 次`, color: p.accent },
     ],
     data: {
-      labels: runs.map((run) => clockOf(run.startedAt)),
+      labels: runs.map((run) => dayClockOf(run.startedAt)),
       datasets: [
         {
           label: CHART_SECONDS,
           data: seconds,
-          backgroundColor: failed.map((isFailed) => (isFailed ? p.accent : inkOf(p, 1))),
+          backgroundColor: failed.map((isFailed) => (isFailed ? p.accent : inkOf(p, 0))),
           borderRadius: CHART_RADIUS,
           maxBarThickness: CHART_BAR_MAX,
         },
@@ -371,7 +383,7 @@ function dreamSpec(runs) {
         x: {
           grid: { display: false },
           border: { color: p.grid },
-          ticks: { color: p.axis, autoSkip: true, maxTicksLimit: CHART_TICK_MAX, maxRotation: 0 },
+          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(runs.length, CHART_LABEL_MAX_DREAM, (at) => dayClockOf(runs[at]?.startedAt)) },
           title: axisTitle(p, CHART_RUNS),
         },
         y: valueAxis(p, CHART_SECONDS, (value) => `${value}`),
@@ -382,6 +394,7 @@ function dreamSpec(runs) {
 
 function centerOf(center) {
   const box = el("div", "observe-chart-center")
+  box.setAttribute("aria-hidden", "true")
   box.append(el("span", "observe-chart-center-value is-mono", center.value))
   if (typeof center.label === "string") box.append(el("span", "observe-chart-center-label is-mono", center.label))
   return box

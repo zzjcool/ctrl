@@ -16,6 +16,7 @@ import {
   spanPercent,
   formatMetric,
   metricKindOf,
+  metricUnitOf,
   metricPairText,
 } from "./format.js"
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
@@ -98,14 +99,21 @@ function rowLevel(item) {
   return "ok"
 }
 
+function marginAmount(room, kind, unit) {
+  if (kind === "ratio") return `${(Math.abs(room) * 100).toFixed(1)} 个百分点`
+  const amount = formatMetric(Math.abs(room), kind)
+  return unit === "" ? amount : `${amount} ${unit}`
+}
+
 function marginText(item) {
   const value = numberOf(item.value)
   const threshold = numberOf(item.threshold)
   if (value === null || threshold === null) return null
   const kind = metricKindOf(item.metric)
+  if (threshold === 0) return `阈值就是 0，当前 ${formatMetric(value, kind)}`
   const room = item.direction === "below" ? value - threshold : threshold - value
-  const amount = kind === "ratio" ? `${(Math.abs(room) * 100).toFixed(1)} 个百分点` : formatMetric(Math.abs(room), kind)
   if (Math.abs(room) < 1e-9) return "正好在阈值上"
+  const amount = marginAmount(room, kind, metricUnitOf(item.metric))
   return room > 0 ? `余量 ${amount}` : `超出 ${amount}`
 }
 
@@ -166,16 +174,20 @@ function renderCost(cost) {
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))
 }
 
-function distributionPart(name, entries) {
+function distributionPart(name, entries, options) {
+  const share = options === undefined || options.share !== false
   const total = entries.reduce((sum, entry) => sum + (numberOf(entry.count) ?? 0), 0)
   const row = el("div", "observe-dist")
-  row.append(el("span", "observe-dist-name", name), el("span", "observe-dist-total is-mono", countText(total)))
+  row.append(el("span", "observe-dist-name", name))
+  if (share) row.append(el("span", "observe-dist-total is-mono", countText(total)))
   const list = el("div", "observe-dist-list")
   for (const entry of entries) {
     const item = el("span", "observe-dist-item")
     if ((numberOf(entry.count) ?? 0) === 0) item.dataset.zero = "true"
-    item.title = `${entry.key} ${countText(entry.count)} · ${sharePercent(entry.count, total)}%`
-    item.append(el("span", "observe-dist-key", entry.key), el("span", "observe-dist-count is-mono", countText(entry.count)))
+    if (entry.level !== undefined) item.dataset.level = entry.level
+    const count = countText(entry.count)
+    item.title = share ? `${entry.key} ${count} · ${sharePercent(entry.count, total)}%` : `${entry.key} ${count}`
+    item.append(el("span", "observe-dist-key", entry.key), el("span", "observe-dist-count is-mono", count))
     list.append(item)
   }
   row.append(list)
@@ -184,25 +196,14 @@ function distributionPart(name, entries) {
 
 function funnelParts(pump) {
   if (pump === null) return []
-  const steps = [
-    ["ready", pump.ready],
-    ["pumpable", pump.pumpable],
-    ["pumped", pump.pumped],
-    ["workersStarted", pump.workersStarted],
-  ]
-  let peak = 0
-  for (const [, value] of steps) peak = Math.max(peak, value ?? 0)
-  if (peak <= 0) peak = 1
   const broken = pump.ready !== null && pump.ready > 0 && pump.pumpable === 0
-  return steps.map(([name, value], index) =>
-    dataRow({
-      label: name,
-      value: countText(value),
-      visual: fillBar({ percent: Math.round(spanPercent(value, peak)) }),
-      labelSize: "long",
-      level: broken && index === 1 ? "fail" : undefined,
-    }),
-  )
+  const steps = [
+    { key: "ready", count: pump.ready },
+    { key: "pumpable", count: pump.pumpable, level: broken ? "fail" : undefined },
+    { key: "pumped", count: pump.pumped },
+    { key: "workersStarted", count: pump.workersStarted },
+  ]
+  return [distributionPart("泵", steps, { share: false })]
 }
 
 function pumpFlagText(pump) {
@@ -321,7 +322,7 @@ function opParts(slow) {
     .sort((left, right) => (numberOf(right.avgMs) ?? 0) - (numberOf(left.avgMs) ?? 0))
     .slice(0, OBSERVE_SLOW_LIMIT)
   const meta = metricRow({ cells: [metricCell("阈值", millisText(slow.thresholdMs)), metricCell("共", countText(slow.total))] })
-  return [el("p", "observe-caption", OBSERVE_SLOW_NOTE), meta, uiList({ rows: ops.map(opRow) })]
+  return [meta, uiList({ rows: ops.map(opRow) }), el("p", "observe-caption", OBSERVE_SLOW_NOTE)]
 }
 
 function readParts(reads) {

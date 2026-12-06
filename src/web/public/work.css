@@ -385,6 +385,10 @@
   color: var(--fg-faint);
 }
 
+.observe-chart[data-state="missing"] .observe-chart-plot {
+  display: none;
+}
+
 .observe-dist {
   display: flex;
   flex-wrap: wrap;
@@ -420,6 +424,15 @@
 
 .observe-dist-item[data-zero="true"] {
   opacity: 0.45;
+}
+
+.observe-dist-item[data-level="fail"] {
+  opacity: 1;
+}
+
+.observe-dist-item[data-level="fail"] .observe-dist-key,
+.observe-dist-item[data-level="fail"] .observe-dist-count {
+  color: var(--fail);
 }
 
 .observe-dist-key {

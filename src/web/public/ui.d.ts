@@ -25,8 +25,6 @@ export interface UiStatOptions {
 
 export interface UiBarOptions {
   percent: number
-  tick?: boolean
-  direction?: "above" | "below"
   tone?: string
   size?: string
   title?: string
