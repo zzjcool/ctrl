@@ -23,11 +23,11 @@ export const GC_NEW_MEMORIES_THRESHOLD = 100
 
 export const GC_MAX_INTERVAL_MS = 7 * 24 * 60 * 60_000
 
-export const GC_SIMILARITY_THRESHOLD = 0.9
+export const GC_SIMILARITY_THRESHOLD = 0.8
 
 export const GC_MIN_TOKENS = 3
 
-export const GC_CANDIDATE_LIMIT = 500
+export const GC_CANDIDATE_LIMIT = 2000
 
 export const GC_CLUSTER_LIMIT = 32
 
