@@ -487,6 +487,57 @@ test("a turn reinforces exactly the memories that reached the block, not the one
   assert.deepEqual(reinforced, [rendered], "a withheld memory was never recalled, so it must not be reinforced")
 })
 
+test("a turn that recalls the same memory on several steps reinforces it once", async () => {
+  const { session } = await newSession()
+  const hit = (): MemoryHit => ({
+    entry: {
+      id: "mem-turn",
+      seq: 0,
+      ts: "2026-11-25T00:00:00.000Z",
+      kind: "lesson",
+      text: "缓存要查实例生命周期",
+      tags: [],
+      salience: 0.8,
+    },
+    score: 5,
+    source: "memory",
+  })
+  const { llm } = scriptedLlm([
+    reply("", [{ callId: "c1", name: "recall", args: { text: "缓存" } }]),
+    reply("", [{ callId: "c2", name: "recall", args: { text: "缓存" } }]),
+    reply("answered"),
+  ])
+  const recallTool: ToolSpec = {
+    name: "recall",
+    description: "recall memory",
+    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+    execute: async (args, ctx) => ({ ok: true, output: JSON.stringify(ctx.recall?.({ text: String(args.text) }) ?? []) }),
+  }
+  const reinforced: string[][] = []
+
+  await runAgent({
+    sessionId: "main",
+    input: "缓存怎么查",
+    session,
+    llm,
+    tools: [recallTool],
+    cwd: "/w",
+    memory: {
+      remember: () => {
+        throw new Error("this turn writes no memory")
+      },
+      recall: () => [hit()],
+      reinforce: (ids) => reinforced.push([...ids]),
+    },
+  })
+
+  assert.deepEqual(
+    reinforced.flat(),
+    ["mem-turn"],
+    "three recalls inside one turn are one recalled turn for the counter, not three",
+  )
+})
+
 test("a turn stores the reasoning it answered with on that message", async () => {
   const { home, session } = await newSession()
   const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])
