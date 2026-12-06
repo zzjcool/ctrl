@@ -9,6 +9,8 @@ import { listDreamRuns } from "../../src/memory/dream.ts"
 import { edgesFor } from "../../src/memory/edges.ts"
 import {
   DREAM_RUN_KEEP,
+  GC_CURSOR,
+  GC_CANDIDATE_LIMIT,
   GC_LAST_AT,
   GC_MAX_INTERVAL_MS,
   GC_MEMORIES_SINCE,
@@ -17,6 +19,7 @@ import {
   clusterKeeper,
   gcGate,
   gcWatermarks,
+  liveMemories,
   memoryClusters,
   maybeRunGc,
   memoryTokens,
@@ -347,6 +350,111 @@ test("a collection never changes the nine keys a dream run reports", async () =>
       "toSeq",
     ])
     assert.equal(listMemories(db).length, 0)
+  } finally {
+    db.close()
+  }
+})
+
+function seedMemories(db: DatabaseSync, count: number): string[] {
+  const ids: string[] = []
+  for (let index = 0; index < count; index += 1) {
+    const id = `mem-${String(index).padStart(5, "0")}`
+    addMemory(db, { id, text: `游标轮转采集第 ${index} 条记忆，只此一份`, kind: "fact" })
+    ids.push(id)
+  }
+  return ids
+}
+
+test("the collection cursor walks the whole table instead of the newest page", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ids = seedMemories(db, 1500)
+    const pages: string[][] = []
+    let after: string | undefined
+    for (let round = 0; round < 3; round += 1) {
+      const page = liveMemories(db, { ...(after !== undefined ? { after } : {}), limit: 500 })
+      assert.equal(page.length, 500, `round ${round + 1} returns a full page`)
+      pages.push(page.map((row) => row.id))
+      after = page.at(-1)?.id
+    }
+    assert.deepEqual(pages[0], ids.slice(0, 500), "the first page starts at the oldest row, not the newest")
+    assert.deepEqual(pages[1], ids.slice(500, 1000), "the second page continues after the cursor")
+    assert.deepEqual(pages[2], ids.slice(1000, 1500), "the third page reaches the last row")
+    const seen = new Set(pages.flat())
+    assert.equal(seen.size, 1500, "three rounds cover the whole table without overlap")
+    assert.deepEqual([...seen].sort(), ids, "every live memory is reachable through the cursor")
+  } finally {
+    db.close()
+  }
+})
+
+test("a page that runs past the last row wraps to the front and never idles", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ids = seedMemories(db, 600)
+    const first = liveMemories(db, { limit: 500 })
+    assert.deepEqual(first.map((row) => row.id), ids.slice(0, 500))
+    const second = liveMemories(db, { after: first.at(-1)?.id, limit: 500 })
+    assert.equal(second.length, 500, "the wrapped page is still full")
+    assert.deepEqual(second.map((row) => row.id), [...ids.slice(500, 600), ...ids.slice(0, 400)])
+    const third = liveMemories(db, { after: second.at(-1)?.id, limit: 500 })
+    assert.deepEqual(
+      third.map((row) => row.id),
+      [...ids.slice(400, 600), ...ids.slice(0, 300)],
+      "the cursor keeps moving after the wrap",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("an aborted collection leaves the cursor where the last finished round left it", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ids = seedMemories(db, GC_CANDIDATE_LIMIT + 500)
+    writeMeta(db, GC_CURSOR, ids[499] as string)
+    const controller = new AbortController()
+    controller.abort()
+    const aborted = await runGc(db, { now: NOW, signal: controller.signal })
+    assert.equal(aborted.clusters, 0)
+    assert.equal(aborted.merged, 0)
+    assert.equal(readMeta(db, GC_CURSOR), ids[499], "an aborted round never advances the cursor")
+    const fullPage = liveMemories(db, { after: ids[499] as string })
+    assert.equal(fullPage.length, GC_CANDIDATE_LIMIT, "a full page needs no wrap")
+    const finished = await runGc(db, { now: NOW })
+    assert.equal(finished.merged, 0)
+    assert.equal(readMeta(db, GC_CURSOR), fullPage.at(-1)?.id, "a finished round advances the cursor to its last row")
+  } finally {
+    db.close()
+  }
+})
+
+test("the default similarity threshold catches a 0.82 near-duplicate but not a 0.78 one", () => {
+  const word = (index: number): string =>
+    `wk${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(97 + Math.floor(index / 26))}`
+  const words = (from: number, to: number): string[] =>
+    Array.from({ length: to - from }, (_, offset) => word(from + offset))
+  const nearOne = words(0, 50).join(" ")
+  const nearTwo = [...words(0, 45), ...words(50, 55)].join(" ")
+  const farOne = [...words(0, 44), ...words(100, 106)].join(" ")
+  const farTwo = [...words(0, 44), ...words(200, 206)].join(" ")
+  const similar = tokenSimilarity(memoryTokens(nearOne), memoryTokens(nearTwo))
+  const apart = tokenSimilarity(memoryTokens(farOne), memoryTokens(farTwo))
+  assert.ok(similar > 0.8 && similar < 0.9, "the pair sits between the new threshold and the old one")
+  assert.ok(apart < 0.8, "the control pair stays below the new threshold")
+  const db = openMemoryDb(":memory:")
+  try {
+    const one = addMemory(db, { text: nearOne, kind: "fact" }).memory
+    const two = addMemory(db, { text: nearTwo, kind: "fact" }).memory
+    const three = addMemory(db, { text: farOne, kind: "fact" }).memory
+    const four = addMemory(db, { text: farTwo, kind: "fact" }).memory
+    assert.equal(liveMemoryCount(db), 4)
+    assert.deepEqual(
+      memoryClusters([one, two])[0]?.map((row) => row.id).sort(),
+      [one.id, two.id].sort(),
+      "a 0.82 pair merges at the default threshold",
+    )
+    assert.deepEqual(memoryClusters([three, four]), [], "a 0.78 pair stays apart at the default threshold")
   } finally {
     db.close()
   }
