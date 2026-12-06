@@ -17,15 +17,17 @@ export const GC_MEMORIES_SINCE = META_MEMORIES_ADDED_SINCE_GC
 
 export const GC_LAST_AT = "gc_last_at"
 
+export const GC_CURSOR = "gc.cursor"
+
 export const GC_NEW_MEMORIES_THRESHOLD = 100
 
 export const GC_MAX_INTERVAL_MS = 7 * 24 * 60 * 60_000
 
-export const GC_SIMILARITY_THRESHOLD = 0.9
+export const GC_SIMILARITY_THRESHOLD = 0.8
 
 export const GC_MIN_TOKENS = 3
 
-export const GC_CANDIDATE_LIMIT = 500
+export const GC_CANDIDATE_LIMIT = 2000
 
 export const GC_CLUSTER_LIMIT = 32
 
@@ -230,12 +232,25 @@ export function clusterKeeper(cluster: MemoryRow[]): MemoryRow | undefined {
   )[0]
 }
 
-function liveMemories(db: DatabaseSync): MemoryRow[] {
+export function liveMemories(db: DatabaseSync, opts: { after?: string; limit?: number } = {}): MemoryRow[] {
+  const limit = Math.max(1, Math.floor(opts.limit ?? GC_CANDIDATE_LIMIT))
+  const after = opts.after ?? ""
   try {
+    if (after === "") {
+      const rows = db
+        .prepare("SELECT * FROM memories WHERE superseded_by IS NULL ORDER BY id ASC LIMIT ?")
+        .all(limit) as unknown[]
+      return rows.map((row) => mapRow(row))
+    }
     const rows = db
-      .prepare("SELECT * FROM memories WHERE superseded_by IS NULL ORDER BY updated_at DESC, id LIMIT ?")
-      .all(GC_CANDIDATE_LIMIT) as unknown[]
-    return rows.map((row) => mapRow(row))
+      .prepare("SELECT * FROM memories WHERE superseded_by IS NULL AND id > ? ORDER BY id ASC LIMIT ?")
+      .all(after, limit) as unknown[]
+    const remaining = limit - rows.length
+    if (remaining <= 0) return rows.map((row) => mapRow(row))
+    const wrapped = db
+      .prepare("SELECT * FROM memories WHERE superseded_by IS NULL AND id <= ? ORDER BY id ASC LIMIT ?")
+      .all(after, remaining) as unknown[]
+    return [...rows, ...wrapped].map((row) => mapRow(row))
   } catch {
     return []
   }
@@ -387,11 +402,22 @@ export function trimProfileHistory(agentHome: string, keep: number = MAX_PROFILE
   return removed
 }
 
+function gcCursor(db: DatabaseSync): string | undefined {
+  try {
+    const raw = readMeta(db, GC_CURSOR)
+    return raw !== undefined && raw !== "" ? raw : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function runGc(db: DatabaseSync, opts: GcOptions = {}): Promise<GcResult> {
   const now = opts.now ?? new Date()
   const result = idleResult(true, "forced")
   const warn = opts.warn ?? (() => undefined)
-  for (const cluster of memoryClusters(liveMemories(db), { limit: GC_CLUSTER_LIMIT })) {
+  const cursor = gcCursor(db)
+  const candidates = liveMemories(db, cursor === undefined ? {} : { after: cursor })
+  for (const cluster of memoryClusters(candidates, { limit: GC_CLUSTER_LIMIT })) {
     if (opts.signal?.aborted === true) break
     try {
       const merged = await mergeCluster(db, cluster, {
@@ -415,6 +441,8 @@ export async function runGc(db: DatabaseSync, opts: GcOptions = {}): Promise<GcR
   try {
     writeMeta(db, GC_LAST_AT, now.toISOString())
     writeMeta(db, GC_MEMORIES_SINCE, "0")
+    const next = candidates.at(-1)?.id
+    if (opts.signal?.aborted !== true && next !== undefined) writeMeta(db, GC_CURSOR, next)
   } catch (error) {
     warn(`memory gc: watermark not recorded: ${errorMessage(error)}`)
   }
