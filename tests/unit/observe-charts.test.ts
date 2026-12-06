@@ -59,8 +59,9 @@ test("the daily bars carry the dates, the calls and the one accent the last day 
   assert.deepEqual(spec.data.labels, ["11/29", "11/30"], "a date is short enough to read under a bar")
   assert.deepEqual(spec.data.datasets[0].data, [4, 8])
   assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#111111", "#0071e3"], "the last day is the accent, the rest are one ink")
-  assert.match(spec.options.scales.y.title.text, /次/, "the value axis names its unit")
-  assert.equal(spec.options.scales.x.title.text, "日期")
+  assert.equal(spec.options.scales.y.title, undefined, "no axis title: the chart title already says 每日调用次数")
+  assert.equal(spec.options.scales.y.ticks.callback(1200), "1,200 次", "the unit rides the tick label instead")
+  assert.equal(spec.options.scales.x.title, undefined, "and the date axis needs no title either: 11/29 is a date on its face")
   assert.equal(spec.options.plugins.legend.display, false, "the legend is the page's own, so it can print the numbers")
   assert.deepEqual(spec.legend.map((item: any) => item.name), ["2026-11-30", "其他天"])
   assert.deepEqual(spec.legend.map((item: any) => item.value), ["8 次", null])
@@ -107,7 +108,7 @@ test("a daily bar answers a hover with the date, the calls and the token split",
   const callbacks = spec.options.plugins.tooltip.callbacks
   assert.equal(callbacks.title([{ dataIndex: 1 }]), "2026-11-30", "the tooltip names the full date, not the short label")
   assert.equal(callbacks.label({ parsed: { y: 8 } }), "8 次", "and the count with its unit")
-  assert.deepEqual(callbacks.afterLabel({ dataIndex: 1 }), ["prompt 2.0M", "completion 500", "cached 300"], "the token split rides the same hover")
+  assert.deepEqual(callbacks.afterLabel({ dataIndex: 1 }), ["输入 prompt 2.0M", "输出 completion 500", "缓存命中 0.0%"], "the token split rides the same hover, with cached stated as a share of the input and not as a third bucket")
 })
 
 test("the kind split is a bar chart in one ink, because six readable fills do not exist", () => {
@@ -119,7 +120,9 @@ test("the kind split is a bar chart in one ink, because six readable fills do no
   assert.equal(spec.options.indexAxis, "y", "the kind names read down the side of a horizontal bar")
   assert.deepEqual(spec.data.labels, ["wake", "dream"])
   assert.deepEqual(spec.data.datasets[0].data, [4484, 2255])
-  assert.equal(spec.data.datasets[0].backgroundColor, "#111111", "one ink for every bar: the length is the encoding, not the colour")
+  const fill = spec.data.datasets[0].backgroundColor
+  assert.equal(fill({ dataIndex: 0 }), "#111111", "one ink for every bar: the length is the encoding, not the colour")
+  assert.equal(fill({ dataIndex: 1 }), "#111111", "and no bar is quiet until a reader points at a legend row")
   assert.equal(spec.options.cutout, undefined, "no doughnut, so no cutout")
   assert.deepEqual(
     spec.legend.map((item: any) => `${item.name} ${item.value}`),
@@ -135,6 +138,52 @@ test("a kind nobody called is still named, with a dash instead of a share that h
   const spec = charts.kindsSpec([{ kind: "chat", calls: 0, cacheHitRate: null }])
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["chat 0 次 · 命中 —"], "there is no total to divide by, so there is no share to print")
   assert.deepEqual(spec.data.datasets[0].data, [0])
+})
+
+test("hovering a legend row quiets every other kind and leaves the pointed one at full ink", () => {
+  const state = { index: -1 }
+  const spec = charts.kindsSpec(
+    [
+      { kind: "wake", calls: 4484, cacheHitRate: 0.8378 },
+      { kind: "dream", calls: 2255, cacheHitRate: null },
+    ],
+    state,
+  )
+  const fill = spec.data.datasets[0].backgroundColor
+  assert.equal(fill({ dataIndex: 0 }), "#111111")
+  state.index = 1
+  assert.equal(fill({ dataIndex: 1 }), "#111111", "the pointed bar keeps the ink it had")
+  assert.equal(fill({ dataIndex: 0 }), "#c7c7c7", "the rest step back to 22% of the ink over the panel, so the row a reader points at is the only dark bar")
+  state.index = -1
+  assert.equal(fill({ dataIndex: 0 }), "#111111", "and letting go restores every bar")
+})
+
+test("a legend row answers a pointer with the index it stands for, and letting go answers -1", () => {
+  const seen: number[] = []
+  const legend = charts.legendOf([{ name: "wake", value: "1 次" }, { name: "dream", value: "2 次" }], { emphasis: (index: number) => seen.push(index) })
+  const rows = legend.children as any[]
+  rows[1].handlers.get("mouseenter")[0]()
+  rows[1].handlers.get("mouseleave")[0]()
+  assert.deepEqual(seen, [1, -1], "the row names its own series and never its neighbour's")
+  assert.deepEqual(rows.map((row: any) => row.dataset.series), ["0", "1"], "every row carries the series it points at, so the wiring is visible in the markup too")
+  const plain = charts.legendOf([{ name: "wake", value: "1 次" }])
+  assert.equal((plain.children as any[])[0].handlers.get("mouseenter"), undefined, "a legend nobody asked to wire stays inert")
+})
+
+test("a chart block hands its legend the state the chart itself reads", () => {
+  let shared: any = null
+  const block = charts.chartBlock((_width: number, state: any) => {
+    shared = state
+    return charts.kindsSpec([{ kind: "wake", calls: 3, cacheHitRate: null }], state)
+  })
+  assert.equal(shared.index, -1, "the block builds one state object and passes it to the spec")
+  const legend = block.children[2]
+  const row = (legend.children as any[])[0]
+  assert.equal(typeof row.handlers.get("mouseenter")[0], "function", "the legend is wired to that same state, whether or not a chart has been drawn yet")
+  row.handlers.get("mouseenter")[0]()
+  assert.equal(shared.index, 0, "and pointing at it moves the state the next repaint reads")
+  row.handlers.get("mouseleave")[0]()
+  assert.equal(shared.index, -1, "letting go moves it back")
 })
 
 test("the never-recalled doughnut states the share in the middle and both counts in the legend", () => {
@@ -159,15 +208,16 @@ test("the latency bars stand on a log axis, because p50 and p99 are thirty four 
   assert.equal(charts.CHART_LAG_FLOOR, 0.1, "and the floor is the constant the label and the tooltip quote")
   assert.deepEqual(spec.data.datasets[0].data, [2.2, null, 73.16, 91.1], "a percentile the backend never reported stays a hole, never a zero")
   const decades = [0.1, 0.2, 0.5, 1, 2, 3, 5, 10, 20, 50, 100]
-  assert.deepEqual(
-    decades.map((value: number) => axis.ticks.callback(value)),
-    ["0.1", "", "", "1", "", "", "", "10", "", "", "100"],
-    "only the decades are labelled, so the axis reads 0.1 / 1 / 10 / 100 and not a ladder of minor ticks",
-  )
   const built = { ticks: decades.map((value: number) => ({ value })) }
   axis.afterBuildTicks(built)
   assert.deepEqual(built.ticks.map((tick: any) => tick.value), [0.1, 1, 10, 100], "the minor ticks are dropped before the axis lays them out, so the five labels never have to rotate")
-  assert.equal(axis.title.text, "毫秒（对数刻度）", "the axis says out loud that the scale is not linear")
+  assert.equal(axis.title, undefined, "no axis title: the log scale is stated in the chart title instead")
+  assert.equal(spec.title, "事件循环卡顿分位 vs 阈值 · 对数刻度", "which is where a reader learns the axis is not linear")
+  assert.deepEqual(
+    decades.map((value: number) => axis.ticks.callback(value)),
+    ["0.1ms", "", "", "1ms", "", "", "", "10ms", "", "", "100ms"],
+    "the decades are the only labels, and every label carries its own unit instead of an axis title",
+  )
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["p50 2ms", "p95 —", "p99 73ms", "最大 91ms", "阈值 500ms（在 100ms 量程之外）"], "the threshold says where it went instead of vanishing")
   assert.equal(spec.data.datasets.length, 1, "a 500ms threshold above the 100ms ceiling is not drawn inside the range")
   assert.match(spec.label, /横轴毫秒对数刻度 0.1ms 到 100ms/, "the spoken label carries the same scale")
@@ -228,7 +278,9 @@ test("the dream chart counts seconds, marks a failed run in the second series co
   assert.deepEqual(spec.legend.map((item: any) => item.color), ["#0072B2", "#C65100"], "and the legend swatches are the same two colours the bars are")
   assert.deepEqual(spec.data.labels, ["12/05 17:42", "12/04 17:41"], "a run is named by its day and its clock, because ten runs can cross midnight")
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["正常 1 次", "失败 1 次"])
-  assert.equal(spec.options.scales.y.title.text, "耗时（秒）")
+  assert.equal(spec.options.scales.y.title, undefined, "seconds ride the tick labels, not an axis title")
+  assert.equal(spec.options.scales.y.ticks.callback(9), "9s")
+  assert.equal(spec.title, "最近 2 次做梦耗时 · 左新右旧", "the axis title that said the runs run right to oldest now lives in the chart title")
   assert.equal(spec.options.scales.x.ticks.callback(spec.data.labels[1], 1), "12/04 17:41", "the newest run keeps its label")
   assert.equal(spec.options.plugins.tooltip.callbacks.label({ parsed: { y: 10.5 } }), "10.5 秒")
   assert.deepEqual(spec.options.plugins.tooltip.callbacks.afterLabel({ dataIndex: 1 }), ["新增 3 · 合并 0 · 替代 1 · 教训 2", "llm 429"])
@@ -242,7 +294,7 @@ test("a chart block is one canvas with a spoken label, its own title and a legen
   assert.equal(canvas.tagName, "CANVAS")
   assert.equal(canvas.getAttribute("role"), "img", "a canvas is one image, so a screen reader reads one sentence instead of a string of axis digits")
   assert.match(String(canvas.getAttribute("aria-label")), /p50 2ms/)
-  assert.equal(block.children[0].textContent, "事件循环卡顿分位 vs 阈值", "the chart says what it is")
+  assert.equal(block.children[0].textContent, "事件循环卡顿分位 vs 阈值 · 对数刻度", "the chart says what it is, and that its axis is logarithmic")
   const legend = block.children[2]
   assert.equal(legend.className, "observe-legend")
   assert.equal(legend.children.length, 5, "every percentile and the threshold")

@@ -25,15 +25,15 @@ const CHART_LABEL_STAMP = 68
 const CHART_AXIS_GUTTER = 40
 const CHART_BAR_MAX = 22
 const CHART_CUTOUT_RING = "72%"
-const CHART_CALLS = "调用次数（次）"
-const CHART_DAYS = "每日调用次数（次）"
-const CHART_DATE = "日期"
-const CHART_SECONDS = "耗时（秒）"
-const CHART_RUNS = "最近 → 更早"
+const CHART_CALLS = "次"
+const CHART_SECONDS = "耗时"
 const CHART_LAG_NAMES = ["p50", "p95", "p99", "最大"]
 const CHART_LAG_FIELDS = ["p50Ms", "p95Ms", "p99Ms", "maxMs"]
 const CHART_LAG_FLOOR = 0.1
-const CHART_LAG_SCALE = "毫秒（对数刻度）"
+const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
+const CHART_DREAM_DIRECTION = "左新右旧"
+const CHART_DIM = 0.22
+const CHART_TICK_MAX = 4
 
 let chartLoad = null
 let chartWatched = false
@@ -82,9 +82,10 @@ function seriesOf(p, index) {
   return p.series[index % p.series.length]
 }
 
-function legendOf(items) {
+function legendOf(items, options) {
+  const hover = options !== undefined && typeof options.emphasis === "function" ? options.emphasis : null
   const list = el("div", "observe-legend")
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const row = el("span", "observe-legend-item")
     const swatch = el("span", "observe-legend-swatch")
     if (item.shape === "rule") swatch.dataset.shape = "rule"
@@ -92,9 +93,31 @@ function legendOf(items) {
     if (typeof item.color === "string" && item.color !== "") swatch.style.background = item.color
     row.append(swatch, el("span", "observe-legend-name", item.name))
     if (item.value !== undefined && item.value !== null) row.append(el("span", "observe-legend-value is-mono", item.value))
+    if (hover !== null) {
+      row.dataset.series = String(index)
+      row.addEventListener("mouseenter", () => hover(index))
+      row.addEventListener("mouseleave", () => hover(-1))
+    }
     list.append(row)
   }
   return list
+}
+
+function channelsOf(color) {
+  const text = String(color ?? "").trim()
+  const six = /^#([0-9a-f]{6})$/iu.exec(text)
+  const three = /^#([0-9a-f]{3})$/iu.exec(text)
+  if (six !== null) return [0, 2, 4].map((offset) => Number.parseInt(six[1].slice(offset, offset + 2), 16))
+  if (three !== null) return [0, 1, 2].map((offset) => Number.parseInt(three[1].slice(offset, offset + 1).repeat(2), 16))
+  return null
+}
+
+function blended(color, surface) {
+  const ink = channelsOf(color)
+  const back = channelsOf(surface)
+  if (ink === null || back === null) return color
+  const parts = ink.map((value, index) => Math.round(value * CHART_DIM + back[index] * (1 - CHART_DIM)))
+  return `#${parts.map((value) => value.toString(16).padStart(2, "0")).join("")}`
 }
 
 function chartScript() {
@@ -153,17 +176,12 @@ function baseOptions(p, callbacks) {
   }
 }
 
-function axisTitle(p, text) {
-  return { display: true, text, color: p.axis }
-}
-
-function valueAxis(p, text, format) {
+function valueAxis(p, format, extra) {
   return {
     beginAtZero: true,
     grid: { color: p.grid },
     border: { display: false },
-    ticks: { color: p.axis, callback: format },
-    title: axisTitle(p, text),
+    ticks: { color: p.axis, callback: format, ...(extra ?? {}) },
   }
 }
 
@@ -174,10 +192,18 @@ function nameAxis(p) {
 function tokenLines(bucket) {
   if (!bucket) return []
   return [
-    `prompt ${tokenText(bucket.promptTokens)}`,
-    `completion ${tokenText(bucket.completionTokens)}`,
-    `cached ${tokenText(bucket.cachedTokens)}`,
+    `输入 prompt ${tokenText(bucket.promptTokens)}`,
+    `输出 completion ${tokenText(bucket.completionTokens)}`,
+    `缓存命中 ${ratioText(hitOf(bucket))}`,
   ]
+}
+
+function hitOf(bucket) {
+  if (!bucket) return null
+  const prompt = numberOf(bucket.promptTokens)
+  const cached = numberOf(bucket.cachedTokens)
+  if (prompt === null || cached === null || prompt <= 0) return null
+  return cached / prompt
 }
 
 function shortDay(date) {
@@ -243,20 +269,21 @@ function daySpec(days, width) {
           grid: { display: false },
           border: { color: p.grid },
           ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(days.length, tickBudget(width, CHART_LABEL_MAX, CHART_LABEL_DATE), (at) => shortDay(days[at]?.date)) },
-          title: axisTitle(p, CHART_DATE),
         },
-        y: valueAxis(p, CHART_DAYS, (value) => countText(value)),
+        y: valueAxis(p, (value) => `${countText(value)} ${CHART_CALLS}`),
       },
     },
   }
 }
 
-function kindsSpec(kinds) {
+function kindsSpec(kinds, marker) {
   const p = palette()
   const calls = kinds.map((kind) => numberOf(kind.calls) ?? 0)
   const total = calls.reduce((sum, value) => sum + value, 0)
   const names = kinds.map((kind) => (kind.kind === "" ? DASH : kind.kind))
   const ink = inkOf(p, 0)
+  const quiet = blended(ink, p.surface)
+  const markOf = () => (marker === undefined || marker === null ? -1 : marker.index)
   const withShare = (value) => (total > 0 ? ` · ${sharePercent(value, total)}%` : "")
   return {
     type: "bar",
@@ -270,7 +297,18 @@ function kindsSpec(kinds) {
     })),
     data: {
       labels: names,
-      datasets: [{ label: "调用次数", data: calls, backgroundColor: ink, borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX }],
+      datasets: [
+        {
+          label: "调用次数",
+          data: calls,
+          backgroundColor: (context) => {
+            const marked = markOf()
+            return marked >= 0 && context.dataIndex !== marked ? quiet : ink
+          },
+          borderRadius: CHART_RADIUS,
+          maxBarThickness: CHART_BAR_MAX,
+        },
+      ],
     },
     options: {
       ...baseOptions(p, {
@@ -278,7 +316,7 @@ function kindsSpec(kinds) {
         label: (item) => `${countText(item.parsed.x)} 次${withShare(item.parsed.x)} · 命中 ${ratioText(kinds[item.dataIndex]?.cacheHitRate)}`,
       }),
       indexAxis: "y",
-      scales: { x: valueAxis(p, CHART_CALLS, (value) => countText(value)), y: nameAxis(p) },
+      scales: { x: valueAxis(p, (value) => `${countText(value)} ${CHART_CALLS}`, { maxRotation: 0, maxTicksLimit: CHART_TICK_MAX }), y: nameAxis(p) },
     },
   }
 }
@@ -330,7 +368,7 @@ function isDecade(value) {
 }
 
 function decadeTick(value) {
-  return isDecade(value) ? `${numberOf(value)}` : ""
+  return isDecade(value) ? lagAxisText(value) : ""
 }
 
 function decadeOnly(axis) {
@@ -367,7 +405,7 @@ function lagSpec(lag, limit) {
   return {
     type: "bar",
     size: "mid",
-    title: "事件循环卡顿分位 vs 阈值",
+    title: CHART_LAG_TITLE,
     label: `条形图：卡顿分位，横轴毫秒对数刻度 ${floor} 到 ${ceiling}，低于 ${floor} 按 ${floor} 计，${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，阈值 ${millisText(line)}${beyond}`,
     legend: [
       ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: inkOf(p, 0) })),
@@ -393,7 +431,6 @@ function lagSpec(lag, limit) {
           border: { display: false },
           ticks: { color: p.axis, callback: decadeTick },
           afterBuildTicks: decadeOnly,
-          title: axisTitle(p, CHART_LAG_SCALE),
         },
         y: nameAxis(p),
       },
@@ -416,7 +453,7 @@ function dreamSpec(runs, width) {
   return {
     type: "bar",
     size: "mid",
-    title: `最近 ${runs.length} 次做梦耗时`,
+    title: `最近 ${runs.length} 次做梦耗时 · ${CHART_DREAM_DIRECTION}`,
     label: `柱状图：最近 ${runs.length} 次做梦耗时，最长 ${longest} 秒，失败 ${failures} 次`,
     legend: [
       { name: "正常", value: `${runs.length - failures} 次`, color: seriesOf(p, 0) },
@@ -445,9 +482,8 @@ function dreamSpec(runs, width) {
           grid: { display: false },
           border: { color: p.grid },
           ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(runs.length, tickBudget(width, CHART_LABEL_MAX_DREAM, CHART_LABEL_STAMP), (at) => dayClockOf(runs[at]?.startedAt)) },
-          title: axisTitle(p, CHART_RUNS),
         },
-        y: valueAxis(p, CHART_SECONDS, (value) => `${value}`),
+        y: valueAxis(p, (value) => `${value}s`),
       },
     },
   }
@@ -462,7 +498,8 @@ function centerOf(center) {
 }
 
 function chartBlock(make) {
-  const spec = make()
+  const marker = { index: -1 }
+  const spec = make(undefined, marker)
   const host = el("div", "observe-chart")
   host.dataset.size = typeof spec.size === "string" ? spec.size : "mid"
   host.dataset.shape = spec.type === "doughnut" ? "doughnut" : "bars"
@@ -474,9 +511,9 @@ function chartBlock(make) {
   plot.append(canvas)
   if (spec.center !== undefined && spec.center !== null) plot.append(centerOf(spec.center))
   host.append(plot)
-  if (Array.isArray(spec.legend) && spec.legend.length > 0) host.append(legendOf(spec.legend))
+  if (Array.isArray(spec.legend) && spec.legend.length > 0) host.append(legendOf(spec.legend, { emphasis: (index) => emphasize(host, index) }))
   if (typeof spec.note === "string" && spec.note !== "") host.append(el("p", "observe-chart-note", spec.note))
-  chartHosts.set(host, { make, canvas, chart: null })
+  chartHosts.set(host, { make, canvas, marker, chart: null })
   chartQueue.push(host)
   watchTheme()
   return host
@@ -492,12 +529,19 @@ function markMissing(host) {
   host.append(el("p", "observe-chart-note", CHART_MISSING_NOTE))
 }
 
+function emphasize(host, index) {
+  const entry = chartHosts.get(host)
+  if (!entry) return
+  entry.marker.index = index
+  if (entry.chart !== null) entry.chart.update("none")
+}
+
 function draw(Chart, host) {
   const entry = chartHosts.get(host)
   if (!entry) return
   if (entry.chart !== null) entry.chart.destroy()
   entry.chart = null
-  const spec = entry.make(measureOf(entry.canvas, "width"))
+  const spec = entry.make(measureOf(entry.canvas, "width"), entry.marker)
   Chart.defaults.font.size = fontSizeOf(entry.canvas)
   try {
     entry.chart = new Chart(entry.canvas, spec)
@@ -564,7 +608,7 @@ export {
   CHART_MISSING_NOTE,
   CHART_LAG_NAMES,
   CHART_LAG_FLOOR,
-  CHART_LAG_SCALE,
+  CHART_LAG_TITLE,
   palette,
   fontSizeOf,
   tickBudget,

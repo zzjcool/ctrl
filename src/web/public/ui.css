@@ -50,6 +50,10 @@
   min-width: 0;
 }
 
+.ui-stat-row[data-columns="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .ui-stat {
   display: flex;
   flex-direction: column;

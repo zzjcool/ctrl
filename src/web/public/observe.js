@@ -34,14 +34,26 @@ const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"
 const USAGE_PARTS = [
-  { tone: "a", name: "prompt", field: "promptTokens" },
-  { tone: "b", name: "completion", field: "completionTokens" },
-  { tone: "c", name: "cached", field: "cachedTokens" },
+  {
+    tone: "a",
+    name: "输入 prompt",
+    field: "promptTokens",
+    note: "发给模型的内容：对话历史、指令、工具定义",
+    short: "发给模型的内容",
+  },
+  { tone: "b", name: "输出 completion", field: "completionTokens", note: "模型生成的内容", short: "模型生成的内容" },
 ]
+const HIT_NAME = "缓存命中率"
+const HIT_NOTE = "输入中从服务商缓存读到的部分：不用重算，通常便宜得多"
+const HIT_SCOPE = "今天 / 昨天 / 近 7 天均值"
+const BUDGET_NAME = "预算"
+const BUDGET_SCOPE = "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。"
+const BUDGET_EFFECT = "后果：超过上限后调度器暂停派单，直到重置。"
+const BUDGET_RESET = "重置：每天按本地日期零点重新计数。"
 const TREND_NAME = "token"
 const TREND_SLOTS = ["今天", "昨天", "近 7 天均值"]
 const TREND_VERSUS = "今天 vs 7 日均值"
-const TREND_VERSUS_NOTE = "每种 token 的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
+const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
 const DISK_FIELDS = [
   ["memory.db", "memoryDbBytes"],
   ["store.sqlite", "storeSqliteBytes"],
@@ -62,7 +74,7 @@ function metricCell(name, value) {
 }
 
 function usageTitle(bucket) {
-  return `${countText(bucket.calls)} 次 · prompt ${tokenText(bucket.promptTokens)} · completion ${tokenText(bucket.completionTokens)} · cached ${tokenText(bucket.cachedTokens)}`
+  return `${countText(bucket.calls)} 次 · 输入 ${tokenText(bucket.promptTokens)} · 输出 ${tokenText(bucket.completionTokens)} · 缓存命中 ${ratioText(cacheRate(bucket))}`
 }
 
 function statOf(name, bucket, today) {
@@ -73,16 +85,43 @@ function statOf(name, bucket, today) {
 function tokenParts(cost) {
   const bucket = cost === null ? null : cost.today
   if (bucket === null) return []
-  const total = USAGE_PARTS.reduce((sum, part) => sum + (bucket[part.field] ?? 0), 0)
-  return USAGE_PARTS.map((part) => {
-    const value = bucket[part.field]
-    return statCard({
-      label: part.name,
-      value: tokenText(value),
-      tone: part.tone,
-      title: `${part.name} ${tokenText(value)}${total > 0 ? ` · 今日 ${sharePercent(value, total)}%` : ""}`,
-    })
+  return USAGE_PARTS.map((part) =>
+    statCard({ label: part.name, value: tokenText(bucket[part.field]), tone: part.tone, note: part.note, title: usageTitle(bucket) }),
+  )
+}
+
+function cacheRate(bucket) {
+  if (bucket === null) return null
+  const prompt = numberOf(bucket.promptTokens)
+  const cached = numberOf(bucket.cachedTokens)
+  if (prompt === null || cached === null || prompt <= 0) return null
+  const ratio = cached / prompt
+  return ratio < 0 ? 0 : ratio > 1 ? 1 : ratio
+}
+
+function hitPercent(bucket) {
+  const rate = cacheRate(bucket)
+  return rate === null ? 0 : Math.round(rate * 1000) / 10
+}
+
+function hitParts(cost) {
+  if (cost === null) return []
+  const today = cacheRate(cost.today)
+  const yesterday = cacheRate(cost.yesterday)
+  const week = cacheRate(cost.avg7d)
+  if (today === null && yesterday === null && week === null) return []
+  const row = dataRow({
+    label: HIT_NAME,
+    labelSize: "mid",
+    value: ratioText(today),
+    visual: meterBar({ percent: hitPercent(cost.today) }),
+    title: HIT_SCOPE,
   })
+  return [
+    row,
+    el("p", "observe-caption", HIT_NOTE),
+    el("p", "observe-caption", `昨天 ${ratioText(yesterday)} · 近 7 天均值 ${ratioText(week)}`),
+  ]
 }
 
 function trendValue(bucket, field) {
@@ -126,7 +165,7 @@ function trendRow(part, buckets) {
   row.dataset.tone = part.tone
   const name = el("th")
   name.setAttribute("scope", "row")
-  name.append(trendDot(), el("span", "observe-trend-name", part.name))
+  name.append(trendDot(), el("span", "observe-trend-name", part.name), el("span", "observe-trend-note", part.short))
   row.append(name)
   for (const value of [today, yesterday, average]) row.append(el("td", "is-mono", tokenText(value)))
   row.append(el("td", "is-mono", versusText(today, average)))
@@ -214,15 +253,17 @@ function dayPart(cost) {
 
 function kindsPart(cost) {
   if (cost === null || cost.byKind.length === 0) return []
-  return [chartBlock(() => kindsSpec(cost.byKind))]
+  return [chartBlock((_width, state) => kindsSpec(cost.byKind, state))]
 }
 
 function renderCost(cost) {
   const trend = trendParts(cost)
-  fill(els.observeCost, cost === null ? [] : [statOf("今天", cost.today, true), statOf("昨天", cost.yesterday, false), statOf("近 7 天均值", cost.avg7d, false)])
+  const hit = hitParts(cost)
+  fill(els.observeCost, cost === null ? [] : [statOf("今天调用", cost.today, true), statOf("昨天调用", cost.yesterday, false), statOf("近 7 天日均", cost.avg7d, false)])
   fill(els.observeTokens, tokenParts(cost))
+  fill(els.observeHit, hit)
+  if (els.observeHit) els.observeHit.hidden = hit.length === 0
   fill(els.observeTrend, trend)
-  fill(els.observeCostLegend, trend.length === 0 ? [] : [legendOf(USAGE_PARTS)])
   fill(els.observeChart, dayPart(cost))
   fill(els.observeKinds, kindsPart(cost))
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))
@@ -288,17 +329,28 @@ function pumpParts(scheduler) {
   return parts
 }
 
+function budgetSentence(limit, spent) {
+  if (limit === null || limit <= 0) return "未设上限"
+  if (spent >= limit) return `今天已用 ${countText(spent)}，超出 ${countText(spent - limit)}`
+  return `今天已用 ${countText(spent)}，还剩 ${countText(limit - spent)}`
+}
+
 function budgetParts(scheduler) {
   if (scheduler === null) return []
-  const used = sharePercent(scheduler.todayTokens, scheduler.budget)
-  const row = dataRow({
-    label: "预算",
-    value: `${tokenText(scheduler.todayTokens)} / ${tokenText(scheduler.budget)}`,
-    visual: meterBar({ percent: used, tone: used >= 100 ? "fail" : undefined }),
-    level: used >= 100 ? "fail" : undefined,
-    title: `计费 ${tokenText(scheduler.todayBillableTokens)} · 已抑制 ${countText(scheduler.suppressed)}`,
-  })
-  return [row]
+  const limit = numberOf(scheduler.budget)
+  const spent = numberOf(scheduler.todayBillableTokens) ?? 0
+  const capped = limit !== null && limit > 0
+  const over = capped && spent >= limit
+  const say = el("p", "observe-budget-say")
+  say.append(el("span", "observe-budget-name", BUDGET_NAME), el("span", null, budgetSentence(limit, spent)))
+  if (over) say.dataset.level = "over"
+  const rows = [say, meterBar({ percent: capped ? sharePercent(spent, limit) : 0, tone: over ? "fail" : undefined })]
+  for (const line of [BUDGET_SCOPE, BUDGET_EFFECT, BUDGET_RESET]) rows.push(el("p", "observe-caption", line))
+  const raw = numberOf(scheduler.todayTokens)
+  if (raw !== null && raw !== spent) {
+    rows.push(el("p", "observe-caption", `不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`))
+  }
+  return rows
 }
 
 function heartbeatParts(heartbeat) {
