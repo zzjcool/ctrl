@@ -395,7 +395,7 @@ test("a parked item is still reachable: the agent can move it out of blocked", (
     assert.deepEqual(settled[0]?.refs.map((ref) => [ref.kind, ref.met, ref.detail]), [["job", false, "exit=7"]])
     assert.deepEqual(
       FOCUS_TRANSITIONS.blocked,
-      ["doing", "dropped"],
+      ["doing", "done", "dropped"],
       "blocked is not a dead end, and a retry is the caller's way out",
     )
 

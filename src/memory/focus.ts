@@ -105,7 +105,7 @@ export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
 export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
   open: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
-  blocked: ["doing", "dropped"],
+  blocked: ["doing", "done", "dropped"],
   review: ["done", "open", "blocked"],
   done: ["open"],
   dropped: ["open"],
