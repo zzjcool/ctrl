@@ -96,6 +96,17 @@ export function zeroPromptTailNote(): PromptTailNote {
   return { bytes: 0, lines: 0, focus: 0, ids: [] }
 }
 
+export const RECALL_QUERY_PREVIEW_CHARS = 200
+
+export const RECALL_QUERY_TRUNCATION_MARK = "…(query truncated)"
+
+export function recallQueryPreview(query: string): string {
+  const points = Array.from(query)
+  if (points.length <= RECALL_QUERY_PREVIEW_CHARS) return query
+  const room = RECALL_QUERY_PREVIEW_CHARS - Array.from(RECALL_QUERY_TRUNCATION_MARK).length
+  return `${points.slice(0, Math.max(0, room)).join("")}${RECALL_QUERY_TRUNCATION_MARK}`
+}
+
 export type SessionEventType =
   | "session_created"
   | "user_message"

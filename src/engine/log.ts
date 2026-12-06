@@ -27,7 +27,7 @@ import type {
   SessionMeta,
   ToolCall,
 } from "./types.ts"
-import { zeroPromptTailNote } from "./types.ts"
+import { recallQueryPreview, zeroPromptTailNote } from "./types.ts"
 import { EventBodies, archivedAway, isLazyEvent, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
 import type { EventMetaRow } from "./event-rows.ts"
 import { timed } from "../server/slow-op.ts"
@@ -470,7 +470,7 @@ export function makeMemoryRecall(input: {
   memoryIds: string[]
   query: string
 }): EventDraft<"memory_recall"> {
-  return draft("memory_recall", input)
+  return draft("memory_recall", { memoryIds: input.memoryIds, query: recallQueryPreview(input.query) })
 }
 
 export function makeCompaction(input: {
