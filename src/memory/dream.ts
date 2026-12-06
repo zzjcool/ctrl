@@ -5,6 +5,7 @@ import { readMeta, writeMeta } from "./db.ts"
 import { charLength, clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
 import { addMemoryEdge } from "./edges.ts"
 import { writeDreamMemory } from "./dream-writes.ts"
+import { planDreamDrafts } from "./dream-drafts.ts"
 import {
   createHttpEmbedder,
   embeddingConfig,
@@ -38,6 +39,8 @@ export const DREAM_MAX_CHARS = 12_000
 export const DREAM_MAX_TOKENS = 3_000
 
 export const DREAM_EXISTING_MEMORIES = 8
+
+export { DREAM_MAX_DRAFTS_PER_RUN, DREAM_MIN_IMPORTANCE } from "./dream-drafts.ts"
 
 export const DREAM_REASONING_EFFORTS = REASONING_EFFORT_VALUES
 
@@ -208,6 +211,10 @@ export interface DreamResult {
   profileRewritten: boolean
   batchEvents: number
   lessons: number
+
+  candidates?: number
+  filtered?: number
+  truncated?: number
 
   skipped?: boolean
   error?: string
@@ -471,6 +478,8 @@ export const DREAM_INSTRUCTIONS =
   "if one is now wrong, put its id in `supersedes`.\n" +
   "- `lessons` are things to do differently next time: at most 3, each at most 300 characters, written as an " +
   "instruction. Do not narrate the batch, do not restate a plain fact, drop what you are not sure about.\n" +
+  "- Most batches carry no new insight: write at most 3 memories, each something the existing memories do not " +
+  'already say, and return \"memories\":[] when nothing here is new. `importance` under 0.5 is dropped.\n' +
   "- `edges` record how memories relate: `refines` (a sharper restatement), `contradicts` (both cannot be true), " +
   "`supports` (one is evidence for the other), `derives` (one was inferred from the other), `related` (otherwise " +
   "connected). Both ends must be ids that already exist; omit ids you did not see above.\n" +
@@ -1002,11 +1011,13 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   }
 
   const sourceSeqs = [batch.fromSeq, batch.toSeq]
+  const plan = planDreamDrafts(payload.memories, (message) => warn(ctx, message))
+  Object.assign(result, { candidates: plan.candidates, filtered: plan.filtered, truncated: plan.truncated })
   const profilePlan = planProfileWrite(ctx, payload)
   try {
     ctx.db.exec("BEGIN")
     try {
-      for (const draft of payload.memories) {
+      for (const draft of plan.selected) {
         const written = writeDreamMemory(ctx.db, draft, { sourceSeqs, now: now() })
         if (written.created) result.added += 1
         else result.merged += 1
@@ -1244,7 +1255,7 @@ function recordDreamFailure(
 function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
   db.prepare(
     "INSERT OR REPLACE INTO dream_runs(id, started_at, ended_at, from_seq, to_seq, added, merged, superseded, lessons, " +
-      "summary_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+      "summary_id, candidates, written, truncated, filtered, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
   ).run(
     result.id,
     result.startedAt,
@@ -1255,6 +1266,7 @@ function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
     result.merged,
     result.superseded,
     result.lessons,
+    result.candidates ?? 0, result.added + result.merged, result.truncated ?? 0, result.filtered ?? 0,
     result.error ?? null,
   )
 }
@@ -1289,6 +1301,10 @@ export interface DreamRunRow {
   merged: number
   superseded: number
   lessons: number
+  candidates: number
+  written: number
+  truncated: number
+  filtered: number
   error?: string
 }
 
@@ -1314,6 +1330,8 @@ export function listDreamRuns(db: DatabaseSync, opts: { limit?: number } = {}): 
       merged: number(row.merged) ?? 0,
       superseded: number(row.superseded) ?? 0,
       lessons: number(row.lessons) ?? 0,
+      candidates: number(row.candidates) ?? 0, written: number(row.written) ?? 0,
+      truncated: number(row.truncated) ?? 0, filtered: number(row.filtered) ?? 0,
       ...(text(row.error) !== undefined ? { error: text(row.error) as string } : {}),
     }
   })

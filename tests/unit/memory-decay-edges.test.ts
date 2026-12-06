@@ -223,7 +223,25 @@ test("runDream writes edges in the same transaction and a supersede leaves a ref
     )
 
     const runs = listDreamRuns(db)
-    assert.equal(Object.keys(runs[0] ?? {}).length, 9, "DreamRunRow stays exactly nine keys")
+    assert.deepEqual(
+      Object.keys(runs[0] ?? {}).sort(),
+      [
+        "added",
+        "candidates",
+        "endedAt",
+        "filtered",
+        "fromSeq",
+        "id",
+        "lessons",
+        "merged",
+        "startedAt",
+        "superseded",
+        "toSeq",
+        "truncated",
+        "written",
+      ],
+      "DreamRunRow keeps its exact key set",
+    )
   } finally {
     db.close()
   }
