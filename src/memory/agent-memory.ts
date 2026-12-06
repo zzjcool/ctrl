@@ -141,7 +141,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
       const at = now()
       const limit = Math.max(1, Math.min(query.limit ?? defaultLimit, 100))
       const scored = searchMemoriesScored(db, query.text, {
-        limit: limit * 3,
+        limit: limit * 5,
         ...(query.includeSuperseded === true ? { includeSuperseded: true } : {}),
         ...(opts.embedder !== undefined ? { embedder: opts.embedder } : {}),
         now: at,
