@@ -10,6 +10,7 @@ import {
 import type { Question } from "./questions.ts"
 import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import { focusKeySlug } from "./focus-key.ts"
+import { questionTitle, ticketTitle } from "./focus-title.ts"
 import {
   blockedByJson,
   evidenceJson,
@@ -427,6 +428,7 @@ export function openDispatchTicket(db: DatabaseSync, input: OpenTicketInput): Fo
   return upsertFocus(db, {
     id: input.id ?? newFocusId(now),
     text: text === "" ? "派单" : text,
+    title: ticketTitle(input.task),
     state: "doing",
     source: input.source,
     ...(input.key === undefined ? {} : { key: input.key }),
@@ -897,6 +899,7 @@ export function openQuestionTicket(db: DatabaseSync, question: Question, now: Da
   try {
     return upsertFocus(db, {
       text: questionFocusText(question.text),
+      title: questionTitle(question.text),
       kind: "decision",
       accept: QUESTION_FOCUS_ACCEPT,
       state: "blocked",
