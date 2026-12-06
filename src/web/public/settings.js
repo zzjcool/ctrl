@@ -512,6 +512,10 @@ let settingsRailBlock = ""
 
 let settingsRailBound = false
 
+function settingsRailPhone() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches
+}
+
 function settingsRailTabs() {
   const rail = els.settingsRail
   if (!rail || typeof rail.querySelectorAll !== "function") return []
@@ -520,7 +524,7 @@ function settingsRailTabs() {
 
 function settingsRailApply() {
   const rail = els.settingsRail
-  if (rail) rail.classList.toggle("is-open", settingsRailOpen)
+  if (rail) rail.classList.toggle("is-open", settingsRailOpen && !settingsRailPhone())
   const expand = els.settingsRailExpand
   if (expand) {
     expand.setAttribute("aria-expanded", settingsRailOpen ? "true" : "false")
@@ -550,7 +554,7 @@ function settingsRailSelect(block) {
 }
 
 function settingsRailToggle(open) {
-  settingsRailOpen = open === undefined ? !settingsRailOpen : open === true
+  settingsRailOpen = settingsRailPhone() ? false : open === undefined ? !settingsRailOpen : open === true
   settingsRailApply()
 }
 
