@@ -123,12 +123,12 @@ test("near-duplicate memories of one kind are clustered by tokens, not by chance
 
   const db = openMemoryDb(":memory:")
   try {
-    const same = addMemory(db, { text: "窗口压缩在每轮开始前做并保留摘要", kind: "fact" }).memory
+    const same = addMemory(db, { text: "窗口压缩在每轮开始前做并保留摘要", kind: "fact", importance: 0.96 }).memory
     const clone = addMemory(db, { text: "窗口压缩在每轮开始前做并保留摘要本", kind: "fact" }).memory
     const other = addMemory(db, { text: "部署走 CI 流水线", kind: "fact" }).memory
     const otherKind = addMemory(db, { text: "窗口压缩在每轮开始前做并保留摘要本子", kind: "decision" }).memory
 
-    assert.equal(liveMemoryCount(db), 4, "four distinct rows")
+    assert.equal(liveMemoryCount(db), 4, "four distinct rows — the near-perfect one is left for gc")
     const clusters = memoryClusters([same, clone, other, otherKind])
     assert.equal(clusters.length, 1, "only the similar pair of one kind clusters")
     assert.deepEqual(clusters[0]?.map((row) => row.id).sort(), [same.id, clone.id].sort())
@@ -146,14 +146,14 @@ test("a collection supersedes the near-duplicates, writes a refines edge and del
     const older = addMemory(db, {
       text: "窗口压缩在每轮开始前做并保留摘要",
       kind: "fact",
-      importance: 0.4,
+      importance: 0.96,
       tags: ["memory"],
       now: new Date(NOW.getTime() - 2 * DAY),
     }).memory
     const newer = addMemory(db, {
       text: "窗口压缩在每轮开始前做并保留摘要本",
       kind: "fact",
-      importance: 0.9,
+      importance: 0.97,
       tags: ["memory"],
       now: new Date(NOW.getTime() - DAY),
     }).memory
@@ -193,9 +193,10 @@ test("a collection supersedes the near-duplicates, writes a refines edge and del
 test("an optional model call can sharpen the merged sentence, and a bad answer is ignored", async () => {
   const db = openMemoryDb(":memory:")
   try {
-    const first = addMemory(db, { text: "the build box runs go and keeps a warm cache", kind: "fact", importance: 0.4 }).memory
-    const second = addMemory(db, { text: "the build box runs go and keeps a warm cache directory", kind: "fact", importance: 0.8 }).memory
+    const first = addMemory(db, { text: "the build box runs go and keeps a warm cache", kind: "fact", importance: 0.96 }).memory
+    const second = addMemory(db, { text: "the build box runs go and keeps a warm cache directory", kind: "fact", importance: 0.97 }).memory
     assert.notEqual(first.id, second.id)
+    assert.equal(getMemory(db, first.id)?.supersededBy, undefined, "the write path leaves a near-perfect row for gc")
 
     const prompts: string[] = []
     const llm: GcLlm = {
