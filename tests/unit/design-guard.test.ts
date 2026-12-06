@@ -1123,11 +1123,11 @@ test("every token stylesheet declares the variables it references, in all three 
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("the accent token DESIGN.md names carries its documented value in all three palettes", () => {
+test("the default palette's accent is candy, in all three of its blocks", () => {
   const palettes = declaredTokens(requirePublic("styles.css"))
-  assert.equal(palettes.light.get("--accent"), "#0071e3", "the light accent is DESIGN.md §7's #0071E3")
-  assert.equal(palettes["system dark"].get("--accent"), "#0a84ff", "the system dark accent is DESIGN.md §7's #0A84FF")
-  assert.equal(palettes["pinned dark"].get("--accent"), "#0a84ff", "the pinned dark accent is DESIGN.md §7's #0A84FF")
+  assert.equal(palettes.light.get("--accent"), "#CC4929", "the light accent is candy's #CC4929")
+  assert.equal(palettes["system dark"].get("--accent"), "#F2734F", "the system dark accent is candy's #F2734F")
+  assert.equal(palettes["pinned dark"].get("--accent"), "#F2734F", "the pinned dark accent is candy's #F2734F")
 })
 
 test("a var() no palette declares is reported once, with its use count and its first line", () => {

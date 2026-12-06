@@ -198,8 +198,13 @@ function parseMarkup(html: string): Array<FakeEl | FakeText> {
   return roots
 }
 
+let fakeRoot: FakeEl | null = null
+
 const fakeDocument = {
   roots: [] as FakeEl[],
+  get documentElement(): FakeEl | null {
+    return fakeRoot
+  },
   createElement(tag: string): FakeEl {
     return new FakeEl(tag)
   },
@@ -320,6 +325,11 @@ interface Sandbox {
   setLight: (light: boolean) => void
   fireColorScheme: () => void
   themeListeners: () => number
+  setTokens: (next: Record<string, string>) => void
+  setTheme: (mode: "auto" | "light" | "dark") => void
+  setPalette: (name: string | null) => void
+  themeObservers: () => number
+  themeFilter: () => string[]
 }
 
 function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox {
@@ -330,7 +340,26 @@ function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox
     block = block.replace(marker, `const MERMAID_TIMEOUT_MS = ${options.timeoutMs}`)
   }
   const colorScheme = fakeColorScheme(options.light === true)
-  const fakeWindow = { ...fakeTimers, matchMedia: colorScheme.matchMedia }
+  const root = new FakeEl("html")
+  fakeRoot = root
+  const tokens: Record<string, string> = {}
+  const runs: Array<() => void> = []
+  const filters: string[][] = []
+  class FakeObserver {
+    constructor(run: () => void) {
+      runs.push(run)
+    }
+
+    observe(_target: unknown, records: { attributeFilter?: string[] } = {}): void {
+      filters.push(records.attributeFilter ?? [])
+    }
+  }
+  const fakeWindow = {
+    ...fakeTimers,
+    matchMedia: colorScheme.matchMedia,
+    MutationObserver: FakeObserver,
+    getComputedStyle: () => ({ getPropertyValue: (name: string) => tokens[name] ?? "" }),
+  }
   const factory = new Function(
     "document",
     "window",
@@ -338,12 +367,35 @@ function sandbox(options: { timeoutMs?: number; light?: boolean } = {}): Sandbox
     "noteSkeleton",
     `${block}\nreturn { classifyMermaidError, mermaidOfflineNote, mermaidPaint, setDownload: (fn) => { mermaidDownload = fn }, loadFailed: () => mermaidLoadFailed, theme: () => mermaidTheme() }`,
   )
-  const made = factory(fakeDocument, fakeWindow, realEl, realNoteSkeleton) as Omit<Sandbox, "setLight" | "fireColorScheme" | "themeListeners">
+  const made = factory(fakeDocument, fakeWindow, realEl, realNoteSkeleton) as Omit<
+    Sandbox,
+    "setLight" | "fireColorScheme" | "themeListeners" | "setTokens" | "setTheme" | "setPalette" | "themeObservers" | "themeFilter"
+  >
+  const settle = (): void => {
+    for (const run of runs) run()
+  }
   return {
     ...made,
     setLight: colorScheme.setLight,
     fireColorScheme: colorScheme.fire,
     themeListeners: colorScheme.listeners,
+    setTokens(next: Record<string, string>): void {
+      for (const key of Object.keys(tokens)) delete tokens[key]
+      Object.assign(tokens, next)
+    },
+    setTheme(mode: "auto" | "light" | "dark"): void {
+      root.setAttribute("data-theme-mode", mode)
+      if (mode === "auto") root.removeAttribute("data-theme")
+      else root.setAttribute("data-theme", mode)
+      settle()
+    },
+    setPalette(name: string | null): void {
+      if (name === null) root.removeAttribute("data-palette")
+      else root.setAttribute("data-palette", name)
+      settle()
+    },
+    themeObservers: () => runs.length,
+    themeFilter: () => filters[0] ?? [],
   }
 }
 
@@ -781,41 +833,169 @@ test("the theme choice never loosens the strict security level", async () => {
     assert.equal(config.securityLevel, "strict", `light=${String(light)}`)
     assert.equal(config.startOnLoad, false, `light=${String(light)}`)
     assert.equal(config.fontFamily, "inherit", `light=${String(light)}`)
-    assert.equal(Object.keys(config).sort().join(","), "fontFamily,securityLevel,startOnLoad,theme")
+    assert.equal(
+      Object.keys(config).sort().join(","),
+      "fontFamily,securityLevel,startOnLoad,theme",
+      "a page with no tokens configures the theme alone",
+    )
   }
+
+  const box = sandbox({ light: false })
+  const spy = configsOf()
+  box.setTokens({ "--panel-2": "#101014", "--fg": "#F2F2F5" })
+  box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  const config = spy.list[0] ?? {}
+  assert.equal(config.securityLevel, "strict", "a token never loosens the sandbox")
+  assert.equal(
+    Object.keys(config).sort().join(","),
+    "fontFamily,securityLevel,startOnLoad,theme,themeVariables",
+    "the diagram wears the page tokens on top of the theme",
+  )
 })
+
+function themeRecorder(): { drawn: Array<string>; library: () => unknown } {
+  const drawn: string[] = []
+  let theme = ""
+  return {
+    drawn,
+    library: (): unknown =>
+      recordingLibrary({
+        initialize(config: Record<string, unknown>): void {
+          theme = String(config.theme ?? "")
+        },
+        render: async () => {
+          drawn.push(theme)
+          return { svg: `<svg data-theme="${theme}"><text>A</text></svg>` }
+        },
+      }),
+  }
+}
 
 test("switching the color scheme draws the diagrams already on screen again", async () => {
   const box = sandbox({ light: false })
-  const drawn: string[] = []
-  let theme = ""
+  const recorder = themeRecorder()
+  box.setDownload(async () => recorder.library())
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the first draw never settled")
+  assert.deepEqual(recorder.drawn, ["dark"])
+  const before = host.querySelector("svg")
+  assert.ok(before)
+
+  box.setLight(true)
+  box.fireColorScheme()
+  await waitUntil(() => recorder.drawn.length >= 2, "a color scheme change has to redraw what is already on screen")
+
+  assert.deepEqual(recorder.drawn, ["dark", "default"])
+  assert.equal(stateOf(host), "done")
+  const after = host.querySelector("svg")
+  assert.ok(after)
+  assert.equal(after.getAttribute("data-theme"), "default")
+})
+
+test("the user's pinned theme beats the system, and pinning it again redraws what is on screen", async () => {
+  const box = sandbox({ light: true })
+  const recorder = themeRecorder()
+  box.setDownload(async () => recorder.library())
+  box.setTheme("dark")
+  assert.equal(box.theme(), "dark", "a dark pin wins on a light system")
+
+  const host = fenceHost("A-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the first draw never settled")
+  assert.deepEqual(recorder.drawn, ["dark"])
+
+  box.setLight(false)
+  box.fireColorScheme()
+  await waitUntil(() => recorder.drawn.length >= 2, "a system change still redraws what is on screen")
+  assert.deepEqual(recorder.drawn, ["dark", "dark"], "the system is not allowed to overrule the pinned choice")
+
+  box.setTheme("light")
+  await waitUntil(() => recorder.drawn.length >= 3, "a pinned switch has to redraw what is already on screen")
+  assert.deepEqual(recorder.drawn, ["dark", "dark", "default"])
+  assert.equal(box.theme(), "default")
+  assert.equal(stateOf(host), "done")
+  const after = host.querySelector("svg")
+  assert.ok(after)
+  assert.equal(after.getAttribute("data-theme"), "default")
+})
+
+test("a palette change redraws the diagrams with the tokens of the new palette", async () => {
+  const box = sandbox({ light: false })
+  const drawn: Array<Record<string, string> | undefined> = []
+  let variables: Record<string, string> | undefined
+  box.setTokens({ "--panel-2": "#101014", "--fg": "#F2F2F5" })
   box.setDownload(async () =>
     recordingLibrary({
       initialize(config: Record<string, unknown>): void {
-        theme = String(config.theme ?? "")
+        variables = config.themeVariables as Record<string, string> | undefined
       },
       render: async () => {
-        drawn.push(theme)
-        return { svg: `<svg data-theme="${theme}"><text>A</text></svg>` }
+        drawn.push(variables)
+        return { svg: "<svg><text>A</text></svg>" }
       },
     }),
   )
   const host = fenceHost("A-->B")
   box.mermaidPaint(host)
   await waitForSettled(host, "the first draw never settled")
-  assert.deepEqual(drawn, ["dark"])
-  const before = host.querySelector("svg")
-  assert.ok(before)
+  assert.equal(drawn.length, 1)
+  assert.equal(drawn[0]?.background, "#101014")
+  assert.equal(drawn[0]?.textColor, "#F2F2F5")
 
-  box.setLight(true)
-  box.fireColorScheme()
-  await waitUntil(() => drawn.length >= 2, "a color scheme change has to redraw what is already on screen")
-
-  assert.deepEqual(drawn, ["dark", "default"])
+  box.setTokens({ "--panel-2": "#1A1208", "--fg": "#FBF0E4", "--line-strong": "#4A3A28" })
+  box.setPalette("forest")
+  await waitUntil(() => drawn.length >= 2, "a palette change has to redraw what is already on screen")
+  assert.equal(drawn[1]?.background, "#1A1208", "the new surface reaches the diagram")
+  assert.equal(drawn[1]?.textColor, "#FBF0E4")
+  assert.equal(drawn[1]?.lineColor, "#4A3A28", "so does the new border")
   assert.equal(stateOf(host), "done")
-  const after = host.querySelector("svg")
-  assert.ok(after)
-  assert.equal(after.getAttribute("data-theme"), "default")
+})
+
+test("the diagram wears the page tokens and never a theme's own colors", async () => {
+  const box = sandbox({ light: false })
+  const spy = configsOf()
+  box.setTokens({ "--panel-2": "#101014", "--panel": "#17171C", "--fg": "#F2F2F5", "--line-strong": "#3A3A42" })
+  box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  assert.deepEqual(spy.list[0]?.themeVariables, {
+    background: "#101014",
+    primaryColor: "#17171C",
+    mainBkg: "#17171C",
+    primaryTextColor: "#F2F2F5",
+    textColor: "#F2F2F5",
+    titleColor: "#F2F2F5",
+    primaryBorderColor: "#3A3A42",
+    nodeBorder: "#3A3A42",
+    clusterBkg: "#101014",
+    clusterBorder: "#3A3A42",
+    lineColor: "#3A3A42",
+    edgeLabelBackground: "#101014",
+    useGradient: false,
+  })
+})
+
+test("a token that is not a color never reaches the diagram", async () => {
+  const box = sandbox({ light: false })
+  const spy = configsOf()
+  box.setTokens({ "--panel-2": "#101014", "--fg": "#000}</style><script>alert(1)</script>" })
+  box.setDownload(async () => recordingLibrary({ initialize: spy.initialize }))
+  const host = fenceHost("graph TD;\nA-->B")
+  box.mermaidPaint(host)
+  await waitForSettled(host, "the draw never settled")
+
+  const variables = (spy.list[0]?.themeVariables ?? {}) as Record<string, string>
+  assert.equal(variables.background, "#101014", "a color token still arrives")
+  assert.equal("textColor" in variables, false, "a token carrying markup is dropped, never escaped into the svg")
+  assert.equal("primaryTextColor" in variables, false)
+  assert.equal(variables.useGradient, false, "the dark theme's gradient border is off, so every border is the page's own line token")
 })
 
 test("a color scheme change leaves a diagram the parser rejected marked invalid", async () => {
@@ -857,4 +1037,19 @@ test("the color scheme listener is wired once however many diagrams render", asy
     assert.equal(stateOf(host), "done")
   }
   assert.equal(box.themeListeners(), 1, "a listener per diagram would leak")
+})
+
+test("the theme attributes are watched once, next to the system preference", async () => {
+  const box = sandbox({ light: false })
+  box.setDownload(async () => recordingLibrary({}))
+  for (const source of ["A-->B", "C-->D"]) {
+    const host = fenceHost(source)
+    box.mermaidPaint(host)
+    await waitForSettled(host, "the draw never settled")
+    assert.equal(stateOf(host), "done")
+  }
+  box.setPalette("forest")
+  assert.equal(box.themeObservers(), 1, "one observer, attached at load, whatever else renders")
+  assert.deepEqual(box.themeFilter(), ["data-theme", "data-theme-mode", "data-palette"])
+  assert.equal(box.themeListeners(), 1, "the system preference listener stays wired beside it")
 })

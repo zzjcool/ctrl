@@ -13,6 +13,9 @@ const HTML_CACHE_LIMIT = 200
 const HTML_NOTE_CLASS = "fence-note disclosure-label"
 const HTML_REFUSED_NOTE = "这个内嵌页面没有拿到沙箱，已按原文显示"
 const HTML_FRAME_CLASS = "html-frame"
+const HTML_THEME_MESSAGE = "ctrl-html-theme"
+const HTML_THEME_STYLE = "ctrl-html-theme-style"
+const HTML_THEME_ATTRIBUTES = ["data-theme", "data-theme-mode", "data-palette"]
 const HTML_EMBED_CLASS = "html-embed"
 const HTML_MEASURED = "data-html-measured"
 const HTML_FIT = "data-html-fit"
@@ -88,6 +91,11 @@ const HTML_HARNESS = [
   "  window.addEventListener(\"message\", function (event) {",
   "    var data = event.data;",
   "    if (!data || data.token !== token) return;",
+  "    if (data.type === \"__THEME__\") {",
+  "      var wear = document.getElementById(\"__STYLEID__\");",
+  "      if (wear && data.css) wear.textContent = String(data.css);",
+  "      return;",
+  "    }",
   "    if (data.type === \"__FOLLOW__\") {",
   "      try { window.location.assign(String(data.href)) } catch (error) {}",
   "      return;",
@@ -113,6 +121,7 @@ const HTML_HARNESS = [
 ].join("\n")
 
 const htmlHosts = new Map()
+const htmlWatched = new WeakSet()
 let htmlSeq = 0
 let htmlListenWindow = null
 const htmlLastHeight = new WeakMap()
@@ -135,6 +144,8 @@ function htmlHarness(token, fit) {
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
     .replace(/__FOLLOW__/g, HTML_FOLLOW_MESSAGE)
     .replace(/__REFLOW__/g, HTML_REFLOW_MESSAGE)
+    .replace(/__THEME__/g, HTML_THEME_MESSAGE)
+    .replace(/__STYLEID__/g, HTML_THEME_STYLE)
 }
 
 function htmlThemeValue(doc, name) {
@@ -148,16 +159,46 @@ function htmlThemeValue(doc, name) {
   return HTML_CSS_VALUE.test(value) ? value : ""
 }
 
-function htmlTheme(doc) {
+function htmlThemeCss(doc, withFont) {
   const parts = []
   const surface = htmlThemeValue(doc, "--panel-2")
   const ink = htmlThemeValue(doc, "--fg")
-  const font = htmlThemeValue(doc, "--font-sans")
   if (surface) parts.push(`background:${surface}`)
   if (ink) parts.push(`color:${ink}`)
-  if (font) parts.push(`font-family:${font}`)
+  if (withFont) {
+    const font = htmlThemeValue(doc, "--font-sans")
+    if (font) parts.push(`font-family:${font}`)
+  }
   if (!parts.length) return ""
-  return `<style>html{${parts.join(";")}}</style>`
+  return `html{${parts.join(";")}}`
+}
+
+function htmlTheme(doc) {
+  const css = htmlThemeCss(doc, true)
+  if (!css) return ""
+  return `<style id="${HTML_THEME_STYLE}">${css}</style>`
+}
+
+function htmlRepaint(doc) {
+  const css = htmlThemeCss(doc, false)
+  if (!css) return
+  for (const host of htmlHosts.values()) {
+    if (!host.isConnected) continue
+    const token = String(host.getAttribute(HTML_TOKEN) ?? "")
+    const target = htmlFrame(host)?.contentWindow ?? null
+    if (!token || !target || typeof target.postMessage !== "function") continue
+    target.postMessage({ type: HTML_THEME_MESSAGE, token, css }, "*")
+  }
+}
+
+function htmlWatch(doc) {
+  const view = doc?.defaultView ?? null
+  const root = doc?.documentElement ?? null
+  const Observer = view?.MutationObserver
+  if (typeof Observer !== "function" || !root || htmlWatched.has(doc)) return
+  htmlWatched.add(doc)
+  const observer = new Observer(() => htmlRepaint(doc))
+  observer.observe(root, { attributes: true, attributeFilter: HTML_THEME_ATTRIBUTES })
 }
 
 function htmlDocument(source, token, doc, fit) {
@@ -349,5 +390,6 @@ export function htmlMount(host, source, fit, limit) {
   if (htmlHosts.size > HTML_CACHE_LIMIT) htmlPrune()
   const win = htmlWindow()
   if (win) htmlListen(win)
+  htmlWatch(doc)
   return frame
 }

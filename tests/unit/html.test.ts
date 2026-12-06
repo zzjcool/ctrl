@@ -175,20 +175,40 @@ class FakeComputed {
   }
 }
 
+interface FakeWatcher {
+  run: () => void
+  target: FakeEl | null
+  options: Record<string, unknown>
+}
+
 class FakeDocument {
   drops = ""
   palette: Record<string, string> = {}
+  readonly watchers: FakeWatcher[] = []
   readonly documentElement: FakeEl
+  readonly defaultView: { getComputedStyle: (node: FakeEl) => FakeComputed; MutationObserver: unknown }
 
   constructor() {
     this.documentElement = new FakeEl("html")
     this.documentElement.ownerDocument = this
-  }
+    const watchers = this.watchers
+    const style = (): FakeComputed => new FakeComputed(this.palette)
+    class Watcher implements FakeWatcher {
+      readonly run: () => void
+      target: FakeEl | null = null
+      options: Record<string, unknown> = {}
 
-  get defaultView(): { getComputedStyle: (node: FakeEl) => FakeComputed } | undefined {
-    if (Object.keys(this.palette).length === 0) return undefined
-    const computed = new FakeComputed(this.palette)
-    return { getComputedStyle: () => computed }
+      constructor(run: () => void) {
+        this.run = run
+        watchers.push(this)
+      }
+
+      observe(target: FakeEl, options: Record<string, unknown> = {}): void {
+        this.target = target
+        this.options = options
+      }
+    }
+    this.defaultView = { getComputedStyle: style, MutationObserver: Watcher }
   }
 
   createElement(tag: string): FakeEl {
@@ -276,6 +296,14 @@ function withWindow(body: (win: FakeWindow) => void): void {
     if (had) (globalThis as { window?: unknown }).window = previous
     else delete (globalThis as { window?: unknown }).window
   }
+}
+
+function fireTheme(doc: FakeDocument, attributes: Record<string, string>): void {
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === "") doc.documentElement.removeAttribute(name)
+    else doc.documentElement.setAttribute(name, value)
+  }
+  for (const watcher of doc.watchers) watcher.run()
 }
 
 const PAYLOAD = [
@@ -373,7 +401,7 @@ test("the frame follows the parent palette and refuses a hostile token value", (
     htmlPaint(host)
     const frame = host.querySelector("iframe")
     const srcdoc = String(frame?.srcdoc ?? "")
-    assert.ok(srcdoc.includes("background:#141416"), "the page wears the fence's own surface")
+    assert.ok(srcdoc.includes('<style id="ctrl-html-theme-style">html{background:#141416'), "the colors land in a style the repaint can reach")
     assert.ok(srcdoc.includes("color:#F5F5F7"))
     assert.ok(srcdoc.includes("font-family:\"Geist\", sans-serif"))
     assert.equal(srcdoc.includes("#FFFFFF"), false)
@@ -384,6 +412,60 @@ test("the frame follows the parent palette and refuses a hostile token value", (
     const kept = String(hostile.querySelector("iframe")?.srcdoc ?? "")
     assert.equal(kept.includes("alert(1)"), false, "a palette value is a color, never markup")
     assert.equal(kept.includes("alert(2)"), false)
+  })
+})
+
+test("a theme or palette switch repaints every live frame without rebuilding one", () => {
+  withWindow(() => {
+    const rendered = render(htmlFence(PAYLOAD) + "\n\n" + htmlFence(PAYLOAD))
+    const hosts = rendered.hosts
+    assert.equal(hosts.length, 2)
+    const doc = hosts[0]?.ownerDocument as FakeDocument
+    assert.equal(doc, hosts[1]?.ownerDocument, "both frames live in one document")
+    doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7", "--font-sans": "\"Geist\", sans-serif" }
+    for (const host of hosts) htmlPaint(host)
+    const frames = hosts.map((host) => host.querySelector("iframe") as FakeEl)
+    const tokens = hosts.map((host) => String(host.getAttribute("data-html-token")))
+    const srcdocBefore = String(frames[0]?.srcdoc ?? "")
+    assert.ok(srcdocBefore.includes("background:#141416"), "the first paint carries the tokens of its moment")
+    assert.equal(doc.watchers.length, 1, "one observer per document, however many frames it holds")
+    assert.deepEqual(doc.watchers[0]?.options.attributeFilter, ["data-theme", "data-theme-mode", "data-palette"])
+    assert.equal(doc.watchers[0]?.target, doc.documentElement)
+
+    doc.palette = { "--panel-2": "#0B1F14", "--fg": "#E7F5EC", "--font-sans": "\"Geist\", sans-serif" }
+    fireTheme(doc, { "data-theme": "dark", "data-theme-mode": "dark" })
+    for (const [at, frame] of frames.entries()) {
+      assert.deepEqual(frame.contentWindow.posted, [
+        { type: "ctrl-html-theme", token: tokens[at], css: "html{background:#0B1F14;color:#E7F5EC}" },
+      ])
+    }
+    assert.equal(hosts[0]?.querySelector("iframe"), frames[0], "the frame is updated in place, never rebuilt")
+    assert.equal(String(frames[0]?.srcdoc ?? ""), srcdocBefore, "a repaint never rewrites the srcdoc the frame was born with")
+
+    doc.palette = { "--panel-2": "#101A12", "--fg": "#D8E8DB" }
+    fireTheme(doc, { "data-palette": "forest" })
+    assert.deepEqual(frames[1]?.contentWindow.posted.at(-1), {
+      type: "ctrl-html-theme",
+      token: tokens[1],
+      css: "html{background:#101A12;color:#D8E8DB}",
+    })
+
+    doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7", "--font-sans": "\"Geist\", sans-serif" }
+    fireTheme(doc, { "data-theme": "", "data-theme-mode": "auto", "data-palette": "" })
+    assert.deepEqual(frames[0]?.contentWindow.posted, [
+      { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#0B1F14;color:#E7F5EC}" },
+      { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#101A12;color:#D8E8DB}" },
+      { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#141416;color:#F5F5F7}" },
+    ])
+
+    const worn = frames.map((frame) => String((frame.contentWindow.posted.at(-1) as { css?: string }).css ?? ""))
+    assert.deepEqual(worn, ["html{background:#141416;color:#F5F5F7}", "html{background:#141416;color:#F5F5F7}"])
+    assert.equal(worn.some((css) => css.includes("font-family")), false, "a font never needs re-injecting")
+
+    const quiet = frames.map((frame) => frame.contentWindow.posted.length)
+    doc.palette = {}
+    fireTheme(doc, { "data-theme-mode": "auto" })
+    assert.deepEqual(frames.map((frame) => frame.contentWindow.posted.length), quiet, "a document with no tokens posts nothing")
   })
 })
 

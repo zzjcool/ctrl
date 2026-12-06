@@ -6,6 +6,23 @@ const MERMAID_CDN = "/vendor/mermaid/mermaid.esm.min.mjs"
 const MERMAID_TIMEOUT_MS = 5000
 const MERMAID_CACHE_MAX = 64
 const MERMAID_THEME_QUERY = "(prefers-color-scheme: light)"
+const MERMAID_THEME_ATTRIBUTES = ["data-theme", "data-theme-mode", "data-palette"]
+const MERMAID_MODE_ATTRIBUTES = ["data-theme", "data-theme-mode"]
+const MERMAID_THEME_TOKENS = [
+  ["background", "--panel-2"],
+  ["primaryColor", "--panel"],
+  ["mainBkg", "--panel"],
+  ["primaryTextColor", "--fg"],
+  ["textColor", "--fg"],
+  ["titleColor", "--fg"],
+  ["primaryBorderColor", "--line-strong"],
+  ["nodeBorder", "--line-strong"],
+  ["clusterBkg", "--panel-2"],
+  ["clusterBorder", "--line-strong"],
+  ["lineColor", "--line-strong"],
+  ["edgeLabelBackground", "--panel-2"],
+]
+const MERMAID_CSS_VALUE = /^[#A-Za-z0-9(),.%\s"'+-]{1,160}$/
 const MERMAID_SRC = "data-mermaid-src"
 const MERMAID_STATE = "data-mermaid-state"
 const MERMAID_TIMEOUT_CODE = "mermaid-load-timeout"
@@ -50,6 +67,7 @@ let mermaidLoadFailed = ""
 let mermaidDownload = (url) => import(url)
 let mermaidQueue = Promise.resolve()
 let mermaidSeq = 0
+let mermaidWatched = false
 
 const mermaidSvg = new Map()
 const mermaidBroken = new Map()
@@ -61,12 +79,64 @@ mermaidColorScheme?.addEventListener("change", () => {
   mermaidRetheme()
 })
 
+function mermaidPinnedTheme() {
+  const root = typeof document === "undefined" ? null : document.documentElement
+  if (!root || typeof root.getAttribute !== "function") return ""
+  for (const name of MERMAID_MODE_ATTRIBUTES) {
+    const value = String(root.getAttribute(name) ?? "")
+      .trim()
+      .toLowerCase()
+    if (value === "dark" || value === "light") return value
+  }
+  return ""
+}
+
 function mermaidTheme() {
+  const pinned = mermaidPinnedTheme()
+  if (pinned === "dark") return "dark"
+  if (pinned === "light") return "default"
   return window.matchMedia?.(MERMAID_THEME_QUERY)?.matches ? "default" : "dark"
 }
 
+function mermaidToken(name) {
+  const root = typeof document === "undefined" ? null : document.documentElement
+  const view = typeof window === "undefined" ? null : window
+  if (!root || !view || typeof view.getComputedStyle !== "function") return ""
+  let value = ""
+  try {
+    value = String(view.getComputedStyle(root)?.getPropertyValue(name) ?? "").trim()
+  } catch {
+    return ""
+  }
+  return MERMAID_CSS_VALUE.test(value) ? value : ""
+}
+
+function mermaidVariables() {
+  const found = {}
+  for (const [key, name] of MERMAID_THEME_TOKENS) {
+    const value = mermaidToken(name)
+    if (value) found[key] = value
+  }
+  if (Object.keys(found).length > 0) found.useGradient = false
+  return found
+}
+
+function mermaidWatch() {
+  const root = typeof document === "undefined" ? null : document.documentElement
+  const Observer = typeof window === "undefined" ? null : window.MutationObserver
+  if (mermaidWatched || typeof Observer !== "function" || !root) return
+  mermaidWatched = true
+  const observer = new Observer(() => mermaidRetheme())
+  observer.observe(root, { attributes: true, attributeFilter: MERMAID_THEME_ATTRIBUTES })
+}
+
+mermaidWatch()
+
 function mermaidConfig() {
-  return { startOnLoad: false, securityLevel: "strict", theme: mermaidTheme(), fontFamily: "inherit" }
+  const config = { startOnLoad: false, securityLevel: "strict", theme: mermaidTheme(), fontFamily: "inherit" }
+  const variables = mermaidVariables()
+  if (Object.keys(variables).length > 0) config.themeVariables = variables
+  return config
 }
 
 function mermaidRemember(cache, key, value) {
@@ -310,4 +380,4 @@ function mermaidRetheme() {
   void loaded.then(mermaidRepaintAll, () => {})
 }
 
-export { MERMAID_CDN, MERMAID_TIMEOUT_MS, MERMAID_CACHE_MAX, MERMAID_THEME_QUERY, MERMAID_SRC, MERMAID_STATE, MERMAID_TIMEOUT_CODE, MERMAID_SHAPE_CODE, MERMAID_PENDING_NOTE, MERMAID_UNAVAILABLE_NOTE, MERMAID_PARTIAL_NOTE, MERMAID_TIMEOUT_NOTE, MERMAID_INVALID_NOTE, MERMAID_EMPTY_NOTE, MERMAID_OFFLINE_CODES, MERMAID_OFFLINE_SIGNS, MERMAID_PARTIAL_SIGNS, MERMAID_PARSE_SIGNS, mermaidLoad, mermaidLoadFailed, mermaidDownload, mermaidQueue, mermaidSeq, mermaidSvg, mermaidBroken, mermaidDrawn, mermaidColorScheme, mermaidTheme, mermaidConfig, mermaidRemember, mermaidErrorText, mermaidErrorCode, classifyMermaidError, mermaidDeadlineError, mermaidShapeError, mermaidOfflineNote, mermaidLibrary, mermaidImportLibrary, mermaidSweep, mermaidDraw, mermaidMark, mermaidNote, mermaidSkeleton, mermaidSettle, mermaidDiagram, mermaidShow, mermaidRun, mermaidPaint, mermaidDrawnHosts, mermaidRepaint, mermaidRepaintAll, mermaidRetheme }
+export { MERMAID_CDN, MERMAID_TIMEOUT_MS, MERMAID_CACHE_MAX, MERMAID_THEME_QUERY, MERMAID_THEME_ATTRIBUTES, MERMAID_MODE_ATTRIBUTES, MERMAID_THEME_TOKENS, MERMAID_CSS_VALUE, MERMAID_SRC, MERMAID_STATE, MERMAID_TIMEOUT_CODE, MERMAID_SHAPE_CODE, MERMAID_PENDING_NOTE, MERMAID_UNAVAILABLE_NOTE, MERMAID_PARTIAL_NOTE, MERMAID_TIMEOUT_NOTE, MERMAID_INVALID_NOTE, MERMAID_EMPTY_NOTE, MERMAID_OFFLINE_CODES, MERMAID_OFFLINE_SIGNS, MERMAID_PARTIAL_SIGNS, MERMAID_PARSE_SIGNS, mermaidLoad, mermaidLoadFailed, mermaidDownload, mermaidQueue, mermaidSeq, mermaidWatched, mermaidSvg, mermaidBroken, mermaidDrawn, mermaidColorScheme, mermaidPinnedTheme, mermaidTheme, mermaidToken, mermaidVariables, mermaidWatch, mermaidConfig, mermaidRemember, mermaidErrorText, mermaidErrorCode, classifyMermaidError, mermaidDeadlineError, mermaidShapeError, mermaidOfflineNote, mermaidLibrary, mermaidImportLibrary, mermaidSweep, mermaidDraw, mermaidMark, mermaidNote, mermaidSkeleton, mermaidSettle, mermaidDiagram, mermaidShow, mermaidRun, mermaidPaint, mermaidDrawnHosts, mermaidRepaint, mermaidRepaintAll, mermaidRetheme }

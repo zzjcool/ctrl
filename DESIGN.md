@@ -149,7 +149,25 @@ in the commit message — do not quietly break it.
    next reconcile, so no question waits where the panel cannot draw it. A `user` ref written before
    questions existed carries no question, so it keeps its 你回答 line and offers no control.
 
-## 2. Color
+## 2. Color: five jobs, not a taste
+
+A colour token is a job before it is a value. There are five jobs, and each is measured against its
+own yardstick — the numbers are §2.9's laws, and the values they measure live in
+`src/web/public/styles.css` and `src/web/public/palettes.css` (§7), never in this file:
+
+| Layer | The job | Hue | Measured against |
+| --- | --- | --- | --- |
+| Surface 表面 | the ground content sits on | none | another ground: the page and the rail must be tellable apart, by ≥1.5% of relative luminance (§2.4) |
+| Ink 墨 | text, and nothing but text | none | the ground: strong / body / dim / muted ≥4.5:1, faint ≥3:1 (§2.9) |
+| Stroke 描边 | separation, and nothing but separation | none | no floor as a separator; a control's own outline is a 3:1 graphic; never a data value (§2.9) |
+| Accent 强调 | the one "look here" | one hue | the ground: ≥4.5:1 (§2.9) |
+| Data 数据 | encoding a number | hue is the point | ≥3:1, class pairs ΔE ≥25, sequence levels ΔE ≥25, ΔE ≥25 from Ink (§2.9) |
+
+State is not a sixth layer. Success, failure and warning never take a hue of their own: they are a
+weight, an opacity and a shape — a failure is a filled dot, a normal row is a hollow one — so a
+reader who cannot tell red from green reads the same state as everyone else. That rule is older
+than this table and it does not move; it is why `--fail` is the strongest ink of its theme rather
+than a red (§7).
 
 1. 90% of the painted area is neutral: white, black, and grays. At most 10% carries the single
    accent color, and only to mark the primary action or the one number that matters.
@@ -216,6 +234,118 @@ in the commit message — do not quietly break it.
    `localStorage` is a cache painted by `theme.js` before the stylesheet runs, the setting is the
    answer and overwrites it. Every law in §2.2 and §2.4 is measured on all four systems in both
    modes, not just on the default: a colour system does not buy an exemption from the numbers.
+   The system cannot ride inside the `theme` setting: that enum is pinned to `auto` / `light` /
+   `dark` (§8.4), so a hue stored in it would turn every depth-and-hue pair into a value of one
+   list, and a client that only understands depth would have to guess. Two axes are two settings;
+   `palette` is the second one — four values, fallback `candy`, and the two axes never overwrite
+   each other.
+   The chart module re-reads its palette through a `MutationObserver` on `<html>`, and its
+   `attributeFilter` must carry `data-palette` beside `data-theme` (and `data-theme-mode`): a canvas
+   reads its colours once per draw, so a system switch the filter does not name keeps painting the
+   old system's bars until something unrelated repaints the plot.
+7. Who may take a colour from which layer. This table is the most useful thing in the section: it
+   makes the default right, so nobody has to be told. A `✓` is a layer an element may take its
+   colour from; a `—` is a claim it may not make, and a review that sees one is looking at a
+   defect, not at a taste.
+
+   | Element | Surface | Ink | Stroke | Accent | Data |
+   | --- | --- | --- | --- | --- | --- |
+   | page, card and rail ground | ✓ | — | — | — | — |
+   | body, title, label, number | — | ✓ | — | — | — |
+   | hairline, border, the outline of a control | — | — | ✓ | — | — |
+   | primary button, the one number that matters | — | — | — | ✓ | — |
+   | one series (bars, a row, a ring) | — | — | — | — | `seq` |
+   | two or more series in one frame (stacked, grouped) | — | — | — | — | `cat` |
+   | threshold / reference line | — | — | — | ✓ | — |
+   | the plot's grid and its axis labels | — | ✓ faint | ✓ | — | — |
+   | state: success, failure, warning | — | ✓ weight, opacity, shape | — | — | — |
+
+   Two rows are worth a sentence each, because they are where this went wrong. The grid and the
+   axis labels are furniture, not data: the grid is a separator drawn inside the plot and an axis
+   label is text, so they wear Stroke and Ink faint — and because those two live in the data family
+   (`--chart-grid` and `--chart-axis` today, §2.8), the borrowing is visible instead of being a
+   mistake somebody finds later. A state is Ink and never Accent, and never Data: a red dot and a
+   green dot are two hues doing a job the shape already does, and the shape survives a reader who
+   cannot tell the two hues apart.
+8. Name the job, not the look. The names this file inherits describe appearance — `--fg`,
+   `--fg-dim`, `--line` — which is why a misuse reads as reasonable:
+
+   | Written today | What it says |
+   | --- | --- |
+   | `--chart-1: var(--fg);` | the bar is the body colour — and the line reads as fine |
+   | `--chart-5: var(--line-strong);` | data is a divider — and the line still reads as fine |
+
+   Named by job, the same two lines are wrong on sight:
+
+   | Written by job | What a review sees |
+   | --- | --- |
+   | `--data-seq: var(--ink-strong);` | a series in the text colour — wrong at a glance |
+   | `--data-cat-5: var(--stroke-strong);` | a category in a divider — the same |
+
+   The target names, family by family:
+
+   | Today | Target | Why the target is the better name |
+   | --- | --- | --- |
+   | `--fg` / `--fg-body` / `--fg-dim` / `--fg-muted` / `--fg-faint` | `--ink-strong` / `--ink-body` / `--ink-dim` / `--ink-muted` / `--ink-faint` | `fg` does not say it is for text; `ink` says nothing else may wear it, and the five rungs are ordered by strength |
+   | `--line` / `--line-strong` | `--stroke` / `--stroke-strong` | `line` collides with a chart's reference line; `stroke` says separation, and never data |
+   | `--chart-1` … `--chart-5` | `--data-seq` / `--data-seq-strong` | the ladder was ink pretending to be data, so the name now names the job: one sequence, two levels |
+   | `--series-1` … `--series-6` | `--data-cat-1` … `--data-cat-6` | `series` and `seq` both read as "sequence"; `cat` is a class, `seq` is a scale, and the two are not interchangeable |
+   | `--chart-accent` / `--chart-grid` / `--chart-axis` | `--data-ref` / `--data-grid` / `--data-axis` | the same split: a reference, a grid and an axis are three jobs |
+   | `--bg` / `--surface` / `--panel` / `--panel-2` / `--surface-soft` / `--bg-soft` | `--surface` / `--surface-soft` / `--surface-raised` | six names for three grounds, and six names invite a fourth |
+
+   The disabled ink step (`--fg-mute`) and the control outlines (`--stroke-control`,
+   `--stroke-control-disabled`) travel with the family they belong to — they are one more rung of
+   Ink and two more Strokes, not names of their own.
+
+   **This round executes no rename.** The four colour families appear 637 times across
+   `src/web/public/*.css` (372 of them in `styles.css`) when this paragraph was written, every rule
+   that consumes a token is a site that has to move with it, and the guard's rule is that a name's
+   declaration and its references move in the same commit (§7). A migration of that size is
+   scheduled on its own, with the tests as the net; smuggling it into a palette change would make
+   one review out of two. The principle is in force from now on: a new token is named for its job,
+   and a rule that borrows across layers is argued for here before it is written.
+9. The laws: measure, do not trust. Each of these is a number a test can decide, and together they
+   are what "the palette is right" means. The values are not in this file (§7); the thresholds are.
+
+   - **Ink on Surface.** strong / body / dim / muted ≥4.5:1; faint ≥3:1 — faint is the only rung
+     allowed below the text floor, which is why it carries a hint and never a value
+     (`tests/unit/button-disabled.test.ts` measures the disabled rung against the same 4.5:1, and
+     requires faint's contrast to sit under that rung's).
+   - **Data on Surface.** Every data-encoding token is ≥3:1 against the surface it is drawn on —
+     both `--surface` and `--panel`, because the one chart is drawn on both.
+   - **Classified pairs.** The fifteen pairs of `--series-1` … `--series-6` are ≥25 CIE76 ΔE apart
+     in each theme, and each carries more than 20 of Lab chroma: a grey is not a hue, and two
+     grays are not two classes.
+   - **Sequence levels.** `--chart-bar` and `--chart-bar-strong` are ≥25 ΔE apart, and every
+     data-encoding token is ≥25 ΔE away from `--fg`: a bar may never wear the colour of the
+     sentence beside it.
+   - **A stroke is never data.** No data-encoding token may take a `--line*` value, and no chart
+     token may be named after a stroke. The two furniture tokens are the written exception, and
+     only because of the row they answer in §2.7: `--chart-grid` is `--line` and `--chart-axis` is
+     `--fg-faint`. They are never handed to a series.
+   - **Both dark blocks are one palette.** The `prefers-color-scheme` block and
+     `:root[data-theme="dark"]` carry the same tokens with the same values, token for token
+     (§2.5), and every colour system's pin repeats its own media block the same way (§2.6).
+   - **The rail steps off the page.** The step is ≥1.5% of the page's relative luminance in every
+     colour system (§2.4), and `tests/unit/rail-surface.test.ts` also holds it inside a contrast
+     band in both themes, so the seam can neither vanish nor turn the rail into a card.
+
+   **One global 3:1 is the wrong yardstick for the whole page**, and this is the paragraph that
+   says why. Surfaces are measured by a share of relative luminance, not by a contrast ratio:
+   contrast is `(lighter + 0.05) / (darker + 0.05)`, and the same `0.05` is added to both ends, so
+   it dominates near black and disappears near white. Work it out on an example rather than on any
+   one palette: two grounds at luminance 0 and 0.007 are 1.14:1 apart and 0.7% apart, while two at
+   0.914 and 1.000 are 1.09:1 apart and 8.6% apart — the step twelve times larger is the smaller
+   ratio. A floor written as one number would therefore pass a dark rail one twelfth the step of a
+   light one it calls equal, which is exactly how a tinted rail dissolves into a tinted page while
+   both still read as "a few percent away". Strokes are not measured at all: a hairline separator
+   has no floor, and a 1.2:1 line is still a line. The one stroke that is not decoration is the
+   boundary of a control, which is a non-text graphic and clears 3:1
+   (`tests/unit/button-disabled-contrast.test.ts` fails a disabled outline under it).
+   Ink is text and takes the text floor; Data is a graphic and takes the graphic floor. Four jobs,
+   four yardsticks — one global number is why the old §2 could not catch the three bugs that put
+   this section here: a divider spliced into the data scale, a body ink spent on bars, and a single
+   series fixed for its hue while the shape of the problem stayed.
 
 ## 3. Type
 
@@ -227,8 +357,9 @@ in the commit message — do not quietly break it.
    `--weight-semibold` (600). It is the title of a single row — §3.4 asks the title of a region to
    be heavier and darker than the body beside it, and 18px would shout a label that shares its line
    with a 16px control. The pair is the row-title rung, not a new size.
-3. Primary text `#181818` (light) / `#F5F5F7` (dark); secondary text `#6A6A6A` (light) /
-   `#86868B` (dark). Numerals use `font-variant-numeric: tabular-nums` so counts do not jitter.
+3. Primary text is `--fg`, secondary text is `--fg-muted` — two tokens that answer the theme, so
+   the same rule holds in both (§7; the values live in the stylesheet, never here). Numerals use
+   `font-variant-numeric: tabular-nums` so counts do not jitter.
 4. Titles are heavier and darker than body. Body is lighter in weight and in color. Never the
    reverse.
 
@@ -573,20 +704,23 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--ease-out` | `cubic-bezier(0.2, 0.7, 0.3, 1)` |
 | `--font-sans` | `Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | `--font-mono` | `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace` |
-| light `--bg` / `--fg` / `--fg-muted` | `#FFFFFF` / `#181818` / `#6A6A6A` |
-| light `--line` / `--surface-soft` | `#E6E6E6` / `#F5F5F7` |
-| light `--accent` | `#0071E3` |
-| light `--chart-bar` / `--chart-bar-strong` | `#4D86D0` / `#003F7F` |
-| light `--fail` | `#000000` |
-| light `--series-1` … `--series-6` | `#0072B2` `#C65100` `#00865F` `#B25C93` `#8B5E00` `#6A4FB8` |
-| dark `--bg` / `--fg` / `--fg-muted` | `#000000` / `#F5F5F7` / `#86868B` |
-| dark `--line` / `--surface-soft` | `#2A2A2E` / `#141416` |
-| dark `--accent` | `#0A84FF` |
-| dark `--chart-bar` / `--chart-bar-strong` | `#4D8FE8` / `#A8CDFF` |
-| dark `--fail` | `#FFFFFF` |
-| dark `--series-1` … `--series-6` | `#56B4E9` `#FF8A3D` `#2FC79A` `#E58FC0` `#D8C63F` `#A98BFF` |
 | `--chart-bar` / `--chart-bar-strong` | the two levels of the one hue a single-series chart wears: every ordinary bar, and the bar that matters |
 | `--series-1` … `--series-6` | the categorical hues a chart spends only when two series share one frame (§2.2) |
+
+**No colour value is written in this file, on purpose.** Every colour token falls into one of five
+families — the surface family (the page ground, the rail ground, the card and overlay ground), the
+ink family (five rungs text may wear, plus the disabled rung), the stroke family (the hairline, its
+stronger step, the two control outlines), the accent family (`--accent`, `--accent-soft`,
+`--on-accent`) and the data family (two sequence levels, six classes, three furniture tokens) — and
+every value those families hold is in `src/web/public/styles.css` (the three blocks above) and, for
+the three non-default colour systems, in `src/web/public/palettes.css`. A hex copied into a
+document is a second source that goes stale the day a palette moves — and a palette is exactly the
+file a reader can change by picking another colour system, so the copy would be wrong by design,
+not by accident. What this file owns is the structure: which family exists, what job it has (§2.7),
+what it is called (§2.8) and the numbers it has to clear (§2.9). The values are read out of the two
+stylesheets by `tests/unit/chart-palette.test.ts` and `tests/unit/rail-surface.test.ts`, which is
+the only place a value needs to be checked. The names in the table above are the ones the
+stylesheets carry today; §2.8 is where they are headed.
 
 `--fail` is the strongest ink of its theme, not a second hue. §2.2 carries state on weight, so a
 failure reads as the darkest mark in the light palette and the brightest in the dark one, while the
@@ -1080,3 +1214,71 @@ is checked by `tests/unit/focus-visible.test.ts` and `tests/unit/agents.test.ts`
    therefore names it as the answer to one question — "is this work already open?" — instead of a
    step to take before every write. A `focus_set` that repeats the same key answers that question
    for free; a `focus_list` before each write would pay that cost twice.
+
+## 13. Charts
+
+A chart is a measurement with furniture around it, not a decoration. Its furniture comes from the
+page — the grid is a separator and the axis labels are text (§2.7) — and its colour comes from the
+data layer alone (§2.2, §2.9). Four rules, and the first decides the other three:
+
+1. **Length is the encoding, so hue is spent only when length runs out.** A single-series chart
+   wears one hue at two levels: `--chart-bar` for every bar, `--chart-bar-strong` for the one bar a
+   reader is meant to look at first. A plot whose parts share one frame — stacked, grouped, or a
+   split whose parts are the point — spends the classified family (`--series-1` … `--series-6`),
+   because there length can only carry the total. A threshold is a reference, not a class, so it
+   stays the accent, drawn as a dashed rule and named 阈值 in the legend with its own value. Six
+   hues on a plot whose bars are six lengths is decoration; one hue on a stacked bar whose segments
+   are three classes is a legend of three grey dots on a 390px phone (§2.2).
+2. **The axis carries the unit and has no title.** A tick reads `120 次`, and no rotated `次数`
+   stands over the bars: that is a second label for a fact the ticks already say, and it costs the
+   plot a band of height at 390px, where the labels are already being thinned. A property of the
+   scale is not a unit, so it stays in the title, in words — the latency chart's title is
+   `事件循环卡顿分位 vs 阈值 · 对数刻度`,
+   the dream chart's is `最近 N 次做梦耗时 · 左新右旧`. Neither is a unit, and neither can be read
+   off a number: a reader who sees `p99 1.2s` cannot tell that the axis is logarithmic, and a row of
+   bars cannot say which end is now.
+3. **The legend carries the values and sits under the plot.** Each row is a swatch, a name and the
+   number that row stands for — a count, a duration, a share — and the legend belongs under the
+   canvas it explains instead of in a corner of the page: a legend the eye has to travel to is a
+   lookup table, and a legend without numbers is a key to colours nobody asked about. Pointing at a
+   row quiets every other series and leaves that one at full colour (`emphasize` in `charts.js`), so
+   the row and the mark name each other.
+4. **A share of three or more parts is a 100% stacked bar; a pie is never right.** An angle has no
+   baseline, so two slices five points apart cannot be compared and a slice under 2% is a sliver
+   that cannot be read; a stacked bar puts every segment on one baseline, which is how every other
+   chart on this page is read, and it survives a 390px screen — a segment can be 8px wide and still
+   visible, where a sector would have to be cut out of the ring. **A ring is the one exception,
+   and only for exactly two parts when the ratio itself is the message**: `neverSpec` in
+   `charts.js` paints the recalled / never-recalled split as a doughnut with the share in the
+   middle, and that is the case a ring wins — there is nothing to compare against a baseline, the
+   centre states the number, and a two-segment bar would be a bar that says less. A pie is still
+   never built: it has no centre to carry the number. Anything with three or more parts is a
+   stacked bar, and nothing new is built as a pie.
+
+## 14. What a block says
+
+The words around a number are part of the design, and the failure is two-sided: after §1.3 removed
+the explanatory copy, a block can swing to the other end and become a wall of text that explains
+every number at once. Five rules hold both ends.
+
+1. **Standing text is a label, a value and at most one short qualifier.** A label is at most eight
+   characters, a qualifier at most ten, and everything else is folded. What a reader acts on is on
+   the screen; what a word means is one press away.
+2. **The fold is a `<details>`, and there is one per block.** Native `<details>` / `<summary>`
+   opens on a tap on a touch screen, sits in the tab order, and needs no JavaScript. It also needs
+   no icon: the browser's own triangle plus the word 说明 is the whole affordance, and an icon added
+   to say "this opens" says it twice while an icon added to say "information" says nothing (§6.2,
+   §6.3). One fold per block, not one per row — a table whose every row carries a triangle is the
+   same wall of text with a row of controls in front of it.
+3. **Nothing is hover-only.** A touch screen has no hover, so a `title` attribute may never be the
+   only way to reach a value; where a pointer does exist a hint may only repeat what is already
+   readable, in the one `@media (hover: hover) and (pointer: fine)` block §6.2 allows.
+4. **A term keeps its name, and the Chinese name comes first.** 唤醒 wake, 做梦 dream, 回合 turn,
+   子任务 worker: the Chinese word is what a reader scans, the English one is what the code, the API
+   and the log call it, so both are printed and the difference is explained in the fold. `Token` is
+   deliberately untranslated — it is the word this field uses, and a translation makes it unfindable
+   in a provider's own documentation and in the numbers this page prints.
+5. **A real identifier is not translated.** `memory.db`, `events.jsonl` and `store.sqlite` are the
+   names of files on disk; a translated one sends the reader looking for a path that does not exist.
+   They are painted in `--font-mono` so they read as a name rather than as prose, and the fold says
+   what the file is for.
