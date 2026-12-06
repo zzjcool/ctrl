@@ -99,13 +99,13 @@ test("a focus_set receipt for an item with no title names no title at all", asyn
   const db = openMemoryDb(":memory:")
   try {
     const tool = createFocusSetTool({ db })
-    const created = String((await tool.execute({ text: "只有正文" }, CONTEXT)).output)
-    const id = /^已新建：\[open\] (\S+) /u.exec(created)?.[1] as string
-    assert.equal(created, `已新建：[open] ${id} 只有正文`)
+    const legacy = writeFocus(db, { text: "只有正文", state: "open", accept: "可以开始" }).item
+    const updated = String((await tool.execute({ id: legacy.id, text: "只有正文" }, CONTEXT)).output)
+    assert.equal(updated, `[open] ${legacy.id} 只有正文`)
     for (const noise of ["undefined", "null", "title=", "「」"]) {
-      assert.equal(created.includes(noise), false, `no ${noise} in ${created}`)
+      assert.equal(updated.includes(noise), false, `no ${noise} in ${updated}`)
     }
-    const blank = String((await tool.execute({ text: "空白标题", title: "   " }, CONTEXT)).output)
+    const blank = String((await tool.execute({ id: legacy.id, title: "   " }, CONTEXT)).output)
     assert.equal(blank.includes("「"), false, "a blank title is no title, so the receipt adds nothing")
   } finally {
     db.close()
