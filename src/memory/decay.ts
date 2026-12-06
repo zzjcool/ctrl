@@ -63,6 +63,16 @@ export function activation(row: DecayInput, now: Date): number {
   return 1 + ACCESS_ACTIVATION_WEIGHT * Math.log1p(access) * (0.2 + 0.8 * freshness)
 }
 
+export function turnReinforce(memory: { reinforce?(ids: readonly string[]): void } | undefined): (ids: readonly string[]) => void {
+  const seen = new Set<string>()
+  return (ids) => {
+    const fresh = ids.filter((id) => !seen.has(id))
+    if (fresh.length === 0) return
+    for (const id of fresh) seen.add(id)
+    memory?.reinforce?.(fresh)
+  }
+}
+
 export function reinforceMemory(db: DatabaseSync, ids: readonly string[], now: Date = new Date()): number {
   const unique = [...new Set(ids.filter((id) => typeof id === "string" && id !== ""))].slice(0, MAX_REINFORCE_IDS)
   if (unique.length === 0) return 0

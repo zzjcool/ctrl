@@ -165,6 +165,52 @@ test("a two-character Chinese query finds the memory through the LIKE fallback",
   }
 })
 
+test("a skill recall fills its whole budget when the skills rank past the three-times candidate window", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    for (let index = 0; index < 30; index += 1) {
+      addMemory(db, { text: `缓存失效要查实例生命周期，事实第 ${index} 条`, kind: "fact", importance: 0.9 })
+    }
+    const skills: string[] = []
+    for (let index = 0; index < 8; index += 1) {
+      const written = addMemory(db, { text: `缓存失效要查实例生命周期，技能第 ${index} 条`, kind: "skill", importance: 0.5 })
+      skills.push(written.memory.id)
+    }
+    const memory = createSqliteAgentMemory({ db })
+
+    const hits = memory.recall({ text: "缓存失效", limit: 8, kinds: ["skill"] })
+
+    assert.deepEqual(
+      hits.map((hit) => hit.entry.id).sort(),
+      [...skills].sort(),
+      "the kind filter must see every ranked candidate, not only the first three-times window",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a memory that quotes the question never crowds the row that answers it out of the recall", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const question = "召回候选太窄要怎么放宽"
+    const quoted = addMemory(db, { text: question, kind: "fact", importance: 0.9 }).memory
+    const clean = addMemory(db, {
+      text: "召回候选太窄时先量 3x/5x/8x 各档的填满率，再决定放宽哪一档",
+      kind: "lesson",
+      importance: 0.5,
+    }).memory
+    const memory = createSqliteAgentMemory({ db })
+
+    const ids = memory.recall({ text: question, limit: 8 }).map((hit) => hit.entry.id)
+
+    assert.ok(ids.includes(quoted.id), "the row quoting the question is still a candidate")
+    assert.ok(ids.includes(clean.id), "the row that answers the question must ride along instead of being squeezed out")
+  } finally {
+    db.close()
+  }
+})
+
 test("a Chinese phrase is fanned out into terms that find the memory it covers", () => {
   const terms = searchTerms("我们上次说的那个编译很慢的问题，你还记得吗")
   assert.ok(terms.length > 3, `expected several terms, got ${JSON.stringify(terms)}`)
