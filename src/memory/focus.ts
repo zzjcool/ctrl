@@ -325,7 +325,7 @@ export interface UpsertFocusInput {
   id?: string
   text?: string
   title?: string
-  requireTitle?: boolean
+  skipTitleCheck?: boolean
   key?: string
   state?: string
   evidence?: FocusEvidence[]
@@ -1309,7 +1309,7 @@ function openFocusRow(db: DatabaseSync, args: OpenFocusRowArgs): FocusItem {
 }
 
 export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
-  return writeFocus(db, { ...input, system: true, systemReason: "focus upsert wrote the row" }).item
+  return writeFocus(db, { ...input, system: true, systemReason: "focus upsert wrote the row", skipTitleCheck: true }).item
 }
 
 export interface FocusWriteResult {
@@ -1463,7 +1463,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   if (existing === undefined && (text === undefined || text === "")) {
     throw new Error("focus needs text when the id is new")
   }
-  if (existing === undefined && input.requireTitle === true && title === undefined) {
+  if (existing === undefined && title === undefined && input.skipTitleCheck !== true) {
     throw new FocusError("missing-field", "title must be a non-empty string", "title")
   }
   const state = isFocusState(input.state) ? input.state : existing?.state ?? DEFAULT_FOCUS_STATE
@@ -1567,7 +1567,7 @@ export function blockedTicketTarget(input: {
 }
 
 export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): FocusItem {
-  return writeFocus(db, input).item
+  return writeFocus(db, { ...input, skipTitleCheck: true }).item
 }
 
 function assertFocusLanding(
