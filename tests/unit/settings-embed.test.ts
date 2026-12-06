@@ -166,6 +166,11 @@ test("the page body is the one scroll container", () => {
   const body = declarationsIn(workCss, '.work-page[data-work-page="settings"] .settings-body')
   assert.equal(body.get("overflow"), "visible", "the rows never scroll on their own inside a page")
   assert.equal(body.get("max-height"), "none", "there is no inner height cap to scroll")
+  assert.equal(
+    body.get("flex"),
+    "0 0 auto",
+    "the rows take their content height, so the about block below them is pushed down instead of being painted over by rows spilling out of a shrunk box",
+  )
   const tools = declarationsIn(workCss, '.work-page[data-work-page="settings"] .settings-tools')
   assert.match(tools.get("padding") ?? "", /^var\(--space-3\) var\(--space-4\) 0$/, "the tool row takes the column's inset, on the 4px grid")
   const panel = declarationsIn(withoutMedia(styles), ".settings-panel")
