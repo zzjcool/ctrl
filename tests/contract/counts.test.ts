@@ -8,7 +8,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
-import { createQuestion, ensureQuestionsTable } from "../../src/memory/questions.ts"
+import { createQuestion } from "../../src/memory/questions.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
@@ -55,7 +55,7 @@ function request(port: number, method: string, requestPath: string, body?: unkno
 
 const AGENT = "counts"
 
-const KEYS = ["inbox", "focus", "workers", "changes", "memories"]
+const KEYS = ["focus", "workers", "changes", "memories"]
 
 let running: RunningServer
 
@@ -131,10 +131,9 @@ after(async () => {
   await rm(repo, { recursive: true, force: true })
 })
 
-test("GET /api/counts answers the five rail numbers in one reply", async () => {
+test("GET /api/counts answers the four rail numbers in one reply", async () => {
   seed((db) => {
     createQuestion(db, { text: "先做哪一个？" })
-    createQuestion(db, { text: "这个要不要合？" })
     upsertFocus(db, { text: "收口侧栏计数", state: "open" })
     upsertFocus(db, { text: "已经放弃的那条", state: "dropped" })
     createProposal(db, { id: "prop-open-1", branch: "b1", base: "main", task: "one", status: "open" })
@@ -148,7 +147,7 @@ test("GET /api/counts answers the five rail numbers in one reply", async () => {
   const reply = await counts()
   assert.equal(reply.status, 200, reply.text)
 
-  assert.equal(reading(reply.json, "inbox").count, 2, "two questions are open")
+  assert.equal(Object.hasOwn(reply.json, "inbox"), false, "the inbox row left the rail, so the reply carries no inbox reading at all")
   assert.equal(reading(reply.json, "focus").count, 1, "the dropped focus row is not open work")
   assert.equal(reading(reply.json, "workers").count, 0, "no worker is running")
   assert.equal(reading(reply.json, "changes").count, 2, "only the open change proposals are waiting for a decision")
@@ -164,7 +163,7 @@ test("GET /api/counts answers the five rail numbers in one reply", async () => {
 test("every number arrives as a reading, never as a bare count", async () => {
   const reply = await counts()
   assert.equal(reply.status, 200, reply.text)
-  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the five rail numbers")
+  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the four rail numbers")
   for (const key of KEYS) {
     const entry = (reply.json as Record<string, unknown>)[key]
     assert.equal(typeof entry, "object", `${key} must not be a bare number: a number cannot say "I do not know"`)
@@ -179,23 +178,20 @@ test("every number arrives as a reading, never as a bare count", async () => {
 test("POST /api/counts is not taken by the GET branch", async () => {
   const reply = await counts("POST")
   assert.equal(reply.status, 405, reply.text)
-  assert.equal((reply.json as Record<string, unknown>).inbox, undefined, "a read-only reply must not answer a write")
+  assert.equal((reply.json as Record<string, unknown>).focus, undefined, "a read-only reply must not answer a write")
   assert.match(String((reply.json as Record<string, unknown>).error), /method POST not allowed/)
 })
 
-test("a source that cannot be read is unknown while the other four keep their numbers", async () => {
+test("a source that cannot be read is unknown while the other three keep their numbers", async () => {
   seed((db) => {
-    db.exec("DROP TABLE questions")
+    db.exec("DROP TABLE memories")
   })
   const reply = await counts()
   assert.equal(reply.status, 200, reply.text)
-  const inbox = reading(reply.json, "inbox")
-  assert.equal(inbox.known, false, "the questions table could not be read, so the inbox count is not known")
-  assert.equal(inbox.count, null, "an unknown count carries no number at all, so nothing can paint a 0")
-  for (const key of ["focus", "workers", "changes", "memories"]) {
+  const memories = reading(reply.json, "memories")
+  assert.equal(memories.known, false, "the memories table could not be read, so the memory count is not known")
+  assert.equal(memories.count, null, "an unknown count carries no number at all, so nothing can paint a 0")
+  for (const key of ["focus", "workers", "changes"]) {
     assert.equal(reading(reply.json, key).known, true, `${key} was still readable and must keep its number`)
   }
-  seed((db) => {
-    ensureQuestionsTable(db)
-  })
 })
