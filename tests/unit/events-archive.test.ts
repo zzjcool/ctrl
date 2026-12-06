@@ -80,6 +80,15 @@ function countEvents(file: string): number {
   return countRows(file, "events", "seq >= 0")
 }
 
+function ftsBytes(file: string): number {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    return Number(db.prepare("SELECT sum(pgsize) AS n FROM dbstat WHERE name = 'events_fts_data'").get()?.n ?? -1)
+  } finally {
+    db.close()
+  }
+}
+
 function readWatermark(file: string): number {
   const db = new DatabaseSync(file, { readOnly: true })
   try {
@@ -189,6 +198,22 @@ test("archiving moves the prefix out of both databases and keeps every field in 
   assert.equal(countRows(memoryFile, "event_chunks"), chunksBefore - report.chunks)
   assert.equal(countRows(memoryFile, "events_fts"), ftsBefore - report.chunks)
   assert.equal(readWatermark(memoryFile), total - 6)
+  cleanup()
+})
+
+test("archiving merges the dropped index pages instead of leaving them inside the trigram index", () => {
+  const home = tempHome()
+  const session = createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "m/one" })
+  for (let index = 0; index < 400; index += 1) session.appendUserMessage(`note alpha-${index} ${"y".repeat(400)}`)
+  indexed(home).close()
+  const memoryFile = memoryDbPath(home)
+  const before = ftsBytes(memoryFile)
+  const report = applyEventsArchive({ agentHome: home, policy: { keepRows: 5 } })
+  assert.equal(report.ok, true, report.error)
+  assert.ok(report.ftRows > 0)
+  const after = ftsBytes(memoryFile)
+  assert.ok(before > 0 && after > 0)
+  assert.ok(after * 4 < before, `the dropped chunks must not linger in the index: ${before} -> ${after}`)
   cleanup()
 })
 
