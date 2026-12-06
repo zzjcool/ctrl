@@ -588,7 +588,7 @@
 }
 
 .work-page[data-work-page="settings"] .settings-body {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-height: none;
   overflow: visible;
   padding: var(--space-2) var(--space-4) var(--space-6);
