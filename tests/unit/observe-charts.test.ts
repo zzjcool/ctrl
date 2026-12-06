@@ -13,6 +13,12 @@ const PALETTE: Record<string, string> = {
   "--chart-3": "#555555",
   "--chart-4": "#777777",
   "--chart-5": "#999999",
+  "--series-1": "#0072B2",
+  "--series-2": "#C65100",
+  "--series-3": "#00865F",
+  "--series-4": "#B25C93",
+  "--series-5": "#8B5E00",
+  "--series-6": "#6A4FB8",
   "--chart-accent": "#0071e3",
   "--chart-grid": "#dddddd",
   "--chart-axis": "#888888",
@@ -36,6 +42,7 @@ test("the palette is read from the stylesheet, so a theme switch is a re-read an
   const p = charts.palette()
   assert.equal(p.accent, "#0071e3", "the accent comes from --chart-accent")
   assert.deepEqual(p.ink, ["#111111", "#333333", "#555555", "#777777", "#999999"], "five ink steps, strongest first, and no sixth")
+  assert.deepEqual(p.series, ["#0072B2", "#C65100", "#00865F", "#B25C93", "#8B5E00", "#6A4FB8"], "six categorical series hues, read from the stylesheet like every other colour")
   assert.equal(p.grid, "#dddddd")
   assert.equal(p.axis, "#888888")
 
@@ -71,6 +78,28 @@ test("the day the accent names always keeps its own label, however many days the
   assert.equal(shown.length, 14, "one tick per day, most of them blank")
   assert.equal(shown[13], "12/06", "the last day carries its date, because the accent bar has no legend of its own on the axis")
   assert.deepEqual(shown.filter((text: string) => text !== ""), ["11/24", "11/26", "11/28", "11/30", "12/02", "12/04", "12/06"], "seven labels, evenly spaced, the newest on the right where the accent bar is")
+})
+
+test("a 390px plot drops labels until two of them stop touching, and never drops the newest", () => {
+  assert.equal(charts.tickBudget(undefined, 7, 32), 7, "a plot nobody measured keeps the widest budget")
+  assert.equal(charts.tickBudget(600, 7, 32), 7, "a wide plot already fits seven dates")
+  assert.equal(charts.tickBudget(300, 7, 32), 5, "a phone plot fits five dates with room between them")
+  assert.equal(charts.tickBudget(120, 7, 32), 2, "a plot narrower than its own axis still shows both ends")
+
+  const days = Array.from({ length: 14 }, (_value, index) => day(new Date(Date.UTC(2026, 10, 23 + index)).toISOString().slice(0, 10), index + 1))
+  const phone = charts.daySpec(days, 300)
+  const shown = phone.data.labels.map((label: string, index: number) => phone.options.scales.x.ticks.callback(label, index))
+  const labelled = shown.filter((text: string) => text !== "")
+  assert.ok(labelled.length <= 5, `a phone plot carried ${labelled.length} dates, and five is what fits between its gutters`)
+  assert.equal(shown[13], "12/06", "the newest day keeps its label on a phone too")
+  const gap = (300 - 40) / 13
+  assert.ok(gap * Math.ceil(14 / 5) >= 32 + 12, "the step leaves at least the label width plus the gap between two dates")
+
+  const runs = Array.from({ length: 10 }, (_value, index) => ({ startedAt: `2026-12-05T17:${String(42 - index).padStart(2, "0")}:00.000Z`, ms: 10000, added: 1, merged: 0, superseded: 0, lessons: 0, error: null }))
+  const dream = charts.dreamSpec(runs, 300)
+  const stamps = dream.data.labels.map((label: string, index: number) => dream.options.scales.x.ticks.callback(label, index)).filter((text: string) => text !== "")
+  assert.equal(stamps.length, 3, "three day-and-clock stamps fit a 390px plot; four would touch")
+  assert.equal(stamps[stamps.length - 1], dream.data.labels[9], "and the newest run is one of them")
 })
 
 test("a daily bar answers a hover with the date, the calls and the token split", () => {
@@ -111,7 +140,7 @@ test("a kind nobody called is still named, with a dash instead of a share that h
 test("the never-recalled doughnut states the share in the middle and both counts in the legend", () => {
   const spec = charts.neverSpec({ memories: 8330, neverRecalled: 7922, neverRecalledRatio: 0.951 })
   assert.deepEqual(spec.data.datasets[0].data, [7922, 408], "the slice that matters is the one the panel is named for")
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#111111", "#777777"], "two series, two readable inks: the strong one is the memory that never arrived")
+  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#0072B2", "#C65100"], "two series, two hues: the strong one is the memory that never arrived")
   assert.equal(spec.center.value, "95.1%")
   assert.equal(spec.center.label, "7,922 / 8,330")
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["从未进入上下文 7,922 条", "进入过上下文 408 条"])
@@ -142,14 +171,15 @@ test("a threshold the data crosses is drawn on the axis it shares with the perce
   assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { type: "bar" }, parsed: { x: 73.16 } }), "73ms")
 })
 
-test("the dream chart counts seconds, marks a failed run in the accent and names both in its legend", () => {
+test("the dream chart counts seconds, marks a failed run in the second series colour and names both in its legend", () => {
   const runs = [
     { startedAt: "2026-12-05T17:42:53.100Z", ms: 6410, added: 2, merged: 0, superseded: 0, lessons: 0, error: null },
     { startedAt: "2026-12-04T17:41:53.098Z", ms: 10516, added: 3, merged: 0, superseded: 1, lessons: 2, error: "llm 429" },
   ]
   const spec = charts.dreamSpec(runs)
   assert.deepEqual(spec.data.datasets[0].data, [6.4, 10.5], "milliseconds become seconds a reader can weigh")
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#111111", "#0071e3"], "a run that failed is the accent bar")
+  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#0072B2", "#C65100"], "a run that failed is the second series colour, not the accent a control wears")
+  assert.deepEqual(spec.legend.map((item: any) => item.color), ["#0072B2", "#C65100"], "and the legend swatches are the same two colours the bars are")
   assert.deepEqual(spec.data.labels, ["12/05 17:42", "12/04 17:41"], "a run is named by its day and its clock, because ten runs can cross midnight")
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["正常 1 次", "失败 1 次"])
   assert.equal(spec.options.scales.y.title.text, "耗时（秒）")

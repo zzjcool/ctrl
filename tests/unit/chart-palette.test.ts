@@ -75,6 +75,32 @@ function contrast(foreground: string, background: string): number {
 }
 
 const CHART_INKS = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"]
+const CHART_SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"]
+const SERIES_DISTANCE = 25
+const SERIES_CHROMA = 20
+
+function lab(hex: string): [number, number, number] {
+  const [red, green, blue] = channels(hex).map((value) => {
+    const channel = value / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  }) as [number, number, number]
+  const white = 0.95047
+  const pivot = (value: number): number => (value > 0.008856 ? Math.cbrt(value) : 7.787 * value + 16 / 116)
+  const fx = pivot((0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / white)
+  const fy = pivot(0.2126729 * red + 0.7151522 * green + 0.072175 * blue)
+  const fz = pivot((0.0193339 * red + 0.119192 * green + 0.9503041 * blue) / 1.08883)
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
+}
+
+function chroma(hex: string): number {
+  const [, a, b] = lab(hex)
+  return Math.hypot(a, b)
+}
+
+function distance(left: string, right: string): number {
+  const [a, b] = [lab(left), lab(right)]
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+}
 
 for (const [theme, tokens] of THEMES) {
   test(`every chart ink in the ${theme} palette is readable against the card it is drawn on`, () => {
@@ -100,11 +126,70 @@ for (const [theme, tokens] of THEMES) {
       assert.ok(!declared.includes(stroke), `${stroke} is a stroke, not a series colour`)
     }
   })
+
+  test(`every categorical series colour in the ${theme} palette is readable against the card it is drawn on`, () => {
+    const surface = resolve(tokens, "--surface")
+    const panel = resolve(tokens, "--panel")
+    for (const name of CHART_SERIES) {
+      const series = resolve(tokens, name)
+      for (const [background, value] of [
+        ["--surface", surface],
+        ["--panel", panel],
+      ] as Array<[string, string]>) {
+        assert.ok(
+          contrast(series, value) >= GRAPHIC_CONTRAST,
+          `${name} ${series} on ${background} ${value} in the ${theme} theme is ${contrast(series, value).toFixed(2)}:1, below the ${GRAPHIC_CONTRAST}:1 a graphic needs`,
+        )
+      }
+    }
+  })
+
+  test(`the six series colours in the ${theme} palette are far enough apart to tell apart on a phone`, () => {
+    const series = CHART_SERIES.map((name) => resolve(tokens, name))
+    let closest = { left: "", right: "", distance: Number.POSITIVE_INFINITY }
+    for (let left = 0; left < series.length; left += 1) {
+      for (let right = left + 1; right < series.length; right += 1) {
+        const apart = distance(series[left] as string, series[right] as string)
+        if (apart < closest.distance) closest = { left: CHART_SERIES[left] as string, right: CHART_SERIES[right] as string, distance: apart }
+      }
+    }
+    assert.equal((series.length * (series.length - 1)) / 2, 15, "six series colours are fifteen pairs, and every pair has to be measured")
+    assert.ok(
+      closest.distance >= SERIES_DISTANCE,
+      `${closest.left} and ${closest.right} in the ${theme} theme are only ${closest.distance.toFixed(1)} CIE76 ΔE apart, below the ${SERIES_DISTANCE} a reader needs to tell two series apart`,
+    )
+  })
+
+  test(`the ${theme} palette declares exactly six series colours, no more and no fewer`, () => {
+    const declared = [...tokens.keys()].filter((name) => /^--series-\d+$/u.test(name)).sort()
+    assert.deepEqual(declared, CHART_SERIES, "charts.js asks for six series slots, so the stylesheet has to carry six")
+  })
 }
+
+test("the series colours are hues, not the ink ladder the categorical charts outgrew", () => {
+  for (const [theme, tokens] of THEMES) {
+    const series = CHART_SERIES.map((name) => resolve(tokens, name))
+    const inks = CHART_INKS.map((name) => resolve(tokens, name))
+    for (const colour of series) {
+      assert.ok(!inks.includes(colour), `${colour} in the ${theme} theme is one of the five inks, so a multi series chart would be grey again`)
+      assert.ok(
+        chroma(colour) > SERIES_CHROMA,
+        `${colour} in the ${theme} theme carries ${chroma(colour).toFixed(1)} of Lab chroma, under the ${SERIES_CHROMA} that separates a hue from a grey`,
+      )
+    }
+  }
+})
 
 test("the chart module asks for exactly the five inks the stylesheet defines", () => {
   const found = /const CHART_INK = \[([^\]]+)\]/u.exec(chartSource)
   assert.ok(found !== null, "charts.js no longer declares CHART_INK")
   const names = [...(found[1] as string).matchAll(/"(--[a-z0-9-]+)"/gu)].map((match) => match[1])
   assert.deepEqual(names, CHART_INKS, "the ink list and the stylesheet must name the same five colours")
+})
+
+test("the chart module asks for exactly the six series colours the stylesheet defines", () => {
+  const found = /const CHART_SERIES = \[([^\]]+)\]/u.exec(chartSource)
+  assert.ok(found !== null, "charts.js no longer declares CHART_SERIES")
+  const names = [...(found[1] as string).matchAll(/"(--[a-z0-9-]+)"/gu)].map((match) => match[1])
+  assert.deepEqual(names, CHART_SERIES, "a multi series chart reads its colours from these six names, not from a literal")
 })

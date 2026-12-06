@@ -157,7 +157,7 @@ function renderVerdict(verdict) {
 
 function dayPart(cost) {
   if (cost === null || cost.days.length === 0) return []
-  return [chartBlock(() => daySpec(cost.days))]
+  return [chartBlock((width) => daySpec(cost.days, width))]
 }
 
 function kindsPart(cost) {
@@ -387,7 +387,7 @@ function dreamParts(dreams) {
       metricCell("重试", stampText(dreams.retryAfter)),
     ],
   })
-  const chart = recent.length === 0 ? [] : [chartBlock(() => dreamSpec(recent))]
+  const chart = recent.length === 0 ? [] : [chartBlock((width) => dreamSpec(recent, width))]
   return [stats, ...chart]
 }
 

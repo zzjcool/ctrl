@@ -5,6 +5,7 @@ import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_TIMEOUT_MS = 8000
 const CHART_INK = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"]
+const CHART_SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"]
 const CHART_ACCENT = "--chart-accent"
 const CHART_GRID = "--chart-grid"
 const CHART_AXIS = "--chart-axis"
@@ -18,6 +19,10 @@ const CHART_RADIUS = 8
 const CHART_FONT_FLOOR = 12
 const CHART_LABEL_MAX = 7
 const CHART_LABEL_MAX_DREAM = 4
+const CHART_LABEL_GAP = 12
+const CHART_LABEL_DATE = 32
+const CHART_LABEL_STAMP = 68
+const CHART_AXIS_GUTTER = 40
 const CHART_BAR_MAX = 22
 const CHART_CUTOUT_RING = "72%"
 const CHART_CALLS = "调用次数（次）"
@@ -46,6 +51,7 @@ function cssVar(name) {
 function palette() {
   return {
     ink: CHART_INK.map(cssVar),
+    series: CHART_SERIES.map(cssVar),
     accent: cssVar(CHART_ACCENT),
     grid: cssVar(CHART_GRID),
     axis: cssVar(CHART_AXIS),
@@ -62,8 +68,17 @@ function fontSizeOf(node) {
   return Number.isFinite(size) && size > 0 ? size : CHART_FONT_FLOOR
 }
 
+function measureOf(node, property) {
+  if (!node || typeof getComputedStyle !== "function") return Number.NaN
+  return Number.parseFloat(String(getComputedStyle(node)[property] ?? ""))
+}
+
 function inkOf(p, index) {
   return p.ink[index % p.ink.length]
+}
+
+function seriesOf(p, index) {
+  return p.series[index % p.series.length]
 }
 
 function legendOf(items) {
@@ -180,6 +195,12 @@ function sparseTicks(count, most, text) {
   return (_value, index) => (last < 0 || (last - index) % step !== 0 ? "" : text(index))
 }
 
+function tickBudget(width, most, labelWidth) {
+  const plot = (Number.isFinite(width) ? width : 0) - CHART_AXIS_GUTTER
+  if (plot <= 0) return most
+  return Math.max(2, Math.min(most, Math.floor(plot / (labelWidth + CHART_LABEL_GAP))))
+}
+
 function niceMax(peak) {
   if (peak <= 0) return 1
   const magnitude = 10 ** Math.floor(Math.log10(peak))
@@ -188,7 +209,7 @@ function niceMax(peak) {
   return (steps.find((candidate) => scaled <= candidate) ?? 10) * magnitude
 }
 
-function daySpec(days) {
+function daySpec(days, width) {
   const p = palette()
   const calls = days.map((day) => numberOf(day.calls) ?? 0)
   const last = days.length - 1
@@ -228,7 +249,7 @@ function daySpec(days) {
         x: {
           grid: { display: false },
           border: { color: p.grid },
-          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(days.length, CHART_LABEL_MAX, (at) => shortDay(days[at]?.date)) },
+          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(days.length, tickBudget(width, CHART_LABEL_MAX, CHART_LABEL_DATE), (at) => shortDay(days[at]?.date)) },
           title: axisTitle(p, CHART_DATE),
         },
         y: valueAxis(p, CHART_DAYS, (value) => countText(value)),
@@ -281,8 +302,8 @@ function neverSpec(memory) {
     label: `环形图：记忆共 ${countText(total)} 条，从未进入上下文 ${countText(never)} 条，进入过 ${countText(seen)} 条`,
     center: { value: ratioText(memory.neverRecalledRatio), label: `${countText(never)} / ${countText(total)}` },
     legend: [
-      { name: "从未进入上下文", value: `${countText(never)} 条`, color: inkOf(p, 0) },
-      { name: "进入过上下文", value: `${countText(seen)} 条`, color: inkOf(p, 3) },
+      { name: "从未进入上下文", value: `${countText(never)} 条`, color: seriesOf(p, 0) },
+      { name: "进入过上下文", value: `${countText(seen)} 条`, color: seriesOf(p, 1) },
     ],
     data: {
       labels: ["从未进入上下文", "进入过上下文"],
@@ -290,7 +311,7 @@ function neverSpec(memory) {
         {
           label: "记忆",
           data: [never, seen],
-          backgroundColor: [inkOf(p, 0), inkOf(p, 3)],
+          backgroundColor: [seriesOf(p, 0), seriesOf(p, 1)],
           borderColor: p.surface,
           borderWidth: 2,
         },
@@ -346,7 +367,7 @@ function runLines(run) {
   return lines
 }
 
-function dreamSpec(runs) {
+function dreamSpec(runs, width) {
   const p = palette()
   const failed = runs.map((run) => run.error !== null)
   const seconds = runs.map((run) => Math.round((numberOf(run.ms) ?? 0) / 100) / 10)
@@ -358,8 +379,8 @@ function dreamSpec(runs) {
     title: `最近 ${runs.length} 次做梦耗时`,
     label: `柱状图：最近 ${runs.length} 次做梦耗时，最长 ${longest} 秒，失败 ${failures} 次`,
     legend: [
-      { name: "正常", value: `${runs.length - failures} 次`, color: inkOf(p, 0) },
-      { name: "失败", value: `${failures} 次`, color: p.accent },
+      { name: "正常", value: `${runs.length - failures} 次`, color: seriesOf(p, 0) },
+      { name: "失败", value: `${failures} 次`, color: seriesOf(p, 1) },
     ],
     data: {
       labels: runs.map((run) => dayClockOf(run.startedAt)),
@@ -367,7 +388,7 @@ function dreamSpec(runs) {
         {
           label: CHART_SECONDS,
           data: seconds,
-          backgroundColor: failed.map((isFailed) => (isFailed ? p.accent : inkOf(p, 0))),
+          backgroundColor: failed.map((isFailed) => (isFailed ? seriesOf(p, 1) : seriesOf(p, 0))),
           borderRadius: CHART_RADIUS,
           maxBarThickness: CHART_BAR_MAX,
         },
@@ -383,7 +404,7 @@ function dreamSpec(runs) {
         x: {
           grid: { display: false },
           border: { color: p.grid },
-          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(runs.length, CHART_LABEL_MAX_DREAM, (at) => dayClockOf(runs[at]?.startedAt)) },
+          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(runs.length, tickBudget(width, CHART_LABEL_MAX_DREAM, CHART_LABEL_STAMP), (at) => dayClockOf(runs[at]?.startedAt)) },
           title: axisTitle(p, CHART_RUNS),
         },
         y: valueAxis(p, CHART_SECONDS, (value) => `${value}`),
@@ -436,7 +457,7 @@ function draw(Chart, host) {
   if (!entry) return
   if (entry.chart !== null) entry.chart.destroy()
   entry.chart = null
-  const spec = entry.make()
+  const spec = entry.make(measureOf(entry.canvas, "width"))
   Chart.defaults.font.size = fontSizeOf(entry.canvas)
   try {
     entry.chart = new Chart(entry.canvas, spec)
@@ -499,10 +520,12 @@ export {
   CHART_SRC,
   CHART_TIMEOUT_MS,
   CHART_INK,
+  CHART_SERIES,
   CHART_MISSING_NOTE,
   CHART_LAG_NAMES,
   palette,
   fontSizeOf,
+  tickBudget,
   legendOf,
   chartScript,
   chartLibrary,

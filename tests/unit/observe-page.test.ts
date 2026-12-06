@@ -745,7 +745,7 @@ test("dream runs are one chart of the last ten, with failures named in the legen
   assert.ok(canvas !== undefined, "one canvas holds the ten runs")
   assert.match(String(canvas.getAttribute("aria-label")), /最近 10 次做梦耗时/, "ten runs and not twelve")
   assert.match(String(canvas.getAttribute("aria-label")), /失败 0 次/)
-  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 10 次", "失败 0 次"], "the two inks are named")
+  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 10 次", "失败 0 次"], "both series are named")
   assert.match(textOf("observe-dreams"), /失败率 10\.0%/)
   assert.match(textOf("observe-dreams"), /连续失败 2/)
   assert.match(textOf("observe-dreams"), /批次 25%/)
@@ -753,8 +753,12 @@ test("dream runs are one chart of the last ten, with failures named in the legen
   const failed = recent.map((run, index) => (index === 1 ? { ...run, error: "llm 429" } : run))
   respondWith(() => reply(payload({ memory: memoryBlock({ dreams: dreamsBlock({ recent: failed }) }) })))
   await app.refreshObserve()
-  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 9 次", "失败 1 次"], "one failed run, one accent bar")
-  assert.match(chartsJs, /isFailed \? p\.accent : inkOf\(p, 0\)/, "the failure ink is the accent, the only colour the page owns")
+  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 9 次", "失败 1 次"], "one failed run, one bar in the second series colour")
+  assert.match(
+    chartsJs,
+    /backgroundColor: failed\.map\(\(isFailed\) => \(isFailed \? seriesOf\(p, 1\) : seriesOf\(p, 0\)\)\)/,
+    "two series share this frame, so they take the first two series hues rather than two steps of ink",
+  )
 })
 
 test("the queue block says how old its cache is, what the history weighs and offers a recompute", async () => {

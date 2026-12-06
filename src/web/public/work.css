@@ -274,8 +274,8 @@
 
 .observe-legend-swatch {
   flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 8px;
   background: var(--fg-faint);
 }
@@ -286,19 +286,19 @@
 }
 
 .observe-legend-swatch[data-tone="a"] {
-  background: var(--chart-2);
+  background: var(--series-1);
 }
 
 .observe-legend-swatch[data-tone="b"] {
-  background: var(--chart-3);
+  background: var(--series-2);
 }
 
 .observe-legend-swatch[data-tone="c"] {
-  background: var(--chart-5);
+  background: var(--series-3);
 }
 
 .observe-legend-swatch[data-tone="d"] {
-  background: var(--fail);
+  background: var(--series-4);
 }
 
 .observe-legend-name {

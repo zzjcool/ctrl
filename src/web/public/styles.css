@@ -141,6 +141,12 @@
   --chart-accent: var(--accent);
   --chart-grid: var(--line);
   --chart-axis: var(--fg-faint);
+  --series-1: #0072B2;
+  --series-2: #C65100;
+  --series-3: #00865F;
+  --series-4: #B25C93;
+  --series-5: #8B5E00;
+  --series-6: #6A4FB8;
 
   --space-gutter: max(var(--space-5), calc((100% - var(--content-max)) / 2));
   --content-max: 720px;
@@ -186,6 +192,12 @@
     --chart-accent: var(--accent);
     --chart-grid: var(--line);
     --chart-axis: var(--fg-faint);
+  --series-1: #56B4E9;
+  --series-2: #FF8A3D;
+  --series-3: #2FC79A;
+  --series-4: #E58FC0;
+  --series-5: #D8C63F;
+  --series-6: #A98BFF;
   }
 }
 
@@ -226,6 +238,12 @@
   --chart-accent: var(--accent);
   --chart-grid: var(--line);
   --chart-axis: var(--fg-faint);
+  --series-1: #56B4E9;
+  --series-2: #FF8A3D;
+  --series-3: #2FC79A;
+  --series-4: #E58FC0;
+  --series-5: #D8C63F;
+  --series-6: #A98BFF;
 }
 
 * {

@@ -143,7 +143,19 @@ in the commit message — do not quietly break it.
 1. 90% of the painted area is neutral: white, black, and grays. At most 10% carries the single
    accent color, and only to mark the primary action or the one number that matters.
 2. One accent. There is no second accent, no semantic rainbow, no per-state hue (no red/green/blue
-   trio). State is carried by weight, opacity and the accent — not by new hues.
+   trio). State is carried by weight, opacity and the accent — not by new hues. One scoped
+   exception, and this paragraph is the whole of it: the data series of a chart may carry
+   categorical hue (`--series-1` … `--series-6`, §7). Everything that is chrome — buttons, state
+   marks, emphasis, borders, surfaces, the rail, badges — stays neutral plus the one accent, and
+   the exception reaches no chrome rule. The reason it exists: a stacked bar whose three segments
+   are three steps of grey is a legend of three grey dots on a 390px phone, and nobody tells
+   prompt from cached there. Hue is the encoding a chart spends only when length already carries
+   the number — a single-series chart keeps one ink, a chart with two or more series in the same
+   frame spends the hue budget, and a threshold line is a reference, not a series, so it stays the
+   accent. `tests/unit/chart-palette.test.ts` measures the palette instead of trusting it: every
+   series colour is at least 3:1 against `--surface` and `--panel`, and the fifteen pairs of a
+   theme are at least 25 CIE76 ΔE apart. Six greys pass neither measurement, which is the point
+   of writing the numbers down.
 3. No gradients (linear, radial, conic, text, mask). No neon. No saturated fills. Shadows are at
    most one soft ambient layer for real overlays; no layered card shadows.
 4. Depth without color: borders are neutral hairlines; surfaces differ by a few percent of
@@ -518,10 +530,14 @@ reference and the declaration move in the same commit, or the guard is red.
 | light `--line` / `--surface-soft` | `#E6E6E6` / `#F5F5F7` |
 | light `--accent` | `#0071E3` |
 | light `--fail` | `#000000` |
+| light `--series-1` … `--series-6` | `#0072B2` `#C65100` `#00865F` `#B25C93` `#8B5E00` `#6A4FB8` |
 | dark `--bg` / `--fg` / `--fg-muted` | `#000000` / `#F5F5F7` / `#86868B` |
 | dark `--line` / `--surface-soft` | `#2A2A2E` / `#141416` |
 | dark `--accent` | `#0A84FF` |
 | dark `--fail` | `#FFFFFF` |
+| dark `--series-1` … `--series-6` | `#56B4E9` `#FF8A3D` `#2FC79A` `#E58FC0` `#D8C63F` `#A98BFF` |
+| `--chart-1` … `--chart-5` | the ink ladder of a single-series chart, strongest first |
+| `--series-1` … `--series-6` | the categorical hues a chart spends only when two series share one frame (§2.2) |
 
 `--fail` is the strongest ink of its theme, not a second hue. §2.2 carries state on weight, so a
 failure reads as the darkest mark in the light palette and the brightest in the dark one, while the
@@ -575,12 +591,20 @@ chrome. `dvh` follows the viewport that actually draws, so the drawer and the ra
 where the screen stops. The rail sheet caps at 680px as well so that a tablet-sized viewport does not
 hand a 900px-tall sheet to a 700px-tall window.
 
-Chart series carry no hue of their own (§2.2): a chart is six steps of ink plus the one accent.
-`--chart-1` … `--chart-6` run from the strongest ink to the faintest, so a series order reads as a
-weight ramp in both themes; `--chart-accent` is the accent itself and marks the one series that
-matters; `--chart-grid` and `--chart-axis` are the hairline and the muted label of an axis. They are
-declared in all three palettes as references to the ink tokens, so a chart needs no new colour and
-follows the theme without a second table.
+A single-series chart carries no hue of its own (§2.2): it is five steps of ink plus the one
+accent. `--chart-1` … `--chart-5` run from the strongest ink to the faintest, so the one series
+reads as a weight ramp in both themes; `--chart-accent` is the accent itself and marks the one bar
+or line that matters; `--chart-grid` and `--chart-axis` are the hairline and the muted label of an
+axis. They are declared in all three palettes as references to the ink tokens, so a single-series
+chart needs no new colour and follows the theme without a second table.
+
+The categorical family is the exception §2.2 carves out, and the split between the two families is
+the contract: ink for one series, hue for two or more in the same frame. `--series-1` …
+`--series-6` are six plain hues, read in the order a chart assigns them; the same index is the same
+hue family in both themes with the lightness its own background demands, and no index is a step of
+the ink ladder. `charts.js` names exactly these six (`CHART_SERIES`) and reads them through
+`getComputedStyle`, like every other colour in the client, so a theme switch is a re-read and
+nothing else.
 
 The em pair is the only derived one — `lines × 1.6` against the consuming element's own size, which
 is why it is em and not px. The others carry the value they already had; they are written down once

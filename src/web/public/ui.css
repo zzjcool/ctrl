@@ -73,15 +73,15 @@
 }
 
 .ui-stat[data-tone="a"] {
-  border-top-color: var(--chart-2);
+  border-top-color: var(--series-1);
 }
 
 .ui-stat[data-tone="b"] {
-  border-top-color: var(--chart-3);
+  border-top-color: var(--series-2);
 }
 
 .ui-stat[data-tone="c"] {
-  border-top-color: var(--chart-5);
+  border-top-color: var(--series-3);
 }
 
 .ui-stat.is-inline {
@@ -267,19 +267,19 @@
 }
 
 .ui-seg[data-tone="a"] {
-  background: var(--chart-2);
+  background: var(--series-1);
 }
 
 .ui-seg[data-tone="b"] {
-  background: var(--chart-3);
+  background: var(--series-2);
 }
 
 .ui-seg[data-tone="c"] {
-  background: var(--chart-5);
+  background: var(--series-3);
 }
 
 .ui-seg[data-tone="d"] {
-  background: var(--fail);
+  background: var(--series-4);
 }
 
 .ui-tiles {
