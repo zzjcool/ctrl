@@ -34,19 +34,19 @@ const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"
 const USAGE_PARTS = [
-  {
-    tone: "a",
-    name: "输入 prompt",
-    field: "promptTokens",
-    note: "发给模型的内容：对话历史、指令、工具定义",
-    short: "发给模型的内容",
-  },
-  { tone: "b", name: "输出 completion", field: "completionTokens", note: "模型生成的内容", short: "模型生成的内容" },
+  { tone: "a", name: "输入 prompt", field: "promptTokens", short: "发给模型的内容" },
+  { tone: "b", name: "输出 completion", field: "completionTokens", short: "模型生成的内容" },
+]
+const HELP_LABEL = "说明"
+const TOKEN_HELP_LINES = [
+  "输入 prompt：发给模型的内容，含对话历史、指令、工具定义",
+  "输出 completion：模型生成的内容",
 ]
 const HIT_NAME = "缓存命中率"
 const HIT_NOTE = "输入中从服务商缓存读到的部分：不用重算，通常便宜得多"
 const HIT_SCOPE = "今天 / 昨天 / 近 7 天均值"
 const BUDGET_NAME = "预算"
+const BUDGET_HELP = "怎么算的"
 const BUDGET_SCOPE = "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。"
 const BUDGET_EFFECT = "后果：超过上限后调度器暂停派单，直到重置。"
 const BUDGET_RESET = "重置：每天按本地日期零点重新计数。"
@@ -85,9 +85,12 @@ function statOf(name, bucket, today) {
 function tokenParts(cost) {
   const bucket = cost === null ? null : cost.today
   if (bucket === null) return []
-  return USAGE_PARTS.map((part) =>
-    statCard({ label: part.name, value: tokenText(bucket[part.field]), tone: part.tone, note: part.note, title: usageTitle(bucket) }),
-  )
+  return [
+    ...USAGE_PARTS.map((part) =>
+      statCard({ label: part.name, value: tokenText(bucket[part.field]), tone: part.tone, title: usageTitle(bucket) }),
+    ),
+    fold({ label: HELP_LABEL, className: "observe-help is-in-grid", lines: TOKEN_HELP_LINES }),
+  ]
 }
 
 function cacheRate(bucket) {
@@ -119,8 +122,11 @@ function hitParts(cost) {
   })
   return [
     row,
-    el("p", "observe-caption", HIT_NOTE),
-    el("p", "observe-caption", `昨天 ${ratioText(yesterday)} · 近 7 天均值 ${ratioText(week)}`),
+    fold({
+      label: HELP_LABEL,
+      className: "observe-help",
+      lines: [HIT_NOTE, `昨天 ${ratioText(yesterday)} · 近 7 天均值 ${ratioText(week)}`],
+    }),
   ]
 }
 
@@ -344,13 +350,16 @@ function budgetParts(scheduler) {
   const say = el("p", "observe-budget-say")
   say.append(el("span", "observe-budget-name", BUDGET_NAME), el("span", null, budgetSentence(limit, spent)))
   if (over) say.dataset.level = "over"
-  const rows = [say, meterBar({ percent: capped ? sharePercent(spent, limit) : 0, tone: over ? "fail" : undefined })]
-  for (const line of [BUDGET_SCOPE, BUDGET_EFFECT, BUDGET_RESET]) rows.push(el("p", "observe-caption", line))
+  const lines = [BUDGET_SCOPE, BUDGET_EFFECT, BUDGET_RESET]
   const raw = numberOf(scheduler.todayTokens)
   if (raw !== null && raw !== spent) {
-    rows.push(el("p", "observe-caption", `不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`))
+    lines.push(`不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`)
   }
-  return rows
+  return [
+    say,
+    meterBar({ percent: capped ? sharePercent(spent, limit) : 0, tone: over ? "fail" : undefined }),
+    fold({ label: BUDGET_HELP, className: "observe-help", lines }),
+  ]
 }
 
 function heartbeatParts(heartbeat) {

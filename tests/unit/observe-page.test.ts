@@ -350,7 +350,8 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(kidsOf("observe-checks").length, 2)
 
   assert.equal(kidsOf("observe-cost").length, 3, "today, yesterday and the seven day average are three cards")
-  assert.equal(kidsOf("observe-tokens").length, 2, "today's input and output tokens are two cells, because cached tokens are a share of the input")
+  assert.equal(within("observe-tokens", ".ui-stat").length, 2, "today's input and output tokens are two cells, because cached tokens are a share of the input")
+  assert.equal(within("observe-tokens", ".ui-stat-note").length, 0, "and neither cell carries a standing sentence")
   assert.equal(within("observe-chart", ".observe-chart-canvas").length, 1, "the two days are one chart, drawn by the library")
   assert.equal(within("observe-hit", ".ui-row").length, 1, "the cache hit rate is one row with its own meter, not a third component")
   assert.equal(within("observe-hit", ".ui-track").length, 1, "the hit rate is measured against 100%, so it carries a bar")
@@ -407,8 +408,9 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   assert.ok(rest > trend, "the rest of the cards still come after the bill")
 
   await paint()
-  assert.equal(textOf("observe-tokens"), "输入 prompt 3.4M 发给模型的内容：对话历史、指令、工具定义 输出 completion 900k 模型生成的内容", "two numbers a reader opens the page for, each with the sentence that explains it")
-  const cells = kidsOf("observe-tokens")
+  assert.equal(textOf("observe-tokens").startsWith("输入 prompt 3.4M 输出 completion 900k 说明 "), true, "two numbers a reader opens the page for, with nothing standing under them")
+  assert.deepEqual(within("observe-tokens", ".ui-fold-line").map(flat), ["输入 prompt：发给模型的内容，含对话历史、指令、工具定义", "输出 completion：模型生成的内容"], "and the words that say what each one is behind one disclosure")
+  const cells = within("observe-tokens", ".ui-stat")
   assert.equal(cells.length, 2)
   assert.deepEqual(cells.map((cell) => cell.dataset.tone), ["a", "b"], "each cell is keyed to the series colour its table row uses")
   assert.match(String(cells[0]?.title), /缓存命中 35\.3%/, "the whole bill of today rides the cell's title")
@@ -463,7 +465,10 @@ test("the cache hit rate is a rate against 100%, read beside yesterday and the w
   const row = kidsOf("observe-hit")[0]
   assert.deepEqual(cellTexts(row), ["缓存命中率", "96.3%"], "9.63M of the 10M input came from the provider's cache")
   assert.equal(widthOf(row, "ui-fill"), "96.3%", "a rate is a length against 100%, not a slice of a pie")
-  assert.equal(textOf("observe-hit").includes("输入中从服务商缓存读到的部分：不用重算，通常便宜得多"), true, "and the words that say what a hit is sit next to the number, visible on a touch screen")
+  assert.equal(textOf("observe-hit").includes("输入中从服务商缓存读到的部分：不用重算，通常便宜得多"), true, "and the words that say what a hit is reachable by tapping the row's own disclosure")
+  assert.deepEqual(within("observe-hit", ".ui-fold-line").map(flat), ["输入中从服务商缓存读到的部分：不用重算，通常便宜得多", "昨天 50.0% · 近 7 天均值 40.0%"], "what a hit is, and the two numbers beside today, inside one fold")
+  assert.equal(within("observe-hit", ".observe-caption").length, 0, "and nothing explains the rate in the open")
+  assert.equal(within("observe-hit", ".ui-fold-label")[0]?.textContent, "说明", "the entry is one short label, not a question mark a reader has to hover")
   assert.match(textOf("observe-hit"), /昨天 50\.0% · 近 7 天均值 40\.0%/, "with yesterday and the week beside it")
   assert.equal(within("observe-trend", ".observe-trend-row").length, 2, "the hit rate is not a third component row")
 })
@@ -495,7 +500,7 @@ test("the ratio column divides today by the week, with no ceiling and no divisio
 test("a token the reply never carried is a dash, never a zero", async () => {
   respondWith(() => reply(payload({ cost: costBlock({ today: usage({ promptTokens: null, completionTokens: null, cachedTokens: null }) }) })))
   await app.refreshObserve()
-  assert.equal(textOf("observe-tokens"), "输入 prompt — 发给模型的内容：对话历史、指令、工具定义 输出 completion — 模型生成的内容")
+  assert.equal(textOf("observe-tokens").startsWith("输入 prompt — 输出 completion — 说明 "), true)
   assert.equal(textOf("observe-hit"), "", "no input tokens means no hit rate to claim, and no invented zero")
   assert.deepEqual(trendCells(within("observe-trend", ".observe-trend-row")[0]), ["输入 prompt 发给模型的内容", "—", "—", "—", "—"], "today with no prompt tokens is a dash in its own row too, and so is the ratio over it")
 
@@ -739,6 +744,14 @@ test("the scheduler shows the funnel, the tick and skip split, the budget and th
   assert.match(textOf("observe-budget"), /后果：超过上限后调度器暂停派单，直到重置。/, "what happens when it runs out")
   assert.match(textOf("observe-budget"), /重置：每天按本地日期零点重新计数。/, "and when it comes back")
   assert.match(textOf("observe-budget"), /不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条/, "the raw count still reaches the page, labelled as the other scale")
+  assert.equal(within("observe-budget", ".observe-caption").length, 0, "and none of it stands in the open")
+  assert.deepEqual(within("observe-budget", ".ui-fold-label").map(flat), ["怎么算的"], "one short entry holds the whole how-it-is-counted block")
+  assert.deepEqual(within("observe-budget", ".ui-fold-line").map(flat), [
+    "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。",
+    "后果：超过上限后调度器暂停派单，直到重置。",
+    "重置：每天按本地日期零点重新计数。",
+    "不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条",
+  ], "in that order, and nothing is lost on the way in")
 
   respondWith(() => reply(payload({ scheduler: schedulerBlock({ budget: 1_000_000, todayBillableTokens: 1_200_000 }) })))
   await app.refreshObserve()
@@ -1099,7 +1112,7 @@ test("the default view is names, numbers and shapes, never a paragraph", async (
   assert.match(chartsJs, /const CHART_CALLS = "次"/, "the call axes carry their unit in the tick label instead of a title beside it")
   assert.match(chartsJs, /const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"/, "and the log scale is still said out loud, in the chart title the axis title used to repeat")
   assert.doesNotMatch(chartsJs, /title: (?:axisTitle|\{ display: true)/, "no axis carries a title anywhere: the chart title already names the block")
-  for (const id of ["observe-checks", "observe-pump", "observe-heartbeat", "observe-window"]) {
+  for (const id of ["observe-checks", "observe-pump", "observe-heartbeat", "observe-window", "observe-tokens", "observe-hit", "observe-budget"]) {
     for (const fold of within(id, ".ui-fold")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
     for (const fold of within(id, ".observe-more")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
   }

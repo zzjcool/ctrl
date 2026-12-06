@@ -247,6 +247,20 @@
   color: var(--fail);
 }
 
+.observe-help {
+  grid-column: 1 / -1;
+}
+
+.observe-help > summary {
+  min-height: 24px;
+  padding: 4px 0;
+}
+
+.observe-help.is-in-grid {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .observe-deck {
   display: flex;
   flex-wrap: wrap;
