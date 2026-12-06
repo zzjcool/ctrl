@@ -194,14 +194,6 @@
   color: var(--fg-muted);
 }
 
-.observe-trend-note {
-  display: block;
-  font-size: var(--text-micro);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  color: var(--fg-faint);
-}
-
 .observe-trend-head th {
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -268,6 +260,30 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.observe-say {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.observe-say i {
+  margin-right: 4px;
+  font-style: normal;
+  color: var(--fg-faint);
+}
+
+.observe-say b {
+  margin-left: 4px;
+  font-weight: var(--weight-regular);
+  color: var(--fg);
 }
 
 .observe-badge {

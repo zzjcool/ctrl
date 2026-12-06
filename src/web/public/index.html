@@ -153,7 +153,6 @@
               <section class="ui-card observe-cost-card">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">成本与吞吐</h2>
-                  <p class="ui-card-note">今天的输入/输出 token、缓存命中、调用次数与调度预算</p>
                 </header>
                 <div class="ui-stat-row" id="observe-tokens" data-columns="2"></div>
                 <div class="observe-part" id="observe-hit"></div>
@@ -177,6 +176,9 @@
                 <div class="ui-list observe-kinds" id="observe-kinds"></div>
                 <details class="ui-fold">
                   <summary class="ui-fold-label">数据说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">按类别 kind：wake 唤醒 / dream 做梦 / turn 回合 / worker 子任务 / heartbeat 心跳 / scheduler 调度。</p>
+                  </div>
                   <ul class="observe-notes" id="observe-notes"></ul>
                 </details>
               </section>
@@ -192,6 +194,18 @@
                 <div class="observe-part" id="observe-pump"></div>
                 <div class="observe-part" id="observe-heartbeat"></div>
                 <div class="observe-part" id="observe-clock"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">泵 pump：把就绪的聚焦项变成 worker 的那一步。</p>
+                    <p class="ui-fold-line">ready 就绪：可派的聚焦项数；pumpable 可泵：此刻真能起 worker 的数。</p>
+                    <p class="ui-fold-line">pumped 已泵：累计起泵次数；workersStarted 已起 worker：累计启动的 worker 数。</p>
+                    <p class="ui-fold-line">tick 调度轮次：一次调度评估（先泵再派单），按触发者分 turn 回合 / job 任务 / focus 聚焦项 / proposal 提案 / ticker 定时轮（定时器到点）。</p>
+                    <p class="ui-fold-line">跳过原因：turnRunning 回合占用 / jobRunning 任务占用 / overBudget 超预算 / cooldown 冷却中 / other 其他。</p>
+                    <p class="ui-fold-line">今日唤醒：今天用掉的唤醒次数与每日上限；连续失败：泵连着失败的次数。</p>
+                    <p class="ui-fold-line">heartbeat 心跳：定时自查；检查 / 派单 / 结算 是它最近一次动作的时间。</p>
+                  </div>
+                </details>
               </section>
 
               <section class="ui-card">
@@ -201,6 +215,16 @@
                 <div class="observe-part" id="observe-lag"></div>
                 <div class="observe-part" id="observe-slow"></div>
                 <div class="observe-part" id="observe-reads"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">p50 / p95 / p99：卡顿采样的第 50、95、99 百分位；最大：采样里最长的一次；阈值：判据红线。</p>
+                    <p class="ui-fold-line">采样数：卡顿采样条数；200ms 以上：其中超过 200ms 的条数；阻塞：卡顿超过告警线的次数。</p>
+                    <p class="ui-fold-line">慢操作：一次耗时超过慢操作阈值的操作；均 / 最大 是它的平均与最长耗时，只有均值与最大值，没有分位。</p>
+                    <p class="ui-fold-line">事件读取：缓存命中 hit（内存里直接给）/ 全量重读 full（整份重读、重建缓存）/ 增量补读 incr（只补新追加的）/ 按窗口读 window（按序号取一段）。</p>
+                    <p class="ui-fold-line">事件读取 增量补读 / 全量重读：当前走哪条读取路径；已运行：进程起来多久了。</p>
+                  </div>
+                </details>
               </section>
 
               <section class="ui-card">
@@ -209,6 +233,15 @@
                 </header>
                 <div class="observe-part" id="observe-ring"></div>
                 <div class="observe-part" id="observe-dreams"></div>
+                <details class="ui-fold">
+                  <summary class="ui-fold-label">说明</summary>
+                  <div class="ui-fold-body">
+                    <p class="ui-fold-line">从未进入上下文：写进来的记忆一次都没被检索到。</p>
+                    <p class="ui-fold-line">edges 关联边：记忆之间的连线数；embeddings 向量：算好的语义向量数；summaries 摘要：压缩过的记忆段数。</p>
+                    <p class="ui-fold-line">dream 做梦：后台整理记忆、连线、压缩的定时任务；失败率 / 连续失败 / 批大小（占满额的比例）/ 下次重试。</p>
+                    <p class="ui-fold-line">上次整理：最近一次做梦结束的时间。</p>
+                  </div>
+                </details>
               </section>
 
               <section class="ui-card">
