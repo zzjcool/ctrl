@@ -76,6 +76,16 @@ in the commit message — do not quietly break it.
    and no `role="dialog"` — a view inside the phone's one overlay is not a second overlay. The
    `N 项 · 显示高级配置` line is that view's tool row, not a card: full width, 44px, left aligned,
    no outline.
+   At or below 900px the six block tabs of the settings page are not a left strip: they are one
+   bottom bar. Six equal cells sit in a row, each icon over a 12px name, 56px tall and never under
+   44px wide, full bleed to the sheet's edges, `position: sticky` on the bottom of the sheet's one
+   scroll area and in the flow, so the rows come to rest above the bar instead of under it. The
+   sheet hands its own bottom padding to the bar (`.aside.sheet:has(...)`), so
+   `env(safe-area-inset-bottom)` is reserved once and the bar reaches the screen's edge on a phone
+   that has no inset at all. The bar shows every block at once: it has no folded 44px state and no
+   132px one either, the expander leaves the row, and a phone never opens the layer, so Escape keeps
+   one meaning there — it closes the page. Above 900px nothing moves: a 44px strip that opens to
+   132px over the rows, folding first on Escape, closing the page only once folded.
 7. A desktop is four columns, and the rail is one level. `.page` is
    `grid-template-columns: var(--rail) var(--work) minmax(0, 1fr)`. The 界面 column (`.work`,
    `grid-column: 2`) sits against the rail, between the rail and the conversation; `.stage` is
