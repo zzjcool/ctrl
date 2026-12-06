@@ -64,7 +64,7 @@ test("a twin only exists inside its own parent", () => {
   const db = openMemoryDb(":memory:")
   const goal = upsertFocus(db, { text: "侧栏改版", kind: "goal" })
   const top = upsertFocus(db, { text: "改导航", accept: "导航改了" })
-  const child = writeFocus(db, { text: "  改导航  ", parent: goal.id, accept: "导航改了" })
+  const child = writeFocus(db, { text: "  改导航  ", title: "改导航", parent: goal.id, accept: "导航改了" })
   assert.equal(child.outcome, "created", "the same words under another parent are another thing")
   assert.notEqual(child.item.id, top.id)
   assert.equal(child.item.parent, goal.id)
@@ -78,12 +78,12 @@ test("a twin only exists inside its own parent", () => {
 
 test("every write says what it did with the row", () => {
   const db = openMemoryDb(":memory:")
-  const created = writeFocus(db, { text: "写文档", accept: "文档在" })
+  const created = writeFocus(db, { text: "写文档", title: "写文档", accept: "文档在" })
   assert.equal(created.outcome, "created")
   const named = writeFocus(db, { text: "  写文档。", accept: "文档在" })
   assert.equal(named.outcome, "reused-name")
   assert.equal(named.item.id, created.item.id)
-  const keyed = writeFocus(db, { text: "写 README", key: "readme", accept: "README 在" })
+  const keyed = writeFocus(db, { text: "写 README", title: "写 README", key: "readme", accept: "README 在" })
   assert.equal(keyed.outcome, "created")
   const byKey = writeFocus(db, { text: "写 README 第二版", key: "readme", accept: "README 在" })
   assert.equal(byKey.outcome, "reused-key")

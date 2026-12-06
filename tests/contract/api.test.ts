@@ -978,7 +978,7 @@ test("GET /api/jobs reports exactly the documented job keys with a null code and
 })
 
 test("a delegated job carries its focus onto /api/focus and /api/jobs reports the same focus id", async () => {
-  const created = await api("POST", "/api/focus", { text: "把 job 挂到 focus 上", accept: "面板能看到这个 job" })
+  const created = await api("POST", "/api/focus", { text: "把 job 挂到 focus 上", title: "把 job 挂到 focus 上", accept: "面板能看到这个 job" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
   assert.deepEqual(created.json.item.jobs, [])
@@ -1001,6 +1001,7 @@ test("a delegated job carries its focus onto /api/focus and /api/jobs reports th
     "source",
     "state",
     "text",
+    "title",
     "updatedAt",
     "whyNotDispatchable",
   ])

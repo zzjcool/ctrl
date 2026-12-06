@@ -70,8 +70,13 @@ async function call(h: Harness, method: string, segments: string[], query = "", 
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
 }
 
+function withFocusTitle(body: Record<string, unknown>): Record<string, unknown> {
+  if (body.id !== undefined || body.title !== undefined || typeof body.text !== "string") return body
+  return { ...body, title: body.text.split("\n")[0].slice(0, 40) }
+}
+
 function postFocus(h: Harness, body: Record<string, unknown>): Promise<Reply> {
-  return call(h, "POST", ["", "focus"], "", body)
+  return call(h, "POST", ["", "focus"], "", withFocusTitle(body))
 }
 
 async function create(h: Harness, text: string, extra: Record<string, unknown> = {}): Promise<string> {

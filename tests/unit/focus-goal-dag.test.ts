@@ -421,7 +421,7 @@ test("the panel reports kind, schedule and child progress only where they exist"
   const dir = home()
   const db = openMemoryDb(":memory:")
   try {
-    const plain = await call(db, dir, "POST", ["", "focus"], { text: "普通一条", accept: "看完" })
+    const plain = await call(db, dir, "POST", ["", "focus"], { text: "普通一条", title: "普通一条", accept: "看完" })
     assert.equal(plain.status, 200, JSON.stringify(plain.json))
     assert.equal("kind" in plain.json.item, false)
     assert.equal("schedule" in plain.json.item, false)
@@ -429,6 +429,7 @@ test("the panel reports kind, schedule and child progress only where they exist"
 
     const created = await call(db, dir, "POST", ["", "focus"], {
       text: "目标容器",
+      title: "目标容器",
       accept: "子任务全清",
       kind: "goal",
       schedule: "0 9 * * 1",
@@ -438,7 +439,7 @@ test("the panel reports kind, schedule and child progress only where they exist"
     assert.equal(created.json.item.schedule, "0 9 * * 1")
     const goalId = created.json.item.id as string
 
-    await call(db, dir, "POST", ["", "focus"], { text: "子任务", accept: "做完", parent: goalId })
+    await call(db, dir, "POST", ["", "focus"], { text: "子任务", title: "子任务", accept: "做完", parent: goalId })
     const listed = await call(db, dir, "GET", ["", "focus"], undefined)
     assert.equal(listed.status, 200, JSON.stringify(listed.json))
     const row = (listed.json.items as Array<Record<string, any>>).find((entry) => entry.id === goalId)
@@ -447,11 +448,11 @@ test("the panel reports kind, schedule and child progress only where they exist"
     assert.equal(row.kind, "goal")
 
     await assert.rejects(
-      () => call(db, dir, "POST", ["", "focus"], { text: "坏的定时", schedule: "every never" }),
+      () => call(db, dir, "POST", ["", "focus"], { text: "坏的定时", title: "坏的定时", schedule: "every never" }),
       /schedule must be/u,
     )
     await assert.rejects(
-      () => call(db, dir, "POST", ["", "focus"], { text: "坏的种类", kind: "epic" }),
+      () => call(db, dir, "POST", ["", "focus"], { text: "坏的种类", title: "坏的种类", kind: "epic" }),
       /kind must be one of/u,
     )
   } finally {

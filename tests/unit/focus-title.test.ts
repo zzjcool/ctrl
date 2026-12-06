@@ -49,7 +49,7 @@ test("a row written before the title column existed still reads as plain text", 
 
 test("an empty title is no title at all, so it is stored as null", () => {
   const db = openMemoryDb(":memory:")
-  const written = writeFocus(db, { text: "只有内容", title: "   ", accept: "可以开始" })
+  const written = writeFocus(db, { text: "只有内容", title: "   ", accept: "可以开始", skipTitleCheck: true })
   assert.equal(written.item.title, undefined, "a blank title must not become a field the panel has to draw")
   const stored = db.prepare("SELECT title FROM focus WHERE id = ?").get(written.item.id)
   assert.equal(stored?.title, null)
@@ -58,7 +58,7 @@ test("an empty title is no title at all, so it is stored as null", () => {
 
 test("an update can set the title and leaves it alone when the caller says nothing", () => {
   const db = openMemoryDb(":memory:")
-  const opened = writeFocus(db, { text: "正文", accept: "可以有标题" })
+  const opened = writeFocus(db, { text: "正文", title: "正文", accept: "可以有标题" })
   const titled = writeFocus(db, { id: opened.item.id, title: "补上的标题" })
   assert.equal(titled.item.title, "补上的标题")
   const kept = writeFocus(db, { id: opened.item.id, text: "正文改了" })
@@ -99,7 +99,7 @@ test("a focus_set receipt for an item with no title names no title at all", asyn
   const db = openMemoryDb(":memory:")
   try {
     const tool = createFocusSetTool({ db })
-    const legacy = writeFocus(db, { text: "只有正文", state: "open", accept: "可以开始" }).item
+    const legacy = writeFocus(db, { text: "只有正文", state: "open", accept: "可以开始", skipTitleCheck: true }).item
     const updated = String((await tool.execute({ id: legacy.id, text: "只有正文" }, CONTEXT)).output)
     assert.equal(updated, `[open] ${legacy.id} 只有正文`)
     for (const noise of ["undefined", "null", "title=", "「」"]) {

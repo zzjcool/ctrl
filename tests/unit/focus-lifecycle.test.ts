@@ -470,7 +470,7 @@ function focusRowCount(db: DatabaseSync): number {
 test("the same text in another shape reuses the row instead of adding one", () => {
   const db = fresh()
   try {
-    const created = writeFocus(db, { text: "Ship the Focus panel.", state: "doing", evidence: ["tsc"] })
+    const created = writeFocus(db, { text: "Ship the Focus panel.", title: "Ship the Focus panel", state: "doing", evidence: ["tsc"] })
     assert.equal(created.outcome, "created", "the first shape has no twin to reuse")
     const first = created.item
     const reused = writeFocus(db, {
@@ -511,7 +511,7 @@ test("a finished item is not reused when the same task is mentioned again", () =
   const db = fresh()
   try {
     const done = upsertFocus(db, { text: "发布 0.1", state: "done", evidence: ["tag"] })
-    const again = writeFocus(db, { text: "发布 0.1", state: "open", accept: "上线" })
+    const again = writeFocus(db, { text: "发布 0.1", title: "发布 0.1", state: "open", accept: "上线" })
     assert.equal(again.outcome, "created", "a settled row is never a twin, so the same words open a new one")
     assert.notEqual(again.item.id, done.id)
     assert.equal((getFocus(db, done.id) as FocusItem).state, "done")

@@ -83,7 +83,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/memory/tools.ts::execute", 101],
   ["src/selfedit/gate.ts::autoApply", 101],
   ["src/server/proposal-routes.ts::handleProposalRoutes", 100],
-  ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 100],
+  ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 46],
   ["tests/unit/app-module.ts::installFakeDom", 99],
   ["src/web/public/focus.js::focusItemEl", 98],
   ["tests/contract/api.test.ts::on(end)", 98],
@@ -112,7 +112,7 @@ export const GRANDFATHERED_FILE_TOTAL = 32369
 
 export const GRANDFATHERED_FUNCTION_ENTRIES = 59
 
-export const GRANDFATHERED_FUNCTION_TOTAL = 8898
+export const GRANDFATHERED_FUNCTION_TOTAL = 8844
 
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 

@@ -464,6 +464,7 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     const focus = listFocus(db, { limit: 50 })
     assert.equal(focus.length, 1)
     assert.equal(focus[0]?.source, "heartbeat")
+    assert.equal(focus[0]?.title, "体检异常: dreams.consecutiveFailures", "a checkup ticket names the metric it breached")
     assert.match(focus[0]?.text ?? "", /^体检异常: dreams\.consecutiveFailures /u)
     assert.match(focus[0]?.accept ?? "", /dreams\.consecutiveFailures/u)
     assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=4/u)

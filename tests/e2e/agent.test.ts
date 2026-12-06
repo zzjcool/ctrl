@@ -772,7 +772,7 @@ async function waitForDreams(count: number, timeoutMs = 8000): Promise<Record<st
 
 test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.1)", async () => {
 
-  const created = await api("POST", "/api/focus", { text: "实现 M4 面板", accept: "三块数据都从 /api 能读到" })
+  const created = await api("POST", "/api/focus", { text: "实现 M4 面板", title: "实现 M4 面板", accept: "三块数据都从 /api 能读到" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
   assert.deepEqual(Object.keys(created.json.item).sort(), [
@@ -791,6 +791,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "source",
     "state",
     "text",
+    "title",
     "updatedAt",
     "whyNotDispatchable",
   ])
@@ -831,6 +832,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
     "source",
     "state",
     "text",
+    "title",
     "updatedAt",
     "whyNotDispatchable",
   ])
@@ -838,7 +840,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(moved.json.item.reason, undefined, "moving to doing does not invent a reason")
 
   const blockedFocus = await api("POST", "/api/focus", {
-    text: "面板阻塞项",
+    text: "面板阻塞项", title: "面板阻塞项",
     state: "blocked",
     why: "等接口联调",
     blocked_by: [{ kind: "user", note: "等接口联调" }],
@@ -852,7 +854,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(blockedFocus.json.item.accept, undefined)
   assert.equal(blockedFocus.json.item.evidence, undefined)
 
-  const droppedFocus = await api("POST", "/api/focus", { text: "面板放弃项", state: "dropped", reason: "第一版不做图表" })
+  const droppedFocus = await api("POST", "/api/focus", { text: "面板放弃项", title: "面板放弃项", state: "dropped", reason: "第一版不做图表" })
   assert.equal(droppedFocus.status, 200, droppedFocus.text)
   assert.equal(droppedFocus.json.item.reason, "第一版不做图表")
   assert.equal(droppedFocus.json.item.why, undefined)
@@ -865,24 +867,17 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(panelRow?.text, "实现 M4 面板")
   assert.deepEqual(panelRow?.evidence, ["npm test"])
   assert.equal(panelRow?.accept, "三块数据都从 /api 能读到")
-  assert.equal(
-    panelRows.some((item) => item.id === blockedFocus.json.item.id),
-    true,
-    "a blocked item is on the same panel",
-  )
-  assert.equal(
-    panelRows.some((item) => item.id === droppedFocus.json.item.id),
-    false,
-    "a dropped item leaves the panel, like a done one",
-  )
+  assert.equal(panelRows.some((item) => item.id === blockedFocus.json.item.id), true, "a blocked item is on the same panel")
+  assert.equal(panelRows.some((item) => item.id === droppedFocus.json.item.id), false, "a dropped item leaves the panel, like a done one")
+
   assert.equal((await api("POST", "/api/focus", {})).status, 400, "text or id is required")
   assert.equal((await api("POST", "/api/focus", { text: "x", state: "nonsense" })).status, 400)
-  const noAccept = await api("POST", "/api/focus", { text: "没有验收的项" })
+  const noAccept = await api("POST", "/api/focus", { text: "没有验收的项", title: "没有验收的项" })
   assert.equal(noAccept.status, 200, noAccept.text)
   assert.equal(noAccept.json.item.accept, PANEL_FOCUS_ACCEPT, "the panel names how an untyped-accept item lands")
   assert.equal(noAccept.json.item.text, "没有验收的项")
   assert.equal(noAccept.json.item.state, "open")
-  const withoutAccept = await api("POST", "/api/focus", { text: "没有验收的项", accept: "" })
+  const withoutAccept = await api("POST", "/api/focus", { text: "没有验收的项", title: "没有验收的项", accept: "" })
   assert.equal(withoutAccept.status, 400, "an empty accept is still a client mistake")
   assert.equal(withoutAccept.json.code, "missing-field")
 
@@ -1023,7 +1018,7 @@ test("the focus rides on the current turn while the system prompt holds its byte
   assert.doesNotMatch(firstSystem, /以下是你当前的 focus 列表/, "the focus must stay out of the cached prefix")
   assert.doesNotMatch(firstSystem, /# Focus/)
 
-  const created = await api("POST", "/api/focus", { text: "让 system prompt 字节稳定", accept: "两轮 system 完全相同" })
+  const created = await api("POST", "/api/focus", { text: "让 system prompt 字节稳定", title: "让 system prompt 字节稳定", accept: "两轮 system 完全相同" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
 
@@ -1399,7 +1394,7 @@ test("the test server never schedules a turn on its own", async () => {
     "nothing inside the test server may start a turn behind a test's back",
   )
 
-  const created = await api("POST", "/api/focus", { text: "测试进程里不该有自动调度", accept: "scheduler 不存在" })
+  const created = await api("POST", "/api/focus", { text: "测试进程里不该有自动调度", title: "测试进程里不该有自动调度", accept: "scheduler 不存在" })
   assert.equal(created.status, 200, created.text)
   assert.equal(fixture.fake.pending(), 0, "a focus change alone never calls the model")
 
