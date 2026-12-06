@@ -9,6 +9,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const appJs = appSources()
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const workCss = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
   const start = appJs.indexOf(marker)
@@ -52,18 +53,18 @@ function sourceClasses(id: string): string[] {
   return found === null ? [] : names(found[1])
 }
 
-function footIds(): string[] {
-  const start = html.indexOf('<div class="aside-foot">')
-  const end = html.indexOf("</aside>", start)
-  assert.ok(start >= 0 && end > start, "index.html ships one rail footer")
+function systemIds(): string[] {
+  const start = html.indexOf('<section class="settings-system"')
+  const end = html.indexOf("</section>", start)
+  assert.ok(start >= 0 && end > start, "index.html ships one system block")
   return [...html.slice(start, end).matchAll(/id="([^"]+)"/g)].map((match) => match[1])
 }
 
-function footerRows(): { id: string; key: string }[] {
-  const foot = new Set(footIds())
+function systemRows(): { id: string; key: string }[] {
+  const system = new Set(systemIds())
   const rows: { id: string; key: string }[] = []
   for (const [key, id] of elsMap()) {
-    if (!foot.has(id)) continue
+    if (!system.has(id)) continue
     if (!sourceClasses(id).includes("side-row")) continue
     rows.push({ id, key })
   }
@@ -172,11 +173,11 @@ test("the dev row keeps the footer classes index.html gives it, off and on", () 
   }
 })
 
-test("the rail footer draws as many side-row rows at runtime as its markup declares", () => {
-  const declared = footerRows()
-  assert.equal(declared.length, 4, "记忆 · 设置 · dev · 自治 are the footer's four rows")
+test("the system block draws as many side-row rows at runtime as its markup declares", () => {
+  const declared = systemRows()
+  assert.equal(declared.length, 2, "dev · 自治 are the system block's two rows")
   const keys = elsMap()
-  const foot = new Set(footIds())
+  const foot = new Set(systemIds())
   for (const devMode of [false, true]) {
     const els = render(devMode)
     const drawn = Object.keys(els)
@@ -186,14 +187,14 @@ test("the rail footer draws as many side-row rows at runtime as its markup decla
     assert.deepEqual(
       drawn,
       declared.map((row) => row.key),
-      `the running page drew ${drawn.length} footer rows with dev mode ${devMode ? "on" : "off"}`,
+      `the running page drew ${drawn.length} system rows with dev mode ${devMode ? "on" : "off"}`,
     )
   }
 })
 
-test("no footer row takes a whole className, so the classes the markup ships survive", () => {
-  const rows = footerRows()
-  assert.equal(rows.length, 4, "app.js still reaches all four footer rows")
+test("no system row takes a whole className, so the classes the markup ships survive", () => {
+  const rows = systemRows()
+  assert.equal(rows.length, 2, "app.js still reaches both system rows")
   const rowKeys = new Set(rows.map((row) => row.key))
   for (const match of appJs.matchAll(/els\.(\w+)\.className\s*=/g)) {
     assert.equal(rowKeys.has(match[1]), false, `els.${match[1]}.className overwrites the classes index.html gives that row`)
@@ -203,7 +204,8 @@ test("no footer row takes a whole className, so the classes the markup ships sur
   }
 })
 
-test("the on state the row now carries is the one styles.css draws", () => {
-  assert.match(styles, /\.aside-foot \.side-row\s*\{/, "the footer row shape hangs off the markup's own class")
-  assert.match(styles, /\.aside-foot \.side-dev\.is-on\s*\{/, "the dev row's on state hangs off side-dev")
+test("the on state the row now carries is the one work.css draws", () => {
+  assert.match(workCss, /\.settings-system \.side-row\s*\{/, "the system row shape hangs off the markup's own class")
+  assert.match(workCss, /\.settings-system \.side-dev\.is-on\s*\{/, "the dev row's on state hangs off side-dev")
+  assert.equal(styles.includes(".aside-foot"), false, "the rail footer's rules left with the footer")
 })

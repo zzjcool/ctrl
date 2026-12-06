@@ -116,8 +116,8 @@ test("the settings rows are one node, and that node is the sixth page of the wor
   assert.equal(html.includes("settings-back"), false, "a page in the column needs no 返回 row: the rail is still beside it")
   assert.equal(html.includes("settings-box"), false, "the drawer's box class has no user left")
   const scrollStart = html.indexOf('<div class="aside-scroll">')
-  const scrollEnd = html.indexOf('<div class="aside-foot">')
-  assert.ok(scrollStart >= 0 && scrollEnd > scrollStart, "the rail still has one scroll area above the footer")
+  const scrollEnd = html.indexOf("</aside>", scrollStart)
+  assert.ok(scrollStart >= 0 && scrollEnd > scrollStart, "the rail is one scroll area of six groups")
   assert.equal(html.slice(scrollStart, scrollEnd).includes("settings-panel"), false, "the rail may not carry a second copy of the rows")
   assert.equal((html.match(/data-settings-block="/g) ?? []).length, 6, "the settings rail carries one tab per block")
   for (const block of ["model", "memory", "jobs", "automation", "appearance", "other"]) {
@@ -129,17 +129,18 @@ test("the settings rows are one node, and that node is the sixth page of the wor
   assert.ok(page.indexOf('class="settings-rail"') < page.indexOf('class="settings-content"'), "the tabs stand left of the rows")
 })
 
-test("the footer row opens the page the column already holds", () => {
-  const at = html.indexOf('id="settings-toggle"')
+test("the settings row opens the page the column already holds", () => {
+  assert.equal(html.includes('id="settings-toggle"'), false, "the rail holds one settings entry, the navigation row")
+  assert.equal((html.match(/data-work-open="settings"/g) ?? []).length, 1, "one settings entry, never two")
+  const at = html.indexOf('data-work-open="settings"')
   const start = html.lastIndexOf("<button", at)
   const entry = html.slice(start, html.indexOf("</button>", at))
-  assert.match(entry, /class="side-row"/, "设置 stays a footer row, like 记忆 beside it")
-  assert.match(entry, /title="设置"/, "the row keeps the tooltip that names it")
+  assert.match(entry, /class="side-title side-entry"/, "设置 stays the navigation row it names")
   assert.doesNotMatch(entry, /aria-controls|aria-expanded/, "the row opens a page; it does not disclose a layer")
-  assert.doesNotMatch(entry, /data-work-open/, "the footer is not a sixth navigation row")
 
-  const bind = between(appJs, 'els.settingsToggle.addEventListener("click"', "\n  })")
-  assert.match(bind, /openSettingsPage\(\)/, "the footer row calls the settings page")
+  const bind = between(appJs, "function wireWorkEntries()", "\n}\n")
+  assert.match(bind, /name === "settings"/, "the navigation row is the one that asks for the page")
+  assert.match(bind, /openSettingsPage\(\)/, "the settings row calls the settings page")
   const open = between(appJs, "function openSettingsPage(", "\n}")
   assert.match(open, /if \(!openWork\("settings"\)\) return/, "the page opens through the column that every other page uses")
   assert.match(open, /renderSettings\(\)/, "an open page paints its rows")

@@ -54,15 +54,11 @@ test("the rail carries no update notice; the version sits at the bottom of the s
   assert.ok(panel > 0 && body > panel, "the settings page keeps its rows")
   assert.ok(about > body, "版本 reads under the rows, the way an about block does in the settings of any other app")
   assert.ok(about > 0 && about < html.indexOf("</aside>", about), "the block ships inside the settings page")
+  assert.equal(html.includes('<div class="aside-foot">'), false, "the rail ships no footer: the settings page holds the two switches now")
   assert.equal(
-    aside.slice(aside.indexOf('<div class="aside-foot">')).includes("settings-about"),
-    false,
-    "a block under the rows is not a fifth footer row; the four rows are the menu's fixed shape",
-  )
-  assert.equal(
-    (aside.slice(aside.indexOf('<div class="aside-foot">')).match(/class="side-row/g) ?? []).length,
-    4,
-    "记忆 · 设置 · dev · 自治 are the footer's only rows",
+    (aside.match(/class="side-row/g) ?? []).length,
+    0,
+    "the rail is six navigation rows and nothing under them",
   )
   const block = html.slice(about, html.indexOf("</section>", about))
   assert.match(block, /id="settings-version-line"/, "the status line moves with the block")

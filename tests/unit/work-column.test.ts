@@ -96,8 +96,8 @@ test("below 1720px the work column and the preview never paint together", () => 
   const narrow = media("(max-width: 919px)")
   assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
   assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")
-  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-scroll > \.side-block,/, "the sheet switches views instead of stacking a second one")
-  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-foot\s*\{/, "the sheet's settings view hides the footer with the six sections")
+  assert.match(narrow, /\.aside\[data-view="work"\] \.aside-scroll > \.side-block\s*\{/, "the sheet switches views instead of stacking a second one")
+  assert.equal(narrow.includes('.aside[data-view="work"] .aside-foot'), false, "the sheet hides the six groups and has no footer left to hide")
   assert.match(narrow, /\.aside\[data-view="work"\] \.work \{\n {4}display: flex;/, "the work column is the view the sheet shows")
   assert.match(
     narrow,
@@ -133,7 +133,7 @@ test("the work column sits between the rail and the stage, and the focus page li
 })
 
 test("the rail is one level: six navigation rows over one column of six pages", () => {
-  const scroll = between(html, '<div class="aside-scroll">', '<div class="aside-foot">')
+  const scroll = between(html, '<div class="aside-scroll">', "</aside>")
   for (const caption of ["编排", "记忆"]) {
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
   }
@@ -204,7 +204,8 @@ test("the preview puts has-preview on the page too, so the 1719px rule can see b
 test("app.js wires every rail row to the column, hands Escape the work layer first, and stays inside its budget", () => {
   assert.match(appJs, /import \{[^}]*openWork[^}]*\} from "\.\/work\.js"/)
   assert.match(appJs, /document\.querySelectorAll\("\[data-work-open\]"\)/, "every rail row is a navigation entry")
-  assert.match(appJs, /openWork\(String\(row\.dataset\.workOpen/, "a click on a row opens the page it names")
+  assert.match(appJs, /const name = String\(row\.dataset\.workOpen/, "a click on a row reads the page it names")
+  assert.match(appJs, /openWork\(name\)/, "a click on a row opens the page it names")
   assert.doesNotMatch(appJs, /side-menu-trigger|wireSideMenus|data-menu-panel/, "the disclosure binding left with the chevron")
   assert.match(appJs, /work: workOpen\(\),/)
   assert.match(appJs, /if \(layer === "work"\) return closeWork\(\)/)
