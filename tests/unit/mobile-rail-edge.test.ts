@@ -148,15 +148,14 @@ const phone = mediaBodies("(max-width: 900px)")
 test("every line inside the phone drawer starts on the same 16px edge", () => {
   const head = leftEdge(declared(phone, ".aside .side-head"))
   const scroll = leftEdge(declared(phone, ".aside .aside-scroll"))
-  const foot = leftEdge(declared(phone, ".aside .aside-foot"))
   const sheet = declared(phone, ".page .aside")
   assert.equal(leftEdge(sheet), "0", "the sheet keeps the viewport edge, its sections carry the inset")
   assert.equal(sides(sheet.get("padding") ?? "0").right, "0", "the sheet keeps the viewport edge on the right too")
   assert.equal(head, "var(--space-4)", `the drawer head must share the 16px edge, got ${head}`)
   assert.deepEqual(
-    [head, scroll, foot],
-    ["var(--space-4)", "var(--space-4)", "var(--space-4)"],
-    "the head, the scroll area and the footer are one column, so one 16px edge",
+    [head, scroll],
+    ["var(--space-4)", "var(--space-4)"],
+    "the head and the scroll area are one column, so one 16px edge",
   )
   for (const selector of [".side-brand", ".side-conn", ".side-word"]) {
     const own = declared(base, selector)
@@ -265,7 +264,7 @@ test("the phone meta line clips at 48px so the 详情 hit band survives", () => 
   assert.equal(box - 2 * space, 24, "the row still lays out 24px, so 38 rows keep the height they had")
 })
 
-test("the phone drawer keeps its sheet shape and its four footer rows", () => {
+test("the phone drawer keeps its sheet shape and ships no footer", () => {
   const frame = declared(phone, ".page .aside")
   assert.equal(frame.get("width"), "100%", "the sheet is as wide as the viewport")
   const shapeCss = mediaBodies("(max-width: 919px)", sheetCss)
@@ -279,9 +278,11 @@ test("the phone drawer keeps its sheet shape and its four footer rows", () => {
   assert.equal(px(grab.get("height"), ".sheet::before height"), 4)
   assert.equal(grab.get("left"), "50%")
   assert.equal(grab.get("transform"), "translateX(-50%)")
-  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle", "autonomy-toggle"]) {
-    assert.ok(html.includes(`id="${id}"`), `${id} is one of the four footer rows`)
+  assert.equal(html.includes('<div class="aside-foot">'), false, "the rail has no footer rows left to hide on a phone")
+  const systemStart = html.indexOf('<section class="settings-system"')
+  const system = html.slice(systemStart, html.indexOf("</aside>", systemStart))
+  for (const id of ["dev-mode-toggle", "autonomy-toggle"]) {
+    assert.ok(system.includes(`id="${id}"`), `${id} lives in the settings page's system block`)
   }
-  const foot = html.slice(html.indexOf('<div class="aside-foot">'), html.indexOf("</aside>"))
-  assert.equal((foot.match(/class="side-row/g) ?? []).length, 4, "the footer stays four rows")
+  assert.equal((system.match(/class="side-row/g) ?? []).length, 2, "the system block holds the two switches and nothing else")
 })

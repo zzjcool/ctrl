@@ -1609,7 +1609,12 @@ function wireWorkEntries() {
   sideMenu.rows = Array.from(document.querySelectorAll("[data-work-open]"))
   for (const row of sideMenu.rows) {
     row.addEventListener("click", () => {
-      openWork(String(row.dataset.workOpen || ""))
+      const name = String(row.dataset.workOpen || "")
+      if (name === "settings") {
+        openSettingsPage()
+        return
+      }
+      openWork(name)
     })
   }
 }
@@ -2436,10 +2441,6 @@ function bind() {
 
   window.addEventListener("focus", () => {
     if (state.loaded) schedulePoll(0)
-  })
-
-  els.settingsToggle.addEventListener("click", () => {
-    openSettingsPage()
   })
 
   els.updateInstall?.addEventListener("click", () => {

@@ -100,7 +100,7 @@ function declarations(body: string): Map<string, string> {
 
 const rules = parseRules(styles)
 
-const scroll = html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">'))
+const scroll = html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf("</aside>"))
 
 function rowMarkup(row: string): string {
   const marker = `data-work-open="${row}"`

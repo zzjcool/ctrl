@@ -21,27 +21,30 @@ function buttonAt(source: string, id: string): { start: number; end: number; mar
   return { start, end, markup: source.slice(start, end) }
 }
 
-test("the freeze switch is the footer row under dev, and the bar keeps no room for a chip", () => {
-  const footStart = html.indexOf('<div class="aside-foot">')
-  const asideEnd = html.indexOf("</aside>", footStart)
+test("the freeze switch is the system row under dev, and the bar keeps no room for a chip", () => {
+  const systemStart = html.indexOf('<section class="settings-system"')
+  const systemEnd = html.indexOf("</section>", systemStart)
   const barStart = html.indexOf('<header class="bar">')
   const barEnd = html.indexOf("</header>", barStart)
-  assert.ok(footStart >= 0 && asideEnd > footStart, "the rail ships its footer")
+  assert.ok(systemStart >= 0 && systemEnd > systemStart, "the settings page ships its system block")
   assert.ok(barStart >= 0 && barEnd > barStart, "the stage ships its header")
-  const foot = html.slice(footStart, asideEnd)
+  const system = html.slice(systemStart, systemEnd)
   const bar = html.slice(barStart, barEnd)
+  assert.equal(html.includes('<div class="aside-foot">'), false, "the rail ships no footer rows at all")
   assert.equal((html.match(/id="autonomy-toggle"/g) ?? []).length, 1, "one freeze switch, never two")
-  assert.ok(foot.includes('id="autonomy-toggle"'), "the freeze switch lives in the rail footer")
+  assert.ok(system.includes('id="autonomy-toggle"'), "the freeze switch lives in the settings page's system block")
+  assert.ok(systemStart > html.indexOf('<div class="settings-body" id="settings-body">'), "the switches ride under the rows")
+  assert.ok(systemStart < html.indexOf('<section class="settings-about" id="settings-version"'), "and above the 关于 block")
   assert.equal(bar.includes("autonomy"), false, "the header keeps no chip and no empty wrapper for it")
-  const dev = buttonAt(foot, "dev-mode-toggle")
-  const autonomy = buttonAt(foot, "autonomy-toggle")
+  const dev = buttonAt(system, "dev-mode-toggle")
+  const autonomy = buttonAt(system, "autonomy-toggle")
   assert.ok(autonomy.start > dev.end, "the freeze row follows dev")
   assert.equal(
-    foot.slice(dev.end, autonomy.start).trim(),
+    system.slice(dev.end, autonomy.start).trim(),
     "",
     "no other row sits between dev and the freeze switch",
   )
-  assert.match(autonomy.markup, /class="side-row side-autonomy"/, "the switch takes the footer's own row shape")
+  assert.match(autonomy.markup, /class="side-row side-autonomy"/, "the switch takes the row shape the settings page keeps")
   assert.match(autonomy.markup, /aria-label="冻结自治"/, "the row keeps its name")
   assert.match(autonomy.markup, /id="autonomy-label"/, "the label app.js writes to is still there")
   assert.match(autonomy.markup, /class="autonomy-mark" aria-hidden="true"/, "the state mark stays decorative")

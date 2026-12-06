@@ -108,7 +108,7 @@ test("every rail row reaches the same 44px tap floor the settings drawer uses", 
 test("the dev row pads on the 8px step instead of inheriting the drawer's 12px", () => {
   const dev = forSelector(".status-switch")
   assert.equal(dev.get("padding"), "var(--space-2) var(--space-2)", "the dev row must not carry a 12px vertical pad")
-  assert.equal(forSelector(".aside-foot").get("gap"), "0", "each footer row owns a 44px box, so a gap would only push them apart")
+  assert.equal(styles.includes(".aside-foot"), false, "the rail's footer left with its four rows")
   assert.equal(forSelector(".side-row").get("padding"), "var(--space-2) var(--space-2)")
 })
 
@@ -116,7 +116,7 @@ test("the rail head gap is tightened and the rail rhythm stays on the 4px grid",
   assert.equal(forSelector(".side-head").get("padding"), "0 0 var(--space-3)", "the head keeps 12px below the connection line, not 24px")
   assert.equal(forSelector(".aside-scroll").get("gap"), "var(--space-1)", "rail sections stay 4px apart")
   assert.equal(forSelector(".aside-scroll").get("padding"), "var(--space-2) var(--space-2) 0", "the scroll area ends where the footer gap begins, so it carries no bottom pad of its own")
-  assert.equal(forSelector(".aside-foot").get("padding"), "var(--space-2) var(--space-2) var(--space-2)")
+  assert.equal(forSelector(".aside-scroll").get("padding"), "var(--space-2) var(--space-2) 0", "the scroll area keeps its own step, since no footer shares it")
 })
 
 test("the rail column gives its leftover height to the scroll area, not to the space under the footer", () => {
@@ -125,9 +125,7 @@ test("the rail column gives its leftover height to the scroll area, not to the s
   assert.equal(aside.get("flex-direction"), "column")
   assert.equal(aside.get("grid-template-rows"), undefined, "a minmax(0, 1fr) row is what held the footer down the rail and left 317px of nothing above it")
   assert.equal(forSelector(".aside-scroll").get("flex"), "1 1 auto", "the scroll area is the one box that grows, so the footer lands on the rail's bottom pad")
-  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer neither grows nor shrinks, so its rows keep their 44px under any content")
-  assert.equal(forSelector(".aside-foot").get("margin-top"), "var(--space-6)", "one fixed step under the last block, whatever the viewport is")
-  assert.equal(forSelector(".aside-foot").get("border-top"), "0", "a rule in the middle of that gap decorates the footer")
+  assert.equal(styles.includes("margin-top: auto"), false, "nothing lifts a group off the stack, so the rail has no auto margin")
   assert.equal(forSelector(".aside-scroll").get("overflow-y"), "auto", "long content still scrolls instead of spilling out of the rail")
   assert.equal(forSelector(".aside-scroll").get("display"), "flex", "the rail's sections are a column, so the last one can be pushed down to the footer")
   assert.equal(forSelector(".aside-scroll").get("flex-direction"), "column")
@@ -169,7 +167,7 @@ function flexParts(shorthand: string | undefined, where: string): { grow: number
   return { grow: Number.parseFloat(parts[0]), shrink: Number.parseFloat(parts[1]) }
 }
 
-const MEASURED_390x844 = { height: 844, head: 65.77, content: 232, foot: 148 }
+const MEASURED_390x844 = { height: 844, head: 65.77, content: 232 }
 
 const RAIL_BLOCK = ".aside-scroll > .side-block"
 
@@ -233,16 +231,14 @@ interface RailColumn {
   leftover: number
 }
 
-function railColumn(input: { height: number; head: number; content: number; foot: number }): RailColumn {
+function railColumn(input: { height: number; head: number; content: number }): RailColumn {
   const aside = forSelector(".aside")
   const scroll = forSelector(".aside-scroll")
-  const foot = forSelector(".aside-foot")
   const [padTop, padBottom] = verticals(aside.get("padding"), ".aside")
   const [, scrollPadBottom] = verticals(scroll.get("padding"), ".aside-scroll")
-  const gap = lengthPx(foot.get("margin-top") ?? "0", ".aside-foot")
+  const gap = 0
   const scrollFlex = flexParts(scroll.get("flex"), ".aside-scroll")
-  assert.equal(flexParts(foot.get("flex"), ".aside-foot").grow, 0, "the footer is never the box that grows")
-  const slack = input.height - padTop - padBottom - input.head - input.content - gap - input.foot
+  const slack = input.height - padTop - padBottom - input.head - input.content
   const grown = slack > 0 ? slack * scrollFlex.grow : 0
   const shrunk = slack < 0 ? slack * scrollFlex.shrink : 0
   const scrollBox = input.content + grown + shrunk
@@ -251,7 +247,7 @@ function railColumn(input: { height: number; head: number; content: number; foot
   const leftover = Math.max(0, scrollBox - input.content)
   const lastBlockBottom = scrollBoxBottom - scrollPadBottom - leftover
   const footTop = scrollBoxBottom + gap
-  const footBottom = footTop + input.foot
+  const footBottom = footTop
   return {
     scrollBox,
     scrollBoxBottom,
@@ -266,13 +262,13 @@ function railColumn(input: { height: number; head: number; content: number; foot
   }
 }
 
-test("the footer bottom reaches the rail's bottom pad at 390x844", () => {
+test("the scroll box reaches the rail's bottom pad at 390x844", () => {
   const column = railColumn(MEASURED_390x844)
-  assert.ok(
-    column.underFooter <= 16,
-    `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px at 390x844: the leftover height pools under the footer instead of being taken by the scroll area, so the footer floats ${(column.underFooter - 16).toFixed(2)}px above the rail's bottom pad`,
+  assert.equal(
+    column.underFooter,
+    16,
+    `scroll box bottom → rail bottom is ${column.underFooter.toFixed(2)}px at 390x844; the six groups end on the rail's 16px pad`,
   )
-  assert.ok(column.underFooter >= 0, `footer bottom → rail bottom is ${column.underFooter.toFixed(2)}px, so the footer hangs past the rail`)
 })
 
 test("the rail's five groups share one equal step, so the leftover never lands between them", () => {
@@ -315,7 +311,7 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
     return parts[0] === "auto" || parts[2] === "auto"
   }
   const offenders = rules.filter((rule) => {
-    const rail = rule.selectors.some((selector) => selector.startsWith(".aside-scroll") || selector.startsWith(".aside-foot") || selector.includes(".side-block"))
+    const rail = rule.selectors.some((selector) => selector.startsWith(".aside-scroll") || selector.includes(".side-block"))
     if (!rail) return false
     return [...declarations(rule.body).entries()].some(([property, value]) => verticalAuto(property, value))
   })
@@ -328,10 +324,10 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
   assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
 })
 
-test("the scroll area holds the six groups in order, with no spacer between 设置 and the footer", () => {
+test("the scroll area holds the six groups in order, with no spacer between 设置 and the rail's end", () => {
   const open = html.indexOf('<div class="aside-scroll">')
-  const foot = html.indexOf('<div class="aside-foot">')
-  assert.ok(open >= 0 && foot > open, "index.html keeps the rail's scroll area above the footer")
+  const foot = html.indexOf("</aside>", open)
+  assert.ok(open >= 0 && foot > open, "index.html ends the rail with its scroll area")
   const inner = html.slice(open, foot)
   const order = RAIL_GROUPS.map((name) => html.indexOf(`data-work-open="${RAIL_KEYS[name] ?? name}"`))
   assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / 变更 / memory / 观测 / 设置 keep one order")
@@ -346,13 +342,12 @@ test("the scroll area holds the six groups in order, with no spacer between 设�
 test("the memory block carries the rail's leftover height, one step under the last group", () => {
   const column = railColumn(MEASURED_390x844)
   assert.ok(column.leftover > 0, `the short rail leaves ${column.leftover.toFixed(2)}px over, and where that height lands is the thing under test`)
-  assert.equal(column.stepFloor, 32, "the fixed breath under the content is the --space-6 token")
+  assert.equal(column.stepFloor, 0, "no footer sits below the content, so the scroll pad adds no fixed breath")
   assert.equal(
     column.step,
     column.stepFloor + column.leftover,
-    `memory bottom → footer top is ${column.step.toFixed(2)}px, so the whole ${column.leftover.toFixed(2)}px lands once, after the content`,
+    `last group bottom → rail bottom is ${column.step.toFixed(2)}px, so the whole ${column.leftover.toFixed(2)}px lands once, after the content`,
   )
-  assert.ok(column.step >= 32, `memory bottom → footer top is ${column.step.toFixed(2)}px, below the --space-6 floor`)
 })
 
 test("a long rail scrolls as one column and keeps the same step between groups", () => {
@@ -360,8 +355,8 @@ test("a long rail scrolls as one column and keeps the same step between groups",
   assert.deepEqual(siblingSteps(), RAIL_GROUPS.slice(1).map(() => 4), "the same gap holds however long the rail gets")
   assert.equal(column.leftover, 0, "a full scroll box leaves nothing over, so no blank opens under the last group")
   assert.equal(column.lastBlockBottom, column.scrollBoxBottom, "the last group ends at the scroll box's own edge")
-  assert.equal(column.scrollBoxBottom + 32, column.footTop, "the clipped scroll box still ends one --space-6 step above the footer")
-  assert.equal(column.underFooter, 16, "the footer keeps the rail's bottom pad")
+  assert.equal(column.footTop, column.scrollBoxBottom, "the rail has no footer under the clipped scroll box")
+  assert.equal(column.underFooter, 16, "the rail keeps its bottom pad")
 })
 
 test("long rail content scrolls inside the rail and the footer keeps its pad", () => {
@@ -373,7 +368,7 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
     column.scrollContent > column.scrollBox,
     `the scroll box is ${column.scrollBox.toFixed(2)}px for ${column.scrollContent}px of content, so the sections scroll inside it`,
   )
-  assert.equal(column.footTop - column.scrollBoxBottom, 32, "the clipped scroll box ends one --space-6 step above the footer top")
+  assert.equal(column.footTop - column.scrollBoxBottom, 0, "the clipped scroll box ends where the rail's own bottom pad begins")
   assert.ok(
     column.scrollBoxBottom <= column.footTop,
     `the scroll box ends at ${column.scrollBoxBottom.toFixed(2)}px and the footer starts at ${column.footTop.toFixed(2)}px, so nothing scrolls across the footer`,
@@ -381,14 +376,14 @@ test("long rail content scrolls inside the rail and the footer keeps its pad", (
   assert.equal(column.underFooter, 16, "a full rail still leaves the footer on the rail's bottom pad")
 })
 
-test("the three footer rows stay whole 44px boxes and the rail's six rows navigate", () => {
-  assert.equal(forSelector(".aside-foot").get("flex"), "0 0 auto", "the footer cannot be squeezed, so a long rail never pushes its rows off the bottom")
-  assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "记忆 / 设置 / dev keep the 44px floor")
-  for (const id of ["open-memory", "settings-toggle", "dev-mode-toggle"]) {
-    assert.ok(html.includes(`id="${id}"`), `${id} is one of the three footer rows`)
+test("the two system rows stay whole 44px boxes and the rail's six rows navigate", () => {
+  assert.equal(Number.parseFloat(forSelector(".side-row").get("min-height") ?? "0"), TAP_FLOOR, "the settings page's dev / 自治 rows keep the 44px floor")
+  for (const id of ["dev-mode-toggle", "autonomy-toggle"]) {
+    assert.ok(html.includes(`id="${id}"`), `${id} is one of the settings page's two system rows`)
   }
+  assert.equal(html.includes('<div class="aside-foot">'), false, "no row hangs under the six navigation rows")
   assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "focus / worker / 变更 / memory / 观测 / 设置 open from six rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 6, "the six pages of the work column: one page per row, and 设置 also opens from the footer")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 6, "the six pages of the work column: one page per row")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

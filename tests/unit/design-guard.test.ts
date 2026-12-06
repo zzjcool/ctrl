@@ -1252,7 +1252,7 @@ test("the rail's open mark is the current row, never a generated glyph", () => {
     "the settings page holds the sixth work page, so the 返回 chevron it used to carry is gone with the drawer",
   )
   assert.equal(
-    html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf('<div class="aside-foot">')).includes('data-icon="chevron-down"'),
+    html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf("</aside>")).includes('data-icon="chevron-down"'),
     false,
     "the rail is navigation now: no row carries a disclosure mark",
   )

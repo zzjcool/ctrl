@@ -80,15 +80,6 @@ function pageMarkup(name: string): string {
   return html.slice(open, end)
 }
 
-function footerEntry(): string {
-  const at = html.indexOf('id="settings-toggle"')
-  assert.ok(at > 0, "index.html has no footer 设置 row")
-  const start = html.lastIndexOf("<button", at)
-  const end = html.indexOf("</button>", at)
-  assert.ok(start >= 0 && end > at, "the footer 设置 row never closes")
-  return html.slice(start, end)
-}
-
 test("a click opens a section and a second click closes it", (t) => {
   const { state, opened, closed } = harness(t)
   assert.equal(state.openId(), null)
@@ -146,10 +137,8 @@ test("a rail row is a navigation entry, and the page it names is one of the colu
     assert.match(page, /class="work-page"/, `${name} page is one of the column's pages`)
     assert.match(page, / hidden>/, `${name} starts hidden, like every page but the one that is open`)
   }
-  const entry = footerEntry()
-  assert.doesNotMatch(entry, /data-work-open/, "the footer row is a second way in, not a navigation row itself")
-  assert.doesNotMatch(entry, /aria-expanded|aria-controls|chevron/, "the footer row opens a page; it discloses nothing")
-  assert.match(entry, /title="设置"/, "the row keeps the tooltip that names it")
+  assert.equal(html.includes('id="settings-toggle"'), false, "the settings row is the navigation entry, not a second way in")
+  assert.equal(html.includes('id="open-memory"') && html.indexOf('id="open-memory"') < html.indexOf("</aside>"), false, "记忆 opens from its navigation row; the drawer's own row lives in the 记忆 page")
   assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "the rail keeps its six navigation rows")
 })
 
@@ -157,7 +146,8 @@ test("a click on a row opens the page it names", () => {
   const wiring = functionSource("wireWorkEntries")
   assert.match(wiring, /document\.querySelectorAll\("\[data-work-open\]"\)/)
   assert.match(wiring, /row\.addEventListener\("click"/)
-  assert.match(wiring, /openWork\(String\(row\.dataset\.workOpen/)
+  assert.match(wiring, /const name = String\(row\.dataset\.workOpen/, "the row reads the page it names")
+  assert.match(wiring, /openWork\(name\)/, "the row opens the page it names")
   assert.doesNotMatch(wiring, /toggle|sideMenuState|closest\("\[data-menu\]"\)/, "the row opens a page; there is no panel to toggle or dismiss")
 })
 

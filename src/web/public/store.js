@@ -274,7 +274,6 @@ const els = {
   authSubmit: document.getElementById("auth-submit"),
   autonomyToggle: document.getElementById("autonomy-toggle"),
   autonomyLabel: document.getElementById("autonomy-label"),
-  settingsToggle: document.getElementById("settings-toggle"),
   settingsTools: document.getElementById("settings-tools"),
   settingsError: document.getElementById("settings-error"),
   settingsClamped: document.getElementById("settings-clamped"),
