@@ -1,16 +1,5 @@
 import { el } from "./web-utils.js"
 
-const SVG_NS = "http://www.w3.org/2000/svg"
-const RING_SIZE = 88
-const RING_STROKE = 8
-const RING_CIRCUMFERENCE = 100
-
-function uiSvg(tag, attrs) {
-  const node = typeof document.createElementNS === "function" ? document.createElementNS(SVG_NS, tag) : document.createElement(tag)
-  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value))
-  return node
-}
-
 function levelOf(level) {
   return level === "ok" || level === "warn" || level === "fail" ? level : "none"
 }
@@ -44,11 +33,6 @@ function stackedBar(options) {
 function fillBar(options) {
   const track = el("span", "ui-track")
   if (options.size !== undefined) track.dataset.size = options.size
-  if (options.whisker !== undefined) {
-    const whisker = el("span", "ui-whisker")
-    whisker.style.width = `${options.whisker}%`
-    track.append(whisker)
-  }
   const fill = el("span", "ui-fill")
   fill.style.width = `${options.percent}%`
   if (options.tone !== undefined) fill.dataset.tone = options.tone
@@ -108,91 +92,6 @@ function cardSection(options) {
   return card
 }
 
-function barItem(entry) {
-  const item = el("div", entry.highlight === true ? "ui-bar-item is-highlight" : "ui-bar-item")
-  if (entry.level !== undefined) item.dataset.level = levelOf(entry.level)
-  const bar = el("span", "ui-bar")
-  bar.style.height = `${entry.percent}%`
-  item.append(bar)
-  if (typeof entry.title === "string" && entry.title !== "") {
-    item.title = entry.title
-    item.setAttribute("role", "img")
-    item.setAttribute("aria-label", entry.title)
-  }
-  return item
-}
-
-const MAX_AXIS_LABELS = 6
-
-function thinAxis(ticks) {
-  const total = ticks.length
-  if (total <= MAX_AXIS_LABELS) return ticks
-  const step = Math.ceil(total / (MAX_AXIS_LABELS - 1))
-  const keep = new Set([0, total - 1])
-  for (let index = 0; index < total; index += 1) {
-    if (ticks[index].highlight === true) keep.add(index)
-  }
-  for (let index = 0; index < total; index += step) keep.add(index)
-  return ticks.map((tick, index) => (keep.has(index) ? tick : { text: "", highlight: false }))
-}
-
-function axisOf(ticks) {
-  const axis = el("div", "ui-axis")
-  axis.setAttribute("aria-hidden", "true")
-  for (const tick of thinAxis(ticks)) {
-    axis.append(el("span", tick.highlight === true ? "ui-axis-value is-highlight is-mono" : "ui-axis-value is-mono", tick.text))
-  }
-  return axis
-}
-
-function barChart(options) {
-  const chart = el("div", "ui-chart")
-  const plot = el("div", "ui-chart-plot")
-  const half = el("span", "ui-grid is-half")
-  const full = el("span", "ui-grid is-full")
-  plot.append(half, full)
-  const bars = el("div", "ui-bars")
-  for (const entry of options.series) bars.append(barItem(entry))
-  plot.append(bars)
-  chart.append(plot)
-  if (options.axis !== undefined) chart.append(axisOf(options.axis))
-  if (typeof options.title === "string" && options.title !== "") chart.title = options.title
-  return chart
-}
-
-function ring(options) {
-  const box = el("div", "ui-ring")
-  const svg = uiSvg("svg", { viewBox: `0 0 ${RING_SIZE} ${RING_SIZE}`, width: RING_SIZE, height: RING_SIZE, "aria-hidden": "true" })
-  const radius = (RING_SIZE - RING_STROKE) / 2
-  const frame = uiSvg("circle", {
-    cx: RING_SIZE / 2,
-    cy: RING_SIZE / 2,
-    r: radius,
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": RING_STROKE,
-    class: "ui-ring-track",
-  })
-  const arc = uiSvg("circle", {
-    cx: RING_SIZE / 2,
-    cy: RING_SIZE / 2,
-    r: radius,
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": RING_STROKE,
-    "stroke-linecap": "round",
-    "stroke-dasharray": `${options.percent} ${RING_CIRCUMFERENCE}`,
-    pathLength: RING_CIRCUMFERENCE,
-    class: "ui-ring-arc",
-  })
-  arc.dataset.level = levelOf(options.level)
-  svg.append(frame, arc)
-  const center = el("div", "ui-ring-center")
-  center.append(el("span", "ui-ring-value is-mono", options.value), el("span", "ui-ring-label", options.label))
-  box.append(svg, center)
-  return box
-}
-
 function tileOf(options) {
   const foldable = options.detail !== undefined && options.detail !== null
   const tile = el(foldable ? "details" : "div", "ui-tile")
@@ -231,29 +130,6 @@ function metricRow(options) {
   return row
 }
 
-function markOf(percent) {
-  const mark = el("span", "ui-scale-mark")
-  mark.style.left = `${percent}%`
-  return mark
-}
-
-function scaleBar(options) {
-  const scale = el("div", "ui-scale")
-  if (options.zone !== undefined) {
-    const zone = el("span", "ui-scale-zone")
-    zone.style.left = `${options.zone}%`
-    scale.append(zone)
-  }
-  for (const mark of options.marks) scale.append(markOf(mark))
-  if (options.threshold !== undefined) {
-    const limit = markOf(options.threshold)
-    limit.dataset.limit = "true"
-    scale.append(limit)
-  }
-  if (typeof options.title === "string" && options.title !== "") scale.title = options.title
-  return scale
-}
-
 function uiList(options) {
   const list = el("div", options.className === undefined ? "ui-list" : `ui-list ${options.className}`)
   for (const row of options.rows) list.append(row)
@@ -269,11 +145,8 @@ export {
   dataRow,
   statCard,
   cardSection,
-  barChart,
-  ring,
   tileGrid,
   fold,
   metricRow,
-  scaleBar,
   uiList,
 }

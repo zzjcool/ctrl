@@ -34,7 +34,6 @@ export interface UiBarOptions {
 
 export interface UiFillOptions {
   percent: number
-  whisker?: number
   tone?: string
   level?: UiLevel | string
   size?: string
@@ -50,31 +49,6 @@ export interface UiRowOptions {
   labelSize?: "mid" | "long" | "auto"
   focus?: boolean
   title?: string
-}
-
-export interface UiBar {
-  percent: number
-  highlight?: boolean
-  level?: UiLevel | string
-  title?: string
-}
-
-export interface UiTick {
-  text: string
-  highlight?: boolean
-}
-
-export interface UiChartOptions {
-  series: UiBar[]
-  axis?: UiTick[]
-  title?: string
-}
-
-export interface UiRingOptions {
-  percent: number
-  value: string
-  label: string
-  level?: UiLevel | string
 }
 
 export interface UiTile {
@@ -99,13 +73,6 @@ export interface UiMetricRowOptions {
   columns?: "1" | "2"
 }
 
-export interface UiScaleOptions {
-  marks: number[]
-  threshold?: number
-  zone?: number
-  title?: string
-}
-
 export interface UiListOptions {
   rows: HTMLElement[]
   className?: string
@@ -127,16 +94,10 @@ export function statCard(options: UiStatOptions): HTMLElement
 
 export function cardSection(options: UiSectionOptions): HTMLElement
 
-export function barChart(options: UiChartOptions): HTMLElement
-
-export function ring(options: UiRingOptions): HTMLElement
-
 export function tileGrid(options: { items: UiTile[] }): HTMLElement
 
 export function fold(options: UiFoldOptions): HTMLElement
 
 export function metricRow(options: UiMetricRowOptions): HTMLElement
-
-export function scaleBar(options: UiScaleOptions): HTMLElement
 
 export function uiList(options: UiListOptions): HTMLElement

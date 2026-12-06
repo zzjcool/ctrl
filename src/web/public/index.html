@@ -182,6 +182,7 @@
                 </header>
                 <div class="ui-stat-row" id="observe-tokens"></div>
                 <div class="ui-stat-row" id="observe-cost"></div>
+                <div class="observe-part" id="observe-cost-legend"></div>
                 <div class="observe-part" id="observe-budget"></div>
               </section>
 
@@ -189,12 +190,12 @@
                 <p class="observe-badge" id="observe-verdict" data-level="none">—</p>
                 <p class="observe-stamp is-mono" id="observe-stamp">—</p>
               </div>
+              <p class="observe-caption">判据 · 值 / 阈值</p>
               <ul class="observe-checks" id="observe-checks"></ul>
 
               <section class="ui-card">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">成本趋势</h2>
-                  <p class="ui-card-note">高度 = 调用次数</p>
                 </header>
                 <div class="observe-part" id="observe-chart"></div>
                 <div class="ui-list observe-kinds" id="observe-kinds"></div>
@@ -220,7 +221,6 @@
               <section class="ui-card">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">延迟与阻塞</h2>
-                  <p class="ui-card-note">只有均值与最大值，没有分位</p>
                 </header>
                 <div class="observe-part" id="observe-lag"></div>
                 <div class="observe-part" id="observe-slow"></div>

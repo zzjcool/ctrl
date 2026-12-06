@@ -7,7 +7,6 @@ const BYTE_UNITS = [
   ["MB", 1024 ** 2],
   ["KB", 1024],
 ]
-const TICK_PERCENT = 62
 const PERCENT = 100
 
 function grouped(amount) {
@@ -87,15 +86,6 @@ function sharePercent(part, whole) {
   return ratio === null ? 0 : Math.round(ratio * PERCENT * 10) / 10
 }
 
-function tickPercent(value, threshold) {
-  const amount = numberOf(value)
-  const limit = numberOf(threshold)
-  if (amount === null || amount <= 0) return 0
-  if (limit === null || limit <= 0) return PERCENT
-  const percent = (amount / limit) * TICK_PERCENT
-  return percent > PERCENT ? PERCENT : Math.round(percent * 10) / 10
-}
-
 function spanPercent(value, peak) {
   return sharePercent(value, peak)
 }
@@ -126,7 +116,6 @@ function metricPairText(value, threshold, kind) {
 
 export {
   DASH,
-  TICK_PERCENT,
   grouped,
   countText,
   tokenText,
@@ -139,7 +128,6 @@ export {
   shareOf,
   sharePercent,
   spanPercent,
-  tickPercent,
   formatMetric,
   metricKindOf,
   metricPairText,

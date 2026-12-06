@@ -11,7 +11,7 @@ const policy = "文档会过时，用测试和代码表达。"
 
 const allowed = new Set(["README.md", "DESIGN.md"])
 
-const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist"])
+const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist", "vendor"])
 
 const skippedSegments = new Set(["fixtures"])
 

@@ -10,6 +10,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const webDir = path.join(repoRoot, "src/web/public")
 const html = readFileSync(path.join(webDir, "index.html"), "utf8")
 const observeJs = readFileSync(path.join(webDir, "observe.js"), "utf8")
+const chartsJs = readFileSync(path.join(webDir, "charts.js"), "utf8")
 const uiJs = readFileSync(path.join(webDir, "ui.js"), "utf8")
 const formatJs = readFileSync(path.join(webDir, "format.js"), "utf8")
 const storeJs = readFileSync(path.join(webDir, "store.js"), "utf8")
@@ -332,9 +333,9 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
 
   assert.equal(kidsOf("observe-cost").length, 3, "today, yesterday and the seven day average are three cards")
   assert.equal(kidsOf("observe-tokens").length, 3, "today's prompt, completion and cached tokens are three cells")
-  assert.equal(within("observe-chart", ".ui-bar-item").length, 2, "one bar a day")
-  assert.equal(within("observe-chart", ".ui-axis-value").length, 2, "and one value under each bar")
-  assert.equal(kidsOf("observe-kinds").length, 2, "one row a kind")
+  assert.equal(within("observe-chart", ".observe-chart-canvas").length, 1, "the two days are one chart, drawn by the library")
+  assert.equal(within("observe-cost-legend", ".observe-legend-item").length, 3, "the three stack segments carry a legend")
+  assert.equal(within("observe-kinds", ".observe-chart-canvas").length, 1, "the kind split is one chart")
   assert.equal(kidsOf("observe-notes").length, 2, "the data-quality notes are all there, inside the fold")
 
   assert.equal(kidsOf("observe-funnel").length, 4, "ready, pumpable, pumped, workersStarted")
@@ -345,12 +346,12 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(within("observe-heartbeat", ".observe-heart").length, 1)
   assert.equal(within("observe-clock", ".ui-stat").length, 6, "six stamped instants")
 
-  assert.equal(within("observe-lag", ".ui-scale").length, 1, "the percentiles ride one scale")
-  assert.equal(within("observe-slow", ".ui-row").length, 2)
+  assert.equal(within("observe-lag", ".observe-chart-canvas").length, 1, "the percentiles ride one chart")
+  assert.equal(within("observe-slow", ".observe-op").length, 2)
   assert.equal(within("observe-reads", ".ui-row").length, 4, "one row per bucket")
 
-  assert.equal(within("observe-ring", ".ui-ring-value").length, 1, "the never-recalled share is a ring")
-  assert.equal(within("observe-dreams", ".ui-bar-item").length, 3)
+  assert.equal(within("observe-ring", ".observe-chart-canvas").length, 1, "the never-recalled share is a ring")
+  assert.equal(within("observe-dreams", ".observe-chart-canvas").length, 1, "the dream runs are one chart")
 
   assert.equal(within("observe-queue", ".ui-row").length, 1, "the job directory is one stacked bar")
   assert.equal(kidsOf("observe-storage").length, 5, "one bar per volume")
@@ -403,18 +404,16 @@ test("a token the reply never carried is a dash, never a zero", async () => {
   assert.deepEqual(kidsOf("observe-tokens"), [], "a bill that did not arrive draws no cells at all")
 })
 
-test("a breached row is a dot, a name, a threshold scale and a value over the threshold", async () => {
+test("a judge row is a dot, the whole metric name, value over threshold and the margin in words", async () => {
   await paint()
   const rows = kidsOf("observe-checks")
 
   assert.equal(rows[0].dataset.level, "breached")
   assert.match(rows[0].className, /\bis-breached\b/)
-  assert.deepEqual(cellTexts(rows[0]).slice(0, 2), ["回忆缓存命中率", "42.0% / 60.0%"], "the name, then the value over its threshold")
+  assert.deepEqual(cellTexts(rows[0]).slice(0, 3), ["回忆缓存命中率", "42.0% / 60.0%", "超出 18.0 个百分点"], "a scalar against its threshold is a pair of numbers and the margin between them")
   assert.equal(textsOf("observe-checks", ".ui-fold-label")[0], "展开", "the fold is the only way into the detail")
   assert.equal(within("observe-checks", ".ui-dot")[0]?.dataset.level, "fail", "a breach paints the fail dot")
-  assert.equal(within("observe-checks", ".ui-track").length, 2, "every row carries its own scale")
-  assert.equal(within("observe-checks", ".ui-tick").length, 2, "and the threshold sits on that scale as a tick")
-  assert.equal(widthOf(rows[0], "ui-fill"), "43.4%", "42% of a 60% floor fills past the tick")
+  assert.equal(within("observe-checks", ".ui-track").length, 0, "no bar: two metrics do not share a scale, so the tick it carried said nothing")
   assert.match(textOf("observe-checks"), /命中率低于 60%/, "the backend detail is still in the DOM")
   assert.match(textOf("observe-checks"), new RegExp(`自 ${stampOf(Date.parse("2026-04-30T00:00:00.000Z")).replace(/[/.]/g, "\\$&")}`), "the breach start is a formatted time, not a raw ISO string")
 
@@ -425,18 +424,20 @@ test("a breached row is a dot, a name, a threshold scale and a value over the th
 
   assert.equal(rows[1].dataset.level, "within")
   assert.equal(rows[1].className, "observe-check", "a row inside its threshold stays unmarked")
-  assert.deepEqual(cellTexts(rows[1]), ["loopLag p99", "42ms / 200ms"], "a row within its threshold is one line and nothing else")
+  assert.deepEqual(cellTexts(rows[1]), ["loopLag p99", "42ms / 200ms", "余量 158ms"], "a row inside its threshold says how much room is left")
   assert.equal(viewText().includes("在阈值内"), false, "an explanation for a healthy row is not on the page at all")
-  assert.equal(viewText().includes("越低越差"), false, "the scale says the direction, so the words are gone")
+  assert.equal(viewText().includes("越低越差"), false, "the margin in words carries the direction, so the sentence is gone")
   assert.equal(viewText().includes("越高越差"), false)
 
-  assert.match(workCss, /\.observe-check \{[\s\S]*?grid-template-columns: 8px minmax\(0, 1fr\) 96px auto;/, "the row is a dot column, a name, a scale and a value")
+  assert.match(workCss, /\.observe-check \{[\s\S]*?grid-template-columns: 8px minmax\(0, 1fr\) auto;/, "the row is a dot column, a name and a value")
   assert.match(workCss, /\.observe-check\.is-breached,[\s\S]*?background: var\(--surface-soft\);/, "the alarm row is marked without changing layout")
-  assert.equal(findClass(rows[0], "ui-fill")?.dataset.tone, "fail", "a breach paints the scale in the fail ink")
-  assert.match(uiCss, /\.ui-fill\[data-tone="fail"\] \{[\s\S]*?background: var\(--fail\);/, "and that ink is the component's own token")
+  assert.equal(findClass(rows[0], "ui-fill"), undefined, "a breach paints no bar: one scale cannot serve two different metrics")
+  assert.equal(findClass(rows[0], "ui-track"), undefined)
   assert.match(uiCss, /\.ui-dot \{[\s\S]*?background: var\(--ok\);[\s\S]*?opacity: 0\.45;/, "a healthy dot is the same ink, quieter")
   assert.match(uiCss, /\.ui-dot\[data-level="fail"\] \{[\s\S]*?background: var\(--fail\);[\s\S]*?opacity: 1;/, "the breach dot is the fail token at full weight, which is black in the light palette")
-  assert.match(uiCss, /\.ui-track\[data-direction="below"\] \{[\s\S]*?flex-direction: row-reverse;/, "a floor metric fills from the other end")
+  assert.match(workCss, /\.observe-check-name \{[^}]*overflow-wrap: anywhere;/, "the metric name wraps instead of being cut")
+  assert.doesNotMatch(workCss, /\.observe-check-name \{[^}]*text-overflow: ellipsis;/, "no judge row may end in an ellipsis")
+  assert.match(workCss, /\.observe-check-margin \{[\s\S]*?grid-column: 2 \/ -1;/, "the margin is the row's second line, under the name")
 })
 
 test("the deck wraps and the stamp shrinks instead of widening the phone sheet", () => {
@@ -483,13 +484,11 @@ test("a null is a dash and a measured zero stays a zero", async () => {
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "chat", calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: null }], notes: [] } })))
   await app.refreshObserve()
-  const kind = kidsOf("observe-kinds")[0]
-  assert.deepEqual(cellTexts(kind), ["chat", "0"], "a kind with no calls is still a zero")
-  assert.match(String((kind.children as FakeElement[])[1].title), /命中 — /, "a cache hit rate the backend could not measure is a dash")
+  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["chat 0 次 · 命中 —"], "a kind with no calls is still a zero, and its hit rate is a dash")
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "dream", calls: 1, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: 1 }], notes: [] } })))
   await app.refreshObserve()
-  assert.match(String((kidsOf("observe-kinds")[0].children as FakeElement[])[1].title), /命中 100\.0%/)
+  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["dream 1 次 · 命中 100.0%"])
 })
 
 test("every counted field that did not arrive is a dash, not a zero", async () => {
@@ -530,10 +529,10 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.equal(textOf("observe-funnel"), "", "a pump that did not arrive draws no funnel")
   assert.equal(textOf("observe-pump"), "", "and no mini row of zeros")
   assert.equal(textOf("observe-budget"), "预算 — / —", "a missing budget is two dashes on one bar")
-  assert.match(textOf("observe-lag"), /p50 — p95 — p99 — max — 阈值 200ms/)
+  assert.match(textOf("observe-lag"), /p50 — p95 — p99 — 最大 — 阈值 200ms/, "each percentile names itself and carries its own number or dash")
   assert.match(textOf("observe-lag"), /采样 — 超 200ms — 阻塞 —/)
-  assert.match(textOf("observe-queue"), /^job 目录 — \/ — 历史 — 可疑 — 共 —$/, "a directory whose weights did not arrive is all dashes")
-  assert.match(textOf("observe-workers"), /^worker — 在跑 — 排队 — 成功率 — 超时率 —$/)
+  assert.match(textOf("observe-queue"), /^job 目录 — \/ — 表之前 — 没记录 — 有记录 — 历史 — 可疑 — 共 —$/, "a directory whose weights did not arrive is all dashes")
+  assert.match(textOf("observe-workers"), /^worker — 成功 — 失败 — 超时 — 杀掉 — 在跑 — 排队 — 成功率 — 超时率 —$/, "every worker outcome is named, even when its count did not arrive")
   assert.equal(textOf("observe-git"), "", "a git block that did not arrive draws no scale")
   assert.deepEqual(kidsOf("observe-storage"), [])
   assert.deepEqual(kidsOf("observe-ring"), [], "a memory block that did not arrive renders nothing rather than zeros")
@@ -545,31 +544,25 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.match(textOf("observe-clock"), /上次 tick — 计数起点 —/)
 })
 
-test("the daily chart is bars over a baseline, a labelled axis and today in the accent", async () => {
+test("the daily chart is a library bar chart with a unit, a legend and today in the accent", async () => {
   await paint()
-  const bars = within("observe-chart", ".ui-bar-item")
-  assert.equal(bars.length, 2)
+  const canvas = within("observe-chart", ".observe-chart-canvas")[0]
+  assert.ok(canvas !== undefined, "the daily calls are drawn by the charting library, not by hand")
+  assert.equal(canvas.getAttribute("role"), "img", "one canvas is one image for a screen reader")
+  assert.match(String(canvas.getAttribute("aria-label")), /近 2 天/, "the label states what the chart is")
+  assert.match(String(canvas.getAttribute("aria-label")), /最高 8 次/, "and the number a reader would otherwise have to measure")
+  assert.match(String(canvas.getAttribute("aria-label")), /最近一天 8 次/)
 
-  const first = (bars[0].children as FakeElement[])[0]
-  assert.match(first.className, /\bui-bar\b/)
-  assert.equal(first.style.height, "50%", "4 calls against a peak of 8 is half the track")
-  assert.equal(bars[0].title, "2026-04-29 · 4 次 · prompt 1.0k · completion 500 · cached 100", "the bar keeps its full numbers in the tooltip")
+  const legend = within("observe-chart", ".observe-legend-item").map(flat)
+  assert.deepEqual(legend, ["2026-04-30 8 次", "其他天"], "the legend names the accent bar and the rest")
+  assert.equal(within("observe-chart", ".observe-chart-title")[0]?.textContent, "每日调用次数 · 近 2 天", "the chart carries its own title")
 
-  const tallest = (bars[1].children as FakeElement[])[0]
-  assert.equal(tallest.style.height, "100%")
-  assert.match(bars[1].className, /\bis-highlight\b/, "the last day of the window is the one mark the accent carries")
-
-  const axis = within("observe-chart", ".ui-axis-value")
-  assert.deepEqual(axis.map((tick) => tick.textContent), ["4", "8"], "each bar is labelled with the count it drew")
-  assert.match(axis[1]?.className ?? "", /\bis-highlight\b/, "and today's label is the accent one")
-
-  assert.match(uiCss, /\.ui-bars \{[\s\S]*?border-bottom: 1px solid var\(--line-strong\);/, "the chart stands on a baseline")
-  assert.match(uiCss, /\.ui-grid \{[\s\S]*?border-top: 1px dashed var\(--line\);/, "two hairlines turn the box into a scale without a gradient")
-  assert.match(uiCss, /\.ui-bar-item\.is-highlight \{[\s\S]*?background: var\(--accent-soft\);/, "today stands in a soft accent column")
-  assert.match(uiCss, /\.ui-bar-item\.is-highlight \.ui-bar \{[\s\S]*?min-height: 4px;[\s\S]*?background: var\(--accent\);/, "and the bar itself is the accent, with a floor so a quiet day still shows")
-  assert.match(html, /高度 = 调用次数/, "one legend line says what the height means")
-  assert.doesNotMatch(observeJs, /from "\.\/vendor/, "the chart is CSS, not a vendored charting library")
-  assert.doesNotMatch(uiJs, /from "\.\/vendor/)
+  assert.match(observeJs, /from "\.\/charts\.js"/, "the page builds through one chart module")
+  assert.match(chartsJs, /const CHART_SRC = "\/vendor\/chartjs\/chart\.umd\.min\.js"/, "and that module loads the vendored library on demand")
+  assert.doesNotMatch(observeJs, /from "\.\/vendor/, "the page never imports the library into the first paint")
+  assert.doesNotMatch(html, /chart\.umd\.min\.js/, "index.html carries no script tag for it")
+  assert.match(chartsJs, /chartLoad \?\?= chartScript\(\)/, "the library is fetched once, on the first chart that is built")
+  assert.match(chartsJs, /"load", \(\) => resolve\(globalThis\.Chart/, "and only a real script load hands the page the global it draws with")
 })
 
 test("the data-quality notes are folded away by default, never dropped", async () => {
@@ -587,12 +580,12 @@ test("the scheduler shows the funnel, the tick and skip split, the budget and th
   assert.equal(widthOf(kidsOf("observe-funnel")[1], "ui-fill"), "0%", "nothing to pump is an empty bar")
 
   const ticks = kidsOf("observe-ticks")[0]
-  assert.deepEqual(cellTexts(ticks), ["tick", "19"], "the bar carries how many ticks there were")
-  assert.deepEqual(widthsOf((ticks.children as FakeElement[])[1]), ["63.2%", "36.8%"], "heartbeat 12 of 19, wake 7 of 19")
-  assert.match(String((ticks.children as FakeElement[])[1].title), /heartbeat 12/)
+  assert.deepEqual(cellTexts(ticks).slice(0, 2), ["tick", "19"], "the line opens with the source and how many ticks there were")
+  assert.deepEqual(within("observe-ticks", ".observe-dist-item").map(flat), ["heartbeat 12", "wake 7"], "and names every source with its count")
   const skipped = kidsOf("observe-skipped")[0]
-  assert.deepEqual(cellTexts(skipped), ["跳过", "3"])
-  assert.match(String((skipped.children as FakeElement[])[1].title), /budget 3/)
+  assert.deepEqual(cellTexts(skipped).slice(0, 2), ["跳过", "3"])
+  assert.deepEqual(within("observe-skipped", ".observe-dist-item").map(flat), ["budget 3"], "a skip reason is named, not a colour nobody can name")
+  assert.equal(within("observe-skipped", ".ui-stack").length, 0, "no unlabelled stacked bar survives")
 
   const budget = kidsOf("observe-budget")[0]
   assert.deepEqual(cellTexts(budget), ["预算", "3.4M / 6.0M"])
@@ -643,39 +636,36 @@ test("ready work with nothing to pump is called out on its own mark", async () =
   assert.match(workCss, /\.observe-flag \{[\s\S]*?color: var\(--fail\);/, "the flag paints in the fail ink, not the note ink")
 })
 
-test("loop lag rides one ruler with a zero kept and every percentile it lacks dashed", async () => {
+test("loop lag names every percentile with its number and draws the threshold as a line", async () => {
   await paint()
-  assert.match(textOf("observe-lag"), /p50 0ms p95 — p99 — max 180ms 阈值 200ms/, "a measured 0ms p50 is a number; the two percentiles that never arrived are dashes")
+  assert.deepEqual(
+    within("observe-lag", ".observe-legend-item").map(flat),
+    ["p50 0ms", "p95 —", "p99 —", "最大 180ms", "阈值 200ms"],
+    "a measured 0ms p50 is a number; the two percentiles that never arrived are dashes; the threshold sits on the same axis",
+  )
   assert.match(textOf("observe-lag"), /采样 90 超 200ms 0 阻塞 1/)
-  const marks = within("observe-lag", ".ui-scale-mark")
-  assert.equal(marks.length, 3, "two measured percentiles plus the threshold line")
-  assert.equal(within("observe-lag", ".ui-scale-mark").filter((mark) => mark.dataset.limit === "true").length, 1)
-  assert.equal(marks[2]?.style.left, "96.2%", "the threshold sits on the same axis as the percentiles")
-  assert.equal(marks[1]?.style.left, "86.5%", "the maximum sits left of the threshold it stays under")
+  const rule = within("observe-lag", ".observe-legend-item").filter((item) => (item.children as FakeElement[])[0]?.dataset.shape === "rule")
+  assert.deepEqual(rule.map(flat), ["阈值 200ms"], "the threshold carries a rule, not a filled box, in the legend")
 
   respondWith(() => reply(payload({ latency: latencyBlock({ loopLag: { enabled: true, samples: 500, p50Ms: 2.2313339710235596, p95Ms: 368.4221251010895, p99Ms: 760.4868330955505, maxMs: 980.618084192276, over200: 61, blockedCount: 808, lastBlockedAt: null } }) })))
   await app.refreshObserve()
   assert.match(textOf("observe-lag"), /p99 760ms/, "a percentile is rounded to a whole millisecond")
   assert.doesNotMatch(textOf("observe-lag"), /760\.48/, "raw machine precision never reaches the page")
-  assert.equal(within("observe-lag", ".ui-scale-mark").length, 5, "four percentiles and the threshold")
+  assert.deepEqual(within("observe-lag", ".observe-legend-item").map(flat), ["p50 2ms", "p95 368ms", "p99 760ms", "最大 981ms", "阈值 200ms"])
 })
 
-test("the slow-op list is capped, sorted by the mean, and says it carries no percentiles", async () => {
+test("the slow-op list is capped, sorted by the mean, and prints the mean and the maximum", async () => {
   const ops = Array.from({ length: 12 }, (_, index) => slowOp({ op: `op-${index}`, avgMs: 100 + index, maxMs: 200 + index }))
   respondWith(() => reply(payload({ latency: { loopLag: null, slowOps: { enabled: true, thresholdMs: 200, total: 12, ops }, eventReads: null } })))
   await app.refreshObserve()
-  const rows = within("observe-slow", ".ui-row")
+  const rows = within("observe-slow", ".observe-op")
   assert.equal(rows.length, 8, "eight operations and not twelve")
-  assert.deepEqual(cellTexts(rows[0]), ["op-11", "111ms"], "the slowest mean leads")
-  const track = (rows[0].children as FakeElement[])[1]
-  const whisker = (track.children as FakeElement[])[0]
-  const bar = (track.children as FakeElement[])[1]
-  assert.ok(Number.parseFloat(String(bar.style.width)) <= Number.parseFloat(String(whisker.style.width)), "the whisker reaches past the bar to the maximum")
+  assert.deepEqual(cellTexts(rows[0]), ["op-11", "均 111ms · 最大 211ms · 3 次"], "the slowest mean leads, and both numbers are printed")
   assert.match(String(rows[0].title), /均 111ms · 最大 211ms · 最近 250ms/)
   assert.match(textOf("observe-slow"), /阈值 200ms 共 12/)
-  assert.match(html, /只有均值与最大值，没有分位/, "the page states in markup that slow ops carry no percentiles")
-  assert.match(uiCss, /\.ui-whisker \{[\s\S]*?background: var\(--line-strong\);/, "the maximum is the paler whisker under it")
-  assert.match(uiCss, /\.ui-whisker \+ \.ui-fill \{[\s\S]*?background: var\(--fg-muted\);/, "the mean is the solid bar over it")
+  assert.match(textOf("observe-slow"), /慢操作只有均值与最大值，没有分位/, "the sentence that qualifies these numbers sits next to them")
+  assert.doesNotMatch(workCss, /\.observe-op \{[^}]*text-overflow: ellipsis;/, "an operation name is never cut")
+  assert.match(workCss, /\.observe-op-name \{[^}]*overflow-wrap: anywhere;/, "a long operation name wraps")
 })
 
 test("each event read bucket shows its average cost per read, and the full bucket stands out", async () => {
@@ -683,27 +673,25 @@ test("each event read bucket shows its average cost per read, and the full bucke
   const rows = within("observe-reads", ".ui-row")
   assert.equal(rows.length, 4)
   assert.deepEqual(rows.map((row) => cellTexts(row)[0]), ["hit", "full", "incr", "window"])
-  assert.deepEqual(cellTexts(rows[1]), ["full", "100ms/次"], "400ms across 4 reads is 100ms a read")
-  assert.match(String((rows[1].children as FakeElement[])[1].title), /rows 400/)
-  assert.match(String((rows[1].children as FakeElement[])[1].title), /sql 300ms/)
+  assert.deepEqual(cellTexts(rows[1]), ["full", "100ms/次 · 4 次"], "400ms across 4 reads is 100ms a read, and the count that made it stays")
+  assert.match(String(rows[1].title), /rows 400/)
+  assert.match(String(rows[1].title), /sql 300ms/)
   assert.deepEqual(cellTexts(rows[2]), ["incr", "—"], "with no reads there is no average, and the cell says so instead of dividing by zero")
   assert.match(rows[1].className, /\bis-focus\b/, "the full bucket is the one that hurts, so it is the one marked")
   assert.equal(within("observe-reads", ".ui-row").filter((row) => row.className.includes("is-focus")).length, 1)
   assert.match(uiCss, /\.ui-row\.is-focus \.ui-fill,[\s\S]*?background: var\(--fail\);/, "the marked bucket paints its bars in the fail ink")
 })
 
-test("memory puts the never-recalled share in a ring and keeps the three counts beside it", async () => {
+test("memory puts the never-recalled share in a doughnut and keeps the three counts beside it", async () => {
   await paint()
-  assert.equal(within("observe-ring", ".ui-ring-value")[0]?.textContent, "25.0%")
-  assert.equal(
-    within("observe-ring", ".ui-ring-label")[0]?.textContent,
-    "从未进入上下文",
-    "the caption names what the column measures now: a memory that reached the prompt, not one the ranking picked and the budget then dropped",
+  assert.equal(within("observe-ring", ".observe-chart-center-value")[0]?.textContent, "25.0%", "the share sits in the middle of the ring")
+  assert.equal(within("observe-ring", ".observe-chart-center-label")[0]?.textContent, "30 / 120", "and the two counts it came from sit under it")
+  assert.deepEqual(
+    within("observe-ring", ".observe-legend-item").map(flat),
+    ["从未进入上下文 30 条", "进入过上下文 90 条"],
+    "the two slices are named, so nobody has to guess what the pale arc is",
   )
-  assert.equal(within("observe-ring", ".observe-ring-count")[0]?.textContent, "30 / 120")
-  assert.match(uiJs, /stroke: "currentColor"/, "the ring is painted by the stylesheet, not by the renderer")
-  assert.match(uiJs, /"stroke-dasharray":/, "the share is a dash array, not a gradient")
-  assert.match(uiCss, /\.ui-ring-arc\[data-level="fail"\] \{[\s\S]*?color: var\(--fail\);/, "a share past half takes the fail ink")
+  assert.match(chartsJs, /cutout: CHART_CUTOUT_RING/, "the ring is the library's doughnut, not a hand drawn arc")
   assert.match(textOf("observe-ring"), /edges 44/)
   assert.match(textOf("observe-ring"), /embeddings 120/)
   assert.match(textOf("observe-ring"), /summaries 6/)
@@ -711,20 +699,20 @@ test("memory puts the never-recalled share in a ring and keeps the three counts 
 
   respondWith(() => reply(payload({ memory: { memories: 10, neverRecalled: 0, neverRecalledRatio: 0, edges: 0, embeddings: null, summaries: null, lastDreamAt: null, dreams: null } })))
   await app.refreshObserve()
-  assert.equal(within("observe-ring", ".ui-ring-value")[0]?.textContent, "0.0%", "a measured zero share is not a dash")
+  assert.equal(within("observe-ring", ".observe-chart-center-value")[0]?.textContent, "0.0%", "a measured zero share is not a dash")
   assert.match(textOf("observe-ring"), /embeddings —/, "a count the reply lacks is a dash")
-  assert.deepEqual(kidsOf("observe-dreams"), [], "no dream block, no grid")
+  assert.deepEqual(kidsOf("observe-dreams"), [], "no dream block, no chart")
 })
 
-test("dream runs are a status grid of the last ten, colour for failure and height for the clock", async () => {
+test("dream runs are one chart of the last ten, with failures named in the legend", async () => {
   const recent = Array.from({ length: 12 }, (_, index) => dreamRun(index + 1))
   respondWith(() => reply(payload({ memory: memoryBlock({ dreams: dreamsBlock({ recent }) }) })))
   await app.refreshObserve()
-  const cells = within("observe-dreams", ".ui-bar-item")
-  assert.equal(cells.length, 10, "ten runs and not twelve")
-  assert.equal(cells.filter((cell) => cell.dataset.level === "fail").length, 0, "a run without an error carries no fail ink")
-  assert.equal((cells[9]?.children as FakeElement[])[0]?.style.height, "100%", "the longest run fills the grid")
-  assert.match(String(cells[0]?.title), /1\.0s · 新增 1 · 合并 2 · 替代 1 · 教训 3/)
+  const canvas = within("observe-dreams", ".observe-chart-canvas")[0]
+  assert.ok(canvas !== undefined, "one canvas holds the ten runs")
+  assert.match(String(canvas.getAttribute("aria-label")), /最近 10 次做梦耗时/, "ten runs and not twelve")
+  assert.match(String(canvas.getAttribute("aria-label")), /失败 0 次/)
+  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 10 次", "失败 0 次"], "the two inks are named")
   assert.match(textOf("observe-dreams"), /失败率 10\.0%/)
   assert.match(textOf("observe-dreams"), /连续失败 2/)
   assert.match(textOf("observe-dreams"), /批次 25%/)
@@ -732,9 +720,8 @@ test("dream runs are a status grid of the last ten, colour for failure and heigh
   const failed = recent.map((run, index) => (index === 1 ? { ...run, error: "llm 429" } : run))
   respondWith(() => reply(payload({ memory: memoryBlock({ dreams: dreamsBlock({ recent: failed }) }) })))
   await app.refreshObserve()
-  const marked = within("observe-dreams", ".ui-bar-item")
-  assert.equal(marked.filter((cell) => cell.dataset.level === "fail").length, 1, "one failed run, one fail coloured cell")
-  assert.match(String(marked[1]?.title), /llm 429/, "the error rides the cell rather than a table row")
+  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 9 次", "失败 1 次"], "one failed run, one accent bar")
+  assert.match(chartsJs, /isFailed \? p\.accent : inkOf\(p, 1\)/, "the failure ink is the accent, the only colour the page owns")
 })
 
 test("the queue block says how old its cache is, what the history weighs and offers a recompute", async () => {
@@ -920,12 +907,21 @@ test("the default view is names, numbers and shapes, never a paragraph", async (
     assert.equal(text.includes(sentence), false, `${sentence} has no place in the default view`)
   }
   assert.doesNotMatch(text, /760\.48|1303289166/, "no raw machine precision")
-  assert.match(html, /只有均值与最大值，没有分位/, "the one sentence the block keeps is the one that qualifies its numbers")
-  assert.match(html, /高度 = 调用次数/, "and the legend that explains the height")
+  assert.match(observeJs, /OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"/, "the one sentence the block keeps is the one that qualifies its numbers")
+  assert.match(chartsJs, /CHART_DAYS = "每日调用次数（次）"/, "the value axis carries its unit instead of a caption outside the chart")
+  assert.match(chartsJs, /CHART_MILLIS = "毫秒 \(ms\)"/, "and so does the latency axis")
   for (const id of ["observe-checks", "observe-pump", "observe-heartbeat", "observe-window"]) {
     for (const fold of within(id, ".ui-fold")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
     for (const fold of within(id, ".observe-more")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
   }
   assert.match(formatJs, /function formatMetric\(value, kind\)/, "one formatting family is the only way a number reaches the page")
   assert.match(observeJs, /metricPairText\(item\.value, item\.threshold, metricKindOf\(item\.metric\)\)/, "a check row formats its value and its threshold through that family")
+})
+
+test("a chart that cannot load leaves a sentence, never an empty box", async () => {
+  await paint()
+  tick(8000)
+  await settle()
+  const notes = within("observe-chart", ".observe-chart-note").map(flat)
+  assert.deepEqual(notes, ["图表库没加载出来，数字在图例里"], "a missing library says so, and the legend already holds the numbers")
 })
