@@ -30,6 +30,7 @@ import {
   type PromptTailTally,
 } from "../memory/prompt-tail.ts"
 import { clipChars } from "../memory/events.ts"
+import { turnReinforce } from "../memory/decay.ts"
 import { recallLine } from "../memory/provenance.ts"
 import { latestCompactionBoundary, windowStart as sharedWindowStart } from "../memory/window.ts"
 import { beginSlow, timed } from "../server/slow-op.ts"
@@ -201,13 +202,14 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
   )
   const history = prepared.history
   const windowStart = prepared.windowStart
+  const reinforce = turnReinforce(opts.memory)
   const userEvent = session.appendUserMessage(
     opts.input,
     promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
   )
   pendingWrites.push({ seq: userEvent.seq, role: "user" })
-  const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq)
-  const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled)
+  const recallBlock = recallInto(opts, session, memoriesRecalled, userEvent.seq, reinforce)
+  const toolContext = buildToolContext(opts, session, memoriesWritten, memoriesRecalled, reinforce)
   const budget = compactionBudgetFor(opts.llm.model, getIntSetting("compactionReserveTokens"))
   const settingsManager = SettingsManager.inMemory({
     compaction: {
@@ -1138,7 +1140,7 @@ function recallInto(
   opts: DurableAgentRunOptions,
   session: SessionSink,
   recalled: string[],
-  currentSeq?: number,
+  currentSeq: number | undefined, reinforce: (ids: readonly string[]) => void,
 ): string {
   const memory = opts.memory
   if (memory === undefined) return ""
@@ -1150,7 +1152,7 @@ function recallInto(
     const rendered = renderRecall(selected)
     const block = rendered.text
     const ids = rendered.hits.map((hit) => hit.entry.id)
-    memory.reinforce?.(ids)
+    reinforce(ids)
     recalled.push(...ids)
     session.appendMemoryRecall({ memoryIds: ids, query: opts.input, ...(block !== "" ? { text: block } : {}) })
     return block
@@ -1166,6 +1168,7 @@ function buildToolContext(
   session: SessionSink,
   written: string[],
   recalled: string[],
+  reinforce: (ids: readonly string[]) => void,
 ): ToolContext {
   const context: ToolContext = {
     cwd: opts.cwd ?? process.cwd(),
@@ -1184,7 +1187,7 @@ function buildToolContext(
   context.recall = (query) => {
     const hits = memory.recall(query)
     const ids = hits.map((hit) => hit.entry.id)
-    memory.reinforce?.(ids)
+    reinforce(ids)
     recalled.push(...ids)
     session.appendMemoryRecall({ memoryIds: ids, query: query.text })
     return hits
@@ -1258,9 +1261,7 @@ export function sdkUsage(usage: LlmUsage): Usage {
 
 export function sourceSeqOf(hit: MemoryHit): number | undefined {
   if (typeof hit.sourceSeq === "number" && Number.isFinite(hit.sourceSeq)) return Math.trunc(hit.sourceSeq)
-  if (hit.source === "event" && typeof hit.entry.seq === "number" && Number.isFinite(hit.entry.seq)) {
-    return Math.trunc(hit.entry.seq)
-  }
+  if (hit.source === "event" && typeof hit.entry.seq === "number" && Number.isFinite(hit.entry.seq)) return Math.trunc(hit.entry.seq)
   return undefined
 }
 
@@ -1324,9 +1325,7 @@ export function renderRecall(hits: MemoryHit[]): RecallRender {
   return { text: `${RECALL_HEADER}\n${lines.join("\n")}${tail}`, hits: kept }
 }
 
-export function renderMemories(hits: MemoryHit[]): string {
-  return renderRecall(hits).text
-}
+export const renderMemories = (hits: MemoryHit[]): string => renderRecall(hits).text
 
 export function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
   return {
