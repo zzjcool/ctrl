@@ -4,7 +4,8 @@ import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from 
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_TIMEOUT_MS = 8000
-const CHART_INK = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"]
+const CHART_BAR = "--chart-bar"
+const CHART_BAR_STRONG = "--chart-bar-strong"
 const CHART_SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"]
 const CHART_ACCENT = "--chart-accent"
 const CHART_GRID = "--chart-grid"
@@ -52,7 +53,8 @@ function cssVar(name) {
 
 function palette() {
   return {
-    ink: CHART_INK.map(cssVar),
+    bar: cssVar(CHART_BAR),
+    barStrong: cssVar(CHART_BAR_STRONG),
     series: CHART_SERIES.map(cssVar),
     accent: cssVar(CHART_ACCENT),
     grid: cssVar(CHART_GRID),
@@ -73,10 +75,6 @@ function fontSizeOf(node) {
 function measureOf(node, property) {
   if (!node || typeof getComputedStyle !== "function") return Number.NaN
   return Number.parseFloat(String(getComputedStyle(node)[property] ?? ""))
-}
-
-function inkOf(p, index) {
-  return p.ink[index % p.ink.length]
 }
 
 function seriesOf(p, index) {
@@ -235,15 +233,15 @@ function daySpec(days, width) {
   const last = days.length - 1
   const peak = calls.reduce((most, value) => (value > most ? value : most), 0)
   const lastDate = last < 0 ? DASH : String(days[last].date ?? DASH)
-  const colors = calls.map((_value, index) => (index === last ? p.accent : inkOf(p, 0)))
+  const colors = calls.map((_value, index) => (index === last ? p.barStrong : p.bar))
   return {
     type: "bar",
     size: "tall",
     title: `每日调用次数 · 近 ${days.length} 天`,
     label: `柱状图：每日调用次数，近 ${days.length} 天，最高 ${countText(peak)} 次，最近一天 ${countText(calls[last])} 次`,
     legend: [
-      { name: lastDate, value: `${countText(calls[last])} 次`, color: p.accent },
-      { name: "其他天", value: null, color: inkOf(p, 0) },
+      { name: lastDate, value: `${countText(calls[last])} 次`, color: p.barStrong },
+      { name: "其他天", value: null, color: p.bar },
     ],
     data: {
       labels: days.map((day) => shortDay(day.date)),
@@ -286,8 +284,8 @@ function kindsSpec(kinds, marker) {
   const calls = kinds.map((kind) => numberOf(kind.calls) ?? 0)
   const total = calls.reduce((sum, value) => sum + value, 0)
   const names = kinds.map((kind) => (kind.kind === "" ? DASH : kindNameOf(kind.kind)))
-  const ink = inkOf(p, 0)
-  const quiet = blended(ink, p.surface)
+  const bar = p.bar
+  const quiet = blended(bar, p.surface)
   const markOf = () => (marker === undefined || marker === null ? -1 : marker.index)
   const withShare = (value) => (total > 0 ? ` · ${sharePercent(value, total)}%` : "")
   return {
@@ -298,7 +296,7 @@ function kindsSpec(kinds, marker) {
     legend: kinds.map((kind, index) => ({
       name: names[index],
       value: `${countText(calls[index])} 次${withShare(calls[index])} · 命中 ${ratioText(kind.cacheHitRate)}`,
-      color: ink,
+      color: bar,
     })),
     data: {
       labels: names,
@@ -308,7 +306,7 @@ function kindsSpec(kinds, marker) {
           data: calls,
           backgroundColor: (context) => {
             const marked = markOf()
-            return marked >= 0 && context.dataIndex !== marked ? quiet : ink
+            return marked >= 0 && context.dataIndex !== marked ? quiet : bar
           },
           borderRadius: CHART_RADIUS,
           maxBarThickness: CHART_BAR_MAX,
@@ -401,7 +399,7 @@ function lagSpec(lag, limit) {
   const plotted = values.map((value) => (value === null ? null : Math.max(CHART_LAG_FLOOR, value)))
   const inRange = line >= CHART_LAG_FLOOR && line <= range
   const datasets = [
-    { type: "bar", label: "卡顿", data: plotted, backgroundColor: inkOf(p, 0), borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
+    { type: "bar", label: "卡顿", data: plotted, backgroundColor: p.bar, borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
   ]
   if (inRange) {
     datasets.push({ type: "line", label: "阈值", data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false })
@@ -413,7 +411,7 @@ function lagSpec(lag, limit) {
     title: CHART_LAG_TITLE,
     label: `条形图：卡顿分位，横轴毫秒对数刻度 ${floor} 到 ${ceiling}，低于 ${floor} 按 ${floor} 计，${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，阈值 ${millisText(line)}${beyond}`,
     legend: [
-      ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: inkOf(p, 0) })),
+      ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: p.bar })),
       { name: "阈值", value: `${millisText(line)}${beyond}`, shape: "rule", color: p.accent },
     ],
     data: { labels: CHART_LAG_NAMES, datasets },
@@ -608,7 +606,8 @@ function watchTheme() {
 export {
   CHART_SRC,
   CHART_TIMEOUT_MS,
-  CHART_INK,
+  CHART_BAR,
+  CHART_BAR_STRONG,
   CHART_SERIES,
   CHART_MISSING_NOTE,
   CHART_LAG_NAMES,

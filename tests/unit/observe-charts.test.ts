@@ -8,11 +8,8 @@ const target = new URL("../../src/web/public/charts.js", import.meta.url).href
 const charts = (await import(target)) as Record<string, any>
 
 const PALETTE: Record<string, string> = {
-  "--chart-1": "#111111",
-  "--chart-2": "#333333",
-  "--chart-3": "#555555",
-  "--chart-4": "#777777",
-  "--chart-5": "#999999",
+  "--chart-bar": "#4d86d0",
+  "--chart-bar-strong": "#003f7f",
   "--series-1": "#0072B2",
   "--series-2": "#C65100",
   "--series-3": "#00865F",
@@ -41,14 +38,15 @@ const day = (date: string, calls: number, extra: Record<string, unknown> = {}) =
 test("the palette is read from the stylesheet, so a theme switch is a re-read and nothing else", () => {
   const p = charts.palette()
   assert.equal(p.accent, "#0071e3", "the accent comes from --chart-accent")
-  assert.deepEqual(p.ink, ["#111111", "#333333", "#555555", "#777777", "#999999"], "five ink steps, strongest first, and no sixth")
+  assert.deepEqual(p.bar, "#4d86d0", "a single series chart reads its own bar colour, not a step of text ink")
+  assert.equal(p.barStrong, "#003f7f", "and the one bar that matters is the strong level of the same hue")
   assert.deepEqual(p.series, ["#0072B2", "#C65100", "#00865F", "#B25C93", "#8B5E00", "#6A4FB8"], "six categorical series hues, read from the stylesheet like every other colour")
   assert.equal(p.grid, "#dddddd")
   assert.equal(p.axis, "#888888")
 
-  palette = { ...PALETTE, "--chart-1": "#eeeeee", "--chart-accent": "#00ff00" }
+  palette = { ...PALETTE, "--chart-bar": "#eeeeee", "--chart-accent": "#00ff00" }
   const dark = charts.palette()
-  assert.equal(dark.ink[0], "#eeeeee", "a dark theme redeclares the same names, so the chart follows without a second table")
+  assert.equal(dark.bar, "#eeeeee", "a dark theme redeclares the same names, so the chart follows without a second table")
   assert.equal(dark.accent, "#00ff00")
   palette = { ...PALETTE }
 })
@@ -58,7 +56,7 @@ test("the daily bars carry the dates, the calls and the one accent the last day 
   assert.equal(spec.type, "bar")
   assert.deepEqual(spec.data.labels, ["11/29", "11/30"], "a date is short enough to read under a bar")
   assert.deepEqual(spec.data.datasets[0].data, [4, 8])
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#111111", "#0071e3"], "the last day is the accent, the rest are one ink")
+  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#4d86d0", "#003f7f"], "the last day is the strong level of the bar hue, the rest are the quiet level of the same hue")
   assert.equal(spec.options.scales.y.title, undefined, "no axis title: the chart title already says 每日调用次数")
   assert.equal(spec.options.scales.y.ticks.callback(1200), "1,200 次", "the unit rides the tick label instead")
   assert.equal(spec.options.scales.x.title, undefined, "and the date axis needs no title either: 11/29 is a date on its face")
@@ -111,25 +109,25 @@ test("a daily bar answers a hover with the date, the calls and the token split",
   assert.deepEqual(callbacks.afterLabel({ dataIndex: 1 }), ["输入 prompt 2.0M", "输出 completion 500", "缓存命中 0.0%"], "the token split rides the same hover, with cached stated as a share of the input and not as a third bucket")
 })
 
-test("the kind split is a bar chart in one ink, because six readable fills do not exist", () => {
+test("the kind split is a bar chart in one colour, because six readable fills do not exist", () => {
   const spec = charts.kindsSpec([
     { kind: "wake", calls: 4484, cacheHitRate: 0.8378 },
     { kind: "dream", calls: 2255, cacheHitRate: null },
   ])
-  assert.equal(spec.type, "bar", "a doughnut needs six distinguishable fills; there are five readable inks, so length carries the count instead")
+  assert.equal(spec.type, "bar", "a doughnut needs six distinguishable fills and one series has one, so length carries the count instead")
   assert.equal(spec.options.indexAxis, "y", "the kind names read down the side of a horizontal bar")
   assert.deepEqual(spec.data.labels, ["唤醒 wake", "做梦 dream"], "the axis names each kind in Chinese and keeps the term a reader can grep for")
   assert.deepEqual(spec.data.datasets[0].data, [4484, 2255])
   const fill = spec.data.datasets[0].backgroundColor
-  assert.equal(fill({ dataIndex: 0 }), "#111111", "one ink for every bar: the length is the encoding, not the colour")
-  assert.equal(fill({ dataIndex: 1 }), "#111111", "and no bar is quiet until a reader points at a legend row")
+  assert.equal(fill({ dataIndex: 0 }), "#4d86d0", "one colour for every bar: the length is the encoding, not the colour")
+  assert.equal(fill({ dataIndex: 1 }), "#4d86d0", "and no bar is quiet until a reader points at a legend row")
   assert.equal(spec.options.cutout, undefined, "no doughnut, so no cutout")
   assert.deepEqual(
     spec.legend.map((item: any) => `${item.name} ${item.value}`),
     ["唤醒 wake 4,484 次 · 66.5% · 命中 83.8%", "做梦 dream 2,255 次 · 33.5% · 命中 —"],
     "the legend carries the share the length encodes and the hit rate the bar cannot show",
   )
-  assert.equal(spec.legend.every((item: any) => item.color === "#111111"), true, "and every swatch is the same ink, because there is one series")
+  assert.equal(spec.legend.every((item: any) => item.color === "#4d86d0"), true, "and every swatch is the same colour, because there is one series")
   assert.equal(spec.options.plugins.tooltip.callbacks.label({ parsed: { x: 4484 }, dataIndex: 0 }), "4,484 次 · 66.5% · 命中 83.8%", "the hover repeats the share in words")
   assert.match(spec.label, /wake 4,484 次 · 66.5%/, "the spoken label is the same sentence, without the picture")
 })
@@ -140,7 +138,7 @@ test("a kind nobody called is still named, with a dash instead of a share that h
   assert.deepEqual(spec.data.datasets[0].data, [0])
 })
 
-test("hovering a legend row quiets every other kind and leaves the pointed one at full ink", () => {
+test("hovering a legend row quiets every other kind and leaves the pointed one at full colour", () => {
   const state = { index: -1 }
   const spec = charts.kindsSpec(
     [
@@ -150,12 +148,12 @@ test("hovering a legend row quiets every other kind and leaves the pointed one a
     state,
   )
   const fill = spec.data.datasets[0].backgroundColor
-  assert.equal(fill({ dataIndex: 0 }), "#111111")
+  assert.equal(fill({ dataIndex: 0 }), "#4d86d0")
   state.index = 1
-  assert.equal(fill({ dataIndex: 1 }), "#111111", "the pointed bar keeps the ink it had")
-  assert.equal(fill({ dataIndex: 0 }), "#c7c7c7", "the rest step back to 22% of the ink over the panel, so the row a reader points at is the only dark bar")
+  assert.equal(fill({ dataIndex: 1 }), "#4d86d0", "the pointed bar keeps the colour it had")
+  assert.equal(fill({ dataIndex: 0 }), "#d4e0f1", "the rest step back to 22% of the bar colour over the panel, so the row a reader points at is the only full bar")
   state.index = -1
-  assert.equal(fill({ dataIndex: 0 }), "#111111", "and letting go restores every bar")
+  assert.equal(fill({ dataIndex: 0 }), "#4d86d0", "and letting go restores every bar")
 })
 
 test("a legend row answers a pointer with the index it stands for, and letting go answers -1", () => {

@@ -74,10 +74,12 @@ function contrast(foreground: string, background: string): number {
   return (lightest + 0.05) / (darkest + 0.05)
 }
 
-const CHART_INKS = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"]
+const CHART_BARS = ["--chart-bar", "--chart-bar-strong"]
 const CHART_SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"]
 const SERIES_DISTANCE = 25
 const SERIES_CHROMA = 20
+const BAR_DISTANCE = 25
+const TEXT_DISTANCE = 25
 
 function lab(hex: string): [number, number, number] {
   const [red, green, blue] = channels(hex).map((value) => {
@@ -103,25 +105,49 @@ function distance(left: string, right: string): number {
 }
 
 for (const [theme, tokens] of THEMES) {
-  test(`every chart ink in the ${theme} palette is readable against the card it is drawn on`, () => {
+  test(`every bar colour in the ${theme} palette is readable against the card it is drawn on`, () => {
     const surface = resolve(tokens, "--surface")
     const panel = resolve(tokens, "--panel")
-    for (const name of CHART_INKS) {
-      const ink = resolve(tokens, name)
+    for (const name of CHART_BARS) {
+      const bar = resolve(tokens, name)
       assert.ok(
-        contrast(ink, surface) >= GRAPHIC_CONTRAST,
-        `${name} ${ink} on --surface ${surface} in the ${theme} theme is ${contrast(ink, surface).toFixed(2)}:1, below the ${GRAPHIC_CONTRAST}:1 a graphic needs`,
+        contrast(bar, surface) >= GRAPHIC_CONTRAST,
+        `${name} ${bar} on --surface ${surface} in the ${theme} theme is ${contrast(bar, surface).toFixed(2)}:1, below the ${GRAPHIC_CONTRAST}:1 a graphic needs`,
       )
       assert.ok(
-        contrast(ink, panel) >= GRAPHIC_CONTRAST,
-        `${name} ${ink} on --panel ${panel} in the ${theme} theme is ${contrast(ink, panel).toFixed(2)}:1, below the ${GRAPHIC_CONTRAST}:1 a graphic needs`,
+        contrast(bar, panel) >= GRAPHIC_CONTRAST,
+        `${name} ${bar} on --panel ${panel} in the ${theme} theme is ${contrast(bar, panel).toFixed(2)}:1, below the ${GRAPHIC_CONTRAST}:1 a graphic needs`,
       )
     }
   })
 
-  test(`the ${theme} palette has exactly five chart inks and no stroke colour posing as data`, () => {
-    const declared = [...tokens.keys()].filter((name) => /^--chart-\d+$/u.test(name)).sort()
-    assert.deepEqual(declared, CHART_INKS, "a sixth ink would be a colour nobody can read against a card")
+  test(`the two bar levels in the ${theme} palette are far enough apart for today to stand out`, () => {
+    const quiet = resolve(tokens, "--chart-bar")
+    const strong = resolve(tokens, "--chart-bar-strong")
+    const apart = distance(quiet, strong)
+    assert.ok(
+      apart >= BAR_DISTANCE,
+      `--chart-bar ${quiet} and --chart-bar-strong ${strong} in the ${theme} theme are only ${apart.toFixed(1)} CIE76 ΔE apart, below the ${BAR_DISTANCE} a reader needs to see the one bar that matters as a second weight`,
+    )
+  })
+
+  test(`neither bar colour in the ${theme} palette is the body text colour`, () => {
+    const text = resolve(tokens, "--fg")
+    for (const name of CHART_BARS) {
+      const bar = resolve(tokens, name)
+      const apart = distance(bar, text)
+      assert.ok(
+        apart >= TEXT_DISTANCE,
+        `${name} ${bar} and --fg ${text} in the ${theme} theme are only ${apart.toFixed(1)} CIE76 ΔE apart: a data mark may never wear the colour of the sentence beside it`,
+      )
+    }
+  })
+
+  test(`the ${theme} palette carries the two bar levels and no ink ladder posing as data`, () => {
+    const declared = [...tokens.keys()].filter((name) => /^--chart-[a-z-]+$/u.test(name)).sort()
+    for (const name of CHART_BARS) assert.ok(declared.includes(name), `${name} is not declared in the ${theme} palette`)
+    const ladder = [...tokens.keys()].filter((name) => /^--chart-\d+$/u.test(name)).sort()
+    assert.deepEqual(ladder, [], `an ink ladder (${ladder.join(", ")}) is text weight pretending to be a colour a chart may wear`)
     for (const stroke of ["--line", "--line-strong"]) {
       assert.ok(!declared.includes(stroke), `${stroke} is a stroke, not a series colour`)
     }
@@ -166,12 +192,12 @@ for (const [theme, tokens] of THEMES) {
   })
 }
 
-test("the series colours are hues, not the ink ladder the categorical charts outgrew", () => {
+test("the series colours are hues, not the two bar levels the single-series charts wear", () => {
   for (const [theme, tokens] of THEMES) {
     const series = CHART_SERIES.map((name) => resolve(tokens, name))
-    const inks = CHART_INKS.map((name) => resolve(tokens, name))
+    const bars = CHART_BARS.map((name) => resolve(tokens, name))
     for (const colour of series) {
-      assert.ok(!inks.includes(colour), `${colour} in the ${theme} theme is one of the five inks, so a multi series chart would be grey again`)
+      assert.ok(!bars.includes(colour), `${colour} in the ${theme} theme is one of the two bar levels, so a multi series chart would repeat one chart's colour as two labels`)
       assert.ok(
         chroma(colour) > SERIES_CHROMA,
         `${colour} in the ${theme} theme carries ${chroma(colour).toFixed(1)} of Lab chroma, under the ${SERIES_CHROMA} that separates a hue from a grey`,
@@ -180,11 +206,13 @@ test("the series colours are hues, not the ink ladder the categorical charts out
   }
 })
 
-test("the chart module asks for exactly the five inks the stylesheet defines", () => {
-  const found = /const CHART_INK = \[([^\]]+)\]/u.exec(chartSource)
-  assert.ok(found !== null, "charts.js no longer declares CHART_INK")
-  const names = [...(found[1] as string).matchAll(/"(--[a-z0-9-]+)"/gu)].map((match) => match[1])
-  assert.deepEqual(names, CHART_INKS, "the ink list and the stylesheet must name the same five colours")
+test("the chart module names exactly the two bar tokens the stylesheet defines", () => {
+  const quiet = /const CHART_BAR = "(--[a-z0-9-]+)"/u.exec(chartSource)
+  const strong = /const CHART_BAR_STRONG = "(--[a-z0-9-]+)"/u.exec(chartSource)
+  assert.ok(quiet !== null, "charts.js no longer declares CHART_BAR")
+  assert.ok(strong !== null, "charts.js no longer declares CHART_BAR_STRONG")
+  assert.deepEqual([quiet[1], strong[1]], CHART_BARS, "the bar tokens and the stylesheet must name the same two colours")
+  assert.equal(/--chart-\d/u.test(chartSource), false, "charts.js still reaches for an ink step, and an ink step is a text weight, not a data colour")
 })
 
 test("the chart module asks for exactly the six series colours the stylesheet defines", () => {
