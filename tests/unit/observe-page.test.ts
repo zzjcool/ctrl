@@ -68,6 +68,14 @@ function widthsOf(bar: FakeElement): string[] {
   return segmentsOf(bar).map((segment) => String(segment.style.width))
 }
 
+function trendFigures(row: FakeElement): string[] {
+  return (row.querySelectorAll(".observe-trend-figure") as FakeElement[]).map((cell) => String(cell.textContent ?? ""))
+}
+
+function trendWidths(row: FakeElement): string[] {
+  return (row.querySelectorAll(".observe-trend-bar") as FakeElement[]).map((bar) => String(bar.style.width))
+}
+
 function findClass(root: FakeElement, name: string): FakeElement | undefined {
   for (const child of ((root.children ?? []) as unknown[]).filter(isElement)) {
     if (child.className.split(/\s+/).includes(name)) return child
@@ -292,6 +300,7 @@ const TEXT_IDS = [
   "observe-verdict",
   "observe-checks",
   "observe-tokens",
+  "observe-trend",
   "observe-cost",
   "observe-chart",
   "observe-kinds",
@@ -371,6 +380,7 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   const cost = html.indexOf('<h2 class="ui-card-title">成本与吞吐</h2>')
   const tokens = html.indexOf('id="observe-tokens"')
   const stats = html.indexOf('id="observe-cost"')
+  const rows = html.indexOf('id="observe-trend"')
   const budget = html.indexOf('id="observe-budget"')
   const verdict = html.indexOf('id="observe-verdict"')
   const checks = html.indexOf('id="observe-checks"')
@@ -378,7 +388,8 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   const rest = html.indexOf('<h2 class="ui-card-title">调度与泵</h2>')
   assert.ok(cost > page && tokens > cost, "the first card is the token bill and it opens on today's tokens")
   assert.ok(stats > tokens, "then today, yesterday and the seven day average")
-  assert.ok(budget > stats, "then what the budget has left")
+  assert.ok(rows > stats, "then one row per token, under the three cards")
+  assert.ok(budget > rows, "then what the budget has left")
   assert.ok(verdict > budget && checks > verdict, "and the verdict follows the bill, with nothing between them")
   assert.ok(trend > checks, "the history sits under the verdict: it is the one block that may scroll")
   assert.ok(rest > trend, "the rest of the cards still come after the bill")
@@ -391,6 +402,42 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   assert.match(String(cells[0]?.title), /prompt 3\.4M · 今日 61\.8%/, "the share of today's tokens rides the cell")
   assert.match(textOf("observe-budget"), /预算 3\.4M \/ 6\.0M/, "and the bill ends on the budget the scheduler holds")
   assert.match(textOf("observe-cost"), /^今天 12 昨天 — 近 7 天均值 9/, "the three cards are still calls, not tokens")
+  assert.equal(within("observe-cost", ".ui-stack").length, 0, "and none of them carries the stacked bar that hid a small token")
+  assert.equal(within("observe-trend", ".observe-trend-row").length, 3, "the token rows below them answer today against yesterday against the week")
+})
+
+test("each token row is normalized to its own maximum, so a small token still shows its trend", async () => {
+  await paint()
+  const rows = within("observe-trend", ".observe-trend-row")
+  assert.equal(rows.length, 3, "prompt, completion and cached are three rows, not one mixed bar")
+  assert.deepEqual(
+    rows.map((row) => (row.children as FakeElement[])[0].textContent),
+    ["prompt", "completion", "cached"],
+    "each row names the token it carries",
+  )
+  assert.deepEqual(rows.map((row) => row.dataset.tone), ["a", "b", "c"], "and each hangs on the series colour its legend dot uses")
+
+  assert.deepEqual(trendFigures(rows[0]), ["3.4M", "—", "—"], "yesterday never arrived and the seven day prompt is a hole")
+  assert.deepEqual(trendWidths(rows[0]), ["100%", "0%", "0%"], "prompt fills its own row")
+  assert.deepEqual(trendFigures(rows[1]), ["900k", "—", "900k"], "completion today and its seven day average")
+  assert.deepEqual(trendWidths(rows[1]), ["100%", "0%", "100%"], "completion is a quarter of prompt, and a shared scale would draw it as a quarter bar")
+  assert.deepEqual(trendFigures(rows[2]), ["1.2M", "—", "1.2M"])
+  assert.deepEqual(trendWidths(rows[2]), ["100%", "0%", "100%"], "and cached fills its own row too, so no row is measured against another")
+
+  assert.equal(rows[0].getAttribute("role"), "img", "a row is one spoken sentence, like a canvas")
+  assert.equal(
+    rows[1].getAttribute("aria-label"),
+    "completion：今天 900k · 昨天 — · 近 7 天均值 900k，条长按 completion 自己的最大值归一化",
+    "the sentence names the three numbers and the scale they share",
+  )
+  assert.equal((within("observe-trend", ".observe-trend-head")[0].getAttribute("aria-hidden")), "true", "the column labels are for the eye: the row already says all three")
+  assert.deepEqual(
+    (within("observe-trend", ".observe-trend-head")[0].querySelectorAll(".observe-trend-figure") as FakeElement[]).map((cell) => cell.textContent),
+    ["今天", "昨天", "近 7 天均值"],
+    "the header names the three slots the segments sit in",
+  )
+  assert.equal(within("observe-trend", ".observe-caption")[0]?.textContent, "条长按该 token 自己的最大值归一化", "and the block says how the bars are scaled")
+  assert.equal(within("observe-cost-legend", ".observe-legend-item").length, 3, "the three legend dots now stand for the three rows")
 })
 
 test("a token the reply never carried is a dash, never a zero", async () => {
@@ -398,10 +445,19 @@ test("a token the reply never carried is a dash, never a zero", async () => {
   await app.refreshObserve()
   assert.equal(textOf("observe-tokens"), "prompt — completion — cached —")
   assert.doesNotMatch(textOf("observe-tokens"), /今日/, "no share is claimed over a total the reply did not give")
+  assert.deepEqual(trendFigures(within("observe-trend", ".observe-trend-row")[0]), ["—", "—", "—"], "today with no prompt tokens is a dash in its own row too")
 
   respondWith(() => reply(payload({ cost: costBlock({ today: null }) })))
   await app.refreshObserve()
   assert.deepEqual(kidsOf("observe-tokens"), [], "a bill that did not arrive draws no cells at all")
+  assert.deepEqual(trendFigures(within("observe-trend", ".observe-trend-row")[1]), ["—", "—", "900k"], "a bucket that is not there is a dash beside the one that is")
+  assert.deepEqual(trendWidths(within("observe-trend", ".observe-trend-row")[1]), ["0%", "0%", "100%"], "and a missing bucket draws a nought bar while the seven day average keeps its own full bar")
+  assert.equal(within("observe-cost-legend", ".observe-legend-item").length, 3, "the legend follows the rows: coloured rows never appear without the dots that name them")
+
+  respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [], notes: [] } })))
+  await app.refreshObserve()
+  assert.deepEqual(kidsOf("observe-trend"), [], "three empty buckets draw no rows at all")
+  assert.deepEqual(kidsOf("observe-cost-legend"), [], "and no legend for rows that were not drawn")
 })
 
 test("a judge row is a dot, the whole metric name, value over threshold and the margin in words", async () => {
@@ -438,6 +494,24 @@ test("a judge row is a dot, the whole metric name, value over threshold and the 
   assert.match(workCss, /\.observe-check-name \{[^}]*overflow-wrap: anywhere;/, "the metric name wraps instead of being cut")
   assert.doesNotMatch(workCss, /\.observe-check-name \{[^}]*text-overflow: ellipsis;/, "no judge row may end in an ellipsis")
   assert.match(workCss, /\.observe-check-margin \{[\s\S]*?grid-column: 2 \/ -1;/, "the margin is the row's second line, under the name")
+})
+
+test("the token rows hold three bars and three numbers inside the phone column", () => {
+  assert.match(
+    workCss,
+    /\.observe-trend-head,\n\.observe-trend-row \{\n  display: grid;\n  grid-template-columns: 4\.5rem minmax\(0, 1fr\);/,
+    "the token name is a fixed column, so the three slots line up down the whole block",
+  )
+  assert.match(
+    workCss,
+    /\.observe-trend-slots,\n\.observe-trend-figures \{\n  display: grid;\n  grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
+    "the segments and the numbers share one three column grid, so a number sits under its own bar",
+  )
+  assert.match(workCss, /\.observe-trend-slot \{[\s\S]*?height: 8px;/, "a slot is one thin bar, the same weight as a meter")
+  assert.match(workCss, /\.observe-trend-row\[data-tone="b"\] \.observe-trend-bar \{[^}]*background: var\(--series-2\);/, "completion paints in the second series hue")
+  assert.match(workCss, /\.observe-trend-row\[data-tone="c"\] \.observe-trend-bar \{[^}]*background: var\(--series-3\);/, "and cached in the third, so the three rows are the three legend dots")
+  assert.doesNotMatch(workCss, /\.observe-trend-(?:figure|name) \{[^}]*text-overflow: ellipsis;/, "no token number may end in an ellipsis")
+  assert.doesNotMatch(workCss, /\.observe-trend-(?:figure|name) \{[^}]*white-space: nowrap;/, "nowrap would set a floor under the phone column, which is what made the old stamp too wide")
 })
 
 test("the deck wraps and the stamp shrinks instead of widening the phone sheet", () => {
@@ -479,8 +553,12 @@ test("a null is a dash and a measured zero stays a zero", async () => {
   assert.deepEqual(cellTexts(cards[0]), ["今天", "0"], "a measured zero calls is a number")
   assert.deepEqual(cellTexts(cards[1]), ["昨天", "—"], "a bucket that is not there is a dash, not a zero")
   assert.deepEqual(cellTexts(cards[2]), ["近 7 天均值", "—"])
-  assert.equal(segmentsOf((cards[1].children as FakeElement[])[2]).length, 0, "a bucket that is not there draws no bar")
-  assert.deepEqual(widthsOf((cards[0].children as FakeElement[])[2]), ["0%", "0%", "0%"], "a bucket with no tokens draws an empty three part bar")
+  assert.equal((cards[0].children as FakeElement[]).length, 2, "a card is a label and a number: the stacked bar that mixed three tokens is gone")
+  assert.equal(within("observe-cost", ".ui-stack").length, 0, "no card draws a bar any more")
+  const trend = within("observe-trend", ".observe-trend-row")
+  assert.equal(trend.length, 3, "the token rows are the one place a token trend is drawn")
+  assert.deepEqual(trend.map(trendFigures), [["—", "—", "—"], ["—", "—", "—"], ["—", "—", "—"]], "a bucket with no tokens is three dashes per row")
+  assert.deepEqual(trend.map(trendWidths), [["0%", "0%", "0%"], ["0%", "0%", "0%"], ["0%", "0%", "0%"]], "and a bar of no length, not a bar of full length")
 
   respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "chat", calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: null }], notes: [] } })))
   await app.refreshObserve()
@@ -946,7 +1024,7 @@ test("the default view is names, numbers and shapes, never a paragraph", async (
   assert.doesNotMatch(text, /760\.48|1303289166/, "no raw machine precision")
   assert.match(observeJs, /OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"/, "the one sentence the block keeps is the one that qualifies its numbers")
   assert.match(chartsJs, /CHART_DAYS = "每日调用次数（次）"/, "the value axis carries its unit instead of a caption outside the chart")
-  assert.match(chartsJs, /CHART_MILLIS = "毫秒 \(ms\)"/, "and so does the latency axis")
+  assert.match(chartsJs, /CHART_LAG_SCALE = "毫秒（对数刻度）"/, "and the latency axis says out loud that its scale is logarithmic")
   for (const id of ["observe-checks", "observe-pump", "observe-heartbeat", "observe-window"]) {
     for (const fold of within(id, ".ui-fold")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
     for (const fold of within(id, ".observe-more")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)

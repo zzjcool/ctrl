@@ -147,28 +147,74 @@ test("the never-recalled doughnut states the share in the middle and both counts
   assert.equal(spec.options.cutout, "72%")
 })
 
-test("the latency bars size the axis to the percentiles, not to a threshold four times their size", () => {
+test("the latency bars stand on a log axis, because p50 and p99 are thirty four times apart", () => {
   const spec = charts.lagSpec({ p50Ms: 2.2, p95Ms: null, p99Ms: 73.16, maxMs: 91.1 }, 500)
+  const axis = spec.options.scales.x
   assert.equal(spec.options.indexAxis, "y", "the category names read down the side")
   assert.deepEqual(spec.data.labels, ["p50", "p95", "p99", "最大"])
+  assert.equal(axis.type, "logarithmic", "a linear axis draws a 2ms p50 beside a 91ms maximum as a sliver")
+  assert.equal(axis.min, 0.1, "a log axis has no zero, so the floor is 0.1ms")
+  assert.equal(axis.max, 100, "the axis stops at the decade above the largest percentile")
+  assert.equal(axis.beginAtZero, undefined, "nothing can begin at zero on a log axis")
+  assert.equal(charts.CHART_LAG_FLOOR, 0.1, "and the floor is the constant the label and the tooltip quote")
   assert.deepEqual(spec.data.datasets[0].data, [2.2, null, 73.16, 91.1], "a percentile the backend never reported stays a hole, never a zero")
-  assert.equal(spec.options.scales.x.suggestedMax, 100, "the axis ends just past the largest percentile, so p50 is a visible bar and not a nought pixel one")
-  assert.equal(spec.data.datasets.length, 1, "a 500ms threshold on a 100ms axis would flatten every bar, so it is not drawn inside the range")
+  const decades = [0.1, 0.2, 0.5, 1, 2, 3, 5, 10, 20, 50, 100]
+  assert.deepEqual(
+    decades.map((value: number) => axis.ticks.callback(value)),
+    ["0.1", "", "", "1", "", "", "", "10", "", "", "100"],
+    "only the decades are labelled, so the axis reads 0.1 / 1 / 10 / 100 and not a ladder of minor ticks",
+  )
+  const built = { ticks: decades.map((value: number) => ({ value })) }
+  axis.afterBuildTicks(built)
+  assert.deepEqual(built.ticks.map((tick: any) => tick.value), [0.1, 1, 10, 100], "the minor ticks are dropped before the axis lays them out, so the five labels never have to rotate")
+  assert.equal(axis.title.text, "毫秒（对数刻度）", "the axis says out loud that the scale is not linear")
   assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["p50 2ms", "p95 —", "p99 73ms", "最大 91ms", "阈值 500ms（在 100ms 量程之外）"], "the threshold says where it went instead of vanishing")
-  assert.match(spec.label, /阈值 500ms（在 100ms 量程之外）/, "and the spoken label says it too")
-  assert.equal(spec.options.scales.x.title.text, "毫秒 (ms)")
+  assert.equal(spec.data.datasets.length, 1, "a 500ms threshold above the 100ms ceiling is not drawn inside the range")
+  assert.match(spec.label, /横轴毫秒对数刻度 0.1ms 到 100ms/, "the spoken label carries the same scale")
+  assert.match(spec.label, /低于 0.1ms 按 0.1ms 计/, "and the floor rule, because a bar cannot start at zero")
+  assert.match(spec.label, /阈值 500ms（在 100ms 量程之外）/, "and where the threshold went")
 })
 
-test("a threshold the data crosses is drawn on the axis it shares with the percentiles", () => {
-  const spec = charts.lagSpec({ p50Ms: 2.2, p95Ms: 800, p99Ms: 760, maxMs: 981 }, 200)
+test("a threshold the data crosses rides the log axis as a dashed rule", () => {
+  const spec = charts.lagSpec({ p50Ms: 2.1, p95Ms: 68, p99Ms: 163, maxMs: 219 }, 500)
+  const axis = spec.options.scales.x
+  assert.equal(axis.max, 1000, "the ceiling is the decade the live percentiles sit under, and 500ms is inside it")
   const rule = spec.data.datasets[1]
   assert.equal(rule.type, "line")
-  assert.deepEqual(rule.data, [200, 200, 200, 200], "the threshold rides the same axis as the percentiles")
+  assert.deepEqual(rule.data, [500, 500, 500, 500], "the threshold rides the same axis as the percentiles")
   assert.deepEqual(rule.borderDash, [4, 4])
   assert.equal(rule.borderColor, "#0071e3", "and it is the accent, because it is the one line a reader compares against")
-  assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["p50 2ms", "p95 800ms", "p99 760ms", "最大 981ms", "阈值 200ms"])
-  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { type: "line" }, parsed: { x: 200 } }), "阈值 200ms")
-  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { type: "bar" }, parsed: { x: 73.16 } }), "73ms")
+  assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["p50 2ms", "p95 68ms", "p99 163ms", "最大 219ms", "阈值 500ms"])
+  assert.deepEqual(spec.data.datasets[0].data, [2.1, 68, 163, 219], "a percentile above the floor is plotted as itself, never rounded to a tick")
+})
+
+test("a percentile under the floor is drawn at the floor and told in milliseconds, not in log coordinates", () => {
+  const spec = charts.lagSpec({ p50Ms: 0, p95Ms: 0.04, p99Ms: 12.6, maxMs: 40 }, 500)
+  const label = spec.options.plugins.tooltip.callbacks.label
+  assert.deepEqual(spec.data.datasets[0].data, [0.1, 0.1, 12.6, 40], "a 0ms p50 cannot sit on a log axis, so it is drawn at the floor and nothing below it")
+  assert.deepEqual(
+    spec.legend.map((item: any) => `${item.name} ${item.value}`),
+    ["p50 0ms", "p95 0ms", "p99 13ms", "最大 40ms", "阈值 500ms（在 100ms 量程之外）"],
+    "the legend keeps the measured number: the floor is the drawing, not the reading",
+  )
+  assert.equal(label({ dataset: { type: "bar" }, dataIndex: 2 }), "13ms", "a hover answers in whole milliseconds")
+  assert.equal(label({ dataset: { type: "bar" }, dataIndex: 1 }), "0ms（低于 0.1ms，按 0.1ms 计）", "and says so when the bar is a floor and not a measurement")
+  assert.equal(label({ dataset: { type: "line" }, dataIndex: 0 }), "阈值 500ms")
+  assert.equal(label({ dataset: { type: "bar" }, dataIndex: 3 }), "40ms", "a percentile over the floor is the number the backend sent")
+})
+
+test("a percentile the backend never reported is a hole and a dash, on the axis and in the hover", () => {
+  const spec = charts.lagSpec({ p50Ms: null, p95Ms: null, p99Ms: null, maxMs: null }, 500)
+  assert.deepEqual(spec.data.datasets[0].data, [null, null, null, null], "no sample is no bar, never a bar at the floor")
+  assert.equal(spec.options.scales.x.max, 1, "an empty chart still keeps a decade wide enough to draw a floor")
+  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { type: "bar" }, dataIndex: 0 }), "—", "an empty bucket answers with a dash")
+})
+
+test("the axis bounds stay in milliseconds even when the ceiling is a full second", () => {
+  const spec = charts.lagSpec({ p50Ms: 2.1, p95Ms: 66, p99Ms: 159, maxMs: 529 }, 500)
+  assert.equal(spec.options.scales.x.max, 1000, "a 529ms maximum lands in the 1000ms decade")
+  assert.match(spec.label, /横轴毫秒对数刻度 0.1ms 到 1000ms/, "one unit all the way through: the axis is milliseconds, never seconds")
+  assert.doesNotMatch(spec.label, /\d\.\ds/, "no clause of the axis sentence switches unit halfway")
 })
 
 test("the dream chart counts seconds, marks a failed run in the second series colour and names both in its legend", () => {

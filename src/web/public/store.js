@@ -206,6 +206,7 @@ const els = {
   observeChecks: document.getElementById("observe-checks"),
   observeCost: document.getElementById("observe-cost"),
   observeCostLegend: document.getElementById("observe-cost-legend"),
+  observeTrend: document.getElementById("observe-trend"),
   observeTokens: document.getElementById("observe-tokens"),
   observeBudget: document.getElementById("observe-budget"),
   observeChart: document.getElementById("observe-chart"),

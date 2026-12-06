@@ -33,11 +33,13 @@ const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const OBSERVE_SLOW_NOTE = "慢操作只有均值与最大值，没有分位"
+const OBSERVE_TREND_NOTE = "条长按该 token 自己的最大值归一化"
 const USAGE_PARTS = [
-  { tone: "a", name: "prompt" },
-  { tone: "b", name: "completion" },
-  { tone: "c", name: "cached" },
+  { tone: "a", name: "prompt", field: "promptTokens" },
+  { tone: "b", name: "completion", field: "completionTokens" },
+  { tone: "c", name: "cached", field: "cachedTokens" },
 ]
+const TREND_SLOTS = [{ name: "今天" }, { name: "昨天" }, { name: "近 7 天均值" }]
 const DISK_FIELDS = [
   ["memory.db", "memoryDbBytes"],
   ["store.sqlite", "storeSqliteBytes"],
@@ -57,40 +59,78 @@ function metricCell(name, value) {
   return statCard({ label: name, value, inline: true })
 }
 
-function bucketSegments(bucket) {
-  if (bucket === null) return []
-  const prompt = bucket.promptTokens ?? 0
-  const completion = bucket.completionTokens ?? 0
-  const cached = bucket.cachedTokens ?? 0
-  const total = prompt + completion + cached
-  return [
-    { tone: "a", percent: sharePercent(prompt, total), title: `prompt ${tokenText(bucket.promptTokens)}` },
-    { tone: "b", percent: sharePercent(completion, total), title: `completion ${tokenText(bucket.completionTokens)}` },
-    { tone: "c", percent: sharePercent(cached, total), title: `cached ${tokenText(bucket.cachedTokens)}` },
-  ]
-}
-
 function usageTitle(bucket) {
   return `${countText(bucket.calls)} 次 · prompt ${tokenText(bucket.promptTokens)} · completion ${tokenText(bucket.completionTokens)} · cached ${tokenText(bucket.cachedTokens)}`
 }
 
 function statOf(name, bucket, today) {
-  if (bucket === null) return statCard({ label: name, value: DASH, segments: [], emphasis: today })
-  return statCard({ label: name, value: countText(bucket.calls), segments: bucketSegments(bucket), emphasis: today, title: usageTitle(bucket) })
+  if (bucket === null) return statCard({ label: name, value: DASH, emphasis: today })
+  return statCard({ label: name, value: countText(bucket.calls), emphasis: today, title: usageTitle(bucket) })
 }
 
 function tokenParts(cost) {
   const bucket = cost === null ? null : cost.today
   if (bucket === null) return []
-  const total = (bucket.promptTokens ?? 0) + (bucket.completionTokens ?? 0) + (bucket.cachedTokens ?? 0)
-  const cell = (label, value, tone) =>
-    statCard({
-      label,
+  const total = USAGE_PARTS.reduce((sum, part) => sum + (bucket[part.field] ?? 0), 0)
+  return USAGE_PARTS.map((part) => {
+    const value = bucket[part.field]
+    return statCard({
+      label: part.name,
       value: tokenText(value),
-      tone,
-      title: `${label} ${tokenText(value)}${total > 0 ? ` · 今日 ${sharePercent(value, total)}%` : ""}`,
+      tone: part.tone,
+      title: `${part.name} ${tokenText(value)}${total > 0 ? ` · 今日 ${sharePercent(value, total)}%` : ""}`,
     })
-  return [cell("prompt", bucket.promptTokens, "a"), cell("completion", bucket.completionTokens, "b"), cell("cached", bucket.cachedTokens, "c")]
+  })
+}
+
+function trendValue(bucket, field) {
+  return bucket === null ? null : numberOf(bucket[field])
+}
+
+function trendBar(value, peak) {
+  const slot = el("span", "observe-trend-slot")
+  const bar = el("span", "observe-trend-bar")
+  bar.style.width = value === null || peak <= 0 ? "0%" : `${spanPercent(value, peak)}%`
+  slot.append(bar)
+  return slot
+}
+
+function trendHead() {
+  const head = el("div", "observe-trend-head")
+  head.setAttribute("aria-hidden", "true")
+  const body = el("div", "observe-trend-body")
+  const names = el("div", "observe-trend-figures")
+  for (const slot of TREND_SLOTS) names.append(el("span", "observe-trend-figure", slot.name))
+  body.append(names)
+  head.append(el("span", "observe-trend-name", ""), body)
+  return head
+}
+
+function trendRow(part, buckets) {
+  const values = buckets.map((bucket) => trendValue(bucket, part.field))
+  const peak = values.reduce((most, value) => (value !== null && value > most ? value : most), 0)
+  const sentence = TREND_SLOTS.map((slot, index) => `${slot.name} ${tokenText(values[index])}`).join(" · ")
+  const row = el("div", "observe-trend-row")
+  row.dataset.tone = part.tone
+  row.title = `${part.name} ${sentence}`
+  row.setAttribute("role", "img")
+  row.setAttribute("aria-label", `${part.name}：${sentence}，条长按 ${part.name} 自己的最大值归一化`)
+  const body = el("div", "observe-trend-body")
+  const slots = el("div", "observe-trend-slots")
+  const figures = el("div", "observe-trend-figures")
+  for (const [index, value] of values.entries()) {
+    slots.append(trendBar(value, peak))
+    figures.append(el("span", "observe-trend-figure is-mono", tokenText(value)))
+  }
+  body.append(slots, figures)
+  row.append(el("span", "observe-trend-name", part.name), body)
+  return row
+}
+
+function trendParts(cost) {
+  const buckets = cost === null ? [] : [cost.today, cost.yesterday, cost.avg7d]
+  if (buckets.every((bucket) => bucket === null)) return []
+  return [trendHead(), ...USAGE_PARTS.map((part) => trendRow(part, buckets)), el("p", "observe-caption", OBSERVE_TREND_NOTE)]
 }
 
 function rowLevel(item) {
@@ -166,9 +206,11 @@ function kindsPart(cost) {
 }
 
 function renderCost(cost) {
+  const trend = trendParts(cost)
   fill(els.observeCost, cost === null ? [] : [statOf("今天", cost.today, true), statOf("昨天", cost.yesterday, false), statOf("近 7 天均值", cost.avg7d, false)])
   fill(els.observeTokens, tokenParts(cost))
-  fill(els.observeCostLegend, cost === null || cost.today === null ? [] : [legendOf(USAGE_PARTS)])
+  fill(els.observeTrend, trend)
+  fill(els.observeCostLegend, trend.length === 0 ? [] : [legendOf(USAGE_PARTS)])
   fill(els.observeChart, dayPart(cost))
   fill(els.observeKinds, kindsPart(cost))
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))

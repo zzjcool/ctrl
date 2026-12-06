@@ -150,6 +150,80 @@
   gap: var(--space-3);
 }
 
+.observe-trend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.observe-trend-head,
+.observe-trend-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 4px var(--space-2);
+  min-width: 0;
+}
+
+.observe-trend-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+.observe-trend-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.observe-trend-slots,
+.observe-trend-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.observe-trend-slot {
+  display: block;
+  min-width: 0;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+}
+
+.observe-trend-bar {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--series-1);
+}
+
+.observe-trend-row[data-tone="b"] .observe-trend-bar {
+  background: var(--series-2);
+}
+
+.observe-trend-row[data-tone="c"] .observe-trend-bar {
+  background: var(--series-3);
+}
+
+.observe-trend-figure {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-micro);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.observe-trend-head .observe-trend-figure {
+  color: var(--fg-faint);
+}
+
 .observe-deck {
   display: flex;
   flex-wrap: wrap;

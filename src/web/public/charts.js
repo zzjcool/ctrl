@@ -28,11 +28,12 @@ const CHART_CUTOUT_RING = "72%"
 const CHART_CALLS = "调用次数（次）"
 const CHART_DAYS = "每日调用次数（次）"
 const CHART_DATE = "日期"
-const CHART_MILLIS = "毫秒 (ms)"
 const CHART_SECONDS = "耗时（秒）"
 const CHART_RUNS = "最近 → 更早"
 const CHART_LAG_NAMES = ["p50", "p95", "p99", "最大"]
 const CHART_LAG_FIELDS = ["p50Ms", "p95Ms", "p99Ms", "maxMs"]
+const CHART_LAG_FLOOR = 0.1
+const CHART_LAG_SCALE = "毫秒（对数刻度）"
 
 let chartLoad = null
 let chartWatched = false
@@ -201,14 +202,6 @@ function tickBudget(width, most, labelWidth) {
   return Math.max(2, Math.min(most, Math.floor(plot / (labelWidth + CHART_LABEL_GAP))))
 }
 
-function niceMax(peak) {
-  if (peak <= 0) return 1
-  const magnitude = 10 ** Math.floor(Math.log10(peak))
-  const scaled = peak / magnitude
-  const steps = [1, 1.5, 2, 3, 4, 5, 7.5, 10]
-  return (steps.find((candidate) => scaled <= candidate) ?? 10) * magnitude
-}
-
 function daySpec(days, width) {
   const p = palette()
   const calls = days.map((day) => numberOf(day.calls) ?? 0)
@@ -324,25 +317,58 @@ function neverSpec(memory) {
   }
 }
 
+function lagCeiling(peak) {
+  if (!(peak > CHART_LAG_FLOOR)) return 1
+  return 10 ** Math.ceil(Math.log10(peak))
+}
+
+function isDecade(value) {
+  const amount = numberOf(value)
+  if (amount === null || amount <= 0) return false
+  const exponent = Math.log10(amount)
+  return Math.abs(exponent - Math.round(exponent)) < 1e-9
+}
+
+function decadeTick(value) {
+  return isDecade(value) ? `${numberOf(value)}` : ""
+}
+
+function decadeOnly(axis) {
+  axis.ticks = axis.ticks.filter((tick) => isDecade(tick.value))
+}
+
+function lagAxisText(value) {
+  const amount = numberOf(value)
+  return amount === null ? DASH : `${amount}ms`
+}
+
+function lagFloorNote(value) {
+  const floor = lagAxisText(CHART_LAG_FLOOR)
+  return `${millisText(value)}（低于 ${floor}，按 ${floor} 计）`
+}
+
 function lagSpec(lag, limit) {
   const p = palette()
   const values = CHART_LAG_FIELDS.map((field) => numberOf(lag[field]))
   const line = numberOf(limit) ?? 0
   const peak = values.reduce((most, value) => (value !== null && value > most ? value : most), 0)
-  const range = niceMax(peak)
-  const inRange = line > 0 && line <= range
+  const range = lagCeiling(peak)
+  const floor = lagAxisText(CHART_LAG_FLOOR)
+  const ceiling = lagAxisText(range)
+  const plotted = values.map((value) => (value === null ? null : Math.max(CHART_LAG_FLOOR, value)))
+  const inRange = line >= CHART_LAG_FLOOR && line <= range
   const datasets = [
-    { type: "bar", label: "卡顿", data: values, backgroundColor: inkOf(p, 0), borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
+    { type: "bar", label: "卡顿", data: plotted, backgroundColor: inkOf(p, 0), borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
   ]
   if (inRange) {
     datasets.push({ type: "line", label: "阈值", data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false })
   }
-  const beyond = inRange ? "" : `（在 ${millisText(range)} 量程之外）`
+  const beyond = inRange ? "" : `（在 ${ceiling} 量程之外）`
   return {
     type: "bar",
     size: "mid",
     title: "事件循环卡顿分位 vs 阈值",
-    label: `条形图：卡顿分位 ${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，量程 0 到 ${millisText(range)}，阈值 ${millisText(line)}${beyond}`,
+    label: `条形图：卡顿分位，横轴毫秒对数刻度 ${floor} 到 ${ceiling}，低于 ${floor} 按 ${floor} 计，${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，阈值 ${millisText(line)}${beyond}`,
     legend: [
       ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: inkOf(p, 0) })),
       { name: "阈值", value: `${millisText(line)}${beyond}`, shape: "rule", color: p.accent },
@@ -350,11 +376,25 @@ function lagSpec(lag, limit) {
     data: { labels: CHART_LAG_NAMES, datasets },
     options: {
       ...baseOptions(p, {
-        label: (item) => (item.dataset.type === "line" ? `阈值 ${millisText(line)}` : `${millisText(item.parsed.x)}`),
+        label: (item) => {
+          if (item.dataset.type === "line") return `阈值 ${millisText(line)}`
+          const value = values[item.dataIndex]
+          if (value === null || value === undefined) return DASH
+          return value < CHART_LAG_FLOOR ? lagFloorNote(value) : millisText(value)
+        },
       }),
       indexAxis: "y",
       scales: {
-        x: { ...valueAxis(p, CHART_MILLIS, (value) => millisText(value)), suggestedMax: range },
+        x: {
+          type: "logarithmic",
+          min: CHART_LAG_FLOOR,
+          max: range,
+          grid: { color: p.grid },
+          border: { display: false },
+          ticks: { color: p.axis, callback: decadeTick },
+          afterBuildTicks: decadeOnly,
+          title: axisTitle(p, CHART_LAG_SCALE),
+        },
         y: nameAxis(p),
       },
     },
@@ -523,6 +563,8 @@ export {
   CHART_SERIES,
   CHART_MISSING_NOTE,
   CHART_LAG_NAMES,
+  CHART_LAG_FLOOR,
+  CHART_LAG_SCALE,
   palette,
   fontSizeOf,
   tickBudget,
