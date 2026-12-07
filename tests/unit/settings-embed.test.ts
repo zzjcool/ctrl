@@ -93,6 +93,7 @@ function declarationsIn(source: string, selector: string, extra?: string): Map<s
 }
 
 const PHONE_BLOCK = mediaBody(styles, "(max-width: 900px)")
+const NARROW_BLOCK = mediaBody(styles, "(max-width: 620px)")
 const DESKTOP_WORK = withoutMedia(workCss)
 const PHONE_WORK = mediaBody(workCss, "(max-width: 900px)")
 
@@ -196,8 +197,14 @@ test("a phone row keeps the action band on the label line and the notes under it
   assert.equal(layer.get("top"), "100%", "it opens under the row instead of inside it")
   const band = declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "min-height")
   assert.equal(band.get("min-height"), "44px", "the band is still the press target")
-  assert.match(PHONE_BLOCK, /\.btn-setting-save::after,\s*\.btn-setting-reset::after \{\s*inset: -11px 0 -10px;/, "the two reach bands are untouched")
-  assert.match(PHONE_BLOCK, /\.setting-more::after \{\s*inset: 0 0 -20px;/, "and 说明 still reaches down, never up across the band")
+  assert.match(NARROW_BLOCK, /\.btn-setting-save,\s*\.btn-setting-reset \{[^}]*min-height: 44px;/, "on a phone 保存 and 恢复默认 draw the 44px box they press with")
+  assert.match(NARROW_BLOCK, /\.setting-more \{[^}]*min-height: 44px;/, "说明 draws its own 44px box on a phone")
+  assert.match(NARROW_BLOCK, /\.settings-group-fold \{\s*min-height: 44px;/, "收起 is a 44px word on a phone")
+  assert.match(
+    NARROW_BLOCK,
+    /\.btn-setting-save::after,\s*\.btn-setting-reset::after,\s*\.setting-more::after,\s*\.settings-group-fold::after \{\s*inset: 0;/,
+    "a 44px box needs no reach band, so the bands fold back onto the box and cannot steal a neighbour's press",
+  )
   const advanced = declarationsIn(PHONE_BLOCK, ".aside-scroll .settings-advanced")
   assert.equal(advanced.get("width"), "100%", "in the rail the count line is the view's tool row, not a card beside it")
   assert.equal(advanced.get("min-height"), "44px")

@@ -307,10 +307,20 @@ than a red (§7).
 9. The laws: measure, do not trust. Each of these is a number a test can decide, and together they
    are what "the palette is right" means. The values are not in this file (§7); the thresholds are.
 
-   - **Ink on Surface.** strong / body / dim / muted ≥4.5:1; faint ≥3:1 — faint is the only rung
-     allowed below the text floor, which is why it carries a hint and never a value
-     (`tests/unit/button-disabled.test.ts` measures the disabled rung against the same 4.5:1, and
-     requires faint's contrast to sit under that rung's).
+   - **Ink on every ground.** strong / body / dim / muted ≥4.5:1 and faint ≥3:1 — each rung
+     measured against **every** ground that carries text: `--surface` (the page), `--surface-soft`
+     (the rail) and `--panel-2` (cards and overlays). faint is the only rung allowed below the text
+     floor, which is why it carries a hint and never a value (`tests/unit/button-disabled.test.ts`
+     measures the disabled rung against the same 4.5:1, and requires faint's contrast to sit under
+     that rung's).
+     One ground is not enough, and the arithmetic says why — §2.4 turns the same arithmetic into the
+     rule for surfaces: the three grounds sit only a few percent of relative luminance apart, and a
+     ratio is `(lighter + 0.05) / (darker + 0.05)`, so ink that clears the page at 4.5:1 loses
+     roughly those few percent the moment it lands on the rail or a card, and crosses the floor with
+     nothing else changed. A rung can therefore read fine on the content and thin in the sidebar,
+     which is not a theory: it shipped that way in all three colour systems.
+     `tests/unit/ink-grounds.test.ts` measures every rung against all three grounds in all four
+     colour systems, both dark blocks included, so a rung that only clears the page fails.
    - **Data on Surface.** Every data-encoding token is ≥3:1 against the surface it is drawn on —
      both `--surface` and `--panel`, because the one chart is drawn on both.
    - **Classified pairs.** The fifteen pairs of `--series-1` … `--series-6` are ≥25 CIE76 ΔE apart

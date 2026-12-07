@@ -384,10 +384,18 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
       assert.equal(pair.bandOverlap, 0, `the two bands in ${pair.key} may not share a pixel, but they overlap by ${pair.bandOverlap}px² (${pair.reset.top}-${pair.reset.bottom} vs ${pair.more.top}-${pair.more.bottom})`)
     }
     for (const fold of phone.folds) assert.ok(fold.height >= 44, `组详情 stays a 44px press target, got ${fold.height}px`)
+    for (const fold of phone.folds) assert.equal(fold.drawnHeight, 44, `组详情 draws the 44px box it presses with, got ${fold.drawnHeight}px`)
     for (const advanced of phone.advanced) assert.ok(advanced.height >= 44, `高级配置 stays a 44px press target, got ${advanced.height}px`)
     assert.equal(phone.barMinHeight, "44px", "the phone action band keeps its 44px floor")
-    assert.equal(phone.resetPseudo.inset, "-11px 0px -10px", "恢复默认 reaches one band, not one band plus a neighbour")
-    assert.equal(phone.morePseudo.inset, "0px 0px -20px", "说明 reaches down instead of up across the bar boundary")
+    assert.equal(phone.resetPseudo.inset, "0px", "恢复默认 draws its whole 44px box, so it reaches no further")
+    assert.equal(phone.morePseudo.inset, "0px", "说明 draws its whole 44px box instead of reaching down across the band")
+    assert.equal(phone.resetPseudo.minHeight, "44px", "the phone 恢复默认 box is the press target")
+    assert.equal(phone.morePseudo.minHeight, "44px", "the phone 说明 box is the press target")
+    assert.equal(phone.savePseudo.minHeight, "44px", "the phone 保存 box is the press target, even while a clean row hides it")
+    for (const pair of phone.pairs) {
+      assert.ok(pair.reset.drawnHeight >= 44, `恢复默认 in ${pair.key} draws 44px, got ${pair.reset.drawnHeight}px`)
+      assert.ok(pair.more.drawnHeight >= 44, `说明 in ${pair.key} draws 44px, got ${pair.more.drawnHeight}px`)
+    }
     assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint beside its value")
     for (const { key, gap } of phone.gaps) {
       assert.ok(gap >= 4, `the value and its range hint in ${key} must not touch, got ${gap}px`)
@@ -399,6 +407,7 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     assert.equal(desktop.resetPseudo.inset, "-12px 0px", "above 900px 恢复默认 keeps its 12px reach")
     assert.equal(desktop.morePseudo.inset, "-12px 0px", "above 900px 说明 keeps its 12px reach")
     assert.equal(desktop.savePseudo.inset, "-12px 0px", "above 900px 保存 keeps its 12px reach")
+    assert.equal(desktop.resetPseudo.minHeight, "24px", "above 900px the drawn box stays 24px and the band does the reaching")
     assert.equal(desktop.barMinHeight, "44px", "above 900px the action band is still 44px")
     assertPairedRows(desktop)
     for (const pair of desktop.pairs) {

@@ -1280,6 +1280,7 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("maxWorkers")?.tier, "basic")
   assert.equal(byKey.get("jobsListLimit")?.block, "jobs")
   assert.equal(byKey.get("jobsListLimit")?.tier, "advanced")
+  assert.deepEqual(settings.filter((entry) => entry.block === "appearance").map((entry) => `${String(entry.key)}:${String(entry.tier)}`), ["theme:basic", "palette:basic"], "外观 is one press away: both its rows ship basic")
   const schedulerBudget = byKey.get("schedulerTokenBudget") as Record<string, any>
   assert.equal(schedulerBudget.kind, "int")
   assert.equal(schedulerBudget.group, "core")

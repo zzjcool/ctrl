@@ -414,12 +414,29 @@ function settingsApplyTier() {
     section.dataset.empty = allowed === 0 ? "1" : "0"
     section.hidden = allowed === 0
   }
+  settingsRailApply()
+}
+
+function settingsScrollAnchors() {
+  const anchors = []
+  let node = els.settingsBody
+  while (node && node !== document.body) {
+    const top = node.scrollTop
+    if (typeof top === "number" && top > 0) anchors.push([node, top])
+    node = node.parentElement
+  }
+  return anchors
+}
+
+function settingsScrollRestore(anchors) {
+  for (const anchor of anchors) anchor[0].scrollTop = anchor[1]
 }
 
 function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
   if (!body) return
+  const anchors = settingsScrollAnchors()
   const tools = els.settingsTools ?? body
   settingsHelpRows = []
   settingsHelpBind(body)
@@ -448,6 +465,7 @@ function renderSettings() {
   }
   if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
   settingsApplyTier()
+  settingsScrollRestore(anchors)
 }
 
 async function loadSettings() {

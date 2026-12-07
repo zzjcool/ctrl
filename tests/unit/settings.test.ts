@@ -94,7 +94,7 @@ const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["maxWorkers", "turnModel", "turnEffort", "maxRecall"]
+const BASIC_SETTING_KEYS = ["maxWorkers", "turnModel", "turnEffort", "maxRecall", "theme", "palette"]
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
@@ -195,6 +195,11 @@ test("every setting belongs to exactly one block and one tier", async () => {
 
     const basic = settings.filter((entry) => entry.tier === "basic").map((entry) => String(entry.key))
     assert.deepEqual(basic, BASIC_SETTING_KEYS, "the basic tier must stay exactly these keys")
+    assert.deepEqual(
+      settings.filter((entry) => entry.block === "appearance").map((entry) => String(entry.tier)),
+      ["basic", "basic"],
+      "外观 must never be an empty panel behind 显示高级配置",
+    )
     for (const entry of settings) {
       if (entry.tier === "basic") continue
       assert.equal(entry.tier, "advanced", `${String(entry.key)} must be either basic or advanced`)

@@ -2837,14 +2837,20 @@ body {
   font-weight: 600;
 }
 
+.proposal-line:has(> .proposal-task) {
+  flex-wrap: wrap;
+}
+
 .proposal-task {
+  flex: 1 0 100%;
   min-width: 0;
   font-size: var(--text-small);
   line-height: 1.5;
   color: var(--fg-body);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .proposal-branch {
@@ -2887,8 +2893,9 @@ body {
   line-height: 1.5;
   color: var(--fg-faint);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: pre-wrap;
 }
 
 .drawer-proposal {
@@ -3917,7 +3924,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 24px;
+    min-height: 44px;
     min-width: 44px;
     padding: 0 var(--space-3);
   }
@@ -3926,9 +3933,20 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 24px;
+    min-height: 44px;
     min-width: 44px;
     padding: 0 8px;
+  }
+
+  .settings-group-fold {
+    min-height: 44px;
+  }
+
+  .btn-setting-save::after,
+  .btn-setting-reset::after,
+  .setting-more::after,
+  .settings-group-fold::after {
+    inset: 0;
   }
 
   .settings-advanced {
