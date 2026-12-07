@@ -55,8 +55,7 @@ const tools: ToolSpec[] = [
           "How much this matters long-term, 0 to 1. 0.9-1.0 for identity, " +
           "hard constraints and standing preferences the user expects you to " +
           "always honour; 0.6-0.8 for durable project context; 0.3-0.5 for " +
-          "useful-but-routine facts; 0.1-0.2 for transient or one-off details. " +
-          "Higher salience ranks higher when memories compete for attention.",
+          "useful-but-routine facts; 0.1-0.2 for transient or one-off details.",
       },
     }, ["kind", "text"]),
     async execute(args, ctx) {

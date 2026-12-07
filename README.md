@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
   每条记忆有 `state`（raw/live/merged/superseded/retired/deleted），同一句话只留一条。
   对话窗口只留最近约 4 万字符，更早的压成摘要，原文靠 `search_context` 翻。
 - **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker；
-  「记忆」抽屉可搜索、可删除、可钉住（钉住的记忆不会被压缩淘汰）。
+  「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）。
 - **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `focus_set` / `remember` / `memory_pin`
 - **worker**：`pi -p`，每个 job 独立会话目录，输出落盘，最多 3 个并行
 - **模型**：默认 `workbuddy/deepseek-v4.1-flash`（reasoning `max`）

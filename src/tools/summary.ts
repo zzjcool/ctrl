@@ -21,7 +21,7 @@ export const TOOL_SUMMARY = {
   focus_list: "Read the focus list back with keys, states, ages and blockers before you claim what is in flight.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   remember: "Write a durable fact, preference or lesson down when it should outlive this conversation's window.",
-  memory_pin: "Protect one memory from lossy compaction, so the constraint you just wrote down cannot be dropped.",
+  memory_pin: "Mark one memory as important for the compactor, or clear the mark you set.",
   view_image: "Look at a screenshot or a picture a worker produced when the answer depends on what it shows.",
   self_edit: "Change your own source: hand the edit to a worker and get a proposal with the checks already run.",
   apply_proposal: "Merge one of your self-edit proposals into the running code after you read its diff and checks.",
