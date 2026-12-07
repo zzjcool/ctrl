@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import type { AgentMemory, MemoryEntry, SessionEvent } from "../../src/engine/types.ts"
+import type { AgentMemory, MemoryEntry, MemoryWriteEventSink, SessionEvent } from "../../src/engine/types.ts"
 import { rememberWrite } from "../../src/engine/remember-write.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -27,15 +27,11 @@ function onlyRowId(db: DatabaseSync): string {
   return String(row.id)
 }
 
-interface Sink {
-  appendMemoryWrite(input: { memoryId: string; kind: string; text: string }): SessionEvent
-}
-
-function sinkAt(seq: number): Sink {
+function sinkAt(seq: number): MemoryWriteEventSink {
   return { appendMemoryWrite: () => writeEvent(seq) }
 }
 
-function failingSink(): Sink {
+function failingSink(): MemoryWriteEventSink {
   return {
     appendMemoryWrite() {
       throw new Error("disk full while appending the memory_write event")

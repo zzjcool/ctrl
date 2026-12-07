@@ -377,3 +377,31 @@ test("a unique index without the active-state predicate is rebuilt with it", () 
     db.close()
   }
 })
+
+test("the migration dedupe says on stderr what it folded away", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP INDEX memories_active_hash")
+    insertRaw(db, { id: "mem-one", text: "the duplicate the migration folds", tags: ["a"], importance: 0.3 })
+    insertRaw(db, { id: "mem-two", text: "the duplicate the migration folds", tags: ["b"], importance: 0.4 })
+    insertRaw(db, { id: "mem-three", text: "a row nobody duplicates", tags: ["c"], importance: 0.5 })
+    const chunks: string[] = []
+    const original = process.stderr.write
+    process.stderr.write = ((chunk: unknown) => {
+      chunks.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    try {
+      assert.equal(dedupeActiveHashes(db), 1)
+    } finally {
+      process.stderr.write = original
+    }
+    assert.match(
+      chunks.join(""),
+      /^ctrl: memories dedupe before the unique hash index merged 1 duplicate rows$/mu,
+      "the migration is not silent",
+    )
+  } finally {
+    db.close()
+  }
+})
