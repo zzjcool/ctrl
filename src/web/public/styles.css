@@ -2613,7 +2613,7 @@ body {
 }
 
 .memory-item[data-pinned="true"] {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset --space-1 0 0 var(--accent);
 }
 
 .memory-head {
@@ -2655,8 +2655,8 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.memory-pin {
-  margin-left: auto;
+.memory-head .memory-pin,
+.memory-head .memory-del {
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -2666,6 +2666,10 @@ body {
   font-size: var(--text-micro);
   line-height: 1.7;
   cursor: pointer;
+}
+
+.memory-pin {
+  margin-left: auto;
 }
 
 .memory-pin:hover {
@@ -2676,18 +2680,6 @@ body {
 .memory-item[data-pinned="true"] .memory-pin {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.memory-del {
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-faint);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 1.7;
-  cursor: pointer;
 }
 
 .memory-del:hover {
