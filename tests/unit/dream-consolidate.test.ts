@@ -21,7 +21,7 @@ import {
   validateConsolidateClusters,
   type ConsolidateLlm,
 } from "../../src/memory/dream-consolidate.ts"
-import { META_DREAM_FAIL_COUNT, runDream } from "../../src/memory/dream.ts"
+import { META_DREAM_FAIL_COUNT, listDreamRuns, runDream } from "../../src/memory/dream.ts"
 import type { LogEvent } from "../../src/memory/events.ts"
 import { addMemory, getMemory, liveMemoryCount, type MemoryRow } from "../../src/memory/memories.ts"
 
@@ -297,6 +297,84 @@ test("the gate opens after a handful of writes or a long wait, not before", asyn
     assert.equal(due.reason, "writes")
     assert.equal(readMeta(db, META_CONSOLIDATE_WRITES), "0", "a round that ran resets the write counter")
     assert.equal(readMeta(db, META_CONSOLIDATE_LAST_AT), NOW.toISOString())
+  } finally {
+    db.close()
+  }
+})
+
+const CONSOLIDATE_ERROR_META = "consolidate_error"
+
+function withoutConsolidateColumns(db: DatabaseSync): void {
+  db.exec("DROP TABLE dream_runs")
+  db.exec(
+    "CREATE TABLE dream_runs (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, from_seq INTEGER, to_seq INTEGER, " +
+      "added INTEGER, merged INTEGER, superseded INTEGER, lessons INTEGER, summary_id TEXT, candidates INTEGER, " +
+      "written INTEGER, truncated INTEGER, filtered INTEGER, error TEXT)",
+  )
+}
+
+test("a consolidation round whose run row cannot be written says why it vanished", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    withoutConsolidateColumns(db)
+    const a = seed(db, TAIL_A)
+    const b = seed(db, TAIL_B)
+    const terse: string[] = []
+    const recorder = replies({ clusters: [cluster(a.id, [b.id], "prompt 尾部指标只算尾块字节，字段名 bytes 建议改名 bytes_tail")] })
+    const result = await runConsolidate(db, { llm: recorder.llm, now: NOW, warn: (message) => terse.push(message) })
+
+    assert.equal(result.consolidated, 1, "the merge itself still lands")
+    assert.equal(result.ran, true)
+    assert.match(String(result.error), /no column named clusters|no such column: clusters/, "the round reports why its row is missing")
+    assert.equal(listConsolidateRuns(db).length, 0, "the row is missing, which is why the failure has to land elsewhere")
+    assert.match(String(readMeta(db, CONSOLIDATE_ERROR_META)), /no column named clusters|no such column: clusters/, "the meta key keeps the reason")
+    assert.equal(
+      terse.some((message) => /no column named clusters|no such column: clusters/.test(message)),
+      true,
+      `the warn channel says it too: ${JSON.stringify(terse)}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a consolidation row that cannot be written never fails the dream round", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-consolidate-broken-"))
+  dirs.push(home)
+  const db = openMemoryDb(":memory:")
+  try {
+    withoutConsolidateColumns(db)
+    seed(db, TAIL_A)
+    seed(db, TAIL_B)
+    for (let index = 0; index < CONSOLIDATE_WRITES; index += 1) noteConsolidateWrite(db)
+    const terse: string[] = []
+    const result = await runDream({
+      db,
+      agentHome: home,
+      events: [
+        { seq: 0, ts: "2026-12-07T08:50:00.000Z", type: "user_message", data: { text: "记录一条新事实" } },
+        { seq: 1, ts: "2026-12-07T08:51:00.000Z", type: "assistant_message", data: { text: "好，写进记忆" } },
+      ],
+      now: () => NOW,
+      warn: (message) => terse.push(message),
+      llm: {
+        async complete(request) {
+          const system = request.messages[0]?.content ?? ""
+          if (system === CONSOLIDATE_INSTRUCTIONS) return { text: JSON.stringify({ clusters: [] }) }
+          return { text: JSON.stringify({ memories: [{ text: "整理轮记不上账时写入轮照常落盘", kind: "fact" }] }) }
+        },
+      },
+    })
+
+    assert.equal(result.error, undefined, `the write round must survive: ${result.error}`)
+    assert.equal(result.added, 1, "the memory of the write round still lands")
+    assert.equal(readMeta(db, META_DREAM_FAIL_COUNT), undefined, "a consolidation failure is not a dream failure")
+    const runs = listDreamRuns(db)
+    assert.equal(runs.length, 1, "the write lane still records its own run")
+    assert.equal(runs[0]?.added, 1)
+    assert.equal(listConsolidateRuns(db).length, 0)
+    assert.match(String(readMeta(db, CONSOLIDATE_ERROR_META)), /no column named clusters|no such column: clusters/)
+    assert.equal(terse.some((message) => /no column named clusters|no such column: clusters/.test(message)), true)
   } finally {
     db.close()
   }
