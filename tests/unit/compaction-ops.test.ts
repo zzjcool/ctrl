@@ -1,0 +1,242 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  applyCompactionOp,
+  opTargets,
+  parseCompactionOp,
+  type MemorySnapshot,
+} from "../../src/memory/compaction-ops.ts"
+import { addMemoryEdge, edgesFor } from "../../src/memory/edges.ts"
+import { addMemory } from "../../src/memory/memories.ts"
+import { getMemory } from "../../src/memory/memories.ts"
+import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
+
+const NOW = new Date("2026-12-07T10:00:00.000Z")
+
+function context(runId: string = "run-1"): { actor: string; runId: string; now: Date } {
+  return { actor: "compactor", runId, now: NOW }
+}
+
+function snapshotsOf(row: Record<string, unknown> | undefined, which: "before" | "after"): MemorySnapshot[] {
+  const raw = row?.[which]
+  return typeof raw === "string" ? (JSON.parse(raw) as MemorySnapshot[]) : []
+}
+
+test("keep moves raw to live and audits one memory_ops row with before and after snapshots", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["the deploy runs from scripts/deploy.sh"])
+    const id = seeded.ids[0] as string
+    const outcome = applyCompactionOp(fixture.db, { op: "keep", ids: [id] }, context())
+    assert.equal(outcome.ok, true)
+    assert.equal(stateOf(fixture, id), "live")
+    const rows = opsRows(fixture)
+    assert.equal(rows.length, 1)
+    const row = rows[0] as Record<string, unknown>
+    assert.equal(row.op, "keep")
+    assert.equal(row.actor, "compactor")
+    assert.equal(row.run_id, "run-1")
+    assert.equal(Number(row.accepted), 1)
+    assert.deepEqual(JSON.parse(String(row.targets)), [id])
+    const before = snapshotsOf(row, "before")
+    const after = snapshotsOf(row, "after")
+    assert.deepEqual(Object.keys(before[0] as object).sort(), ["id", "importance", "into_id", "state", "tags", "text"])
+    assert.equal(before[0]?.state, "raw")
+    assert.equal(after[0]?.state, "live")
+    assert.equal(after[0]?.text, "the deploy runs from scripts/deploy.sh")
+    assert.equal(after[0]?.into_id, null)
+    assert.equal(ftsHits(fixture, "deploy"), 1, "a kept row stays searchable")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("merge folds every member into one live row and marks the members merged into it", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["deploy uses scripts/deploy.sh from /srv/app", "deploy script lives at scripts/deploy.sh"])
+    const [first, second] = seeded.ids as [string, string]
+    const text = "deploy runs scripts/deploy.sh from /srv/app"
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [first, second], text, tags: ["deploy"], importance: 0.7 }, context())
+    assert.equal(outcome.ok, true)
+    if (!outcome.ok) return
+    const createdId = String(outcome.createdId)
+    assert.equal(stateOf(fixture, first), "merged")
+    assert.equal(stateOf(fixture, second), "merged")
+    assert.equal(getMemory(fixture.db, first)?.intoId, createdId)
+    assert.equal(stateOf(fixture, createdId), "live")
+    assert.equal(textOf(fixture, createdId), text)
+    assert.equal(getMemory(fixture.db, createdId)?.importance, 0.7)
+    const row = opsRows(fixture)[0] as Record<string, unknown>
+    assert.equal(row.op, "merge")
+    assert.equal(row.created_id, createdId)
+    assert.equal(snapshotsOf(row, "after").length, 3)
+    assert.equal(ftsHits(fixture, "deploy"), 1, "only the surviving row is indexed")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("merge works when the merged text equals a member's own text, because members vacate the hash first", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const text = "npm test runs the whole unit suite"
+    const seeded = seedTexts(fixture, [text, "unit tests run through npm test"])
+    const [first, second] = seeded.ids as [string, string]
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [first, second], text }, context())
+    assert.equal(outcome.ok, true, `the unique index must not reject the merge: ${JSON.stringify(outcome)}`)
+    assert.equal(stateOf(fixture, first), "merged")
+    assert.equal(stateOf(fixture, second), "merged")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a merge whose text collides with an unrelated live row is refused and leaves every member untouched", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["alpha memory", "beta memory", "gamma memory"])
+    const [first, second, third] = seeded.ids as [string, string, string]
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [first, second], text: textOf(fixture, third) }, context())
+    assert.equal(outcome.ok, false)
+    if (outcome.ok) return
+    assert.match(outcome.reason, /memories_active_hash|normalized_hash|UNIQUE/i)
+    assert.equal(stateOf(fixture, first), "raw")
+    assert.equal(stateOf(fixture, second), "raw")
+    const row = opsRows(fixture)[0] as Record<string, unknown>
+    assert.equal(Number(row.accepted), 0)
+    assert.match(String(row.reject_reason), /UNIQUE|memories_active_hash/i)
+    assert.deepEqual(snapshotsOf(row, "after"), [])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("merge into an existing row rewrites it in place and leaves the survivor's own state alone", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["keeper holds /srv/app and port 8080", "duplicate says /srv/app on port 8080"])
+    const [keeper, duplicate] = seeded.ids as [string, string]
+    const text = "keeper holds /srv/app on port 8080"
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [keeper, duplicate], into: keeper, text }, context())
+    assert.equal(outcome.ok, true)
+    assert.equal(stateOf(fixture, keeper), "raw")
+    assert.equal(stateOf(fixture, duplicate), "merged")
+    assert.equal(textOf(fixture, keeper), text)
+    assert.equal(getMemory(fixture.db, duplicate)?.intoId, keeper)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("supersede inserts the new row, points the olds at it and drops them from the full-text index", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["port 8080 answered before the move to /srv/app"])
+    const old = seeded.ids[0] as string
+    const text = "port 8080 no longer answers after the move to /srv/app; restart ctrl"
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "supersede", olds: [old], kind: "fact", text, tags: [], importance: 0.6, evidence: [old] },
+      context(),
+    )
+    assert.equal(outcome.ok, true)
+    if (!outcome.ok) return
+    const newId = String(outcome.createdId)
+    assert.equal(stateOf(fixture, old), "superseded")
+    assert.equal(getMemory(fixture.db, old)?.intoId, newId)
+    assert.equal(getMemory(fixture.db, old)?.reason?.evidence[0], old)
+    assert.equal(ftsHits(fixture, "answered"), 0, "a superseded row is not searchable")
+    assert.equal(ftsHits(fixture, "restart"), 1)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("retire is lossy, keeps the evidence on the row and removes it from the full-text index", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["the old nightly job is gone", "kept because it explains the outage"])
+    const [stale, evidence] = seeded.ids as [string, string]
+    const outcome = applyCompactionOp(fixture.db, { op: "retire", ids: [stale], evidence: [evidence] }, context())
+    assert.equal(outcome.ok, true)
+    assert.equal(stateOf(fixture, stale), "retired")
+    assert.equal(getMemory(fixture.db, stale)?.reason?.op, "retire")
+    assert.deepEqual(getMemory(fixture.db, stale)?.reason?.evidence, [evidence])
+    assert.equal(ftsHits(fixture, "nightly"), 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("edge links two live rows and a second identical edge is refused without touching the first", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["a memory about the scheduler", "a memory about the queue"])
+    const [from, to] = seeded.ids as [string, string]
+    const first = applyCompactionOp(fixture.db, { op: "edge", from, to, kind: "supports" }, context())
+    assert.equal(first.ok, true)
+    assert.deepEqual(edgesFor(fixture.db, from).map((edge) => [edge.fromId, edge.toId, edge.kind]), [[from, to, "supports"]])
+    const again = applyCompactionOp(fixture.db, { op: "edge", from, to, kind: "supports" }, context())
+    assert.equal(again.ok, false)
+    assert.equal(edgesFor(fixture.db, from).length, 1)
+    const rows = opsRows(fixture)
+    assert.deepEqual(rows.map((row) => [row.op, Number(row.accepted)]), [["edge", 1], ["edge", 0]])
+    assert.equal(addMemoryEdge(fixture.db, from, to, "contradicts"), true)
+    assert.equal(edgesFor(fixture.db, from).length, 2)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("one failed op rolls back only itself: an earlier accepted op in the same run survives", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["first memory", "second memory"])
+    const [first, second] = seeded.ids as [string, string]
+    assert.equal(applyCompactionOp(fixture.db, { op: "keep", ids: [first] }, context()).ok, true)
+    const failed = applyCompactionOp(fixture.db, { op: "merge", ids: [second, "mem-ghost"], text: "one memory" }, context())
+    assert.equal(failed.ok, false)
+    if (!failed.ok) assert.match(failed.reason, /mem-ghost does not exist/)
+    assert.equal(stateOf(fixture, first), "live")
+    assert.equal(stateOf(fixture, second), "raw")
+    assert.deepEqual(opsRows(fixture).map((row) => Number(row.accepted)), [1, 0])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a remember of text a merge already folded in writes a new raw row instead of resurrecting the merged one", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["the queue retries 3 times", "the queue retries three times with backoff"])
+    const [first, second] = seeded.ids as [string, string]
+    const text = "the queue retries 3 times with backoff"
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [first, second], text }, context())
+    assert.equal(outcome.ok, true)
+    const written = addMemory(fixture.db, { text: "the queue retries 3 times" })
+    assert.equal(written.created, true, "a merged row never absorbs a fresh write")
+    assert.equal(written.memory.state, "raw")
+    assert.notEqual(written.memory.id, first)
+    assert.equal(stateOf(fixture, first), "merged")
+    assert.equal(stateOf(fixture, written.memory.id), "raw")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("every op request parses into targets and refuses malformed arguments with a reason", () => {
+  const keep = parseCompactionOp("keep", { ids: ["mem-a", "mem-a", " "] })
+  assert.deepEqual(keep, { op: "keep", ids: ["mem-a"] })
+  assert.equal(opTargets(keep as never).length, 1)
+  const badMerge = parseCompactionOp("merge", { ids: ["mem-a"], text: "x".repeat(2001) })
+  assert.match(String((badMerge as { error: string }).error), /over 2000 characters/)
+  const badEdge = parseCompactionOp("edge", { from: "mem-a", to: "mem-b", kind: "likes" })
+  assert.match(String((badEdge as { error: string }).error), /kind must be/)
+  const badPromote = parseCompactionOp("promote", { target: "readme", text: "hello" })
+  assert.match(String((badPromote as { error: string }).error), /profile or agents_md/)
+  const badKind = parseCompactionOp("supersede", { olds: ["mem-a"], kind: "rumour", text: "x", evidence: ["mem-a"] })
+  assert.match(String((badKind as { error: string }).error), /kind must be one of/)
+  const missingText = parseCompactionOp("keep", {})
+  assert.match(String((missingText as { error: string }).error), /memory_keep needs ids/)
+})

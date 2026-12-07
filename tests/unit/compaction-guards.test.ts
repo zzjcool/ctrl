@@ -1,0 +1,138 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  anchorLosses,
+  anchorReason,
+  anchorTokens,
+  evidenceProblems,
+  missingMemoryIds,
+  pendingBatchIds,
+  protectionReason,
+  visibilityProblems,
+  type CompactionScope,
+} from "../../src/memory/compaction-guards.ts"
+import { getMemory, setMemoryState } from "../../src/memory/memories.ts"
+import { closeFixture, newFixture, seedTexts, stateOf } from "./compaction-fixture.ts"
+
+const RETRY_TEXT = "npm run typecheck failed 3 times after the merge in src/memory/db.ts, port 8080 never answered"
+
+function scopeOf(batch: string[], recall: string[] = [], created: string[] = []): CompactionScope {
+  return { batch, recall: new Set(recall), created }
+}
+
+test("anchor tokens carry the numbers, paths and command lines a memory would lose if abstracted", () => {
+  const anchors = anchorTokens(RETRY_TEXT)
+  assert.deepEqual(anchors.numbers.sort(), ["3", "8080"])
+  assert.ok(anchors.paths.includes("src/memory/db.ts"), JSON.stringify(anchors.paths))
+  assert.ok(anchors.commands.includes("npm run typecheck"), JSON.stringify(anchors.commands))
+})
+
+test("a summary that keeps the numbers, paths and commands loses no anchor", () => {
+  const kept = "端口 8080 没响应：npm run typecheck 在 src/memory/db.ts 改动后连挂 3 次"
+  assert.deepEqual(anchorLosses([{ id: "mem-a", text: RETRY_TEXT }], kept), [])
+  assert.equal(anchorReason(anchorLosses([{ id: "mem-a", text: RETRY_TEXT }], kept)), undefined)
+})
+
+test("a summary that abstracts away a number, a path or a command is refused with the anchor named", () => {
+  const vague = "tests are flaky after a change"
+  const losses = anchorLosses([{ id: "mem-a", text: RETRY_TEXT }], vague)
+  const reason = anchorReason(losses)
+  assert.ok(reason !== undefined)
+  assert.match(String(reason), /number 3 \(mem-a\)/)
+  assert.match(String(reason), /number 8080 \(mem-a\)/)
+  assert.match(String(reason), /path src\/memory\/db\.ts \(mem-a\)/)
+  assert.match(String(reason), /command npm run typecheck \(mem-a\)/)
+})
+
+test("every member's anchors are checked, not only the first one", () => {
+  const first = "the deploy script is scripts/deploy.sh"
+  const second = "rollback is git revert 4a1b2c3"
+  const merged = "the deploy script is scripts/deploy.sh"
+  const losses = anchorLosses([{ id: "mem-a", text: first }, { id: "mem-b", text: second }], merged)
+  assert.deepEqual(losses, ["command git revert 4a1b2c3 (mem-b)"])
+})
+
+test("visibility accepts this batch, this round's recall hits and rows this run created", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["a batch row", "a recalled row", "a created row", "an invisible row"])
+    const [batchId, recalledId, createdId, invisibleId] = seeded.ids as [string, string, string, string]
+    const scope = scopeOf([batchId], [recalledId], [createdId])
+    assert.deepEqual(visibilityProblems(fixture.db, scope, [batchId, recalledId, createdId]), [])
+    assert.deepEqual(visibilityProblems(fixture.db, scope, [invisibleId]), [
+      `${invisibleId} is neither in this batch nor recalled this round`,
+    ])
+    assert.deepEqual(visibilityProblems(fixture.db, scope, ["mem-does-not-exist"]), [
+      "mem-does-not-exist is neither in this batch nor recalled this round",
+    ])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("visibility refuses a rolled-up row even when it is visible, and names its state", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["already merged away"])
+    const id = seeded.ids[0] as string
+    setMemoryState(fixture.db, id, "merged", { intoId: "mem-keeper" })
+    assert.deepEqual(visibilityProblems(fixture.db, scopeOf([id]), [id]), [`${id} is merged, not raw or live`])
+    assert.deepEqual(missingMemoryIds(fixture.db, [id, "mem-ghost"]), ["mem-ghost"])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("the pending batch only holds ids still in raw", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["kept row", "still raw row"])
+    const [kept, raw] = seeded.ids as [string, string]
+    setMemoryState(fixture.db, kept, "live")
+    assert.deepEqual(pendingBatchIds(fixture.db, [...seeded.ids, "mem-gone"]), [raw])
+    assert.equal(stateOf(fixture, kept), "live")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("protection covers pinned, high importance, decisions and keepers of a merge", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["a pinned fact", "an important fact", "a decision", "a keeper", "a plain fact"])
+    const [pinned, important, decision, keeper, plain] = seeded.ids as [string, string, string, string, string]
+    fixture.db.prepare("UPDATE memories SET pinned = 1 WHERE id = ?").run(pinned)
+    fixture.db.prepare("UPDATE memories SET importance = 0.95 WHERE id = ?").run(important)
+    fixture.db.prepare("UPDATE memories SET kind = 'decision' WHERE id = ?").run(decision)
+    setMemoryState(fixture.db, pinned, "merged", { intoId: keeper })
+    const reasonOf = (id: string): string | undefined => {
+      const row = getMemory(fixture.db, id)
+      assert.ok(row !== undefined)
+      return protectionReason(fixture.db, row)
+    }
+    assert.equal(reasonOf(pinned), "pinned")
+    assert.match(String(reasonOf(important)), /importance 0\.95/)
+    assert.equal(reasonOf(decision), "kind decision")
+    assert.equal(reasonOf(keeper), `keeper of ${pinned}`)
+    assert.equal(reasonOf(plain), undefined)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("evidence must be present, must exist and for a supersede must point at the olds", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["old fact one", "old fact two", "an unrelated memory"])
+    const [first, second, unrelated] = seeded.ids as [string, string, string]
+    assert.deepEqual(evidenceProblems(fixture.db, [], [first]), ["evidence is required"])
+    assert.deepEqual(evidenceProblems(fixture.db, [first], [first]), [])
+    assert.deepEqual(evidenceProblems(fixture.db, [unrelated], [first]), [
+      `evidence ${unrelated} is not one of the targets (${first})`,
+    ])
+    assert.deepEqual(evidenceProblems(fixture.db, ["mem-ghost"], undefined), ["evidence mem-ghost does not exist"])
+    assert.deepEqual(evidenceProblems(fixture.db, [first, second], undefined), [])
+  } finally {
+    closeFixture(fixture)
+  }
+})

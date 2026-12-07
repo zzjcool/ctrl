@@ -1,0 +1,147 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { applyCompactionOp } from "../../src/memory/compaction-ops.ts"
+import { rollbackCompactionOps, type RollbackSummary } from "../../src/memory/compaction-rollback.ts"
+import { addMemory, getMemory } from "../../src/memory/memories.ts"
+import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
+
+const NOW = new Date("2026-12-07T11:00:00.000Z")
+
+function context(runId: string = "run-rb"): { actor: string; runId: string; now: Date } {
+  return { actor: "compactor", runId, now: NOW }
+}
+
+test("rollback restores every state, deletes the rows the run created and keeps the full-text index honest", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, [
+      "keep me: scripts/deploy.sh runs npm run deploy",
+      "merge me one: /srv/app listens on port 8080",
+      "merge me two: the app under /srv/app uses port 8080",
+      "supersede me: the queue is called jobs-v1",
+      "retire me: the nightly sweep ran at 03:00",
+    ])
+    const [keep, mergeA, mergeB, old, stale] = seeded.ids as [string, string, string, string, string]
+    const before = new Map(seeded.ids.map((id) => [id, { state: stateOf(fixture, id), text: textOf(fixture, id) }]))
+    const merged = applyCompactionOp(fixture.db, { op: "keep", ids: [keep] }, context())
+    assert.equal(merged.ok, true)
+    const merge = applyCompactionOp(
+      fixture.db,
+      { op: "merge", ids: [mergeA, mergeB], text: "the app under /srv/app listens on port 8080" },
+      context(),
+    )
+    assert.equal(merge.ok, true)
+    const supersede = applyCompactionOp(
+      fixture.db,
+      { op: "supersede", olds: [old], kind: "fact", text: "the queue is called jobs-v2", evidence: [old] },
+      context(),
+    )
+    assert.equal(supersede.ok, true)
+    const retire = applyCompactionOp(fixture.db, { op: "retire", ids: [stale], evidence: [keep] }, context())
+    assert.equal(retire.ok, true)
+    assert.deepEqual([stateOf(fixture, keep), stateOf(fixture, mergeA), stateOf(fixture, mergeB)], ["live", "merged", "merged"])
+    assert.equal(ftsHits(fixture, "jobs-v2"), 1)
+
+    const summary: RollbackSummary = rollbackCompactionOps(fixture.db, { runId: "run-rb", now: NOW })
+    assert.equal(summary.ok, true, JSON.stringify(summary))
+    assert.equal(summary.replayed, 4)
+    assert.equal(summary.conflicts.length, 0)
+    assert.equal(summary.deleted.length, 2, "the merged row and the superseding row are gone")
+    for (const id of seeded.ids) {
+      const original = before.get(id)
+      assert.equal(stateOf(fixture, id), original?.state, `${id} is back to ${original?.state}`)
+      assert.equal(textOf(fixture, id), original?.text)
+    }
+    assert.equal(ftsHits(fixture, "jobs-v2"), 0, "the deleted row left the index")
+    assert.equal(ftsHits(fixture, "jobs-v1"), 1, "the restored row is searchable again")
+    assert.equal(ftsHits(fixture, "nightly"), 1, "a retired row is indexed again once restored")
+    const rows = opsRows(fixture)
+    const rollbackRow = rows[rows.length - 1] as Record<string, unknown>
+    assert.equal(rollbackRow.op, "rollback")
+    assert.equal(Number(rollbackRow.accepted), 1)
+    assert.equal(Number(fixture.db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 5)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rollback of a single op leaves the run's other ops in place", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["first row", "second row"])
+    const [first, second] = seeded.ids as [string, string]
+    applyCompactionOp(fixture.db, { op: "keep", ids: [first] }, context())
+    const retired = applyCompactionOp(fixture.db, { op: "retire", ids: [second], evidence: [first] }, context())
+    assert.equal(retired.ok, true)
+    const rows = opsRows(fixture)
+    const retireOpId = String(rows[1]?.id)
+    const summary = rollbackCompactionOps(fixture.db, { opId: retireOpId, now: NOW })
+    assert.equal(summary.ok, true)
+    assert.equal(summary.replayed, 1)
+    assert.equal(stateOf(fixture, second), "raw")
+    assert.equal(stateOf(fixture, first), "live")
+    assert.equal(opsRows(fixture).length, 3)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rollback handles the partial unique index: a restored row whose hash is held is merged into the holder and reported", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["the cache layer is called memory-cache-v1", "an unrelated memory"])
+    const [stale, other] = seeded.ids as [string, string]
+    const retired = applyCompactionOp(fixture.db, { op: "retire", ids: [stale], evidence: [other] }, context())
+    assert.equal(retired.ok, true)
+    const rewritten = addMemory(fixture.db, { text: "the cache layer is called memory-cache-v1" })
+    assert.equal(rewritten.created, true, "an inactive hash is free again, so remember writes a new raw row")
+    const summary = rollbackCompactionOps(fixture.db, { runId: "run-rb", now: NOW })
+    assert.equal(summary.ok, true, JSON.stringify(summary))
+    assert.equal(summary.conflicts.length, 1, JSON.stringify(summary.conflicts))
+    const conflict = summary.conflicts[0]
+    assert.equal(conflict?.id, stale)
+    assert.equal(conflict?.activeId, rewritten.memory.id)
+    assert.equal(stateOf(fixture, stale), "merged", "the restored row never silently overwrites the live holder")
+    assert.equal(getMemory(fixture.db, stale)?.intoId, rewritten.memory.id)
+    assert.equal(getMemory(fixture.db, stale)?.reason?.note, `hash held by ${rewritten.memory.id}`)
+    assert.equal(stateOf(fixture, rewritten.memory.id), "raw")
+    assert.equal(ftsHits(fixture, "memory-cache-v1"), 1, "exactly one row answers for that text")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rollback refuses an unknown target and answers with a reason instead of guessing", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    seedTexts(fixture, ["one memory"])
+    const noRef = rollbackCompactionOps(fixture.db, {})
+    assert.equal(noRef.ok, false)
+    assert.match(String(noRef.reason), /needs a runId or an opId/)
+    const missing = rollbackCompactionOps(fixture.db, { runId: "run-nope" })
+    assert.equal(missing.ok, false)
+    assert.match(String(missing.reason), /no accepted op matches/)
+    const missingOp = rollbackCompactionOps(fixture.db, { opId: "mop-nope" })
+    assert.equal(missingOp.ok, false)
+    assert.equal(opsRows(fixture).length, 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rollback of an edge op removes the edge it added", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["first memory", "second memory"])
+    const [from, to] = seeded.ids as [string, string]
+    const edge = applyCompactionOp(fixture.db, { op: "edge", from, to, kind: "refines" }, context())
+    assert.equal(edge.ok, true)
+    const summary = rollbackCompactionOps(fixture.db, { runId: "run-rb", now: NOW })
+    assert.equal(summary.ok, true)
+    assert.equal(summary.edgesRemoved, 1)
+    const remaining = fixture.db.prepare("SELECT count(*) AS n FROM memory_edges").get()
+    assert.equal(Number(remaining?.n), 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
