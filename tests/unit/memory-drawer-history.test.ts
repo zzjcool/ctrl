@@ -181,6 +181,7 @@ test("approving an agents_md proposal repeats the paste block for the human", as
   assert.equal(post.path, "/api/memory-proposals/mprop-2/approve")
   assert.equal(post.init.method, "POST")
   const host = element("memory-proposals")
+  assert.ok(host !== undefined, "index.html carries the proposal block")
   const text = flat(host)
   assert.match(text, /已批准，把下面的内容手工粘进 AGENTS.md/u)
   assert.match(text, /先跑 npm test/u)

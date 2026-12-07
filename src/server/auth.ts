@@ -196,6 +196,7 @@ const PUBLIC_PATHS = new Set([
   "/preview.css",
   "/work.css",
   "/sheet.css",
+  "/memory.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {

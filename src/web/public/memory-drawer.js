@@ -206,6 +206,7 @@ async function loadOps(id) {
   try {
     const data = await request(`${MEMORIES_API}/${encodeURIComponent(id)}/ops?limit=${OPS_LIMIT}`)
     opsFor.set(id, Array.isArray(data && data.ops) ? data.ops : [])
+    opsError.delete(id)
   } catch (error) {
     opsError.set(id, messageOf(error))
   }

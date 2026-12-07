@@ -282,14 +282,15 @@ function readCompactionRuns(value) {
 function readMemoryMetrics(value) {
   const raw = objectOf(value)
   if (raw === null) return null
-  return {
-    raw: readRawBacklog(raw.raw),
-    live: readMemoryChars(raw.live),
-    ratio: readCompactionRatio(raw.ratio),
-    rejected: readRejected(raw.rejected),
-    rollbacks: readRollbacks(raw.rollbacks),
-    runs: readCompactionRuns(raw.runs),
-  }
+  const rawBacklog = readRawBacklog(raw.raw)
+  const live = readMemoryChars(raw.live)
+  const ratio = readCompactionRatio(raw.ratio)
+  const rejected = readRejected(raw.rejected)
+  const rollbacks = readRollbacks(raw.rollbacks)
+  const runs = readCompactionRuns(raw.runs)
+  if (rawBacklog === null || live === null || ratio === null) return null
+  if (rejected === null || rollbacks === null || runs === null || runs.totals === null) return null
+  return { raw: rawBacklog, live, ratio, rejected, rollbacks, runs }
 }
 
 function readMemory(value) {

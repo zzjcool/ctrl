@@ -190,12 +190,12 @@ test("pinning and unpinning leave the fts body intact", async () => {
 })
 
 test("the pin copy says what the mark does, never that a compaction pass will act on it", () => {
-  const source = readFileSync(path.join(repoRoot, "src", "web", "public", "app.js"), "utf8")
+  const source = readFileSync(path.join(repoRoot, "src", "web", "public", "memory-drawer.js"), "utf8")
   const ui = source.split("\n").find((line) => line.includes("pin.title ="))
-  assert.ok(ui !== undefined, "app.js must title the pin button somewhere")
+  assert.ok(ui !== undefined, "memory-drawer.js must title the pin button somewhere")
   const tool = createMemoryPinTool({}).description
   for (const [where, copy] of [
-    ["app.js", ui],
+    ["memory-drawer.js", ui],
     ["memory_pin", tool],
   ] as const) {
     assert.equal(PROMISES_COMPACTION.test(copy), false, `${where} promises what nothing implements yet: ${copy}`)

@@ -178,6 +178,7 @@ function assertOpLedgers(db: DatabaseSync): void {
     "ops_accepted",
     "ops_rejected",
     "digested",
+    "hallucinated",
     "chars_in",
     "chars_out",
     "tokens_in",
