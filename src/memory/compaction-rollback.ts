@@ -147,7 +147,7 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
   }
   if (applied.length === 0) {
     return {
-      ...emptySummary("nothing to replay: every op of that run or opId was already rolled back or has moved on"),
+      ...emptySummary(nothingReplayed(summary.conflicts.length)),
       conflicts: summary.conflicts,
       missing: summary.missing,
       kept: summary.kept,
@@ -162,6 +162,11 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
     profilesRemoved: summary.profilesRemoved.length,
   })
   return summary
+}
+
+function nothingReplayed(conflicts: number): string {
+  if (conflicts === 0) return "nothing to replay: every op of that run or opId was already rolled back or has moved on"
+  return `nothing was replayed: ${conflicts} op(s) conflicted, see the conflict lines`
 }
 
 function replayProfileOp(

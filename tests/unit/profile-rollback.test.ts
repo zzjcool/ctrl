@@ -87,6 +87,7 @@ test("a promote rollback refuses to overwrite a profile that moved on: the CAS c
     assert.equal(summary.replayed, 0)
     assert.equal(summary.conflicts.length, 1)
     assert.match(summary.conflicts[0]?.reason ?? "", /is not the \d+ byte version promote op/u)
+    assert.match(summary.reason ?? "", /nothing was replayed: 1 op\(s\) conflicted/u, "a conflict is never dressed up as an old rollback")
     assert.equal(readProfile(fixture.home)?.trim(), newer, "the newer profile is left alone")
     assert.equal(opsRows(fixture).filter((row) => row.op === "rollback").length, 0, "a refused rollback writes no rollback row")
   } finally {
