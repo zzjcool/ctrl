@@ -60,9 +60,12 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
   每条记忆有 `state`（raw/live/merged/superseded/retired/deleted），同一句话只留一条。
   对话窗口只留最近约 4 万字符，更早的压成摘要；翻原文用 `search_context`（事件），
   翻记忆用 `recall`（`ls` 列目录 / `grep` 找字 / `read` 读全文），不再每轮自动往 prompt 里塞记忆。
+  **压缩**：agent 空闲满 `dreamIdleMinutes`（raw 积压超过 3 小时则跳过空闲闸）时后台自动压一轮——raw 变 live、
+  重复的合并、淘汰要证据；`ctrl compaction [--force] [--json]` 与 `POST /api/compaction` 手动触发，
+  压错了用 `memory_rollback`（按 runId 或 opId）逆序回滚，连续失败按 5m/30m/2h 退避并在观测面板告警。
 - **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker；
-  「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）。
-- **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `recall` / `focus_set` / `remember` / `memory_pin`
+  「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）；观测面板显示上一轮压缩的结果、连续失败数与 raw 积压。
+- **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `recall` / `focus_set` / `remember` / `memory_pin` / `memory_rollback`
 - **worker**：`pi -p`，每个 job 独立会话目录，输出落盘，最多 3 个并行
 - **模型**：默认 `workbuddy/deepseek-v4.1-flash`（reasoning `max`）
 

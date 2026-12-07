@@ -4,6 +4,7 @@ import type { LlmClient, LlmResponse } from "../../src/engine/types.ts"
 import { compactionFailureCount, compactionNeedsAttention, recordCompactionFailure } from "../../src/memory/compaction-backoff.ts"
 import { readCompactionClaim } from "../../src/memory/compaction-claim.ts"
 import { rawMemoryCount } from "../../src/memory/compaction-status.ts"
+import { startBackgroundLoops } from "../../src/server/background-loops.ts"
 import { createCompactionLoop } from "../../src/server/compaction-loop.ts"
 import { __resetCompactionRunForTests, startCompactionRun } from "../../src/server/compaction-run.ts"
 import { activeTaskNames } from "../../src/server/task-registry.ts"
@@ -17,6 +18,10 @@ const TEXTS = [
 
 function runRows(fixture: ReturnType<typeof newFixture>): number {
   return Number(fixture.db.prepare("SELECT count(*) AS n FROM compaction_runs").get()?.n ?? 0)
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function heldRun(hold: Promise<void>, answer: LlmResponse): LlmClient {
@@ -176,6 +181,27 @@ test("a failing model backs off, five failures raise needs_attention, and a succ
     assert.equal(cleared.status.retryAfter, null)
   } finally {
     closeFixture(fixture)
+  }
+})
+
+test("startBackgroundLoops runs the compaction tick at boot and on its own interval, and stops it", async () => {
+  let ticks = 0
+  const loops = startBackgroundLoops(() => {}, 60_000, () => "http://127.0.0.1:9/models.json", {
+    intervalMs: 5,
+    tick: () => {
+      ticks += 1
+    },
+  })
+  try {
+    assert.equal(ticks, 1, "the extra loop gets one tick the moment the server starts")
+    await sleep(40)
+    assert.ok(ticks > 1, `the interval keeps ticking (saw ${ticks})`)
+    const seen = ticks
+    loops.stop()
+    await sleep(40)
+    assert.equal(ticks, seen, "stopping the loops stops the compaction tick too")
+  } finally {
+    loops.stop()
   }
 })
 
