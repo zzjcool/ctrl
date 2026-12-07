@@ -377,6 +377,8 @@ test("limit keeps a floor of one and a ceiling of one hundred", async () => {
     const huge = await run(tool, { mode: "ls", limit: 5_000 })
     assert.equal(huge.ok, true)
     assert.equal(huge.output.split("\n").filter((line) => line.startsWith("[")).length, 3)
+    const quoted = await run(tool, { mode: "ls", limit: "2" })
+    assert.equal(quoted.output.split("\n").filter((line) => line.startsWith("[")).length, 2)
   } finally {
     db.close()
   }
