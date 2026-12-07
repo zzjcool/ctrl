@@ -3,9 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type {
   LlmToolSpec,
-  MemoryHit,
   MemoryKind,
-  MemoryQuery,
   ToolContext,
   ToolResult,
   ToolSpec,
@@ -28,10 +26,9 @@ function schema(properties: Record<string, unknown>, required: string[]): Record
 
 const CORE_MEMORY_TOOL = {
   remember: "remember",
-  recall: "recall",
 } as const
 
-export const CORE_MEMORY_TOOL_NAMES: readonly string[] = [CORE_MEMORY_TOOL.remember, CORE_MEMORY_TOOL.recall]
+export const CORE_MEMORY_TOOL_NAMES: readonly string[] = [CORE_MEMORY_TOOL.remember]
 
 const tools: ToolSpec[] = [
   {
@@ -88,27 +85,6 @@ const tools: ToolSpec[] = [
         ...(salience !== undefined ? { salience } : {}),
       })
       return { ok: true, output: JSON.stringify(entry) }
-    },
-  },
-  {
-    name: CORE_MEMORY_TOOL.recall,
-    parallel: true,
-    description:
-      "Search long-term memory for relevant entries. kinds=[skill] also returns lessons, since lessons are " +
-      "skill-shaped knowledge; kinds=[lesson] returns only lessons.",
-    parameters: schema({
-      text: { type: "string" },
-      limit: { type: "integer", minimum: 1 },
-      kinds: { type: "array", items: { type: "string", enum: ["fact", "preference", "decision", "event", "skill", "lesson"] } },
-    }, ["text"]),
-    async execute(args, ctx) {
-      if (!ctx.recall) return { ok: false, output: "memory unavailable" }
-      if (typeof args.text !== "string") return { ok: false, output: "recall requires text" }
-      const query: MemoryQuery = { text: args.text }
-      if (typeof args.limit === "number" && Number.isInteger(args.limit)) query.limit = args.limit
-      if (Array.isArray(args.kinds) && args.kinds.every(isMemoryKind)) query.kinds = args.kinds
-      const hits: MemoryHit[] = ctx.recall(query)
-      return { ok: true, output: JSON.stringify(hits) }
     },
   },
   {

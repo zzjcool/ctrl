@@ -5,14 +5,78 @@ import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { ensureMemoryIndex } from "./memories.ts"
-import { memoryHash } from "./memory-text.ts"
 
-export const SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
   return join(agentHome, MEMORY_DB_FILENAME)
 }
+
+export const MEMORIES_DDL = `
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '[]',
+  importance REAL NOT NULL DEFAULT 0.5,
+  state TEXT NOT NULL DEFAULT 'raw',
+  into_id TEXT,
+  reason TEXT,
+  source_from INTEGER,
+  source_to INTEGER,
+  normalized_hash TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  access_count INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS memories_state_kind_created ON memories(state, kind, created_at);
+CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash);
+CREATE INDEX IF NOT EXISTS memories_into ON memories(into_id);
+`
+
+export const MEMORY_OPS_DDL = `
+CREATE TABLE IF NOT EXISTS memory_ops (
+  id TEXT PRIMARY KEY,
+  run_id TEXT,
+  at TEXT,
+  op TEXT,
+  actor TEXT,
+  targets TEXT,
+  created_id TEXT,
+  before TEXT,
+  after TEXT,
+  accepted INTEGER NOT NULL DEFAULT 1,
+  reject_reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS memory_ops_run ON memory_ops(run_id);
+CREATE INDEX IF NOT EXISTS memory_ops_at ON memory_ops(at);
+`
+
+export const COMPACTION_RUNS_DDL = `
+CREATE TABLE IF NOT EXISTS compaction_runs (
+  id TEXT PRIMARY KEY,
+  started_at TEXT,
+  ended_at TEXT,
+  batch TEXT,
+  rounds INTEGER,
+  ops_accepted INTEGER,
+  ops_rejected INTEGER,
+  digested INTEGER,
+  chars_in INTEGER,
+  chars_out INTEGER,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  stopped TEXT,
+  error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS compaction_runs_started ON compaction_runs(started_at);
+`
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -22,37 +86,11 @@ CREATE TABLE IF NOT EXISTS events (
   data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS memories (
-  id TEXT PRIMARY KEY,
-  kind TEXT,
-  text TEXT NOT NULL,
-  tags TEXT,
-  importance REAL DEFAULT 0.5,
-  confidence REAL DEFAULT 0.8,
-  created_at TEXT,
-  updated_at TEXT,
-  superseded_by TEXT,
-  source_from INTEGER,
-  source_to INTEGER,
-  normalized_hash TEXT,
-  access_count INTEGER NOT NULL DEFAULT 0,
-  last_recalled_at TEXT,
-  pinned INTEGER NOT NULL DEFAULT 0
-);
-
 CREATE TABLE IF NOT EXISTS memory_edges (
   from_id TEXT,
   to_id TEXT,
   kind TEXT,
   created_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS memory_embeddings (
-  memory_id TEXT PRIMARY KEY,
-  model TEXT NOT NULL,
-  dim INTEGER NOT NULL,
-  vector BLOB NOT NULL,
-  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS event_chunks (
@@ -101,35 +139,10 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT
 );
 
-CREATE TABLE IF NOT EXISTS dream_runs (
-  id TEXT PRIMARY KEY,
-  started_at TEXT,
-  ended_at TEXT,
-  from_seq INTEGER,
-  to_seq INTEGER,
-  added INTEGER,
-  merged INTEGER,
-  superseded INTEGER,
-  lessons INTEGER,
-  summary_id TEXT,
-  candidates INTEGER,
-  written INTEGER,
-  truncated INTEGER,
-  filtered INTEGER,
-  skipped_duplicate INTEGER,
-  superseded_duplicate INTEGER,
-  skipped_budget INTEGER,
-  skipped_semantic INTEGER,
-  error TEXT
-);
-
 CREATE INDEX IF NOT EXISTS events_type ON events(type);
 CREATE INDEX IF NOT EXISTS focus_state ON focus(state);
-CREATE INDEX IF NOT EXISTS memories_superseded ON memories(superseded_by);
-CREATE INDEX IF NOT EXISTS memories_kind_created ON memories(kind, created_at);
 CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id);
 CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id);
-CREATE INDEX IF NOT EXISTS memory_embeddings_model ON memory_embeddings(model);
 `
 
 const PROPOSALS_DDL = `
@@ -287,6 +300,9 @@ export function openMemoryDb(file: string): DatabaseSync {
     db.exec("PRAGMA foreign_keys = ON")
     db.exec("PRAGMA busy_timeout = 4000")
     db.exec(DDL)
+    db.exec(MEMORIES_DDL)
+    db.exec(MEMORY_OPS_DDL)
+    db.exec(COMPACTION_RUNS_DDL)
     migrate(db)
     return db
   } catch (error) {
@@ -314,11 +330,12 @@ export function migrate(db: DatabaseSync): void {
   migrateProposalReviewColumn(db)
   ensureJobsTable(db)
   ensureSopsTable(db)
-  ensureDreamLessonsColumn(db)
-  migrateDreamRunsColumns(db)
-  migrateMemoriesColumns(db)
+  ensureMemoryOpsTable(db)
+  ensureCompactionRunsTable(db)
+  migrateMemoriesV11(db)
   ensureMemoryEdgesTable(db)
-  ensureMemoryEmbeddingsTable(db)
+  dropMemoryEmbeddingsTable(db)
+  dropDreamRunsTable(db)
   ensureEventChunksTable(db)
   ensureMemoryIndex(db)
   migrateSummariesColumns(db)
@@ -402,24 +419,56 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
   for (const row of stale) update.run(VERIFICATION_FAILED_ERROR, String(row.id ?? ""))
 }
 
-export function migrateDreamRunsColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(dream_runs)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) return
-  const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  if (!existing.has("candidates")) db.exec("ALTER TABLE dream_runs ADD COLUMN candidates INTEGER")
-  if (!existing.has("written")) db.exec("ALTER TABLE dream_runs ADD COLUMN written INTEGER")
-  if (!existing.has("truncated")) db.exec("ALTER TABLE dream_runs ADD COLUMN truncated INTEGER")
-  if (!existing.has("filtered")) db.exec("ALTER TABLE dream_runs ADD COLUMN filtered INTEGER")
-  if (!existing.has("clusters")) db.exec("ALTER TABLE dream_runs ADD COLUMN clusters INTEGER")
-  if (!existing.has("consolidated")) db.exec("ALTER TABLE dream_runs ADD COLUMN consolidated INTEGER")
-  if (!existing.has("rejected")) db.exec("ALTER TABLE dream_runs ADD COLUMN rejected INTEGER")
-  if (!existing.has("skipped")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped INTEGER")
-  if (!existing.has("skipped_duplicate")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_duplicate INTEGER")
-  if (!existing.has("superseded_duplicate")) {
-    db.exec("ALTER TABLE dream_runs ADD COLUMN superseded_duplicate INTEGER")
+export function ensureMemoryOpsTable(db: DatabaseSync): void {
+  db.exec(MEMORY_OPS_DDL)
+}
+
+export function ensureCompactionRunsTable(db: DatabaseSync): void {
+  db.exec(COMPACTION_RUNS_DDL)
+}
+
+export function migrateMemoriesV11(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) {
+    db.exec(MEMORIES_DDL)
+    return
   }
-  if (!existing.has("skipped_budget")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_budget INTEGER")
-  if (!existing.has("skipped_semantic")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_semantic INTEGER")
+  const existing = new Set(columns.map((row) => String(row.name ?? "")))
+  const current =
+    existing.has("state") &&
+    existing.has("into_id") &&
+    existing.has("reason") &&
+    !existing.has("confidence") &&
+    !existing.has("superseded_by")
+  if (current) {
+    db.exec(MEMORIES_DDL)
+    return
+  }
+  db.exec("SAVEPOINT memories_v11")
+  try {
+    db.exec("DROP TABLE IF EXISTS memories_fts")
+    db.exec("DROP TABLE IF EXISTS memories")
+    db.exec(MEMORIES_DDL)
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body, tokenize='trigram', content='')")
+    db.exec("RELEASE memories_v11")
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK TO memories_v11")
+      db.exec("RELEASE memories_v11")
+    } catch {
+
+    }
+    throw error
+  }
+}
+
+export function dropMemoryEmbeddingsTable(db: DatabaseSync): void {
+  db.exec("DROP INDEX IF EXISTS memory_embeddings_model")
+  db.exec("DROP TABLE IF EXISTS memory_embeddings")
+}
+
+export function dropDreamRunsTable(db: DatabaseSync): void {
+  db.exec("DROP TABLE IF EXISTS dream_runs")
 }
 
 export function migrateSummariesColumns(db: DatabaseSync): void {
@@ -567,56 +616,6 @@ export function migrateMergeAuditColumns(db: DatabaseSync): void {
   db.exec("ALTER TABLE self_merge_audit ADD COLUMN reverted_at TEXT")
 }
 
-export function migrateMemoriesColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) return
-  const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  if (!existing.has("normalized_hash")) db.exec("ALTER TABLE memories ADD COLUMN normalized_hash TEXT")
-  if (!existing.has("access_count")) db.exec("ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
-  if (!existing.has("last_recalled_at")) db.exec("ALTER TABLE memories ADD COLUMN last_recalled_at TEXT")
-  if (!existing.has("pinned")) db.exec("ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
-  db.exec("CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash)")
-  db.exec("CREATE INDEX IF NOT EXISTS memories_kind_created ON memories(kind, created_at)")
-  backfillMemoryHashes(db)
-}
-
-export function backfillMemoryHashes(db: DatabaseSync): number {
-  let rows: unknown[] = []
-  try {
-    rows = db.prepare("SELECT id, text FROM memories WHERE normalized_hash IS NULL").all() as unknown[]
-  } catch {
-    return 0
-  }
-  if (rows.length === 0) return 0
-  let filled = 0
-  try {
-    db.exec("SAVEPOINT backfill_memory_hashes")
-  } catch {
-    return 0
-  }
-  try {
-    const update = db.prepare("UPDATE memories SET normalized_hash = ? WHERE id = ?")
-    for (const raw of rows) {
-      const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
-      const id = typeof row.id === "string" ? row.id : ""
-      const text = typeof row.text === "string" ? row.text : ""
-      if (id === "") continue
-      update.run(memoryHash(text), id)
-      filled += 1
-    }
-    db.exec("RELEASE backfill_memory_hashes")
-    return filled
-  } catch {
-    try {
-      db.exec("ROLLBACK TO backfill_memory_hashes")
-      db.exec("RELEASE backfill_memory_hashes")
-    } catch {
-
-    }
-    return 0
-  }
-}
-
 export function ensureMemoryEdgesTable(db: DatabaseSync): void {
   db.exec("CREATE TABLE IF NOT EXISTS memory_edges (from_id TEXT, to_id TEXT, kind TEXT, created_at TEXT)")
   const columns = db.prepare("PRAGMA table_info(memory_edges)").all() as Array<Record<string, unknown>>
@@ -636,25 +635,11 @@ export function ensureMemoryEdgesTable(db: DatabaseSync): void {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_unique ON memory_edges(from_id, to_id, kind)")
 }
 
-export function ensureMemoryEmbeddingsTable(db: DatabaseSync): void {
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS memory_embeddings (memory_id TEXT PRIMARY KEY, model TEXT NOT NULL, " +
-      "dim INTEGER NOT NULL, vector BLOB NOT NULL, updated_at TEXT NOT NULL)",
-  )
-  db.exec("CREATE INDEX IF NOT EXISTS memory_embeddings_model ON memory_embeddings(model)")
-}
-
 export function ensureEventChunksTable(db: DatabaseSync): void {
   db.exec(
     "CREATE TABLE IF NOT EXISTS event_chunks (seq INTEGER NOT NULL, chunk INTEGER NOT NULL, " +
       "body TEXT NOT NULL, PRIMARY KEY(seq, chunk))",
   )
-}
-
-export function ensureDreamLessonsColumn(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(dream_runs)").all() as Array<Record<string, unknown>>
-  if (columns.some((row) => String(row.name ?? "") === "lessons")) return
-  db.exec("ALTER TABLE dream_runs ADD COLUMN lessons INTEGER")
 }
 
 export function readMeta(db: DatabaseSync, key: string): string | undefined {

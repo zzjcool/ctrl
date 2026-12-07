@@ -95,24 +95,9 @@ function seedAll(db: DatabaseSync): void {
     reason: "timeout",
   })
   updateProposal(db, "20260504-100003", { jobId: "job-timeout" })
-  db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, error) VALUES (?, ?, ?, ?)").run(
-    "dream-1",
-    STAMP,
-    STAMP,
-    null,
-  )
-  db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, error) VALUES (?, ?, ?, ?)").run(
-    "dream-2",
-    STAMP,
-    STAMP,
-    "poison",
-  )
   db.prepare(
     "INSERT INTO self_edit_pending(job_id, proposal_id, branch, base, task, created_at, phase) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).run("job-pending", "20260504-100004", "self/pending", "main", "pending edit", STAMP, "running")
-  writeMeta(db, "dream_fail_count", "4")
-  writeMeta(db, "dream_batch_scale", "2")
-  writeMeta(db, "dream_retry_after", "2026-05-05T00:00:00.000Z")
 }
 
 function fakeMemoryIndex(db: DatabaseSync): AppContext["memory"] {
@@ -265,12 +250,7 @@ test("collectDiagnostics aggregates every health section", async () => {
     assert.equal(snapshot.workers.killed, 1)
     assert.equal(snapshot.workers.successRate, 0.1667)
     assert.equal(snapshot.workers.timeoutRate, 0.1667)
-    assert.equal(snapshot.dreams.totalRuns, 2)
-    assert.equal(snapshot.dreams.failedRuns, 1)
-    assert.equal(snapshot.dreams.failureRate, 0.5)
-    assert.equal(snapshot.dreams.consecutiveFailures, 4)
-    assert.equal(snapshot.dreams.retryAfter, "2026-05-05T00:00:00.000Z")
-    assert.equal(snapshot.dreams.batchScale, 2)
+    assert.deepEqual(snapshot.dreams, { totalRuns: 0, failedRuns: 0, failureRate: 0 })
     assert.equal(snapshot.mergeAudit.ok, true)
     assert.equal(snapshot.git.pendingEdits, 1)
     assert.equal(snapshot.git.worktrees, 0)
@@ -370,20 +350,17 @@ test("threshold evaluation flags the metrics that left their bands", async () =>
     seedAll(db)
     const snapshot = await collectDiagnostics({ db, agentHome: home, repoRoot: home, baseBranch: "main", now: NOW })
     const clean = evaluateDiagnosticsThresholds(snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
-    assert.deepEqual(clean.breaches.map((breach) => breach.metric), ["dreams.consecutiveFailures"])
+    assert.deepEqual(clean.breaches.map((breach) => breach.metric), [])
     const report = evaluateDiagnosticsThresholds(snapshot, {
       ...DEFAULT_DIAGNOSTICS_THRESHOLDS,
       minPromptTokensForCache: 1,
       minCacheHitRate: 0.9,
       maxWorkerTimeoutRate: 0.05,
-      maxDreamConsecutiveFailures: 2,
-      minDreamRunsForRate: 1,
-      maxDreamFailureRate: 0.25,
     })
     assert.equal(report.ok, false)
     assert.deepEqual(
       report.breaches.map((breach) => breach.metric).sort(),
-      ["dreams.consecutiveFailures", "dreams.failureRate", "promptCache.hitRate", "workers.timeoutRate"],
+      ["promptCache.hitRate", "workers.timeoutRate"],
     )
     for (const breach of report.breaches) {
       assert.equal(typeof breach.observed, "number")
@@ -423,13 +400,12 @@ test("the merge audit alarm watches the self-edit window and ignores the legacy 
         liveBranches: { merged_no_audit: 72, empty: 20, unmerged: 16 },
       },
     })
-    const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, maxDreamConsecutiveFailures: 10 }
-    const legacy = evaluateDiagnosticsThresholds(withWindow(0), thresholds)
+    const legacy = evaluateDiagnosticsThresholds(withWindow(0), DEFAULT_DIAGNOSTICS_THRESHOLDS)
     assert.deepEqual(
       legacy.breaches.filter((breach) => breach.metric.startsWith("mergeAudit.")),
       [],
     )
-    const leaked = evaluateDiagnosticsThresholds(withWindow(1), thresholds)
+    const leaked = evaluateDiagnosticsThresholds(withWindow(1), DEFAULT_DIAGNOSTICS_THRESHOLDS)
     const auditBreaches = leaked.breaches.filter((breach) => breach.metric.startsWith("mergeAudit."))
     assert.deepEqual(
       auditBreaches.map((breach) => [breach.metric, breach.observed, breach.threshold]),
@@ -448,7 +424,7 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
   const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-checkup-"))
   try {
     seedAll(db)
-    const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, maxDreamConsecutiveFailures: 2 }
+    const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, minPromptTokensForCache: 1, minCacheHitRate: 0.9 }
     const first = await runDailyCheckup({
       db,
       agentHome: home,
@@ -459,16 +435,16 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     })
     assert.equal(first.ran, true)
     assert.equal(first.date, checkupDate(NOW))
-    assert.deepEqual(first.breaches.map((breach) => breach.metric), ["dreams.consecutiveFailures"])
+    assert.deepEqual(first.breaches.map((breach) => breach.metric), ["promptCache.hitRate"])
     assert.equal(first.createdFocusIds.length, 1)
     const focus = listFocus(db, { limit: 50 })
     assert.equal(focus.length, 1)
     assert.equal(focus[0]?.source, "heartbeat")
-    assert.equal(focus[0]?.title, "体检异常: dreams.consecutiveFailures", "a checkup ticket names the metric it breached")
-    assert.match(focus[0]?.text ?? "", /^体检异常: dreams\.consecutiveFailures /u)
-    assert.match(focus[0]?.accept ?? "", /dreams\.consecutiveFailures/u)
-    assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=4/u)
-    const dayKey = checkupFocusKey("dreams.consecutiveFailures", checkupDate(NOW))
+    assert.equal(focus[0]?.title, "体检异常: promptCache.hitRate", "a checkup ticket names the metric it breached")
+    assert.match(focus[0]?.text ?? "", /^体检异常: promptCache\.hitRate /u)
+    assert.match(focus[0]?.accept ?? "", /promptCache\.hitRate/u)
+    assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=0\.3/u)
+    const dayKey = checkupFocusKey("promptCache.hitRate", checkupDate(NOW))
     assert.equal(findFocusByKey(db, dayKey)?.id, first.createdFocusIds[0], "the ticket is named by metric and day")
     writeMeta(db, DIAGNOSTICS_CHECKUP_META_KEY, "2000-01-01")
     const rerun = await runDailyCheckup({

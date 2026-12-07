@@ -17,7 +17,7 @@ import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
-import { shortJobId, shortTask, renderWorkers, renderDream } from "./workers.js"
+import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
 import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
@@ -222,8 +222,6 @@ function applyMemoryMeta(data) {
   if (!memory) return
   const count = numberOf(memory.memories)
   if (count !== null) state.memoryCount = Math.max(0, count)
-  if (typeof memory.lastDreamAt === "string") state.lastDreamAt = memory.lastDreamAt
-  else if (memory.lastDreamAt === null) state.lastDreamAt = ""
 }
 
 function applyQueueMeta(data) {
@@ -364,7 +362,7 @@ function updateHead() {
   els.memoryItem.hidden = memories === null
   els.memoryValue.textContent = memories === null ? "" : String(memories)
   els.memoryBtn.title =
-    memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 删）`
+    memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 钉 / 删）`
 
   const chars = state.windowChars
   els.windowItem.hidden = chars === null
@@ -393,8 +391,8 @@ function renderAutonomy() {
   els.autonomyToggle.disabled = state.autonomyBusy === true
   if (els.autonomyLabel) els.autonomyLabel.textContent = paused ? "已冻结" : "冻结自治"
   els.autonomyToggle.title = paused
-    ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了，点一下恢复"
-    : "冻结自治：暂停自动派单、自动合入、心跳和 dream"
+    ? "自治已冻结：自动派单、自动合入和心跳都停了，点一下恢复"
+    : "冻结自治：暂停自动派单、自动合入和心跳"
 }
 
 async function toggleAutonomy() {
@@ -403,7 +401,7 @@ async function toggleAutonomy() {
   renderAutonomy()
   try {
     applyAutonomy(await request(AUTONOMY_API, { method: "POST", body: { paused: !state.autonomyPaused } }))
-    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了" : "自治已恢复")
+    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入和心跳都停了" : "自治已恢复")
   } catch (error) {
     toast(`自治开关没切动：${messageOf(error)}`)
   } finally {
@@ -853,20 +851,43 @@ function syncPartial() {
 
 let lastAgentSnapshot = 0
 
+const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
+
+const MEMORY_STATE_TEXT = { merged: "已合并", superseded: "已被取代", retired: "已退休", deleted: "已删除" }
+
+function memoryStateText(stateName) {
+  if (typeof stateName !== "string" || stateName === "") return ""
+  if (MEMORY_ACTIVE_STATES.has(stateName)) return ""
+  return MEMORY_STATE_TEXT[stateName] ?? stateName
+}
+
+function memoryPinButton(memory) {
+  const pinned = memory.pinned === true
+  const pin = el("button", "memory-pin", pinned ? "已钉住" : "钉住")
+  pin.type = "button"
+  pin.setAttribute("aria-pressed", pinned ? "true" : "false")
+  pin.title = pinned ? "取消钉住：压缩时可以把它退休" : "钉住这条记忆：压缩时不会被退休"
+  pin.addEventListener("click", () => void toggleMemoryPin(memory))
+  return pin
+}
+
 function memoryItemEl(memory) {
   const row = el("li", "memory-item")
   row.dataset.id = memory.id
-  const superseded = memory.superseded
-  row.dataset.superseded = superseded ? "true" : "false"
+  row.dataset.state = String(memory.state ?? "")
+  row.dataset.active = MEMORY_ACTIVE_STATES.has(memory.state) ? "true" : "false"
+  row.dataset.pinned = memory.pinned === true ? "true" : "false"
 
   const head = el("div", "memory-head")
   head.appendChild(el("span", "memory-kind", memory.kind))
-  if (superseded) head.appendChild(el("span", "memory-flag", "已合并"))
+  const stateText = memoryStateText(memory.state)
+  if (stateText !== "") head.appendChild(el("span", "memory-flag", stateText))
   const when = memory.createdAt
   const time = el("span", "memory-time", when ? timeAgo(when) : "")
   if (when) time.title = absoluteTime(when)
   head.appendChild(time)
   if (memory.importance !== null) head.appendChild(el("span", "memory-imp", memory.importance.toFixed(2)))
+  head.appendChild(memoryPinButton(memory))
 
   const del = el("button", "memory-del", "删除")
   del.type = "button"
@@ -877,21 +898,39 @@ function memoryItemEl(memory) {
   return row
 }
 
+function applyPinnedMemory(memory, data, pinned) {
+  const row = data && typeof data.memory === "object" && data.memory ? data.memory : null
+  memory.pinned = row !== null && typeof row.pinned === "boolean" ? row.pinned : pinned
+  if (row !== null && typeof row.state === "string" && row.state.trim() !== "") memory.state = row.state.trim()
+  state.memoriesError = ""
+}
+
+async function toggleMemoryPin(memory) {
+  const pinned = memory.pinned !== true
+  try {
+    const data = await request(`${MEMORIES_API}/${encodeURIComponent(memory.id)}`, { method: "PATCH", body: { pinned } })
+    applyPinnedMemory(memory, data, pinned)
+  } catch (error) {
+    state.memoriesError = `钉不住这条记忆：${messageOf(error)}`
+  }
+  renderMemories()
+}
+
 function renderMemories() {
   const list = state.memories
   els.memoryList.textContent = ""
   for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
 
-  const live = list.filter((memory) => !memory.superseded).length
+  const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
   const parts = []
   if (state.memoriesLoaded) {
-    parts.push(list.length === live ? `${live} 条` : `${live} 条 · ${list.length - live} 条已合并`)
+    parts.push(active === list.length ? `${active} 条` : `${active} 条 · ${list.length - active} 条非活跃`)
     if (list.length >= MEMORY_LIMIT) parts.push(`一次最多 ${MEMORY_LIMIT} 条，搜一下能找更多`)
   }
   els.drawerSum.textContent = parts.join(" · ")
   els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
-  if (state.memoriesError) els.memoryError.textContent = `拉不到记忆：${state.memoriesError}`
+  if (state.memoriesError) els.memoryError.textContent = state.memoriesError
 }
 
 async function deleteMemory(id) {
@@ -2117,7 +2156,6 @@ async function refreshHead() {
     applyAgent(data)
     lastAgentSnapshot = Date.now()
     setConnected(true)
-    renderDream()
     updateHead()
     updateEmpty()
     updateComposer()
@@ -2138,7 +2176,6 @@ async function tryLoadAgent() {
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()
-    renderDream()
     updateHead()
     updateEmpty()
     updateLoadEarlier()
@@ -2484,7 +2521,6 @@ async function boot() {
   renderFocus()
   renderWorkers([])
   renderProposals()
-  renderDream()
   renderAutonomy()
   updateHead()
   updateEmpty()

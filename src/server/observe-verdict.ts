@@ -13,7 +13,6 @@ import type { ObserveDirection, ObserveVerdict, ObserveVerdictItem, ObserveVerdi
 
 export const OBSERVE_BLOCKER_METRICS: readonly DiagnosticsMetric[] = [
   "workers.timeoutRate",
-  "dreams.consecutiveFailures",
   "mergeAudit.recentUnaudited",
   "loopLag.p99Ms",
   "git.worktrees",
@@ -72,34 +71,6 @@ const METRIC_SPECS: readonly MetricSpec[] = [
       const workers = snapshot.workers
       if (value === null) return "没有 worker 记录，超时率无从谈起"
       return `超时率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`
-    },
-  },
-  {
-    metric: "dreams.failureRate",
-    label: "dream 失败率",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamFailureRate,
-    read: (snapshot) =>
-      snapshot.dreams.totalRuns < DEFAULT_DIAGNOSTICS_THRESHOLDS.minDreamRunsForRate
-        ? null
-        : snapshot.dreams.failureRate,
-    detail: (snapshot, value) => {
-      const dreams = snapshot.dreams
-      if (value === null) {
-        return `窗口内只有 ${dreams.totalRuns} 次 dream run，不足 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.minDreamRunsForRate} 次不判失败率`
-      }
-      return `失败率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamFailureRate)}（失败 ${dreams.failedRuns} / 共 ${dreams.totalRuns}）`
-    },
-  },
-  {
-    metric: "dreams.consecutiveFailures",
-    label: "dream 连续失败",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamConsecutiveFailures,
-    read: (snapshot) => snapshot.dreams.consecutiveFailures,
-    detail: (snapshot, value) => {
-      const dreams = snapshot.dreams
-      return `连续失败 ${value} 次，阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxDreamConsecutiveFailures} 次（批大小 ${dreams.batchScale}%，下次重试 ${dreams.retryAfter ?? "无"}）`
     },
   },
   {

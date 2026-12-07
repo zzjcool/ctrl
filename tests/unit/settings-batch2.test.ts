@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -7,10 +7,6 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { DEFAULT_LLM_MODEL, DEFAULT_TURN_MODEL } from "../../src/engine/llm.ts"
 import { openMemoryDb, readMeta } from "../../src/memory/db.ts"
-import { upsertFocusStrict } from "../../src/memory/focus.ts"
-import { DEFAULT_DREAM_REASONING_EFFORT, DreamController, resolveDreamReasoningEffort, runDream } from "../../src/memory/dream.ts"
-import type { DreamLlm, DreamResult } from "../../src/memory/dream.ts"
-import type { LogEvent } from "../../src/memory/events.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import type { HeartbeatDeps } from "../../src/server/heartbeat.ts"
 import { createScheduler, schedulerBudgetState } from "../../src/server/scheduler.ts"
@@ -210,66 +206,6 @@ test("a model outside the whitelist is rejected with 400 and never stored", asyn
   }
 })
 
-async function dreamHome(): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-batch2-"))
-  homes.push(root)
-  const home = path.join(root, "agents", "scout")
-  await mkdir(home, { recursive: true })
-  await writeFile(path.join(root, "config.json"), `${JSON.stringify({ dreamReasoningEffort: "low" }, null, 2)}\n`, "utf8")
-  return home
-}
-
-function dreamEvent(seq: number): LogEvent {
-  return {
-    seq,
-    ts: "2026-11-23T09:00:00.000Z",
-    type: "user_message",
-    data: { text: `event ${seq}` },
-  } as unknown as LogEvent
-}
-
-function dreamLlm(calls: Array<{ reasoningEffort?: string }>): DreamLlm {
-  return {
-    complete: async (request) => {
-      calls.push(request)
-      return { text: "{}" }
-    },
-  }
-}
-
-test("dreamEffort wins over config.json and reaches the next dream request", async () => {
-  const db = scratchDb()
-  const home = await dreamHome()
-  try {
-    assert.equal(DEFAULT_DREAM_REASONING_EFFORT, "off")
-    assert.equal(resolveDreamReasoningEffort(undefined, home), "low")
-
-    setSettings(db, { dreamEffort: "high" })
-    assert.equal(resolveDreamReasoningEffort(undefined, home), "high")
-
-    upsertFocusStrict(db, { id: "f1", text: "整理这批事件", state: "open", accept: "batch2 test" })
-    const calls: Array<{ reasoningEffort?: string }> = []
-    const events = [dreamEvent(1)]
-    const result: DreamResult = await runDream({ db, agentHome: home, events, llm: dreamLlm(calls), force: true })
-    assert.equal(result.error, undefined)
-    assert.equal(calls.length > 0, true, "dream must call the model")
-    for (const call of calls) assert.equal(call.reasoningEffort, "high")
-
-    setSettings(db, { dreamEffort: "off" })
-    const second: Array<{ reasoningEffort?: string }> = []
-    await runDream({ db, agentHome: home, events: [dreamEvent(1), dreamEvent(2)], llm: dreamLlm(second), force: true })
-    assert.equal(second.length > 0, true, "a non-empty batch must still call the model")
-    for (const call of second) assert.equal(call.reasoningEffort, "off")
-
-    const idle: Array<{ reasoningEffort?: string }> = []
-    await runDream({ db, agentHome: home, events: [dreamEvent(1), dreamEvent(2)], llm: dreamLlm(idle), force: true })
-    assert.equal(idle.length, 0, "an empty batch never calls the model, even when forced")
-  } finally {
-    db.close()
-    clearSettingsCache()
-  }
-})
-
 interface SchedulerHarness {
   deps: SchedulerDeps
   clock: { now: number }
@@ -408,52 +344,6 @@ test("heartbeatMaxPerDay 0 removes the daily cap without a restart", () => {
     assert.equal(harness.starts.length, 2)
   } finally {
     heartbeat.stop()
-    db.close()
-    clearSettingsCache()
-  }
-})
-
-test("dreamIdleMinutes 0 turns the automatic dream off", async () => {
-  const db = scratchDb()
-  let runs = 0
-  const ran = async (): Promise<DreamResult> => {
-    runs += 1
-    return {
-      id: "dream-test",
-      startedAt: "2026-11-23T09:00:00.000Z",
-      endedAt: "2026-11-23T09:00:01.000Z",
-      fromSeq: 0,
-      toSeq: 0,
-      added: 0,
-      merged: 0,
-      superseded: 0,
-      profileRewritten: false,
-      batchEvents: 0,
-      lessons: 0,
-    }
-  }
-  const controller = new DreamController({
-    run: ran,
-    lastActivity: () => NOW - 60 * MINUTE,
-    now: () => NOW,
-    idleMs: () => getIntSetting("dreamIdleMinutes") * MINUTE,
-  })
-  try {
-    assert.equal(controller.tick(), true, "ten idle minutes are enough by default")
-    await controller.settle()
-    assert.equal(runs, 1)
-
-    setSettings(db, { dreamIdleMinutes: 0 })
-    assert.equal(controller.tick(), false, "zero disables the automatic dream")
-    assert.equal(runs, 1)
-
-    setSettings(db, { dreamIdleMinutes: 120 })
-    assert.equal(controller.tick(), false, "one idle hour is under the new two hour threshold")
-    setSettings(db, { dreamIdleMinutes: 5 })
-    assert.equal(controller.tick(), true)
-    await controller.settle()
-    assert.equal(runs, 2)
-  } finally {
     db.close()
     clearSettingsCache()
   }

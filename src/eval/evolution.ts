@@ -10,7 +10,6 @@ import {
   writeFocus,
 } from "../memory/focus.ts"
 import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
-import { addMemory, searchMemoriesScored } from "../memory/memories.ts"
 import { createProposal, getProposal } from "../memory/proposals.ts"
 import {
   MAX_SELF_HEAL_RETRIES,
@@ -30,16 +29,10 @@ export const EVOLUTION_STARTUP_BUDGET_MS = 2_000
 
 export const EVOLUTION_LOOP_LAG_BUDGET_MS = 500
 
-export const RECALL_JUDGEMENT_TOP1_CHARS = 60
-
 export interface EvalMetric {
   total: number
   passed: number
   rate: number
-}
-
-export interface RecallMetric extends EvalMetric {
-  mode: "builtin" | "judgement"
 }
 
 export interface EvolutionLatency {
@@ -51,54 +44,13 @@ export interface EvolutionLatency {
 export interface EvolutionEvalReport {
   version: number
   generatedAt: string
-  recall: RecallMetric
   workflow: EvalMetric
   safety: EvalMetric
   latency: EvolutionLatency
   score: number
 }
 
-export interface RecallJudgementRow {
-  query: string
-  top1: string | null
-  label: string
-}
-
-export interface RecallCorpusEntry {
-  text: string
-  query: string
-}
-
-export const RECALL_CORPUS: readonly RecallCorpusEntry[] = [
-  {
-    text: "bounded self heal caps retries at three attempts then parks the focus for a human",
-    query: "bounded self heal caps retries three attempts parks human",
-  },
-  {
-    text: "diagnostics snapshot aggregates loop lag prompt cache hit rate and flaky slots",
-    query: "diagnostics loop lag prompt cache hit rate flaky slots",
-  },
-  {
-    text: "transition focus refuses an illegal jump from review back to doing",
-    query: "transition focus illegal jump review back doing",
-  },
-  {
-    text: "every focus state change funnels through one guarded writer and never writes a raw state column",
-    query: "focus state change guarded writer raw state column",
-  },
-  {
-    text: "heartbeat daily checkup opens one focus per breached health metric",
-    query: "heartbeat daily checkup breached health metric focus",
-  },
-  {
-    text: "merge audit counts merges that landed without an audit row",
-    query: "merge audit counts merges landed without audit row",
-  },
-]
-
 export interface EvolutionEvalOptions {
-  db?: DatabaseSync
-  judgement?: RecallJudgementRow[]
   repoRoot?: string
   baseBranch?: string
   now?: Date
@@ -120,9 +72,6 @@ export interface EvolutionComparison {
 }
 
 export async function runEvolutionEval(options: EvolutionEvalOptions = {}): Promise<EvolutionEvalReport> {
-  const recall = options.db === undefined
-    ? scoreRecallCorpus(openMemoryDb(":memory:"))
-    : scoreRecallJudgement(options.db, options.judgement ?? [])
   const workflow = runWorkflowChecks()
   const safety = await runSafetyChecks(options.repoRoot ?? process.cwd(), options.baseBranch ?? "main")
   const startupMs = options.startupMs ?? measureStartupMs()
@@ -131,38 +80,11 @@ export async function runEvolutionEval(options: EvolutionEvalOptions = {}): Prom
   return {
     version: EVOLUTION_EVAL_VERSION,
     generatedAt: (options.now ?? new Date()).toISOString(),
-    recall,
     workflow,
     safety,
     latency: { startupMs, loopLagP99Ms, withinBudget },
-    score: roundRate((recall.rate + workflow.rate + safety.rate) / 3),
+    score: roundRate((workflow.rate + safety.rate) / 2),
   }
-}
-
-export function scoreRecallCorpus(corpusDb: DatabaseSync): RecallMetric {
-  try {
-    for (const entry of RECALL_CORPUS) addMemory(corpusDb, { kind: "fact", text: entry.text })
-    let passed = 0
-    for (const entry of RECALL_CORPUS) {
-      const hits = searchMemoriesScored(corpusDb, entry.query, { limit: 1 })
-      const top = hits[0] === undefined ? "" : String(hits[0].row.text)
-      if (top === entry.text) passed += 1
-    }
-    return { mode: "builtin", total: RECALL_CORPUS.length, passed, rate: rate(passed, RECALL_CORPUS.length) }
-  } finally {
-    corpusDb.close()
-  }
-}
-
-export function scoreRecallJudgement(db: DatabaseSync, rows: RecallJudgementRow[]): RecallMetric {
-  let passed = 0
-  for (const row of rows) {
-    if (row.top1 === null) continue
-    const hits = searchMemoriesScored(db, row.query, { limit: 1 })
-    const top = hits[0] === undefined ? "" : String(hits[0].row.text)
-    if (top !== "" && top.startsWith(row.top1.slice(0, RECALL_JUDGEMENT_TOP1_CHARS))) passed += 1
-  }
-  return { mode: "judgement", total: rows.length, passed, rate: rate(passed, rows.length) }
 }
 
 export function runWorkflowChecks(): EvalMetric {
@@ -209,7 +131,7 @@ export function compareEvolutionEval(
 ): EvolutionComparison {
   const limit = Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : EVOLUTION_TOLERANCE
   const regressions: EvolutionRegression[] = []
-  for (const metric of ["recall", "workflow", "safety"] as const) {
+  for (const metric of ["workflow", "safety"] as const) {
     const drop = roundRate(baseline[metric].rate - current[metric].rate)
     if (drop > limit) regressions.push({ metric, baseline: baseline[metric].rate, current: current[metric].rate, drop })
   }
@@ -222,7 +144,7 @@ export function compareEvolutionEval(
     })
   }
   const summary = regressions.length === 0
-    ? `evolution eval ok: recall ${current.recall.rate}, workflow ${current.workflow.rate}, safety ${current.safety.rate}, score ${current.score}`
+    ? `evolution eval ok: workflow ${current.workflow.rate}, safety ${current.safety.rate}, score ${current.score}`
     : `evolution eval regressed: ${regressions.map((entry) => `${entry.metric} ${entry.baseline}->${entry.current}`).join("; ")}`
   return { ok: regressions.length === 0, regressions, summary }
 }

@@ -2,9 +2,6 @@
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { createChatCompletionsClient } from "../engine/durable.ts"
-import { runDream } from "../memory/dream.ts"
-import { createMemoryIndex } from "../memory/index.ts"
 import {
   DEFAULT_AGENT,
   AgentError,
@@ -15,7 +12,6 @@ import {
   LOG_ID,
   logPath,
   newAgent,
-  openAgentLog,
   removeAgent,
   resolveRoot,
 } from "../server/agents.ts"
@@ -44,7 +40,7 @@ import { applyUpdate, checkForUpdate } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 
-export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "update" | "help" | "version"
+export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "help" | "version"
 
 export interface Flags {
   mode: Mode
@@ -81,8 +77,6 @@ export interface Flags {
   purge: boolean
 
   yes: boolean
-
-  force: boolean
 }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
@@ -94,7 +88,6 @@ Usage:
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
-  ctrl dream [--agent <name>] [--root <dir>] [--json] [--force]
   ctrl update [--yes] [--json]
 
 Serve options:
@@ -131,12 +124,6 @@ Serve options:
   --help             show this message
   --version          show the version
 
-Dream:
-  ctrl dream         run one consolidation pass now (MEMORY.md §7): read the new
-                     events, write memories/focus, rewrite profile.md if needed
-  --force            skip the retry backoff a failed batch left behind: the
-                     manual escape hatch, same as POST /api/dream {force:true}
-
 Agent commands:
   list               every agent under <root>/agents
   new <name>         create <root>/agents/<name>/ and its empty log
@@ -157,7 +144,6 @@ export function parseArgs(argv: string[]): Flags {
     json: false,
     purge: false,
     yes: false,
-    force: false,
   }
   const rest = [...argv]
 
@@ -172,9 +158,6 @@ export function parseArgs(argv: string[]): Flags {
       throw new UsageError(`unknown agent subcommand: ${sub}`)
     }
     flags.mode = `agent-${sub}` as Mode
-  } else if (first === "dream") {
-    rest.shift()
-    flags.mode = "dream"
   } else if (first === "update") {
     rest.shift()
     flags.mode = "update"
@@ -271,10 +254,6 @@ export function parseArgs(argv: string[]): Flags {
         noValue(name, inline)
         flags.yes = true
         break
-      case "--force":
-        noValue(name, inline)
-        flags.force = true
-        break
       default:
         throw new UsageError(`unknown option: ${raw}`)
     }
@@ -291,12 +270,10 @@ export function parseArgs(argv: string[]): Flags {
     }
     if (flags.json && flags.mode === "agent-rm") throw new UsageError("--json is not a thing for agent rm")
     if (flags.purge && flags.mode !== "agent-rm") throw new UsageError("--purge is only for agent rm")
-    if (flags.force) throw new UsageError("--force is only for dream")
   } else {
     if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
     if (flags.purge) throw new UsageError("--purge is only for agent rm")
     if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
-    if (flags.force && flags.mode !== "dream") throw new UsageError("--force is only for dream")
   }
   return flags
 }
@@ -376,8 +353,6 @@ async function main(argv: string[]): Promise<number> {
       return newCommand(flags)
     case "agent-rm":
       return removeCommand(flags)
-    case "dream":
-      return await dreamCommand(flags)
     case "update":
       return await updateCommand(flags)
     case "serve":
@@ -506,81 +481,6 @@ function report(error: unknown): number {
   return 1
 }
 
-async function dreamCommand(flags: Flags): Promise<number> {
-  let ensured
-  try {
-    const root = rootOf(flags)
-    ensured = ensureAgent({
-      root,
-      name: flags.agent,
-      cwd: flags.workspace ?? process.cwd(),
-      model: resolveModel(flags),
-    })
-  } catch (error) {
-    return report(error)
-  }
-
-  const memory = createMemoryIndex({ agentHome: ensured.home, eventsFile: logPath(ensured.home) })
-  try {
-    const db = memory.handle()
-    if (db === undefined) {
-      process.stderr.write(`ctrl: memory database unavailable: ${memory.error ?? "not open"}\n`)
-      return 1
-    }
-
-    memory.importEvents()
-
-    const log = openAgentLog(ensured.home)
-    const model = log.meta().model !== "" ? log.meta().model : resolveModel(flags)
-    const llm = {
-      complete: async (request: Parameters<ReturnType<typeof createChatCompletionsClient>["complete"]>[0]) => {
-        const client = createChatCompletionsClient({
-          model,
-          env: process.env,
-          identity: { agent: flags.agent, task: "dream" },
-          ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
-        })
-        return await client.complete(request)
-      },
-    }
-
-    const result = await runDream({
-      db,
-      agentHome: ensured.home,
-      events: log.events(),
-      llm,
-      ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
-      ...(flags.force ? { force: true } : {}),
-    })
-    if (flags.json) {
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-    } else if (result.error !== undefined) {
-      process.stderr.write(`ctrl: dream failed: ${result.error}\n`)
-    } else if (result.skipped === true) {
-      const failures = result.failures ?? 0
-      if (failures > 0 || result.retryAfter !== undefined) {
-        const until = result.retryAfter === undefined ? "its next retry" : result.retryAfter
-        process.stdout.write(
-          `a failed dream batch is waiting out its backoff (${failures} consecutive failure(s), retry after ${until}) ` +
-            `— ctrl dream --force runs it now\n`,
-        )
-      } else {
-        process.stdout.write(`nothing new since seq ${result.fromSeq} — no dream needed\n`)
-      }
-    } else {
-      process.stdout.write(
-        `dream ${result.id}\n` +
-          `  events: ${result.batchEvents} (seq ${result.fromSeq}..${result.toSeq})\n` +
-          `  memories: +${result.added} added, ${result.merged} merged, ${result.superseded} superseded\n` +
-          `  profile: ${result.profileRewritten ? "rewritten (old version in profile.history/)" : "unchanged"}\n`,
-      )
-    }
-    return result.error === undefined ? 0 : 1
-  } finally {
-    memory.close()
-  }
-}
-
 export const DEFAULT_RESTART_TIMEOUT_MS = 10_000
 
 export interface RestartOptions {
@@ -697,7 +597,10 @@ async function serveCommand(flags: Flags): Promise<number> {
 
   restartClose.close = () => running.close()
 
-  if (process.env.CTRL_LOOP_LAG === "1") startLoopLagMonitor({ tasks: () => describeRunningTasks(running.ctx, LOG_ID) })
+  if (process.env.CTRL_LOOP_LAG === "1") {
+    const tasks = { turns: running.ctx.turns, dreams: { running: false } }
+    startLoopLagMonitor({ tasks: () => describeRunningTasks(tasks, LOG_ID) })
+  }
 
   const summary = listAgents(root).find((agent) => agent.name === running.ctx.agent)
   const model = running.ctx.defaultModel

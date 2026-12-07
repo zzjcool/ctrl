@@ -7,6 +7,7 @@ import { test } from "node:test"
 import type { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { addMemory } from "../../src/memory/memories.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { DIAGNOSTICS_CHECKUP_PREFIX, DIAGNOSTICS_CHECKUP_SOURCE, checkupFocusKey } from "../../src/server/diagnostics-checkup.ts"
 import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
@@ -69,9 +70,6 @@ function snapshot(overrides: Partial<DiagnosticsSnapshot> = {}): DiagnosticsSnap
       totalRuns: 5,
       failedRuns: 1,
       failureRate: 0.2,
-      consecutiveFailures: 1,
-      retryAfter: null,
-      batchScale: 100,
     },
     mergeAudit: {
       ok: true,
@@ -109,16 +107,14 @@ function metricOf(verdict: ReturnType<typeof buildVerdict>, metric: string) {
   return found as ReturnType<typeof buildVerdict>["items"][number]
 }
 
-test("the verdict board carries all seven metrics with the frozen fields", () => {
+test("the verdict board carries all five metrics with the frozen fields", () => {
   const verdict = verdictOf()
-  assert.equal(verdict.items.length, 7)
+  assert.equal(verdict.items.length, 5)
   assert.deepEqual(
     verdict.items.map((item) => item.metric),
     [
       "promptCache.hitRate",
       "workers.timeoutRate",
-      "dreams.failureRate",
-      "dreams.consecutiveFailures",
       "mergeAudit.recentUnaudited",
       "git.worktrees",
       "loopLag.p99Ms",
@@ -166,11 +162,6 @@ test("a blocker breach fails the bar and a cache-only breach warns", () => {
   })
   assert.equal(coldCache.level, "warn", "a cold cache that misses its floor only warns")
   assert.equal(metricOf(coldCache, "promptCache.hitRate").breached, true)
-
-  const softDreams = verdictOf({
-    dreams: { totalRuns: 4, failedRuns: 3, failureRate: 0.75, consecutiveFailures: 1, retryAfter: null, batchScale: 50 },
-  })
-  assert.equal(softDreams.level, "warn", "the failure rate is not one of the five blocker metrics")
 })
 
 test("a cache hit rate above 100% is clamped and named as a known bad metric", () => {
@@ -205,13 +196,11 @@ test("thresholds keep their guards so a thin window cannot breach", () => {
   const thin = verdictOf({
     promptCache: { promptTokens: 441, cachedTokens: 0, hitRate: 0, byKind: {}, errorCalls: 0, totalCalls: 2 },
     workers: { ...snapshot().workers, total: 0, timeoutRate: 0 },
-    dreams: { ...snapshot().dreams, totalRuns: 1, failedRuns: 1, failureRate: 1 },
   })
   assert.equal(metricOf(thin, "promptCache.hitRate").breached, false)
   assert.equal(metricOf(thin, "promptCache.hitRate").value, 0)
   assert.match(metricOf(thin, "promptCache.hitRate").detail, /不够判定/u)
   assert.equal(metricOf(thin, "workers.timeoutRate").value, null)
-  assert.equal(metricOf(thin, "dreams.failureRate").value, null)
   assert.equal(thin.level, "ok")
 })
 
@@ -222,7 +211,7 @@ test("verdictLevel reads blockers first, then anything else", () => {
   assert.equal(verdictLevel(warn), "warn")
   const fail = clean.items.map((item, index) => (index === 1 ? { ...item, breached: true } : item))
   assert.equal(verdictLevel(fail), "fail")
-  const knownBad = clean.items.map((item, index) => (index === 5 ? { ...item, knownBad: "坏了" } : item))
+  const knownBad = clean.items.map((item, index) => (index === 2 ? { ...item, knownBad: "坏了" } : item))
   assert.equal(verdictLevel(knownBad), "warn")
 })
 
@@ -420,49 +409,23 @@ test("scheduler and memory sections keep epoch millis and ISO apart", () => {
 
   const db = openMemoryDb(":memory:")
   try {
-    db.prepare("INSERT INTO memories(id, kind, text, created_at) VALUES (?, ?, ?, ?)").run("m1", "fact", "a", NOW.toISOString())
-    db.prepare("INSERT INTO memories(id, kind, text, created_at, last_recalled_at) VALUES (?, ?, ?, ?, ?)").run(
-      "m2",
-      "fact",
-      "b",
-      NOW.toISOString(),
-      NOW.toISOString(),
-    )
-    db.prepare("INSERT INTO memory_edges(from_id, to_id, kind) VALUES (?, ?, ?)").run("m1", "m2", "related")
-    db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, added, merged, superseded, lessons, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "d1",
-      "2026-05-01T00:00:00.000Z",
-      "2026-05-01T00:00:10.000Z",
-      1,
-      0,
-      0,
-      0,
-      null,
-    )
-    db.prepare("INSERT INTO dream_runs(id, started_at, ended_at, added, merged, superseded, lessons, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "d2",
-      "2026-05-02T00:00:00.000Z",
-      "2026-05-02T00:00:05.000Z",
-      0,
-      0,
-      0,
-      0,
-      "poison",
-    )
+    const first = addMemory(db, { id: "m1", kind: "fact", text: "a", now: NOW })
+    const second = addMemory(db, { id: "m2", kind: "fact", text: "b", now: NOW })
+    db.prepare("UPDATE memories SET last_recalled_at = ? WHERE id = ?").run(NOW.toISOString(), second.memory.id)
+    db.prepare("INSERT INTO memory_edges(from_id, to_id, kind) VALUES (?, ?, ?)").run(first.memory.id, second.memory.id, "related")
     const memory = buildMemorySection(db)
+    assert.deepEqual(Object.keys(memory).sort(), [
+      "edges",
+      "memories",
+      "neverRecalled",
+      "neverRecalledRatio",
+      "summaries",
+    ])
     assert.equal(memory.memories, 2)
     assert.equal(memory.neverRecalled, 1)
     assert.equal(memory.neverRecalledRatio, 0.5)
     assert.equal(memory.edges, 1)
-    assert.equal(memory.embeddings, 0)
     assert.equal(memory.summaries, 0)
-    assert.equal(memory.dreams.totalRuns, 2)
-    assert.equal(memory.dreams.failedRuns, 1)
-    assert.equal(memory.dreams.failureRate, 0.5)
-    assert.equal(memory.dreams.recent[0]?.id, "d2")
-    assert.equal(memory.dreams.recent[0]?.ms, 5000)
-    assert.equal(memory.dreams.recent[0]?.error, "poison")
-    assert.equal(memory.dreams.recent.length, 2)
   } finally {
     db.close()
   }
@@ -552,8 +515,15 @@ test("the observe route answers the frozen shape and never 500s when a source fa
     assert.equal((anomalies.counts as unknown[]).length > 0, true)
     assert.equal(typeof (anomalies.window as Record<string, unknown>).from, "string")
     const memory = reply.json.memory as Record<string, unknown>
+    assert.deepEqual(Object.keys(memory).sort(), [
+      "edges",
+      "memories",
+      "neverRecalled",
+      "neverRecalledRatio",
+      "summaries",
+    ])
     assert.equal(memory.memories, 0)
-    assert.equal(typeof (memory.dreams as Record<string, unknown>).totalRuns, "number")
+    assert.equal(typeof memory.summaries, "number")
 
     const refused = await callObserve(db, home, "/api/observe?days=91")
     assert.equal(refused.status, 400)
@@ -578,7 +548,7 @@ test("a verdict detail states the facts without machine precision or a pass clai
     },
     loopLag: { ...snapshot().loopLag, samples: 500, p99Ms: 760.4868330955505, maxMs: 910.616250038147, over200: 140 },
   })
-  assert.equal(verdict.items.length, 7)
+  assert.equal(verdict.items.length, 5)
   for (const item of verdict.items) {
     if (item.detail === "") continue
     assert.equal(/\d+\.\d{3,}/.test(item.detail), false, `${item.metric} leaks machine precision: ${item.detail}`)

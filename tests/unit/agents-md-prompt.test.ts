@@ -9,7 +9,7 @@ import { createSession, type Session } from "../../src/engine/durable.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { AGENTS_MD_FILE, agentsMdPath, readAgentsMd } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { readProfile, writeProfile } from "../../src/memory/dream.ts"
+import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING } from "../../src/memory/focus-prompt.ts"
 import {
@@ -94,7 +94,6 @@ function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync): AppContex
     turns: new TurnRegistry(),
     agentMemory: {
       remember: (input: { kind: string; text: string }) => ({ id: "m1", seq: 0, ts: "", ...input, tags: [], salience: 1 }),
-      recall: () => [],
     },
     attachments: new ImageAttachments(),
     memory: { handle: () => db, importEvents: () => undefined },

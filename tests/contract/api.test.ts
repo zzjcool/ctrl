@@ -528,8 +528,8 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
   assert.ok(reply.json.session.uptimeSeconds >= 0, "uptimeSeconds is never negative")
   assert.deepEqual(reply.json.resumePoint, { kind: "clean" })
   assert.deepEqual(reply.json.turn, { running: false })
-  assert.deepEqual(Object.keys(reply.json.memory).sort(), ["focusOpen", "lastDreamAt", "memories"])
-  assert.deepEqual(reply.json.memory, { memories: 0, focusOpen: 0, lastDreamAt: null })
+  assert.deepEqual(Object.keys(reply.json.memory).sort(), ["focusOpen", "memories"])
+  assert.deepEqual(reply.json.memory, { memories: 0, focusOpen: 0 })
   assert.deepEqual(reply.json.selfEdit, { busy: false, jobId: null, branch: null, proposalId: null })
   assert.deepEqual(reply.json.proposals, { open: 0 })
   assert.deepEqual(Object.keys(reply.json.jobs).sort(), ["max", "running"])
@@ -639,7 +639,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
 })
 
 
-test("focus, memories and dreams answer with an empty shape instead of 404", async () => {
+test("focus and memories answer with an empty shape instead of 404", async () => {
   const focus = await api("GET", "/api/focus")
   assert.equal(focus.status, 200, focus.text)
   assert.deepEqual(focus.json, { items: [] })
@@ -647,10 +647,17 @@ test("focus, memories and dreams answer with an empty shape instead of 404", asy
   const memories = await api("GET", "/api/memories")
   assert.equal(memories.status, 200, memories.text)
   assert.deepEqual(memories.json, { memories: [], count: 0 })
+})
 
-  const dreams = await api("GET", "/api/dreams")
-  assert.equal(dreams.status, 200, dreams.text)
-  assert.deepEqual(dreams.json, { runs: [] })
+test("the dreaming routes are gone", async () => {
+  for (const [method, path] of [
+    ["GET", "/api/dreams"],
+    ["POST", "/api/dream"],
+  ] as const) {
+    const reply = await api(method, path)
+    assert.equal(reply.status, 404, `${method} ${path} must not answer any more`)
+    assert.deepEqual(reply.json, { error: "not found" })
+  }
 })
 
 test("memories can be filtered by kind, and only by a kind that exists", async () => {

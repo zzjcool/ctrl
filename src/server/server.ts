@@ -26,9 +26,8 @@ import {
 } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
-import { lastIndexedSeq, readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
+import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
-import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamAt, lastDreamSeq } from "../memory/dream.ts"
 import {
   attachTicketJob,
   backfillDispatchTickets,
@@ -110,7 +109,7 @@ import { TurnQueue } from "./turn-queue.ts"
 
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
-import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
+import { assembleTools, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { resetAgentSessionCache } from "./agent-routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
@@ -729,7 +728,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       warn: (message) => process.stderr.write(`${message}\n`),
     }),
 
-    dreams: undefined as unknown as DreamController,
     selfEdit: undefined as unknown as SelfEditGate,
     attachments: new ImageAttachments(),
     tools: [],
@@ -932,30 +930,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
-
-  const dreamIdleBase =
-    Number.isFinite(config.dreamIdleMs) && (config.dreamIdleMs ?? 0) >= 0
-      ? Math.floor(config.dreamIdleMs as number)
-      : DREAM_IDLE_MS
-  const dreamIntervalBase =
-    Number.isFinite(config.dreamIntervalMs) && (config.dreamIntervalMs ?? 0) > 0
-      ? Math.floor(config.dreamIntervalMs as number)
-      : DREAM_TICK_MS
-
-  ctx.dreams = new DreamController({
-    run: (trigger) => dreamOnce(ctx, trigger),
-    hasWork: () => withDb(memory, false, (db) => lastIndexedSeq(db) > lastDreamSeq(db)),
-    busy: () => ctx.turns.isRunning(LOG_ID),
-    lastActivity: () => lastActivityMs(ctx.agentHome),
-    lastDreamAt: () => withDb<string | undefined>(memory, undefined, lastDreamAt),
-    idleMs: () => {
-      const minutes = settingOverride("dreamIdleMinutes")
-      return minutes === undefined ? dreamIdleBase : minutes * 60_000
-    },
-    intervalMs: settingOverride("dreamTickMs") ?? dreamIntervalBase,
-    warn: (message) => process.stderr.write(`${message}\n`),
-    paused: autonomyPaused,
-  })
 
   ctx.wake = createWaker(ctx)
   for (const job of pendingWakeJobs(ensured.home)) {
@@ -1452,11 +1426,6 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
   })
 
-  if (config.dream !== false) {
-    ctx.dreams.startTimer()
-    ctx.dreams.tick()
-  }
-
   const sweepIntervalMs =
     Number.isFinite(config.sweepIntervalMs) && (config.sweepIntervalMs ?? 0) > 0
       ? Math.floor(config.sweepIntervalMs as number)
@@ -1489,10 +1458,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       resetAgentSessionCache(ctx.agentHome)
       ctx.eventBus?.clear()
 
-      ctx.dreams.stopTimer()
       try {
-        await closeStepWithin({ label: "dream settle", run: () => ctx.dreams.settle() }, closeTimeoutMs, warn)
-
         await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)
       } finally {
         try {

@@ -213,7 +213,7 @@ export function distillSopsFromLessons(db: DatabaseSync, opts: DistillSopsOption
   const lessons = (
     db
       .prepare(
-        "SELECT * FROM memories WHERE kind = ? AND superseded_by IS NULL AND importance >= ? " +
+        "SELECT * FROM memories WHERE kind = ? AND state = 'live' AND importance >= ? " +
           "ORDER BY importance DESC, updated_at DESC, id ASC LIMIT ?",
       )
       .all(LESSON_MEMORY_KIND, minImportance, limit) as unknown[]

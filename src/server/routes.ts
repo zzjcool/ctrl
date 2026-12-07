@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { appendRecord, createMemoryStore, eventsReadStats, openSession, resolvePaths } from "../engine/durable.ts"
-import type { MemoryKind, ToolSpec } from "../engine/durable.ts"
+import { eventsReadStats, openSession } from "../engine/durable.ts"
+import type { ToolSpec } from "../engine/durable.ts"
 import { readAutonomyPaused, readDevMode, writeAutonomyPaused, writeDevMode } from "../memory/db.ts"
 import {
   SETTINGS_PATH,
@@ -64,7 +64,6 @@ export {
   toolCatalogueForPrompt,
   toolNamesForPrompt,
 } from "./agent-routes.ts"
-export { dreamOnce } from "./memory-routes.ts"
 export { jobSummary } from "./job-routes.ts"
 
 export function assembleTools(ctx: AppContext): ToolSpec[] {
@@ -96,8 +95,6 @@ export const DEV_MODE_PATH = "/api/dev-mode"
 
 export const DIAGNOSTICS_PATH = "/api/diagnostics"
 export const AUTONOMY_PATH = "/api/autonomy"
-
-const MEMORY_KINDS = new Set<MemoryKind>(["fact", "preference", "event", "skill"])
 
 
 export async function handleApiRequest(
@@ -162,11 +159,6 @@ export async function handleApiRequest(
 
     if (segments[1] === "agent") {
       await handleAgentRoutes(request, response, ctx, url, method, segments)
-      return true
-    }
-
-    if (segments[1] === "memory") {
-      await handleMemoryStoreRoutes(request, response, ctx, url, method, segments)
       return true
     }
 
@@ -360,56 +352,3 @@ async function handleSettingsRoute(
   }
 }
 
-async function handleMemoryStoreRoutes(
-  request: IncomingMessage,
-  response: ServerResponse,
-  ctx: AppContext,
-  url: URL,
-  method: string,
-  segments: string[],
-): Promise<void> {
-  const id = segments[2]
-  const store = createMemoryStore(resolvePaths(ctx.agentHome))
-  if (id === undefined) {
-    if (method === "GET") {
-      const includeSuperseded = url.searchParams.get("all") === "1"
-      sendJson(response, 200, { memories: store.all(includeSuperseded ? { includeSuperseded: true } : {}) })
-      return
-    }
-    if (method === "POST") {
-      const body = await readJson(request)
-      const kind = body.kind
-      if (typeof kind !== "string" || !MEMORY_KINDS.has(kind as MemoryKind)) {
-        throw new HttpError(400, "kind must be fact, preference, event, or skill")
-      }
-      if (typeof body.text !== "string" || body.text.trim() === "") {
-        throw new HttpError(400, "text must be a non-empty string")
-      }
-      if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string"))) {
-        throw new HttpError(400, "tags must be an array of strings")
-      }
-      const salience = typeof body.salience === "number" && Number.isFinite(body.salience) ? body.salience : undefined
-      const memory = store.add({
-        kind: kind as MemoryKind,
-        text: body.text,
-        ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
-        ...(salience !== undefined ? { salience } : {}),
-      })
-      sendJson(response, 201, { memory })
-      return
-    }
-    methodNotAllowed(response, method)
-    return
-  }
-
-  if (method === "DELETE") {
-    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
-    const entry = store.get(id)
-    if (!entry || entry.supersededBy) throw new HttpError(404, "memory not found")
-    appendRecord(resolvePaths(ctx.agentHome).memoryLog, { ...entry, supersededBy: `deleted:${id}` })
-    sendJson(response, 200, { deleted: id })
-    return
-  }
-
-  methodNotAllowed(response, method)
-}

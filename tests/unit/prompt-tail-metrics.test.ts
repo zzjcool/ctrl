@@ -7,7 +7,7 @@ import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/en
 import { createSession, runAgent, type Session } from "../../src/engine/durable.ts"
 import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { writeProfile } from "../../src/memory/dream.ts"
+import { writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlock, upsertFocus } from "../../src/memory/focus.ts"
 import {
   PROMPT_TAIL_LOG_ENV,

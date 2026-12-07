@@ -679,32 +679,6 @@ test("an aborted turn does not leave a fatal error behind", async () => {
   assert.equal(snapshot.turn.error, undefined, "the snapshot carries no error for an abort")
 })
 
-test("memory is the agent's own, with tombstone semantics", async () => {
-  const created = await api("POST", "/api/memory", { kind: "fact", text: "Go lives on the build box", tags: ["build"] })
-  assert.equal(created.status, 201, created.text)
-  const id = created.json.memory.id as string
-  assert.equal(created.json.memory.kind, "fact")
-
-  const listed = await api("GET", "/api/memory")
-  assert.equal(listed.status, 200)
-  assert.ok(listed.json.memories.some((entry: { id: string }) => entry.id === id))
-
-  assert.ok((await stat(path.join(fixture.root, "agents", AGENT, "memory", "index.jsonl"))).isFile())
-
-  const rejected = await api("POST", "/api/memory", { kind: "nonsense", text: "x" })
-  assert.equal(rejected.status, 400)
-
-  const deleted = await api("DELETE", `/api/memory/${id}`)
-  assert.equal(deleted.status, 200, deleted.text)
-  assert.equal(deleted.json.deleted, id)
-
-  const after = await api("GET", "/api/memory")
-  assert.ok(!after.json.memories.some((entry: { id: string }) => entry.id === id), "a tombstone hides the entry")
-
-  const gone = await api("DELETE", `/api/memory/${id}`)
-  assert.equal(gone.status, 404)
-})
-
 test("/api/search finds older turns through the SQLite mirror", async () => {
 
   fixture.fake.reset()
@@ -758,19 +732,7 @@ test("/api/search finds older turns through the SQLite mirror", async () => {
   assert.equal((await api("POST", "/api/search?q=x")).status, 405)
 })
 
-async function waitForDreams(count: number, timeoutMs = 8000): Promise<Record<string, any>[]> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const reply = await api("GET", "/api/dreams")
-    assert.equal(reply.status, 200, reply.text)
-    const runs = reply.json.runs as Record<string, any>[]
-    if (runs.length >= count) return runs
-    if (Date.now() > deadline) throw new Error(`expected ${count} dream runs, got ${JSON.stringify(runs)}`)
-    await new Promise((resolve) => setTimeout(resolve, 40))
-  }
-}
-
-test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.1)", async () => {
+test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async () => {
 
   const created = await api("POST", "/api/focus", { text: "实现 M4 面板", title: "实现 M4 面板", accept: "三块数据都从 /api 能读到" })
   assert.equal(created.status, 200, created.text)
@@ -905,46 +867,33 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal((await api("POST", "/api/memories", { text: "  " })).status, 400)
   assert.equal((await api("POST", "/api/memories", { text: "x", kind: "nonsense" })).status, 400)
 
-  fixture.fake.reset()
-  const dreamPayload = {
-    memories: [{ kind: "fact", text: "做梦写下的记忆", tags: ["dream"], importance: 0.6 }],
-    focus: [{ text: "整理记忆", state: "open" }],
-    profileRewrite: "# Profile\n\n- 用户说中文",
-  }
-  fixture.fake.push({ content: `好的：\n\`\`\`json\n${JSON.stringify(dreamPayload)}\n\`\`\`` })
+  assert.equal(memory.json.memory.state, "raw", "a new memory starts unprocessed")
+  assert.equal(memory.json.memory.pinned, false)
 
-  const started = await api("POST", "/api/dream")
-  assert.equal(started.status, 202, started.text)
-  assert.deepEqual(started.json, { started: true })
+  const rawOnly = await api("GET", "/api/memories?state=raw")
+  assert.equal(rawOnly.status, 200, rawOnly.text)
+  assert.ok((rawOnly.json.memories as Array<Record<string, any>>).some((row) => row.id === memoryId))
+  const liveOnly = await api("GET", "/api/memories?state=live")
+  assert.equal(liveOnly.status, 200, liveOnly.text)
+  assert.equal(liveOnly.json.count, 0, "nothing is live yet")
 
-  const concurrent = await api("POST", "/api/dream")
-  assert.ok(concurrent.status === 409 || concurrent.status === 202, concurrent.text)
-
-  const runs = await waitForDreams(1)
-  assert.equal(runs[0]?.added, 1, JSON.stringify(runs[0]))
-  assert.equal(runs[0]?.error, undefined)
-  assert.deepEqual(Object.keys(runs[0] ?? {}).sort(), [
-    "added", "candidates", "endedAt", "filtered", "fromSeq", "id", "lessons",
-    "merged", "skippedBudget", "skippedDuplicate", "skippedSemantic", "startedAt", "superseded",
-    "supersededDuplicate", "toSeq", "truncated", "written",
-  ])
-  assert.equal(runs[0]?.lessons, 0, "the script left no lessons")
-
-  const afterDream = await api("GET", "/api/memories")
-  assert.ok(
-    (afterDream.json.memories as Array<Record<string, any>>).some((row) => row.text === "做梦写下的记忆"),
-    afterDream.text,
-  )
-  const profile = await readFile(path.join(fixture.root, "agents", AGENT, "profile.md"), "utf8")
-  assert.match(profile, /用户说中文/)
-  assert.equal((await api("GET", "/api/dreams?limit=1")).json.runs.length, 1)
+  const pinned = await api("PATCH", `/api/memories/${memoryId}`, { pinned: true })
+  assert.equal(pinned.status, 200, pinned.text)
+  assert.equal(pinned.json.memory.pinned, true)
+  assert.equal(pinned.json.memory.id, memoryId)
+  const pinnedRead = await api("GET", "/api/memories?state=raw")
+  const pinnedRow = (pinnedRead.json.memories as Array<Record<string, any>>).find((row) => row.id === memoryId)
+  assert.equal(pinnedRow?.pinned, true, "the pin survives the round trip")
+  assert.equal((await api("PATCH", `/api/memories/${memoryId}`, { pinned: "yes" })).status, 400)
+  assert.equal((await api("PATCH", "/api/memories/nope", { pinned: true })).status, 404)
+  assert.equal((await api("PUT", `/api/memories/${memoryId}`, { pinned: true })).status, 405)
 
   const detail = await api("GET", "/api/agent")
   assert.equal(detail.status, 200, detail.text)
   assert.equal(typeof detail.json.memory.memories, "number")
-  assert.ok(detail.json.memory.memories >= 2, JSON.stringify(detail.json.memory))
+  assert.ok(detail.json.memory.memories >= 1, JSON.stringify(detail.json.memory))
   assert.ok(detail.json.memory.focusOpen >= 2)
-  assert.equal(typeof detail.json.memory.lastDreamAt, "string")
+  assert.deepEqual(Object.keys(detail.json.memory).sort(), ["focusOpen", "memories"], "the memory block names its keys")
   assert.equal(detail.json.context.windowStart, 0, "nothing has been compacted yet")
   assert.ok(detail.json.context.chars > 0, "the log costs characters")
 
@@ -958,42 +907,55 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   const deleted = await api("DELETE", `/api/memories/${memoryId}`)
   assert.equal(deleted.status, 200, deleted.text)
   assert.equal(deleted.json.deleted, memoryId)
+  assert.equal(deleted.json.state, "deleted")
   assert.ok(!(await api("GET", "/api/memories")).json.memories.some((row: { id: string }) => row.id === memoryId))
-  const withAll = (await api("GET", "/api/memories?all=1")).json.memories as Array<Record<string, any>>
-  assert.equal(withAll.find((row) => row.id === memoryId)?.supersededBy, `deleted:${memoryId}`, "a tombstone in place")
+  const deletedRows = (await api("GET", "/api/memories?state=deleted")).json.memories as Array<Record<string, any>>
+  assert.equal(deletedRows.find((row) => row.id === memoryId)?.state, "deleted", "a tombstone in place")
+  assert.equal((await api("GET", "/api/memories?state=nonsense")).status, 400)
   assert.equal((await api("DELETE", "/api/memories/nope")).status, 404)
 
   assert.equal((await api("DELETE", "/api/memories")).status, 405)
-  assert.equal((await api("GET", "/api/dream")).status, 405)
+  assert.equal((await api("GET", "/api/dreams")).status, 404)
+  assert.equal((await api("POST", "/api/dream")).status, 404)
   assert.equal((await api("GET", "/api/focus/x/y")).status, 404)
 })
 
-test("a dream-written memory is recalled into the next turn's prompt", async () => {
+test("a turn injects no memory block any more, while remember still writes a raw row", async () => {
 
   const startSeq = await mark()
   fixture.fake.reset()
-  fixture.fake.push({ content: "那条记忆是做梦时写下的" })
-  assert.equal((await send("做梦写下的那条记忆是什么？")).status, 202)
-  const snapshot = await settle()
-
-  const recalls = ownTurn(eventsAfter(snapshot, startSeq)).filter(
-    (event) => event.type === "memory_recall",
-  ) as Extract<SessionEvent, { type: "memory_recall" }>[]
-  const last = recalls.at(-1)
-  assert.ok(last, "the turn recorded a recall")
-  assert.ok(last.data.memoryIds.length > 0, `expected recalled ids, got ${JSON.stringify(last.data)}`)
-
-  const request = fixture.fake.bodies.at(-1)
-  assert.ok(request, "the fake model saw the request")
-  const system = request.messages.find((message) => message.role === "system")?.content ?? ""
-  assert.doesNotMatch(system, /Recalled memory:/, "the recall must not live in the system prompt — it would invalidate the whole cached prefix")
-  const userTexts = request.messages
+  fixture.fake.push({ content: "记住了" })
+  assert.equal((await send("记住：控制台端口是 7333")).status, 202)
+  const plain = await settle()
+  assert.equal(
+    ownTurn(eventsAfter(plain, startSeq)).some((event) => event.type === "memory_recall"),
+    false,
+    "no per-turn recall block is produced",
+  )
+  const first = fixture.fake.bodies.at(-1)
+  assert.ok(first, "the fake model saw the request")
+  const system = first.messages.find((message) => message.role === "system")?.content ?? ""
+  assert.doesNotMatch(system, /Recalled memory:/)
+  const userTexts = first.messages
     .filter((message) => message.role === "user")
     .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
-  const currentTurn = userTexts.at(-1) ?? ""
-  assert.match(currentTurn, /Recalled memory:/, "the current turn carries its own recall next to the question")
-  const recalledId = last.data.memoryIds.at(-1) as string
-  assert.match(currentTurn, new RegExp(recalledId), "the recalled memory, by id, reaches the model")
+  assert.doesNotMatch(userTexts.join("\n"), /Recalled memory:/)
+
+  fixture.fake.reset()
+  fixture.fake.push({
+    content: "",
+    toolCalls: [{ name: "remember", arguments: { kind: "fact", text: "控制台端口是 7333" } }],
+  })
+  fixture.fake.push({ content: "写下了" })
+  assert.equal((await send("把端口记下来")).status, 202)
+  const written = await settle()
+  const writes = ownTurn(eventsAfter(written, startSeq)).filter((event) => event.type === "memory_write")
+  assert.equal(writes.length, 1, "the remember tool still appends one memory_write event")
+  const stored = await api("GET", "/api/memories?state=raw")
+  assert.ok(
+    (stored.json.memories as Array<Record<string, any>>).some((row) => row.text.includes("7333")),
+    stored.text,
+  )
 })
 
 function systemTextOf(body: { messages: Array<{ role: string; content: unknown }> } | undefined): string {
@@ -1098,8 +1060,8 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
   assert.equal(last?.data.text, "still here")
   snapshot.events.forEach((event, index) => assert.equal(event.seq, index))
 
-  const memories = await api("GET", "/api/memory")
-  assert.equal(memories.status, 200)
+  const memories = await api("GET", "/api/memories")
+  assert.equal(memories.status, 200, memories.text)
 
   const search = await api("GET", "/api/search?q=counting")
   assert.equal(search.status, 200, search.text)

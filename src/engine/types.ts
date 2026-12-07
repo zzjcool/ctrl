@@ -167,36 +167,7 @@ export interface MemoryEntry {
 
   salience: number
 
-  supersededBy?: string
-
-  supersededIds?: string[]
-}
-
-export interface MemoryQuery {
-  text: string
-  limit?: number
-  kinds?: MemoryKind[]
-
-  includeSuperseded?: boolean
-}
-
-export interface MemoryHit {
-  entry: MemoryEntry
-  score: number
-
-  source?: "memory" | "event"
-
-  sourceSeq?: number
-
-  origin?: MemoryOrigin
-}
-
-export interface MemoryOrigin {
-  createdAt?: string
-  updatedAt?: string
-  confidence?: number
-  sourceFrom?: number
-  sourceTo?: number
+  state?: string
 }
 
 export interface ToolResult {
@@ -215,8 +186,6 @@ export interface ToolContext {
   maxOutputChars: number
 
   remember?: (input: { kind: MemoryKind; text: string; tags?: string[]; salience?: number }) => MemoryEntry
-
-  recall?: (query: MemoryQuery) => MemoryHit[]
 
   setCleanup?: (fn: () => void) => void
 }

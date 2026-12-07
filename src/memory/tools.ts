@@ -29,10 +29,7 @@ import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryInde
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
-import { reinforceMemory } from "./decay.ts"
-import { searchMemories, type MemoryRow } from "./memories.ts"
-import { memoryLine } from "./provenance.ts"
-import type { QueryEmbedder } from "./embeddings.ts"
+import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
 
 export function formatEventTime(ts: string): string {
@@ -55,23 +52,10 @@ export function pagingHint(oldestSeq: number): string {
   return `(older: search_context with before=${oldestSeq})`
 }
 
-export function renderMemoryHit(row: MemoryRow): string {
-  const at = formatEventTime(row.updatedAt !== "" ? row.updatedAt : row.createdAt)
-  return `[${at} ${memoryLine(row)}] ${row.text.replace(/\s+/g, " ").trim()}`
-}
-
-export const MEMORY_RESULT_LIMIT = 3
-
 export interface SearchContextOptions {
   index: MemoryIndex
 
-  db?: DatabaseSync
-
   defaultLimit?: number
-
-  memoryLimit?: number
-
-  embedder?: QueryEmbedder
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -95,13 +79,52 @@ export const MEMORY_TOOL = {
   searchContext: "search_context",
   focusSet: "focus_set",
   focusList: "focus_list",
+  memoryPin: "memory_pin",
 } as const
 
 export const MEMORY_TOOL_NAMES: readonly string[] = [
   MEMORY_TOOL.searchContext,
   MEMORY_TOOL.focusSet,
   MEMORY_TOOL.focusList,
+  MEMORY_TOOL.memoryPin,
 ]
+
+export interface MemoryPinOptions {
+  db?: DatabaseSync
+}
+
+export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
+  return {
+    name: MEMORY_TOOL.memoryPin,
+    description:
+      "Pin or unpin one memory so it is protected from lossy compaction. Pinned memories, memories of importance 0.9 " +
+      "or higher and every decision are protected: the compactor may not retire them without a human approving it. " +
+      "Use it for the standing constraints the user expects you to honour forever.",
+    parameters: schema(
+      {
+        id: { type: "string", description: "The id of the memory to pin, as returned by remember or memory_pin." },
+        pinned: {
+          type: "boolean",
+          description: "true pins the memory (the default), false unpins it.",
+        },
+      },
+      ["id"],
+    ),
+    async execute(args) {
+      const db = opts.db
+      if (db === undefined) return { ok: false, output: "memory unavailable" }
+      const id = typeof args.id === "string" ? args.id.trim() : ""
+      if (id === "") return { ok: false, output: "memory_pin requires an id" }
+      const pinned = args.pinned === undefined ? true : args.pinned === true
+      const existing = getMemory(db, id)
+      if (existing === undefined) return { ok: false, output: `no memory ${id}` }
+      if (existing.state === "deleted") return { ok: false, output: `memory ${id} is deleted` }
+      const row = updateMemory(db, id, { pinned })
+      if (row === undefined) return { ok: false, output: `memory ${id} could not be updated` }
+      return { ok: true, output: JSON.stringify({ id: row.id, pinned: row.pinned, state: row.state }) }
+    },
+  }
+}
 
 export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
   const { index } = opts
@@ -111,10 +134,10 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
     name: MEMORY_TOOL.searchContext,
     parallel: true,
     description:
-      "Search your entire history — every past user message, reply, tool call and tool result — and your memories, " +
-      "by substring, newest/most-relevant first. Use it when the user refers to something that is not in the recent " +
+      "Search your entire history — every past user message, reply, tool call and tool result — by substring, " +
+      "newest/most-relevant first. Use it when the user refers to something that is not in the recent " +
       "context ('what did we decide about X last week', 'the file you mentioned earlier'). " +
-      "Each hit is one line: [timestamp seq N kind] snippet, or [timestamp memory id] for a memory. " +
+      "Each hit is one line: [timestamp seq N kind] snippet. " +
       `Page older results with before=<the smallest seq returned>.`,
     parameters: schema(
       {
@@ -179,7 +202,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       const before = integerArg(args.before)
       const seen = new Set<string>()
       const seenSeqs = new Set<number>()
-      const entries: Array<{ line: string; memoryId?: string }> = []
+      const entries: Array<{ line: string }> = []
       if (fetchedLine !== undefined && fetched !== undefined) {
         seen.add(fetchedLine)
         seenSeqs.add(fetched.seq)
@@ -193,22 +216,9 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           limit,
           ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
         })
-        const memories =
-          opts.db === undefined || (before !== undefined && before >= 0)
-            ? []
-            : searchMemories(opts.db, query, {
-                limit: Math.max(1, opts.memoryLimit ?? MEMORY_RESULT_LIMIT),
-                ...(opts.embedder !== undefined ? { embedder: opts.embedder } : {}),
-              })
-        if (hits.length === 0 && memories.length === 0) {
+        if (hits.length === 0) {
           empty.push(query)
           continue
-        }
-        for (const row of memories) {
-          const line = renderMemoryHit(row)
-          if (seen.has(line)) continue
-          seen.add(line)
-          entries.push({ line, memoryId: row.id })
         }
         for (const hit of hits) {
           if (seenSeqs.has(hit.seq)) continue
@@ -226,17 +236,14 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
 
       if (entries.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
       const capped: string[] = []
-      const reinforcedIds: string[] = []
       const searchChars = getIntSetting("maxSearchChars")
       let used = 0
       for (const entry of entries) {
         if (capped.length >= MAX_SEARCH_LINES) break
         if (used + entry.line.length > searchChars && capped.length > 0) break
         capped.push(entry.line.slice(0, searchChars))
-        if (entry.memoryId !== undefined) reinforcedIds.push(entry.memoryId)
         used += entry.line.length + 1
       }
-      if (opts.db !== undefined && reinforcedIds.length > 0) reinforceMemory(opts.db, reinforcedIds)
       const included = capped.length
       if (cursor !== undefined) capped.push(pagingHint(cursor))
       if (empty.length > 0) capped.push(`no matches for ${empty.map((query) => `"${query}"`).join(", ")}`)

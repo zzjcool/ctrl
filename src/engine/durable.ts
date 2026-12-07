@@ -1,4 +1,4 @@
-export { asAgentMemory, runAgent } from "./sdk-agent.ts"
+export { runAgent } from "./sdk-agent.ts"
 export type { AgentMemory, AgentRunResult, CompactionRecord, DurableAgentRunOptions, SessionSink } from "./sdk-agent.ts"
 
 export {
@@ -33,9 +33,6 @@ export type {
   SessionOptions,
 } from "./log.ts"
 
-export { createMemoryStore } from "./memory.ts"
-export type { MemoryInput, MemoryStore } from "./memory.ts"
-
 export { createChatCompletionsClient, DEFAULT_LLM_MODEL } from "./llm.ts"
 export type { ChatCompletionsClientOptions } from "./llm.ts"
 
@@ -56,9 +53,7 @@ export type {
   LlmToolSpec,
   LlmUsage,
   MemoryEntry,
-  MemoryHit,
   MemoryKind,
-  MemoryQuery,
   PromptTailNote,
   SessionEvent,
   SessionEventType,

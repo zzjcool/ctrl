@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { compareEvolutionEval, runEvolutionEval } from "../src/eval/evolution.ts"
 
@@ -9,13 +8,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 
 const DEFAULT_BASELINE = path.join(here, "evolution-eval-baseline.json")
 
-const DEFAULT_JUDGEMENT = path.join(here, "recall-judgement.json")
-
 function usage() {
   return [
     "usage: node --experimental-strip-types scripts/evolution-eval.mjs [options]",
-    "  --db <path>              score a real memory.db with scripts/recall-judgement.json",
-    "  --judgement <path>       judgement rows for --db (default scripts/recall-judgement.json)",
     "  --baseline <path>        baseline report to compare against (default scripts/evolution-eval-baseline.json)",
     "  --write-baseline [path]  write the current report as the baseline and exit 0",
     "  --tolerance <n>          allowed rate drop before a regression is reported (default 0.05)",
@@ -27,8 +22,6 @@ function usage() {
 
 function parseArgs(argv) {
   const opts = {
-    db: undefined,
-    judgement: DEFAULT_JUDGEMENT,
     baseline: DEFAULT_BASELINE,
     writeBaseline: undefined,
     tolerance: undefined,
@@ -43,16 +36,6 @@ function parseArgs(argv) {
       continue
     }
     if (arg === "--help" || arg === "-h") return { help: true, opts }
-    if (arg === "--db") {
-      index += 1
-      opts.db = argv[index]
-      continue
-    }
-    if (arg === "--judgement") {
-      index += 1
-      opts.judgement = argv[index]
-      continue
-    }
     if (arg === "--baseline") {
       index += 1
       opts.baseline = argv[index]
@@ -98,13 +81,8 @@ async function main() {
     process.stdout.write(`${usage()}\n`)
     return 0
   }
-  let db
-  try {
-    const judgement = opts.db === undefined ? undefined : readJson(opts.judgement).rows
-    db = opts.db === undefined ? undefined : new DatabaseSync(opts.db, { readOnly: true })
+  {
     const report = await runEvolutionEval({
-      ...(db === undefined ? {} : { db }),
-      ...(judgement === undefined ? {} : { judgement }),
       repoRoot: opts.repo,
       baseBranch: opts.base,
     })
@@ -126,11 +104,9 @@ async function main() {
       process.stdout.write(`${JSON.stringify({ report, comparison }, null, 2)}\n`)
     } else {
       process.stdout.write(`${comparison.summary}\n`)
-      process.stdout.write(`recall=${report.recall.rate} workflow=${report.workflow.rate} safety=${report.safety.rate} score=${report.score} startup=${report.latency.startupMs}ms p99=${report.latency.loopLagP99Ms}ms\n`)
+      process.stdout.write(`workflow=${report.workflow.rate} safety=${report.safety.rate} score=${report.score} startup=${report.latency.startupMs}ms p99=${report.latency.loopLagP99Ms}ms\n`)
     }
     return comparison.ok ? 0 : 1
-  } finally {
-    db?.close()
   }
 }
 

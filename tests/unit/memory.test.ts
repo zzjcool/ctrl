@@ -115,15 +115,32 @@ test("memory.db is created next to the agent, with WAL, foreign keys and the who
       "events",
       "memories",
       "memory_edges",
+      "memory_ops",
+      "compaction_runs",
       "summaries",
       "focus",
       "events_fts",
       "memories_fts",
       "meta",
-      "dream_runs",
     ]) {
       assert.ok(names.includes(table), `missing table ${table} (got ${names.join(", ")})`)
     }
+
+    for (const table of ["memory_embeddings", "dream_runs"]) {
+      assert.equal(names.includes(table), false, `${table} is not part of schema v11 (got ${names.join(", ")})`)
+    }
+
+    const memoryColumns = (db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>).map((row) => row.name)
+    for (const column of ["state", "into_id", "reason", "normalized_hash", "pinned", "importance", "source_from", "source_to"]) {
+      assert.ok(memoryColumns.includes(column), `memories keeps ${column}`)
+    }
+    for (const column of ["confidence", "superseded_by"]) {
+      assert.equal(memoryColumns.includes(column), false, `memories lost ${column}`)
+    }
+
+    const memoryFtssql = (db.prepare("SELECT sql FROM sqlite_master WHERE name = 'memories_fts'").get() as { sql: string }).sql
+    assert.match(memoryFtssql, /tokenize='trigram'/)
+    assert.match(memoryFtssql, /content=''/)
 
     assert.equal(names.includes("turns"), false, "the dead turns table is never created again")
     const focusColumns = (db.prepare("PRAGMA table_info(focus)").all() as Array<{ name: string }>).map((row) => row.name)
@@ -137,7 +154,7 @@ test("memory.db is created next to the agent, with WAL, foreign keys and the who
     assert.equal(String(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), String(SCHEMA_VERSION))
     assert.equal(lastIndexedSeq(db), -1, "an empty mirror has indexed nothing")
 
-    for (const table of ["memories", "summaries", "focus", "dream_runs"]) {
+    for (const table of ["memories", "memory_ops", "compaction_runs", "summaries", "focus"]) {
       assert.equal(Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n), 0, `${table} is empty in M1`)
     }
   } finally {
@@ -513,7 +530,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the tool set is nineteen: six job tools, search_context, focus_set, focus_list, ask_user, remember, recall, view_image, read, grep, find, ls, codemode and tool_help", async () => {
+test("the tool set is nineteen: six job tools, search_context, memory_pin, focus_set, focus_list, ask_user, remember, view_image, read, grep, find, ls, codemode and tool_help", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })
@@ -534,11 +551,11 @@ test("the tool set is nineteen: six job tools, search_context, focus_set, focus_
         "job_cleanup",
         "job_stop",
         "search_context",
+        "memory_pin",
         "focus_set",
         "focus_list",
         "ask_user",
         "remember",
-        "recall",
         "view_image",
         "read",
         "grep",

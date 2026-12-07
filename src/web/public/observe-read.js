@@ -188,30 +188,8 @@ function readLatency(value) {
   return { loopLag: readLoopLag(raw.loopLag), slowOps: readSlowOps(raw.slowOps), eventReads: readEventReads(raw.eventReads) }
 }
 
-function readDreamRun(value) {
-  const numbers = readNumbers(value, ["ms", "added", "merged", "superseded", "lessons"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { id: String(raw.id ?? ""), startedAt: stringOrNull(raw.startedAt), error: stringOrNull(raw.error), ...numbers }
-}
-
-function readDreams(value) {
-  const numbers = readNumbers(value, ["totalRuns", "failedRuns", "failureRate", "consecutiveFailures", "batchScale"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  const recent = []
-  for (const entry of Array.isArray(raw.recent) ? raw.recent : []) {
-    const run = readDreamRun(entry)
-    if (run !== null) recent.push(run)
-  }
-  return { retryAfter: stringOrNull(raw.retryAfter), recent, ...numbers }
-}
-
 function readMemory(value) {
-  const numbers = readNumbers(value, ["memories", "neverRecalled", "neverRecalledRatio", "edges", "embeddings", "summaries"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { lastDreamAt: stringOrNull(raw.lastDreamAt), dreams: readDreams(raw.dreams), ...numbers }
+  return readNumbers(value, ["memories", "neverRecalled", "neverRecalledRatio", "edges", "summaries"])
 }
 
 function readAudit(value) {
@@ -308,8 +286,6 @@ export {
   readReadBucket,
   readEventReads,
   readLatency,
-  readDreamRun,
-  readDreams,
   readMemory,
   readAudit,
   readQueue,

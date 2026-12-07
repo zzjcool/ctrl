@@ -1,7 +1,7 @@
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { WORKER_TASK_CHARS } from "./constants.js"
-import { toDate, formatDuration, timeAgo, absoluteTime } from "./time-format.js"
+import { toDate, formatDuration } from "./time-format.js"
 
 function shortJobId(id) {
   const raw = String(id ?? "").trim()
@@ -92,10 +92,4 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-function renderDream() {
-  const when = state.lastDreamAt
-  els.dreamLine.textContent = when ? `上次做梦 ${timeAgo(when)}` : "还没做过梦"
-  els.dreamLine.title = when ? absoluteTime(when) : "空闲十分钟、又有新事件时它会自己整理一遍"
-}
-
-export { shortJobId, shortTask, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers, renderDream }
+export { shortJobId, shortTask, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }

@@ -20,14 +20,13 @@ import {
   metricPairText,
 } from "./format.js"
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
-import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, neverSpec, lagSpec, dreamSpec } from "./charts.js"
+import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, neverSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
 
 const OBSERVE_API = "/api/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_SLOW_LIMIT = 8
-const OBSERVE_DREAM_LIMIT = 10
 const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
 const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
@@ -529,10 +528,8 @@ function memoryParts(memory) {
   side.append(
     sayLine([
       { label: "关联边", value: countText(memory.edges) },
-      { label: "向量", value: countText(memory.embeddings) },
       { label: "摘要", value: countText(memory.summaries) },
     ]),
-    sayLine([{ label: "上次整理", value: stampText(memory.lastDreamAt) }]),
   )
   const sideBox = el("div", "observe-memory-side")
   sideBox.append(side)
@@ -541,23 +538,8 @@ function memoryParts(memory) {
   return [row]
 }
 
-function dreamParts(dreams) {
-  if (dreams === null) return []
-  const recent = dreams.recent.slice(0, OBSERVE_DREAM_LIMIT)
-  const stats = sayLine([
-    { label: "做梦", value: `${countText(dreams.totalRuns)} 次` },
-    { label: "失败率", value: ratioText(dreams.failureRate) },
-    { label: "连续失败", value: countText(dreams.consecutiveFailures) },
-    { label: "批大小", value: dreams.batchScale === null ? DASH : `${countText(dreams.batchScale)}%` },
-  ])
-  const retry = sayLine([{ label: "下次重试", value: stampText(dreams.retryAfter) }])
-  const chart = recent.length === 0 ? [] : [chartBlock((width) => dreamSpec(recent, width))]
-  return [stats, retry, ...chart]
-}
-
 function renderMemory(memory) {
   fill(els.observeRing, memory === null ? [] : memoryParts(memory))
-  fill(els.observeDreams, memory === null ? [] : dreamParts(memory.dreams))
 }
 
 function jobDirParts(dirs) {
@@ -786,7 +768,6 @@ export {
   OBSERVE_FRESH_QUERY,
   OBSERVE_POLL_MS,
   OBSERVE_SLOW_LIMIT,
-  OBSERVE_DREAM_LIMIT,
   OBSERVE_LEVELS,
   OBSERVE_KNOWN_BAD,
   observeView,

@@ -4,14 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type {
-  LlmClient,
-  LlmCompleteRequest,
-  LlmResponse,
-  MemoryHit,
-  SessionEvent,
-  ToolSpec,
-} from "../../src/engine/durable.ts"
+import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent, ToolSpec } from "../../src/engine/durable.ts"
 import {
   createSession,
   isSessionEvent,
@@ -22,7 +15,7 @@ import {
 } from "../../src/engine/durable.ts"
 import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { readProfile, writeProfile } from "../../src/memory/dream.ts"
+import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { charLength, eventChars, eventText } from "../../src/memory/events.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING } from "../../src/memory/focus-prompt.ts"
@@ -86,7 +79,7 @@ function lastUserOf(req: LlmCompleteRequest | undefined): string {
   return textOf(req.messages.filter((message) => message.role === "user").at(-1))
 }
 
-function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync, hits: MemoryHit[] = []): AppContext {
+function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync): AppContext {
   return {
     root: home,
     agent: "scout",
@@ -98,7 +91,6 @@ function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync, hits: Memo
     turns: new TurnRegistry(),
     agentMemory: {
       remember: (input: { kind: string; text: string }) => ({ id: "m1", seq: 0, ts: "", ...input, tags: [], salience: 1 }),
-      recall: () => hits,
     },
     attachments: new ImageAttachments(),
     memory: { handle: () => db, importEvents: () => undefined },
@@ -260,33 +252,6 @@ test("the byte count is measured in bytes, not characters, on a tail of known le
   assert.equal(note.bytes, Buffer.byteLength(tail))
   assert.notEqual(note.bytes, tail.length, "multibyte focus text must not be counted as characters")
   assert.deepEqual(promptTailNote("", ["foc-1"]), { bytes: 0, lines: 0, focus: 0, ids: [] }, "an empty tail injects nothing")
-})
-
-test("a recalled memory rides before the tail and the note counts only the tail", async () => {
-  const home = await newHome()
-  writeProfile(home, PROFILE)
-  const db = openMemoryDb(path.join(home, "memory.db"))
-  try {
-    upsertFocus(db, { text: "记住尾块只算自己", state: "doing", evidence: ["unit"] })
-    const hits: MemoryHit[] = [
-      { entry: { id: "m1", seq: 1, ts: "", kind: "fact", text: "端口是 7333", tags: [], salience: 1 }, score: 1 },
-    ]
-    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-    const captured = capture()
-    await runTurn(fakeContext(home, captured.llm, db, hits), session, "现在呢", new AbortController().signal)
-
-    const injected = lastUserOf(captured.requests[0])
-    const tail = tailOf(home, db)
-    assert.ok(injected.includes("端口是 7333"), "the recall block really rode along")
-    assert.ok(injected.endsWith(tail), `the tail still closes the message:\n${injected}`)
-    const note = lastUserEvent(session).data.promptTail
-    assert.ok(note !== undefined)
-    assert.equal(note.bytes, Buffer.byteLength(tail), "bytes covers the tail, not the recalled memory before it")
-    assert.ok(note.bytes < Buffer.byteLength(injected), "the words and the recall block are not counted")
-    assert.equal(note.focus, 1)
-  } finally {
-    db.close()
-  }
 })
 
 test("the focus limit that bounds the tail also bounds the recorded ids", async () => {

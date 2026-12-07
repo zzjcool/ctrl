@@ -126,21 +126,7 @@ function check(overrides: Record<string, unknown> = {}): Record<string, unknown>
 }
 
 function slowOp(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { op: "dream", count: 3, totalMs: 900, avgMs: 300, maxMs: 400, lastMs: 250, lastAt: "2026-05-01T06:00:00.000Z", ...overrides }
-}
-
-function dreamRun(index: number): Record<string, unknown> {
-  return {
-    id: `dream-${index}`,
-    startedAt: `2026-04-30T0${index % 10}:00:00.000Z`,
-    endedAt: null,
-    ms: 1_000 + index,
-    added: index,
-    merged: 2,
-    superseded: 1,
-    lessons: 3,
-    error: null,
-  }
+  return { op: "turn.total", count: 3, totalMs: 900, avgMs: 300, maxMs: 400, lastMs: 250, lastAt: "2026-05-01T06:00:00.000Z", ...overrides }
 }
 
 function costBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -153,7 +139,7 @@ function costBlock(overrides: Record<string, unknown> = {}): Record<string, unkn
       { date: "2026-04-30", calls: 8, promptTokens: 2_000, completionTokens: 700, cachedTokens: 200 },
     ],
     byKind: [
-      { kind: "dream", calls: 5, promptTokens: 1_000, completionTokens: 200, cachedTokens: 300, ms: 800, cacheHitRate: 1 },
+      { kind: "wake", calls: 5, promptTokens: 1_000, completionTokens: 200, cachedTokens: 300, ms: 800, cacheHitRate: 1 },
       { kind: "chat", calls: 7, promptTokens: 2_400, completionTokens: 700, cachedTokens: null, ms: 900, cacheHitRate: null },
     ],
     notes: ["cachedTokens 只在增量读取时上报", "avg7d 少了 2026-04-23 那天"],
@@ -212,7 +198,7 @@ function schedulerBlock(overrides: Record<string, unknown> = {}): Record<string,
 function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     loopLag: { enabled: true, samples: 90, p50Ms: 0, p95Ms: null, p99Ms: null, maxMs: 180, over200: 0, blockedCount: 1, lastBlockedAt: "2026-05-01T05:00:00.000Z" },
-    slowOps: { enabled: true, thresholdMs: 200, total: 5, ops: [slowOp(), slowOp({ op: "dream@x" })] },
+    slowOps: { enabled: true, thresholdMs: 200, total: 5, ops: [slowOp(), slowOp({ op: "focus.list" })] },
     eventReads: {
       uptimeMs: 7_200_000,
       incremental: true,
@@ -225,20 +211,13 @@ function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-function dreamsBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { totalRuns: 40, failedRuns: 4, failureRate: 0.1, consecutiveFailures: 2, retryAfter: "2026-05-01T07:00:00.000Z", batchScale: 25, recent: [dreamRun(1), dreamRun(2), dreamRun(3)], ...overrides }
-}
-
 function memoryBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     memories: 120,
     neverRecalled: 30,
     neverRecalledRatio: 0.25,
     edges: 44,
-    embeddings: 120,
     summaries: 6,
-    lastDreamAt: "2026-04-30T22:00:00.000Z",
-    dreams: dreamsBlock(),
     ...overrides,
   }
 }
@@ -326,7 +305,6 @@ const TEXT_IDS = [
   "observe-slow",
   "observe-reads",
   "observe-ring",
-  "observe-dreams",
   "observe-queue",
   "observe-storage",
   "observe-workers",
@@ -371,7 +349,6 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(within("observe-reads", ".ui-row").length, 4, "one row per bucket")
 
   assert.equal(within("observe-ring", ".observe-chart-canvas").length, 1, "the never-recalled share is a ring")
-  assert.equal(within("observe-dreams", ".observe-chart-canvas").length, 1, "the dream runs are one chart")
 
   assert.equal(within("observe-queue", ".ui-row").length, 1, "the job directory is one stacked bar")
   assert.equal(kidsOf("observe-storage").length, 5, "one bar per volume")
@@ -634,9 +611,9 @@ test("a null is a dash and a measured zero stays a zero", async () => {
   await app.refreshObserve()
   assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["chat 0 次 · 命中 —"], "a kind with no calls is still a zero, and its hit rate is a dash")
 
-  respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "dream", calls: 1, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: 1 }], notes: [] } })))
+  respondWith(() => reply(payload({ cost: { today: null, yesterday: null, avg7d: null, days: [], byKind: [{ kind: "turn", calls: 1, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, cacheHitRate: 1 }], notes: [] } })))
   await app.refreshObserve()
-  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["做梦 dream 1 次 · 100% · 命中 100.0%"])
+  assert.deepEqual(within("observe-kinds", ".observe-legend-item").map(flat), ["回合 turn 1 次 · 100% · 命中 100.0%"])
 })
 
 test("every counted field that did not arrive is a dash, not a zero", async () => {
@@ -684,7 +661,6 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.equal(textOf("observe-git"), "", "a git block that did not arrive draws no scale")
   assert.deepEqual(kidsOf("observe-storage"), [])
   assert.deepEqual(kidsOf("observe-ring"), [], "a memory block that did not arrive renders nothing rather than zeros")
-  assert.deepEqual(kidsOf("observe-dreams"), [])
   assert.deepEqual(kidsOf("observe-cost"), [])
   assert.equal(textOf("observe-stamp"), `生成 ${stampOf(Date.parse("2026-05-01T06:30:00.000Z"))} · 近 7 天`)
   assert.equal(node("observe-window").hidden, true, "no anomalies reply means no window mark to show")
@@ -840,7 +816,7 @@ test("the slow-op list is capped, sorted by the mean, and prints the mean and th
 
 test("a count row says what its margin is counted in, and only when someone has to act", async () => {
   const items = [
-    check({ metric: "dreams.consecutiveFailures", label: "dream 连续失败", value: 0, threshold: 3, direction: "above", breached: false, detail: "连续失败 0 次，阈值 3 次", since: null }),
+    check({ metric: "mergeAudit.recentUnaudited", label: "没审计的合并", value: 0, threshold: 3, direction: "above", breached: false, detail: "最近 20 次自编辑合并里未审计 0 个，阈值 3 个", since: null }),
     check({ metric: "git.worktrees", label: "滞留 worktree", value: 2, threshold: 6, direction: "above", breached: false, detail: "滞留 worktree 2 个，阈值 6 个", since: null }),
     check({ metric: "git.worktrees", label: "滞留 worktree", value: 8, threshold: 6, direction: "above", breached: true, detail: "滞留 worktree 8 个，阈值 6 个", since: null }),
     check({ metric: "mergeAudit.recentUnaudited", label: "未审计的自编辑合并", value: 0, threshold: 0, direction: "above", breached: false, detail: "最近 20 次自编辑合并里未审计 0 个，阈值 0 个", since: null }),
@@ -850,7 +826,7 @@ test("a count row says what its margin is counted in, and only when someone has 
   await app.refreshObserve()
   const rows = kidsOf("observe-checks")
 
-  assert.deepEqual(cellTexts(rows[0]), ["dream 连续失败", "0 / 3"], "three consecutive failures of room is the restatement the pair already carries, so it is gone")
+  assert.deepEqual(cellTexts(rows[0]), ["没审计的合并", "0 / 3"], "three of room is the restatement the pair already carries, so it is gone")
   assert.deepEqual(cellTexts(rows[1]), ["滞留 worktree", "2 / 6"], "and so is a room of four worktrees")
   assert.deepEqual(cellTexts(rows[2]).slice(0, 3), ["滞留 worktree", "8 / 6", "超出 2 个"], "an overshoot stays, and carries its unit")
   assert.deepEqual(cellTexts(rows[3]).slice(0, 3), ["未审计的自编辑合并", "0 / 0", "阈值就是 0，当前 0"], "a threshold that is zero has no room to report, so it states the rule instead of claiming the row is on the line")
@@ -893,39 +869,13 @@ test("memory puts the never-recalled share in a doughnut and keeps the three cou
   )
   assert.match(chartsJs, /cutout: CHART_CUTOUT_RING/, "the ring is the library's doughnut, not a hand drawn arc")
   assert.match(textOf("observe-ring"), /关联边 44/)
-  assert.match(textOf("observe-ring"), /向量 120/)
   assert.match(textOf("observe-ring"), /摘要 6/)
-  assert.match(textOf("observe-ring"), new RegExp(`上次整理 ${stampOf(Date.parse("2026-04-30T22:00:00.000Z"))}`))
+  assert.doesNotMatch(textOf("observe-ring"), /向量|上次整理/, "the vector count and the last consolidation stamp are gone with the consolidator")
 
-  respondWith(() => reply(payload({ memory: { memories: 10, neverRecalled: 0, neverRecalledRatio: 0, edges: 0, embeddings: null, summaries: null, lastDreamAt: null, dreams: null } })))
+  respondWith(() => reply(payload({ memory: { memories: 10, neverRecalled: 0, neverRecalledRatio: 0, edges: 0, summaries: null } })))
   await app.refreshObserve()
   assert.equal(within("observe-ring", ".observe-chart-center-value")[0]?.textContent, "0.0%", "a measured zero share is not a dash")
-  assert.match(textOf("observe-ring"), /向量 —/, "a count the reply lacks is a dash")
-  assert.deepEqual(kidsOf("observe-dreams"), [], "no dream block, no chart")
-})
-
-test("dream runs are one chart of the last ten, with failures named in the legend", async () => {
-  const recent = Array.from({ length: 12 }, (_, index) => dreamRun(index + 1))
-  respondWith(() => reply(payload({ memory: memoryBlock({ dreams: dreamsBlock({ recent }) }) })))
-  await app.refreshObserve()
-  const canvas = within("observe-dreams", ".observe-chart-canvas")[0]
-  assert.ok(canvas !== undefined, "one canvas holds the ten runs")
-  assert.match(String(canvas.getAttribute("aria-label")), /最近 10 次做梦耗时/, "ten runs and not twelve")
-  assert.match(String(canvas.getAttribute("aria-label")), /失败 0 次/)
-  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 10 次", "失败 0 次"], "both series are named")
-  assert.match(textOf("observe-dreams"), /失败率 10\.0%/)
-  assert.match(textOf("observe-dreams"), /连续失败 2/)
-  assert.match(textOf("observe-dreams"), /批大小 25%/)
-
-  const failed = recent.map((run, index) => (index === 1 ? { ...run, error: "llm 429" } : run))
-  respondWith(() => reply(payload({ memory: memoryBlock({ dreams: dreamsBlock({ recent: failed }) }) })))
-  await app.refreshObserve()
-  assert.deepEqual(within("observe-dreams", ".observe-legend-item").map(flat), ["正常 9 次", "失败 1 次"], "one failed run, one bar in the second series colour")
-  assert.match(
-    chartsJs,
-    /backgroundColor: failed\.map\(\(isFailed\) => \(isFailed \? seriesOf\(p, 1\) : seriesOf\(p, 0\)\)\)/,
-    "two series share this frame, so they take the first two series hues rather than two steps of ink",
-  )
+  assert.match(textOf("observe-ring"), /摘要 —/, "a count the reply lacks is a dash")
 })
 
 test("the queue block says how old its cache is, what the history weighs and offers a recompute", async () => {

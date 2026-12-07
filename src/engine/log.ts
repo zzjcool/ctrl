@@ -74,17 +74,11 @@ export interface DurablePaths {
 
   metaFile: (sessionId: string) => string
 
-  memory: string
-
-  memoryLog: string
-
-  memoryMeta: string
 }
 
 export function resolvePaths(home?: string): DurablePaths {
   const root = home ?? process.env.PI_DURABLE_HOME ?? join(homedir(), ".ctrl")
   const sessions = join(root, "sessions")
-  const memory = join(root, "memory")
 
   return {
     home: root,
@@ -92,9 +86,6 @@ export function resolvePaths(home?: string): DurablePaths {
     sessionDir: (sessionId) => join(sessions, sessionId),
     eventsFile: (sessionId) => join(sessions, sessionId, "events.jsonl"),
     metaFile: (sessionId) => join(sessions, sessionId, "meta.json"),
-    memory,
-    memoryLog: join(memory, "index.jsonl"),
-    memoryMeta: join(memory, "index.meta.json"),
   }
 }
 
@@ -1045,27 +1036,6 @@ function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): Session
   }
 }
 
-export function readMemories(paths: DurablePaths): MemoryEntry[] | undefined {
-  const handle = openStore(paths)
-  if (!handle) return undefined
-  try {
-    return handle.db.prepare(
-      "SELECT id, seq, ts, kind, text, tags_json, salience, superseded_by FROM memories ORDER BY seq, id",
-    ).all().map((row) => ({
-      id: String(row.id),
-      seq: Number(row.seq),
-      ts: String(row.ts),
-      kind: String(row.kind) as MemoryEntry["kind"],
-      text: String(row.text),
-      tags: JSON.parse(String(row.tags_json)) as string[],
-      salience: Number(row.salience),
-      ...(row.superseded_by === null ? {} : { supersededBy: String(row.superseded_by) }),
-    }))
-  } catch {
-    return undefined
-  }
-}
-
 export function syncEvent(paths: DurablePaths, sessionId: string, event: SessionEvent): void {
   const handle = openForSync(paths)
   if (!handle) return
@@ -1077,26 +1047,6 @@ export function syncEvent(paths: DurablePaths, sessionId: string, event: Session
   }
 }
 
-export function syncMemories(paths: DurablePaths, entries: MemoryEntry[]): void {
-  const handle = openForSync(paths)
-  if (!handle) return
-  try {
-    const statement = handle.db.prepare(
-      "INSERT INTO memories(id, seq, ts, kind, text, tags_json, salience, superseded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(id) DO UPDATE SET seq=excluded.seq, ts=excluded.ts, kind=excluded.kind, text=excluded.text, " +
-      "tags_json=excluded.tags_json, salience=excluded.salience, superseded_by=excluded.superseded_by",
-    )
-    handle.db.exec("BEGIN IMMEDIATE")
-    handle.db.exec("DELETE FROM memories")
-    for (const entry of entries) {
-      statement.run(entry.id, entry.seq, entry.ts, entry.kind, entry.text, JSON.stringify(entry.tags), entry.salience, entry.supersededBy ?? null)
-    }
-    handle.db.exec("COMMIT")
-    saveManifest(handle.db, paths, paths.memoryLog)
-  } catch {
-    try { handle.db.exec("ROLLBACK") } catch {  }
-  }
-}
 
 function initialize(db: SqlDatabase): void {
   db.exec(`
@@ -1109,10 +1059,7 @@ function initialize(db: SqlDatabase): void {
       session_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, ts TEXT NOT NULL,
       type TEXT NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY(session_id, seq)
     );
-    CREATE TABLE IF NOT EXISTS memories (
-      id TEXT PRIMARY KEY, seq INTEGER NOT NULL, ts TEXT NOT NULL, kind TEXT NOT NULL,
-      text TEXT NOT NULL, tags_json TEXT NOT NULL, salience REAL NOT NULL, superseded_by TEXT
-    );
+    DROP TABLE IF EXISTS memories;
     CREATE TABLE IF NOT EXISTS store_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
 }
@@ -1155,24 +1102,18 @@ function openForSync(paths: DurablePaths): StoreHandle | undefined {
   }
 }
 
-function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number; memories: number } {
+function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number } {
   bumpRebuildEpoch()
   const source = readSource(paths)
   const db = handle.db
   db.exec("BEGIN IMMEDIATE")
   try {
-    db.exec("DELETE FROM events; DELETE FROM sessions; DELETE FROM memories;")
+    db.exec("DELETE FROM events; DELETE FROM sessions;")
     const marks = storeArchiveMarks(db)
     for (const session of source.sessions) {
       const kept = session.events.filter((event) => !archivedAway(marks, session.sessionId, event.seq))
       for (const event of kept) writeEvent(db, session.sessionId, event)
       writeSessionMeta(db, session.sessionId, kept)
-    }
-    const statement = db.prepare(
-      "INSERT INTO memories(id, seq, ts, kind, text, tags_json, salience, superseded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    for (const entry of source.memoryEntries) {
-      statement.run(entry.id, entry.seq, entry.ts, entry.kind, entry.text, JSON.stringify(entry.tags), entry.salience, entry.supersededBy ?? null)
     }
     db.exec("COMMIT")
     db.prepare("INSERT INTO store_state(key, value) VALUES ('manifest', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
@@ -1181,14 +1122,12 @@ function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; 
     try { db.exec("ROLLBACK") } catch {  }
     throw error
   }
-  return { sessions: source.sessions.length, events: source.events, memories: source.memoryEntries.length }
+  return { sessions: source.sessions.length, events: source.events }
 }
 
 function readSource(paths: DurablePaths): {
   sessions: { sessionId: string; events: SessionEvent[] }[]
   events: number
-  memories: MemoryEntry[]
-  memoryEntries: MemoryEntry[]
 } {
   const sessions: { sessionId: string; events: SessionEvent[] }[] = []
   let eventCount = 0
@@ -1206,24 +1145,7 @@ function readSource(paths: DurablePaths): {
     sessions.push({ sessionId, events })
     eventCount += events.length
   }
-  const latestById = new Map<string, MemoryEntry>()
-  for (const value of readRecordsWithStats<unknown>(paths.memoryLog).records) {
-    if (isMemoryEntry(value)) latestById.set(value.id, value)
-  }
-  const memories = [...latestById.values()]
-    .sort((left, right) => left.seq - right.seq || left.id.localeCompare(right.id))
-    .map((entry, seq) => ({ ...entry, seq }))
-  return { sessions, events: eventCount, memories, memoryEntries: memories }
-}
-
-export function isMemoryEntry(value: unknown): value is MemoryEntry {
-  if (value === null || typeof value !== "object") return false
-  const entry = value as Partial<MemoryEntry>
-  return typeof entry.id === "string" && typeof entry.seq === "number" && typeof entry.ts === "string" &&
-    (entry.kind === "fact" || entry.kind === "preference" || entry.kind === "decision" || entry.kind === "event" ||
-      entry.kind === "skill" || entry.kind === "lesson") &&
-    typeof entry.text === "string" && Array.isArray(entry.tags) && entry.tags.every((tag) => typeof tag === "string") &&
-    typeof entry.salience === "number" && (entry.supersededBy === undefined || typeof entry.supersededBy === "string")
+  return { sessions, events: eventCount }
 }
 
 function seqOfRecord(event: { seq?: unknown }, slot: number): number {
@@ -1332,7 +1254,6 @@ function manifestFiles(paths: DurablePaths): Map<string, ManifestFile> {
     const file = paths.eventsFile(id)
     files.set(file, manifestStat(file))
   }
-  files.set(paths.memoryLog, manifestStat(paths.memoryLog))
   rememberManifest(key, { files, dirMtimeMs })
   return files
 }
@@ -1350,7 +1271,6 @@ function sourceManifest(paths: DurablePaths): string {
     const file = paths.eventsFile(id)
     files.set(file, manifestStat(file))
   }
-  files.set(paths.memoryLog, manifestStat(paths.memoryLog))
   rememberManifest(key, { files, dirMtimeMs })
   return serializeManifest(files)
 }
@@ -1358,7 +1278,6 @@ function sourceManifest(paths: DurablePaths): string {
 function saveManifest(db: SqlDatabase, paths: DurablePaths, touched?: string): void {
   const files = manifestFiles(paths)
   if (touched !== undefined) files.set(touched, manifestStat(touched))
-  else files.set(paths.memoryLog, manifestStat(paths.memoryLog))
   db.prepare("INSERT INTO store_state(key, value) VALUES ('manifest', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
     .run(serializeManifest(files))
 }

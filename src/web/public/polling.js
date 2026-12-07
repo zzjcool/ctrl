@@ -3,7 +3,6 @@ import { api, messageOf, request, setConnected, toast } from "./api.js"
 import { applyJobs } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
 import { syncRunPanel } from "./pending.js"
-import { renderDream } from "./workers.js"
 import { revealFlush } from "./reveal.js"
 import { scheduleStickToBottom } from "./scroll.js"
 import { state } from "./store.js"
@@ -40,7 +39,6 @@ export function refreshPanel(force) {
   void (async () => {
     try {
       applyAgent(await api(""))
-      renderDream()
       updateHead()
       updateEmpty()
       updateComposer()
@@ -63,14 +61,14 @@ function readMemories(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text : ""
     if (!id || !text.trim()) continue
-    const supersededBy = entry.supersededBy ?? entry.superseded_by ?? entry.superseded ?? null
     memories.push({
       id,
       text: text.trim(),
       kind: typeof entry.kind === "string" && entry.kind.trim() ? entry.kind.trim() : "note",
       createdAt: typeof entry.createdAt === "string" ? entry.createdAt : String(entry.created_at ?? ""),
       importance: numberOf(entry.importance),
-      superseded: Boolean(supersededBy),
+      state: typeof entry.state === "string" && entry.state.trim() !== "" ? entry.state.trim() : "raw",
+      pinned: entry.pinned === true,
     })
   }
   return memories
@@ -96,7 +94,7 @@ export async function refreshMemories() {
     renderMemories()
     return true
   } catch (error) {
-    state.memoriesError = messageOf(error)
+    state.memoriesError = `拉不到记忆：${messageOf(error)}`
     renderMemories()
     return false
   } finally {

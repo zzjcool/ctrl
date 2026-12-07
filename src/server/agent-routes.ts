@@ -20,7 +20,7 @@ import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { readAgentsMd } from "../memory/agents-md.ts"
 import { ASK_USER_TOOL_NAME } from "../memory/ask.ts"
-import { lastDreamAt, readProfile } from "../memory/dream.ts"
+import { readProfile } from "../memory/profile.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
@@ -319,7 +319,6 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     memory: {
       memories: db === undefined ? 0 : safeCount(() => liveMemoryCount(db)),
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
-      lastDreamAt: db === undefined ? null : (safeMeta(() => lastDreamAt(db)) ?? null),
     },
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
@@ -460,14 +459,6 @@ function describeSnapshot(ctx: AppContext): AgentSnapshot | undefined {
   const pool = ctx.snapshots
   if (pool === undefined) return readAgentSnapshotAt(ctx.agentHome, LOG_ID)
   return readAgentSnapshotWith(pool, ctx.agentHome, LOG_ID)
-}
-
-function safeMeta(read: () => string | undefined): string | undefined {
-  try {
-    return read()
-  } catch {
-    return undefined
-  }
 }
 
 export async function runTurn(

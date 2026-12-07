@@ -13,7 +13,7 @@ import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispat
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { createAskTool } from "../memory/ask.ts"
-import { createFocusListTool, createFocusSetTool, createSearchContextTool } from "../memory/tools.ts"
+import { createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
@@ -126,7 +126,8 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
         ]
       : []),
 
-    createSearchContextTool({ index: opts.memory, db: opts.memory.handle() }),
+    createSearchContextTool({ index: opts.memory }),
+    createMemoryPinTool({ db: opts.memory.handle() }),
     createFocusSetTool({
       db: opts.memory.handle(),
       agentHome: opts.agentHome,

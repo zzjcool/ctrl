@@ -4,7 +4,6 @@ import type { LiveJobsHandle } from "../jobs/attach.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import type { JobView } from "../jobs/store.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
-import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
@@ -52,7 +51,6 @@ export interface AppContext {
   scheduler?: Scheduler
   turns: TurnRegistry
   memory: MemoryIndex
-  dreams: DreamController
   agentMemory: AgentMemory
   selfEdit: SelfEditGate
   attachments: ImageAttachments

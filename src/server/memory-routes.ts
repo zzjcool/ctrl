@@ -4,8 +4,6 @@ import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
 import type { FocusJobRef } from "../jobs/store.ts"
-import { listDreamRuns, runDream, yieldToEventLoop } from "../memory/dream.ts"
-import type { DreamTrigger, DreamLlm, DreamResult } from "../memory/dream.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_DISPATCH_KINDS,
@@ -40,8 +38,8 @@ import type {
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
-import { addMemory, isMemoryKind, listMemories, tombstoneMemory } from "../memory/memories.ts"
-import type { MemoryRow } from "../memory/memories.ts"
+import { MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
+import type { MemoryRow, MemoryState } from "../memory/memories.ts"
 import {
   QUESTION_ANSWERED,
   QUESTION_NOTE_MAX,
@@ -69,7 +67,7 @@ import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 
-const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/dreams", "/api/dream", "/api/usage", "/api/sops"])
+const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops"])
 
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return (
@@ -90,14 +88,6 @@ export async function handleMemoryRoutes(
 ): Promise<void> {
   if (url.pathname === "/api/search") {
     handleSearch(response, ctx, url, method)
-    return
-  }
-  if (url.pathname === "/api/dreams") {
-    handleDreams(response, ctx, url, method)
-    return
-  }
-  if (url.pathname === "/api/dream") {
-    handleDream(response, ctx, method)
     return
   }
   if (url.pathname === "/api/usage") {
@@ -500,9 +490,18 @@ async function handleMemories(
   }
   if (method === "DELETE") {
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
-    const row = tombstoneMemory(db, id)
+    const row = deleteMemory(db, id)
     if (row === undefined) throw new HttpError(404, "memory not found")
-    sendJson(response, 200, { deleted: id })
+    sendJson(response, 200, { deleted: id, state: row.state })
+    return
+  }
+  if (method === "PATCH") {
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
+    const body = await readJson(request)
+    if (typeof body.pinned !== "boolean") throw new HttpError(400, "pinned must be a boolean")
+    const row = updateMemory(db, id, { pinned: body.pinned })
+    if (row === undefined) throw new HttpError(404, "memory not found")
+    sendJson(response, 200, { memory: memoryView(row) })
     return
   }
   methodNotAllowed(response, method)
@@ -519,13 +518,14 @@ async function handleMemoriesRoot(
     const query = (url.searchParams.get("query") ?? "").trim()
     const kind = (url.searchParams.get("kind") ?? "").trim()
     if (kind !== "" && !isMemoryKind(kind)) {
-      throw new HttpError(400, "kind must be fact, preference, decision, event, skill, or lesson")
+      throw new HttpError(400, `kind must be one of ${MEMORY_STATES.length > 0 ? "fact, preference, decision, event, skill, lesson" : "fact"}`)
     }
+    const state = memoryStateParam(url)
     const limit = intParam(url.searchParams.get("limit"))
     const rows = listMemories(db, {
       ...(query !== "" ? { query } : {}),
       ...(kind !== "" ? { kind } : {}),
-      includeSuperseded: url.searchParams.get("all") === "1",
+      ...(state.length > 0 ? { states: state } : {}),
       ...(limit !== undefined ? { limit } : {}),
     })
     sendJson(response, 200, { memories: rows.map(memoryView), count: rows.length })
@@ -550,34 +550,19 @@ async function handleMemoriesRoot(
       ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
       ...(typeof body.importance === "number" ? { importance: body.importance } : {}),
     })
-    sendJson(response, 201, {
-      memory: memoryView(written.memory),
-      ...(written.supersededIds !== undefined ? { supersededIds: written.supersededIds } : {}),
-    })
+    sendJson(response, 201, { memory: memoryView(written.memory), created: written.created })
     return
   }
   methodNotAllowed(response, method)
 }
 
-function handleDreams(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
-  if (method !== "GET") {
-    methodNotAllowed(response, method)
-    return
-  }
-  const db = requireMemoryDb(ctx)
-  const limit = intParam(url.searchParams.get("limit"))
-  sendJson(response, 200, { runs: listDreamRuns(db, limit !== undefined ? { limit } : {}) })
-}
-
-function handleDream(response: ServerResponse, ctx: AppContext, method: string): void {
-  if (method !== "POST") {
-    methodNotAllowed(response, method)
-    return
-  }
-  requireMemoryDb(ctx)
-  if (ctx.dreams.running) throw new HttpError(409, "a dream is already running")
-  void ctx.dreams.start(true)
-  sendJson(response, 202, { started: true })
+function memoryStateParam(url: URL): readonly MemoryState[] {
+  const raw = (url.searchParams.get("state") ?? "").trim()
+  if (raw === "") return url.searchParams.get("all") === "1" ? [] : ["raw", "live"]
+  if (raw === "all") return []
+  const state = isMemoryState(raw) ? raw : undefined
+  if (state === undefined) throw new HttpError(400, `state must be one of ${MEMORY_STATES.join(", ")} or all`)
+  return [state]
 }
 
 function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
@@ -677,10 +662,12 @@ function memoryView(row: MemoryRow): Record<string, unknown> {
     text: row.text,
     tags: row.tags,
     importance: row.importance,
-    confidence: row.confidence,
+    state: row.state,
+    pinned: row.pinned,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    ...(row.supersededBy !== undefined ? { supersededBy: row.supersededBy } : {}),
+    ...(row.intoId !== undefined ? { intoId: row.intoId } : {}),
+    ...(row.reason !== undefined ? { reason: row.reason } : {}),
     ...(row.sourceFrom !== undefined ? { sourceFrom: row.sourceFrom } : {}),
     ...(row.sourceTo !== undefined ? { sourceTo: row.sourceTo } : {}),
   }
@@ -690,38 +677,4 @@ function requireMemoryDb(ctx: AppContext): DatabaseSync {
   const db = ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, `memory database unavailable${ctx.memory.error !== undefined ? `: ${ctx.memory.error}` : ""}`)
   return db
-}
-
-export async function dreamOnce(ctx: AppContext, trigger: DreamTrigger = { force: false }): Promise<DreamResult> {
-  const db = requireMemoryDb(ctx)
-  try {
-    ctx.memory.importEvents()
-  } catch {
-
-  }
-  const log = openSession(LOG_ID, { home: ctx.agentHome })
-  const meta = log.meta()
-  await yieldToEventLoop()
-  const model = meta.model !== "" ? meta.model : ctx.defaultModel
-  const llm: DreamLlm = {
-    complete: async (request) => {
-      const client = ctx.createLlm(model, "dream")
-      return await client.complete(request)
-    },
-  }
-
-  const result = await runDream({
-    db,
-    agentHome: ctx.agentHome,
-    incremental: true,
-    llm,
-    ...(trigger.force ? { force: true } : {}),
-  })
-  try {
-    distillSopsFromLessons(db)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    process.stderr.write(`ctrl: could not refresh the project SOPs: ${message}\n`)
-  }
-  return result
 }

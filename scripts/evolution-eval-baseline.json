@@ -1,12 +1,6 @@
 {
   "version": 1,
   "generatedAt": "2026-11-30T08:28:23.155Z",
-  "recall": {
-    "mode": "builtin",
-    "total": 6,
-    "passed": 6,
-    "rate": 1
-  },
   "workflow": {
     "total": 7,
     "passed": 7,

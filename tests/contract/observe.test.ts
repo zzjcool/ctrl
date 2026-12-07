@@ -153,7 +153,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "worktreesBytes",
   ])
 
-  assert.equal(reply.json.verdict.items.length, 7)
+  assert.equal(reply.json.verdict.items.length, 5)
   assert.equal(["ok", "warn", "fail"].includes(reply.json.verdict.level), true)
   const worktrees = reply.json.verdict.items.find((item: any) => item.metric === "git.worktrees")
   assert.equal(worktrees.value, null, "a pending source has no number")
@@ -164,7 +164,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
   assert.equal(reply.json.scheduler.heartbeat.lastTickAt, null)
   assert.equal(typeof reply.json.latency.eventReads.uptimeMs, "number")
   assert.equal(reply.json.memory.memories, 0)
-  assert.equal(reply.json.memory.dreams.totalRuns, 0)
+  assert.equal(reply.json.memory.neverRecalled, 0)
 })
 
 test("a fresh request pays for the expensive part once and the next call reuses it", async () => {
@@ -333,20 +333,7 @@ const SECTION_SHAPES: Shape[] = [
   { path: "latency.eventReads.hit", keys: ["ms", "reads", "rows", "sqlMs"] },
   {
     path: "memory",
-    keys: [
-      "dreams",
-      "edges",
-      "embeddings",
-      "lastDreamAt",
-      "memories",
-      "neverRecalled",
-      "neverRecalledRatio",
-      "summaries",
-    ],
-  },
-  {
-    path: "memory.dreams",
-    keys: ["batchScale", "consecutiveFailures", "failedRuns", "failureRate", "recent", "retryAfter", "totalRuns"],
+    keys: ["edges", "memories", "neverRecalled", "neverRecalledRatio", "summaries"],
   },
   {
     path: "queue",

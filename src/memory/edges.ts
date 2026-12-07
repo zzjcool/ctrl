@@ -95,7 +95,7 @@ export function getRelatedMemories(
   const limit = Math.max(1, Math.min(Math.trunc(opts.limit ?? MAX_RELATED_MEMORIES), MAX_RELATED_MEMORIES))
   const placeholders = seeds.map(() => "?").join(", ")
   const sql =
-    "SELECT * FROM memories WHERE superseded_by IS NULL AND id NOT IN (" +
+    "SELECT * FROM memories WHERE state IN ('raw', 'live') AND id NOT IN (" +
     placeholders +
     ") AND id IN (SELECT to_id FROM memory_edges WHERE from_id IN (" +
     placeholders +

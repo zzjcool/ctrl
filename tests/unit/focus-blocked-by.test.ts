@@ -334,9 +334,9 @@ test("migrating the real memory database twice adds the columns and keeps every 
       const first = focusColumns(db)
       assert.equal(first.has("blocked_by"), true)
       assert.equal(first.has("attempts"), false, "the always-zero attempts column is never added back")
-      assert.equal(schemaVersion(db), 10)
+      assert.equal(schemaVersion(db), 11)
       assert.equal(focusRowCount(db), copy.rows)
-      assert.equal(SCHEMA_VERSION, 10)
+      assert.equal(SCHEMA_VERSION, 11)
       assert.deepEqual(
         db.prepare(`SELECT ${FOCUS_V6_COLUMNS} FROM focus ORDER BY updated_at DESC, id ASC LIMIT 1`).get(),
         copy.newest,
@@ -347,7 +347,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
       const second = focusColumns(db)
       assert.equal(second.has("blocked_by"), true)
       assert.equal(second.has("attempts"), false)
-      assert.equal(schemaVersion(db), 10)
+      assert.equal(schemaVersion(db), 11)
       assert.equal(focusRowCount(db), copy.rows)
       assert.deepEqual(
         db.prepare(`SELECT ${FOCUS_V6_COLUMNS} FROM focus ORDER BY updated_at DESC, id ASC LIMIT 1`).get(),
@@ -359,7 +359,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
 
     const reopened = openMemoryDb(copy.file)
     try {
-      assert.equal(schemaVersion(reopened), 10)
+      assert.equal(schemaVersion(reopened), 11)
       assert.equal(focusRowCount(reopened), copy.rows)
       assert.equal(focusColumns(reopened).has("blocked_by"), true)
       assert.equal(focusColumns(reopened).has("attempts"), false)

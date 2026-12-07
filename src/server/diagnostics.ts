@@ -3,7 +3,6 @@ import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
-import { dreamFailureState } from "../memory/dream.ts"
 import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
 import type { MergeAuditCounts } from "../memory/merge-audit.ts"
 import { listPendingEdits } from "../memory/pending-edits.ts"
@@ -70,9 +69,6 @@ export interface DreamStats {
   totalRuns: number
   failedRuns: number
   failureRate: number
-  consecutiveFailures: number
-  retryAfter: string | null
-  batchScale: number
 }
 
 export type DiagnosticsMergeAudit = ({ ok: true } & MergeAuditCounts) | { ok: false; error: string }
@@ -249,20 +245,10 @@ export function readDreams(db: DatabaseSync, windowStart: string): DreamStats {
   for (const row of rows) {
     if (typeof row.error === "string" && row.error.trim() !== "") failedRuns += 1
   }
-  let failure = { count: 0, scale: 1, retryAfter: undefined as string | undefined }
-  try {
-    const state = dreamFailureState(db)
-    failure = { count: state.count, scale: state.scale, retryAfter: state.retryAfter }
-  } catch {
-
-  }
   return {
     totalRuns: rows.length,
     failedRuns,
     failureRate: rate(failedRuns, rows.length),
-    consecutiveFailures: failure.count,
-    retryAfter: failure.retryAfter ?? null,
-    batchScale: failure.scale,
   }
 }
 
