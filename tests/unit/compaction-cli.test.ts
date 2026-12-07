@@ -176,6 +176,35 @@ test("an unknown agent is refused before anything is opened", async () => {
   assert.match(lines.err.join("\n"), /no agent ghost in /u)
 })
 
+test("a claim another process holds refuses the CLI run with a readable reason", async () => {
+  const fixtureUnderTest = await fixture()
+  try {
+    const held = openMemoryDb(memoryDbPath(fixtureUnderTest.home))
+    try {
+      held
+        .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_claim', ?)")
+        .run(JSON.stringify({ token: "claim-elsewhere", pid: 777, startedAt: new Date().toISOString() }))
+    } finally {
+      held.close()
+    }
+    const lines = recorder()
+    const exit = await runCompactionCommand({
+      root: fixtureUnderTest.root,
+      agent: "cli",
+      force: true,
+      json: false,
+      env: cliEnv(fixtureUnderTest.url),
+      out: lines.outFn,
+      err: lines.errFn,
+    })
+    assert.equal(exit, 1)
+    assert.match(lines.err.join("\n"), /compaction did not run: another compaction is running: pid 777/u)
+    assert.equal(lines.out.length, 0)
+  } finally {
+    await fixtureUnderTest.close()
+  }
+})
+
 test("a run that the model breaks ends non-zero with a readable reason", async () => {
   const fixtureUnderTest = await fixture()
   try {

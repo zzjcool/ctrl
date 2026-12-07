@@ -59,21 +59,29 @@ export async function startCompactionRun(request: CompactionRunRequest): Promise
   const claimed = claimCompaction(request.db, { now, ...(request.pid === undefined ? {} : { pid: request.pid }) })
   if (!claimed.ok) return { ok: false, kind: "claimed", reason: claimed.reason }
   const task = registerTask(COMPACTION_TASK_NAME)
-  const promise = runCompaction({
-    db: request.db,
-    llm: request.llm(),
-    home: request.home,
-    now: request.now,
-    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-    ...(request.model === undefined ? {} : { model: request.model }),
-    ...(request.signal === undefined ? {} : { signal: request.signal }),
-  })
+  let promise: Promise<CompactionRunSummary>
+  try {
+    promise = runCompaction({
+      db: request.db,
+      llm: request.llm(),
+      home: request.home,
+      now: request.now,
+      ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+      ...(request.model === undefined ? {} : { model: request.model }),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    })
+  } catch (error) {
+    noteEscapedFailure(request.db, now, `the compaction model could not be built: ${errorMessage(error)}`)
+    releaseCompactionClaim(request.db, claimed.claim.token)
+    task.unregister()
+    return { ok: false, kind: "failed", reason: `the compaction model could not be built: ${errorMessage(error)}` }
+  }
   inFlight.set(request.home, promise)
   try {
     const summary = await promise
     return { ok: true, summary, joined: false, status: readCompactionStatus(request.db, now) }
   } catch (error) {
-    noteEscapedFailure(request.db, now)
+    noteEscapedFailure(request.db, now, `the compaction run could not finish: ${errorMessage(error)}`)
     return { ok: false, kind: "failed", reason: `the compaction run could not finish: ${errorMessage(error)}` }
   } finally {
     releaseCompactionClaim(request.db, claimed.claim.token)
@@ -97,10 +105,11 @@ function gateRefusal(request: CompactionRunRequest, now: Date): CompactionStart 
   return { ok: false, kind: "not-due", reason: compactionGateNote(gate), ...(retry === undefined ? {} : { retryAt: retry }) }
 }
 
-function noteEscapedFailure(db: DatabaseSync, now: Date): void {
+function noteEscapedFailure(db: DatabaseSync, now: Date, reason: string): void {
   try {
     recordCompactionFailure(db, now)
   } catch (error) {
     process.stderr.write(`ctrl: could not record the compaction failure: ${errorMessage(error)}\n`)
   }
+  process.stderr.write(`ctrl: ${reason}\n`)
 }

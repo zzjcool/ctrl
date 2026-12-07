@@ -909,6 +909,13 @@ test("memory states the active rows and how many of them are still raw", async (
   assert.match(textOf("observe-ring"), /退避到/)
   assert.match(textOf("observe-ring"), /上次压缩 —/, "a library that never ran a pass says so instead of inventing one")
 
+  await paint({
+    memory: memoryBlock({
+      compaction: { ...(memoryBlock().compaction as Record<string, unknown>), running: true, claim: { pid: 4242, startedAt: "2026-05-01T06:30:00.000Z" } },
+    }),
+  })
+  assert.match(textOf("observe-ring"), /进行中 pid 4242/, "a pass that is running shows the process that claimed it")
+
   respondWith(() => reply(payload({ memory: { memories: 10, raw: 0, edges: 0, summaries: null } })))
   await app.refreshObserve()
   assert.match(textOf("observe-ring"), /未整理 0/, "a measured zero is not a dash")

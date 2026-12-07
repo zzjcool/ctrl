@@ -179,6 +179,31 @@ test("a failing model backs off, five failures raise needs_attention, and a succ
   }
 })
 
+test("a model that cannot even be built fails the attempt without leaking its claim", async () => {
+  const fixture = newFixture("ctrl-compaction-runner-")
+  try {
+    seedTexts(fixture, TEXTS)
+    const broken = await startCompactionRun({
+      db: fixture.db,
+      llm: () => {
+        throw new Error("Missing API key: set PI_DURABLE_API_KEY or configure auth.json")
+      },
+      home: fixture.home,
+      force: true,
+    })
+    assert.equal(broken.ok, false)
+    if (broken.ok) return
+    assert.equal(broken.kind, "failed")
+    assert.match(broken.reason, /could not be built: Missing API key/u)
+    assert.equal(readCompactionClaim(fixture.db), undefined, "a claim is never left behind")
+    assert.deepEqual(activeTaskNames(), [])
+    assert.equal(compactionFailureCount(fixture.db), 1, "a config-level failure also backs off instead of retrying every tick")
+    assert.equal(runRows(fixture), 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
 test("automatic compaction stays off when the idle setting is zero", async () => {
   const fixture = newFixture("ctrl-compaction-runner-")
   try {

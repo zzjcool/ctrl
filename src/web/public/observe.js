@@ -547,6 +547,10 @@ function compactionParts(memory) {
     { label: "连续失败", value: countText(compaction.failures) },
     { label: "需要处理", value: compaction.needsAttention ? "是" : "否" },
   ]
+  if (compaction.running === true) {
+    const pid = compaction.claim === null || compaction.claim.pid === null ? DASH : String(compaction.claim.pid)
+    pairs.push({ label: "进行中", value: `pid ${pid}` })
+  }
   if (compaction.retryAfter !== null) pairs.push({ label: "退避到", value: stampText(compaction.retryAfter) })
   return [sayLine(pairs)]
 }

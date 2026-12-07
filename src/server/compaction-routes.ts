@@ -48,8 +48,14 @@ function respondStarted(response: ServerResponse, started: CompactionStart): voi
   if (!started.ok) {
     throw new HttpError(started.kind === "failed" ? 502 : 409, started.reason)
   }
+  const status = started.status
   if (started.summary.stopped === "failed") {
-    throw new HttpError(502, `compaction failed: ${started.summary.error ?? "the run recorded no reason"}`)
+    sendJson(response, 502, {
+      error: `compaction failed: ${started.summary.error ?? "the run recorded no reason"}`,
+      summary: started.summary,
+      status,
+    })
+    return
   }
-  sendJson(response, 200, { ...started.summary, status: started.status })
+  sendJson(response, 200, { ...started.summary, status })
 }
