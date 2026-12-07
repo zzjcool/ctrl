@@ -35,6 +35,7 @@ import type { TurnPhase } from "../server/turn-phase.ts"
 import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { executeTool, toLlmTools } from "./tools.ts"
+import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
 import type {
@@ -46,7 +47,7 @@ import type {
   LlmResponse,
   LlmToolCall,
   MemoryEntry,
-  MemoryKind,
+  RememberInput,
   SessionEvent,
   ToolCall,
   ToolContext,
@@ -69,7 +70,8 @@ export type SessionSink = Pick<
 > & { contextEvents?: () => { events: SessionEvent[] } }
 
 export interface AgentMemory {
-  remember(input: { kind: MemoryKind; text: string; tags?: string[]; salience?: number }): MemoryEntry
+  remember(input: RememberInput): MemoryEntry
+  setSources?(id: string, sourceFrom: number, sourceTo: number): MemoryEntry | undefined
 }
 
 export interface AgentRunOptions {
@@ -194,7 +196,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
   )
   pendingWrites.push({ seq: userEvent.seq, role: "user" })
-  const toolContext = buildToolContext(opts, session, memoriesWritten)
+  const toolContext = buildToolContext(opts, session, memoriesWritten, userEvent.seq)
   const budget = compactionBudgetFor(opts.llm.model, getIntSetting("compactionReserveTokens"))
   const settingsManager = SettingsManager.inMemory({
     compaction: {
@@ -1121,7 +1123,7 @@ function toParts(content: readonly { type: string; text?: string; data?: string;
   return parts
 }
 
-function buildToolContext(opts: DurableAgentRunOptions, session: SessionSink, written: string[]): ToolContext {
+function buildToolContext(opts: DurableAgentRunOptions, session: SessionSink, written: string[], turnSeq: number): ToolContext {
   const context: ToolContext = {
     cwd: opts.cwd ?? process.cwd(),
     allowBash: opts.allowBash === true,
@@ -1130,12 +1132,7 @@ function buildToolContext(opts: DurableAgentRunOptions, session: SessionSink, wr
   }
   const memory = opts.memory
   if (memory === undefined) return context
-  context.remember = (input) => {
-    const entry = memory.remember(input)
-    written.push(entry.id)
-    session.appendMemoryWrite({ memoryId: entry.id, kind: entry.kind, text: entry.text })
-    return entry
-  }
+  context.remember = rememberWrite({ memory, session, turnSeq, written })
   return context
 }
 

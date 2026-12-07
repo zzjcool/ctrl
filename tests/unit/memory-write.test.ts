@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
+import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
+import { buildTools } from "../../src/engine/durable.ts"
+import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
+  MAX_MEMORY_TAGS,
   MAX_MEMORY_TEXT,
   addMemory,
   countMemories,
@@ -10,10 +14,9 @@ import {
   getMemory,
   isActiveMemory,
   listMemories,
-  memoryBody,
   setMemoryState,
 } from "../../src/memory/memories.ts"
-import { memoryHash } from "../../src/memory/memory-text.ts"
+import { memoryBody, memoryHash } from "../../src/memory/memory-text.ts"
 
 function fresh(): DatabaseSync {
   return openMemoryDb(":memory:")
@@ -220,6 +223,189 @@ test("an unknown kind falls back to fact instead of being stored verbatim", () =
     const precious = addMemory(db, { text: "a decision", kind: "decision", importance: 4 }).memory
     assert.equal(precious.kind, "decision")
     assert.equal(precious.importance, 1, "importance is clamped into 0..1")
+  } finally {
+    db.close()
+  }
+})
+
+function rememberTool(): ToolSpec {
+  const tool = buildTools().find((entry) => entry.name === "remember")
+  assert.ok(tool !== undefined, "the engine ships a remember tool")
+  return tool
+}
+
+function toolContext(remember: ToolContext["remember"]): ToolContext {
+  return { cwd: "/w", allowBash: false, timeoutMs: 1_000, maxOutputChars: 8_000, ...(remember ? { remember } : {}) }
+}
+
+function wire(db: DatabaseSync): { tool: ToolSpec; ctx: ToolContext; calls: () => number } {
+  const memory = createSqliteAgentMemory({ db })
+  let calls = 0
+  const ctx = toolContext((input) => {
+    calls += 1
+    return memory.remember(input)
+  })
+  return { tool: rememberTool(), ctx, calls: () => calls }
+}
+
+test("a text past the ceiling is clipped to MAX_MEMORY_TEXT and still stored", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const long = "长".repeat(MAX_MEMORY_TEXT + 40)
+    const result = await wired.tool.execute({ kind: "fact", text: long }, wired.ctx)
+    assert.equal(result.ok, true, result.output)
+    const stored = listMemories(db)[0]
+    assert.equal(stored?.text.length, MAX_MEMORY_TEXT, "the row holds the ceiling, not the whole wall")
+    assert.equal(stored?.text, "长".repeat(MAX_MEMORY_TEXT))
+    assert.equal(String(JSON.parse(result.output).text).length, MAX_MEMORY_TEXT, "the tool reports what landed")
+  } finally {
+    db.close()
+  }
+})
+
+test("an empty or whitespace-only text is refused by the tool before the store is reached", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    for (const text of ["", "   ", "\n\t "]) {
+      const result = await wired.tool.execute({ kind: "fact", text }, wired.ctx)
+      assert.equal(result.ok, false, `"${text}" is not a memory`)
+      assert.match(result.output, /an empty memory is not stored/u)
+    }
+    assert.equal(wired.calls(), 0, "the store was never called")
+    assert.equal(countMemories(db, []), 0, "nothing was written")
+  } finally {
+    db.close()
+  }
+})
+
+test("a text that is not a string is refused at the tool", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const result = await wired.tool.execute({ kind: "fact", text: 42 }, wired.ctx)
+    assert.equal(result.ok, false)
+    assert.match(result.output, /valid kind and text/u)
+    assert.equal(wired.calls(), 0)
+  } finally {
+    db.close()
+  }
+})
+
+test("tags that are not an array of strings are dropped, and the cleaned ones keep their order", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const asCsv = await wired.tool.execute({ kind: "fact", text: "tags sent as a csv", tags: "a,b" }, wired.ctx)
+    assert.equal(asCsv.ok, true, asCsv.output)
+    assert.deepEqual(listMemories(db, { query: "tags sent as a csv" })[0]?.tags, [], "a bare string is not a tag list")
+
+    const mixed = await wired.tool.execute({ kind: "fact", text: "tags sent with a number", tags: ["a", 3] }, wired.ctx)
+    assert.equal(mixed.ok, true, mixed.output)
+    assert.deepEqual(listMemories(db, { query: "tags sent with a number" })[0]?.tags, [], "one bad element drops the list")
+
+    const dirty = await wired.tool.execute(
+      { kind: "fact", text: "tags sent with blanks and repeats", tags: ["  ", "b", "b", " a "] },
+      wired.ctx,
+    )
+    assert.equal(dirty.ok, true, dirty.output)
+    assert.deepEqual(listMemories(db, { query: "tags sent with blanks" })[0]?.tags, ["b", "a"], "trimmed, deduped, in order")
+  } finally {
+    db.close()
+  }
+})
+
+test("more than twelve tags are cut to twelve through the tool as well", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const tags = Array.from({ length: 20 }, (_, index) => `t${index}`)
+    const result = await wired.tool.execute({ kind: "fact", text: "a very tagged memory", tags }, wired.ctx)
+    assert.equal(result.ok, true, result.output)
+    const row = listMemories(db)[0]
+    assert.equal(MAX_MEMORY_TAGS, 12)
+    assert.deepEqual(row?.tags, tags.slice(0, MAX_MEMORY_TAGS))
+  } finally {
+    db.close()
+  }
+})
+
+test("an illegal kind is refused at the tool, while the store falls back to fact", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const refused = await wired.tool.execute({ kind: "banana", text: "not a kind" }, wired.ctx)
+    assert.equal(refused.ok, false)
+    assert.match(refused.output, /valid kind and text/u)
+    assert.equal(wired.calls(), 0, "the tool refuses before the store decides")
+    assert.equal(countMemories(db, []), 0)
+    assert.equal(addMemory(db, { text: "the store is lenient on purpose", kind: "banana" }).memory.kind, "fact")
+  } finally {
+    db.close()
+  }
+})
+
+test("salience lands on importance, clamped into 0..1 and defaulted when absent", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const cases: Array<[Record<string, unknown>, number]> = [
+      [{ salience: 2 }, 1],
+      [{ salience: -3 }, 0],
+      [{ salience: 0.4 }, 0.4],
+      [{ salience: "0.9" }, 0.5],
+      [{}, 0.5],
+    ]
+    for (const [index, [extra, expected]] of cases.entries()) {
+      const text = `salience case ${index}`
+      const result = await wired.tool.execute({ kind: "fact", text, ...extra }, wired.ctx)
+      assert.equal(result.ok, true, result.output)
+      assert.equal(listMemories(db, { query: text })[0]?.importance, expected, text)
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("near-identical texts become two rows: the write path has no approximate dedupe", async () => {
+  const db = fresh()
+  try {
+    const memory = createSqliteAgentMemory({ db })
+    const left = memory.remember({ kind: "lesson", text: "灰发部署只在夜间窗口，白天不切流量" })
+    const right = memory.remember({ kind: "lesson", text: "灰发部署只在夜间窗口，白天也别切流量" })
+    assert.notEqual(right.id, left.id, "one changed character is a different memory")
+    assert.equal(countMemories(db), 2, "both rows are active")
+    assert.equal(getMemory(db, left.id)?.text, "灰发部署只在夜间窗口，白天不切流量")
+    assert.equal(getMemory(db, right.id)?.text, "灰发部署只在夜间窗口，白天也别切流量")
+  } finally {
+    db.close()
+  }
+})
+
+test("a repeated write refreshes the updated stamp and keeps the created one", () => {
+  const db = fresh()
+  try {
+    const first = addMemory(db, { text: "the same sentence twice", now: new Date("2026-01-01T00:00:00.000Z") })
+    const second = addMemory(db, { text: "the same sentence twice", tags: ["b"], now: new Date("2026-02-02T00:00:00.000Z") })
+    assert.equal(second.created, false)
+    const row = getMemory(db, first.memory.id)
+    assert.equal(row?.createdAt, "2026-01-01T00:00:00.000Z")
+    assert.equal(row?.updatedAt, "2026-02-02T00:00:00.000Z")
+    assert.deepEqual(row?.tags, ["b"])
+  } finally {
+    db.close()
+  }
+})
+
+test("the count-claim gate still refuses an unsupported count before the store sees it", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const refused = await wired.tool.execute({ kind: "fact", text: "这里有 5 条规则钉住端口分配" }, wired.ctx)
+    assert.equal(refused.ok, false)
+    assert.match(refused.output, /quote the assertion as/u)
+    assert.equal(wired.calls(), 0, "a bare count never becomes a memory")
   } finally {
     db.close()
   }

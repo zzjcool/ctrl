@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
-import { ensureMemoryIndex } from "./memories.ts"
+import { dedupeActiveHashes, ensureMemoryIndex } from "./memories.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -37,6 +37,10 @@ CREATE INDEX IF NOT EXISTS memories_state_kind_created ON memories(state, kind, 
 CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash);
 CREATE INDEX IF NOT EXISTS memories_into ON memories(into_id);
 `
+
+export const MEMORIES_ACTIVE_HASH_INDEX =
+  "CREATE UNIQUE INDEX IF NOT EXISTS memories_active_hash ON memories(normalized_hash) " +
+  "WHERE state IN ('raw', 'live') AND normalized_hash <> ''"
 
 export const MEMORY_OPS_DDL = `
 CREATE TABLE IF NOT EXISTS memory_ops (
@@ -329,6 +333,7 @@ export function migrate(db: DatabaseSync, file?: string): void {
   ensureMemoryOpsTable(db)
   ensureCompactionRunsTable(db)
   migrateMemoriesV11(db, file)
+  ensureActiveHashIndex(db)
   ensureMemoryEdgesTable(db)
   dropMemoryEmbeddingsTable(db)
   dropDreamRunsTable(db)
@@ -457,6 +462,14 @@ export function migrateMemoriesV11(db: DatabaseSync, file?: string): void {
     }
     throw error
   }
+}
+
+export function ensureActiveHashIndex(db: DatabaseSync): void {
+  const present = db
+    .prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'index' AND name = 'memories_active_hash'")
+    .get()
+  if (present === undefined) dedupeActiveHashes(db)
+  db.exec(MEMORIES_ACTIVE_HASH_INDEX)
 }
 
 function backupPreV11Memories(db: DatabaseSync, file: string | undefined): void {

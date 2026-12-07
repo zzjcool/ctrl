@@ -1,7 +1,16 @@
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../server/slow-op.ts"
 import { clipChars, errorMessage, isRecord } from "./events.ts"
-import { memoryHash, normalizeMemoryText } from "./memory-text.ts"
+import { reindexMemory, unindexMemory } from "./memory-index.ts"
+import { memoryHash, normalizeMemoryText, parseTags } from "./memory-text.ts"
+
+export {
+  META_MEMORIES_FTS_DIRTY,
+  ensureMemoryIndex,
+  rebuildMemoryIndex,
+  reindexMemory,
+  unindexMemory,
+} from "./memory-index.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
@@ -20,8 +29,6 @@ export const MAX_MEMORY_LIMIT = 100
 export const MAX_MEMORY_TAGS = 12
 
 export const PROTECTED_IMPORTANCE = 0.9
-
-export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
 export interface MemoryReason {
   op: string
@@ -63,6 +70,21 @@ export interface AddMemoryResult {
   created: boolean
 }
 
+interface MergeInput {
+  tags: string[]
+  importance: number
+  seqs: number[]
+  stamp: string
+}
+
+interface InsertInput {
+  id: string
+  kind: string
+  text: string
+  hash: string
+  merge: MergeInput
+}
+
 export interface ListMemoriesOptions {
   states?: readonly MemoryState[]
   state?: string
@@ -73,10 +95,6 @@ export interface ListMemoriesOptions {
 }
 
 export interface MemoryPatch {
-  text?: string
-  tags?: string[]
-  importance?: number
-  kind?: string
   pinned?: boolean
 }
 
@@ -121,52 +139,66 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
   const text = clipChars(String(input.text ?? "").trim(), MAX_MEMORY_TEXT)
   if (text === "") throw new Error("memory text must be a non-empty string")
   const now = input.now ?? new Date()
-  const stamp = now.toISOString()
-  const kind = isMemoryKind(input.kind) ? input.kind : DEFAULT_MEMORY_KIND
-  const tags = cleanTags(input.tags)
-  const importance = clamp01(input.importance, DEFAULT_IMPORTANCE)
-  const seqs = cleanSeqs(input.sourceSeqs)
+  const merge: MergeInput = {
+    tags: cleanTags(input.tags),
+    importance: clamp01(input.importance, DEFAULT_IMPORTANCE),
+    seqs: cleanSeqs(input.sourceSeqs),
+    stamp: now.toISOString(),
+  }
   const hash = memoryHash(text)
   const duplicate = findActiveDuplicate(db, hash)
-  if (duplicate !== undefined) {
-    const mergedTags = cleanTags([...duplicate.tags, ...tags])
-    const mergedImportance = Math.max(duplicate.importance, importance)
-    const mergedFrom = minSeq(duplicate.sourceFrom, seqs[0])
-    const mergedTo = maxSeq(duplicate.sourceTo, seqs[1])
-    db.prepare(
-      "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ? WHERE id = ?",
-    ).run(
-      JSON.stringify(mergedTags),
-      mergedImportance,
-      stamp,
-      mergedFrom ?? null,
-      mergedTo ?? null,
-      duplicate.id,
-    )
-    reindexMemory(db, duplicate.id, { text: duplicate.text, tags: duplicate.tags })
-    return { memory: getMemory(db, duplicate.id) ?? duplicate, created: false }
-  }
+  if (duplicate !== undefined) return absorbMemory(db, duplicate, merge)
   const requestedId = typeof input.id === "string" ? input.id.trim() : ""
   const id = requestedId !== "" ? requestedId : newMemoryId(now)
+  try {
+    return insertMemory(db, { id, kind: isMemoryKind(input.kind) ? input.kind : DEFAULT_MEMORY_KIND, text, hash, merge })
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+    const raced = findActiveDuplicate(db, hash)
+    if (raced === undefined) throw error
+    return absorbMemory(db, raced, merge)
+  }
+}
+
+function insertMemory(db: DatabaseSync, input: InsertInput): AddMemoryResult {
+  const { id, hash, merge } = input
   db.prepare(
     "INSERT INTO memories(id, kind, text, tags, importance, state, into_id, reason, source_from, source_to, " +
       "normalized_hash, pinned, created_at, updated_at, access_count, last_recalled_at) " +
       "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, ?, ?, 0, NULL)",
   ).run(
     id,
-    kind,
-    text,
-    JSON.stringify(tags),
-    importance,
+    input.kind,
+    input.text,
+    JSON.stringify(merge.tags),
+    merge.importance,
     DEFAULT_MEMORY_STATE,
-    seqs[0] ?? null,
-    seqs[1] ?? null,
+    merge.seqs[0] ?? null,
+    merge.seqs[1] ?? null,
     hash,
-    stamp,
-    stamp,
+    merge.stamp,
+    merge.stamp,
   )
   reindexMemory(db, id)
   return { memory: getMemory(db, id) as MemoryRow, created: true }
+}
+
+function absorbMemory(db: DatabaseSync, duplicate: MemoryRow, merge: MergeInput): AddMemoryResult {
+  const mergedTags = cleanTags([...duplicate.tags, ...merge.tags])
+  const mergedImportance = Math.max(duplicate.importance, merge.importance)
+  const mergedFrom = minSeq(duplicate.sourceFrom, merge.seqs[0])
+  const mergedTo = maxSeq(duplicate.sourceTo, merge.seqs[1])
+  db.prepare(
+    "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ? WHERE id = ?",
+  ).run(JSON.stringify(mergedTags), mergedImportance, merge.stamp, mergedFrom ?? null, mergedTo ?? null, duplicate.id)
+  reindexMemory(db, duplicate.id, { text: duplicate.text, tags: duplicate.tags })
+  return { memory: getMemory(db, duplicate.id) ?? duplicate, created: false }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  if (errorMessage(error).toLowerCase().includes("unique constraint failed")) return true
+  const code = error instanceof Error ? String((error as { code?: unknown }).code ?? "") : ""
+  return code.includes("CONSTRAINT")
 }
 
 export function getMemory(db: DatabaseSync, id: string): MemoryRow | undefined {
@@ -226,18 +258,83 @@ export function updateMemory(
 ): MemoryRow | undefined {
   const existing = getMemory(db, id)
   if (existing === undefined || existing.state === "deleted") return undefined
-  const text = patch.text === undefined ? existing.text : clipChars(patch.text.trim(), MAX_MEMORY_TEXT)
-  if (text === "") throw new Error("memory text must be a non-empty string")
-  const tags = patch.tags === undefined ? existing.tags : cleanTags(patch.tags)
-  const importance = patch.importance === undefined ? existing.importance : clamp01(patch.importance, existing.importance)
-  const kind = isMemoryKind(patch.kind) ? patch.kind : existing.kind
-  const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned
-  db.prepare(
-    "UPDATE memories SET text = ?, tags = ?, importance = ?, kind = ?, normalized_hash = ?, pinned = ?, " +
-      "updated_at = ? WHERE id = ?",
-  ).run(text, JSON.stringify(tags), importance, kind, memoryHash(text), pinned === true ? 1 : 0, now.toISOString(), id)
-  reindexMemory(db, id, { text: existing.text, tags: existing.tags })
+  const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned === true
+  db.prepare("UPDATE memories SET pinned = ?, updated_at = ? WHERE id = ?").run(
+    pinned ? 1 : 0,
+    now.toISOString(),
+    id,
+  )
   return getMemory(db, id)
+}
+
+export function setMemorySources(
+  db: DatabaseSync,
+  id: string,
+  sourceFrom: number,
+  sourceTo: number,
+): MemoryRow | undefined {
+  const existing = getMemory(db, id)
+  if (existing === undefined) return undefined
+  const from = minSeq(existing.sourceFrom, asInteger(sourceFrom))
+  const to = maxSeq(existing.sourceTo, asInteger(sourceTo))
+  if (from === existing.sourceFrom && to === existing.sourceTo) return existing
+  db.prepare("UPDATE memories SET source_from = ?, source_to = ? WHERE id = ?").run(from ?? null, to ?? null, id)
+  return getMemory(db, id)
+}
+
+export function dedupeActiveHashes(db: DatabaseSync): number {
+  const groups = db
+    .prepare(
+      "SELECT normalized_hash AS h FROM memories WHERE state IN ('raw', 'live') AND normalized_hash <> '' " +
+        "GROUP BY normalized_hash HAVING count(*) > 1",
+    )
+    .all() as unknown[]
+  let merged = 0
+  for (const group of groups) {
+    const hash = asString(isRecord(group) ? group.h : undefined) ?? ""
+    if (hash === "") continue
+    merged += mergeHashGroup(db, hash)
+  }
+  return merged
+}
+
+function mergeHashGroup(db: DatabaseSync, hash: string): number {
+  const rows = (
+    db
+      .prepare(
+        "SELECT * FROM memories WHERE state IN ('raw', 'live') AND normalized_hash = ? " +
+          "ORDER BY created_at ASC, rowid ASC",
+      )
+      .all(hash) as unknown[]
+  ).map((row) => mapRow(row))
+  const keeper = rows[0]
+  const absorbed = rows.slice(1)
+  if (keeper === undefined || absorbed.length === 0) return 0
+  let tags = keeper.tags
+  let importance = keeper.importance
+  let from = keeper.sourceFrom
+  let to = keeper.sourceTo
+  for (const row of absorbed) {
+    tags = cleanTags([...tags, ...row.tags])
+    importance = Math.max(importance, row.importance)
+    from = minSeq(from, row.sourceFrom)
+    to = maxSeq(to, row.sourceTo)
+  }
+  db.prepare("UPDATE memories SET tags = ?, importance = ?, source_from = ?, source_to = ? WHERE id = ?").run(
+    JSON.stringify(tags),
+    importance,
+    from ?? null,
+    to ?? null,
+    keeper.id,
+  )
+  reindexMemory(db, keeper.id, { text: keeper.text, tags: keeper.tags })
+  for (const row of absorbed) {
+    setMemoryState(db, row.id, "merged", {
+      intoId: keeper.id,
+      reason: { op: "merge", evidence: [keeper.id], note: "dedupe before unique index" },
+    })
+  }
+  return absorbed.length
 }
 
 export function setMemoryState(
@@ -283,127 +380,6 @@ export function isProtectedMemory(row: MemoryRow): boolean {
   if (row.pinned) return true
   if (row.importance >= PROTECTED_IMPORTANCE) return true
   return row.kind === "decision"
-}
-
-export function memoryBody(text: string, tags: string[]): string {
-  return `${text} ${tags.join(" ")}`.trim()
-}
-
-export function ensureMemoryIndex(db: DatabaseSync): boolean {
-  try {
-    const columns = memoryIndexColumns(db)
-    const indexed = memoryIndexCount(db)
-    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories").get()?.n) ?? 0
-    if (columns === "body" && indexed === rows && !memoryIndexDirty(db)) return true
-    return rebuildMemoryIndex(db)
-  } catch {
-    return false
-  }
-}
-
-function memoryIndexColumns(db: DatabaseSync): string | undefined {
-  try {
-    const rows = db.prepare("PRAGMA table_info(memories_fts)").all() as Array<Record<string, unknown>>
-    if (rows.length !== 1) return undefined
-    return asString(rows[0]?.name)
-  } catch {
-    return undefined
-  }
-}
-
-function memoryIndexCount(db: DatabaseSync): number | undefined {
-  try {
-    return asInteger(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n)
-  } catch {
-    return undefined
-  }
-}
-
-function memoryIndexDirty(db: DatabaseSync): boolean {
-  try {
-    return asString(db.prepare("SELECT value FROM meta WHERE key = ?").get(META_MEMORIES_FTS_DIRTY)?.value) === "1"
-  } catch {
-    return false
-  }
-}
-
-export function rebuildMemoryIndex(db: DatabaseSync): boolean {
-  try {
-    db.exec("SAVEPOINT memories_fts_rebuild")
-  } catch {
-    return false
-  }
-  try {
-    db.exec("DROP TABLE IF EXISTS memories_fts")
-    db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
-    const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories").all() as unknown[]
-    const insert = db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)")
-    for (const raw of all) {
-      const row = isRecord(raw) ? raw : {}
-      const rid = asInteger(row.rid)
-      if (rid === undefined) continue
-      insert.run(rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
-    }
-    db.prepare("DELETE FROM meta WHERE key = ?").run(META_MEMORIES_FTS_DIRTY)
-    db.exec("RELEASE memories_fts_rebuild")
-    return true
-  } catch {
-    try {
-      db.exec("ROLLBACK TO memories_fts_rebuild")
-      db.exec("RELEASE memories_fts_rebuild")
-    } catch {
-
-    }
-    return false
-  }
-}
-
-function markMemoryIndexDirty(db: DatabaseSync): void {
-  try {
-    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(META_MEMORIES_FTS_DIRTY, "1")
-  } catch {
-
-  }
-}
-
-export function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; tags: string[] }): void {
-  try {
-    const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
-    if (row === undefined) return
-    const rid = asInteger(row.rid)
-    if (rid === undefined) return
-    if (previous !== undefined) {
-      db.prepare("INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', ?, ?)").run(
-        rid,
-        memoryBody(previous.text, previous.tags),
-      )
-    }
-    db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)").run(
-      rid,
-      memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
-    )
-  } catch (error) {
-    markMemoryIndexDirty(db)
-    process.stderr.write(
-      `ctrl: memories_fts update failed for ${id} — marked dirty for rebuild (${errorMessage(error)})\n`,
-    )
-  }
-}
-
-export function unindexMemory(db: DatabaseSync, id: string): void {
-  try {
-    const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
-    const rid = asInteger(row?.rid)
-    if (row === undefined || rid === undefined) return
-    const indexed = db.prepare("SELECT 1 AS n FROM memories_fts WHERE rowid = ?").get(rid)
-    if (indexed === undefined) return
-    db.prepare("INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', ?, ?)").run(
-      rid,
-      memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
-    )
-  } catch {
-    markMemoryIndexDirty(db)
-  }
 }
 
 export function mapRow(raw: unknown): MemoryRow {
@@ -467,16 +443,6 @@ function findActiveDuplicate(db: DatabaseSync, hash: string): MemoryRow | undefi
 
 export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
-}
-
-function parseTags(raw: string | undefined): string[] {
-  if (raw === undefined || raw.trim() === "") return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === "string") : []
-  } catch {
-    return []
-  }
 }
 
 function cleanTags(tags: string[] | undefined): string[] {

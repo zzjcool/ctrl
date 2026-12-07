@@ -149,7 +149,7 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 | --- | --- |
 | `GET /api/health` | `{"status":"ok","agent":"scout"}` |
 | `GET /api/agent` | `{agent, session{…}, resumePoint{…}, turn{…}, memory{…}, context{…}}` |
-| `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,confidence,createdAt,updatedAt,sourceFrom,sourceTo}],"count":N}` |
+| `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,state,pinned,createdAt,updatedAt,intoId?,reason?,sourceFrom?,sourceTo?}],"count":N}` |
 | `GET /api/focus` | `{"items":[{id,text,state,updatedAt,seq,accept,…}]}` |
 | `GET /` | HTML，时间线是 `<main class="timeline" id="timeline">` |
 | `scripts/experience.mjs` | 首行 `experience <url> — N widths, M failing` |

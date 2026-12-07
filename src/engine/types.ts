@@ -148,6 +148,18 @@ export interface SessionMeta {
 
 export type MemoryKind = "fact" | "preference" | "decision" | "event" | "skill" | "lesson"
 
+export interface RememberInput {
+  kind: MemoryKind
+
+  text: string
+
+  tags?: string[]
+
+  salience?: number
+
+  sourceSeqs?: number[]
+}
+
 export interface MemoryEntry {
   id: string
   seq: number

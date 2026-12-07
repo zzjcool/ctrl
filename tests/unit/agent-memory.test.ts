@@ -112,10 +112,11 @@ test("an unknown kind is mapped onto a known one instead of leaking through", ()
   assert.equal(engineKind(""), "fact")
 })
 
-test("the memory engine exposes remember and nothing else", () => {
+test("the memory engine exposes remember plus the provenance backfill and nothing else", () => {
   const memory = createSqliteAgentMemory({ db: undefined })
-  assert.deepEqual(Object.keys(memory), ["remember"])
+  assert.deepEqual(Object.keys(memory), ["remember", "setSources"], "setSources only records where a written row came from")
   const bag = memory as unknown as Record<string, unknown>
   assert.equal(bag.recall, undefined, "recall was removed with the scoring stack")
   assert.equal(bag.reinforce, undefined, "reinforce was removed with the scoring stack")
+  assert.equal(bag.rememberVector, undefined, "no approximate write path survives")
 })

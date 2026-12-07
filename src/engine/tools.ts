@@ -65,6 +65,9 @@ const tools: ToolSpec[] = [
       if (!isMemoryKind(kind) || typeof text !== "string") {
         return { ok: false, output: "remember requires a valid kind and text" }
       }
+      if (text.trim() === "") {
+        return { ok: false, output: "remember requires text that says something; an empty memory is not stored" }
+      }
       if (isCountClaim(text) && !hasAssertionEvidence(text)) {
         return {
           ok: false,
