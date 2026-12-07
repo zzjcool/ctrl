@@ -398,21 +398,22 @@ export function selectMemoryBatch(db: DatabaseSync, limit: unknown): string[] {
 function insertCompactionRun(db: DatabaseSync, input: { id: string; startedAt: Date; batch: readonly string[] }): void {
   db.prepare(
     "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
-      "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) " +
-      "VALUES (?, ?, NULL, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, NULL)",
+      "hallucinated, chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) " +
+      "VALUES (?, ?, NULL, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, NULL)",
   ).run(input.id, input.startedAt.toISOString(), JSON.stringify(input.batch), input.batch.length, COMPACTION_RUNNING)
 }
 
 function updateCompactionRun(db: DatabaseSync, summary: CompactionRunSummary, endedAt: Date): void {
   db.prepare(
     "UPDATE compaction_runs SET ended_at = ?, rounds = ?, ops_accepted = ?, ops_rejected = ?, digested = ?, " +
-      "chars_in = ?, chars_out = ?, tokens_in = ?, tokens_out = ?, pending_at_start = ?, stopped = ?, error = ? WHERE id = ?",
+      "hallucinated = ?, chars_in = ?, chars_out = ?, tokens_in = ?, tokens_out = ?, pending_at_start = ?, stopped = ?, error = ? WHERE id = ?",
   ).run(
     endedAt.toISOString(),
     summary.rounds,
     summary.opsAccepted,
     summary.opsRejected,
     summary.digested,
+    summary.hallucinated,
     summary.charsIn,
     summary.charsOut,
     summary.tokensIn,

@@ -106,7 +106,7 @@ export async function collectObserve(input: CollectObserveInput): Promise<Observ
     cost: buildCost(db, input.days, now),
     scheduler: buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat),
     latency: buildLatencySection(),
-    memory: buildMemorySection(db),
+    memory: buildMemorySection(db, now),
     queue: observeQueueSection(expensive, now.getTime()),
     anomalies: readAnomalies(resolveObserveLogPath(input.ctx.env), now),
   }

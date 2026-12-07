@@ -3,6 +3,7 @@ import { eventsReadStats } from "../engine/log.ts"
 import type { EventsReadStats } from "../engine/log.ts"
 import { emptyCompactionStatus, readCompactionStatus } from "../memory/compaction-status.ts"
 import type { CompactionStatusView } from "../memory/compaction-status.ts"
+import { readCompactionMetrics, emptyCompactionMetrics } from "../memory/compaction-metrics.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import type { Heartbeat, HeartbeatStatus } from "./heartbeat.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
@@ -186,13 +187,22 @@ function tableCount(db: DatabaseSync, sql: string): number {
   }
 }
 
-export function buildMemorySection(db: DatabaseSync): ObserveMemorySection {
+export function buildMemorySection(db: DatabaseSync, now: Date = new Date()): ObserveMemorySection {
   return {
     memories: tableCount(db, "SELECT count(*) AS n FROM memories WHERE state IN ('raw', 'live')"),
     raw: tableCount(db, "SELECT count(*) AS n FROM memories WHERE state = 'raw'"),
     edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
     summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
     compaction: compactionStatus(db),
+    metrics: compactionMetrics(db, now),
+  }
+}
+
+function compactionMetrics(db: DatabaseSync, now: Date): ObserveMemorySection["metrics"] {
+  try {
+    return readCompactionMetrics(db, now)
+  } catch {
+    return emptyCompactionMetrics()
   }
 }
 

@@ -1,3 +1,4 @@
+import type { CompactionMetricsView } from "../memory/compaction-metrics.ts"
 import type { CompactionStatusView } from "../memory/compaction-status.ts"
 
 export const OBSERVE_PATH = "/api/observe"
@@ -155,6 +156,7 @@ export interface ObserveMemorySection {
   edges: number
   summaries: number
   compaction: CompactionStatusView
+  metrics: CompactionMetricsView
 }
 
 export interface ObserveQueueWorkers {

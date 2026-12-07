@@ -63,6 +63,7 @@ import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
+import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
@@ -75,7 +76,8 @@ export function isMemoryPath(pathname: string, segments: string[]): boolean {
     MEMORY_ROOT_PATHS.has(pathname) ||
     segments[1] === "focus" ||
     segments[1] === "questions" ||
-    segments[1] === "memories"
+    segments[1] === "memories" ||
+    isMemoryAdminPath(segments)
   )
 }
 
@@ -109,6 +111,10 @@ export async function handleMemoryRoutes(
   }
   if (segments[1] === "focus") {
     await handleFocus(request, response, ctx, url, method, segments)
+    return
+  }
+  if (isMemoryAdminPath(segments)) {
+    await handleMemoryAdminRoutes(request, response, ctx, url, method, segments)
     return
   }
   await handleMemories(request, response, ctx, url, method, segments)

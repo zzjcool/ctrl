@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS compaction_runs (
   ops_accepted INTEGER,
   ops_rejected INTEGER,
   digested INTEGER,
+  hallucinated INTEGER,
   chars_in INTEGER,
   chars_out INTEGER,
   tokens_in INTEGER,
@@ -451,6 +452,7 @@ export function ensureMemoryOpsTable(db: DatabaseSync): void {
 export function ensureCompactionRunsTable(db: DatabaseSync): void {
   db.exec(COMPACTION_RUNS_DDL)
   ensureColumn(db, "compaction_runs", "pending_at_start", "INTEGER")
+  ensureColumn(db, "compaction_runs", "hallucinated", "INTEGER")
 }
 
 export function ensureMemoryProposalsTable(db: DatabaseSync): void {
