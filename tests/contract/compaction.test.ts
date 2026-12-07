@@ -187,6 +187,25 @@ test("a claim another process holds is refused with 409 and names the pid", asyn
   }
 })
 
+test("a locked memory database answers 503 instead of pretending somebody else is compacting", async () => {
+  fake.reset()
+  const held = openMemoryDb(memoryDbPath(running.ctx.agentHome))
+  const server = running.ctx.memory.handle()
+  try {
+    server?.exec("PRAGMA busy_timeout = 0")
+    held.exec("BEGIN IMMEDIATE")
+    const reply = await compact({ force: true })
+    assert.equal(reply.status, 503, reply.text)
+    assert.match(String(reply.json.error), /memory database is busy/u)
+  } finally {
+    held.exec("ROLLBACK")
+    server?.exec("PRAGMA busy_timeout = 4000")
+    held.close()
+  }
+  const observed = await request(running.port, "GET", "/api/observe")
+  assert.equal(observed.status, 200, "the server keeps serving after the lock let go")
+})
+
 test("an unavailable memory database answers 503 instead of claiming a run", async () => {
   const response = {} as ServerResponse
   const request = Readable.from([JSON.stringify({ force: true })]) as unknown as IncomingMessage

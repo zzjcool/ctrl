@@ -259,6 +259,7 @@ export function parseArgs(argv: string[]): Flags {
     force: false,
   }
   const rest = [...argv]
+
   const first = rest[0]
   if (first === "agent") {
     rest.shift()

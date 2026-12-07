@@ -124,6 +124,7 @@ interface RunContext {
   cwd?: string
   signal: AbortSignal
   timeout: AbortSignal
+  callerSignal?: AbortSignal
 }
 
 export async function runCompaction(opts: CompactionRunOptions): Promise<CompactionRunSummary> {
@@ -153,6 +154,7 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     stopped: "failed",
     signal,
     timeout,
+    ...(opts.signal === undefined ? {} : { callerSignal: opts.signal }),
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
   }
   if (batch.length === 0) {
@@ -260,15 +262,15 @@ function useCount(value: unknown): number {
 
 function failRun(ctx: RunContext, message: string): void {
   ctx.error = message
+  if (ctx.callerSignal?.aborted === true) {
+    ctx.stopped = "aborted"
+    ctx.error = `compaction aborted by the caller: ${message}`
+    return
+  }
   if (ctx.timeout.aborted) {
     ctx.stopped = "failed"
     ctx.error = `${COMPACTION_TIMEOUT_ERROR}: ${message}`
     recordCompactionFailure(ctx.db, ctx.clock())
-    return
-  }
-  if (ctx.signal.aborted) {
-    ctx.stopped = "aborted"
-    ctx.error = `compaction aborted by the caller: ${message}`
     return
   }
   ctx.stopped = "failed"

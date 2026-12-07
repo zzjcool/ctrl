@@ -62,7 +62,7 @@ import { createProposalReviewer } from "../selfedit/reviewer.ts"
 import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
-import { startBackgroundLoops } from "./background-loops.ts"
+import { startBackgroundLoops, type BackgroundLoops } from "./background-loops.ts"
 import { startCompactionLoop } from "./compaction-loop.ts"
 import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
@@ -1386,7 +1386,7 @@ function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"
 }
 
-function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: number): { stop: () => void } {
+function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: number): BackgroundLoops {
   const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
   const idleMs = config.dreamIdleMs
   const intervalMs = config.dreamIntervalMs

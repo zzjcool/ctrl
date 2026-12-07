@@ -11,7 +11,7 @@ import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import type { HeartbeatDeps } from "../../src/server/heartbeat.ts"
 import { createScheduler, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, SchedulerDeps } from "../../src/server/scheduler.ts"
-import { createSettingLlmFactory } from "../../src/server/llm-factory.ts"
+import { compactingLlm, createSettingLlmFactory } from "../../src/server/llm-factory.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import {
@@ -137,6 +137,28 @@ test("turnEffort is read per call, so the next completion uses the new value", a
     setSettings(db, { turnEffort: "off" })
     await client.complete({ messages: [{ role: "user", content: "three" }] })
     assert.equal(recorded.bodies[2]?.reasoning_effort, "off")
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("the compaction client reads dreamModel and dreamEffort instead of the turn settings", async () => {
+  const db = scratchDb()
+  const recorded = recorder()
+  try {
+    setSettings(db, { dreamModel: DEFAULT_LLM_MODEL, dreamEffort: "low", turnModel: "inherit", turnEffort: "off" })
+    const factory = turnFactory(recorded)
+    const client = compactingLlm({ createLlm: factory, defaultModel: DEFAULT_TURN_MODEL })
+    assert.equal(client.model, DEFAULT_LLM_MODEL, "the compaction client takes the dream model")
+    await client.complete({ messages: [{ role: "user", content: "one" }] })
+    assert.equal(recorded.bodies[0]?.model, DEFAULT_LLM_MODEL)
+    assert.equal(recorded.bodies[0]?.reasoning_effort, "low", "the compaction client takes the dream effort")
+    const turn = factory(DEFAULT_TURN_MODEL, "turn")
+    assert.notEqual(turn, client, "a compaction client is not the turn client")
+    assert.equal(turn.model, DEFAULT_TURN_MODEL, "the turn client keeps the turn model")
+    await turn.complete({ messages: [{ role: "user", content: "two" }] })
+    assert.equal(recorded.bodies[1]?.reasoning_effort, "off")
   } finally {
     db.close()
     clearSettingsCache()
