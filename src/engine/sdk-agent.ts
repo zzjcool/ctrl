@@ -64,7 +64,6 @@ export type SessionSink = Pick<
   | "appendToolCall"
   | "appendToolResult"
   | "appendMemoryWrite"
-  | "appendMemoryRecall"
   | "appendCompaction"
   | "appendError"
 > & { contextEvents?: () => { events: SessionEvent[] } }
@@ -144,8 +143,6 @@ export const POINTER_MIN_CHARS = 400
 export const POINTER_KEEP_TURNS = 3
 export const RECALL_KEEP_TURNS = 3
 export const RECALL_POINTER_PREFIX = "[recalled:"
-const RECALL_TAIL_MIN_CHARS = 120
-const recallTail = (dropped: number): string => `\n…(${dropped} more withheld; use search_context for the rest)`
 const TOOL_TIMEOUT_MS = 10_000
 const TOOL_OUTPUT_CHARS = 8_000
 const SDK_PROVIDER = "ctrl"

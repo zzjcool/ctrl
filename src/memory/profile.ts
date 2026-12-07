@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { charLength, clipChars } from "./events.ts"
-import { MAX_PROFILE_HISTORY, PROFILE_HISTORY_DIRNAME, PROFILE_HISTORY_SUFFIX, trimProfileHistory } from "./compaction-maintenance.ts"
 
 export const PROFILE_FILENAME = "profile.md"
 
-export const PROFILE_HISTORY_DIR = PROFILE_HISTORY_DIRNAME
+export const MAX_PROFILE_HISTORY = 30
 
-export { MAX_PROFILE_HISTORY } from "./compaction-maintenance.ts"
+export const PROFILE_HISTORY_SUFFIX = ".md"
+
+export const PROFILE_HISTORY_DIR = "profile.history"
 
 export const PROFILE_SECTIONS = ["用户偏好", "长期约定", "系统现状", "进行中主线"] as const
 
@@ -248,4 +249,30 @@ function nextProfileHistoryPath(dir: string, now: Date): string {
     candidate = join(dir, `${stamp}_${String(attempt).padStart(4, "0")}${PROFILE_HISTORY_SUFFIX}`)
   }
   return candidate
+}
+
+export function trimProfileHistory(agentHome: string, keep: number = MAX_PROFILE_HISTORY): string[] {
+  const dir = join(agentHome, PROFILE_HISTORY_DIR)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+      .filter((name) => name.endsWith(PROFILE_HISTORY_SUFFIX))
+      .sort()
+  } catch {
+    return []
+  }
+  const limit = Math.max(1, Math.floor(keep))
+  if (names.length <= limit) return []
+  const newest = names[names.length - 1]
+  const removed: string[] = []
+  for (const name of names.slice(0, names.length - limit)) {
+    if (name === newest) continue
+    try {
+      rmSync(join(dir, name), { force: true })
+      removed.push(name)
+    } catch {
+
+    }
+  }
+  return removed
 }

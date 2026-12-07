@@ -3,8 +3,8 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { MAX_PROFILE_HISTORY, trimProfileHistory } from "../../src/memory/compaction-maintenance.ts"
 import {
+  MAX_PROFILE_HISTORY,
   PROFILE_DEFAULT_SECTION,
   PROFILE_SECTIONS,
   PROFILE_SHRINK_GUARD_CHARS,
@@ -13,6 +13,7 @@ import {
   parseProfileSections,
   readProfile,
   renderProfileSections,
+  trimProfileHistory,
   writeProfile,
 } from "../../src/memory/profile.ts"
 
