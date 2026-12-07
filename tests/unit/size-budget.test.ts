@@ -69,7 +69,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/app-module.ts::fakeElement", 119],
   ["tests/unit/wake-quiet-window.test.ts::harness", 113],
   ["tests/unit/wake-settle-order.test.ts::harness", 110],
-  ["tests/e2e/agent.test.ts::startFakeLlm", 108],
+  ["tests/e2e/fake-llm.ts::startFakeLlm", 108],
   ["tests/contract/api.test.ts::startFakeLlm/createServer", 106],
   ["src/selfedit/gate.ts::merge", 105],
   ["src/web/public/app.js::buildRow", 105],

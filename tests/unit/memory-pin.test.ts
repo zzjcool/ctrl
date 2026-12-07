@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
@@ -16,6 +19,11 @@ import {
 import { createMemoryPinTool } from "../../src/memory/tools.ts"
 
 const CTX: ToolContext = { cwd: "/w", allowBash: false, timeoutMs: 1_000, maxOutputChars: 8_000 }
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+const PROMISES_COMPACTION =
+  /(?:一定|保证|确保|永远|绝不?)(?:被)?(?:保留|保住|保护|合并|删除)|(?:压缩|合并)[^。\n]{0,12}(?:一定|保证|确保|会)|will (?:be )?(?:preserve|keep|honou?r)|guarantee|never (?:be )?(?:deleted|dropped|merged)/iu
 
 function fresh(): DatabaseSync {
   return openMemoryDb(":memory:")
@@ -179,4 +187,19 @@ test("pinning and unpinning leave the fts body intact", async () => {
   } finally {
     db.close()
   }
+})
+
+test("the pin copy says what the mark does, never that a compaction pass will act on it", () => {
+  const source = readFileSync(path.join(repoRoot, "src", "web", "public", "app.js"), "utf8")
+  const ui = source.split("\n").find((line) => line.includes("pin.title ="))
+  assert.ok(ui !== undefined, "app.js must title the pin button somewhere")
+  const tool = createMemoryPinTool({}).description
+  for (const [where, copy] of [
+    ["app.js", ui],
+    ["memory_pin", tool],
+  ] as const) {
+    assert.equal(PROMISES_COMPACTION.test(copy), false, `${where} promises what nothing implements yet: ${copy}`)
+  }
+  assert.ok(ui.includes("标记"), ui)
+  assert.match(tool, /important/)
 })

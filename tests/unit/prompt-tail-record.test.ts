@@ -15,21 +15,20 @@ import {
 } from "../../src/engine/durable.ts"
 import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { writeProfile } from "../../src/memory/profile.ts"
 import { memoryCatalogueLine } from "../../src/memory/recall.ts"
-import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { charLength, eventChars, eventText } from "../../src/memory/events.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING } from "../../src/memory/focus-prompt.ts"
 import {
   PROFILE_PROMPT_HEADING,
-  composePromptTail,
   promptTailNote,
   renderProfilePromptBlock,
 } from "../../src/memory/prompt-tail.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { JOB_MESSAGE_KIND } from "../../src/server/routes.ts"
-import { runTurn } from "../../src/server/agent-routes.ts"
+import { runTurn, turnPromptTail } from "../../src/server/agent-routes.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
 
 const PROFILE = "# 用户\n- 只说中文\n- 在做一个叫 ctrl 的 agent\n"
@@ -111,12 +110,8 @@ function lastUserEvent(session: Session): Extract<SessionEvent, { type: "user_me
   return event
 }
 
-function tailOf(home: string, db?: DatabaseSync): string {
-  return composePromptTail([
-    renderProfilePromptBlock(readProfile(home) ?? ""),
-    db === undefined ? "" : focusPromptBlockWithIds(db).block,
-    memoryCatalogueLine(db),
-  ])
+function tailOf(home: string, db: DatabaseSync | undefined, session: Session, before: number): string {
+  return turnPromptTail(home, db, db === undefined ? "" : focusPromptBlockWithIds(db).block, session, before)
 }
 
 test("a turn with focus records the injected tail beside the words, with the byte count it really sent", async () => {
@@ -130,13 +125,15 @@ test("a turn with focus records the injected tail beside the words, with the byt
     assert.deepEqual(focus.ids, [first.id, second.id], "the fixture must inject both focus rows, in block order")
 
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, "现在呢", new AbortController().signal)
 
     const injected = lastUserOf(captured.requests[0])
-    const tail = tailOf(home, db)
+    const tail = tailOf(home, db, session, before)
     assert.equal(injected, `现在呢\n\n${tail}`, "the injected tail is unchanged, byte for byte")
     assert.ok(tail !== "")
+    assert.equal(tail.split("\n").at(-1), memoryCatalogueLine(db), "the catalogue line closes the tail")
 
     const note = lastUserEvent(session).data.promptTail
     assert.ok(note !== undefined, "the user message event must carry a promptTail note")
@@ -168,10 +165,11 @@ test("a profile without focus keeps its bytes and records zero focus ids", async
   const db = openMemoryDb(path.join(home, "memory.db"))
   try {
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, "现在呢", new AbortController().signal)
 
-    const tail = tailOf(home, db)
+    const tail = tailOf(home, db, session, before)
     assert.ok(tail !== "", "the fixture must inject a profile block")
     const note = lastUserEvent(session).data.promptTail
     assert.ok(note !== undefined)
@@ -191,12 +189,13 @@ test("the recorded text is the words the person typed and never the generated ta
   try {
     upsertFocus(db, { text: "只出现在尾块里的那一行", state: "doing", evidence: ["unit"] })
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, " 原样保留的问题 ", new AbortController().signal)
 
     const injected = lastUserOf(captured.requests[0])
     const asked = " 原样保留的问题 "
-    assert.equal(injected, `${asked}\n\n${tailOf(home, db)}`, "the words come first, the tail closes the message")
+    assert.equal(injected, `${asked}\n\n${tailOf(home, db, session, before)}`, "the words come first, the tail closes the message")
     const tail = injected.slice(asked.length + 2)
     assert.ok(tail.includes(PROFILE_PROMPT_HEADING), "the tail really carried the profile heading")
     assert.ok(tail.includes(FOCUS_PROMPT_HEADING), "the tail really carried the focus heading")
@@ -267,10 +266,11 @@ test("the focus limit that bounds the tail also bounds the recorded ids", async 
     assert.equal(focus.ids.length, 20, "the prompt limit caps the fixture")
 
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, "现在呢", new AbortController().signal)
 
-    const tail = tailOf(home, db)
+    const tail = tailOf(home, db, session, before)
     const note = lastUserEvent(session).data.promptTail
     assert.ok(note !== undefined)
     assert.equal(note.focus, 20, "focus counts the rows that survived the limit")
@@ -288,6 +288,7 @@ test("a wake turn forwards the note through the job lifecycle sink", async () =>
   try {
     const item = upsertFocus(db, { text: "唤醒也要落库", state: "doing", evidence: ["unit"] })
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, "唤醒一轮", new AbortController().signal, "wake")
 
@@ -296,7 +297,7 @@ test("a wake turn forwards the note through the job lifecycle sink", async () =>
     assert.ok(note !== undefined, "the wake path must keep the note")
     assert.equal(note.focus, 1)
     assert.deepEqual(note.ids, [item.id])
-    assert.equal(note.bytes, Buffer.byteLength(tailOf(home, db)))
+    assert.equal(note.bytes, Buffer.byteLength(tailOf(home, db, session, before)))
     assert.equal((event.data as { kind?: string }).kind, JOB_MESSAGE_KIND)
     assert.equal(event.data.text, "唤醒一轮")
   } finally {

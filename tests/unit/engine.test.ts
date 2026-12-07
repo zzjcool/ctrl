@@ -89,13 +89,13 @@ async function walk(dir: string): Promise<string[]> {
 test("a turn mirrors the loop into the log: pending, message, tool call, tool result", async () => {
   const { session } = await newSession()
   const { llm } = scriptedLlm([
-    reply("", [{ callId: "c1", name: "recall", args: { text: "hello" } }]),
+    reply("", [{ callId: "c1", name: "search_context", args: { text: "hello" } }]),
     reply("the answer"),
   ])
   const seen: Array<{ timeoutMs: number; maxOutputChars: number; args: Record<string, unknown> }> = []
   const tools: ToolSpec[] = [
     {
-      name: "recall",
+      name: "search_context",
       description: "search memory",
       parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
       async execute(args, ctx) {
@@ -129,14 +129,14 @@ test("a turn mirrors the loop into the log: pending, message, tool call, tool re
     "assistant_message",
   ])
   const call = session.events().find((event) => event.type === "tool_call")
-  assert.deepEqual(call?.data, { callId: "c1", name: "recall", args: { text: "hello" } })
+  assert.deepEqual(call?.data, { callId: "c1", name: "search_context", args: { text: "hello" } })
   const result_event = session.events().find((event) => event.type === "tool_result")
-  assert.deepEqual(result_event?.data, { callId: "c1", name: "recall", ok: true, output: "hit hello" })
+  assert.deepEqual(result_event?.data, { callId: "c1", name: "search_context", ok: true, output: "hit hello" })
 
   assert.deepEqual(seen, [{ timeoutMs: 10_000, maxOutputChars: 8_000, args: { text: "hello" } }])
   const first = session.events()[3]
   assert.deepEqual(first?.type === "assistant_message" ? first.data.toolCalls : undefined, [
-    { callId: "c1", name: "recall", args: { text: "hello" } },
+    { callId: "c1", name: "search_context", args: { text: "hello" } },
   ])
 })
 
@@ -480,12 +480,12 @@ test("a turn that reasoned nothing writes no thinking key", async () => {
 test("the reasoning never travels back to the model", async () => {
   const { session } = await newSession()
   const { llm, requests } = scriptedLlm([
-    { ...reply("", [{ callId: "c1", name: "recall", args: { text: "x" } }]), thinking: "先想一步" },
+    { ...reply("", [{ callId: "c1", name: "search_context", args: { text: "x" } }]), thinking: "先想一步" },
     { ...reply("答案"), thinking: "再想一步" },
   ])
   const tools: ToolSpec[] = [
     {
-      name: "recall",
+      name: "search_context",
       description: "search memory",
       parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
       async execute() {

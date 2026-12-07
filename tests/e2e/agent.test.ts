@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
-import { createServer, request as httpRequest } from "node:http"
-import type { IncomingMessage, ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
+import { request as httpRequest } from "node:http"
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -10,149 +8,7 @@ import type { SessionEvent } from "../../src/engine/durable.ts"
 import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
 import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-
-interface FakeToolCall {
-  name: string
-  arguments: Record<string, unknown>
-}
-
-interface FakeReply {
-  content?: string
-  toolCalls?: FakeToolCall[]
-
-  delayMs?: number
-}
-
-interface FakeBody {
-  messages: Array<{ role: string; content: string }>
-}
-
-const FAKE_DRAINED =
-  "fake LLM queue drained — a reply was consumed by something other than the test that pushed it"
-
-const AUTONOMOUS_FRAME = "[ctrl]"
-
-interface FakeLlm {
-  url: string
-  requests: number
-  pending(): number
-  wake(reply: FakeReply): void
-  drains: FakeBody[]
-  push(reply: FakeReply): void
-  reset(): void
-
-  bodies: FakeBody[]
-  close(): Promise<void>
-}
-
-async function startFakeLlm(): Promise<FakeLlm> {
-  const queue: FakeReply[] = []
-  const wakes: FakeReply[] = []
-  const timers = new Set<ReturnType<typeof setTimeout>>()
-  const bodies: FakeBody[] = []
-  const drains: FakeBody[] = []
-  let requests = 0
-
-  const autonomous = (body: FakeBody | undefined): boolean => {
-    const users = (body?.messages ?? []).filter((message) => message.role === "user")
-    const content = users.at(-1)?.content as unknown
-    const text = typeof content === "string" ? content.trimStart() : ""
-    return text.startsWith(AUTONOMOUS_FRAME)
-  }
-
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
-      response.writeHead(404).end()
-      return
-    }
-    const chunks: Buffer[] = []
-    request.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-    request.on("end", () => {
-      requests += 1
-      let body: FakeBody | undefined
-      try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
-      } catch {
-        body = undefined
-      }
-      if (body !== undefined) bodies.push(body)
-      const reply = autonomous(body) ? (wakes.shift() ?? { content: "(autonomous turn, no script)" }) : queue.shift()
-      if (reply === undefined) {
-        drains.push({ messages: body?.messages ?? [] })
-        response.writeHead(500, { "content-type": "application/json" })
-        response.end(JSON.stringify({ error: { message: FAKE_DRAINED, type: "fake_llm_drained" } }))
-        return
-      }
-      const send = () => {
-        if (response.destroyed || response.writableEnded) return
-        const toolCalls = reply.toolCalls?.map((call, index) => ({
-          id: `call-${requests}-${index}`,
-          type: "function",
-          function: { name: call.name, arguments: JSON.stringify(call.arguments) },
-        }))
-        const payload = {
-          id: `chatcmpl-${requests}`,
-          object: "chat.completion",
-          created: 1_700_000_000,
-          model: "fake-model",
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: reply.content ?? "",
-                ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-              },
-              finish_reason: toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
-            },
-          ],
-          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-        }
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify(payload))
-      }
-      if (reply.delayMs && reply.delayMs > 0) {
-        const timer = setTimeout(() => {
-          timers.delete(timer)
-          send()
-        }, reply.delayMs)
-        timers.add(timer)
-      } else {
-        send()
-      }
-    })
-  })
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const port = (server.address() as AddressInfo).port
-  return {
-    url: `http://127.0.0.1:${port}/v1`,
-    get requests() {
-      return requests
-    },
-    pending: () => queue.length,
-    wake: (reply) => {
-      wakes.push(reply)
-    },
-    drains,
-    push: (reply) => {
-      queue.push(reply)
-    },
-    reset: () => {
-      queue.length = 0
-      wakes.length = 0
-      bodies.length = 0
-      drains.length = 0
-    },
-    bodies,
-    close: async () => {
-      for (const timer of timers) clearTimeout(timer)
-      timers.clear()
-      server.closeAllConnections()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    },
-  } as FakeLlm
-}
+import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "./fake-llm.ts"
 
 interface Reply {
   status: number
@@ -955,6 +811,76 @@ test("a turn injects no memory block any more, while remember still writes a raw
   assert.ok(
     (stored.json.memories as Array<Record<string, any>>).some((row) => row.text.includes("7333")),
     stored.text,
+  )
+})
+
+function toolResults(snapshot: Stream, from: number, name: string): Extract<SessionEvent, { type: "tool_result" }>[] {
+  return ownTurn(eventsAfter(snapshot, from)).filter(
+    (event): event is Extract<SessionEvent, { type: "tool_result" }> => event.type === "tool_result" && event.data.name === name,
+  )
+}
+
+test("the model can call recall, and the library answers as a tool result", async () => {
+  const startSeq = await mark()
+  fixture.fake.reset()
+  fixture.fake.push({ toolCalls: [{ name: "recall", arguments: { mode: "ls" } }] })
+  fixture.fake.push({ content: "看过了" })
+  assert.equal((await send("记忆库里都有什么")).status, 202)
+  const listed = await settle()
+  const listedResult = toolResults(listed, startSeq, "recall").at(-1)
+  assert.ok(listedResult !== undefined, "the recall tool must produce a tool_result event")
+  assert.equal(listedResult.data.ok, true)
+  const listedOutput = String(listedResult.data.output)
+  assert.match(listedOutput, /^counts: all \d+ · raw \d+/)
+  assert.equal(listedOutput.includes("recall is unavailable"), false, "the tool reaches the real library")
+
+  const body = fixture.fake.bodies.at(-1) as { messages: Array<{ role: string; content: unknown }> } | undefined
+  const messages = body?.messages ?? []
+  const textOfContent = (content: unknown): string => (typeof content === "string" ? content : JSON.stringify(content))
+  assert.ok(
+    messages.filter((message) => message.role === "tool").some((message) => textOfContent(message.content) === listedOutput),
+    "the answer arrives as a tool message, word for word",
+  )
+  assert.equal(
+    messages.filter((message) => message.role === "user").some((message) => textOfContent(message.content).includes("counts:")),
+    false,
+    "the answer is never pasted into the user prompt",
+  )
+})
+
+test("a remembered row comes back through recall grep, never pasted into the prompt", async () => {
+  const startSeq = await mark()
+  fixture.fake.reset()
+  fixture.fake.push({
+    toolCalls: [{ name: "remember", arguments: { kind: "lesson", text: "灰发部署只在夜间窗口，白天不切流量" } }],
+  })
+  fixture.fake.push({
+    toolCalls: [{ name: "recall", arguments: { mode: "grep", pattern: "灰发 部署" } }],
+  })
+  fixture.fake.push({ content: "记住了，也翻到了" })
+  assert.equal((await send("把灰发的事记下来，然后回忆一遍")).status, 202)
+  const grepped = await settle()
+  const greppedResult = toolResults(grepped, startSeq, "recall").at(-1)
+  assert.ok(greppedResult !== undefined, "the second recall call must reach the real tool")
+  assert.equal(greppedResult.data.ok, true)
+  const greppedOutput = String(greppedResult.data.output)
+  const stored = await api("GET", "/api/memories?state=raw")
+  const row = (stored.json.memories as Array<{ id: string; text: string }>).find((entry) => entry.text.includes("灰发部署"))
+  assert.ok(row !== undefined, stored.text)
+  assert.match(greppedOutput, /^mode like · states raw\+live · rows 1 for /)
+  assert.ok(greppedOutput.includes(row.id), greppedOutput)
+
+  const body = fixture.fake.bodies.at(-1) as { messages: Array<{ role: string; content: unknown }> } | undefined
+  const messages = body?.messages ?? []
+  const textOfContent = (content: unknown): string => (typeof content === "string" ? content : JSON.stringify(content))
+  assert.ok(
+    messages.filter((message) => message.role === "tool").map((message) => textOfContent(message.content)).includes(greppedOutput),
+    "the answer rides back as a tool message, word for word",
+  )
+  assert.equal(
+    messages.filter((message) => message.role === "user").some((message) => textOfContent(message.content).includes(row.id)),
+    false,
+    "the answer is never pasted into the user prompt",
   )
 })
 

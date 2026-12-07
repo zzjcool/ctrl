@@ -465,7 +465,7 @@ function findActiveDuplicate(db: DatabaseSync, hash: string): MemoryRow | undefi
   return row === undefined ? undefined : mapRow(row)
 }
 
-function likePattern(term: string): string {
+export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
 }
 

@@ -190,9 +190,9 @@ function phasesOf(seen: Array<[TurnPhase, string]>): TurnPhase[] {
   return seen.map(([phase]) => phase)
 }
 
-function recallTool(hits: string[], duringTool?: () => Promise<void>): ToolSpec {
+function searchTool(hits: string[], duringTool?: () => Promise<void>): ToolSpec {
   return {
-    name: "recall",
+    name: "search_context",
     description: "search memory",
     parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
     async execute(args) {
@@ -212,7 +212,7 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
     streamOf([
       thinkingChunk("先想一想"),
       textChunk("look"),
-      toolChunk({ callId: "c1", name: "recall", args: { text: "hello" } }),
+      toolChunk({ callId: "c1", name: "search_context", args: { text: "hello" } }),
       textChunk("", "tool_calls"),
       DONE,
     ]),
@@ -229,7 +229,7 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
   const { turns, seen } = recordingTurns()
   let atToolTime: Reply = { status: 0, json: {} }
   const tools = [
-    recallTool(hits, async () => {
+    searchTool(hits, async () => {
       atToolTime = await callAgent(fakeContext(session.dir.split("/sessions/")[0] ?? session.dir, client, [], turns, bus))
     }),
   ]
@@ -255,7 +255,7 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
     `thinking comes before the answer text starts: ${phases.join(",")}`,
   )
   const toolAt = seen.findIndex(([phase]) => phase === "tool")
-  assert.deepEqual(seen[toolAt], ["tool", "recall"], "the tool phase carries the tool that is running")
+  assert.deepEqual(seen[toolAt], ["tool", "search_context"], "the tool phase carries the tool that is running")
   assert.equal(seen[toolAt + 1]?.[0], "waiting", "the turn waits for the model again once the tool result is logged")
   assert.equal(seen[seen.length - 1]?.[0], "writing", "the last phase before the answer lands is writing")
 
@@ -263,7 +263,7 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
   const live = atToolTime.json.turn as Record<string, unknown>
   assert.equal(live.running, true)
   assert.equal(live.phase, "tool", "GET /api/agent reports the tool phase while the tool runs")
-  assert.equal(live.tool, "recall", "GET /api/agent names the tool that is running")
+  assert.equal(live.tool, "search_context", "GET /api/agent names the tool that is running")
   assert.equal(typeof live.startedAt, "string")
 
   const settled = await callAgent(ctx)
@@ -276,7 +276,7 @@ test("a turn publishes events.append while it runs, not only once at the end", a
   const bus: BusTap = { topics: [] }
   let publishedAtTool = -1
   const fake = fetchQueue([
-    streamOf([toolChunk({ callId: "c1", name: "recall", args: { text: "x" } }), textChunk("", "tool_calls"), DONE]),
+    streamOf([toolChunk({ callId: "c1", name: "search_context", args: { text: "x" } }), textChunk("", "tool_calls"), DONE]),
     streamOf([textChunk("done", "stop"), DONE]),
   ])
   const client = createChatCompletionsClient({
@@ -288,7 +288,7 @@ test("a turn publishes events.append while it runs, not only once at the end", a
     attempts: 1,
   })
   const tools = [
-    recallTool(hits, async () => {
+    searchTool(hits, async () => {
       publishedAtTool = bus.topics.filter((topic) => topic === "events.append").length
     }),
   ]
@@ -401,7 +401,7 @@ test("a compaction reports the compacting phase and then waits for the model aga
 test("a settled turn reports done and a run that never started reports nothing", () => {
   const turns = new TurnRegistry()
   assert.deepEqual(turns.state("main"), { running: false })
-  assert.equal(turns.setPhase("main", "tool", "recall"), false, "no running turn, no phase")
+  assert.equal(turns.setPhase("main", "tool", "search_context"), false, "no running turn, no phase")
   assert.deepEqual(turns.state("main"), { running: false })
 })
 
@@ -432,10 +432,10 @@ test("the phase domain is exactly the seven declared phases and nothing else", (
   })
   assert.equal(started, true)
   for (const phase of TURN_PHASES) {
-    assert.equal(turns.setPhase(LOG_ID, phase, "recall"), true, `${phase} is accepted on a running turn`)
+    assert.equal(turns.setPhase(LOG_ID, phase, "search_context"), true, `${phase} is accepted on a running turn`)
     assert.equal(turns.state(LOG_ID).phase, phase, `the state carries ${phase}`)
   }
-  assert.equal(turns.setPhase(LOG_ID, "spinning" as TurnPhase, "recall"), false, "an undeclared phase is refused")
+  assert.equal(turns.setPhase(LOG_ID, "spinning" as TurnPhase, "search_context"), false, "an undeclared phase is refused")
   assert.deepEqual(turns.state(LOG_ID).tool, undefined, "a non-tool phase carries no tool")
   assert.equal(turns.state(LOG_ID).phase, "done", "a refused phase leaves the last good phase in place")
   release()

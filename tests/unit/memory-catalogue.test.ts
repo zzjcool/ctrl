@@ -1,14 +1,24 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { agentsMdPath } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
+import { writeProfile } from "../../src/memory/profile.ts"
+import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { MEMORY_CATALOGUE_MAX_CHARS, memoryCatalogueLine } from "../../src/memory/recall.ts"
-import { composePromptTail, stripPromptTail } from "../../src/memory/prompt-tail.ts"
+import {
+  DEFAULT_PROMPT_TAIL_MAX_CHARS,
+  PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK,
+  PROMPT_TAIL_PROFILE_TRUNCATION_MARK,
+  composePromptTail,
+  stripPromptTail,
+} from "../../src/memory/prompt-tail.ts"
+import { turnPromptTail } from "../../src/server/agent-routes.ts"
 import { agentSystemPrompt, toolNamesForPrompt } from "../../src/server/routes.ts"
 
 const homes: string[] = []
@@ -48,10 +58,7 @@ test("the catalogue line counts the library per kind and names the raw backlog",
   ])
   try {
     const line = memoryCatalogueLine(db)
-    assert.ok(line.startsWith("记忆库："), line)
-    assert.match(line, /lesson 2 · fact 1/)
-    assert.match(line, /（未整理 3）/)
-    assert.match(line, /—— 需要过去的经验时先 recall$/)
+    assert.equal(line, "记忆库：lesson 2 · fact 1（未整理 3）—— 需要过去的经验时先 recall")
     assert.ok(line.length <= MEMORY_CATALOGUE_MAX_CHARS, `the line is ${line.length} chars: ${line}`)
     assert.ok(MEMORY_CATALOGUE_MAX_CHARS <= 200, "the budget stays near one hundred characters")
   } finally {
@@ -111,9 +118,9 @@ test("a turn shows the catalogue to the model and never a recall block", async (
     { kind: "fact", text: "一条事实" },
   ])
   try {
-    const line = memoryCatalogueLine(db)
-    const tail = composePromptTail([line])
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const tail = turnPromptTail(home, db, "", session, session.lastSeq())
+    const line = memoryCatalogueLine(db)
     const requests: LlmCompleteRequest[] = []
     const llm = {
       model: "fake-model",
@@ -144,6 +151,29 @@ test("a turn shows the catalogue to the model and never a recall block", async (
     const whole = request.messages.map((message) => textOf(message)).join("\n")
     assert.equal(whole.includes("Recalled memory:"), false, "no recall block rides into the turn")
     assert.ok(toolNamesForPrompt().includes("recall"), "the prompt inventory advertises recall")
+  } finally {
+    db.close()
+  }
+})
+
+test("the catalogue line closes the tail even when every other block runs into its cap", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-catalogue-cap-"))
+  homes.push(home)
+  writeProfile(home, `# 档案\n${"档".repeat(4_000)}\n`)
+  await writeFile(agentsMdPath(home), `${"能".repeat(6_500)}\n`, "utf8")
+  const db = library([{ kind: "lesson", text: "一条经验" }])
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      upsertFocus(db, { text: `第 ${index} 件事要把尾块撑满，好让裁切真的发生${"长".repeat(220)}`, state: "open" })
+    }
+    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const tail = turnPromptTail(home, db, focusPromptBlockWithIds(db).block, session, session.lastSeq())
+    const line = memoryCatalogueLine(db)
+    assert.ok(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), "the profile was clipped")
+    assert.ok(tail.includes(PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK), "AGENTS.md was clipped")
+    assert.match(tail, /more focus items omitted/, "the focus list was clipped")
+    assert.equal(tail.split("\n").at(-1), line, "the catalogue line still closes the tail")
+    assert.ok(tail.length <= DEFAULT_PROMPT_TAIL_MAX_CHARS, `the tail is ${tail.length} chars`)
   } finally {
     db.close()
   }

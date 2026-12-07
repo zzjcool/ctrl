@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage, clipChars } from "./events.ts"
+import { integerArg } from "./args.ts"
 import {
   BLOCKED_REF_KINDS,
   DEFAULT_FOCUS_STATE,
@@ -61,12 +62,6 @@ export interface SearchContextOptions {
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
   return { type: "object", properties, required, additionalProperties: false }
-}
-
-function integerArg(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
-  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  return undefined
 }
 
 function offsetArg(value: unknown): number | undefined {
@@ -176,9 +171,8 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
   return {
     name: MEMORY_TOOL.memoryPin,
     description:
-      "Mark one memory as important for the compactor, or clear the mark you set. The mark lives on the memory row " +
-      "and is one of the signals a compaction pass reads. Use it for the standing constraints the user expects you " +
-      "to honour forever.",
+      "Mark one memory as important, or clear the mark you set. The mark lives on the memory row, so a compaction " +
+      "pass can read it. Use it for the standing constraints the user expects you to honour.",
     parameters: schema(
       {
         id: { type: "string", description: "The id of the memory to pin, as returned by remember or memory_pin." },

@@ -1,13 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
-import { mapRow, type MemoryRow } from "./memories.ts"
 
 export const MEMORY_EDGE_KINDS = ["refines", "contradicts", "supports", "derives", "related"] as const
 
 export type MemoryEdgeKind = (typeof MEMORY_EDGE_KINDS)[number]
 
 export const DEFAULT_MEMORY_EDGE_KIND: MemoryEdgeKind = "related"
-
-export const MAX_RELATED_MEMORIES = 20
 
 export interface MemoryEdge {
   fromId: string
@@ -83,29 +80,4 @@ export function edgesFor(db: DatabaseSync, id: string): MemoryEdge[] {
     return []
   }
   return out
-}
-
-export function getRelatedMemories(
-  db: DatabaseSync,
-  ids: readonly string[],
-  opts: { limit?: number } = {},
-): MemoryRow[] {
-  const seeds = [...new Set(ids.filter((id) => typeof id === "string" && id !== ""))]
-  if (seeds.length === 0) return []
-  const limit = Math.max(1, Math.min(Math.trunc(opts.limit ?? MAX_RELATED_MEMORIES), MAX_RELATED_MEMORIES))
-  const placeholders = seeds.map(() => "?").join(", ")
-  const sql =
-    "SELECT * FROM memories WHERE state IN ('raw', 'live') AND id NOT IN (" +
-    placeholders +
-    ") AND id IN (SELECT to_id FROM memory_edges WHERE from_id IN (" +
-    placeholders +
-    ") UNION SELECT from_id FROM memory_edges WHERE to_id IN (" +
-    placeholders +
-    ")) ORDER BY importance DESC, updated_at DESC, id LIMIT ?"
-  try {
-    const rows = db.prepare(sql).all(...seeds, ...seeds, ...seeds, limit)
-    return rows.map((row) => mapRow(row))
-  } catch {
-    return []
-  }
 }

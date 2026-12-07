@@ -1236,6 +1236,14 @@ is checked by `tests/unit/focus-visible.test.ts` and `tests/unit/agents.test.ts`
    therefore names it as the answer to one question — "is this work already open?" — instead of a
    step to take before every write. A `focus_set` that repeats the same key answers that question
    for free; a `focus_list` before each write would pay that cost twice.
+3. `recall` pays that same standing cost and is held to a budget: its description stays at or under
+   600 characters and its whole parameter schema at or under 900 — about 1480 together, against the
+   2076 (875 + 1201) its first draft cost and the 1026 `focus_list` costs. The tool is worth more
+   than a line of prose because it is the only way back into the library, and less than a wall of
+   it because the persona already says when to reach for it.
+   `tests/unit/recall.test.ts` fails when either budget is crossed, so the price of the tool is
+   visible in review rather than only in a bill. The three modes and their parameters are the
+   contract in §3 of the memory plan; what may never creep back is prose explaining them twice.
 
 ## 13. Charts
 
