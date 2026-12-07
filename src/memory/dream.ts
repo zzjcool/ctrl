@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { charLength, clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
 import { addMemoryEdge } from "./edges.ts"
-import { writeDreamMemory } from "./dream-writes.ts"
+import { dreamPromptMemories, openDreamDedupe } from "./dream-dedupe.ts"
 import { planDreamDrafts } from "./dream-drafts.ts"
 import {
   createHttpEmbedder,
@@ -18,7 +18,7 @@ import {
   maybeRunGc,
   trimProfileHistory,
 } from "./gc.ts"
-import { cleanKindHint, isLiveMemory, keywords, listMemories, supersedeMemory, type MemoryRow } from "./memories.ts"
+import { cleanKindHint, isLiveMemory, supersedeMemory, type MemoryRow } from "./memories.ts"
 import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
 import { maybeRetire } from "./retire.ts"
 import { extractJsonObject } from "./dream-json.ts"
@@ -41,7 +41,7 @@ export const DREAM_MAX_CHARS = 12_000
 
 export const DREAM_MAX_TOKENS = 3_000
 
-export const DREAM_EXISTING_MEMORIES = 8
+export { DREAM_EXISTING_MEMORIES } from "./dream-dedupe.ts"
 
 export { DREAM_MAX_DRAFTS_PER_RUN, DREAM_MIN_IMPORTANCE } from "./dream-drafts.ts"
 
@@ -210,6 +210,9 @@ export interface DreamResult {
   added: number
   merged: number
   superseded: number
+
+  skippedDuplicate?: number
+  supersededDuplicate?: number
 
   profileRewritten: boolean
   batchEvents: number
@@ -961,7 +964,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   }
 
   await yieldToEventLoop()
-  const existing = relevantMemories(ctx.db, batch)
+  const existing = dreamPromptMemories(ctx.db, batch)
   const allowedSupersedes = new Set(existing.map((memory) => memory.id))
   const systemPrompt = DREAM_INSTRUCTIONS
   const userPrompt = buildDreamPrompt(batch, existing, readProfile(ctx.agentHome))
@@ -1015,8 +1018,10 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   try {
     ctx.db.exec("BEGIN")
     try {
+      const dedupe = openDreamDedupe(ctx.db)
       for (const draft of plan.selected) {
-        const written = writeDreamMemory(ctx.db, draft, { sourceSeqs, now: now() })
+        const written = dedupe.write(draft, { sourceSeqs, now: now() })
+        if (written.skipped) continue
         if (written.created) result.added += 1
         else result.merged += 1
         result.superseded += written.contradicted
@@ -1046,6 +1051,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         result.lessons = written.created + written.merged
       }
       result.endedAt = now().toISOString()
+      Object.assign(result, dedupe.counts())
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
       writeMeta(ctx.db, META_LAST_DREAM_AT, now().toISOString())
       recordRun(ctx.db, result, now())
@@ -1058,6 +1064,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
       result.merged = 0
       result.superseded = 0
       result.lessons = 0
+      result.skippedDuplicate = result.supersededDuplicate = 0
       throw error
     }
   } catch (error) {
@@ -1259,7 +1266,8 @@ function recordDreamFailure(
 function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
   db.prepare(
     "INSERT OR REPLACE INTO dream_runs(id, started_at, ended_at, from_seq, to_seq, added, merged, superseded, lessons, " +
-      "summary_id, candidates, written, truncated, filtered, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+      "summary_id, candidates, written, truncated, filtered, skipped_duplicate, superseded_duplicate, error) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     result.id,
     result.startedAt,
@@ -1271,6 +1279,7 @@ function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
     result.superseded,
     result.lessons,
     result.candidates ?? 0, result.added + result.merged, result.truncated ?? 0, result.filtered ?? 0,
+    result.skippedDuplicate ?? 0, result.supersededDuplicate ?? 0,
     result.error ?? null,
   )
 }
@@ -1280,18 +1289,6 @@ function rollback(db: DatabaseSync): void {
     db.exec("ROLLBACK")
   } catch {
   }
-}
-
-function relevantMemories(db: DatabaseSync, batch: DreamBatch): MemoryRow[] {
-  const words = new Set<string>()
-  for (const event of batch.events) {
-    for (const word of keywords(event.text)) {
-      if (word.length >= 2) words.add(word)
-    }
-  }
-  const query = [...words].sort((a, b) => b.length - a.length).slice(0, 12).join(" ")
-  if (query.trim() === "") return []
-  return listMemories(db, { query, limit: DREAM_EXISTING_MEMORIES })
 }
 
 export interface DreamRunRow {
@@ -1308,6 +1305,8 @@ export interface DreamRunRow {
   written: number
   truncated: number
   filtered: number
+  skippedDuplicate: number
+  supersededDuplicate: number
   error?: string
 }
 
@@ -1335,6 +1334,7 @@ export function listDreamRuns(db: DatabaseSync, opts: { limit?: number } = {}): 
       lessons: number(row.lessons) ?? 0,
       candidates: number(row.candidates) ?? 0, written: number(row.written) ?? 0,
       truncated: number(row.truncated) ?? 0, filtered: number(row.filtered) ?? 0,
+      skippedDuplicate: number(row.skipped_duplicate) ?? 0, supersededDuplicate: number(row.superseded_duplicate) ?? 0,
       ...(text(row.error) !== undefined ? { error: text(row.error) as string } : {}),
     }
   })
