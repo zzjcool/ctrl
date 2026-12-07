@@ -1,5 +1,7 @@
 # Ctrl
 
+<p align="center"><img src="src/web/public/social-preview.png" alt="ctrl — 线在这里，活干在别处。" width="640"></p>
+
 > 写这个项目的时候，我键盘上的 Ctrl 键坏了。
 > 所以我做了一个不用一直按着它的东西：**线在这里，活干在别处。**
 

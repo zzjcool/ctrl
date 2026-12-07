@@ -1,0 +1,74 @@
+import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { isPublicPath } from "../../src/server/auth.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const webRoot = path.join(repoRoot, "src/web/public")
+const html = readFileSync(path.join(webRoot, "index.html"), "utf8")
+const styles = readFileSync(path.join(webRoot, "styles.css"), "utf8")
+
+const BRAND_ASSETS = ["/icon.svg", "/favicon-32.png", "/apple-touch-icon.png", "/logo.svg", "/logo-dark.svg"]
+
+function brandStyles(): string {
+  const start = styles.indexOf(".side-brand {")
+  assert.ok(start >= 0, "styles.css no longer carries the rail's brand block")
+  const end = styles.indexOf(".bar-items {", start)
+  assert.ok(end > start, "the rail's brand block no longer ends before .bar-items")
+  return styles.slice(start, end)
+}
+
+test("the favicon and the rail's lockup answer before a session exists", () => {
+  for (const href of BRAND_ASSETS) {
+    assert.equal(
+      isPublicPath(href),
+      true,
+      `${href} answers 401 without a session, so the unlock screen paints a broken image`,
+    )
+    assert.ok(existsSync(path.join(webRoot, href)), `${href} is listed in PUBLIC_PATHS but no file answers it`)
+  }
+})
+
+test("index.html links the icon set and both lockups", () => {
+  for (const href of ["/icon.svg", "/favicon-32.png", "/apple-touch-icon.png"]) {
+    assert.ok(html.includes(`href="${href}"`), `index.html links no icon at ${href}`)
+  }
+  for (const href of ["/logo.svg", "/logo-dark.svg"]) {
+    assert.ok(html.includes(`src="${href}"`), `index.html draws no lockup at ${href}`)
+  }
+  assert.match(
+    html,
+    /<p class="side-brand" role="img" aria-label="ctrl">/,
+    "the brand carries its name once, on the wrapper, so a hidden swap image cannot leave it unnamed",
+  )
+})
+
+test("the two lockups are one drawing with two wordmark inks", () => {
+  const day = readFileSync(path.join(webRoot, "logo.svg"), "utf8")
+  const night = readFileSync(path.join(webRoot, "logo-dark.svg"), "utf8")
+  assert.notEqual(day, night, "the dark lockup is the day one, so its wordmark disappears on a dark rail")
+  assert.equal(
+    day.split("#1E2327").join("#EAEEF1"),
+    night,
+    "the lockups drifted apart beyond the wordmark's ink, so the two themes paint two different marks",
+  )
+})
+
+test("exactly one lockup paints in each of the four theme paths", () => {
+  const brand = brandStyles()
+  assert.match(brand, /\.side-logo \{[^}]*height: 32px;/)
+  assert.match(brand, /\.side-logo-night \{[^}]*display: none;/, "a light theme must hide the dark lockup")
+  assert.match(
+    brand,
+    /@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \.side-logo \{\s*display: none;\s*\}\s*:root:not\(\[data-theme="light"\]\) \.side-logo-night \{\s*display: block;\s*\}\s*\}/,
+    "with no explicit theme, hiding the day lockup and painting the night one are one rule: hide only one and both paint",
+  )
+  assert.match(brand, /:root\[data-theme="dark"\] \.side-logo \{\s*display: none;\s*\}/)
+  assert.match(brand, /:root\[data-theme="dark"\] \.side-logo-night \{\s*display: block;\s*\}/)
+  assert.ok(
+    !brand.includes(':root[data-theme="light"]'),
+    "a pinned light theme is the base block, so it needs no rule of its own",
+  )
+})
