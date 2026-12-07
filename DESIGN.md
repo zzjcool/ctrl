@@ -200,6 +200,15 @@ than a red (§7).
    disappears or grows into a card, in every colour system (§2.6), and a colour system's step must
    also be at least 1.5% of the page's relative luminance: a tinted rail and a tinted page can pass
    a contrast ratio while still reading as one surface.
+   **A light theme has no third surface, and that is a constraint rather than an omission.** A dark
+   theme stacks three: `--bg` below `--surface`/`--panel` below `--panel-2`. A light theme's page
+   is already near white, so there is nothing above it to step to — `--surface` and `--panel` alias
+   `--bg` there, and the only step that exists is `--surface-soft` / `--panel-2` below the page.
+   The consequence is a trap: `background: var(--panel)` on a hover or a selected state changes
+   nothing in a light theme, so the state reads as absent while the rule looks correct. A state that
+   paints a ground must therefore paint `--surface-soft`, `--panel-2` or `--bg-soft`, or carry a
+   border instead; `tests/unit/state-grounds.test.ts` fails on any state rule that reaches for the
+   page's own tokens.
 5. Theme is a user choice with a system default, and the choice always wins. Three modes:
    `auto` (follow `prefers-color-scheme`, the default), `light`, `dark`. The choice itself is the
    server setting `theme` (§8.4) — that is the truth, and every client on that root agrees on it.

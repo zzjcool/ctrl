@@ -269,17 +269,22 @@ function rowById(list: FakeEl, id: string): FakeEl | undefined {
 
 test("the finished mark dims the row without moving it", () => {
   const rule = /\.focus-item\.is-finished\s*\{([^}]*)\}/.exec(appCss)
-  assert.ok(rule !== null, "styles.css must style .focus-item.is-finished")
-  const body = String(rule[1])
-  const opacity = /opacity:\s*([\d.]+)/.exec(body)
-  assert.ok(opacity !== null, "the finished row has to fade")
-  assert.ok(Number(opacity[1]) < 1, "the finished row is dimmer than a live one")
   const text = /\.focus-item\.is-finished\s+\.focus-text\s*\{([^}]*)\}/.exec(appCss)
   assert.ok(text !== null, "the finished row has to mark its text")
-  assert.match(String(text[1]), /line-through/)
-  assert.equal(/margin|padding|width|height|position/.test(body), false, "the mark must not move the row")
+  const textBody = String(text[1])
+  assert.match(textBody, /line-through/)
+  const rung = /color:\s*var\((--[a-z0-9-]+)\)/.exec(textBody)
+  assert.ok(rung !== null, "the finished row has to dim, and it dims by stepping its ink down a rung")
+  assert.ok(
+    ["--fg-muted", "--fg-faint"].includes(String(rung[1])),
+    `the finished row reads ${rung[1]}, which is not a rung below the --fg-body a live row reads`,
+  )
+  if (rule !== null) {
+    assert.equal(/opacity/.test(String(rule[1])), false, "a row may not dim itself with opacity: opacity is unmeasurable, so no guard can hold it above the text floor")
+    assert.equal(/margin|padding|width|height|position/.test(String(rule[1])), false, "the mark must not move the row")
+  }
   assert.equal(
-    /margin|padding|width|height|position/.test(String(text[1])),
+    /margin|padding|width|height|position/.test(textBody),
     false,
     "striking the text must not resize the row",
   )

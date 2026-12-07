@@ -10,7 +10,7 @@
   --fg-dim: #574F45;
   --fg-muted: #6C645A;
   --fg-mute: var(--fg-muted);
-  --fg-faint: #898075;
+  --fg-faint: #726B62;
   --line: #E8E2D9;
   --line-strong: #D8D0C4;
   --stroke-control: #6F6558;
@@ -116,7 +116,7 @@
   --fg-dim: #4D5A52;
   --fg-muted: #5D6760;
   --fg-mute: var(--fg-muted);
-  --fg-faint: #79827B;
+  --fg-faint: #666D68;
   --line: #E3DFD3;
   --line-strong: #D1CCBD;
   --stroke-control: #5F6C64;
@@ -222,7 +222,7 @@
   --fg-dim: #524F5E;
   --fg-muted: #67637A;
   --fg-mute: var(--fg-muted);
-  --fg-faint: #837F95;
+  --fg-faint: #6E6A7D;
   --line: #E4E2EC;
   --line-strong: #D2CFDD;
   --stroke-control: #67627D;

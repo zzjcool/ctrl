@@ -248,32 +248,7 @@ const REGISTRY: Row[] = [
   },
 ]
 
-const TEXT_DEBT: Debt[] = [
-  {
-    sheet: "styles.css",
-    selector: ".row-error .row-time",
-    value: "0.7",
-    why: "a timestamp the reader needs in order to place the failure in time: it is text, so it owes an ink rung",
-  },
-  {
-    sheet: "styles.css",
-    selector: ".focus-item.is-finished",
-    value: "0.6",
-    why: "a finished focus item is still read, and its strike-through already says it is done",
-  },
-  {
-    sheet: "styles.css",
-    selector: '.memory-item[data-superseded="true"]',
-    value: "0.5",
-    why: "a superseded memory is still quoted, and the old wording is the reason it was replaced",
-  },
-  {
-    sheet: "styles.css",
-    selector: '.proposal-item[data-status="discarded"]',
-    value: "0.55",
-    why: "a discarded proposal is read before it is judged, and its badge already carries the status",
-  },
-]
+const TEXT_DEBT: Debt[] = []
 
 const keyOf = (entry: { sheet: string; selector: string; value: string }): string =>
   `${entry.sheet} ${entry.selector} { opacity: ${entry.value} }`
@@ -310,15 +285,11 @@ test("every registration names one of the fade kinds a reader never has to read 
   assert.deepEqual(thin.map(keyOf), [], "a registration is an argument, and a phrase shorter than a reason is not one")
 })
 
-test("the two sheets this change settles carry no text debt at all", () => {
+test("no stylesheet carries text debt at all", () => {
   assert.deepEqual(
-    TEXT_DEBT.filter((row) => row.sheet !== "styles.css").map(keyOf),
+    TEXT_DEBT.map(keyOf),
     [],
-    "ui.css and work.css de-emphasise text with an ink rung, so no opacity may stand in for one",
-  )
-  assert.ok(
-    TEXT_DEBT.length <= 4,
-    `the debt list is ${TEXT_DEBT.length} rows; styles.css is another worker's file, and only they can lower this ceiling`,
+    "every sheet now de-emphasises text with an ink rung, so no opacity may stand in for one",
   )
 })
 
