@@ -219,11 +219,83 @@ function readCompaction(value) {
   }
 }
 
+const METRIC_RUN_NUMBERS = ["rounds", "opsAccepted", "opsRejected", "digested", "hallucinated", "charsIn", "charsOut", "tokensIn", "tokensOut"]
+
+const METRIC_TOTAL_NUMBERS = ["runs", ...METRIC_RUN_NUMBERS]
+
+function readMemoryChars(value) {
+  return readNumbers(value, ["count", "chars"])
+}
+
+function readRawBacklog(value) {
+  const numbers = readNumbers(value, ["count", "chars", "oldestAgeMs"])
+  const raw = objectOf(value)
+  if (numbers === null) return null
+  return { ...numbers, oldestAt: stringOrNull(raw.oldestAt) }
+}
+
+function readCompactionRatio(value) {
+  const numbers = readNumbers(value, ["value", "numerator", "denominator"])
+  const raw = objectOf(value)
+  if (numbers === null || raw === null) return null
+  return { ...numbers, definition: String(raw.definition ?? "") }
+}
+
+function readRejected(value) {
+  return readNumbers(value, ["visibility", "anchors", "inventedIds"])
+}
+
+function readRollbacks(value) {
+  return readNumbers(value, ["total", "human", "agent"])
+}
+
+function readCompactionRunMetric(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const numbers = readNumbers(raw, METRIC_RUN_NUMBERS)
+  if (numbers === null) return null
+  return {
+    runId: String(raw.runId ?? ""),
+    startedAt: stringOrNull(raw.startedAt),
+    endedAt: stringOrNull(raw.endedAt),
+    stopped: String(raw.stopped ?? ""),
+    ...numbers,
+  }
+}
+
+function readCompactionRuns(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const recent = []
+  for (const entry of Array.isArray(raw.recent) ? raw.recent : []) {
+    const run = readCompactionRunMetric(entry)
+    if (run !== null) recent.push(run)
+  }
+  return {
+    count: numberOf(raw.count),
+    recent,
+    totals: readNumbers(raw.totals, METRIC_TOTAL_NUMBERS),
+  }
+}
+
+function readMemoryMetrics(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  return {
+    raw: readRawBacklog(raw.raw),
+    live: readMemoryChars(raw.live),
+    ratio: readCompactionRatio(raw.ratio),
+    rejected: readRejected(raw.rejected),
+    rollbacks: readRollbacks(raw.rollbacks),
+    runs: readCompactionRuns(raw.runs),
+  }
+}
+
 function readMemory(value) {
   const raw = objectOf(value)
   const numbers = readNumbers(raw, ["memories", "raw", "edges", "summaries"])
   if (raw === null || numbers === null) return null
-  return { ...numbers, compaction: readCompaction(raw.compaction) }
+  return { ...numbers, compaction: readCompaction(raw.compaction), metrics: readMemoryMetrics(raw.metrics) }
 }
 
 function readAudit(value) {
@@ -321,6 +393,7 @@ export {
   readEventReads,
   readLatency,
   readMemory,
+  readMemoryMetrics,
   readCompaction,
   readAudit,
   readQueue,

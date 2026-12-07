@@ -246,6 +246,7 @@ const els = {
   drawerQuery: document.getElementById("drawer-query"),
   drawerAll: document.getElementById("drawer-all"),
   memoryList: document.getElementById("memory-list"),
+  memoryProposals: document.getElementById("memory-proposals"),
   memoryEmpty: document.getElementById("memory-empty"),
   memoryError: document.getElementById("memory-error"),
   proposalCount: document.getElementById("proposal-count"),

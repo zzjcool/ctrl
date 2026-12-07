@@ -55,6 +55,7 @@ export interface CompactionRatio {
   value: number | null
   numerator: number
   denominator: number
+  definition: string
 }
 
 export interface RejectedCounts {
@@ -139,7 +140,12 @@ function oldestRaw(db: DatabaseSync, now: Date): { oldestAt: string | null; olde
 export function compactRatio(rawChars: number, liveChars: number): CompactionRatio {
   const numerator = Math.max(0, liveChars)
   const denominator = Math.max(0, rawChars) + numerator
-  return { value: denominator === 0 ? null : numerator / denominator, numerator, denominator }
+  return {
+    value: denominator === 0 ? null : numerator / denominator,
+    numerator,
+    denominator,
+    definition: "liveChars / (rawChars + liveChars)",
+  }
 }
 
 function rejectedCounts(db: DatabaseSync): RejectedCounts {

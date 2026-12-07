@@ -36,10 +36,10 @@ function reset(): void {
   resetRequests()
 }
 
-test("every state has one label, and the two active states carry none", () => {
+test("every state has one label, and the active ones say they are active", () => {
   const expected: Array<[string, string]> = [
-    ["raw", ""],
-    ["live", ""],
+    ["raw", "未整理"],
+    ["live", "已整理"],
     ["merged", "已合并"],
     ["superseded", "已被取代"],
     ["retired", "已退休"],

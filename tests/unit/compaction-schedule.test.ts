@@ -360,6 +360,7 @@ test("the status view answers the backlog, the failure ledger, the claim and the
       "failures",
       "last",
       "needsAttention",
+      "pendingProposals",
       "retryAfter",
       "running",
     ])

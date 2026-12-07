@@ -132,7 +132,7 @@ test("a forced pass answers with its run summary and lands on the usage and obse
   const observed = await request(running.port, "GET", "/api/observe?fresh=1")
   assert.equal(observed.status, 200, observed.text)
   const status = observed.json.memory.compaction
-  assert.deepEqual(Object.keys(status).sort(), ["claim", "failures", "last", "needsAttention", "retryAfter", "running"])
+  assert.deepEqual(Object.keys(status).sort(), ["claim", "failures", "last", "needsAttention", "pendingProposals", "retryAfter", "running"])
   assert.equal(status.last.runId, reply.json.runId)
   assert.equal(status.last.stopped, "no-progress")
   assert.equal(status.running, false)

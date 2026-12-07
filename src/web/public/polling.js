@@ -69,6 +69,8 @@ function readMemories(data) {
       importance: numberOf(entry.importance),
       state: typeof entry.state === "string" && entry.state.trim() !== "" ? entry.state.trim() : "raw",
       pinned: entry.pinned === true,
+      intoId: typeof entry.intoId === "string" && entry.intoId.trim() !== "" ? entry.intoId.trim() : undefined,
+      reason: entry.reason !== null && typeof entry.reason === "object" ? entry.reason : undefined,
     })
   }
   return memories

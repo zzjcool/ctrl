@@ -22,6 +22,7 @@ import {
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
 import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
+import { renderMemory, sayLine } from "./observe-memory.js"
 
 const OBSERVE_API = "/api/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
@@ -54,7 +55,6 @@ const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值�
 const TICK_NAMES = { turn: "回合", job: "任务", focus: "聚焦项", proposal: "提案", ticker: "定时轮" }
 const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", overBudget: "超预算", cooldown: "冷却中", other: "其他" }
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
-const COMPACTION_STOPS = { "batch-empty": "批已空", "no-progress": "无进展", "round-cap": "轮次上限", budget: "预算", failed: "失败", aborted: "被中止", running: "运行中" }
 const OP_NAMES = {
   "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
   "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全",
@@ -83,16 +83,6 @@ function metricCell(name, value) {
   return statCard({ label: name, value, inline: true })
 }
 
-function sayLine(pairs) {
-  const line = el("p", "observe-say")
-  for (const [index, pair] of pairs.entries()) {
-    const item = el("span")
-    if (index > 0) item.append(el("i", null, "·"))
-    item.append(el("span", null, pair.label), el("b", null, pair.value))
-    line.append(item)
-  }
-  return line
-}
 
 function reasonOf(value) {
   return value === null ? "" : REASON_NAMES[value] ?? value
@@ -521,42 +511,6 @@ function renderLatency(latency, verdict) {
   fill(els.observeLag, latency === null ? [] : lagParts(latency.loopLag, lagThreshold))
   fill(els.observeSlow, latency === null ? [] : opParts(latency.slowOps))
   fill(els.observeReads, latency === null ? [] : readParts(latency.eventReads))
-}
-
-function memoryParts(memory) {
-  if (memory === null) return []
-  return [
-    sayLine([
-      { label: "记忆", value: countText(memory.memories) },
-      { label: "未整理", value: countText(memory.raw) },
-      { label: "关联边", value: countText(memory.edges) },
-      { label: "摘要", value: countText(memory.summaries) },
-    ]),
-    ...compactionParts(memory),
-  ]
-}
-
-function compactionParts(memory) {
-  const compaction = memory.compaction
-  if (compaction === null || compaction === undefined) return []
-  const last = compaction.last
-  const stopped = last === null ? DASH : COMPACTION_STOPS[last.stopped] ?? last.stopped
-  const when = last === null ? DASH : agoText(last.startedAt)
-  const pairs = [
-    { label: "上次压缩", value: `${stopped} · ${when}` },
-    { label: "连续失败", value: countText(compaction.failures) },
-    { label: "需要处理", value: compaction.needsAttention ? "是" : "否" },
-  ]
-  if (compaction.running === true) {
-    const pid = compaction.claim === null || compaction.claim.pid === null ? DASH : String(compaction.claim.pid)
-    pairs.push({ label: "进行中", value: `pid ${pid}` })
-  }
-  if (compaction.retryAfter !== null) pairs.push({ label: "退避到", value: stampText(compaction.retryAfter) })
-  return [sayLine(pairs)]
-}
-
-function renderMemory(memory) {
-  fill(els.observeRing, memory === null ? [] : memoryParts(memory))
 }
 
 function jobDirParts(dirs) {
