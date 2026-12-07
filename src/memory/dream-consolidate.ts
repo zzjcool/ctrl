@@ -387,16 +387,16 @@ export function validateConsolidateClusters(
 }
 
 function mergedTags(members: MemoryRow[]): string[] {
-  const tags: string[] = []
+  const tags: string[] = [CONSOLIDATE_TAG]
   for (const row of members) {
-    for (const tag of [...row.tags, CONSOLIDATE_TAG]) {
+    for (const tag of row.tags) {
       const clean = tag.trim().slice(0, 64)
-      if (clean === "" || tags.includes(clean)) continue
+      if (clean === "" || clean === CONSOLIDATE_TAG || tags.includes(clean)) continue
       tags.push(clean)
       if (tags.length >= 12) return tags
     }
   }
-  return tags.includes(CONSOLIDATE_TAG) ? tags : [...tags, CONSOLIDATE_TAG]
+  return tags
 }
 
 function insertConsolidated(db: DatabaseSync, accepted: ConsolidateAccepted, now: Date): string {
