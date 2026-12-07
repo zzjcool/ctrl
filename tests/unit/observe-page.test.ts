@@ -214,8 +214,7 @@ function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, u
 function memoryBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     memories: 120,
-    neverRecalled: 30,
-    neverRecalledRatio: 0.25,
+    raw: 30,
     edges: 44,
     summaries: 6,
     ...overrides,
@@ -348,7 +347,8 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(within("observe-slow", ".observe-op").length, 2)
   assert.equal(within("observe-reads", ".ui-row").length, 4, "one row per bucket")
 
-  assert.equal(within("observe-ring", ".observe-chart-canvas").length, 1, "the never-recalled share is a ring")
+  assert.equal(within("observe-ring", ".observe-say").length, 1, "the memory block is one labelled line")
+  assert.equal(within("observe-ring", ".observe-chart-canvas").length, 0, "the never-recalled ring is gone with its metric")
 
   assert.equal(within("observe-queue", ".ui-row").length, 1, "the job directory is one stacked bar")
   assert.equal(kidsOf("observe-storage").length, 5, "one bar per volume")
@@ -858,23 +858,19 @@ test("each event read bucket shows its average cost per read, and the full bucke
   assert.match(uiCss, /\.ui-row\.is-focus \.ui-fill,[\s\S]*?background: var\(--fail\);/, "the marked bucket paints its bars in the fail ink")
 })
 
-test("memory puts the never-recalled share in a doughnut and keeps the three counts beside it", async () => {
+test("memory states the active rows and how many of them are still raw", async () => {
   await paint()
-  assert.equal(within("observe-ring", ".observe-chart-center-value")[0]?.textContent, "25.0%", "the share sits in the middle of the ring")
-  assert.equal(within("observe-ring", ".observe-chart-center-label")[0]?.textContent, "30 / 120", "and the two counts it came from sit under it")
-  assert.deepEqual(
-    within("observe-ring", ".observe-legend-item").map(flat),
-    ["从未进入上下文 30 条", "进入过上下文 90 条"],
-    "the two slices are named, so nobody has to guess what the pale arc is",
-  )
-  assert.match(chartsJs, /cutout: CHART_CUTOUT_RING/, "the ring is the library's doughnut, not a hand drawn arc")
+  assert.match(textOf("observe-ring"), /记忆 120/)
+  assert.match(textOf("observe-ring"), /未整理 30/)
   assert.match(textOf("observe-ring"), /关联边 44/)
   assert.match(textOf("observe-ring"), /摘要 6/)
+  assert.equal(within("observe-ring", ".observe-chart").length, 0, "the never-recalled ring left with its metric")
+  assert.doesNotMatch(textOf("observe-ring"), /从未进入上下文/)
   assert.doesNotMatch(textOf("observe-ring"), /向量|上次整理/, "the vector count and the last consolidation stamp are gone with the consolidator")
 
-  respondWith(() => reply(payload({ memory: { memories: 10, neverRecalled: 0, neverRecalledRatio: 0, edges: 0, summaries: null } })))
+  respondWith(() => reply(payload({ memory: { memories: 10, raw: 0, edges: 0, summaries: null } })))
   await app.refreshObserve()
-  assert.equal(within("observe-ring", ".observe-chart-center-value")[0]?.textContent, "0.0%", "a measured zero share is not a dash")
+  assert.match(textOf("observe-ring"), /未整理 0/, "a measured zero is not a dash")
   assert.match(textOf("observe-ring"), /摘要 —/, "a count the reply lacks is a dash")
 })
 

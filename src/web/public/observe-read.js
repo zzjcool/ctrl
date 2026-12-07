@@ -189,7 +189,7 @@ function readLatency(value) {
 }
 
 function readMemory(value) {
-  return readNumbers(value, ["memories", "neverRecalled", "neverRecalledRatio", "edges", "summaries"])
+  return readNumbers(value, ["memories", "raw", "edges", "summaries"])
 }
 
 function readAudit(value) {

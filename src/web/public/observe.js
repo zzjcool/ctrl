@@ -20,7 +20,7 @@ import {
   metricPairText,
 } from "./format.js"
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
-import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, neverSpec, lagSpec } from "./charts.js"
+import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
 
 const OBSERVE_API = "/api/observe"
@@ -56,7 +56,7 @@ const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", ov
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
 const OP_NAMES = {
   "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
-  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "召回检索", "recall.scan": "召回扫描", "recall.hydrate": "召回补全",
+  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全",
   "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表",
   "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入",
 }
@@ -524,18 +524,14 @@ function renderLatency(latency, verdict) {
 
 function memoryParts(memory) {
   if (memory === null) return []
-  const side = el("div", "observe-part")
-  side.append(
+  return [
     sayLine([
+      { label: "记忆", value: countText(memory.memories) },
+      { label: "未整理", value: countText(memory.raw) },
       { label: "关联边", value: countText(memory.edges) },
       { label: "摘要", value: countText(memory.summaries) },
     ]),
-  )
-  const sideBox = el("div", "observe-memory-side")
-  sideBox.append(side)
-  const row = el("div", "observe-memory-row")
-  row.append(chartBlock(() => neverSpec(memory)), sideBox)
-  return [row]
+  ]
 }
 
 function renderMemory(memory) {

@@ -7,7 +7,7 @@ import { test } from "node:test"
 import type { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { addMemory } from "../../src/memory/memories.ts"
+import { addMemory, deleteMemory } from "../../src/memory/memories.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { DIAGNOSTICS_CHECKUP_PREFIX, DIAGNOSTICS_CHECKUP_SOURCE, checkupFocusKey } from "../../src/server/diagnostics-checkup.ts"
 import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
@@ -406,19 +406,12 @@ test("scheduler and memory sections keep epoch millis and ISO apart", () => {
   try {
     const first = addMemory(db, { id: "m1", kind: "fact", text: "a", now: NOW })
     const second = addMemory(db, { id: "m2", kind: "fact", text: "b", now: NOW })
-    db.prepare("UPDATE memories SET last_recalled_at = ? WHERE id = ?").run(NOW.toISOString(), second.memory.id)
     db.prepare("INSERT INTO memory_edges(from_id, to_id, kind) VALUES (?, ?, ?)").run(first.memory.id, second.memory.id, "related")
+    deleteMemory(db, second.memory.id, NOW)
     const memory = buildMemorySection(db)
-    assert.deepEqual(Object.keys(memory).sort(), [
-      "edges",
-      "memories",
-      "neverRecalled",
-      "neverRecalledRatio",
-      "summaries",
-    ])
-    assert.equal(memory.memories, 2)
-    assert.equal(memory.neverRecalled, 1)
-    assert.equal(memory.neverRecalledRatio, 0.5)
+    assert.deepEqual(Object.keys(memory).sort(), ["edges", "memories", "raw", "summaries"])
+    assert.equal(memory.memories, 1, "a deleted row is not an active memory")
+    assert.equal(memory.raw, 1)
     assert.equal(memory.edges, 1)
     assert.equal(memory.summaries, 0)
   } finally {
@@ -510,14 +503,9 @@ test("the observe route answers the frozen shape and never 500s when a source fa
     assert.equal((anomalies.counts as unknown[]).length > 0, true)
     assert.equal(typeof (anomalies.window as Record<string, unknown>).from, "string")
     const memory = reply.json.memory as Record<string, unknown>
-    assert.deepEqual(Object.keys(memory).sort(), [
-      "edges",
-      "memories",
-      "neverRecalled",
-      "neverRecalledRatio",
-      "summaries",
-    ])
+    assert.deepEqual(Object.keys(memory).sort(), ["edges", "memories", "raw", "summaries"])
     assert.equal(memory.memories, 0)
+    assert.equal(memory.raw, 0)
     assert.equal(typeof memory.summaries, "number")
 
     const refused = await callObserve(db, home, "/api/observe?days=91")

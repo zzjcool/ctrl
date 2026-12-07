@@ -4,7 +4,7 @@ import type { EventsReadStats } from "../engine/log.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import type { Heartbeat, HeartbeatStatus } from "./heartbeat.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
-import { count, ratioOrNull } from "./observe-math.ts"
+import { count } from "./observe-math.ts"
 import type {
   ObserveEventReads,
   ObserveHeartbeat,
@@ -185,12 +185,9 @@ function tableCount(db: DatabaseSync, sql: string): number {
 }
 
 export function buildMemorySection(db: DatabaseSync): ObserveMemorySection {
-  const memories = tableCount(db, "SELECT count(*) AS n FROM memories")
-  const neverRecalled = tableCount(db, "SELECT count(*) AS n FROM memories WHERE last_recalled_at IS NULL")
   return {
-    memories,
-    neverRecalled,
-    neverRecalledRatio: ratioOrNull(neverRecalled, memories),
+    memories: tableCount(db, "SELECT count(*) AS n FROM memories WHERE state IN ('raw', 'live')"),
+    raw: tableCount(db, "SELECT count(*) AS n FROM memories WHERE state = 'raw'"),
     edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
     summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
   }

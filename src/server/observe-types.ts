@@ -149,8 +149,7 @@ export interface ObserveLatency {
 
 export interface ObserveMemorySection {
   memories: number
-  neverRecalled: number
-  neverRecalledRatio: number | null
+  raw: number
   edges: number
   summaries: number
 }

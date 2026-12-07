@@ -317,7 +317,7 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     resumePoint: state.resumePoint,
     turn: ctx.turns.state(LOG_ID),
     memory: {
-      memories: db === undefined ? 0 : safeCount(() => liveMemoryCount(db)),
+      memories: db === undefined ? null : safeCountOrNull(() => liveMemoryCount(db)),
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
     },
     selfEdit: readSelfEdit(ctx, db),
@@ -455,6 +455,15 @@ function safeCount(read: () => number): number {
   }
 }
 
+function safeCountOrNull(read: () => number): number | null {
+  try {
+    const value = read()
+    return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
+  } catch {
+    return null
+  }
+}
+
 function describeSnapshot(ctx: AppContext): AgentSnapshot | undefined {
   const pool = ctx.snapshots
   if (pool === undefined) return readAgentSnapshotAt(ctx.agentHome, LOG_ID)
@@ -554,7 +563,6 @@ export function turnSession(log: Session, origin: UsageKind): SessionSink {
     appendToolCall: (input) => log.appendToolCall(input),
     appendToolResult: (input) => log.appendToolResult(input),
     appendMemoryWrite: (input) => log.appendMemoryWrite(input),
-    appendMemoryRecall: (input) => log.appendMemoryRecall(input),
     appendCompaction: (input) => log.appendCompaction(input),
     appendError: (input) => log.appendError(input),
   }

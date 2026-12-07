@@ -178,16 +178,6 @@ test("a chart block hands its legend the state the chart itself reads", () => {
   assert.equal(shared.index, -1, "letting go moves it back")
 })
 
-test("the never-recalled doughnut states the share in the middle and both counts in the legend", () => {
-  const spec = charts.neverSpec({ memories: 8330, neverRecalled: 7922, neverRecalledRatio: 0.951 })
-  assert.deepEqual(spec.data.datasets[0].data, [7922, 408], "the slice that matters is the one the panel is named for")
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#0072B2", "#C65100"], "two series, two hues: the strong one is the memory that never arrived")
-  assert.equal(spec.center.value, "95.1%")
-  assert.equal(spec.center.label, "7,922 / 8,330")
-  assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["从未进入上下文 7,922 条", "进入过上下文 408 条"])
-  assert.equal(spec.options.cutout, "72%")
-})
-
 test("the latency bars stand on a log axis, because p50 and p99 are thirty four times apart", () => {
   const spec = charts.lagSpec({ p50Ms: 2.2, p95Ms: null, p99Ms: 73.16, maxMs: 91.1 }, 500)
   const axis = spec.options.scales.x
@@ -271,14 +261,6 @@ test("a chart block is one canvas with a spoken label, its own title and a legen
   const legend = block.children[2]
   assert.equal(legend.className, "observe-legend")
   assert.equal(legend.children.length, 5, "every percentile and the threshold")
-})
-
-test("the number in the middle of a ring is decoration, so a screen reader reads it once", () => {
-  const block = charts.chartBlock(() => charts.neverSpec({ memories: 8330, neverRecalled: 7922, neverRecalledRatio: 0.951 }))
-  const center = block.children[1].children[1]
-  assert.equal(center.className, "observe-chart-center")
-  assert.equal(center.getAttribute("aria-hidden"), "true", "the canvas label and the legend already carry these digits")
-  assert.equal(block.dataset.shape, "doughnut")
 })
 
 test("a chart that never loaded says so instead of leaving an empty box", async () => {

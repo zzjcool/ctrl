@@ -164,7 +164,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
   assert.equal(reply.json.scheduler.heartbeat.lastTickAt, null)
   assert.equal(typeof reply.json.latency.eventReads.uptimeMs, "number")
   assert.equal(reply.json.memory.memories, 0)
-  assert.equal(reply.json.memory.neverRecalled, 0)
+  assert.equal(reply.json.memory.raw, 0)
 })
 
 test("a fresh request pays for the expensive part once and the next call reuses it", async () => {
@@ -333,7 +333,7 @@ const SECTION_SHAPES: Shape[] = [
   { path: "latency.eventReads.hit", keys: ["ms", "reads", "rows", "sqlMs"] },
   {
     path: "memory",
-    keys: ["edges", "memories", "neverRecalled", "neverRecalledRatio", "summaries"],
+    keys: ["edges", "memories", "raw", "summaries"],
   },
   {
     path: "queue",

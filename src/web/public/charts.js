@@ -23,7 +23,6 @@ const CHART_LABEL_GAP = 12
 const CHART_LABEL_DATE = 32
 const CHART_AXIS_GUTTER = 40
 const CHART_BAR_MAX = 22
-const CHART_CUTOUT_RING = "72%"
 const CHART_CALLS = "次"
 const CHART_LAG_NAMES = ["p50", "p95", "p99", "最大"]
 const CHART_LAG_FIELDS = ["p50Ms", "p95Ms", "p99Ms", "maxMs"]
@@ -31,7 +30,7 @@ const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
-const KIND_NAMES = { wake: "唤醒", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", dream: "做梦" }
+const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度" }
 
 let chartLoad = null
 let chartWatched = false
@@ -315,40 +314,6 @@ function kindsSpec(kinds, marker) {
   }
 }
 
-function neverSpec(memory) {
-  const p = palette()
-  const never = numberOf(memory.neverRecalled) ?? 0
-  const total = numberOf(memory.memories) ?? 0
-  const seen = Math.max(0, total - never)
-  return {
-    type: "doughnut",
-    size: "ring",
-    title: "从未进入上下文的记忆",
-    label: `环形图：记忆共 ${countText(total)} 条，从未进入上下文 ${countText(never)} 条，进入过 ${countText(seen)} 条`,
-    center: { value: ratioText(memory.neverRecalledRatio), label: `${countText(never)} / ${countText(total)}` },
-    legend: [
-      { name: "从未进入上下文", value: `${countText(never)} 条`, color: seriesOf(p, 0) },
-      { name: "进入过上下文", value: `${countText(seen)} 条`, color: seriesOf(p, 1) },
-    ],
-    data: {
-      labels: ["从未进入上下文", "进入过上下文"],
-      datasets: [
-        {
-          label: "记忆",
-          data: [never, seen],
-          backgroundColor: [seriesOf(p, 0), seriesOf(p, 1)],
-          borderColor: p.surface,
-          borderWidth: 2,
-        },
-      ],
-    },
-    options: {
-      ...baseOptions(p, { label: (item) => `${countText(item.parsed)} 条 · ${sharePercent(item.parsed, total)}%` }),
-      cutout: CHART_CUTOUT_RING,
-    },
-  }
-}
-
 function lagCeiling(peak) {
   if (!(peak > CHART_LAG_FLOOR)) return 1
   return 10 ** Math.ceil(Math.log10(peak))
@@ -565,6 +530,5 @@ export {
   retint,
   daySpec,
   kindsSpec,
-  neverSpec,
   lagSpec,
 }
