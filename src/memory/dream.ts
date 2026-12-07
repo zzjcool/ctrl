@@ -1164,8 +1164,8 @@ async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promi
       if (typeof row.id === "string" && typeof row.text === "string") texts.push({ id: row.id, text: row.text })
     }
     await indexMemoryEmbeddings(ctx.db, texts, { embedder: createHttpEmbedder(config), model: config.model, now: now() })
-  } catch {
-
+  } catch (error) {
+    warn(ctx, `dream: the embeddings were not refreshed: ${errorMessage(error)}`)
   }
 }
 
@@ -1233,8 +1233,8 @@ function recordDreamFailure(
   }
   try {
     recordRun(ctx.db, result, at)
-  } catch {
-
+  } catch (error) {
+    warn(ctx, `dream: the run row was not recorded: ${errorMessage(error)}`)
   }
   if (deadLettered) {
     warn(

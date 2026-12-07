@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { readMeta, writeMeta } from "./db.ts"
+import { deleteMeta, readMeta, writeMeta } from "./db.ts"
 import { extractJsonObject } from "./dream-json.ts"
 import { addMemoryEdge } from "./edges.ts"
 import { errorMessage, isRecord } from "./events.ts"
@@ -42,6 +42,8 @@ export const META_CONSOLIDATE_WRITES = "consolidate_writes"
 export const META_CONSOLIDATE_LAST_AT = "consolidate_last_at"
 
 export const META_CONSOLIDATE_CURSOR = "consolidate_cursor"
+
+export const META_CONSOLIDATE_ERROR = "consolidate_error"
 
 export interface ConsolidateCandidate {
   row: MemoryRow
@@ -251,6 +253,7 @@ export interface ConsolidateResult {
   rejected: number
   superseded: number
   added: number
+  error?: string
 }
 
 export function idleConsolidateResult(reason = "idle"): ConsolidateResult {
@@ -426,7 +429,7 @@ function insertConsolidated(db: DatabaseSync, accepted: ConsolidateAccepted, now
   return id
 }
 
-function applyConsolidateCluster(db: DatabaseSync, accepted: ConsolidateAccepted, now: Date): number {
+function applyConsolidateCluster(db: DatabaseSync, accepted: ConsolidateAccepted, now: Date, warn: (message: string) => void): number {
   let begun = false
   try {
     db.exec("SAVEPOINT consolidate_cluster")
@@ -444,13 +447,14 @@ function applyConsolidateCluster(db: DatabaseSync, accepted: ConsolidateAccepted
     for (const row of accepted.members) addMemoryEdge(db, id, row.id, "refines", now)
     db.exec("RELEASE consolidate_cluster")
     return superseded
-  } catch {
+  } catch (error) {
+    warn(`memory consolidate: cluster ${accepted.cluster.keep} was not applied: ${errorMessage(error)}`)
     if (begun) {
       try {
         db.exec("ROLLBACK TO consolidate_cluster")
         db.exec("RELEASE consolidate_cluster")
-      } catch {
-
+      } catch (rollbackError) {
+        warn(`memory consolidate: the leftover savepoint could not be released: ${errorMessage(rollbackError)}`)
       }
     }
     return 0
@@ -492,7 +496,7 @@ export async function runConsolidate(db: DatabaseSync, opts: ConsolidateOptions 
   const verdict = validateConsolidateClusters(clusters, batch.candidates)
   result.rejected = verdict.rejected
   for (const accepted of verdict.accepted) {
-    const superseded = applyConsolidateCluster(db, accepted, now)
+    const superseded = applyConsolidateCluster(db, accepted, now, warn)
     if (superseded === 0) {
       result.rejected += 1
       continue
@@ -502,7 +506,7 @@ export async function runConsolidate(db: DatabaseSync, opts: ConsolidateOptions 
     result.superseded += superseded
   }
   result.ran = true
-  recordConsolidateRun(db, result, now)
+  recordConsolidateOutcome(db, result, now, warn)
   writeMeta(db, META_CONSOLIDATE_LAST_AT, now.toISOString())
   writeMeta(db, META_CONSOLIDATE_WRITES, "0")
   return { ...result, reason: "forced" }
@@ -538,11 +542,12 @@ export function consolidateWrites(db: DatabaseSync): number {
   }
 }
 
-export function noteConsolidateWrite(db: DatabaseSync): void {
+export function noteConsolidateWrite(db: DatabaseSync): boolean {
   try {
     writeMeta(db, META_CONSOLIDATE_WRITES, String(consolidateWrites(db) + 1))
+    return true
   } catch {
-
+    return false
   }
 }
 
@@ -564,7 +569,31 @@ export function consolidateGate(db: DatabaseSync, now: Date): ConsolidateGate {
   return { reason: now.getTime() - at >= CONSOLIDATE_MAX_INTERVAL_MS ? "interval" : "none", writes, lastAt }
 }
 
-function recordConsolidateRun(db: DatabaseSync, result: ConsolidateResult, at: Date): void {
+function recordConsolidateOutcome(
+  db: DatabaseSync,
+  result: ConsolidateResult,
+  at: Date,
+  warn: (message: string) => void,
+): void {
+  const unrecorded = recordConsolidateRun(db, result, at)
+  if (unrecorded === undefined) {
+    try {
+      deleteMeta(db, META_CONSOLIDATE_ERROR)
+    } catch (error) {
+      warn(`memory consolidate: the stale failure note could not be cleared: ${errorMessage(error)}`)
+    }
+    return
+  }
+  result.error = unrecorded
+  warn(`memory consolidate: the run row was not written: ${unrecorded}`)
+  try {
+    writeMeta(db, META_CONSOLIDATE_ERROR, `${at.toISOString()} ${unrecorded}`)
+  } catch (error) {
+    warn(`memory consolidate: the failure could not be recorded either: ${errorMessage(error)}`)
+  }
+}
+
+function recordConsolidateRun(db: DatabaseSync, result: ConsolidateResult, at: Date): string | undefined {
   try {
     db.prepare(
       "INSERT OR REPLACE INTO dream_runs(id, started_at, ended_at, from_seq, to_seq, added, merged, superseded, lessons, " +
@@ -585,8 +614,9 @@ function recordConsolidateRun(db: DatabaseSync, result: ConsolidateResult, at: D
       result.rejected,
       result.skipped,
     )
-  } catch {
-
+    return undefined
+  } catch (error) {
+    return errorMessage(error)
   }
 }
 
@@ -661,6 +691,8 @@ export async function consolidateAfterDream(
   llm: ConsolidateLlm,
   opts: ConsolidateOptions = {},
 ): Promise<ConsolidateResult> {
-  noteConsolidateWrite(db)
+  if (!noteConsolidateWrite(db)) {
+    opts.warn?.("memory consolidate: the write counter could not be saved, so the next round may be late")
+  }
   return maybeRunConsolidate(db, { ...opts, llm })
 }
