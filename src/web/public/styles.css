@@ -3810,17 +3810,14 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     margin-top: var(--space-1);
     margin-bottom: var(--space-1);
     grid-column: 2;
-    justify-self: end;
+    justify-self: stretch;
     align-self: end;
     max-width: 240px;
   }
 
   .settings-body .setting-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) min(50%, 240px);
     align-items: center;
-  }
-
-  .settings-body .setting-row:has(> .setting-bar > .setting-meta > :not([hidden])) {
     column-gap: var(--space-2);
   }
 
@@ -3828,13 +3825,13 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     margin-block: 0;
   }
 
-  .btn-setting-save::after,
-  .btn-setting-reset::after {
-    inset: -11px 0 -10px;
-  }
-
-  .setting-more::after {
-    inset: 0 0 -20px;
+  .btn-setting-save,
+  .btn-setting-reset,
+  .setting-more,
+  .settings-group-fold {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .settings-body .setting-meta {
@@ -3917,36 +3914,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .setting-select {
     min-height: 44px;
     max-width: none;
-  }
-
-  .btn-setting-save,
-  .btn-setting-reset {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    min-width: 44px;
-    padding: 0 var(--space-3);
-  }
-
-  .setting-more {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    min-width: 44px;
-    padding: 0 8px;
-  }
-
-  .settings-group-fold {
-    min-height: 44px;
-  }
-
-  .btn-setting-save::after,
-  .btn-setting-reset::after,
-  .setting-more::after,
-  .settings-group-fold::after {
-    inset: 0;
   }
 
   .settings-advanced {

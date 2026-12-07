@@ -399,7 +399,7 @@ after(async () => {
 })
 
 test("the page renders every setting the API describes, in fixed functional blocks", async () => {
-  assert.equal(payload.settings.length, 39, `API returned ${payload.settings.length} settings`)
+  assert.equal(payload.settings.length, 40, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsPage()
@@ -407,7 +407,7 @@ test("the page renders every setting the API describes, in fixed functional bloc
   advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 39, `the page rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 40, `the page rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key).sort(),
     payload.settings.map((setting) => setting.key).slice().sort(),
@@ -476,12 +476,12 @@ test("advanced settings stay hidden until the switch is on", async () => {
   for (const key of advanced) assert.equal(rowFor(view.els.settingsBody, key).hidden, true, `${key} must start hidden`)
   assert.deepEqual(
     blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
-    ["model", "memory", "jobs"],
-    "a block with only advanced rows stays collapsed",
+    ["model", "memory", "jobs", "appearance"],
+    "a block with only advanced rows stays collapsed; appearance is open because theme and palette are basic",
   )
   assert.deepEqual(
     blockCounts(view.els.settingsBody),
-    ["model", "memory", "jobs"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block && setting.tier === "basic").length)]),
+    ["model", "memory", "jobs", "appearance"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block && setting.tier === "basic").length)]),
     "a block must count only the rows it shows",
   )
   assert.equal(
@@ -498,7 +498,7 @@ test("advanced settings stay hidden until the switch is on", async () => {
   toggle.dispatch("click")
   assert.equal(toggle.getAttribute("aria-pressed"), "true")
   assert.match(textOf(toggle), /隐藏高级配置/)
-  assert.equal(shownRows(view.els.settingsBody).length, 39, "the switch must reveal every advanced row")
+  assert.equal(shownRows(view.els.settingsBody).length, 40, "the switch must reveal every advanced row")
   assert.deepEqual(
     blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
     ["model", "memory", "jobs", "automation", "appearance"],
@@ -529,7 +529,7 @@ test("the advanced switch survives a reload", async () => {
   second.api.openSettingsPage()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
-  assert.equal(shownRows(second.els.settingsBody).length, 39)
+  assert.equal(shownRows(second.els.settingsBody).length, 40)
 })
 
 test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
@@ -682,23 +682,40 @@ test("the settings code hardcodes no key and no blurb of its own", () => {
   assert.equal(settingsSource.includes("fallback"), true, "fallback must be read from the payload")
 })
 
-test("narrow screens keep the 44px control floor and give the inline row actions a 24px line", () => {
-  const opener = /@media \(max-width: 620px\) \{/g
-  const match = opener.exec(styles)
-  assert.ok(match !== null, "styles.css needs a 620px media query")
+function mediaBlock(query: string): string {
+  const open = styles.indexOf(`@media ${query} {`)
+  assert.ok(open >= 0, `styles.css has no ${query} block`)
+  const start = styles.indexOf("{", open) + 1
   let depth = 1
-  let index = opener.lastIndex
+  let index = start
   while (index < styles.length && depth > 0) {
     if (styles[index] === "{") depth += 1
     else if (styles[index] === "}") depth -= 1
     index += 1
   }
-  const narrow = styles.slice(opener.lastIndex, index - 1)
-  for (const selector of [".setting-input", ".setting-select", ".btn-setting-save", ".btn-setting-reset", ".setting-more"]) {
-    assert.ok(narrow.includes(selector), `the narrow block must touch ${selector}`)
+  assert.ok(depth === 0, `@media ${query} never closes`)
+  return styles.slice(start, index - 1)
+}
+
+test("a touch host reaches the row actions at 44 or more, and only the drawn box stays quiet", () => {
+  const reach = [".btn-setting-save", ".btn-setting-reset", ".setting-more", ".settings-group-fold"]
+  for (const selector of reach) {
+    const drawn = lengthPx(declarationsOf(selector, withoutMedia(styles)).get("min-height") ?? "0")
+    const parts = (declarationsOf(`${selector}::after`, withoutMedia(styles)).get("inset") ?? "0").trim().split(/\s+/).map(lengthPx)
+    const top = parts[0] ?? 0
+    const bottom = parts.length >= 3 ? (parts[2] ?? top) : top
+    const target = drawn + Math.abs(top) + Math.abs(bottom)
+    assert.ok(target >= 44, `${selector} offers a ${target}px tall target; a touch screen needs 44`)
+    assert.ok(drawn <= 24, `${selector} draws ${drawn}px; a taller box would equal the 44px band it sits in and stop being the quieter of the two`)
   }
-  assert.match(narrow, /\.setting-input,[\s\S]*?min-height: 44px/)
-  assert.match(narrow, /\.btn-setting-save,[\s\S]*?min-height: 24px/)
+  assert.match(mediaBlock("(max-width: 620px)"), /\.setting-input,[\s\S]*?min-height: 44px/)
+  assert.match(mediaBlock("(max-width: 900px)"), /\.btn-setting-save,[\s\S]*?\.settings-group-fold \{/, "a tablet held upright is a touch screen, so the 900px block still lays the actions out")
+  for (const query of ["(max-width: 900px)", "(max-width: 620px)"]) {
+    const block = mediaBlock(query)
+    for (const selector of reach) {
+      assert.doesNotMatch(block, new RegExp(`\\${selector}::after[\\s\\S]*?inset:`), `${query} must not shrink ${selector}'s reach band below the 48px the base draws`)
+    }
+  }
 })
 
 function declarationsOf(selector: string, source: string = styles): Map<string, string> {
@@ -926,7 +943,7 @@ test("a settings row budgets 128px on a phone", async () => {
   advancedToggleOf(view).dispatch("click")
 
   const visible = shownRows(view.els.settingsBody)
-  assert.equal(visible.length, 39, "the whole table must be measured")
+  assert.equal(visible.length, 40, "the whole table must be measured")
   for (const row of visible) {
     assert.deepEqual(
       row.children.map((child) => child.className),
@@ -1084,7 +1101,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   const offDefault = body.settings.filter((setting) => String(setting.value) !== String(setting.fallback))
   assert.equal(offDefault.length, OFF_DEFAULT_KEYS.length, "the fixture must land every chosen key off its default")
   const shown = shownRows(view.els.settingsBody)
-  assert.equal(shown.length, 39, "the whole table must be measured")
+  assert.equal(shown.length, 40, "the whole table must be measured")
 
   const offered = shown.filter((row) => resetButtonOf(row).hidden === false)
   assert.deepEqual(
@@ -1094,7 +1111,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   )
   assert.ok(
     offered.length < 12,
-    `the table offers ${offered.length} reset buttons for 39 rows; a value driven reset cannot be offered everywhere`,
+    `the table offers ${offered.length} reset buttons for 40 rows; a value driven reset cannot be offered everywhere`,
   )
 
   const idle = shown
@@ -1147,7 +1164,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
   assert.equal(textOf(toggle), "展开")
   assert.equal(toggle.getAttribute("aria-expanded"), "false")
   for (const row of modelRows) assert.equal(row.hidden, true, `${row.dataset.key} must fold away`)
-  assert.equal(shownRows(view.els.settingsBody).length, 30, "the other four blocks keep their rows")
+  assert.equal(shownRows(view.els.settingsBody).length, 31, "the other four blocks keep their rows")
   assert.equal(storage.getItem("ctrl-settings-folds"), "model")
   assert.equal(textOf(title.children[1]), "9", "a folded group still counts the rows it owns")
 
@@ -1159,9 +1176,9 @@ test("a settings group folds from its title and remembers the fold", async () =>
   const again = second.els.settingsBody.children[0].children[0].children.find((child) => child.dataset.toggle === "1")
   assert.ok(again !== undefined)
   assert.equal(again.getAttribute("aria-expanded"), "false", "the fold survives a reload")
-  assert.equal(shownRows(second.els.settingsBody).length, 30)
+  assert.equal(shownRows(second.els.settingsBody).length, 31)
 
   again.dispatch("click")
-  assert.equal(shownRows(second.els.settingsBody).length, 39)
+  assert.equal(shownRows(second.els.settingsBody).length, 40)
   assert.equal(storage.getItem("ctrl-settings-folds"), null, "an unfolded rail keeps no fold state")
 })

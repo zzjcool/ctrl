@@ -549,12 +549,12 @@
   font-size: var(--text-micro);
 }
 
-.observe-dist-item[data-zero="true"] {
-  opacity: 0.45;
+.observe-dist-item[data-zero="true"] .observe-dist-key {
+  color: var(--fg-faint);
 }
 
-.observe-dist-item[data-level="fail"] {
-  opacity: 1;
+.observe-dist-item[data-zero="true"] .observe-dist-count {
+  color: var(--fg-dim);
 }
 
 .observe-dist-item[data-level="fail"] .observe-dist-key,

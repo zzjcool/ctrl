@@ -178,6 +178,28 @@ test("a hand merge reads as a settled reason, never as a blocked one", () => {
   assert.doesNotMatch(rule, /background:/, "the fill stays unique to the manual badge")
 })
 
+test("a proposal title says what the proposal does instead of trailing off at 60 characters", () => {
+  const constantsText = readFileSync(path.join(repoRoot, "src/web/public/constants.js"), "utf8")
+  const limit = Number(/const PROPOSAL_TASK_CHARS = (\d+)/.exec(constantsText)?.[1])
+  assert.ok(limit >= 160 && limit <= 200, `the card shows ${limit} characters of the task, so the title lands in the readable band`)
+  const utils = readFileSync(path.join(repoRoot, "src/web/public/web-utils.js"), "utf8")
+  const oneLiner = /function oneLine\(text\) \{[\s\S]*?\n\}/.exec(utils)?.[0]
+  assert.ok(oneLiner !== undefined, "web-utils.js still hands the card its one-line helper")
+  const shortProposalTask = new Function(
+    `${oneLiner}\nconst PROPOSAL_TASK_CHARS = ${limit}\n${sliceFrom("function shortProposalTask(text) {", "function proposalItemEl(proposal) {")}\nreturn shortProposalTask`,
+  )() as (text: string) => string
+
+  const brief = "修 composer 在 has-work 状态下被挤成 280px 小条的 bug。"
+  assert.equal(shortProposalTask(brief), brief, "a task that fits is printed whole, with no ellipsis")
+  const exactly = "标".repeat(limit)
+  assert.equal(shortProposalTask(exactly), exactly, `a title of exactly ${limit} characters is not cut`)
+  const clipped = shortProposalTask(`${exactly}尾巴`)
+  assert.equal(clipped, `${exactly}…`, "a longer title keeps its opening characters and says it was cut")
+  assert.equal(clipped.length, limit + 1, "one ellipsis is the only character the card adds")
+  assert.ok(clipped.length > 60, "a proposal card must not settle for the 60-character stub that could not say what the task was")
+  assert.equal(shortProposalTask("  "), "（没写任务）", "an empty task still has a word of its own")
+})
+
 test("a manual change cannot be applied while the rest still can", () => {
   const canApply = new Function(
     "proposal",

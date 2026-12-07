@@ -144,9 +144,11 @@ const scan = String.raw`(() => {
   }
   const bar = document.querySelector(".setting-bar")
   const gaps = []
+  const rights = []
   for (const row of document.querySelectorAll(".setting-row")) {
     const input = row.querySelector(".setting-input")
     const meta = row.querySelector(".setting-meta")
+    if (input !== null) rights.push(Math.round(input.getBoundingClientRect().right))
     const first = meta === null ? null : Array.from(meta.children).find(shown)
     if (input === null || first === null) continue
     gaps.push({
@@ -163,6 +165,7 @@ const scan = String.raw`(() => {
     folds: Array.from(document.querySelectorAll(".settings-group-fold")).filter(shown).map(band),
     advanced: Array.from(document.querySelectorAll(".settings-advanced")).filter(shown).map(band),
     gaps,
+    rights,
     resetPseudo: pseudo(".btn-setting-reset"),
     morePseudo: pseudo(".setting-more"),
     savePseudo: pseudo(".btn-setting-save"),
@@ -208,6 +211,7 @@ interface Scan {
   folds: Band[]
   advanced: Band[]
   gaps: Array<{ key: string; gap: number }>
+  rights: number[]
   resetPseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   morePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   savePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
@@ -384,23 +388,21 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
       assert.equal(pair.bandOverlap, 0, `the two bands in ${pair.key} may not share a pixel, but they overlap by ${pair.bandOverlap}px² (${pair.reset.top}-${pair.reset.bottom} vs ${pair.more.top}-${pair.more.bottom})`)
     }
     for (const fold of phone.folds) assert.ok(fold.height >= 44, `组详情 stays a 44px press target, got ${fold.height}px`)
-    for (const fold of phone.folds) assert.equal(fold.drawnHeight, 44, `组详情 draws the 44px box it presses with, got ${fold.drawnHeight}px`)
+    for (const fold of phone.folds) assert.equal(fold.drawnHeight, 24, `组详情 keeps its 24px box and lets the reach band be the 48px target, got ${fold.drawnHeight}px`)
     for (const advanced of phone.advanced) assert.ok(advanced.height >= 44, `高级配置 stays a 44px press target, got ${advanced.height}px`)
     assert.equal(phone.barMinHeight, "44px", "the phone action band keeps its 44px floor")
-    assert.equal(phone.resetPseudo.inset, "0px", "恢复默认 draws its whole 44px box, so it reaches no further")
-    assert.equal(phone.morePseudo.inset, "0px", "说明 draws its whole 44px box instead of reaching down across the band")
-    assert.equal(phone.resetPseudo.minHeight, "44px", "the phone 恢复默认 box is the press target")
-    assert.equal(phone.morePseudo.minHeight, "44px", "the phone 说明 box is the press target")
-    assert.equal(phone.savePseudo.minHeight, "44px", "the phone 保存 box is the press target, even while a clean row hides it")
+    assert.equal(phone.resetPseudo.inset, "-12px 0px", "恢复默认 keeps the 12px reach the base draws, so a 24px box offers a 48px target")
+    assert.equal(phone.morePseudo.inset, "-12px 0px", "说明 keeps the same 12px reach instead of drawing itself taller")
+    assert.equal(phone.resetPseudo.minHeight, "24px", "the drawn 恢复默认 box stays quiet; the band around it is what a finger presses")
+    assert.equal(phone.morePseudo.minHeight, "24px", "the drawn 说明 box stays quiet for the same reason")
+    assert.equal(phone.savePseudo.minHeight, "24px", "the drawn 保存 box stays quiet, even while a clean row hides it")
     for (const pair of phone.pairs) {
-      assert.ok(pair.reset.drawnHeight >= 44, `恢复默认 in ${pair.key} draws 44px, got ${pair.reset.drawnHeight}px`)
-      assert.ok(pair.more.drawnHeight >= 44, `说明 in ${pair.key} draws 44px, got ${pair.more.drawnHeight}px`)
+      assert.equal(pair.reset.drawnHeight, 24, `恢复默认 in ${pair.key} draws 24px, got ${pair.reset.drawnHeight}px`)
+      assert.equal(pair.more.drawnHeight, 24, `说明 in ${pair.key} draws 24px, got ${pair.more.drawnHeight}px`)
     }
     assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint beside its value")
-    for (const { key, gap } of phone.gaps) {
-      assert.ok(gap >= 4, `the value and its range hint in ${key} must not touch, got ${gap}px`)
-      assert.equal(gap % 4, 0, `that step is on the 4px grid, so ${key} got ${gap}px instead of a --space-* step`)
-    }
+    for (const { key, gap } of phone.gaps) assert.ok(gap >= 8, `the value and its range hint in ${key} must not touch, got ${gap}px, and the row's own column step is 8`)
+    assert.equal(new Set(phone.rights).size, 1, `every value ends on the same edge, whatever its row's band holds, but the rows ended at ${JSON.stringify(phone.rights)}`)
 
     const desktop = await measure(devtools, 1280, 1400, false)
     assert.equal(desktop.hoverNone, false, "the desktop probe keeps a hovering pointer")

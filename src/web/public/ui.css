@@ -306,8 +306,12 @@
   border-radius: var(--radius-xs);
 }
 
-.ui-tile[data-muted="true"] {
-  opacity: 0.4;
+.ui-tile[data-muted="true"] .ui-tile-value {
+  color: var(--fg-dim);
+}
+
+.ui-tile[data-muted="true"] .ui-tile-label {
+  color: var(--fg-faint);
 }
 
 .ui-tile > summary {

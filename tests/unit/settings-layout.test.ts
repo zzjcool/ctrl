@@ -175,19 +175,21 @@ test("the row meta line is one voice, not three shapes", () => {
   assert.equal(base(".setting-more").get("font-family"), "inherit")
 })
 
-test("the value column keeps one spacing step from the range hint on a phone", () => {
+test("every row on a phone gives its band the same track, so the control column cannot drift", () => {
   const phone = mediaBodies("(max-width: 900px)")
-  const gated = declarationsIn(phone, ".settings-body .setting-row:has(> .setting-bar > .setting-meta > :not([hidden]))")
+  const row = declarationsIn(phone, ".settings-body .setting-row")
   assert.equal(
-    gated.get("column-gap"),
+    row.get("grid-template-columns"),
+    "minmax(0, 1fr) min(50%, 240px)",
+    "the band's track is a fixed share, so a row with no meta line and no action puts its control where the row beside it does",
+  )
+  assert.equal(
+    row.get("column-gap"),
     "var(--space-2)",
     "the band's meta line starts at its own left edge, so a touching value and range hint print as one string",
   )
-  assert.match(gated.get("column-gap") ?? "", /^var\(--space-\d\)$/, "the step is a token on the 4px grid, never a raw px")
-  assert.equal(
-    declarationsIn(phone, ".settings-body .setting-row").get("column-gap"),
-    undefined,
-    "a row with no meta line and no action still ends its control on the row's right edge",
-  )
+  assert.match(row.get("column-gap") ?? "", /^var\(--space-\d\)$/, "the step is a token on the 4px grid, never a raw px")
+  const perRow = [...selectorsOf("(max-width: 900px)")].filter((selector) => selector.startsWith(".settings-body .setting-row"))
+  assert.deepEqual(perRow, [".settings-body .setting-row"], "one rule sizes every row's two tracks: a :has() variant would let one row's meta line resize the column its neighbours share")
   assert.equal(base(".setting-row").get("column-gap"), undefined, "a desktop row stacks the value above its meta, so it pays no column step")
 })

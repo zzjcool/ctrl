@@ -995,7 +995,7 @@ test("a rotated log is a mark with its window folded behind it", async () => {
   assert.equal(node("observe-window").hidden, true, "a complete window needs no mark")
 })
 
-test("an anomaly that never happened keeps its tile at a lower opacity", async () => {
+test("an anomaly that never happened keeps its tile a rung lower, not behind a fade", async () => {
   respondWith(() =>
     reply(
       payload({
@@ -1017,7 +1017,17 @@ test("an anomaly that never happened keeps its tile at a lower opacity", async (
   assert.notEqual(tiles[1]?.dataset.muted, "true")
   assert.equal(within("observe-anomalies", ".ui-tile-value")[0]?.textContent, "0")
   assert.equal(within("observe-anomalies", ".ui-tile-detail").length, 0, "no sample, no fold")
-  assert.match(uiCss, /\.ui-tile\[data-muted="true"\] \{[\s\S]*?opacity: 0\.4;/, "the zero tile is dimmed by the stylesheet")
+  assert.match(
+    uiCss,
+    /\.ui-tile\[data-muted="true"\] \.ui-tile-value \{[^}]*color: var\(--fg-dim\);[^}]*\}/,
+    "the zero tile steps its value down a rung instead of fading the whole tile, so the word 0 is still read at 13.90:1",
+  )
+  assert.match(
+    uiCss,
+    /\.ui-tile\[data-muted="true"\] \.ui-tile-label \{[^}]*color: var\(--fg-faint\);[^}]*\}/,
+    "and its label takes the faint rung, which is the last rung the palette has",
+  )
+  assert.doesNotMatch(uiCss, /\.ui-tile\[data-muted="true"\] \{[^}]*opacity:/, "no opacity: it is not a quantity the palette can measure")
 })
 
 test("the immediate recompute asks the endpoint for a fresh read", async () => {

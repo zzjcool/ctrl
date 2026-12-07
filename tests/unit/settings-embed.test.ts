@@ -186,8 +186,9 @@ test("the page body is the one scroll container", () => {
 
 test("a phone row keeps the action band on the label line and the notes under it", () => {
   const row = declarationsIn(PHONE_BLOCK, ".settings-body .setting-row", "grid-template-columns")
-  assert.equal(row.get("grid-template-columns"), "minmax(0, 1fr) auto", "one line: the row, and its actions")
+  assert.equal(row.get("grid-template-columns"), "minmax(0, 1fr) min(50%, 240px)", "one line: the row, and a track for its actions")
   assert.equal(row.get("align-items"), "center")
+  assert.equal(row.get("column-gap"), "var(--space-2)", "the step is paid by every row, so the shape of the row beside it cannot move the control")
   assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "grid-column").get("grid-column"), "2", "the 44px band rides the label line instead of spending a band of its own")
   assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-main", "grid-column").get("grid-column"), "1")
   const notes = declarationsIn(PHONE_BLOCK, ".settings-body .setting-notes-wrap")
@@ -197,14 +198,12 @@ test("a phone row keeps the action band on the label line and the notes under it
   assert.equal(layer.get("top"), "100%", "it opens under the row instead of inside it")
   const band = declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "min-height")
   assert.equal(band.get("min-height"), "44px", "the band is still the press target")
-  assert.match(NARROW_BLOCK, /\.btn-setting-save,\s*\.btn-setting-reset \{[^}]*min-height: 44px;/, "on a phone 保存 and 恢复默认 draw the 44px box they press with")
-  assert.match(NARROW_BLOCK, /\.setting-more \{[^}]*min-height: 44px;/, "说明 draws its own 44px box on a phone")
-  assert.match(NARROW_BLOCK, /\.settings-group-fold \{\s*min-height: 44px;/, "收起 is a 44px word on a phone")
-  assert.match(
-    NARROW_BLOCK,
-    /\.btn-setting-save::after,\s*\.btn-setting-reset::after,\s*\.setting-more::after,\s*\.settings-group-fold::after \{\s*inset: 0;/,
-    "a 44px box needs no reach band, so the bands fold back onto the box and cannot steal a neighbour's press",
-  )
+  assert.match(PHONE_BLOCK, /\.btn-setting-save,[\s\S]*?\.settings-group-fold \{/, "a tablet held upright is a touch screen too, so the 900px block still lays the actions out")
+  const actionRule = /\.btn-setting-save,[\s\S]*?\.settings-group-fold \{([^}]*)\}/.exec(PHONE_BLOCK)?.[1] ?? ""
+  assert.doesNotMatch(actionRule, /min-height/, "the 900px block must not draw the actions taller: a 44px box would equal the band it sits in and stop being the quieter of the two")
+  assert.doesNotMatch(PHONE_BLOCK, /\.btn-setting-save::after[\s\S]*?inset:/, "the 900px block must not shrink the reach band the base draws, so a 24px box keeps offering a 48px target")
+  assert.doesNotMatch(NARROW_BLOCK, /\.btn-setting-save,/, "the actions are laid out once, by the 900px block, not patched again on a phone")
+  assert.doesNotMatch(NARROW_BLOCK, /\.settings-group-fold \{\s*min-height/, "收起 owes one floor, and it is the 900 one")
   const advanced = declarationsIn(PHONE_BLOCK, ".aside-scroll .settings-advanced")
   assert.equal(advanced.get("width"), "100%", "in the rail the count line is the view's tool row, not a card beside it")
   assert.equal(advanced.get("min-height"), "44px")
