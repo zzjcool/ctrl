@@ -5,7 +5,8 @@ import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { addMemory, ensureMemoryIndex } from "../../src/memory/memories.ts"
+import { addMemory } from "../../src/memory/memories.ts"
+import { ensureMemoryIndex } from "../../src/memory/memory-fts.ts"
 
 const dirs: string[] = []
 

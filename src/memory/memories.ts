@@ -1,16 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../server/slow-op.ts"
-import { clipChars, errorMessage, isRecord } from "./events.ts"
-import { reindexMemory, unindexMemory } from "./memory-index.ts"
+import { clipChars, isRecord } from "./events.ts"
+import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash, normalizeMemoryText, parseTags } from "./memory-text.ts"
-
-export {
-  META_MEMORIES_FTS_DIRTY,
-  ensureMemoryIndex,
-  rebuildMemoryIndex,
-  reindexMemory,
-  unindexMemory,
-} from "./memory-index.ts"
+import { asInteger, asNumber, asString } from "./values.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
@@ -29,6 +22,8 @@ export const MAX_MEMORY_LIMIT = 100
 export const MAX_MEMORY_TAGS = 12
 
 export const PROTECTED_IMPORTANCE = 0.9
+
+export const ABSORB_ATTEMPTS = 5
 
 export interface MemoryReason {
   op: string
@@ -85,9 +80,15 @@ interface InsertInput {
   merge: MergeInput
 }
 
+interface MergedFields {
+  tags: string[]
+  importance: number
+  sourceFrom?: number
+  sourceTo?: number
+}
+
 export interface ListMemoriesOptions {
   states?: readonly MemoryState[]
-  state?: string
   kind?: string
   query?: string
   limit?: number
@@ -136,7 +137,8 @@ export function newMemoryId(now: Date = new Date()): string {
 }
 
 export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryResult {
-  const text = clipChars(String(input.text ?? "").trim(), MAX_MEMORY_TEXT)
+  if (typeof input.text !== "string") throw new Error("memory text must be a non-empty string")
+  const text = clipChars(input.text.trim(), MAX_MEMORY_TEXT)
   if (text === "") throw new Error("memory text must be a non-empty string")
   const now = input.now ?? new Date()
   const merge: MergeInput = {
@@ -153,7 +155,7 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
   try {
     return insertMemory(db, { id, kind: isMemoryKind(input.kind) ? input.kind : DEFAULT_MEMORY_KIND, text, hash, merge })
   } catch (error) {
-    if (!isUniqueViolation(error)) throw error
+    if (!isActiveHashConflict(error)) throw error
     const raced = findActiveDuplicate(db, hash)
     if (raced === undefined) throw error
     return absorbMemory(db, raced, merge)
@@ -183,22 +185,58 @@ function insertMemory(db: DatabaseSync, input: InsertInput): AddMemoryResult {
   return { memory: getMemory(db, id) as MemoryRow, created: true }
 }
 
-function absorbMemory(db: DatabaseSync, duplicate: MemoryRow, merge: MergeInput): AddMemoryResult {
-  const mergedTags = cleanTags([...duplicate.tags, ...merge.tags])
-  const mergedImportance = Math.max(duplicate.importance, merge.importance)
-  const mergedFrom = minSeq(duplicate.sourceFrom, merge.seqs[0])
-  const mergedTo = maxSeq(duplicate.sourceTo, merge.seqs[1])
-  db.prepare(
-    "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ? WHERE id = ?",
-  ).run(JSON.stringify(mergedTags), mergedImportance, merge.stamp, mergedFrom ?? null, mergedTo ?? null, duplicate.id)
-  reindexMemory(db, duplicate.id, { text: duplicate.text, tags: duplicate.tags })
-  return { memory: getMemory(db, duplicate.id) ?? duplicate, created: false }
+function absorbMemory(db: DatabaseSync, stale: MemoryRow, merge: MergeInput): AddMemoryResult {
+  let duplicate = stale
+  for (let attempt = 0; attempt < ABSORB_ATTEMPTS; attempt += 1) {
+    const merged = mergedFields(duplicate, merge)
+    const changed = db
+      .prepare(
+        "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ? " +
+          "WHERE id = ? AND tags = ? AND importance = ? AND updated_at = ? " +
+          "AND source_from IS ? AND source_to IS ?",
+      )
+      .run(
+        JSON.stringify(merged.tags),
+        merged.importance,
+        merge.stamp,
+        merged.sourceFrom ?? null,
+        merged.sourceTo ?? null,
+        duplicate.id,
+        JSON.stringify(duplicate.tags),
+        duplicate.importance,
+        duplicate.updatedAt,
+        duplicate.sourceFrom ?? null,
+        duplicate.sourceTo ?? null,
+      )
+    if (Number(changed.changes) === 1) {
+      reindexMemory(db, duplicate.id, { text: duplicate.text, tags: duplicate.tags })
+      return { memory: getMemory(db, duplicate.id) ?? duplicate, created: false }
+    }
+    const fresh = getMemory(db, duplicate.id)
+    if (fresh === undefined) throw new Error(`memory ${duplicate.id} vanished while absorbing a duplicate write`)
+    duplicate = fresh
+  }
+  throw new Error(`memory ${duplicate.id} kept changing while absorbing a duplicate write`)
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  if (errorMessage(error).toLowerCase().includes("unique constraint failed")) return true
-  const code = error instanceof Error ? String((error as { code?: unknown }).code ?? "") : ""
-  return code.includes("CONSTRAINT")
+function mergedFields(row: MemoryRow, merge: MergeInput): MergedFields {
+  const sourceFrom = merge.seqs.length === 0 ? row.sourceFrom : merge.seqs[0]
+  const sourceTo = merge.seqs.length === 0 ? row.sourceTo : merge.seqs[1]
+  return {
+    tags: cleanTags([...row.tags, ...merge.tags]),
+    importance: Math.max(row.importance, merge.importance),
+    ...(sourceFrom === undefined ? {} : { sourceFrom }),
+    ...(sourceTo === undefined ? {} : { sourceTo }),
+  }
+}
+
+const SQLITE_CONSTRAINT_UNIQUE = 2067
+
+function isActiveHashConflict(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if ((error as { errcode?: unknown }).errcode !== SQLITE_CONSTRAINT_UNIQUE) return false
+  const message = error.message.toLowerCase()
+  return message.includes("memories_active_hash") || message.includes("memories.normalized_hash")
 }
 
 export function getMemory(db: DatabaseSync, id: string): MemoryRow | undefined {
@@ -208,12 +246,12 @@ export function getMemory(db: DatabaseSync, id: string): MemoryRow | undefined {
 
 export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): MemoryRow[] {
   const limit = clampLimit(opts.limit)
-  const states = stateFilter(opts)
+  const states = opts.states === undefined ? ACTIVE_MEMORY_STATES : opts.states
   const kind = (opts.kind ?? "").trim()
   const query = normalizeMemoryText(opts.query ?? "")
   const where: string[] = []
   const values: Array<string | number> = []
-  if (states !== undefined) {
+  if (states.length > 0) {
     where.push(`state IN (${states.map(() => "?").join(", ")})`)
     for (const state of states) values.push(state)
   }
@@ -273,16 +311,35 @@ export function setMemorySources(
   sourceFrom: number,
   sourceTo: number,
 ): MemoryRow | undefined {
+  const from = asInteger(sourceFrom)
+  const to = asInteger(sourceTo)
+  if (from === undefined || to === undefined) throw new Error("memory sources need two event seqs")
+  if (from > to) throw new Error(`memory source range must satisfy from <= to (got ${from}..${to})`)
   const existing = getMemory(db, id)
   if (existing === undefined) return undefined
-  const from = minSeq(existing.sourceFrom, asInteger(sourceFrom))
-  const to = maxSeq(existing.sourceTo, asInteger(sourceTo))
-  if (from === existing.sourceFrom && to === existing.sourceTo) return existing
-  db.prepare("UPDATE memories SET source_from = ?, source_to = ? WHERE id = ?").run(from ?? null, to ?? null, id)
+  if (existing.sourceFrom === from && existing.sourceTo === to) return existing
+  db.prepare("UPDATE memories SET source_from = ?, source_to = ? WHERE id = ?").run(from, to, id)
   return getMemory(db, id)
 }
 
 export function dedupeActiveHashes(db: DatabaseSync): number {
+  db.exec("SAVEPOINT memories_dedupe")
+  let merged = 0
+  try {
+    merged = dedupeGroups(db)
+    db.exec("RELEASE memories_dedupe")
+  } catch (error) {
+    db.exec("ROLLBACK TO memories_dedupe")
+    db.exec("RELEASE memories_dedupe")
+    throw error
+  }
+  if (merged > 0) {
+    process.stderr.write(`ctrl: memories dedupe before the unique hash index merged ${merged} duplicate rows\n`)
+  }
+  return merged
+}
+
+function dedupeGroups(db: DatabaseSync): number {
   const groups = db
     .prepare(
       "SELECT normalized_hash AS h FROM memories WHERE state IN ('raw', 'live') AND normalized_hash <> '' " +
@@ -310,21 +367,22 @@ function mergeHashGroup(db: DatabaseSync, hash: string): number {
   const keeper = rows[0]
   const absorbed = rows.slice(1)
   if (keeper === undefined || absorbed.length === 0) return 0
-  let tags = keeper.tags
-  let importance = keeper.importance
-  let from = keeper.sourceFrom
-  let to = keeper.sourceTo
-  for (const row of absorbed) {
-    tags = cleanTags([...tags, ...row.tags])
-    importance = Math.max(importance, row.importance)
-    from = minSeq(from, row.sourceFrom)
-    to = maxSeq(to, row.sourceTo)
-  }
-  db.prepare("UPDATE memories SET tags = ?, importance = ?, source_from = ?, source_to = ? WHERE id = ?").run(
-    JSON.stringify(tags),
-    importance,
-    from ?? null,
-    to ?? null,
+  const folded = absorbed.reduce<MemoryRow>((into, row) => ({
+    ...into,
+    tags: cleanTags([...into.tags, ...row.tags]),
+    importance: Math.max(into.importance, row.importance),
+    pinned: into.pinned || row.pinned,
+    accessCount: Math.max(into.accessCount, row.accessCount),
+    lastRecalledAt: latestStamp(into.lastRecalledAt, row.lastRecalledAt),
+  }), keeper)
+  db.prepare(
+    "UPDATE memories SET tags = ?, importance = ?, pinned = ?, access_count = ?, last_recalled_at = ? WHERE id = ?",
+  ).run(
+    JSON.stringify(folded.tags),
+    folded.importance,
+    folded.pinned ? 1 : 0,
+    folded.accessCount,
+    folded.lastRecalledAt ?? null,
     keeper.id,
   )
   reindexMemory(db, keeper.id, { text: keeper.text, tags: keeper.tags })
@@ -333,8 +391,15 @@ function mergeHashGroup(db: DatabaseSync, hash: string): number {
       intoId: keeper.id,
       reason: { op: "merge", evidence: [keeper.id], note: "dedupe before unique index" },
     })
+    unindexMemory(db, row.id)
   }
   return absorbed.length
+}
+
+function latestStamp(left: string | undefined, right: string | undefined): string | undefined {
+  if (left === undefined) return right
+  if (right === undefined) return left
+  return left >= right ? left : right
 }
 
 export function setMemoryState(
@@ -389,6 +454,8 @@ export function mapRow(raw: unknown): MemoryRow {
   const intoId = asString(row.into_id)
   const reason = parseReason(asString(row.reason))
   const state = cleanStateHint(row.state) ?? DEFAULT_MEMORY_STATE
+  const sourceFrom = asInteger(row.source_from)
+  const sourceTo = asInteger(row.source_to)
   return {
     id: asString(row.id) ?? "",
     kind: asString(row.kind) ?? DEFAULT_MEMORY_KIND,
@@ -403,8 +470,8 @@ export function mapRow(raw: unknown): MemoryRow {
     ...(lastRecalled !== undefined ? { lastRecalledAt: lastRecalled } : {}),
     ...(intoId !== undefined && intoId !== "" ? { intoId } : {}),
     ...(reason !== undefined ? { reason } : {}),
-    ...(asInteger(row.source_from) !== undefined ? { sourceFrom: asInteger(row.source_from) as number } : {}),
-    ...(asInteger(row.source_to) !== undefined ? { sourceTo: asInteger(row.source_to) as number } : {}),
+    ...(sourceFrom !== undefined ? { sourceFrom } : {}),
+    ...(sourceTo !== undefined ? { sourceTo } : {}),
   }
 }
 
@@ -424,13 +491,6 @@ export function parseReason(raw: string | undefined): MemoryReason | undefined {
   } catch {
     return undefined
   }
-}
-
-function stateFilter(opts: ListMemoriesOptions): readonly MemoryState[] | undefined {
-  const explicit = cleanStateHint(opts.state)
-  if (explicit !== undefined) return [explicit]
-  if (opts.states === undefined) return ACTIVE_MEMORY_STATES
-  return opts.states.length === 0 ? undefined : opts.states
 }
 
 function findActiveDuplicate(db: DatabaseSync, hash: string): MemoryRow | undefined {
@@ -467,18 +527,6 @@ function cleanSeqs(seqs: number[] | undefined): number[] {
   return [Math.min(...clean), Math.max(...clean)]
 }
 
-function minSeq(left: number | undefined, right: number | undefined): number | undefined {
-  if (left === undefined) return right
-  if (right === undefined) return left
-  return Math.min(left, right)
-}
-
-function maxSeq(left: number | undefined, right: number | undefined): number | undefined {
-  if (left === undefined) return right
-  if (right === undefined) return left
-  return Math.max(left, right)
-}
-
 function clampLimit(value: unknown): number {
   const parsed = asNumber(value)
   if (parsed === undefined) return DEFAULT_MEMORY_LIMIT
@@ -489,23 +537,4 @@ function clamp01(value: unknown, fallback: number): number {
   const parsed = asNumber(value)
   if (parsed === undefined) return fallback
   return Math.max(0, Math.min(1, parsed))
-}
-
-function asNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (typeof value === "bigint") return Number(value)
-  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) return Number(value)
-  return undefined
-}
-
-function asInteger(value: unknown): number | undefined {
-  const parsed = asNumber(value)
-  return parsed === undefined ? undefined : Math.trunc(parsed)
-}
-
-function asString(value: unknown): string | undefined {
-  if (typeof value === "string") return value
-  if (value === null || value === undefined) return undefined
-  if (typeof value === "number" || typeof value === "bigint") return String(value)
-  return undefined
 }

@@ -4,16 +4,19 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { MEMORIES_ACTIVE_HASH_INDEX, openMemoryDb } from "../../src/memory/db.ts"
+import { MEMORIES_ACTIVE_HASH_INDEX, ensureActiveHashIndex, openMemoryDb } from "../../src/memory/db.ts"
 import {
   addMemory,
   countMemories,
   dedupeActiveHashes,
   getMemory,
   listMemories,
+  mapRow,
   setMemoryState,
 } from "../../src/memory/memories.ts"
+import { ensureMemoryIndex } from "../../src/memory/memory-fts.ts"
 import { memoryHash } from "../../src/memory/memory-text.ts"
+import { recallGrep } from "../../src/memory/recall.ts"
 
 const dirs: string[] = []
 
@@ -36,13 +39,16 @@ interface RawRow {
   at?: string
   from?: number | null
   to?: number | null
+  pinned?: number
+  access?: number
+  recalledAt?: string | null
 }
 
 function insertRaw(db: DatabaseSync, row: RawRow): void {
   const at = row.at ?? "2026-01-01T00:00:00.000Z"
   db.prepare(
     "INSERT INTO memories(id, kind, text, tags, importance, state, normalized_hash, created_at, updated_at, " +
-      "source_from, source_to) VALUES (?, 'fact', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "source_from, source_to, pinned, access_count, last_recalled_at) VALUES (?, 'fact', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.id,
     row.text,
@@ -54,6 +60,9 @@ function insertRaw(db: DatabaseSync, row: RawRow): void {
     at,
     row.from ?? null,
     row.to ?? null,
+    row.pinned ?? 0,
+    row.access ?? 0,
+    row.recalledAt ?? null,
   )
 }
 
@@ -116,15 +125,29 @@ test("the pre-index dedupe keeps the oldest row and folds the rest into it with 
     db.exec("DROP INDEX memories_active_hash")
     const text = "dedupe me before the index exists"
     insertRaw(db, { id: "mem-old", text, tags: ["a"], importance: 0.3, at: "2026-01-01T00:00:00.000Z", from: 5, to: 6 })
-    insertRaw(db, { id: "mem-mid", text, tags: ["b"], importance: 0.9, at: "2026-01-02T00:00:00.000Z", from: 2, to: 20 })
-    insertRaw(db, { id: "mem-new", text, tags: ["a", "c"], importance: 0.5, at: "2026-01-03T00:00:00.000Z" })
+    insertRaw(db, {
+      id: "mem-mid",
+      text,
+      tags: ["b"],
+      importance: 0.9,
+      at: "2026-01-02T00:00:00.000Z",
+      from: 2,
+      to: 20,
+      pinned: 1,
+      access: 4,
+      recalledAt: "2026-02-01T00:00:00.000Z",
+    })
+    insertRaw(db, { id: "mem-new", text, tags: ["a", "c"], importance: 0.5, at: "2026-01-03T00:00:00.000Z", access: 7 })
 
     assert.equal(dedupeActiveHashes(db), 2)
     const keeper = getMemory(db, "mem-old")
     assert.deepEqual(keeper?.tags, ["a", "b", "c"], "the tag union, deduped and in order")
     assert.equal(keeper?.importance, 0.9, "the largest importance survives")
-    assert.equal(keeper?.sourceFrom, 2, "the earliest source wins")
-    assert.equal(keeper?.sourceTo, 20, "the latest source wins")
+    assert.equal(keeper?.pinned, true, "a pinned row among the duplicates keeps the pin on the keeper")
+    assert.equal(keeper?.accessCount, 7, "the largest access count survives")
+    assert.equal(keeper?.lastRecalledAt, "2026-02-01T00:00:00.000Z", "the newest recall stamp survives")
+    assert.equal(keeper?.sourceFrom, 5, "the keeper keeps its own provenance instead of splicing ranges")
+    assert.equal(keeper?.sourceTo, 6, "the keeper keeps its own provenance instead of splicing ranges")
     for (const id of ["mem-mid", "mem-new"]) {
       const row = getMemory(db, id)
       assert.equal(row?.state, "merged", `${id} left the active states`)
@@ -207,5 +230,150 @@ test("a write that loses the race to another connection merges instead of throwi
   } finally {
     loser.close()
     winner.close()
+  }
+})
+
+test("an explicit id that is already taken is an error, never a silent merge", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const first = addMemory(db, { text: "the first memory" }).memory
+    assert.throws(
+      () => addMemory(db, { text: "an unrelated second text", id: first.id }),
+      /UNIQUE constraint failed/u,
+    )
+    assert.equal(countMemories(db, []), 1, "a primary key clash is not a hash race")
+    assert.equal(getMemory(db, first.id)?.text, "the first memory", "the first row is untouched")
+  } finally {
+    db.close()
+  }
+})
+
+test("a merge built on a stale snapshot retries instead of dropping a concurrent tag", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const text = "the merge target two writers share"
+    const keeper = addMemory(db, { text, tags: ["a"], importance: 0.3, now: new Date("2026-01-01T00:00:00.000Z") })
+    const snapshot = db.prepare("SELECT * FROM memories WHERE id = ?").get(keeper.memory.id)
+    addMemory(db, { text, tags: ["b"], importance: 0.4, now: new Date("2026-01-02T00:00:00.000Z") })
+    let staleServed = false
+    const probe = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+        return (sql: string) => {
+          if (staleServed || !sql.includes("normalized_hash = ?") || !sql.includes("state IN ('raw', 'live')")) {
+            return target.prepare(sql)
+          }
+          staleServed = true
+          return { get: () => snapshot, all: () => [], run: () => undefined }
+        }
+      },
+    }) as DatabaseSync
+
+    const written = addMemory(probe, { text, tags: ["c"], importance: 0.35 })
+    assert.equal(staleServed, true, "the lookup was served from a snapshot older than the row on disk")
+    assert.equal(written.created, false, "the stale lookup still finds the row to absorb into")
+    const row = getMemory(db, keeper.memory.id)
+    assert.deepEqual(row?.tags, ["a", "b", "c"], "the retry merges into the fresh row, so the concurrent tag survives")
+    assert.equal(row?.importance, 0.4, "importance is the max over every write")
+  } finally {
+    db.close()
+  }
+})
+
+test("the dedupe drops the absorbed rows from the search index so one query answers once", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP INDEX memories_active_hash")
+    const text = "dedupe me before the unique index is rebuilt"
+    insertRaw(db, { id: "mem-old", text, tags: ["a"], importance: 0.3, at: "2026-01-01T00:00:00.000Z" })
+    insertRaw(db, { id: "mem-new", text, tags: ["b"], importance: 0.5, at: "2026-01-02T00:00:00.000Z" })
+    assert.equal(ensureMemoryIndex(db), true)
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 2, "both rows start indexed")
+
+    assert.equal(dedupeActiveHashes(db), 1)
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 1, "the absorbed row leaves the index")
+    const active = recallGrep(db, { states: ["raw", "live"], pattern: "dedupe before" })
+    assert.equal(active.mode, "fts")
+    assert.deepEqual(active.rows.map((row) => row.id), ["mem-old"], "the active scope answers once, not twice")
+    const all = recallGrep(db, { states: [], pattern: "dedupe before" })
+    assert.deepEqual(all.rows.map((row) => row.id), ["mem-old"], "scope all answers once, not twice")
+    assert.equal(ensureMemoryIndex(db), true)
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 1, "a reopen does not re-index the absorbed row")
+  } finally {
+    db.close()
+  }
+})
+
+test("a dedupe that fails halfway rolls every group back", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP INDEX memories_active_hash")
+    insertRaw(db, { id: "mem-a1", text: "the first duplicate pair", tags: ["a"], importance: 0.3 })
+    insertRaw(db, { id: "mem-a2", text: "the first duplicate pair", tags: ["b"], importance: 0.4 })
+    insertRaw(db, { id: "mem-b1", text: "the second duplicate pair", tags: ["c"], importance: 0.3 })
+    insertRaw(db, { id: "mem-b2", text: "the second duplicate pair", tags: ["d"], importance: 0.4 })
+    let keeperUpdates = 0
+    const broken = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value
+        return (sql: string) => {
+          if (sql.startsWith("UPDATE memories SET tags = ?, importance = ?, pinned = ?")) {
+            keeperUpdates += 1
+            if (keeperUpdates === 2) throw new Error("the dedupe blew up on the second group")
+          }
+          return target.prepare(sql)
+        }
+      },
+    }) as DatabaseSync
+
+    assert.throws(() => dedupeActiveHashes(broken), /the dedupe blew up on the second group/u)
+    assert.equal(keeperUpdates, 2, "the first group was written before the second one failed")
+    assert.equal(countMemories(db), 4, "every row is still active after the rollback")
+    assert.equal(countMemories(db, ["merged"]), 0, "no row was left parked")
+    assert.deepEqual(getMemory(db, "mem-a1")?.tags, ["a"], "the first group's keeper update was rolled back")
+  } finally {
+    db.close()
+  }
+})
+
+test("a same-named non-unique index is dropped and rebuilt as the real one", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP INDEX memories_active_hash")
+    db.exec("CREATE INDEX memories_active_hash ON memories(normalized_hash)")
+    ensureActiveHashIndex(db)
+    const sql = String(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'memories_active_hash'").get()?.sql ?? "")
+    assert.match(sql, /CREATE UNIQUE INDEX/u)
+
+    assert.match(sql, /state IN \('raw', 'live'\)/u)
+    addMemory(db, { text: "only one active row may hold this hash" })
+    assert.throws(
+      () => insertRaw(db, { id: "mem-dup", text: "only one active row may hold this hash", tags: [], importance: 0.5 }),
+      /UNIQUE constraint failed/u,
+    )
+    assert.equal(countMemories(db, []), 1)
+  } finally {
+    db.close()
+  }
+})
+
+test("a unique index without the active-state predicate is rebuilt with it", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("DROP INDEX memories_active_hash")
+    db.exec("CREATE UNIQUE INDEX memories_active_hash ON memories(normalized_hash)")
+    const parked = addMemory(db, { text: "a text that is parked and rewritten" }).memory
+    setMemoryState(db, parked.id, "retired")
+
+    ensureActiveHashIndex(db)
+    const sql = String(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'memories_active_hash'").get()?.sql ?? "")
+    assert.match(sql, /WHERE state IN \('raw', 'live'\)/u)
+    insertRaw(db, { id: "mem-also-parked", text: "a text that is parked and rewritten", tags: [], importance: 0.5, state: "retired" })
+    const fresh = addMemory(db, { text: "a text that is parked and rewritten" })
+    assert.equal(fresh.created, true, "parked rows may share a hash again once the predicate is back")
+  } finally {
+    db.close()
   }
 })

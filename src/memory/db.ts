@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite"
 import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
-import { dedupeActiveHashes, ensureMemoryIndex } from "./memories.ts"
+import { dedupeActiveHashes } from "./memories.ts"
+import { ensureMemoryIndex } from "./memory-fts.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -465,11 +466,22 @@ export function migrateMemoriesV11(db: DatabaseSync, file?: string): void {
 }
 
 export function ensureActiveHashIndex(db: DatabaseSync): void {
-  const present = db
-    .prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'index' AND name = 'memories_active_hash'")
+  const existing = db
+    .prepare("SELECT type AS kind, sql AS ddl FROM sqlite_master WHERE name = 'memories_active_hash'")
     .get()
-  if (present === undefined) dedupeActiveHashes(db)
+  if (existing !== undefined) {
+    if (String(existing.kind) === "index" && activeHashIndexIsValid(String(existing.ddl))) return
+    db.exec("DROP INDEX IF EXISTS memories_active_hash")
+  }
+  dedupeActiveHashes(db)
   db.exec(MEMORIES_ACTIVE_HASH_INDEX)
+}
+
+function activeHashIndexIsValid(ddl: string): boolean {
+  const flat = ddl.replace(/\s+/g, " ").toLowerCase()
+  if (!flat.includes("unique index")) return false
+  if (!flat.includes("(normalized_hash)")) return false
+  return /where .*state in \('raw', 'live'\)/.test(flat)
 }
 
 function backupPreV11Memories(db: DatabaseSync, file: string | undefined): void {

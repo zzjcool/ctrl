@@ -5,12 +5,12 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemoryEdge } from "../../src/memory/edges.ts"
 import {
   MEMORY_KINDS,
-  META_MEMORIES_FTS_DIRTY,
   addMemory,
   deleteMemory,
   setMemoryState,
   type MemoryRow,
 } from "../../src/memory/memories.ts"
+import { META_MEMORIES_FTS_DIRTY } from "../../src/memory/memory-fts.ts"
 import {
   MEMORY_CATALOGUE_MAX_CHARS,
   RECALL_MAX_CHARS,

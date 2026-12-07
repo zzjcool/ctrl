@@ -10,7 +10,6 @@ import {
   ACTIVE_MEMORY_STATES,
   MEMORY_KINDS,
   MEMORY_STATES,
-  META_MEMORIES_FTS_DIRTY,
   cleanKindHint,
   cleanStateHint,
   getMemory,
@@ -20,6 +19,7 @@ import {
   type MemoryRow,
   type MemoryState,
 } from "./memories.ts"
+import { META_MEMORIES_FTS_DIRTY } from "./memory-fts.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
 import { MEMORY_CATALOGUE_PREFIX } from "./prompt-tail.ts"
 
@@ -265,6 +265,12 @@ function grepLike(db: DatabaseSync, opts: RecallGrepOptions): MemoryRow[] {
     where.push("kind = ?")
     values.push(opts.kind)
   }
+  if (opts.states.length === 0) {
+    where.push(
+      "NOT (state = 'merged' AND EXISTS (SELECT 1 FROM memories keeper " +
+        "WHERE keeper.id = memories.into_id AND keeper.state IN ('raw', 'live')))",
+    )
+  }
   for (const term of terms) {
     const pattern = likePattern(term)
     where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')")
@@ -422,7 +428,7 @@ function sourceLine(row: MemoryRow): string {
   if (row.sourceFrom === undefined && row.sourceTo === undefined) return "seq -"
   const from = row.sourceFrom ?? row.sourceTo
   const to = row.sourceTo ?? row.sourceFrom
-  return `seq ${from}..${to}`
+  return `seq ${from}..${to}（写入会话内编号；事件归档后可能不可解析）`
 }
 
 function neighborLine(neighbor: RecallNeighbor): string {

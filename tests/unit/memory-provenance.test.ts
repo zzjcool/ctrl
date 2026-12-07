@@ -62,6 +62,13 @@ async function turn(session: Session, db: ReturnType<typeof openMemoryDb>, text:
   return { askSeq: ask.seq, writeSeq: write.seq, id: write.data.memoryId }
 }
 
+function spanOf(session: Session, from: number | undefined, to: number | undefined): string {
+  const events = session.events()
+  const head = events.find((event) => event.seq === from)
+  const tail = events.find((event) => event.seq === to)
+  return `${head?.type ?? "missing"}..${tail?.type ?? "missing"}`
+}
+
 async function newHome(): Promise<string> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-provenance-"))
   dirs.push(home)
@@ -127,7 +134,7 @@ test("the entry the tool hands back points at the write event", async () => {
   }
 })
 
-test("a repeated write widens the range with min and max instead of overwriting it", async () => {
+test("a repeated write replaces the range with the newer turn's own range", async () => {
   const home = await newHome()
   const db = openMemoryDb(":memory:")
   try {
@@ -137,25 +144,52 @@ test("a repeated write widens the range with min and max instead of overwriting 
     assert.ok(second.askSeq > first.writeSeq, "the second turn is later in the same log")
     assert.equal(second.id, first.id, "the same text lands in the same row")
     const row = getMemory(db, first.id)
-    assert.equal(row?.sourceFrom, first.askSeq, "the older start wins")
-    assert.equal(row?.sourceTo, second.writeSeq, "the newer write wins")
+    assert.equal(row?.sourceFrom, second.askSeq, "the newest write owns the start")
+    assert.equal(row?.sourceTo, second.writeSeq, "the newest write owns the end")
+    assert.notEqual(row?.sourceFrom, first.askSeq, "the older start is not kept")
+    assert.notEqual(row?.sourceTo, first.writeSeq, "the two writes are never spliced together")
   } finally {
     db.close()
   }
 })
 
-test("setMemorySources widens an existing range and never narrows it", () => {
+test("the same text written from two sessions keeps a range that resolves in exactly one log", async () => {
+  const home = await newHome()
+  const db = openMemoryDb(":memory:")
+  try {
+    const sessionA = createSession({ sessionId: "main-session-a", home, cwd: "/w", model: "fake-model" })
+    const sessionB = createSession({ sessionId: "main-session-b", home, cwd: "/w", model: "fake-model" })
+    const first = await turn(sessionA, db, "两条会话写过同一句话")
+    for (let index = 0; index < 6; index += 1) sessionB.appendUserMessage(`warm up ${index}`)
+    const second = await turn(sessionB, db, "两条会话写过同一句话")
+    assert.equal(second.id, first.id, "the hash dedupe folded both sessions into one row")
+    assert.ok(second.askSeq > first.writeSeq, "session B's numbering is its own log")
+
+    const row = getMemory(db, first.id)
+    assert.equal(row?.sourceFrom, second.askSeq, "source_from is session B's ask")
+    assert.equal(row?.sourceTo, second.writeSeq, "source_to is session B's memory_write")
+    assert.equal(spanOf(sessionB, row?.sourceFrom, row?.sourceTo), "user_message..memory_write", "the range resolves in B")
+    assert.notEqual(
+      spanOf(sessionA, row?.sourceFrom, row?.sourceTo),
+      "user_message..memory_write",
+      "and it does not pretend to resolve in A",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("setMemorySources replaces the range and refuses an inverted one", () => {
   const db = openMemoryDb(":memory:")
   try {
     const written = addMemory(db, { text: "a memory with a source", sourceSeqs: [10, 12] })
     assert.equal(written.memory.sourceFrom, 10)
     assert.equal(written.memory.sourceTo, 12)
-    const widened = setMemorySources(db, written.memory.id, 7, 20)
-    assert.equal(widened?.sourceFrom, 7)
-    assert.equal(widened?.sourceTo, 20)
-    const narrowed = setMemorySources(db, written.memory.id, 11, 13)
-    assert.equal(narrowed?.sourceFrom, 7, "a later, smaller start does not shrink the range")
-    assert.equal(narrowed?.sourceTo, 20, "a later, smaller end does not shrink the range")
+    const replaced = setMemorySources(db, written.memory.id, 7, 9)
+    assert.equal(replaced?.sourceFrom, 7, "a backfill overwrites the start instead of taking the min")
+    assert.equal(replaced?.sourceTo, 9, "a backfill overwrites the end instead of taking the max")
+    assert.throws(() => setMemorySources(db, written.memory.id, 20, 7), /from <= to/u)
+    assert.equal(getMemory(db, written.memory.id)?.sourceFrom, 7, "the refused range changed nothing")
     assert.equal(setMemorySources(db, "mem-missing", 1, 2), undefined, "an unknown id changes nothing")
   } finally {
     db.close()

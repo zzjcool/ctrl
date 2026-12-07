@@ -94,10 +94,10 @@ function seedLessons(db: DatabaseSync): void {
 test("lessons are distilled by kind, state and importance, not by the lesson tag", async () => {
   const db = await seedDb()
   seedLessons(db)
-  const lessons = listMemories(db, { kind: "lesson", state: "live" }).filter((row) => row.importance >= 0.85)
+  const lessons = listMemories(db, { kind: "lesson", states: ["live"] }).filter((row) => row.importance >= 0.85)
   assert.equal(lessons.length, 4, "the low-importance lesson stays out")
   assert.equal(listMemories(db, { kind: "lesson" }).length, 5, "only raw and live lessons are listed by default")
-  assert.equal(listMemories(db, { kind: "lesson", state: "raw" }).length, 0, "the seeds are live")
+  assert.equal(listMemories(db, { kind: "lesson", states: ["raw"] }).length, 0, "the seeds are live")
 
   const result = distillSopsFromLessons(db)
   assert.equal(result.created, 3)

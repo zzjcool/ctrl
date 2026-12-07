@@ -1,0 +1,18 @@
+export function asString(value: unknown): string | undefined {
+  if (typeof value === "string") return value
+  if (value === null || value === undefined) return undefined
+  if (typeof value === "number" || typeof value === "bigint") return String(value)
+  return undefined
+}
+
+export function asNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) return Number(value)
+  return undefined
+}
+
+export function asInteger(value: unknown): number | undefined {
+  const parsed = asNumber(value)
+  return parsed === undefined ? undefined : Math.trunc(parsed)
+}

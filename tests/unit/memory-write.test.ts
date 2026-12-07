@@ -116,7 +116,7 @@ test("a new row is found by the default active filter and by an explicit raw fil
   const db = fresh()
   try {
     const written = addMemory(db, { text: "a raw memory to list", now: new Date("2026-11-20T08:00:00.000Z") })
-    assert.deepEqual(listMemories(db, { state: "raw" }).map((row) => row.id), [written.memory.id])
+    assert.deepEqual(listMemories(db, { states: ["raw"] }).map((row) => row.id), [written.memory.id])
     assert.deepEqual(listMemories(db).map((row) => row.id), [written.memory.id], "raw is an active state")
     assert.deepEqual(listMemories(db, { states: [] }).map((row) => row.id), [written.memory.id])
     assert.deepEqual(
@@ -143,7 +143,7 @@ test("deleteMemory tombstones the row instead of dropping it", () => {
 
     assert.equal(getMemory(db, written.memory.id)?.state, "deleted", "the row is still on disk")
     assert.deepEqual(listMemories(db).map((row) => row.id), [], "a deleted memory is not active")
-    assert.deepEqual(listMemories(db, { state: "deleted" }).map((row) => row.id), [written.memory.id])
+    assert.deepEqual(listMemories(db, { states: ["deleted"] }).map((row) => row.id), [written.memory.id])
     assert.deepEqual(listMemories(db, { states: [] }).map((row) => row.id), [written.memory.id], "states: [] means no filter")
     assert.equal(countMemories(db), 0)
     assert.equal(countMemories(db, ["deleted"]), 1)

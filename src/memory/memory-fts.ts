@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { errorMessage, isRecord } from "./events.ts"
 import { memoryBody, parseTags } from "./memory-text.ts"
+import { asInteger, asString } from "./values.ts"
 
 export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
@@ -8,7 +9,7 @@ export function ensureMemoryIndex(db: DatabaseSync): boolean {
   try {
     const columns = memoryIndexColumns(db)
     const indexed = memoryIndexCount(db)
-    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories").get()?.n) ?? 0
+    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories WHERE state IN ('raw', 'live')").get()?.n) ?? 0
     if (columns === "body" && indexed === rows && !memoryIndexDirty(db)) return true
     return rebuildMemoryIndex(db)
   } catch {
@@ -51,7 +52,7 @@ export function rebuildMemoryIndex(db: DatabaseSync): boolean {
   try {
     db.exec("DROP TABLE IF EXISTS memories_fts")
     db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
-    const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories").all() as unknown[]
+    const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE state IN ('raw', 'live')").all() as unknown[]
     const insert = db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)")
     for (const raw of all) {
       const row = isRecord(raw) ? raw : {}
@@ -119,18 +120,4 @@ export function unindexMemory(db: DatabaseSync, id: string): void {
   } catch {
     markMemoryIndexDirty(db)
   }
-}
-
-function asInteger(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
-  if (typeof value === "bigint") return Number(value)
-  if (typeof value === "string" && /^-?\d+$/.test(value)) return Number(value)
-  return undefined
-}
-
-function asString(value: unknown): string | undefined {
-  if (typeof value === "string") return value
-  if (value === null || value === undefined) return undefined
-  if (typeof value === "number" || typeof value === "bigint") return String(value)
-  return undefined
 }
