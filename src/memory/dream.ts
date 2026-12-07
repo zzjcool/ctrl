@@ -4,7 +4,8 @@ import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { charLength, clipChars, errorMessage, eventRole, eventText, isRecord, type LogEvent } from "./events.ts"
 import { addMemoryEdge } from "./edges.ts"
-import { dreamPromptMemories, openDreamDedupe } from "./dream-dedupe.ts"
+import { dreamPromptMemories } from "./dream-dedupe.ts"
+import { openDreamSink } from "./dream-sink.ts"
 import { planDreamDrafts } from "./dream-drafts.ts"
 import {
   createHttpEmbedder,
@@ -19,7 +20,7 @@ import {
   trimProfileHistory,
 } from "./gc.ts"
 import { cleanKindHint, isLiveMemory, supersedeMemory, type MemoryRow } from "./memories.ts"
-import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
+import { parseRetroLessons, type RetroLesson } from "./retro.ts"
 import { maybeRetire } from "./retire.ts"
 import { extractJsonObject } from "./dream-json.ts"
 import { consolidateAfterDream } from "./dream-consolidate.ts"
@@ -211,8 +212,7 @@ export interface DreamResult {
   merged: number
   superseded: number
 
-  skippedDuplicate?: number
-  supersededDuplicate?: number
+  skippedDuplicate?: number; supersededDuplicate?: number; skippedBudget?: number; skippedSemantic?: number
 
   profileRewritten: boolean
   batchEvents: number
@@ -1015,12 +1015,12 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   const plan = planDreamDrafts(payload.memories, (message) => warn(ctx, message))
   Object.assign(result, { candidates: plan.candidates, filtered: plan.filtered, truncated: plan.truncated })
   const profilePlan = planProfileWrite(ctx, payload)
+  const sink = await openDreamSink(ctx.db, plan.selected, payload.lessons, { now: now() })
   try {
     ctx.db.exec("BEGIN")
     try {
-      const dedupe = openDreamDedupe(ctx.db)
       for (const draft of plan.selected) {
-        const written = dedupe.write(draft, { sourceSeqs, now: now() })
+        const written = sink.write(draft, { sourceSeqs, now: now() })
         if (written.skipped) continue
         if (written.created) result.added += 1
         else result.merged += 1
@@ -1047,11 +1047,11 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
         addMemoryEdge(ctx.db, edge.from, edge.to, edge.kind ?? "related", now())
       }
       if (payload.lessons.length > 0) {
-        const written = applyLessons(ctx.db, payload.lessons, { sourceSeqs, now: now() })
+        const written = sink.lessons(payload.lessons, { sourceSeqs, now: now() })
         result.lessons = written.created + written.merged
       }
       result.endedAt = now().toISOString()
-      Object.assign(result, dedupe.counts())
+      Object.assign(result, sink.counts())
       writeMeta(ctx.db, META_LAST_DREAM_SEQ, String(batch.toSeq))
       writeMeta(ctx.db, META_LAST_DREAM_AT, now().toISOString())
       recordRun(ctx.db, result, now())
@@ -1064,7 +1064,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
       result.merged = 0
       result.superseded = 0
       result.lessons = 0
-      result.skippedDuplicate = result.supersededDuplicate = 0
+      result.skippedDuplicate = result.supersededDuplicate = result.skippedBudget = result.skippedSemantic = 0
       throw error
     }
   } catch (error) {
@@ -1266,8 +1266,8 @@ function recordDreamFailure(
 function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
   db.prepare(
     "INSERT OR REPLACE INTO dream_runs(id, started_at, ended_at, from_seq, to_seq, added, merged, superseded, lessons, " +
-      "summary_id, candidates, written, truncated, filtered, skipped_duplicate, superseded_duplicate, error) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+      "summary_id, candidates, written, truncated, filtered, skipped_duplicate, superseded_duplicate, " +
+      "skipped_budget, skipped_semantic, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     result.id,
     result.startedAt,
@@ -1279,7 +1279,7 @@ function recordRun(db: DatabaseSync, result: DreamResult, at: Date): void {
     result.superseded,
     result.lessons,
     result.candidates ?? 0, result.added + result.merged, result.truncated ?? 0, result.filtered ?? 0,
-    result.skippedDuplicate ?? 0, result.supersededDuplicate ?? 0,
+    result.skippedDuplicate ?? 0, result.supersededDuplicate ?? 0, result.skippedBudget ?? 0, result.skippedSemantic ?? 0,
     result.error ?? null,
   )
 }
@@ -1307,6 +1307,7 @@ export interface DreamRunRow {
   filtered: number
   skippedDuplicate: number
   supersededDuplicate: number
+  skippedBudget: number; skippedSemantic: number
   error?: string
 }
 
@@ -1335,6 +1336,7 @@ export function listDreamRuns(db: DatabaseSync, opts: { limit?: number } = {}): 
       candidates: number(row.candidates) ?? 0, written: number(row.written) ?? 0,
       truncated: number(row.truncated) ?? 0, filtered: number(row.filtered) ?? 0,
       skippedDuplicate: number(row.skipped_duplicate) ?? 0, supersededDuplicate: number(row.superseded_duplicate) ?? 0,
+      skippedBudget: number(row.skipped_budget) ?? 0, skippedSemantic: number(row.skipped_semantic) ?? 0,
       ...(text(row.error) !== undefined ? { error: text(row.error) as string } : {}),
     }
   })

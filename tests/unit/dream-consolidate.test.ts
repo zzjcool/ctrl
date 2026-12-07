@@ -310,7 +310,7 @@ function withoutConsolidateColumns(db: DatabaseSync): void {
     "CREATE TABLE dream_runs (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, from_seq INTEGER, to_seq INTEGER, " +
       "added INTEGER, merged INTEGER, superseded INTEGER, lessons INTEGER, summary_id TEXT, candidates INTEGER, " +
       "written INTEGER, truncated INTEGER, filtered INTEGER, skipped_duplicate INTEGER, " +
-      "superseded_duplicate INTEGER, error TEXT)",
+      "superseded_duplicate INTEGER, skipped_budget INTEGER, skipped_semantic INTEGER, error TEXT)",
   )
 }
 

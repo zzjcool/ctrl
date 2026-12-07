@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS dream_runs (
   filtered INTEGER,
   skipped_duplicate INTEGER,
   superseded_duplicate INTEGER,
+  skipped_budget INTEGER,
+  skipped_semantic INTEGER,
   error TEXT
 );
 
@@ -416,6 +418,8 @@ export function migrateDreamRunsColumns(db: DatabaseSync): void {
   if (!existing.has("superseded_duplicate")) {
     db.exec("ALTER TABLE dream_runs ADD COLUMN superseded_duplicate INTEGER")
   }
+  if (!existing.has("skipped_budget")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_budget INTEGER")
+  if (!existing.has("skipped_semantic")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_semantic INTEGER")
 }
 
 export function migrateSummariesColumns(db: DatabaseSync): void {
