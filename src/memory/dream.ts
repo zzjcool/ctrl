@@ -11,6 +11,7 @@ import {
   createHttpEmbedder,
   embeddingConfig,
   indexMemoryEmbeddings,
+  type Embedder,
 } from "./embeddings.ts"
 import {
   MAX_PROFILE_HISTORY,
@@ -199,6 +200,7 @@ export interface DreamContext {
   warn?: (message: string) => void
 
   force?: boolean
+  embedder?: Embedder
 }
 
 export interface DreamResult {
@@ -1015,7 +1017,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
   const plan = planDreamDrafts(payload.memories, (message) => warn(ctx, message))
   Object.assign(result, { candidates: plan.candidates, filtered: plan.filtered, truncated: plan.truncated })
   const profilePlan = planProfileWrite(ctx, payload)
-  const sink = await openDreamSink(ctx.db, plan.selected, payload.lessons, { now: now() })
+  const sink = await openDreamSink(ctx.db, plan.selected, payload.lessons, { now: now(), embedder: ctx.embedder, warn: (m) => warn(ctx, m) })
   try {
     ctx.db.exec("BEGIN")
     try {

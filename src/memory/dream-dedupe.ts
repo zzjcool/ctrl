@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { DreamBatch, DreamMemoryDraft } from "./dream-json.ts"
+import type { DreamSemanticMatch } from "./dream-semantic.ts"
 import { writeDreamMemory, type DreamMemoryWrite } from "./dream-writes.ts"
 import { addMemoryEdge } from "./edges.ts"
 import { charLength, isRecord } from "./events.ts"
@@ -62,6 +63,7 @@ export interface DreamDedupeOptions {
   threshold?: number
   growth?: number
   gate?: (draft: DreamMemoryDraft) => boolean
+  semantic?: (draft: DreamMemoryDraft) => DreamSemanticMatch | undefined
 }
 
 export interface DreamDedupe {
@@ -145,7 +147,7 @@ export function dropDreamDedupeEntry(index: DreamDedupeIndex, id: string): void 
 export function planDreamDuplicate(
   index: DreamDedupeIndex,
   draft: { text: string; kind?: string },
-  opts: { threshold?: number; growth?: number } = {},
+  opts: { threshold?: number; growth?: number; semantic?: (draft: { text: string; kind?: string }) => DreamSemanticMatch | undefined } = {},
 ): DreamDedupeVerdict {
   const threshold = clampUnit(opts.threshold, DREAM_DUPLICATE_SIMILARITY)
   const growth = Math.max(1, opts.growth ?? DREAM_DUPLICATE_GROWTH)
@@ -170,7 +172,18 @@ export function planDreamDuplicate(
     best = entry
     bestScore = score
   }
-  if (best === undefined) return { action: "write" }
+  if (best === undefined) {
+    const match = opts.semantic?.(draft)
+    if (match === undefined) return { action: "write" }
+    if (normalizeMemoryText(match.targetText) === normalizeMemoryText(draft.text)) {
+      return { action: "write", score: match.score, targetId: match.targetId, via: "semantic" }
+    }
+    const expansive = charLength(draft.text) > charLength(match.targetText) * growth
+    if (expansive && !match.pinned) {
+      return { action: "supersede", score: match.score, targetId: match.targetId, via: "semantic" }
+    }
+    return { action: "skip", score: match.score, targetId: match.targetId, via: "semantic" }
+  }
   if (normalizeMemoryText(best.text) === normalizeMemoryText(draft.text)) {
     return { action: "write", score: bestScore, targetId: best.id, via: "token" }
   }
