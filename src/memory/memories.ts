@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../server/slow-op.ts"
-import { isAutoSupersedeTarget, hasAssertionEvidence, isCountClaim } from "./claims.ts"
+import { hasAssertionEvidence, isAutoSupersedeTarget, isCountClaim } from "./claims.ts"
 import { activation, decayFactor, reinforceMemory } from "./decay.ts"
 import { cosineSimilarity, deleteEmbedding, loadEmbeddings, rrfScore, type QueryEmbedder } from "./embeddings.ts"
 import { charLength, clipChars, errorMessage, isRecord } from "./events.ts"
 import { memoryHash, normalizeMemoryText } from "./memory-text.ts"
+import { restatementTargets } from "./restatement.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
@@ -90,21 +91,16 @@ export interface AddMemoryInput {
 
 export interface AddMemoryResult {
   memory: MemoryRow
-
   created: boolean
   supersededIds?: string[]
 }
 
 export interface ListMemoriesOptions {
-
   query?: string
   limit?: number
-
   kind?: string
-
   includeSuperseded?: boolean
   now?: Date
-
   reinforce?: boolean
   embedder?: QueryEmbedder
 }
@@ -186,18 +182,20 @@ export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryRes
   )
   noteAddedForGc(db)
   reindexMemory(db, id)
-  return { memory: getMemory(db, id) as MemoryRow, created: true, ...supersededOverlap(db, id, text, now) }
+  return { memory: getMemory(db, id) as MemoryRow, created: true, ...supersededOverlap(db, id, text, kind, now) }
 }
 
-function supersededOverlap(db: DatabaseSync, id: string, text: string, now: Date): { supersededIds?: string[] } {
+function supersededOverlap(db: DatabaseSync, id: string, text: string, kind: string, now: Date): { supersededIds?: string[] } {
   const stale = isCountClaim(text) && hasAssertionEvidence(text) ? selectRows(db, false).filter((row) => isAutoSupersedeTarget(row, id, text)) : []
+  const restated = restatementTargets(db, { id, text, kind, createdAt: now.toISOString() })
   const supersededIds: string[] = []
-  for (const row of stale) {
-    if (supersededIds.length < MAX_AUTO_SUPERSEDE && supersedeMemory(db, row.id, id, now)) supersededIds.push(row.id)
+  for (const row of [...stale, ...restated]) {
+    if (supersededIds.length < MAX_AUTO_SUPERSEDE && !supersededIds.includes(row.id) && supersedeMemory(db, row.id, id, now)) {
+      supersededIds.push(row.id)
+    }
   }
   return supersededIds.length > 0 ? { supersededIds } : {}
 }
-
 
 export function getMemory(db: DatabaseSync, id: string): MemoryRow | undefined {
   const row = db.prepare("SELECT * FROM memories WHERE id = ?").get(id)

@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS dream_runs (
 CREATE INDEX IF NOT EXISTS events_type ON events(type);
 CREATE INDEX IF NOT EXISTS focus_state ON focus(state);
 CREATE INDEX IF NOT EXISTS memories_superseded ON memories(superseded_by);
+CREATE INDEX IF NOT EXISTS memories_kind_created ON memories(kind, created_at);
 CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id);
 CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id);
 CREATE INDEX IF NOT EXISTS memory_embeddings_model ON memory_embeddings(model);
@@ -561,6 +562,7 @@ export function migrateMemoriesColumns(db: DatabaseSync): void {
   if (!existing.has("last_recalled_at")) db.exec("ALTER TABLE memories ADD COLUMN last_recalled_at TEXT")
   if (!existing.has("pinned")) db.exec("ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
   db.exec("CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash)")
+  db.exec("CREATE INDEX IF NOT EXISTS memories_kind_created ON memories(kind, created_at)")
   backfillMemoryHashes(db)
 }
 
