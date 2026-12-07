@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS dream_runs (
   written INTEGER,
   truncated INTEGER,
   filtered INTEGER,
+  skipped_duplicate INTEGER,
+  superseded_duplicate INTEGER,
   error TEXT
 );
 
@@ -410,6 +412,10 @@ export function migrateDreamRunsColumns(db: DatabaseSync): void {
   if (!existing.has("consolidated")) db.exec("ALTER TABLE dream_runs ADD COLUMN consolidated INTEGER")
   if (!existing.has("rejected")) db.exec("ALTER TABLE dream_runs ADD COLUMN rejected INTEGER")
   if (!existing.has("skipped")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped INTEGER")
+  if (!existing.has("skipped_duplicate")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped_duplicate INTEGER")
+  if (!existing.has("superseded_duplicate")) {
+    db.exec("ALTER TABLE dream_runs ADD COLUMN superseded_duplicate INTEGER")
+  }
 }
 
 export function migrateSummariesColumns(db: DatabaseSync): void {
