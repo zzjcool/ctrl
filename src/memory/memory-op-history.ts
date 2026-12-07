@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { MEMORY_OPS_LIMIT, memoryOpsTrimmed } from "./compaction-ops.ts"
+import { MEMORY_OPS_LIMIT, memoryOpsOldestStamp, memoryOpsTrimmed, opIdStamp } from "./compaction-ops.ts"
 import { ROLLBACK_OP } from "./compaction-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
@@ -89,7 +89,10 @@ export function readOpRollbackState(db: DatabaseSync, opId: string): OpRollbackS
 
 function missingOpReason(db: DatabaseSync, opId: string): string {
   const trimmed = memoryOpsTrimmed(db)
-  if (trimmed === 0) return `no memory op ${opId}`
+  const oldest = memoryOpsOldestStamp(db)
+  const stamp = opIdStamp(opId)
+  const trimmedAway = trimmed > 0 && oldest !== undefined && stamp !== undefined && stamp < oldest
+  if (!trimmedAway) return `no memory op ${opId}`
   return (
     `op ${opId} is older than the ${MEMORY_OPS_LIMIT} rows memory_ops keeps: ${trimmed} older op(s) were trimmed away, ` +
     "so it can no longer be replayed"

@@ -214,6 +214,7 @@ function readCompaction(value) {
     claim: claim === null ? null : { pid: numberOf(claim.pid), startedAt: stringOrNull(claim.startedAt) },
     failures: numberOf(raw.failures),
     needsAttention: raw.needsAttention === true,
+    pendingProposals: numberOf(raw.pendingProposals),
     retryAfter: stringOrNull(raw.retryAfter),
     last: readCompactionRun(raw.last),
   }

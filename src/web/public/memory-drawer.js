@@ -172,7 +172,7 @@ export async function toggleMemoryPin(memory) {
 
 export function renderMemories() {
   const list = state.memories
-  els.memoryList.textContent = ""
+  els.memoryList.replaceChildren()
   for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
 
   const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
@@ -212,7 +212,7 @@ async function loadOps(id) {
   renderMemories()
 }
 
-async function toggleMemoryOps(id) {
+export async function toggleMemoryOps(id) {
   if (opsExpanded.has(id)) {
     opsExpanded.delete(id)
     renderMemories()
@@ -224,7 +224,7 @@ async function toggleMemoryOps(id) {
   await loadOps(id)
 }
 
-async function rollbackOp(memoryId, opId) {
+export async function rollbackMemoryOp(memoryId, opId) {
   try {
     const data = await request(`${MEMORY_OPS_API}/${encodeURIComponent(opId)}/rollback`, { method: "POST", body: {} })
     const rollback = data && typeof data.rollback === "object" && data.rollback ? data.rollback : null
@@ -280,7 +280,7 @@ function proposalEl(proposal) {
 export function renderMemoryProposals() {
   const host = els.memoryProposals
   if (!host) return
-  host.textContent = ""
+  host.replaceChildren()
   const blocks = []
   if (pasteNote.text !== "") {
     const confirmed = el("div", "memory-paste")
@@ -309,7 +309,7 @@ export async function refreshMemoryProposals() {
   renderMemoryProposals()
 }
 
-async function decideProposal(id, action) {
+export async function decideProposal(id, action) {
   try {
     const data = await request(`${MEMORY_PROPOSALS_API}/${encodeURIComponent(id)}/${action}`, { method: "POST", body: {} })
     const paste = data && typeof data.paste === "object" && data.paste ? data.paste : null
@@ -345,7 +345,7 @@ export function memoryRowClick(target) {
   if (undo === null) return false
   const owner = target.closest("li.memory-item")
   const opId = undo.dataset.opId
-  if (owner && owner.dataset.id && opId) void rollbackOp(owner.dataset.id, opId)
+  if (owner && owner.dataset.id && opId) void rollbackMemoryOp(owner.dataset.id, opId)
   return true
 }
 

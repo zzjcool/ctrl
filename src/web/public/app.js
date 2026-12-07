@@ -29,7 +29,7 @@ import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardF
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
-import { applyPinnedMemory, memoryStateText, memoryItemEl, refreshMemoryProposals, renderMemories, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
+import { __resetMemoryDrawerForTests, applyPinnedMemory, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
@@ -2668,6 +2668,12 @@ export const __testOnly = {
   memoryStateText,
   memoryItemEl,
   renderMemories,
+  toggleMemoryOps,
+  rollbackMemoryOp,
+  decideProposal,
+  refreshMemoryProposals,
+  renderMemoryProposals,
+  __resetMemoryDrawerForTests,
   refreshMemories,
   toggleMemoryPin,
   applyPinnedMemory,
