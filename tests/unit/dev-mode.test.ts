@@ -33,6 +33,7 @@ const SHARED_TOOLS = [
   "focus_set",
   "focus_list",
   "memory_pin",
+  "memory_rollback",
   "ask_user",
   "remember",
   "view_image",
@@ -138,8 +139,8 @@ test("the tool set is the prompt inventory plus the three dev-mode tools", async
   const on = await toolNames(true)
   assert.deepEqual([...off].sort(), [...SHARED_TOOLS].sort(), "dev mode off advertises exactly the shared inventory")
   assert.deepEqual([...on].sort(), [...SHARED_TOOLS, ...SELF_EDIT_TOOLS].sort())
-  assert.equal(off.length, 20)
-  assert.equal(on.length, 23)
+  assert.equal(off.length, 21)
+  assert.equal(on.length, 24)
 })
 
 test("the shared tools survive either dev mode", async () => {

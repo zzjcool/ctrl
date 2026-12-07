@@ -62,12 +62,13 @@ import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usag
 import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
+import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 
-const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops"])
+const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return (
@@ -96,6 +97,10 @@ export async function handleMemoryRoutes(
   }
   if (url.pathname === "/api/sops") {
     handleSops(response, ctx, method)
+    return
+  }
+  if (url.pathname === COMPACTION_PATH) {
+    await handleCompactionRoute(request, response, ctx, method)
     return
   }
   if (segments[1] === "questions") {

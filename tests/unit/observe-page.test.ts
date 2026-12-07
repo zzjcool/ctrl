@@ -217,6 +217,28 @@ function memoryBlock(overrides: Record<string, unknown> = {}): Record<string, un
     raw: 30,
     edges: 44,
     summaries: 6,
+    compaction: {
+      raw: 30,
+      running: false,
+      claim: null,
+      failures: 2,
+      needsAttention: false,
+      retryAfter: null,
+      last: {
+        runId: "run-7",
+        startedAt: "2026-05-01T06:00:00.000Z",
+        endedAt: "2026-05-01T06:01:00.000Z",
+        stopped: "no-progress",
+        error: null,
+        rounds: 2,
+        opsAccepted: 3,
+        opsRejected: 1,
+        digested: 2,
+        pendingAtStart: 20,
+        tokensIn: 700,
+        tokensOut: 90,
+      },
+    },
     ...overrides,
   }
 }
@@ -347,7 +369,7 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(within("observe-slow", ".observe-op").length, 2)
   assert.equal(within("observe-reads", ".ui-row").length, 4, "one row per bucket")
 
-  assert.equal(within("observe-ring", ".observe-say").length, 1, "the memory block is one labelled line")
+  assert.equal(within("observe-ring", ".observe-say").length, 2, "the memory block is one labelled line plus the compaction line")
   assert.equal(within("observe-ring", ".observe-chart-canvas").length, 0, "the never-recalled ring is gone with its metric")
 
   assert.equal(within("observe-queue", ".ui-row").length, 1, "the job directory is one stacked bar")
@@ -867,11 +889,31 @@ test("memory states the active rows and how many of them are still raw", async (
   assert.equal(within("observe-ring", ".observe-chart").length, 0, "the never-recalled ring left with its metric")
   assert.doesNotMatch(textOf("observe-ring"), /从未进入上下文/)
   assert.doesNotMatch(textOf("observe-ring"), /向量|上次整理/, "the vector count and the last consolidation stamp are gone with the consolidator")
+  assert.match(textOf("observe-ring"), /上次压缩 无进展/, "the compaction line names how the last run stopped")
+  assert.match(textOf("observe-ring"), /连续失败 2/)
+  assert.match(textOf("observe-ring"), /需要处理 否/)
+  assert.doesNotMatch(textOf("observe-ring"), /退避到/, "a run that never backed off has no retry stamp to show")
+
+  await paint({
+    memory: memoryBlock({
+      compaction: {
+        ...(memoryBlock().compaction as Record<string, unknown>),
+        failures: 5,
+        needsAttention: true,
+        retryAfter: "2026-05-01T08:00:00.000Z",
+        last: null,
+      },
+    }),
+  })
+  assert.match(textOf("observe-ring"), /需要处理 是/, "five failures in a row are visible on the panel")
+  assert.match(textOf("observe-ring"), /退避到/)
+  assert.match(textOf("observe-ring"), /上次压缩 —/, "a library that never ran a pass says so instead of inventing one")
 
   respondWith(() => reply(payload({ memory: { memories: 10, raw: 0, edges: 0, summaries: null } })))
   await app.refreshObserve()
   assert.match(textOf("observe-ring"), /未整理 0/, "a measured zero is not a dash")
   assert.match(textOf("observe-ring"), /摘要 —/, "a count the reply lacks is a dash")
+  assert.doesNotMatch(textOf("observe-ring"), /上次压缩/, "a reply without a compaction block adds no compaction line")
 })
 
 test("the queue block says how old its cache is, what the history weighs and offers a recompute", async () => {

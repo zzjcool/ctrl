@@ -54,6 +54,7 @@ const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值�
 const TICK_NAMES = { turn: "回合", job: "任务", focus: "聚焦项", proposal: "提案", ticker: "定时轮" }
 const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", overBudget: "超预算", cooldown: "冷却中", other: "其他" }
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
+const COMPACTION_STOPS = { "batch-empty": "批已空", "no-progress": "无进展", "round-cap": "轮次上限", budget: "预算", failed: "失败", aborted: "被中止", running: "运行中" }
 const OP_NAMES = {
   "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
   "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全",
@@ -531,7 +532,23 @@ function memoryParts(memory) {
       { label: "关联边", value: countText(memory.edges) },
       { label: "摘要", value: countText(memory.summaries) },
     ]),
+    ...compactionParts(memory),
   ]
+}
+
+function compactionParts(memory) {
+  const compaction = memory.compaction
+  if (compaction === null || compaction === undefined) return []
+  const last = compaction.last
+  const stopped = last === null ? DASH : COMPACTION_STOPS[last.stopped] ?? last.stopped
+  const when = last === null ? DASH : agoText(last.startedAt)
+  const pairs = [
+    { label: "上次压缩", value: `${stopped} · ${when}` },
+    { label: "连续失败", value: countText(compaction.failures) },
+    { label: "需要处理", value: compaction.needsAttention ? "是" : "否" },
+  ]
+  if (compaction.retryAfter !== null) pairs.push({ label: "退避到", value: stampText(compaction.retryAfter) })
+  return [sayLine(pairs)]
 }
 
 function renderMemory(memory) {

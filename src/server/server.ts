@@ -63,6 +63,8 @@ import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, o
 import { settingSpec } from "../settings/registry.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
 import { startBackgroundLoops } from "./background-loops.ts"
+import { startCompactionLoop } from "./compaction-loop.ts"
+import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
@@ -653,10 +655,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const maxSteps = Number.isFinite(config.maxSteps) && (config.maxSteps ?? 0) > 0
     ? Math.floor(config.maxSteps as number)
     : DEFAULT_MAX_STEPS
-
   const root = resolveRoot(config.root, env)
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
+  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName }
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
 
@@ -738,16 +740,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     jobSummaries,
     snapshots,
     env,
-    createLlm:
-      config.createLlm ??
-      createSettingLlmFactory({
-        baseModel: model,
-        baseEffort: reasoningEffort,
-        env,
-        maxTokens,
-        agent: agentName,
-        wrap: (client, kind) => createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
-      }),
+    createLlm: config.createLlm ?? createSettingLlmFactory({ ...llmOptions, wrap: (client, kind) => createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }) }),
+    compactionLlm: config.createLlm ?? createSettingLlmFactory(llmOptions),
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
@@ -1342,17 +1336,6 @@ function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) =>
   }
 }
 
-function lastActivityMs(agentHome: string): number | undefined {
-  try {
-    const meta = openSession(LOG_ID, { home: agentHome }).meta()
-    if (meta.eventCount === 0) return undefined
-    const at = Date.parse(meta.updatedAt)
-    return Number.isFinite(at) ? at : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export function defaultPublicDir(): string {
   return fileURLToPath(new URL("../web/public", import.meta.url))
 }
@@ -1431,7 +1414,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ? Math.floor(config.sweepIntervalMs as number)
       : DEFAULT_SWEEP_INTERVAL_MS
   const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
-  const loops = startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri)
+  const loops = startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, startCompactionLoop(ctx, config))
   return {
     server,
     ctx,

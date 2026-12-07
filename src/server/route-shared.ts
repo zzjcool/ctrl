@@ -61,6 +61,7 @@ export interface AppContext {
   stopSettingsPump?: () => void
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
+  compactionLlm?: (model: string) => LlmClient
   defaultLogId?: string
   eventBus?: EventBus
   streams?: StreamHub

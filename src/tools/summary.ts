@@ -24,6 +24,8 @@ export const TOOL_SUMMARY = {
     "Recall a past decision, lesson or pitfall before it shapes this step: ls the library, grep its text, read one row.",
   remember: "Write a durable fact, preference or lesson down when it should outlive this conversation's window.",
   memory_pin: "Mark one memory as important for the compactor, or clear the mark you set.",
+  memory_rollback:
+    "Undo one compaction pass or one memory op by its id when a merge, a supersede or a retire lost something you can name.",
   view_image: "Look at a screenshot or a picture a worker produced when the answer depends on what it shows.",
   self_edit: "Change your own source: hand the edit to a worker and get a proposal with the checks already run.",
   apply_proposal: "Merge one of your self-edit proposals into the running code after you read its diff and checks.",

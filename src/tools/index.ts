@@ -12,6 +12,7 @@ import type { MemoryIndex } from "../memory/index.ts"
 import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
+import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
 import { createAskTool } from "../memory/ask.ts"
 import { createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import { createRecallTool } from "../memory/recall.ts"
@@ -130,6 +131,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     createSearchContextTool({ index: opts.memory }),
     createRecallTool({ db: opts.memory.handle() }),
     createMemoryPinTool({ db: opts.memory.handle() }),
+    createMemoryRollbackTool({ db: opts.memory.handle() }),
     createFocusSetTool({
       db: opts.memory.handle(),
       agentHome: opts.agentHome,

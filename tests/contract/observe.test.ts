@@ -165,6 +165,17 @@ test("the first reply carries all nine sections and does not wait on the expensi
   assert.equal(typeof reply.json.latency.eventReads.uptimeMs, "number")
   assert.equal(reply.json.memory.memories, 0)
   assert.equal(reply.json.memory.raw, 0)
+  assert.deepEqual(Object.keys(reply.json.memory.compaction).sort(), [
+    "claim",
+    "failures",
+    "last",
+    "needsAttention",
+    "raw",
+    "retryAfter",
+    "running",
+  ])
+  assert.equal(reply.json.memory.compaction.last, null, "a library that never compacted says so instead of inventing a run")
+  assert.equal(reply.json.memory.compaction.needsAttention, false)
 })
 
 test("a fresh request pays for the expensive part once and the next call reuses it", async () => {
@@ -331,7 +342,11 @@ const SECTION_SHAPES: Shape[] = [
   { path: "latency.eventReads.hit", keys: ["ms", "reads", "rows", "sqlMs"] },
   {
     path: "memory",
-    keys: ["edges", "memories", "raw", "summaries"],
+    keys: ["compaction", "edges", "memories", "raw", "summaries"],
+  },
+  {
+    path: "memory.compaction",
+    keys: ["claim", "failures", "last", "needsAttention", "raw", "retryAfter", "running"],
   },
   {
     path: "queue",

@@ -30,6 +30,7 @@ import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryInde
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { RECALL_TOOL_NAME } from "./recall.ts"
+import { MEMORY_ROLLBACK_TOOL } from "./rollback-tool.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -154,6 +155,7 @@ export const MEMORY_TOOL = {
   focusSet: "focus_set",
   focusList: "focus_list",
   memoryPin: "memory_pin",
+  memoryRollback: MEMORY_ROLLBACK_TOOL,
 } as const
 
 export const MEMORY_TOOL_NAMES: readonly string[] = [
@@ -162,6 +164,7 @@ export const MEMORY_TOOL_NAMES: readonly string[] = [
   MEMORY_TOOL.focusSet,
   MEMORY_TOOL.focusList,
   MEMORY_TOOL.memoryPin,
+  MEMORY_TOOL.memoryRollback,
 ]
 
 export interface MemoryPinOptions {

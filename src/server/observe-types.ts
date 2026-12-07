@@ -1,3 +1,5 @@
+import type { CompactionStatusView } from "../memory/compaction-status.ts"
+
 export const OBSERVE_PATH = "/api/observe"
 
 export const OBSERVE_DEFAULT_DAYS = 14
@@ -152,6 +154,7 @@ export interface ObserveMemorySection {
   raw: number
   edges: number
   summaries: number
+  compaction: CompactionStatusView
 }
 
 export interface ObserveQueueWorkers {

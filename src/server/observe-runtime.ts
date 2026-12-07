@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import { eventsReadStats } from "../engine/log.ts"
 import type { EventsReadStats } from "../engine/log.ts"
+import { emptyCompactionStatus, readCompactionStatus } from "../memory/compaction-status.ts"
+import type { CompactionStatusView } from "../memory/compaction-status.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import type { Heartbeat, HeartbeatStatus } from "./heartbeat.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
@@ -190,5 +192,14 @@ export function buildMemorySection(db: DatabaseSync): ObserveMemorySection {
     raw: tableCount(db, "SELECT count(*) AS n FROM memories WHERE state = 'raw'"),
     edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
     summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
+    compaction: compactionStatus(db),
+  }
+}
+
+function compactionStatus(db: DatabaseSync): CompactionStatusView {
+  try {
+    return readCompactionStatus(db)
+  } catch {
+    return emptyCompactionStatus()
   }
 }

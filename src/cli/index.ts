@@ -21,6 +21,7 @@ import {
 } from "../server/heartbeat.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
+import { runCompactionCommand } from "./compaction.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
 import { renderQr } from "../server/qr.ts"
@@ -39,7 +40,7 @@ import { applyUpdate, checkForUpdate } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 
-export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "help" | "version"
+export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "compaction" | "help" | "version"
 
 export interface Flags {
   mode: Mode
@@ -75,18 +76,21 @@ export interface Flags {
 
   purge: boolean
 
+  force: boolean
+
   yes: boolean
 }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
 
-const USAGE = `ctrl — one named agent, one log, one workspace.
+export const USAGE = `ctrl — one named agent, one log, one workspace.
 
 Usage:
   ctrl [serve] [options]
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
+  ctrl compaction [--force] [--json] [--agent <name>] [--root <dir>]
   ctrl update [--yes] [--json]
 
 Serve options:
@@ -128,6 +132,13 @@ Agent commands:
   new <name>         create <root>/agents/<name>/ and its empty log
   rm <name>          move the directory to <root>/trash/<name>-<stamp>/
                      (--purge deletes it for real)
+
+Compaction command:
+  compaction         run one memory compaction pass now, in this process, against
+                     the agent's memory database — the same pass the server's
+                     background loop runs once the library holds raw memories and
+                     the agent has been idle. --force skips the idle gate and the
+                     failure backoff; --json prints the run summary as JSON.
 `
 
 export class UsageError extends Error {}
@@ -143,6 +154,7 @@ export function parseArgs(argv: string[]): Flags {
     json: false,
     purge: false,
     yes: false,
+    force: false,
   }
   const rest = [...argv]
 
@@ -150,18 +162,16 @@ export function parseArgs(argv: string[]): Flags {
   if (first === "agent") {
     rest.shift()
     const sub = rest.shift()
-    if (sub === undefined) {
-      throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
-    }
-    if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) {
-      throw new UsageError(`unknown agent subcommand: ${sub}`)
-    }
+    if (sub === undefined) throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
+    if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown agent subcommand: ${sub}`)
     flags.mode = `agent-${sub}` as Mode
   } else if (first === "update") {
     rest.shift()
     flags.mode = "update"
+  } else if (first === "compaction") {
+    rest.shift()
+    flags.mode = "compaction"
   } else if (first !== undefined && !first.startsWith("-")) {
-
     if (first !== "serve") throw new UsageError(`unknown command: ${first}`)
     rest.shift()
   }
@@ -184,12 +194,10 @@ export function parseArgs(argv: string[]): Flags {
     switch (name) {
       case "--help":
       case "-h":
-        flags.mode = "help"
-        return flags
+        return { ...flags, mode: "help" }
       case "--version":
       case "-v":
-        flags.mode = "version"
-        return flags
+        return { ...flags, mode: "version" }
       case "--port":
         flags.port = integer(value(), "--port", 0, 65_535)
         break
@@ -209,14 +217,12 @@ export function parseArgs(argv: string[]): Flags {
         flags.piBin = word(value(), "--pi-bin")
         break
       case "--pi-provider":
-
         flags.piProvider = inline !== undefined ? inline.trim() : value().trim()
         break
       case "--max-workers":
         flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
         break
       case "--job-timeout":
-
         flags.jobTimeoutMinutes = bounded(value(), "--job-timeout", "jobTimeoutMinutes")
         break
       case "--stall-minutes":
@@ -248,6 +254,10 @@ export function parseArgs(argv: string[]): Flags {
         noValue(name, inline)
         flags.purge = true
         break
+      case "--force":
+        noValue(name, inline)
+        flags.force = true
+        break
       case "--yes":
       case "-y":
         noValue(name, inline)
@@ -273,6 +283,7 @@ export function parseArgs(argv: string[]): Flags {
     if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
     if (flags.purge) throw new UsageError("--purge is only for agent rm")
     if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
+    if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
   }
   return flags
 }
@@ -354,6 +365,8 @@ async function main(argv: string[]): Promise<number> {
       return removeCommand(flags)
     case "update":
       return await updateCommand(flags)
+    case "compaction":
+      return await runCompactionCommand({ root: flags.root, agent: flags.agent, force: flags.force, json: flags.json })
     case "serve":
       return serveCommand(flags)
   }
@@ -597,8 +610,7 @@ async function serveCommand(flags: Flags): Promise<number> {
   restartClose.close = () => running.close()
 
   if (process.env.CTRL_LOOP_LAG === "1") {
-    const tasks = { turns: running.ctx.turns, dreams: { running: false } }
-    startLoopLagMonitor({ tasks: () => describeRunningTasks(tasks, LOG_ID) })
+    startLoopLagMonitor({ tasks: () => describeRunningTasks({ turns: running.ctx.turns }, LOG_ID) })
   }
 
   const summary = listAgents(root).find((agent) => agent.name === running.ctx.agent)

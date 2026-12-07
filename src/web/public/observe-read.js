@@ -188,8 +188,43 @@ function readLatency(value) {
   return { loopLag: readLoopLag(raw.loopLag), slowOps: readSlowOps(raw.slowOps), eventReads: readEventReads(raw.eventReads) }
 }
 
+const COMPACTION_RUN_NUMBERS = ["rounds", "opsAccepted", "opsRejected", "digested", "pendingAtStart", "tokensIn", "tokensOut"]
+
+function readCompactionRun(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const numbers = readNumbers(raw, COMPACTION_RUN_NUMBERS)
+  if (numbers === null) return null
+  return {
+    runId: String(raw.runId ?? ""),
+    startedAt: stringOrNull(raw.startedAt),
+    endedAt: stringOrNull(raw.endedAt),
+    stopped: String(raw.stopped ?? ""),
+    error: stringOrNull(raw.error),
+    ...numbers,
+  }
+}
+
+function readCompaction(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const claim = objectOf(raw.claim)
+  return {
+    raw: numberOf(raw.raw),
+    running: raw.running === true,
+    claim: claim === null ? null : { pid: numberOf(claim.pid), startedAt: stringOrNull(claim.startedAt) },
+    failures: numberOf(raw.failures),
+    needsAttention: raw.needsAttention === true,
+    retryAfter: stringOrNull(raw.retryAfter),
+    last: readCompactionRun(raw.last),
+  }
+}
+
 function readMemory(value) {
-  return readNumbers(value, ["memories", "raw", "edges", "summaries"])
+  const raw = objectOf(value)
+  const numbers = readNumbers(raw, ["memories", "raw", "edges", "summaries"])
+  if (raw === null || numbers === null) return null
+  return { ...numbers, compaction: readCompaction(raw.compaction) }
 }
 
 function readAudit(value) {
@@ -287,6 +322,7 @@ export {
   readEventReads,
   readLatency,
   readMemory,
+  readCompaction,
   readAudit,
   readQueue,
   readAnomalyCounts,
