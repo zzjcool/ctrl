@@ -1,11 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import {
-  applyCompactionOp,
-  opTargets,
-  parseCompactionOp,
-  type MemorySnapshot,
-} from "../../src/memory/compaction-ops.ts"
+import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
+import type { MemorySnapshot } from "../../src/memory/compaction-ops.ts"
+import { opTargets, parseCompactionOp } from "../../src/memory/compaction-request.ts"
 import { addMemoryEdge, edgesFor } from "../../src/memory/edges.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { getMemory } from "../../src/memory/memories.ts"
@@ -40,7 +37,20 @@ test("keep moves raw to live and audits one memory_ops row with before and after
     assert.deepEqual(JSON.parse(String(row.targets)), [id])
     const before = snapshotsOf(row, "before")
     const after = snapshotsOf(row, "after")
-    assert.deepEqual(Object.keys(before[0] as object).sort(), ["id", "importance", "into_id", "state", "tags", "text"])
+    assert.deepEqual(Object.keys(before[0] as object).sort(), [
+      "access_count",
+      "id",
+      "importance",
+      "into_id",
+      "kind",
+      "last_recalled_at",
+      "pinned",
+      "source_from",
+      "source_to",
+      "state",
+      "tags",
+      "text",
+    ])
     assert.equal(before[0]?.state, "raw")
     assert.equal(after[0]?.state, "live")
     assert.equal(after[0]?.text, "the deploy runs from scripts/deploy.sh")
@@ -192,6 +202,23 @@ test("retire is lossy, keeps the evidence on the row and removes it from the ful
   }
 })
 
+test("a retire note lands on the row's reason instead of being parsed and dropped", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["the nightly sweep is gone", "kept because it explains the outage"])
+    const [stale, evidence] = seeded.ids as [string, string]
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "retire", ids: [stale], evidence: [evidence], note: "replaced by the hourly job" },
+      context(),
+    )
+    assert.equal(outcome.ok, true)
+    assert.equal(getMemory(fixture.db, stale)?.reason?.note, "replaced by the hourly job")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
 test("edge links two live rows and a second identical edge is refused without touching the first", () => {
   const fixture = newFixture("ctrl-compaction-ops-")
   try {
@@ -262,4 +289,115 @@ test("every op request parses into targets and refuses malformed arguments with 
   assert.match(String((badKind as { error: string }).error), /kind must be one of/)
   const missingText = parseCompactionOp("keep", {})
   assert.match(String((missingText as { error: string }).error), /memory_keep needs ids/)
+})
+
+test("a merge folds the protection of every member into the new row", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["pinned: the deploy uses /srv/app", "decided: we keep /srv/app read only"])
+    const [pinned, decision] = seeded.ids as [string, string]
+    fixture.db.prepare("UPDATE memories SET pinned = 1 WHERE id = ?").run(pinned)
+    fixture.db.prepare("UPDATE memories SET kind = 'decision', importance = 0.95 WHERE id = ?").run(decision)
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "merge", ids: [pinned, decision], text: "the deploy uses /srv/app, kept read only on purpose" },
+      context(),
+    )
+    assert.equal(outcome.ok, true, JSON.stringify(outcome))
+    if (!outcome.ok) return
+    const created = getMemory(fixture.db, String(outcome.createdId))
+    assert.equal(created?.pinned, true, "a pinned member keeps the survivor pinned")
+    assert.equal(created?.kind, "decision", "a decision member keeps the survivor a decision")
+    assert.equal(created?.importance, 0.95, "importance is the max of the members, never the default")
+    assert.equal(created?.importance !== undefined && created.importance < 0.9, false)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a merge into a keeper folds the members' protection onto the keeper", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["keeper: /srv/app on port 8080", "duplicate: /srv/app on port 8080"])
+    const [keeper, duplicate] = seeded.ids as [string, string]
+    fixture.db.prepare("UPDATE memories SET pinned = 1, importance = 0.5 WHERE id = ?").run(duplicate)
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "merge", ids: [keeper, duplicate], into: keeper, text: "keeper and duplicate: /srv/app on port 8080" },
+      context(),
+    )
+    assert.equal(outcome.ok, true, JSON.stringify(outcome))
+    const row = getMemory(fixture.db, keeper)
+    assert.equal(row?.pinned, true)
+    assert.equal(row?.importance, 0.5, "the default importance never pads the merged row")
+    assert.equal(stateOf(fixture, duplicate), "merged")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a supersede folds the protection of the olds into the new row", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["decision: the cache is memory-cache-v1 on port 8080"])
+    const old = seeded.ids[0] as string
+    fixture.db.prepare("UPDATE memories SET kind = 'decision', pinned = 1, importance = 0.4 WHERE id = ?").run(old)
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "supersede", olds: [old], kind: "fact", text: "the cache is memory-cache-v2 on port 9090", evidence: [old] },
+      context(),
+    )
+    assert.equal(outcome.ok, true, JSON.stringify(outcome))
+    if (!outcome.ok) return
+    const created = getMemory(fixture.db, String(outcome.createdId))
+    assert.equal(created?.pinned, true)
+    assert.equal(created?.kind, "decision")
+    assert.equal(created?.importance, 0.4)
+    assert.equal(stateOf(fixture, old), "superseded")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("an op whose target moved under it is rejected by the compare-and-set guard and audited", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["first row", "second row", "the evidence row"])
+    const [first, second, evidence] = seeded.ids as [string, string, string]
+    fixture.db.exec(
+      `CREATE TRIGGER tamper_before AFTER UPDATE ON memories ` +
+        `WHEN NEW.id = '${first}' BEGIN UPDATE memories SET updated_at = 'tampered' WHERE id = '${second}'; END`,
+    )
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "supersede", olds: [first, second], kind: "fact", text: "one row replaces both", evidence: [evidence] },
+      context(),
+    )
+    assert.equal(outcome.ok, false)
+    if (!outcome.ok) assert.match(outcome.reason, /changed while the/)
+    assert.equal(stateOf(fixture, first), "raw", "the savepoint undid the row that had already moved")
+    assert.equal(fixture.db.prepare("SELECT count(*) AS n FROM memories WHERE state = 'superseded'").get()?.n, 0)
+    assert.equal(stateOf(fixture, second), "raw")
+    const rows = opsRows(fixture)
+    assert.equal(rows.length, 1)
+    assert.equal(Number(rows[0]?.accepted), 0)
+    assert.match(String(rows[0]?.reject_reason), /changed while the/)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("retiring a decision is refused by the executor even when the caller skips the tool guard", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["we chose WAL because readers must not block", "the evidence row"])
+    const [decision, evidence] = seeded.ids as [string, string]
+    fixture.db.prepare("UPDATE memories SET kind = 'decision' WHERE id = ?").run(decision)
+    const outcome = applyCompactionOp(fixture.db, { op: "retire", ids: [decision], evidence: [evidence] }, context())
+    assert.equal(outcome.ok, false)
+    if (!outcome.ok) assert.match(outcome.reason, /decision/)
+    assert.equal(stateOf(fixture, decision), "raw")
+  } finally {
+    closeFixture(fixture)
+  }
 })

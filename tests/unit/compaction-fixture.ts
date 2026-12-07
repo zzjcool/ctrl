@@ -7,7 +7,7 @@ import { createCompactionRunState, type CompactionRunState } from "../../src/mem
 import { createCompactionTools } from "../../src/memory/compaction-tools.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createMemoryIndex, type MemoryIndex } from "../../src/memory/index.ts"
-import { addMemory, type MemoryRow } from "../../src/memory/memories.ts"
+import { addMemory } from "../../src/memory/memories.ts"
 import type { AddMemoryInput } from "../../src/memory/memories.ts"
 
 export interface Fixture {
@@ -17,7 +17,6 @@ export interface Fixture {
 
 export interface Seeded {
   ids: string[]
-  rows: MemoryRow[]
 }
 
 export interface ScriptedLlm {
@@ -42,18 +41,14 @@ export function newFixture(prefix: string = "ctrl-compaction-"): Fixture {
 }
 
 export function closeFixture(fixture: Fixture): void {
-  try {
-    fixture.db.close()
-  } catch {
-
-  }
+  fixture.db.close()
   rmSync(fixture.home, { recursive: true, force: true })
 }
 
 export function seedMemories(fixture: Fixture, inputs: AddMemoryInput[]): Seeded {
-  const rows: MemoryRow[] = []
-  for (const input of inputs) rows.push(addMemory(fixture.db, input).memory)
-  return { ids: rows.map((row) => row.id), rows }
+  const ids: string[] = []
+  for (const input of inputs) ids.push(addMemory(fixture.db, input).memory.id)
+  return { ids }
 }
 
 export function seedTexts(fixture: Fixture, texts: string[], kind: string = "fact"): Seeded {
@@ -63,8 +58,11 @@ export function seedTexts(fixture: Fixture, texts: string[], kind: string = "fac
   )
 }
 
-export function call(name: string, args: Record<string, unknown>, callId: string = `c-${name}`): LlmToolCall {
-  return { callId, name, args }
+let callSeq = 0
+
+export function call(name: string, args: Record<string, unknown>, callId?: string): LlmToolCall {
+  callSeq += 1
+  return { callId: callId ?? `c-${callSeq}`, name, args }
 }
 
 export function reply(text: string, calls: LlmToolCall[] = []): LlmResponse {
@@ -128,19 +126,26 @@ export async function runTool(
 ): Promise<{ ok: boolean; output: string; ledger: { applied: Array<{ op: string; ids: string[]; createdId?: string }>; rejected: Array<{ op: string; ids: string[]; reason: string }> } }> {
   const tool = toolNamed(harness.tools, name)
   const result = await tool.execute(args, { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 })
-  return { ...result, ledger: parseLedger(result.output) }
+  const empty = { applied: [], rejected: [] }
+  return { ...result, ledger: name.startsWith("memory_") ? parseLedger(result.output) : empty }
 }
 
 function parseLedger(output: string): {
   applied: Array<{ op: string; ids: string[]; createdId?: string }>
   rejected: Array<{ op: string; ids: string[]; reason: string }>
 } {
-  if (!output.startsWith("{")) return { applied: [], rejected: [] }
+  if (!output.startsWith("{")) throw new Error(`a compaction tool answered with a non-ledger line: ${output}`)
+  let parsed: unknown
   try {
-    return JSON.parse(output) as never
+    parsed = JSON.parse(output)
   } catch {
-    return { applied: [], rejected: [] }
+    throw new Error(`a compaction tool answered with a ledger that does not parse: ${output}`)
   }
+  const ledger = parsed as { applied?: unknown; rejected?: unknown }
+  if (!Array.isArray(ledger.applied) || !Array.isArray(ledger.rejected)) {
+    throw new Error(`a compaction ledger must carry applied and rejected lists: ${output}`)
+  }
+  return parsed as never
 }
 
 export function stateOf(fixture: Fixture, id: string): string {

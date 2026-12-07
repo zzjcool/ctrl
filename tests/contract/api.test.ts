@@ -363,13 +363,11 @@ after(async () => {
   await rm(fixture.repo, { recursive: true, force: true })
 })
 
-function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return request(fixture.running.port, method, requestPath, body)
-}
+const api = (method: string, requestPath: string, body?: unknown): Promise<Reply> =>
+  request(fixture.running.port, method, requestPath, body)
 
-function apiAs(method: string, requestPath: string, body: unknown, contentType: string): Promise<Reply> {
-  return request(fixture.running.port, method, requestPath, body, contentType)
-}
+const apiAs = (method: string, requestPath: string, body: unknown, contentType: string): Promise<Reply> =>
+  request(fixture.running.port, method, requestPath, body, contentType)
 
 const SETTING_KINDS = ["int", "enum", "string"]
 
@@ -709,7 +707,9 @@ test("GET /api/usage only adds the byKind split when the query asks for it", asy
   const split = await api("GET", "/api/usage?days=2&byKind=1")
   assert.equal(split.status, 200, split.text)
   assert.deepEqual(Object.keys(split.json).sort(), ["byKind", "days", "today", "total"])
-  assert.deepEqual(split.json.byKind, { worker: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 } })
+  const { compaction, ...lanes } = split.json.byKind as Record<string, Record<string, number>>
+  assert.equal(compaction === undefined || compaction.calls >= 0, true, "a compaction pass may bill its own lane")
+  assert.deepEqual(lanes, { worker: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 } })
   assert.deepEqual(split.json.today, plain.json.today)
   assert.deepEqual(split.json.total, plain.json.total)
   assert.deepEqual(split.json.days, plain.json.days)

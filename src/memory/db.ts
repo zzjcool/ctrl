@@ -6,7 +6,6 @@ import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
-import { ensureMemoryProposalsTable } from "./compaction-proposals.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -56,7 +55,8 @@ CREATE TABLE IF NOT EXISTS memory_ops (
   before TEXT,
   after TEXT,
   accepted INTEGER NOT NULL DEFAULT 1,
-  reject_reason TEXT
+  reject_reason TEXT,
+  proposal_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS memory_ops_run ON memory_ops(run_id);
@@ -77,11 +77,31 @@ CREATE TABLE IF NOT EXISTS compaction_runs (
   chars_out INTEGER,
   tokens_in INTEGER,
   tokens_out INTEGER,
+  pending_at_start INTEGER,
   stopped TEXT,
   error TEXT
 );
 
 CREATE INDEX IF NOT EXISTS compaction_runs_started ON compaction_runs(started_at);
+`
+
+export const MEMORY_PROPOSALS_DDL = `
+CREATE TABLE IF NOT EXISTS memory_proposals (
+  id TEXT PRIMARY KEY,
+  run_id TEXT,
+  at TEXT,
+  op TEXT,
+  actor TEXT,
+  targets TEXT,
+  evidence TEXT,
+  payload TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_at TEXT,
+  note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS memory_proposals_status ON memory_proposals(status);
+CREATE INDEX IF NOT EXISTS memory_proposals_run ON memory_proposals(run_id);
 `
 
 const DDL = `
@@ -425,10 +445,22 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
 
 export function ensureMemoryOpsTable(db: DatabaseSync): void {
   db.exec(MEMORY_OPS_DDL)
+  ensureColumn(db, "memory_ops", "proposal_id", "TEXT")
 }
 
 export function ensureCompactionRunsTable(db: DatabaseSync): void {
   db.exec(COMPACTION_RUNS_DDL)
+  ensureColumn(db, "compaction_runs", "pending_at_start", "INTEGER")
+}
+
+export function ensureMemoryProposalsTable(db: DatabaseSync): void {
+  db.exec(MEMORY_PROPOSALS_DDL)
+}
+
+function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+  if (columns.some((row) => String(row.name ?? "") === column)) return
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
 }
 
 export function migrateMemoriesV11(db: DatabaseSync, file?: string): void {

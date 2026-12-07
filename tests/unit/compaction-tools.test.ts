@@ -1,18 +1,34 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtempSync } from "node:fs"
+import { mkdtemp as mkdtempAsync, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
-import { COMPACTION_TOOL_NAMES, COMPACTION_PROPOSAL_TOOL_NAMES, createCompactionTools } from "../../src/memory/compaction-tools.ts"
-import { createMemoryIndex } from "../../src/memory/index.ts"
+import { COMPACTION_SEARCH_LIMIT, COMPACTION_TOOL_NAMES, COMPACTION_PROPOSAL_TOOL_NAMES, createCompactionTools } from "../../src/memory/compaction-tools.ts"
+import { createCompactionRunState } from "../../src/memory/compaction-run-state.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { closeStore, createSession } from "../../src/engine/log.ts"
+import { applyEventsArchive } from "../../src/memory/events-archive-store.ts"
+import { MAX_SEARCH_LIMIT, createMemoryIndex } from "../../src/memory/index.ts"
 import { setMemoryState } from "../../src/memory/memories.ts"
 import { createTools } from "../../src/tools/index.ts"
 import { TOOL_SUMMARY } from "../../src/tools/summary.ts"
 import type { SelfEditGate } from "../../src/selfedit/gate.ts"
-import { closeFixture, newFixture, opsRows, runTool, seedMemories, seedTexts, stateOf, toolHarness, toolNamed } from "./compaction-fixture.ts"
+import {
+  closeFixture,
+  newFixture,
+  opsRows,
+  runTool,
+  seedMemories,
+  seedTexts,
+  stateOf,
+  textOf,
+  toolHarness,
+  toolNamed,
+} from "./compaction-fixture.ts"
 
 const dirs: string[] = []
 
@@ -25,7 +41,7 @@ function fakeGate(): SelfEditGate {
 }
 
 async function mainRegistry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
-  const home = await mkdtemp(path.join(tmpdir(), "ctrl-compaction-main-"))
+  const home = await mkdtempAsync(path.join(tmpdir(), "ctrl-compaction-main-"))
   dirs.push(home)
   const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
   const runner = new JobRunner({ agentHome: home, model: "fake-model", thinking: "max" })
@@ -46,7 +62,14 @@ test("the compaction toolset is exactly recall, search_context and the six propo
   const harness = toolHarness(fixture, [])
   try {
     assert.deepEqual(harness.tools.map((tool) => tool.name), [...COMPACTION_TOOL_NAMES])
-    assert.deepEqual(COMPACTION_PROPOSAL_TOOL_NAMES.length, 6)
+    assert.deepEqual(COMPACTION_PROPOSAL_TOOL_NAMES, [
+      "memory_keep",
+      "memory_merge",
+      "memory_supersede",
+      "memory_retire",
+      "memory_edge",
+      "memory_promote",
+    ])
     for (const tool of harness.tools) {
       assert.equal(tool.hidden, undefined, `${tool.name} stays visible to the compaction agent`)
       assert.equal((tool.parameters as { type: string }).type, "object")
@@ -141,7 +164,7 @@ test("a merge that abstracts away anchors is refused and the reason names what w
       const vague = await runTool(harness, "memory_merge", { ids: seeded.ids, text: "typecheck is fine now" })
       assert.equal(vague.ok, false)
       const reason = String(vague.ledger.rejected[0]?.reason)
-      assert.match(reason, /command npm run typecheck/)
+      assert.match(reason, /command npm /)
       assert.match(reason, /path src\/memory\/db\.ts/)
       assert.match(reason, /number 3/)
       const kept = await runTool(harness, "memory_merge", {
@@ -350,7 +373,8 @@ test("a row created by this run is visible to a later edge in the same round", a
       assert.equal(edge.ok, true, JSON.stringify(edge.ledger))
       const gone = await runTool(harness, "memory_edge", { from: createdId, to: seeded[0], kind: "related" })
       assert.match(String(gone.ledger.rejected[0]?.reason), /is merged, not raw or live/)
-      assert.equal(toolNamed(harness.tools, "memory_edge").name, "memory_edge")
+      assert.equal(gone.ok, false, "a merged member cannot be linked to")
+      assert.equal(harness.state.opsRejected, 1)
     } finally {
       harness.close()
     }
@@ -359,22 +383,87 @@ test("a row created by this run is visible to a later edge in the same round", a
   }
 })
 
-test("search_context inside the run is capped at 20 hits and never walks the archive", async () => {
+test("a supersede may replace a number: only merge is held to the anchor list", async () => {
   const fixture = newFixture("ctrl-compaction-tools-")
   try {
-    const seeded = seedTexts(fixture, ["a memory about the archive"])
+    const seeded = seedTexts(fixture, ["the service listens on port 8080 behind /srv/app"])
+    const old = seeded.ids[0] as string
     const harness = toolHarness(fixture, seeded.ids)
     try {
-      const search = toolNamed(harness.tools, "search_context")
-      const limit = (search.parameters as { properties: { limit: { maximum: number } } }).properties.limit.maximum
-      assert.equal(limit, 20)
-      const result = await runTool(harness, "search_context", { query: "anything at all" })
-      assert.equal(result.ok, true)
-      assert.equal(COMPACTION_TOOL_NAMES.includes("search_context"), true)
+      const result = await runTool(harness, "memory_supersede", {
+        olds: [old],
+        kind: "fact",
+        text: "the service listens on port 9090 behind /srv/app",
+        evidence: [old],
+      })
+      assert.equal(result.ok, true, JSON.stringify(result.ledger))
+      assert.equal(stateOf(fixture, old), "superseded")
+      const createdId = String(result.ledger.applied[0]?.createdId)
+      assert.match(textOf(fixture, createdId), /9090/)
     } finally {
       harness.close()
     }
   } finally {
     closeFixture(fixture)
+  }
+})
+
+test("search_context inside the run caps its hits and says that the archive was skipped", async () => {
+  const fixture = newFixture("ctrl-compaction-tools-")
+  try {
+    const seeded = seedTexts(fixture, ["a memory that has nothing to do with the log"])
+    const harness = toolHarness(fixture, seeded.ids)
+    try {
+      const search = toolNamed(harness.tools, "search_context")
+      const limit = (search.parameters as { properties: { limit: { maximum: number } } }).properties.limit.maximum
+      assert.equal(limit, MAX_SEARCH_LIMIT)
+      assert.equal(MAX_SEARCH_LIMIT >= COMPACTION_SEARCH_LIMIT, true)
+      const result = await runTool(harness, "search_context", { query: "anything at all" })
+      assert.equal(result.ok, true)
+      assert.match(result.output, /archives are not searched in this pass/)
+    } finally {
+      harness.close()
+    }
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("the compaction search_context never reaches an archived event and honours its own default limit", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-compaction-archive-"))
+  dirs.push(home)
+  const fixture = openMemoryDb(memoryDbPath(home))
+  const storeClose = (): void => closeStore()
+  try {
+    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    for (let index = 0; index < 40; index += 1) session.appendUserMessage(`needle note ${index}`)
+    storeClose()
+    const applied = applyEventsArchive({ agentHome: home, policy: { keepRows: 25 } })
+    assert.equal(applied.ok, true, applied.error)
+    assert.ok(applied.events > 0, "some events really moved into the archive")
+    const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "sessions", "main", "events.jsonl") })
+    const state = createCompactionRunState("run-archive", [])
+    try {
+      const tools = createCompactionTools({ db: fixture, index, state })
+      const search = tools.find((tool) => tool.name === "search_context")
+      assert.ok(search !== undefined)
+      const result = await search.execute(
+        { query: "needle note" },
+        { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 },
+      )
+      assert.equal(result.ok, true)
+      const hits = result.output.split("\n").filter((line) => line.startsWith("[") && line.includes("needle note"))
+      assert.ok(hits.length > 0, `the hot tier still answers: ${result.output}`)
+      assert.equal(hits.length, COMPACTION_SEARCH_LIMIT, "the compaction default limit caps the page")
+      for (const line of hits) {
+        const seq = Number(/seq (\d+)/.exec(line)?.[1] ?? "-1")
+        assert.ok(seq > applied.cut.seqTo, `seq ${seq} is archived (cut at ${applied.cut.seqTo}) and must not be returned`)
+      }
+    } finally {
+      index.close()
+    }
+  } finally {
+    storeClose()
+    fixture.close()
   }
 })

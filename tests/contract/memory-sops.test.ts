@@ -9,6 +9,7 @@ import { buildTools } from "../../src/engine/tools.ts"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { getMemory } from "../../src/memory/memories.ts"
+import { recordUsage } from "../../src/memory/usage.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
 const AGENT = "memory-sops"
@@ -79,6 +80,31 @@ function send(method: string, requestPath: string): Promise<Reply> {
     request.end()
   })
 }
+
+test("a compaction usage row reaches /api/usage?byKind under its own lane", async () => {
+  const db = running.ctx.memory.handle()
+  assert.ok(db !== undefined, "the fixture runs with a memory database")
+  recordUsage(db, {
+    kind: "compaction",
+    model: "fake-model",
+    promptTokens: 321,
+    completionTokens: 123,
+    cachedTokens: 4,
+    ms: 7,
+    ok: true,
+  })
+  const reply = await send("GET", "/api/usage?days=2&byKind=1")
+  assert.equal(reply.status, 200, reply.text)
+  assert.deepEqual(reply.json.byKind.compaction, {
+    calls: 1,
+    promptTokens: 321,
+    completionTokens: 123,
+    cachedTokens: 4,
+    ms: 7,
+  }, "the compaction pass bills its own lane")
+  const plain = await send("GET", "/api/usage?days=2")
+  assert.equal(plain.json.byKind, undefined, "byKind only appears when the query asks for it")
+})
 
 test("a lesson the model remembers becomes a SOP without any fixture writing live", async () => {
   const db = running.ctx.memory.handle()

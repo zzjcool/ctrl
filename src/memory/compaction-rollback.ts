@@ -1,9 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
-import { auditMemoryOp, snapshotMemories, type MemorySnapshot } from "./compaction-ops.ts"
+import {
+  auditMemoryOp,
+  rollbackSavepoint,
+  snapshotMemories,
+  type MemorySnapshot,
+} from "./compaction-ops.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash } from "./memory-text.ts"
-import { asString } from "./values.ts"
+import { asString, newPrefixedId, parseStringList } from "./values.ts"
 
 export const ROLLBACK_OP = "rollback"
 
@@ -19,6 +24,7 @@ export interface CompactionOpRow {
   actor: string
   targets: string[]
   createdId?: string
+  proposalId?: string
   before: MemorySnapshot[]
   after: MemorySnapshot[]
 }
@@ -35,6 +41,7 @@ export interface RollbackSummary {
   restored: string[]
   deleted: string[]
   edgesRemoved: number
+  proposalsReset: string[]
   conflicts: RollbackConflict[]
   missing: string[]
   reason?: string
@@ -46,7 +53,7 @@ export interface RollbackRef {
   now?: Date
 }
 
-export function listCompactionOps(db: DatabaseSync, ref: RollbackRef): CompactionOpRow[] {
+function listCompactionOps(db: DatabaseSync, ref: RollbackRef): CompactionOpRow[] {
   const where: string[] = ["accepted = 1", "op <> ?"]
   const values: string[] = [ROLLBACK_OP]
   if (ref.opId !== undefined) {
@@ -60,7 +67,17 @@ export function listCompactionOps(db: DatabaseSync, ref: RollbackRef): Compactio
   const rows = db
     .prepare(`SELECT * FROM memory_ops WHERE ${where.join(" AND ")} ORDER BY rowid DESC`)
     .all(...values) as unknown[]
-  return rows.map((row) => mapOpRow(row))
+  const done = rolledBackOpIds(db)
+  return rows.map((row) => mapOpRow(row)).filter((op) => !done.has(op.id))
+}
+
+function rolledBackOpIds(db: DatabaseSync): Set<string> {
+  const ids = new Set<string>()
+  const rows = db.prepare("SELECT targets FROM memory_ops WHERE op = ? AND accepted = 1").all(ROLLBACK_OP) as unknown[]
+  for (const row of rows) {
+    for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) ids.add(id)
+  }
+  return ids
 }
 
 export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): RollbackSummary {
@@ -71,54 +88,97 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
   const summary = emptySummary()
   const touched = [...new Set(ops.flatMap((op) => op.before.map((entry) => entry.id)))]
   const before = snapshotMemories(db, touched)
+  const applied: CompactionOpRow[] = []
   db.exec(`SAVEPOINT ${ROLLBACK_SAVEPOINT}`)
   try {
     for (const op of ops) {
+      const deleted = removeCreatedRow(db, op)
+      const edgesRemoved = removeOpEdges(db, op)
+      const restored = restoreSnapshots(db, op, summary, now)
+      summary.deleted.push(...deleted)
+      summary.edgesRemoved += edgesRemoved
+      if (deleted.length === 0 && edgesRemoved === 0 && restored === 0) continue
       summary.replayed += 1
-      summary.deleted.push(...removeCreatedRow(db, op))
-      summary.edgesRemoved += removeOpEdges(db, op)
-      restoreSnapshots(db, op, summary, now)
+      applied.push(op)
+      resetProposal(db, op, summary, now)
     }
     db.exec(`RELEASE ${ROLLBACK_SAVEPOINT}`)
   } catch (error) {
-    rollbackSavepoint(db)
+    rollbackSavepoint(db, ROLLBACK_SAVEPOINT)
     return emptySummary(`rollback failed: ${errorMessage(error)}`)
   }
+  if (applied.length === 0) {
+    return {
+      ...emptySummary("nothing to replay: every op of that run or opId was already rolled back or has moved on"),
+      conflicts: summary.conflicts,
+      missing: summary.missing,
+    }
+  }
   summary.ok = true
+  auditRollback(db, ref, now, { applied, before, deleted: summary.deleted })
+  return summary
+}
+
+function auditRollback(
+  db: DatabaseSync,
+  ref: RollbackRef,
+  now: Date,
+  input: { applied: readonly CompactionOpRow[]; before: MemorySnapshot[]; deleted: readonly string[] },
+): void {
+  const ids = [...new Set([...input.before.map((entry) => entry.id), ...input.deleted])]
   auditMemoryOp(db, {
-    id: rollbackAuditId(now),
+    id: newPrefixedId("mop-rollback", now),
     ...(ref.runId === undefined ? {} : { runId: ref.runId }),
     at: now.toISOString(),
     op: ROLLBACK_OP,
     actor: "human",
-    targets: [...new Set([...touched, ...summary.deleted])],
-    before,
-    after: snapshotMemories(db, [...new Set([...touched, ...summary.deleted])]),
+    targets: input.applied.map((op) => op.id),
+    before: input.before,
+    after: snapshotMemories(db, ids),
     accepted: true,
   })
-  return summary
 }
 
-function rollbackAuditId(now: Date): string {
-  return `mop-rollback-${Math.max(0, now.getTime()).toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+function resetProposal(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
+  const proposalId = op.proposalId
+  if (proposalId === undefined || proposalId === "") return
+  db.prepare("UPDATE memory_proposals SET status = 'pending', decided_at = NULL, note = ? WHERE id = ?").run(
+    `rolled back at ${now.toISOString()}`,
+    proposalId,
+  )
+  summary.proposalsReset.push(proposalId)
 }
 
-function restoreSnapshots(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
+function restoreSnapshots(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): number {
+  let restored = 0
   for (const snapshot of op.before) {
-    const current = db.prepare("SELECT * FROM memories WHERE id = ?").get(snapshot.id)
+    const current = currentRow(db, snapshot.id)
     if (current === undefined) {
       if (!summary.missing.includes(snapshot.id)) summary.missing.push(snapshot.id)
       continue
     }
+    const expected = op.after.find((entry) => entry.id === snapshot.id)
+    if (expected !== undefined && (current.state !== expected.state || current.into_id !== expected.into_id)) {
+      summary.conflicts.push({
+        id: snapshot.id,
+        activeId: "",
+        reason: `${snapshot.id} is ${current.state} now but this op left it ${expected.state}: not overwriting it`,
+      })
+      continue
+    }
     const conflict = ACTIVE_STATES.includes(snapshot.state) ? activeHashHolder(db, snapshot) : undefined
-    applySnapshot(db, {
+    const written = applySnapshot(db, {
       snapshot,
       state: conflict === undefined ? snapshot.state : "merged",
       intoId: conflict === undefined ? snapshot.into_id : conflict,
       current,
-      conflict,
       now,
     })
+    if (!written) {
+      summary.conflicts.push({ id: snapshot.id, activeId: "", reason: `${snapshot.id} changed again before it could be restored` })
+      continue
+    }
+    restored += 1
     if (!summary.restored.includes(snapshot.id)) summary.restored.push(snapshot.id)
     if (conflict !== undefined) {
       summary.conflicts.push({
@@ -128,45 +188,77 @@ function restoreSnapshots(db: DatabaseSync, op: CompactionOpRow, summary: Rollba
       })
     }
   }
+  return restored
+}
+
+interface CurrentRow {
+  state: string
+  into_id: string | null
+  text: string
+  tags: string
+  updated_at: string
+}
+
+function currentRow(db: DatabaseSync, id: string): CurrentRow | undefined {
+  const row = db.prepare("SELECT * FROM memories WHERE id = ?").get(id)
+  if (!isRecord(row)) return undefined
+  const state = asString(row.state) ?? ""
+  return {
+    state,
+    into_id: asString(row.into_id) ?? null,
+    text: asString(row.text) ?? "",
+    tags: asString(row.tags) ?? "[]",
+    updated_at: asString(row.updated_at) ?? "",
+  }
 }
 
 interface ApplySnapshotInput {
   snapshot: MemorySnapshot
   state: string
   intoId: string | null
-  current: unknown
-  conflict: string | undefined
+  current: CurrentRow
   now: Date
 }
 
-function applySnapshot(db: DatabaseSync, input: ApplySnapshotInput): void {
-  const { snapshot, current, conflict } = input
-  const previousText = asString(isRecord(current) ? current.text : undefined) ?? ""
-  const previousTags = parseStringList(asString(isRecord(current) ? current.tags : undefined))
-  const wasActive = ACTIVE_STATES.includes(asString(isRecord(current) ? current.state : undefined) ?? "")
+function applySnapshot(db: DatabaseSync, input: ApplySnapshotInput): boolean {
+  const { snapshot, current } = input
   const reason =
-    conflict === undefined
+    input.intoId === snapshot.into_id && input.state === snapshot.state
       ? { op: ROLLBACK_OP, evidence: [snapshot.id], note: "restored from a memory_ops before snapshot" }
-      : { op: ROLLBACK_OP, evidence: [conflict], note: `hash held by ${conflict}` }
-  db.prepare(
-    "UPDATE memories SET state = ?, into_id = ?, reason = ?, text = ?, tags = ?, importance = ?, " +
-      "normalized_hash = ?, updated_at = ? WHERE id = ?",
-  ).run(
-    input.state,
-    input.intoId,
-    JSON.stringify(reason),
-    snapshot.text,
-    JSON.stringify(snapshot.tags),
-    snapshot.importance,
-    memoryHash(snapshot.text),
-    input.now.toISOString(),
-    snapshot.id,
-  )
+      : { op: ROLLBACK_OP, evidence: [String(input.intoId)], note: `hash held by ${String(input.intoId)}` }
+  const result = db
+    .prepare(
+      "UPDATE memories SET state = ?, into_id = ?, reason = ?, text = ?, tags = ?, importance = ?, kind = ?, pinned = ?, " +
+        "access_count = ?, last_recalled_at = ?, source_from = ?, source_to = ?, normalized_hash = ?, updated_at = ? " +
+        "WHERE id = ? AND state = ? AND updated_at = ?",
+    )
+    .run(
+      input.state,
+      input.intoId,
+      JSON.stringify(reason),
+      snapshot.text,
+      JSON.stringify(snapshot.tags),
+      snapshot.importance,
+      snapshot.kind,
+      snapshot.pinned ? 1 : 0,
+      snapshot.access_count,
+      snapshot.last_recalled_at,
+      snapshot.source_from,
+      snapshot.source_to,
+      memoryHash(snapshot.text),
+      input.now.toISOString(),
+      snapshot.id,
+      current.state,
+      current.updated_at,
+    )
+  if (Number(result.changes) !== 1) return false
   if (!ACTIVE_STATES.includes(input.state)) {
     unindexMemory(db, snapshot.id)
-    return
+    return true
   }
-  reindexMemory(db, snapshot.id, wasActive ? { text: previousText, tags: previousTags } : undefined)
+  const previous = ACTIVE_STATES.includes(current.state) ? { text: current.text, tags: parseStringList(current.tags) } : undefined
+  reindexMemory(db, snapshot.id, previous)
+  return true
 }
 
 function activeHashHolder(db: DatabaseSync, snapshot: MemorySnapshot): string | undefined {
@@ -187,6 +279,7 @@ function removeCreatedRow(db: DatabaseSync, op: CompactionOpRow): string[] {
   if (existing === undefined) return []
   unindexMemory(db, createdId)
   db.prepare("DELETE FROM memories WHERE id = ?").run(createdId)
+  db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(createdId, createdId)
   return [createdId]
 }
 
@@ -201,15 +294,6 @@ function removeOpEdges(db: DatabaseSync, op: CompactionOpRow): number {
   return Number(result.changes ?? 0)
 }
 
-function rollbackSavepoint(db: DatabaseSync): void {
-  try {
-    db.exec(`ROLLBACK TO ${ROLLBACK_SAVEPOINT}`)
-    db.exec(`RELEASE ${ROLLBACK_SAVEPOINT}`)
-  } catch (error) {
-    process.stderr.write(`ctrl: compaction rollback savepoint failed: ${errorMessage(error)}\n`)
-  }
-}
-
 function emptySummary(reason?: string): RollbackSummary {
   return {
     ok: false,
@@ -217,6 +301,7 @@ function emptySummary(reason?: string): RollbackSummary {
     restored: [],
     deleted: [],
     edgesRemoved: 0,
+    proposalsReset: [],
     conflicts: [],
     missing: [],
     ...(reason === undefined ? {} : { reason }),
@@ -227,6 +312,7 @@ function mapOpRow(raw: unknown): CompactionOpRow {
   const row = isRecord(raw) ? raw : {}
   const runId = asString(row.run_id)
   const createdId = asString(row.created_id)
+  const proposalId = asString(row.proposal_id)
   return {
     id: asString(row.id) ?? "",
     ...(runId === undefined ? {} : { runId }),
@@ -235,18 +321,9 @@ function mapOpRow(raw: unknown): CompactionOpRow {
     actor: asString(row.actor) ?? "",
     targets: parseStringList(asString(row.targets)),
     ...(createdId === undefined ? {} : { createdId }),
+    ...(proposalId === undefined ? {} : { proposalId }),
     before: parseSnapshots(asString(row.before)),
     after: parseSnapshots(asString(row.after)),
-  }
-}
-
-function parseStringList(raw: string | undefined): string[] {
-  if (raw === undefined || raw.trim() === "") return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : []
-  } catch {
-    return []
   }
 }
 
@@ -260,17 +337,27 @@ function parseSnapshots(raw: string | undefined): MemorySnapshot[] {
       if (!isRecord(entry)) continue
       const id = asString(entry.id) ?? ""
       if (id === "") continue
-      out.push({
-        id,
-        state: asString(entry.state) ?? "raw",
-        into_id: asString(entry.into_id) ?? null,
-        text: asString(entry.text) ?? "",
-        tags: Array.isArray(entry.tags) ? entry.tags.filter((tag): tag is string => typeof tag === "string") : [],
-        importance: typeof entry.importance === "number" ? entry.importance : 0.5,
-      })
+      out.push(snapshotOf(entry, id))
     }
     return out
   } catch {
     return []
+  }
+}
+
+function snapshotOf(entry: Record<string, unknown>, id: string): MemorySnapshot {
+  return {
+    id,
+    state: asString(entry.state) ?? "raw",
+    into_id: asString(entry.into_id) ?? null,
+    text: asString(entry.text) ?? "",
+    tags: Array.isArray(entry.tags) ? entry.tags.filter((tag): tag is string => typeof tag === "string") : [],
+    importance: typeof entry.importance === "number" ? entry.importance : 0.5,
+    kind: asString(entry.kind) ?? "fact",
+    pinned: entry.pinned === true,
+    access_count: typeof entry.access_count === "number" ? entry.access_count : 0,
+    last_recalled_at: asString(entry.last_recalled_at) ?? null,
+    source_from: typeof entry.source_from === "number" ? entry.source_from : null,
+    source_to: typeof entry.source_to === "number" ? entry.source_to : null,
   }
 }

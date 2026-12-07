@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
 import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
-import { asString } from "./values.ts"
+import { asString, parseStringList } from "./values.ts"
 
 export const ANCHOR_COMMAND_WORDS = [
   "npm",
@@ -49,16 +49,27 @@ export const ANCHOR_PATH_EXTENSIONS = [
 
 const NUMBER_PATTERN = /(?<!\w)\d+(?:\.\d+)?(?!\w)/g
 
+const ISO_DATE_PATTERN = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g
+
 const ANCHOR_LEAD = "[\\s\"'`(\\[=:,;，。、（]"
 
+const PATH_SEGMENT = "[\\w.@+-]+"
+
+const PATH_EXTENSION = `\\.(?:${ANCHOR_PATH_EXTENSIONS.join("|")})`
+
 const PATH_PATTERN = new RegExp(
-  `(?:^|${ANCHOR_LEAD})((?:~|\\.{1,2})?\\/[\\w.@+-]+(?:\\/[\\w.@+-]+)*` +
-    "|[\\w@+-][\\w.@+-]*(?:\\/[\\w.@+-]+)+" +
-    `|[\\w@+-][\\w.@+-]*\\.(?:${ANCHOR_PATH_EXTENSIONS.join("|")}))`,
+  `(?:^|${ANCHOR_LEAD})((?:~|\\.{1,2})?\\/?(?:${PATH_SEGMENT}\\/)*${PATH_SEGMENT}${PATH_EXTENSION}(?![\\w])` +
+    `|(?:~|\\.{1,2})?\\/(?:${PATH_SEGMENT})(?:\\/${PATH_SEGMENT})*)`,
   "g",
 )
 
-const COMMAND_PATTERN = new RegExp(`(?:^|${ANCHOR_LEAD})((?:${ANCHOR_COMMAND_WORDS.join("|")})\\b(?:[ \\t]+[\\w./:@=+%-]+){0,2})`, "g")
+const COMMAND_LEAD = new RegExp(`(?:^|${ANCHOR_LEAD})(${ANCHOR_COMMAND_WORDS.join("|")})(?![\\w-])`, "g")
+
+const FLAG_TOKEN = /^-{1,2}[A-Za-z0-9][\w.=:@+-]*$/
+
+const EXTENSION_TOKEN = new RegExp(`\\.(?:${ANCHOR_PATH_EXTENSIONS.join("|")})$`)
+
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/
 
 const ANCHOR_REPORT_LIMIT = 6
 
@@ -66,6 +77,7 @@ export interface AnchorTokens {
   numbers: string[]
   paths: string[]
   commands: string[]
+  dates: string[]
 }
 
 export interface CompactionScope {
@@ -80,19 +92,40 @@ export interface AnchorSource {
 }
 
 export function anchorTokens(text: string): AnchorTokens {
+  const dates = new Set<string>()
+  const rest = text.replace(ISO_DATE_PATTERN, (match) => {
+    dates.add(match.toLowerCase())
+    return " ".repeat(match.length)
+  })
   const numbers = new Set<string>()
-  for (const match of text.matchAll(NUMBER_PATTERN)) numbers.add(match[0])
+  for (const match of rest.matchAll(NUMBER_PATTERN)) numbers.add(match[0])
   const paths = new Set<string>()
-  for (const match of text.matchAll(PATH_PATTERN)) paths.add(oneLine(match[1] ?? "").toLowerCase())
+  for (const match of rest.matchAll(PATH_PATTERN)) paths.add(oneLine(match[1] ?? "").toLowerCase())
+  return { numbers: [...numbers], paths: [...paths], commands: commandAnchors(rest), dates: [...dates] }
+}
+
+function commandAnchors(text: string): string[] {
   const commands = new Set<string>()
-  for (const match of text.matchAll(COMMAND_PATTERN)) commands.add(oneLine(match[1] ?? "").toLowerCase())
-  return { numbers: [...numbers], paths: [...paths], commands: [...commands] }
+  for (const match of text.matchAll(COMMAND_LEAD)) {
+    const token = oneLine((text.slice((match.index ?? 0) + match[0].length).match(/^[ \t]+(\S+)/) ?? [])[1] ?? "")
+    const taken = isEvidenceToken(token) ? ` ${token.replace(TRAILING_PUNCTUATION, "")}` : ""
+    commands.add(`${match[1] ?? ""}${taken}`.toLowerCase())
+  }
+  return [...commands]
+}
+
+function isEvidenceToken(token: string): boolean {
+  const bare = token.replace(TRAILING_PUNCTUATION, "")
+  if (bare === "") return false
+  if (FLAG_TOKEN.test(bare)) return true
+  return /^(?:~|\.{1,2})?\//.test(bare) || EXTENSION_TOKEN.test(bare)
 }
 
 export function anchorLosses(sources: readonly AnchorSource[], text: string): string[] {
   const target = anchorTokens(text)
   const numbers = new Set(target.numbers)
   const paths = new Set(target.paths)
+  const dates = new Set(target.dates)
   const flat = oneLine(text).toLowerCase()
   const losses: string[] = []
   for (const source of sources) {
@@ -103,11 +136,23 @@ export function anchorLosses(sources: readonly AnchorSource[], text: string): st
     for (const path of anchors.paths) {
       if (!paths.has(path)) losses.push(`path ${path} (${source.id})`)
     }
+    for (const date of anchors.dates) {
+      if (!dates.has(date)) losses.push(`date ${date} (${source.id})`)
+    }
     for (const command of anchors.commands) {
-      if (!flat.includes(command)) losses.push(`command ${command} (${source.id})`)
+      if (!containsCommand(flat, command)) losses.push(`command ${command} (${source.id})`)
     }
   }
   return losses
+}
+
+function containsCommand(flat: string, command: string): boolean {
+  const escaped = command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")
+  try {
+    return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.-])`, "u").test(flat)
+  } catch {
+    return flat.includes(command)
+  }
 }
 
 export function anchorReason(losses: readonly string[]): string | undefined {
@@ -117,14 +162,14 @@ export function anchorReason(losses: readonly string[]): string | undefined {
   return `the new text drops ${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`
 }
 
-export function compactionScopeIds(scope: CompactionScope): Set<string> {
+function compactionScopeIds(scope: CompactionScope): Set<string> {
   const ids = new Set<string>(scope.batch)
   for (const id of scope.recall) ids.add(id)
   for (const id of scope.created) ids.add(id)
   return ids
 }
 
-export function memoryState(db: DatabaseSync, id: string): MemoryState | undefined {
+function memoryState(db: DatabaseSync, id: string): MemoryState | undefined {
   const row = db.prepare("SELECT state FROM memories WHERE id = ?").get(id)
   if (row === undefined) return undefined
   return asString(isRecord(row) ? row.state : undefined) as MemoryState | undefined
@@ -147,6 +192,15 @@ export function visibilityProblems(db: DatabaseSync, scope: CompactionScope, ids
     else if (!isActiveState(state)) problems.push(`${id} is ${state}, not raw or live`)
   }
   return problems
+}
+
+export function pendingProposalTargets(db: DatabaseSync): Set<string> {
+  const ids = new Set<string>()
+  const rows = db.prepare("SELECT targets FROM memory_proposals WHERE status = 'pending'").all() as unknown[]
+  for (const row of rows) {
+    for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) ids.add(id)
+  }
+  return ids
 }
 
 export function pendingBatchIds(db: DatabaseSync, batch: readonly string[]): string[] {

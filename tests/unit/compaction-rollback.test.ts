@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { applyCompactionOp } from "../../src/memory/compaction-ops.ts"
+import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { rollbackCompactionOps, type RollbackSummary } from "../../src/memory/compaction-rollback.ts"
+import { approveMemoryProposal, getMemoryProposal, insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
 import { addMemory, getMemory } from "../../src/memory/memories.ts"
 import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
 
@@ -165,6 +166,95 @@ test("rollback of an edge op removes the edge it added", () => {
     assert.equal(summary.edgesRemoved, 1)
     const remaining = fixture.db.prepare("SELECT count(*) AS n FROM memory_edges").get()
     assert.equal(Number(remaining?.n), 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rolling the same run back twice is refused and never rewrites the row a third time", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["the row a later run keeps"])
+    const id = seeded.ids[0] as string
+    assert.equal(applyCompactionOp(fixture.db, { op: "keep", ids: [id] }, context("run-z")).ok, true)
+    const first = rollbackCompactionOps(fixture.db, { runId: "run-z", now: NOW })
+    assert.equal(first.ok, true, JSON.stringify(first))
+    assert.equal(first.replayed, 1)
+    assert.equal(stateOf(fixture, id), "raw")
+    assert.equal(applyCompactionOp(fixture.db, { op: "keep", ids: [id] }, context("run-later")).ok, true)
+    assert.equal(stateOf(fixture, id), "live")
+    const second = rollbackCompactionOps(fixture.db, { runId: "run-z", now: NOW })
+    assert.equal(second.ok, false)
+    assert.match(String(second.reason), /no accepted op matches/)
+    assert.equal(stateOf(fixture, id), "live", "the later keep stands")
+    assert.equal(opsRows(fixture).filter((row) => row.op === "rollback").length, 1, "no empty rollback audit row")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a row that another op moved after this one is reported as a conflict and left alone", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["first row", "the evidence row"])
+    const [id, evidence] = seeded.ids as [string, string]
+    assert.equal(applyCompactionOp(fixture.db, { op: "keep", ids: [id] }, context("run-a")).ok, true)
+    assert.equal(applyCompactionOp(fixture.db, { op: "retire", ids: [id], evidence: [evidence] }, context("run-b")).ok, true)
+    const summary = rollbackCompactionOps(fixture.db, { runId: "run-a", now: NOW })
+    assert.equal(summary.ok, false)
+    assert.equal(summary.replayed, 0)
+    assert.equal(summary.conflicts.length, 1, JSON.stringify(summary))
+    assert.equal(summary.conflicts[0]?.id, id)
+    assert.match(String(summary.conflicts[0]?.reason), /this op left it live/)
+    assert.equal(stateOf(fixture, id), "retired", "the newer op is not overwritten")
+    assert.equal(opsRows(fixture).filter((row) => row.op === "rollback").length, 0)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("rolling back a merge drops the edges that pointed at the row it created", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["duplicate one about port 8080", "duplicate two about port 8080", "the third row"])
+    const [one, two, third] = seeded.ids as [string, string, string]
+    const merge = applyCompactionOp(fixture.db, { op: "merge", ids: [one, two], text: "port 8080 answered twice" }, context())
+    assert.equal(merge.ok, true)
+    if (!merge.ok) return
+    const createdId = String(merge.createdId)
+    assert.equal(applyCompactionOp(fixture.db, { op: "edge", from: createdId, to: third, kind: "related" }, context()).ok, true)
+    const summary = rollbackCompactionOps(fixture.db, { runId: "run-rb", now: NOW })
+    assert.equal(summary.ok, true, JSON.stringify(summary))
+    assert.deepEqual(summary.deleted, [createdId])
+    const edges = fixture.db.prepare("SELECT count(*) AS n FROM memory_edges WHERE from_id = ? OR to_id = ?").get(createdId, createdId)
+    assert.equal(Number(edges?.n), 0, "no edge may dangle at a deleted row")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a rollback puts the proposal an op came from back into pending", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["an approved retire target", "the evidence row"])
+    const [id, evidence] = seeded.ids as [string, string]
+    const proposal = insertMemoryProposal(fixture.db, {
+      op: "retire",
+      runId: "run-p",
+      targets: [id],
+      evidence: [evidence],
+      payload: { ids: [id], evidence: [evidence] },
+      now: NOW,
+    })
+    const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
+    assert.equal(approved.ok, true, JSON.stringify(approved))
+    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "approved")
+    const byRun = rollbackCompactionOps(fixture.db, { runId: "run-p", now: NOW })
+    assert.equal(byRun.ok, true, JSON.stringify(byRun))
+    assert.equal(byRun.replayed, 1, "the human op carries the proposal run id, so the run finds it")
+    assert.deepEqual(byRun.proposalsReset, [proposal.id])
+    assert.equal(stateOf(fixture, id), "raw")
+    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "pending")
   } finally {
     closeFixture(fixture)
   }

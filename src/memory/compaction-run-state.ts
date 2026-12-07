@@ -18,6 +18,7 @@ export interface CompactionRunState {
   hallucinated: number
   digested: number
   rejected: RejectedCompactionOp[]
+  rejectedOmitted: number
 }
 
 export function createCompactionRunState(runId: string, batch: string[]): CompactionRunState {
@@ -31,12 +32,14 @@ export function createCompactionRunState(runId: string, batch: string[]): Compac
     hallucinated: 0,
     digested: 0,
     rejected: [],
+    rejectedOmitted: 0,
   }
 }
 
 export function startCompactionRound(state: CompactionRunState): void {
   state.recallIds.clear()
   state.rejected = []
+  state.rejectedOmitted = 0
 }
 
 export function noteCompactionAccept(state: CompactionRunState, createdId?: string): void {
@@ -55,7 +58,10 @@ export function noteCompactionReject(
 ): void {
   state.opsRejected += 1
   state.hallucinated += Math.max(0, hallucinated)
-  if (state.rejected.length >= COMPACTION_FEEDBACK_LIMIT) return
+  if (state.rejected.length >= COMPACTION_FEEDBACK_LIMIT) {
+    state.rejectedOmitted += 1
+    return
+  }
   state.rejected.push({ op, ids: [...ids], reason })
 }
 

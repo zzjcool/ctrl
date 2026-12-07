@@ -9,14 +9,13 @@ import {
   protectionReason,
   visibilityProblems,
 } from "./compaction-guards.ts"
+import { applyCompactionOp } from "./compaction-exec.ts"
+import { auditRejectedOp } from "./compaction-ops.ts"
 import {
   COMPACTION_PROMOTE_TARGETS,
-  applyCompactionOp,
-  auditRejectedOp,
   parseCompactionOp,
-  type CompactionOpName,
   type CompactionOpRequest,
-} from "./compaction-ops.ts"
+} from "./compaction-request.ts"
 import { insertMemoryProposal } from "./compaction-proposals.ts"
 import { compactionScopeOf, noteCompactionAccept, noteCompactionReject, type CompactionRunState } from "./compaction-run-state.ts"
 import { MEMORY_EDGE_KINDS } from "./edges.ts"
@@ -187,7 +186,7 @@ function supersedeTool(opts: CompactionToolsOptions): ToolSpec {
     name: COMPACTION_SUPERSEDE_TOOL,
     description:
       "Replace old memories with one new memory: the olds become superseded and point at the new row. " +
-      "The new text must keep every number, path and command line the olds hold, and evidence must name them.",
+      "Evidence must name the olds. The new text replaces them, so it may carry different numbers and paths.",
     parameters: schema(
       {
         olds: idsSchema,
@@ -217,7 +216,11 @@ function retireTool(opts: CompactionToolsOptions): ToolSpec {
       "Retire memories that should stop shaping future work. Lossy: evidence must name the memories this rests on. " +
       "Pinned, high-importance, decision and keeper rows are protected — retiring one only files a proposal for a human.",
     parameters: schema(
-      { ids: idsSchema, evidence: evidenceSchema, note: { type: "string", description: "Optional note kept in the audit row." } },
+      {
+        ids: idsSchema,
+        evidence: evidenceSchema,
+        note: { type: "string", description: "Optional note kept with the retire reason and on any proposal it files." },
+      },
       ["ids", "evidence"],
     ),
     async execute(args): Promise<ToolResult> {
@@ -288,6 +291,8 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
       if ("error" in parsed) return rejectTool(context, "promote", [], parsed.error)
       const missing = missingMemoryIds(context.db, parsed.evidence)
       if (missing.length > 0) return rejectTool(context, "promote", [], `evidence does not exist: ${missing.join(", ")}`)
+      const outcome = applyCompactionOp(context.db, parsed, opContext(context))
+      if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
       const proposal = insertMemoryProposal(context.db, {
         op: "promote",
         runId: context.state.runId,
@@ -296,8 +301,6 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
         payload: promotePayload(parsed),
         now: context.now,
       })
-      const outcome = applyCompactionOp(context.db, parsed, opContext(context))
-      if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
       noteCompactionAccept(context.state)
       return ledgerResult({ applied: [{ op: "promote", ids: parsed.evidence }], rejected: [] }, proposal.id)
     },
@@ -316,7 +319,8 @@ function retireWithProposal(
     runId: context.state.runId,
     targets: [...closed],
     evidence: [...request.evidence],
-    payload: retirePayload({ ...request, ids: [...closed] }),
+    payload: { ids: [...closed], evidence: [...request.evidence] },
+    ...(request.note === undefined ? {} : { note: request.note }),
     now: context.now,
   })
   const reason = `handed to memory_proposals ${proposal.id}: ${closed.map((id) => `${id} is protected (${guarded.get(id)})`).join("; ")}`
@@ -355,9 +359,6 @@ function mergeProblems(context: ToolContext, request: Extract<CompactionOpReques
 function supersedeProblems(context: ToolContext, request: Extract<CompactionOpRequest, { op: "supersede" }>): string[] {
   const problems = visibleProblems(context, request.olds)
   problems.push(...evidenceProblems(context.db, request.evidence, request.olds))
-  const sources = request.olds.map((id) => ({ id, text: getMemory(context.db, id)?.text ?? "" }))
-  const anchor = anchorReason(anchorLosses(sources, request.text))
-  if (anchor !== undefined) problems.push(anchor)
   return problems
 }
 
@@ -367,14 +368,6 @@ function promotePayload(request: Extract<CompactionOpRequest, { op: "promote" }>
     ...(request.section === undefined ? {} : { section: request.section }),
     text: request.text,
     evidence: [...request.evidence],
-  }
-}
-
-function retirePayload(request: Extract<CompactionOpRequest, { op: "retire" }>): Record<string, unknown> {
-  return {
-    ids: [...request.ids],
-    evidence: [...request.evidence],
-    ...(request.note === undefined ? {} : { note: request.note }),
   }
 }
 

@@ -7,10 +7,12 @@ import {
   evidenceProblems,
   missingMemoryIds,
   pendingBatchIds,
+  pendingProposalTargets,
   protectionReason,
   visibilityProblems,
   type CompactionScope,
 } from "../../src/memory/compaction-guards.ts"
+import { selectMemoryBatch } from "../../src/memory/compaction.ts"
 import { getMemory, setMemoryState } from "../../src/memory/memories.ts"
 import { closeFixture, newFixture, seedTexts, stateOf } from "./compaction-fixture.ts"
 
@@ -23,8 +25,9 @@ function scopeOf(batch: string[], recall: string[] = [], created: string[] = [])
 test("anchor tokens carry the numbers, paths and command lines a memory would lose if abstracted", () => {
   const anchors = anchorTokens(RETRY_TEXT)
   assert.deepEqual(anchors.numbers.sort(), ["3", "8080"])
-  assert.ok(anchors.paths.includes("src/memory/db.ts"), JSON.stringify(anchors.paths))
-  assert.ok(anchors.commands.includes("npm run typecheck"), JSON.stringify(anchors.commands))
+  assert.deepEqual(anchors.paths, ["src/memory/db.ts"])
+  assert.deepEqual(anchors.commands, ["npm"], "the command word alone is the anchor, not the words it is followed by")
+  assert.deepEqual(anchors.dates, [])
 })
 
 test("a summary that keeps the numbers, paths and commands loses no anchor", () => {
@@ -41,7 +44,7 @@ test("a summary that abstracts away a number, a path or a command is refused wit
   assert.match(String(reason), /number 3 \(mem-a\)/)
   assert.match(String(reason), /number 8080 \(mem-a\)/)
   assert.match(String(reason), /path src\/memory\/db\.ts \(mem-a\)/)
-  assert.match(String(reason), /command npm run typecheck \(mem-a\)/)
+  assert.match(String(reason), /command npm \(mem-a\)/)
 })
 
 test("every member's anchors are checked, not only the first one", () => {
@@ -49,7 +52,27 @@ test("every member's anchors are checked, not only the first one", () => {
   const second = "rollback is git revert 4a1b2c3"
   const merged = "the deploy script is scripts/deploy.sh"
   const losses = anchorLosses([{ id: "mem-a", text: first }, { id: "mem-b", text: second }], merged)
-  assert.deepEqual(losses, ["command git revert 4a1b2c3 (mem-b)"])
+  assert.deepEqual(losses, ["command git (mem-b)"])
+})
+
+test("a command is not allowed to swallow the plain word that follows it", () => {
+  assert.deepEqual(anchorTokens("npm test before a commit").commands, ["npm"])
+  assert.deepEqual(anchorTokens("npm run typecheck").commands, ["npm"])
+  assert.deepEqual(anchorLosses([{ id: "mem-a", text: "npm test before a commit" }], "npm test, before a commit"), [])
+  assert.deepEqual(anchorTokens("tsc --noEmit").commands, ["tsc --noemit"], "a flag is worth keeping")
+  assert.deepEqual(anchorTokens("node ./scripts/deploy.mjs").commands, ["node ./scripts/deploy.mjs"])
+})
+
+test("a ratio is not a path and an ISO date stays one anchor", () => {
+  const anchors = anchorTokens("40/40 requests passed on 2026-12-07T10:00:00.000Z after 12/40 did not")
+  assert.deepEqual(anchors.dates, ["2026-12-07t10:00:00.000z"])
+  assert.deepEqual(anchors.numbers.sort(), ["12", "40"])
+  assert.deepEqual(anchors.paths, [])
+  assert.deepEqual(
+    anchorLosses([{ id: "mem-a", text: "the run on 2026-12-07 failed" }], "the run yesterday failed"),
+    ["date 2026-12-07 (mem-a)"],
+    "a date is never split into three loose numbers",
+  )
 })
 
 test("visibility accepts this batch, this round's recall hits and rows this run created", () => {
@@ -78,6 +101,25 @@ test("visibility refuses a rolled-up row even when it is visible, and names its 
     setMemoryState(fixture.db, id, "merged", { intoId: "mem-keeper" })
     assert.deepEqual(visibilityProblems(fixture.db, scopeOf([id]), [id]), [`${id} is merged, not raw or live`])
     assert.deepEqual(missingMemoryIds(fixture.db, [id, "mem-ghost"]), ["mem-ghost"])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a batch never picks a row that already waits on a pending proposal", () => {
+  const fixture = newFixture("ctrl-compaction-guards-")
+  try {
+    const seeded = seedTexts(fixture, ["a pinned row", "a plain raw row"])
+    const [pinned, raw] = seeded.ids as [string, string]
+    fixture.db
+      .prepare(
+        "INSERT INTO memory_proposals(id, run_id, at, op, actor, targets, evidence, payload, status) " +
+          "VALUES ('mprop-x', 'run-x', '2026-12-07T00:00:00.000Z', 'retire', 'compactor', ?, '[]', '{}', 'pending')",
+      )
+      .run(JSON.stringify([pinned]))
+    assert.deepEqual(pendingProposalTargets(fixture.db), new Set([pinned]))
+    assert.deepEqual(selectMemoryBatch(fixture.db, 20), [raw])
+    assert.equal(stateOf(fixture, pinned), "raw")
   } finally {
     closeFixture(fixture)
   }

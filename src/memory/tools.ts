@@ -262,8 +262,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
         return { ok: true, output: seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars")) }
       }
-      const requested = integerArg(args.limit)
-      const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
+      const limit = requestedLimit(args, defaultLimit)
       const collected = collectEntries(
         index,
         queries,
@@ -273,18 +272,30 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         opts.archives !== false,
       )
       if (collected.entries.length === 0) {
-        return { ok: true, output: `no matches for ${quoted(collected.empty)}` }
+        return { ok: true, output: [`no matches for ${quoted(collected.empty)}`, ...archiveNote(opts.archives)].join("\n") }
       }
       const capped = capLines(collected.entries, getIntSetting("maxSearchChars"))
       if (collected.cursor !== undefined) capped.push(pagingHint(collected.cursor))
       if (collected.empty.length > 0) capped.push(`no matches for ${quoted(collected.empty)}`)
       if (collected.entries.length > capped.length) capped.push("(more hits withheld — narrow the query or page with before=)")
+      capped.push(...archiveNote(opts.archives))
       return { ok: true, output: capped.join("\n") }
     },
   }
 }
 
 export const MAX_SEARCH_LINES = 40
+
+const ARCHIVE_SKIPPED_NOTE = "archives are not searched in this pass"
+
+function requestedLimit(args: Record<string, unknown>, defaultLimit: number): number {
+  const requested = integerArg(args.limit)
+  return requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
+}
+
+function archiveNote(archives: boolean | undefined): string[] {
+  return archives === false ? [`(${ARCHIVE_SKIPPED_NOTE})`] : []
+}
 
 export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 

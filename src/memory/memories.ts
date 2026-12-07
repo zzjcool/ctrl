@@ -3,7 +3,7 @@ import { timed } from "../server/slow-op.ts"
 import { clipChars, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash, normalizeMemoryText, parseTags } from "./memory-text.ts"
-import { asInteger, asNumber, asString } from "./values.ts"
+import { asInteger, asNumber, asString, newPrefixedId } from "./values.ts"
 
 export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill", "lesson"] as const
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
@@ -129,11 +129,7 @@ export function cleanStateHint(value: unknown): MemoryState | undefined {
 }
 
 export function newMemoryId(now: Date = new Date()): string {
-  const stamp = Math.max(0, now.getTime()).toString(36)
-  const random = Math.floor(Math.random() * 36 ** 4)
-    .toString(36)
-    .padStart(4, "0")
-  return `mem-${stamp}-${random}`
+  return newPrefixedId("mem", now)
 }
 
 export function addMemory(db: DatabaseSync, input: AddMemoryInput): AddMemoryResult {

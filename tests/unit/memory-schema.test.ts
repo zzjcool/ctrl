@@ -167,6 +167,7 @@ function assertOpLedgers(db: DatabaseSync): void {
     "after",
     "accepted",
     "reject_reason",
+    "proposal_id",
   ])
   assert.deepEqual(columns(db, "compaction_runs"), [
     "id",
@@ -181,6 +182,7 @@ function assertOpLedgers(db: DatabaseSync): void {
     "chars_out",
     "tokens_in",
     "tokens_out",
+    "pending_at_start",
     "stopped",
     "error",
   ])
@@ -270,6 +272,30 @@ test("opening the migrated file again is a no-op that keeps the rows written aft
     assert.equal(countRows(second, "memories_fts"), 1, "the row stays indexed")
     const hit = second.prepare("SELECT count(*) AS n FROM memories_fts WHERE memories_fts MATCH ?").get("migration")
     assert.equal(Number(hit?.n), 1)
+  } finally {
+    second.close()
+  }
+})
+
+test("an older ledger gains proposal_id and pending_at_start without a rebuild", async () => {
+  const home = await mkdtemp(join(tmpdir(), "ctrl-memory-alter-"))
+  dirs.push(home)
+  const file = join(home, "memory.db")
+  const first = openMemoryDb(file)
+  try {
+    first.exec("ALTER TABLE memory_ops DROP COLUMN proposal_id")
+    first.exec("ALTER TABLE compaction_runs DROP COLUMN pending_at_start")
+    assert.equal(columns(first, "memory_ops").includes("proposal_id"), false)
+  } finally {
+    first.close()
+  }
+  const second = openMemoryDb(file)
+  try {
+    assert.equal(columns(second, "memory_ops").includes("proposal_id"), true)
+    assert.equal(columns(second, "compaction_runs").includes("pending_at_start"), true)
+    second.prepare("INSERT INTO memory_ops(id, op, accepted, proposal_id) VALUES ('mop-x', 'retire', 1, 'mprop-x')").run()
+    const row = second.prepare("SELECT proposal_id FROM memory_ops WHERE id = 'mop-x'").get()
+    assert.equal(row?.proposal_id, "mprop-x")
   } finally {
     second.close()
   }
