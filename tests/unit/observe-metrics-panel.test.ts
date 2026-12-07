@@ -127,3 +127,33 @@ test("a reply without metrics adds no metric line, so an older server still pain
   assert.doesNotMatch(ringText(), /raw 积压/u)
   assert.doesNotMatch(ringText(), /压缩比/u)
 })
+
+test("the cleaner keeps one frozen shape for the metrics block and drops half a block", () => {
+  const cleaned = app.readObserve(payload(metrics()))
+  assert.deepEqual(Object.keys(cleaned.memory.metrics).sort(), ["live", "ratio", "raw", "rejected", "rollbacks", "runs"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.raw).sort(), ["chars", "count", "oldestAgeMs", "oldestAt"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.ratio).sort(), ["definition", "denominator", "numerator", "value"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.rollbacks).sort(), ["agent", "human", "total"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.runs).sort(), ["count", "recent", "totals"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.runs.recent[0]).sort(), [
+    "charsIn",
+    "charsOut",
+    "digested",
+    "endedAt",
+    "hallucinated",
+    "opsAccepted",
+    "opsRejected",
+    "rounds",
+    "runId",
+    "startedAt",
+    "stopped",
+    "tokensIn",
+    "tokensOut",
+  ])
+  assert.equal(cleaned.memory.metrics.ratio.value, 0.7)
+  assert.equal(cleaned.memory.compaction.pendingProposals, 2, "the pending proposal count survives the cleaner")
+  const half = app.readObserve(payload({ raw: { count: 1, chars: 1 }, live: null }))
+  assert.equal(half.memory.metrics, null, "a half block is no block: the panel paints nothing rather than zeros")
+  const noMetrics = app.readObserve(payload(null))
+  assert.equal(noMetrics.memory.metrics, null)
+})
