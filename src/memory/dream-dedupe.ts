@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { DreamBatch, DreamMemoryDraft } from "./dream-json.ts"
+import type { DreamSemanticMatch } from "./dream-semantic.ts"
 import { writeDreamMemory, type DreamMemoryWrite } from "./dream-writes.ts"
 import { addMemoryEdge } from "./edges.ts"
 import { charLength, isRecord } from "./events.ts"
@@ -43,6 +44,7 @@ export interface DreamDedupeVerdict {
   action: "write" | "skip" | "supersede"
   score?: number
   targetId?: string
+  via?: "token" | "semantic"
 }
 
 export interface DreamDedupeWrite extends DreamMemoryWrite {
@@ -53,11 +55,23 @@ export interface DreamDedupeWrite extends DreamMemoryWrite {
 export interface DreamDedupeCounts {
   skippedDuplicate: number
   supersededDuplicate: number
+  skippedSemantic: number
+  skippedBudget: number
+}
+
+export interface DreamDedupeOptions {
+  threshold?: number
+  growth?: number
+  gate?: (draft: DreamMemoryDraft) => boolean
+  semantic?: (draft: DreamMemoryDraft) => DreamSemanticMatch | undefined
 }
 
 export interface DreamDedupe {
   plan: (draft: DreamMemoryDraft) => DreamDedupeVerdict
   write: (draft: DreamMemoryDraft, opts: { sourceSeqs: number[]; now: Date }) => DreamDedupeWrite
+  recordSkip: (verdict: DreamDedupeVerdict) => void
+  recordBudgetSkip: () => void
+  recordSupersede: () => void
   counts: () => DreamDedupeCounts
 }
 
@@ -133,7 +147,7 @@ export function dropDreamDedupeEntry(index: DreamDedupeIndex, id: string): void 
 export function planDreamDuplicate(
   index: DreamDedupeIndex,
   draft: { text: string; kind?: string },
-  opts: { threshold?: number; growth?: number } = {},
+  opts: { threshold?: number; growth?: number; semantic?: (draft: { text: string; kind?: string }) => DreamSemanticMatch | undefined } = {},
 ): DreamDedupeVerdict {
   const threshold = clampUnit(opts.threshold, DREAM_DUPLICATE_SIMILARITY)
   const growth = Math.max(1, opts.growth ?? DREAM_DUPLICATE_GROWTH)
@@ -158,30 +172,53 @@ export function planDreamDuplicate(
     best = entry
     bestScore = score
   }
-  if (best === undefined) return { action: "write" }
+  if (best === undefined) {
+    const match = opts.semantic?.(draft)
+    if (match === undefined) return { action: "write" }
+    if (normalizeMemoryText(match.targetText) === normalizeMemoryText(draft.text)) {
+      return { action: "write", score: match.score, targetId: match.targetId, via: "semantic" }
+    }
+    const expansive = charLength(draft.text) > charLength(match.targetText) * growth
+    if (expansive && !match.pinned) {
+      return { action: "supersede", score: match.score, targetId: match.targetId, via: "semantic" }
+    }
+    return { action: "skip", score: match.score, targetId: match.targetId, via: "semantic" }
+  }
   if (normalizeMemoryText(best.text) === normalizeMemoryText(draft.text)) {
-    return { action: "write", score: bestScore, targetId: best.id }
+    return { action: "write", score: bestScore, targetId: best.id, via: "token" }
   }
   const longer = charLength(draft.text) > charLength(best.text) * growth
-  if (longer && !best.pinned) return { action: "supersede", score: bestScore, targetId: best.id }
-  return { action: "skip", score: bestScore, targetId: best.id }
+  if (longer && !best.pinned) return { action: "supersede", score: bestScore, targetId: best.id, via: "token" }
+  return { action: "skip", score: bestScore, targetId: best.id, via: "token" }
 }
 
-export function openDreamDedupe(
-  db: DatabaseSync,
-  opts: { threshold?: number; growth?: number } = {},
-): DreamDedupe {
-  const counts: DreamDedupeCounts = { skippedDuplicate: 0, supersededDuplicate: 0 }
+export function openDreamDedupe(db: DatabaseSync, options: DreamDedupeOptions = {}): DreamDedupe {
+  const counts: DreamDedupeCounts = { skippedDuplicate: 0, supersededDuplicate: 0, skippedSemantic: 0, skippedBudget: 0 }
   let index: DreamDedupeIndex | undefined
   const loaded = (): DreamDedupeIndex => (index ??= dreamDedupeIndex(readDreamDedupeEntries(db)))
+  const recordSkip = (verdict: DreamDedupeVerdict): void => {
+    if (verdict.via === "semantic") counts.skippedSemantic += 1
+    else counts.skippedDuplicate += 1
+  }
   return {
     plan(draft) {
-      return planDreamDuplicate(loaded(), draft, opts)
+      return planDreamDuplicate(loaded(), draft, options)
+    },
+    recordSkip,
+    recordBudgetSkip() {
+      counts.skippedBudget += 1
+    },
+    recordSupersede() {
+      counts.supersededDuplicate += 1
     },
     write(draft, writeOpts) {
-      const verdict = planDreamDuplicate(loaded(), draft, opts)
+      const verdict = planDreamDuplicate(loaded(), draft, options)
       if (verdict.action === "skip") {
-        counts.skippedDuplicate += 1
+        recordSkip(verdict)
+        return { id: "", created: false, contradicted: 0, skipped: true, supersededDuplicate: 0 }
+      }
+      if (options.gate !== undefined && !options.gate(draft)) {
+        counts.skippedBudget += 1
         return { id: "", created: false, contradicted: 0, skipped: true, supersededDuplicate: 0 }
       }
       const written = writeDreamMemory(db, draft, writeOpts)
