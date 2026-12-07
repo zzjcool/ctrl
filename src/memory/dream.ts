@@ -20,6 +20,7 @@ import {
 } from "./gc.ts"
 import { cleanKindHint, isLiveMemory, keywords, listMemories, supersedeMemory, type MemoryRow } from "./memories.ts"
 import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
+import { maybeRetire } from "./retire.ts"
 import { extractJsonObject } from "./dream-json.ts"
 import { consolidateAfterDream } from "./dream-consolidate.ts"
 import type { DreamBatch, DreamEvent, DreamMemoryDraft } from "./dream-json.ts"
@@ -1137,6 +1138,8 @@ async function collectDreamGarbage(
     if (gc.prunedHistory > 0) {
       warn(ctx, `memory gc: pruned ${gc.prunedHistory} old ${PROFILE_HISTORY_DIR} entr(ies)`)
     }
+    const retired = maybeRetire(ctx.db, { now: now(), warn: (message) => warn(ctx, message) })
+    if (retired.total > 0) warn(ctx, `memory retire: ${retired.total} over-quota memories retired`)
     await consolidateAfterDream(ctx.db, gcLlm, {
       now: now(),
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
@@ -1165,7 +1168,6 @@ async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promi
     }
     await indexMemoryEmbeddings(ctx.db, texts, { embedder: createHttpEmbedder(config), model: config.model, now: now() })
   } catch {
-
   }
 }
 
@@ -1234,7 +1236,6 @@ function recordDreamFailure(
   try {
     recordRun(ctx.db, result, at)
   } catch {
-
   }
   if (deadLettered) {
     warn(
@@ -1275,7 +1276,6 @@ function rollback(db: DatabaseSync): void {
   try {
     db.exec("ROLLBACK")
   } catch {
-
   }
 }
 
