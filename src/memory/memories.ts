@@ -23,7 +23,7 @@ export const MAX_MEMORY_TAGS = 12
 
 export const PROTECTED_IMPORTANCE = 0.9
 
-export const ABSORB_ATTEMPTS = 5
+const ABSORB_ATTEMPTS = 5
 
 export interface MemoryReason {
   op: string

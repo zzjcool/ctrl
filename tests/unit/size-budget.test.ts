@@ -31,16 +31,16 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["tests/contract/api.test.ts", 1583],
   ["src/server/server.ts", 1519],
   ["src/server/scheduler.ts", 1396],
-  ["tests/e2e/agent.test.ts", 1367],
+  ["tests/e2e/agent.test.ts", 1303],
   ["tests/unit/scheduler-pump.test.ts", 1352],
   ["tests/unit/design-guard.test.ts", 1335],
   ["tests/unit/jump-pill.test.ts", 1324],
   ["tests/unit/jobs.test.ts", 1286],
-  ["src/engine/sdk-agent.ts", 1251],
+  ["src/engine/sdk-agent.ts", 1244],
   ["src/jobs/repo-ledger.ts", 1039],
-  ["src/memory/index.ts", 892],
+  ["src/memory/index.ts", 874],
   ["src/engine/llm.ts", 882],
-  ["src/memory/memories.ts", 545],
+  ["src/memory/memories.ts", 540],
 ])
 
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
@@ -98,7 +98,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 30008
+export const GRANDFATHERED_FILE_TOTAL = 29914
 export const GRANDFATHERED_FUNCTION_ENTRIES = 51
 export const GRANDFATHERED_FUNCTION_TOTAL = 7835
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])

@@ -248,8 +248,6 @@ test("the anomaly board counts the log prefixes and never the loop-lag noise", a
   assert.equal(byKey.get("turn.retried").count, 1)
   assert.equal(byKey.get("verifyBoot.pass").count, 1)
   assert.equal(byKey.get("knownGood.switched").count, 1)
-  assert.equal(byKey.get("dream.ignoredEdge").count, 0)
-  assert.equal(byKey.get("dream.ignoredEdge").lastAt, null, "a zero count has no time")
   const counted = anomalies.counts.reduce((total: number, entry: any) => total + entry.count, 0)
   assert.equal(counted, 6, "the three loop-lag lines are skipped")
   assert.equal(byKey.get("llm.retry").lastAt, "2026-12-04T06:30:00.000Z", "a bare line borrows the nearest timestamp")

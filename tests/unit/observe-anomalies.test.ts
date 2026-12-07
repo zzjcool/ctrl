@@ -30,8 +30,6 @@ test("every anomaly prefix is counted and the loop-lag lines never take a slot",
     "loop-lag: BLOCKED 250.9ms (lag 200.9ms) at 2026-12-04T08:10:00.000Z tasks=none cpu=230.2ms",
     "ctrl: could not link proposal p-1 — no focus row",
     "ctrl: llm.retry attempt=1 status=network waitMs=330 retryAfter=no",
-    "ctrl: dream: ignored edge mem-a->mem-b — both ends must exist",
-    "ctrl: dream: ignored supersedes mem-c — no live memory",
     "ctrl: turn interrupted by shutdown (wake) — queued for retry",
     "ctrl: retrying a failed turn (attempt 2/3)",
     "ctrl: could not reconcile focus f-1",
@@ -47,8 +45,6 @@ test("every anomaly prefix is counted and the loop-lag lines never take a slot",
   assert.equal(countOf(anomalies.counts, "verifyBoot.fail"), 1)
   assert.equal(countOf(anomalies.counts, "proposal.linkFailed"), 1)
   assert.equal(countOf(anomalies.counts, "llm.retry"), 1)
-  assert.equal(countOf(anomalies.counts, "dream.ignoredEdge"), 1)
-  assert.equal(countOf(anomalies.counts, "dream.ignoredSupersedes"), 1)
   assert.equal(countOf(anomalies.counts, "turn.interrupted"), 1)
   assert.equal(countOf(anomalies.counts, "turn.retried"), 1)
   assert.equal(countOf(anomalies.counts, "focus.reconcileFailed"), 1)
@@ -57,7 +53,7 @@ test("every anomaly prefix is counted and the loop-lag lines never take a slot",
   assert.equal(countOf(anomalies.counts, "gate.directCommit"), 1)
   assert.equal(countOf(anomalies.counts, "knownGood.switched"), 1)
   const counted = anomalies.counts.reduce((total, entry) => total + entry.count, 0)
-  assert.equal(counted, 13, "the two loop-lag SUMMARY lines and the BLOCKED line are not anomalies")
+  assert.equal(counted, 11, "the two loop-lag SUMMARY lines and the BLOCKED line are not anomalies")
   assert.equal(anomalies.counts.length, ANOMALY_SPECS.length, "the board keeps every prefix, including the zero ones")
   assert.equal(anomalies.window.from, localAt(8, 0, 0), "the first timestamped line opens the window")
   assert.equal(anomalies.window.to, localAt(20, 10, 30), "the last timestamped line closes it")

@@ -43,7 +43,7 @@ function memoryIndexDirty(db: DatabaseSync): boolean {
   }
 }
 
-export function rebuildMemoryIndex(db: DatabaseSync): boolean {
+function rebuildMemoryIndex(db: DatabaseSync): boolean {
   try {
     db.exec("SAVEPOINT memories_fts_rebuild")
   } catch {

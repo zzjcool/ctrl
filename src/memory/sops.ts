@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { ensureSopsTable } from "./db.ts"
 import { mapRow } from "./memories.ts"
 import type { MemoryRow } from "./memories.ts"
+import { asNumber, asString, nonEmptyString } from "./values.ts"
 
 export const MIN_SOP_IMPORTANCE = 0.85
 
@@ -80,15 +81,6 @@ export interface ListSopsOptions {
   limit?: number
 }
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined
-}
-
-function asNumber(value: unknown): number | undefined {
-  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
 function parseList(value: unknown): string[] {
   if (typeof value !== "string" || value.trim() === "") return []
   try {
@@ -102,12 +94,12 @@ function parseList(value: unknown): string[] {
 
 function mapSop(raw: unknown): SopRow {
   const row = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>
-  const scope = asString(row.scope) ?? GLOBAL_SCOPE
+  const scope = nonEmptyString(row.scope) ?? GLOBAL_SCOPE
   return {
-    id: asString(row.id) ?? sopId(scope),
+    id: nonEmptyString(row.id) ?? sopId(scope),
     scope,
     pathGlobs: parseList(row.path_globs),
-    title: asString(row.title) ?? sopTitle(scope),
+    title: nonEmptyString(row.title) ?? sopTitle(scope),
     body: typeof row.body === "string" ? row.body : "",
     sourceLessonIds: parseList(row.source_lesson_ids),
     importance: asNumber(row.importance) ?? 0,

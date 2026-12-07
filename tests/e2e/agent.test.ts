@@ -882,6 +882,16 @@ test("a remembered row comes back through recall grep, never pasted into the pro
     false,
     "the answer is never pasted into the user prompt",
   )
+
+  const readStart = await mark()
+  fixture.fake.reset()
+  fixture.fake.push({ toolCalls: [{ name: "recall", arguments: { mode: "read", ids: [row.id] } }] })
+  fixture.fake.push({ content: "连出处一起看了" })
+  assert.equal((await send("把那条记忆和它的出处一起读出来")).status, 202)
+  const readBack = await settle()
+  const readResult = toolResults(readBack, readStart, "recall").at(-1)
+  assert.ok(readResult !== undefined, "the read call must reach the real tool")
+  assert.match(String(readResult.data.output), /source seq \d+\.\.\d+/u, String(readResult.data.output))
 })
 
 function systemTextOf(body: { messages: Array<{ role: string; content: unknown }> } | undefined): string {

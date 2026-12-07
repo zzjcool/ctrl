@@ -150,9 +150,14 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 | `GET /api/health` | `{"status":"ok","agent":"scout"}` |
 | `GET /api/agent` | `{agent, session{…}, resumePoint{…}, turn{…}, memory{…}, context{…}}` |
 | `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,state,pinned,createdAt,updatedAt,intoId?,reason?,sourceFrom?,sourceTo?}],"count":N}` |
+| `PATCH /api/memories/:id` | `{"memory":{…同上}}` 或 400 `{"error":"pinned must be a boolean"}` |
 | `GET /api/focus` | `{"items":[{id,text,state,updatedAt,seq,accept,…}]}` |
 | `GET /` | HTML，时间线是 `<main class="timeline" id="timeline">` |
 | `scripts/experience.mjs` | 首行 `experience <url> — N widths, M failing` |
+
+`PATCH /api/memories/:id` **只**改 `pinned`：body 必须是 `{"pinned": true}` 或 `{"pinned": false}`。
+带 `text` / `tags` / `importance` / `kind` 的 body 直接 400 `pinned must be a boolean`，
+不是静默丢掉这些字段——要改正文就 `DELETE` 后重新 `remember`。
 
 两个坑：`turn` 是对象不是数字——`{running,startedAt?,partial?,thinking?}`
 （`src/server/turns.ts` 的 `TurnRegistry.state()`）；`memories` 挂在 `memories` 字段里，

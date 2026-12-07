@@ -16,3 +16,8 @@ export function asInteger(value: unknown): number | undefined {
   const parsed = asNumber(value)
   return parsed === undefined ? undefined : Math.trunc(parsed)
 }
+
+export function nonEmptyString(value: unknown): string | undefined {
+  const text = asString(value)
+  return text === undefined || text.trim() === "" ? undefined : text
+}
