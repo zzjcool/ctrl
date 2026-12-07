@@ -21,6 +21,7 @@ import {
 import { cleanKindHint, isLiveMemory, keywords, listMemories, supersedeMemory, type MemoryRow } from "./memories.ts"
 import { applyLessons, parseRetroLessons, type RetroLesson } from "./retro.ts"
 import { extractJsonObject } from "./dream-json.ts"
+import { consolidateAfterDream } from "./dream-consolidate.ts"
 import type { DreamBatch, DreamEvent, DreamMemoryDraft } from "./dream-json.ts"
 
 export { extractJsonObject } from "./dream-json.ts"
@@ -511,10 +512,7 @@ export function buildDreamPrompt(batch: DreamBatch, existing: MemoryRow[], profi
 
   const profileBlock =
     profile === undefined || profile.trim() === "" ? "(empty — nothing recorded yet)" : profile.trim()
-  const emptyNote =
-    batch.events.length === 0
-      ? "No new events. Do not invent memories.\n\n"
-      : ""
+  const emptyNote = batch.events.length === 0 ? "No new events. Do not invent memories.\n\n" : ""
   return (
     emptyNote +
     `Current profile (${PROFILE_FILENAME}):\n${profileBlock}\n\n` +
@@ -1006,9 +1004,7 @@ export async function runDream(ctx: DreamContext): Promise<DreamResult> {
     )
   }
 
-  if (payload.focus.length > 0) {
-    warn(ctx, `dream: ignored ${payload.focus.length} focus entr(ies) — dream no longer writes focus`)
-  }
+  if (payload.focus.length > 0) warn(ctx, `dream: ignored ${payload.focus.length} focus entr(ies) — dream no longer writes focus`)
 
   const sourceSeqs = [batch.fromSeq, batch.toSeq]
   const plan = planDreamDrafts(payload.memories, (message) => warn(ctx, message))
@@ -1141,6 +1137,11 @@ async function collectDreamGarbage(
     if (gc.prunedHistory > 0) {
       warn(ctx, `memory gc: pruned ${gc.prunedHistory} old ${PROFILE_HISTORY_DIR} entr(ies)`)
     }
+    await consolidateAfterDream(ctx.db, gcLlm, {
+      now: now(),
+      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
+      warn: (message) => warn(ctx, message),
+    })
   } catch (error) {
     warn(ctx, `memory gc skipped: ${errorMessage(error)}`)
   }
@@ -1169,8 +1170,7 @@ async function refreshDreamEmbeddings(ctx: DreamContext, now: () => Date): Promi
 }
 
 function promptScale(system: string, user: string, events: number): string {
-  const systemChars = Array.from(system).length
-  const userChars = Array.from(user).length
+  const [systemChars, userChars] = [Array.from(system).length, Array.from(user).length]
   return `[system=${systemChars} chars, user=${userChars} chars, events=${events}, total=${systemChars + userChars}]`
 }
 
