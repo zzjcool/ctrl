@@ -29,7 +29,7 @@ export interface CompactionStatusView {
   last: CompactionRunView | null
 }
 
-export interface CompactionWorkCounts {
+interface CompactionWorkCounts {
   batchable: number
   parked: number
 }

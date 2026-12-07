@@ -170,7 +170,6 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "failures",
     "last",
     "needsAttention",
-    "raw",
     "retryAfter",
     "running",
   ])
@@ -346,7 +345,25 @@ const SECTION_SHAPES: Shape[] = [
   },
   {
     path: "memory.compaction",
-    keys: ["claim", "failures", "last", "needsAttention", "raw", "retryAfter", "running"],
+    keys: ["claim", "failures", "last", "needsAttention", "retryAfter", "running"],
+  },
+  { path: "memory.compaction.claim", keys: ["pid", "startedAt"] },
+  {
+    path: "memory.compaction.last",
+    keys: [
+      "digested",
+      "endedAt",
+      "error",
+      "opsAccepted",
+      "opsRejected",
+      "pendingAtStart",
+      "rounds",
+      "runId",
+      "startedAt",
+      "stopped",
+      "tokensIn",
+      "tokensOut",
+    ],
   },
   {
     path: "queue",
@@ -425,10 +442,26 @@ function expectKeys(value: any, label: string, expected: string[]): void {
   assert.deepEqual(Object.keys(value).sort(), [...expected].sort(), `${label} changed shape`)
 }
 
+function seedCompaction(id: string): void {
+  seed((db) => {
+    db.prepare(
+      "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
+        "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) VALUES (?, ?, ?, '[]', 1, 0, 0, 0, 10, 8, 20, 4, 0, 'batch-empty', NULL)",
+    ).run(id, "2026-05-01T06:00:00.000Z", "2026-05-01T06:00:05.000Z")
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_claim', ?)").run(
+      JSON.stringify({ token: "claim-contract", pid: 4321, startedAt: new Date().toISOString() }),
+    )
+  })
+}
+
 test("every level of the reply keeps the frozen key set", async () => {
+  seedCompaction("run-shape")
   const reply = await observe("?fresh=1")
   assert.equal(reply.status, 200, reply.text)
   for (const shape of SECTION_SHAPES) expectKeys(pick(reply.json, shape.path), shape.path, shape.keys)
+  assert.equal(reply.json.memory.compaction.running, true, "a live claim shows up as running")
+  assert.equal(reply.json.memory.compaction.claim.pid, 4321)
+  assert.equal(reply.json.memory.compaction.last.runId, "run-shape")
   for (const item of reply.json.verdict.items) expectKeys(item, `verdict.items[${item.metric}]`, VERDICT_ITEM_KEYS)
   for (const kind of reply.json.cost.byKind) expectKeys(kind, `cost.byKind[${kind.kind}]`, COST_KIND_KEYS)
   expectKeys(reply.json.cost.days[0], "cost.days[0]", COST_DAY_KEYS)

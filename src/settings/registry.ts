@@ -414,7 +414,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "主 agent 空闲多久以后才自动压缩一次记忆（把 raw 记忆整理成 live），单位分钟，默认 10。" +
       "调大：更少在活跃期打断，压缩更集中在长时间没人说话之后；调小：只要有新 raw 记忆、稍一空下来就整理。" +
       "空闲闸只看最后一次事件；raw 积压超过 3 小时（或 2 倍空闲窗口，取更长的）还会走 stale 兜底，不让 raw 永远排不上。" +
-      "0 表示关闭自动压缩（手动 POST /api/compaction 与 ctrl compaction 不受影响）。它每次 tick 判断时重新读，改完立刻生效、不用重启；" +
+      "0 表示关闭自动压缩（手动 POST /api/compaction 与 ctrl compaction 不受影响，force 也不受）。" +
+      "每轮跑完自动路径要冷却 15 分钟才会再起，raw 全是待批提案目标时不开 run 也不记账；" +
+      "它每次 tick 判断时重新读，改完立刻生效、不用重启；" +
       "压缩多久醒一次是另一项 dreamTickMs，那个要重启。",
   },
   {

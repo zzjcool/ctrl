@@ -53,7 +53,7 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
 function renderRollback(summary: RollbackSummary, guard?: string): string {
   if (summary.replayed === 0) {
     const reason = guard ?? summary.reason ?? "the rollback replayed nothing"
-    return [reason, ...conflictLines(summary), ...missingLines(summary)].join("\n")
+    return [reason, ...conflictLines(summary), ...missingLines(summary), ...keptLines(summary)].join("\n")
   }
   const lines = [
     `rolled back ${summary.replayed} op(s): restored ${summary.restored.length}, deleted ${summary.deleted.length}, ` +

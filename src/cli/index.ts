@@ -143,6 +143,108 @@ Compaction command:
 
 export class UsageError extends Error {}
 
+interface ParsedOption {
+  name: string
+  inline: string | undefined
+}
+
+interface OptionContext extends ParsedOption {
+  flags: Flags
+  take: () => string
+}
+
+const MODE_OPTIONS: Readonly<Record<string, Mode>> = {
+  "--help": "help",
+  "-h": "help",
+  "--version": "version",
+  "-v": "version",
+}
+
+function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void> {
+  return {
+    "--port": ({ take }) => {
+      flags.port = integer(take(), "--port", 0, 65_535)
+    },
+    "--host": ({ take }) => {
+      flags.host = take()
+    },
+    "--workspace": ({ take }) => {
+      flags.workspace = take()
+    },
+    "--root": ({ take }) => {
+      flags.root = take()
+    },
+    "--agent": ({ take }) => {
+      flags.agent = agentNameFlag("--agent", take())
+    },
+    "--pi-bin": ({ take }) => {
+      flags.piBin = word(take(), "--pi-bin")
+    },
+    "--pi-provider": ({ take, inline }) => {
+      flags.piProvider = inline !== undefined ? inline.trim() : take().trim()
+    },
+    "--max-workers": ({ take }) => {
+      flags.maxWorkers = bounded(take(), "--max-workers", "maxWorkers")
+    },
+    "--job-timeout": ({ take }) => {
+      flags.jobTimeoutMinutes = bounded(take(), "--job-timeout", "jobTimeoutMinutes")
+    },
+    "--stall-minutes": ({ take }) => {
+      flags.stallMinutes = bounded(take(), "--stall-minutes", "stallMinutes")
+    },
+    "--max-steps": ({ take }) => {
+      flags.maxSteps = integer(take(), "--max-steps", 1, 200)
+    },
+    "--heartbeat": ({ take }) => {
+      flags.heartbeatMinutes = bounded(take(), "--heartbeat", "heartbeatIdleMinutes")
+    },
+    "--heartbeat-budget": ({ take }) => {
+      flags.heartbeatBudget = bounded(take(), "--heartbeat-budget", "heartbeatTokenBudget")
+    },
+    "--heartbeat-max": ({ take }) => {
+      flags.heartbeatMax = bounded(take(), "--heartbeat-max", "heartbeatMaxPerDay")
+    },
+    "--model": ({ take }) => {
+      flags.model = word(take(), "--model")
+    },
+    "--reasoning-effort": ({ take }) => {
+      flags.reasoningEffort = effort(take())
+    },
+  }
+}
+
+function flagOptions(flags: Flags): Record<string, () => void> {
+  return {
+    "--json": () => {
+      flags.json = true
+    },
+    "--purge": () => {
+      flags.purge = true
+    },
+    "--force": () => {
+      flags.force = true
+    },
+    "--yes": () => {
+      flags.yes = true
+    },
+    "-y": () => {
+      flags.yes = true
+    },
+  }
+}
+
+function splitOption(raw: string): ParsedOption {
+  const at = raw.indexOf("=")
+  return at < 0 ? { name: raw, inline: undefined } : { name: raw.slice(0, at), inline: raw.slice(at + 1) }
+}
+
+function takeValue(rest: readonly string[], index: number, name: string, inline: string | undefined): { value: string; used: number } {
+  if (inline !== undefined) return { value: inline, used: index }
+  const next = rest[index + 1]
+  if (next === undefined || next.startsWith("-")) throw new UsageError(`${name} requires a value`)
+  return { value: next, used: index + 1 }
+}
+
 export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
     mode: "serve",
@@ -157,7 +259,6 @@ export function parseArgs(argv: string[]): Flags {
     force: false,
   }
   const rest = [...argv]
-
   const first = rest[0]
   if (first === "agent") {
     rest.shift()
@@ -165,109 +266,53 @@ export function parseArgs(argv: string[]): Flags {
     if (sub === undefined) throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
     if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown agent subcommand: ${sub}`)
     flags.mode = `agent-${sub}` as Mode
-  } else if (first === "update") {
+  } else if (first === "update" || first === "compaction") {
     rest.shift()
-    flags.mode = "update"
-  } else if (first === "compaction") {
-    rest.shift()
-    flags.mode = "compaction"
+    flags.mode = first
   } else if (first !== undefined && !first.startsWith("-")) {
     if (first !== "serve") throw new UsageError(`unknown command: ${first}`)
     rest.shift()
   }
+  const read = readOptions(rest, flags)
+  if (read.mode !== undefined) return { ...flags, mode: read.mode }
+  checkArguments(flags, read.positional)
+  return flags
+}
 
+interface ReadOptions {
+  positional: string[]
+  mode?: Mode
+}
+
+function readOptions(rest: readonly string[], flags: Flags): ReadOptions {
   const positional: string[] = []
+  const values = valueOptions(flags)
+  const switches = flagOptions(flags)
   for (let index = 0; index < rest.length; index += 1) {
     const raw = rest[index] ?? ""
     if (!raw.startsWith("-")) {
       positional.push(raw)
       continue
     }
-    const [name, inline] = raw.includes("=") ? [raw.slice(0, raw.indexOf("=")), raw.slice(raw.indexOf("=") + 1)] : [raw, undefined]
-    const value = (): string => {
-      if (inline !== undefined) return inline
-      const next = rest[index + 1]
-      if (next === undefined || next.startsWith("-")) throw new UsageError(`${name} requires a value`)
-      index += 1
-      return next
+    const option = splitOption(raw)
+    const mode = MODE_OPTIONS[option.name]
+    if (mode !== undefined) return { positional, mode }
+    const apply = values[option.name]
+    if (apply !== undefined) {
+      const taken = takeValue(rest, index, option.name, option.inline)
+      index = taken.used
+      apply({ ...option, flags, take: () => taken.value })
+      continue
     }
-    switch (name) {
-      case "--help":
-      case "-h":
-        return { ...flags, mode: "help" }
-      case "--version":
-      case "-v":
-        return { ...flags, mode: "version" }
-      case "--port":
-        flags.port = integer(value(), "--port", 0, 65_535)
-        break
-      case "--host":
-        flags.host = value()
-        break
-      case "--workspace":
-        flags.workspace = value()
-        break
-      case "--root":
-        flags.root = value()
-        break
-      case "--agent":
-        flags.agent = agentNameFlag("--agent", value())
-        break
-      case "--pi-bin":
-        flags.piBin = word(value(), "--pi-bin")
-        break
-      case "--pi-provider":
-        flags.piProvider = inline !== undefined ? inline.trim() : value().trim()
-        break
-      case "--max-workers":
-        flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
-        break
-      case "--job-timeout":
-        flags.jobTimeoutMinutes = bounded(value(), "--job-timeout", "jobTimeoutMinutes")
-        break
-      case "--stall-minutes":
-        flags.stallMinutes = bounded(value(), "--stall-minutes", "stallMinutes")
-        break
-      case "--max-steps":
-        flags.maxSteps = integer(value(), "--max-steps", 1, 200)
-        break
-      case "--heartbeat":
-        flags.heartbeatMinutes = bounded(value(), "--heartbeat", "heartbeatIdleMinutes")
-        break
-      case "--heartbeat-budget":
-        flags.heartbeatBudget = bounded(value(), "--heartbeat-budget", "heartbeatTokenBudget")
-        break
-      case "--heartbeat-max":
-        flags.heartbeatMax = bounded(value(), "--heartbeat-max", "heartbeatMaxPerDay")
-        break
-      case "--model":
-        flags.model = word(value(), "--model")
-        break
-      case "--reasoning-effort":
-        flags.reasoningEffort = effort(value())
-        break
-      case "--json":
-        noValue(name, inline)
-        flags.json = true
-        break
-      case "--purge":
-        noValue(name, inline)
-        flags.purge = true
-        break
-      case "--force":
-        noValue(name, inline)
-        flags.force = true
-        break
-      case "--yes":
-      case "-y":
-        noValue(name, inline)
-        flags.yes = true
-        break
-      default:
-        throw new UsageError(`unknown option: ${raw}`)
-    }
+    const toggle = switches[option.name]
+    if (toggle === undefined) throw new UsageError(`unknown option: ${raw}`)
+    noValue(option.name, option.inline)
+    toggle()
   }
+  return { positional }
+}
 
+function checkArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.mode === "agent-list" || flags.mode === "agent-new" || flags.mode === "agent-rm") {
     if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
     const name = positional[0]
@@ -279,13 +324,12 @@ export function parseArgs(argv: string[]): Flags {
     }
     if (flags.json && flags.mode === "agent-rm") throw new UsageError("--json is not a thing for agent rm")
     if (flags.purge && flags.mode !== "agent-rm") throw new UsageError("--purge is only for agent rm")
-  } else {
-    if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
-    if (flags.purge) throw new UsageError("--purge is only for agent rm")
-    if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
-    if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
+    return
   }
-  return flags
+  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+  if (flags.purge) throw new UsageError("--purge is only for agent rm")
+  if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
+  if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
 }
 
 function agentNameFlag(label: string, raw: string): string {

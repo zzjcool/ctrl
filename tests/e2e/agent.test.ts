@@ -8,7 +8,7 @@ import type { SessionEvent } from "../../src/engine/durable.ts"
 import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
 import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "./fake-llm.ts"
+import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
 
 interface Reply {
   status: number

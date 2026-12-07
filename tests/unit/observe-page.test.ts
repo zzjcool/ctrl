@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { readCompactionStatus } from "../../src/memory/compaction-status.ts"
 import { element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
@@ -211,34 +214,32 @@ function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
+const COMPACTION_NOW = new Date("2026-05-01T06:30:00.000Z")
+
+function compactionStatus(): Record<string, unknown> {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-observe-page-"))
+  const db = openMemoryDb(memoryDbPath(home))
+  try {
+    db.prepare(
+      "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
+        "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) " +
+        "VALUES ('run-7', '2026-05-01T06:00:00.000Z', '2026-05-01T06:01:00.000Z', '[]', 2, 3, 1, 2, 400, 310, 700, 90, 20, 'no-progress', NULL)",
+    ).run()
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_failures', '2')").run()
+    return JSON.parse(JSON.stringify(readCompactionStatus(db, COMPACTION_NOW))) as Record<string, unknown>
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 function memoryBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     memories: 120,
     raw: 30,
     edges: 44,
     summaries: 6,
-    compaction: {
-      raw: 30,
-      running: false,
-      claim: null,
-      failures: 2,
-      needsAttention: false,
-      retryAfter: null,
-      last: {
-        runId: "run-7",
-        startedAt: "2026-05-01T06:00:00.000Z",
-        endedAt: "2026-05-01T06:01:00.000Z",
-        stopped: "no-progress",
-        error: null,
-        rounds: 2,
-        opsAccepted: 3,
-        opsRejected: 1,
-        digested: 2,
-        pendingAtStart: 20,
-        tokensIn: 700,
-        tokensOut: 90,
-      },
-    },
+    compaction: compactionStatus(),
     ...overrides,
   }
 }

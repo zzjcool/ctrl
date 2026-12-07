@@ -20,7 +20,7 @@ export const COMPACTION_TASK_NAME = "compaction"
 
 type CompactionStartKind = "busy" | "claimed" | "busy-db" | "not-due" | "failed"
 
-export type CompactionTrigger = "auto" | "manual"
+type CompactionTrigger = "auto" | "manual"
 
 export interface CompactionRunRequest {
   db: DatabaseSync

@@ -28,7 +28,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/selfedit/gate.ts", 2679],
   ["src/engine/log.ts", 1909],
   ["src/memory/focus.ts", 1900],
-  ["tests/contract/api.test.ts", 1583],
+  ["tests/contract/api.test.ts", 1422],
   ["src/server/server.ts", 1519],
   ["src/server/scheduler.ts", 1396],
   ["tests/e2e/agent.test.ts", 1303],
@@ -59,25 +59,24 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/jobs/attach.ts::attachLiveJobs", 159],
   ["src/engine/llm.ts::createChatCompletionsClient", 153],
   ["tests/unit/optimistic-user-row.test.ts::ui", 149],
-  ["src/cli/index.ts::parseArgs", 144],
   ["src/memory/index.ts::importEvents", 138],
   ["tests/unit/pending-phase.test.ts::harness", 134],
-  ["tests/contract/api.test.ts::startFakeLlm", 133],
+  ["tests/support/fake-gateway.ts::startFakeLlm", 132],
   ["src/selfedit/gate.ts::startOnce", 126],
   ["src/server/wake.ts::createWaker", 125],
   ["src/server/server.ts::createSchedulerDispatch", 121],
   ["tests/unit/app-module.ts::fakeElement", 119],
   ["tests/unit/wake-quiet-window.test.ts::harness", 113],
   ["tests/unit/wake-settle-order.test.ts::harness", 110],
-  ["tests/e2e/fake-llm.ts::startFakeLlm", 108],
-  ["tests/contract/api.test.ts::startFakeLlm/createServer", 106],
+  ["tests/support/fake-llm.ts::startFakeLlm", 108],
+  ["tests/support/fake-gateway.ts::startFakeLlm/createServer", 105],
   ["src/selfedit/gate.ts::merge", 105],
   ["src/web/public/app.js::buildRow", 105],
   ["tests/unit/mobile-input-zoom.test.ts::parseStyles", 104],
   ["src/selfedit/gate.ts::autoApply", 101],
   ["src/server/proposal-routes.ts::handleProposalRoutes", 100],
   ["tests/unit/app-module.ts::installFakeDom", 99],
-  ["tests/contract/api.test.ts::on(end)", 98],
+  ["tests/support/fake-gateway.ts::on(end)", 97],
   ["src/selfedit/gate.ts::settle", 97],
   ["src/server/worktree-gc.ts::sweepWorktrees", 97],
   ["tests/contract/api.test.ts::test(GET /api/agent reports the scheduler budget and says why ...)", 97],
@@ -98,9 +97,9 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 29914
-export const GRANDFATHERED_FUNCTION_ENTRIES = 51
-export const GRANDFATHERED_FUNCTION_TOTAL = 7835
+export const GRANDFATHERED_FILE_TOTAL = 29753
+export const GRANDFATHERED_FUNCTION_ENTRIES = 50
+export const GRANDFATHERED_FUNCTION_TOTAL = 7688
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

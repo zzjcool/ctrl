@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -8,7 +10,7 @@ import { runCompactionCommand } from "../../src/cli/compaction.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { ensureAgent, agentHome } from "../../src/server/agents.ts"
-import { startFakeLlm } from "../e2e/fake-llm.ts"
+import { startFakeLlm } from "../support/fake-llm.ts"
 
 const dirs: string[] = []
 
@@ -38,6 +40,23 @@ function cliEnv(url: string): NodeJS.ProcessEnv {
     PI_DURABLE_API_KEY: "test-key",
     PI_DURABLE_BASE_URL: url,
     PI_DURABLE_MODEL: "fake-model",
+  }
+}
+
+async function rejectingLlm(status: number, message: string): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer((_request, response) => {
+    response.writeHead(status, { "content-type": "application/json" })
+    response.end(JSON.stringify({ error: { message } }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${address.port}/v1`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
   }
 }
 
@@ -205,23 +224,88 @@ test("a claim another process holds refuses the CLI run with a readable reason",
   }
 })
 
-test("a run that the model breaks ends non-zero with a readable reason", async () => {
+test("a run that the model breaks ends non-zero with a readable reason and no retry storm", async () => {
   const fixtureUnderTest = await fixture()
+  const rejecting = await rejectingLlm(400, "the model went away")
+  try {
+    const lines = recorder()
+    const startedAt = Date.now()
+    const exit = await runCompactionCommand({
+      root: fixtureUnderTest.root,
+      agent: "cli",
+      force: true,
+      json: false,
+      env: { ...cliEnv(fixtureUnderTest.url), PI_DURABLE_BASE_URL: rejecting.url },
+      out: lines.outFn,
+      err: lines.errFn,
+    })
+    assert.equal(exit, 1)
+    assert.match(lines.err.join("\n"), /the model went away/u)
+    assert.match(lines.out.join("\n"), /stopped: failed/u)
+    assert.ok(Date.now() - startedAt < 3_000, "a status the client will not retry ends the run at once")
+  } finally {
+    await rejecting.close()
+    await fixtureUnderTest.close()
+  }
+})
+
+test("ctrl compaction --json still prints the failed summary as JSON", async () => {
+  const fixtureUnderTest = await fixture()
+  const rejecting = await rejectingLlm(400, "the model went away")
   try {
     const lines = recorder()
     const exit = await runCompactionCommand({
       root: fixtureUnderTest.root,
       agent: "cli",
       force: true,
-      json: false,
-      env: { ...cliEnv(fixtureUnderTest.url), PI_DURABLE_BASE_URL: "http://127.0.0.1:9/v1" },
+      json: true,
+      env: { ...cliEnv(fixtureUnderTest.url), PI_DURABLE_BASE_URL: rejecting.url },
       out: lines.outFn,
       err: lines.errFn,
     })
     assert.equal(exit, 1)
-    assert.match(lines.err.join("\n"), /the model went away|fetch failed|ECONNREFUSED/u)
-    assert.match(lines.out.join("\n"), /stopped: failed/u)
+    const summary = JSON.parse(lines.out.join("\n")) as { runId: string; stopped: string; error?: string }
+    assert.match(summary.runId, /^run-/u)
+    assert.equal(summary.stopped, "failed")
+    assert.match(String(summary.error), /the model went away/u)
   } finally {
+    await rejecting.close()
+    await fixtureUnderTest.close()
+  }
+})
+
+test("a compaction model that cannot be built fails before any run row is written", async () => {
+  const fixtureUnderTest = await fixture()
+  const savedHome = process.env.HOME
+  const savedKey = process.env.PI_DURABLE_API_KEY
+  try {
+    process.env.HOME = fixtureUnderTest.root
+    delete process.env.PI_DURABLE_API_KEY
+    const lines = recorder()
+    const exit = await runCompactionCommand({
+      root: fixtureUnderTest.root,
+      agent: "cli",
+      force: true,
+      json: false,
+      env: { ...cliEnv(fixtureUnderTest.url), PI_DURABLE_API_KEY: "" },
+      out: lines.outFn,
+      err: lines.errFn,
+    })
+    assert.equal(exit, 1)
+    assert.match(lines.err.join("\n"), /Missing API key/u)
+    assert.equal(lines.out.length, 0)
+    const db = openMemoryDb(memoryDbPath(fixtureUnderTest.home))
+    try {
+      assert.equal(Number(db.prepare("SELECT count(*) AS n FROM compaction_runs").get()?.n), 0)
+      assert.equal(Number(db.prepare("SELECT count(*) AS n FROM meta WHERE key = 'compaction_claim'").get()?.n), 0)
+    } finally {
+      db.close()
+    }
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME
+    else process.env.HOME = savedHome
+    if (savedKey === undefined) delete process.env.PI_DURABLE_API_KEY
+    else process.env.PI_DURABLE_API_KEY = savedKey
     await fixtureUnderTest.close()
   }
 })
