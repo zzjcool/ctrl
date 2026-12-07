@@ -1,12 +1,18 @@
 import type { DatabaseSync } from "node:sqlite"
-import { errorMessage } from "./events.ts"
+import { readMeta, writeMeta } from "./db.ts"
+import { errorMessage, isRecord } from "./events.ts"
 import { getMemory, type MemoryRow } from "./memories.ts"
 import type { ProfileOpSnapshot } from "./profile-promote.ts"
 import { newPrefixedId } from "./values.ts"
 
 export const COMPACTION_OP_SAVEPOINT = "compaction_op"
 
+export const MEMORY_OPS_LIMIT = 500
+
+export const META_MEMORY_OPS_TRIMMED = "memory_ops_trimmed"
+
 export interface MemorySnapshot {
+  snapshot: "memory"
   id: string
   kind: string
   state: string
@@ -65,6 +71,7 @@ export function newCompactionOpId(now: Date): string {
 
 function toSnapshot(row: MemoryRow): MemorySnapshot {
   return {
+    snapshot: "memory",
     id: row.id,
     kind: row.kind,
     state: row.state,
@@ -108,11 +115,53 @@ export function auditMemoryOp(db: DatabaseSync, record: MemoryOpRecord): boolean
       record.rejectReason ?? null,
       record.proposalId ?? null,
     )
+    trimMemoryOps(db)
     return true
   } catch (error) {
     process.stderr.write(`ctrl: memory_ops write failed (${record.op}): ${errorMessage(error)}\n`)
     return false
   }
+}
+
+export function memoryOpsTrimmed(db: DatabaseSync): number {
+  try {
+    const raw = readMeta(db, META_MEMORY_OPS_TRIMMED)
+    const count = raw === undefined ? 0 : Number(raw)
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+  } catch {
+    return 0
+  }
+}
+
+export const MIN_OP_STAMP_MS = 1_600_000_000_000
+
+export const MAX_OP_STAMP_MS = 4_100_000_000_000
+
+export function opIdStamp(id: string): number | undefined {
+  const parts = id.split("-")
+  const stamp = parts.at(-2)
+  if (parts.length < 3 || stamp === undefined || !/^[0-9a-z]{7,10}$/u.test(stamp)) return undefined
+  const millis = Number.parseInt(stamp, 36)
+  if (!Number.isFinite(millis) || millis < MIN_OP_STAMP_MS || millis > MAX_OP_STAMP_MS) return undefined
+  return millis
+}
+
+export function memoryOpsOldestStamp(db: DatabaseSync): number | undefined {
+  const row = db.prepare("SELECT id FROM memory_ops ORDER BY rowid ASC LIMIT 1").get()
+  const id = isRecord(row) ? row.id : undefined
+  return typeof id === "string" ? opIdStamp(id) : undefined
+}
+
+function trimMemoryOps(db: DatabaseSync): void {
+  const row = db.prepare("SELECT count(*) AS n FROM memory_ops").get()
+  const total = isRecord(row) ? Number(row.n ?? 0) : 0
+  if (!Number.isFinite(total) || total <= MEMORY_OPS_LIMIT) return
+  const removed = db
+    .prepare("DELETE FROM memory_ops WHERE rowid NOT IN (SELECT rowid FROM memory_ops ORDER BY rowid DESC LIMIT ?)")
+    .run(MEMORY_OPS_LIMIT)
+  const gone = Number(removed.changes ?? 0)
+  if (gone <= 0) return
+  writeMeta(db, META_MEMORY_OPS_TRIMMED, String(memoryOpsTrimmed(db) + gone))
 }
 
 export function auditRejectedOp(

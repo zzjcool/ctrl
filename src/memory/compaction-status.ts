@@ -58,7 +58,9 @@ export function compactionBacklogSince(db: DatabaseSync): Date | undefined {
 }
 
 export function latestCompactionRun(db: DatabaseSync): CompactionRunView | undefined {
-  const row = db.prepare("SELECT * FROM compaction_runs ORDER BY started_at DESC, rowid DESC LIMIT 1").get()
+  const row = db
+    .prepare("SELECT * FROM compaction_runs ORDER BY COALESCE(ended_at, started_at) DESC, rowid DESC LIMIT 1")
+    .get()
   if (!isRecord(row)) return undefined
   const runId = asString(row.id)
   if (runId === undefined || runId === "") return undefined

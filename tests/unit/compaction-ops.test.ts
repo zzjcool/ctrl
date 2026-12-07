@@ -45,6 +45,7 @@ test("keep moves raw to live and audits one memory_ops row with before and after
       "kind",
       "last_recalled_at",
       "pinned",
+      "snapshot",
       "source_from",
       "source_to",
       "state",

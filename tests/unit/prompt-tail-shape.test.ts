@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { createSession } from "../../src/engine/log.ts"
 import { agentsMdPath } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -74,6 +76,11 @@ test("the turn tail is profile, focus, AGENTS.md, the prose question and the mem
     assert.match(tail, /先给结论再给理由/u)
     assert.match(tail, /把尾块的最终形态钉住/u)
     assert.match(tail, /要不要顺手把 B 也改掉/u)
+    assert.equal(tail.split(PROFILE_PROMPT_HEADING).length - 1, 1, "one profile block")
+    assert.equal(tail.split(FOCUS_PROMPT_HEADING).length - 1, 1, "one focus block")
+    assert.equal(tail.split(PROMPT_TAIL_AGENTS_MD_HEADING).length - 1, 1, "one AGENTS.md block")
+    assert.equal(tail.split(PROSE_QUESTION_PROMPT_HEADING).length - 1, 1, "one prose-question block")
+    assert.equal(tail.split(MEMORY_CATALOGUE_PREFIX).length - 1, 1, "one catalogue line")
     assert.equal(tail.includes("Recalled memory:"), false, "no auto-recall block rides in the tail")
     assert.equal(tail.includes("\n- [fact; "), false, "no recalled rows ride in the tail")
     assert.equal(stripPromptTail(`下一轮的原话\n\n${tail}`), "下一轮的原话", "the whole tail strips like one block")
@@ -98,4 +105,25 @@ test("a tail with no focused work still keeps the other four blocks in order", a
   } finally {
     db.close()
   }
+})
+
+test("turnPromptTail never recalls anything: the tail is five blocks and no memory search", () => {
+  const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/server/agent-routes.ts")
+  const source = readFileSync(file, "utf8")
+  const start = source.indexOf("export function turnPromptTail(")
+  assert.notEqual(start, -1, "the tail builder is findable in the source")
+  const rest = source.slice(start + 1)
+  const next = rest.indexOf("\nexport ")
+  const body = next < 0 ? rest : rest.slice(0, next)
+  assert.match(body, /renderProfilePromptBlock/u)
+  assert.match(body, /renderAgentsMdPromptBlock/u)
+  assert.match(body, /renderProseQuestionPromptBlock|askGateBlock/u)
+  assert.match(body, /memoryCatalogueLine/u)
+  assert.doesNotMatch(body, /recall|Recall|searchMemories/u, "the tail never runs a memory search of its own")
+  const blocks = body.split("composePromptTail([")[1]?.split("])")[0] ?? ""
+  assert.equal(
+    blocks.split("\n").filter((line) => line.trim().endsWith(",")).length,
+    5,
+    `the tail composes exactly five blocks:\n${blocks}`,
+  )
 })

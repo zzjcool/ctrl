@@ -143,4 +143,13 @@ test("a lesson only becomes a SOP after memory_keep makes it live", async () => 
   const listed = await send("GET", "/api/sops")
   assert.equal(listed.status, 200, listed.text)
   assert.equal(listed.json.count, 1, "the SOP is readable on the next request")
+
+  const retired = applyCompactionOp(db, { op: "retire", ids: [payload.id], evidence: [payload.id] }, { actor: "compactor", now: new Date() })
+  assert.equal(retired.ok, true, JSON.stringify(retired))
+  const pruned = await send("POST", "/api/sops")
+  assert.equal(pruned.status, 200, pruned.text)
+  assert.equal(pruned.json.removed, 1, "a SOP whose only source lesson retired is deleted, not left behind")
+  assert.deepEqual(pruned.json.sops, [])
+  const after = await send("GET", "/api/sops")
+  assert.equal(after.json.count, 0, "and the injection surface is empty again")
 })

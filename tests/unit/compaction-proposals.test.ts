@@ -218,25 +218,60 @@ test("a promote proposal that never touched AGENTS.md leaves the file absent", a
   }
 })
 
-test("approving a profile promote is refused: the compaction run is the profile writer", () => {
+test("two agents_md promotions with different text in one run are two proposals, not one", async () => {
+  const fixture = newFixture("ctrl-compaction-proposals-")
+  try {
+    const seeded = seedTexts(fixture, ["run npm test before a commit", "name the file you changed"])
+    const harness = toolHarness(fixture, seeded.ids)
+    const first = await runTool(harness, "memory_promote", {
+      target: "agents_md",
+      section: "Testing",
+      text: "run npm test before a commit",
+      evidence: [seeded.ids[0] as string],
+    })
+    const second = await runTool(harness, "memory_promote", {
+      target: "agents_md",
+      section: "Reporting",
+      text: "name the file you changed",
+      evidence: [seeded.ids[1] as string],
+    })
+    const third = await runTool(harness, "memory_promote", {
+      target: "agents_md",
+      section: "Reporting",
+      text: "name the file you changed",
+      evidence: [seeded.ids[1] as string],
+    })
+    harness.close()
+    const pending = listMemoryProposals(fixture.db, "pending")
+    assert.equal(pending.length, 2, "the second payload is its own proposal")
+    assert.deepEqual(
+      pending.map((proposal) => proposal.payload.text).sort(),
+      ["name the file you changed", "run npm test before a commit"],
+      "neither payload was dropped as a duplicate of the other",
+    )
+    const ids = [first, second, third].map((result) => JSON.parse(result.output).proposalId as string)
+    assert.notEqual(ids[0], ids[1], "a different text gets a different proposal id")
+    assert.equal(ids[1], ids[2], "the identical text is deduplicated to the proposal it already filed")
+    assert.equal(JSON.parse(third.output).duplicate, true, "and the tool says so")
+    assert.deepEqual(Object.keys(JSON.parse(third.output)).sort(), ["applied", "duplicate", "ok", "proposalId", "rejected"])
+    assert.equal(JSON.parse(second.output).duplicate, undefined)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("the proposal payload of a profile promotion never reaches memory_proposals", async () => {
   const fixture = newFixture("ctrl-compaction-proposals-")
   try {
     const seeded = seedTexts(fixture, ["run npm test before a commit"])
     const id = seeded.ids[0] as string
-    const proposal = insertMemoryProposal(fixture.db, {
-      op: "promote",
-      targets: [],
-      evidence: [id],
-      payload: { target: "profile", section: "长期约定", text: "- 先跑 npm test", evidence: [id] },
-      now: NOW,
-    })
-    const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
-    assert.equal(approved.ok, false)
-    assert.match(String(approved.reason), /written by the compaction run/u)
-    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "rejected")
-    assert.equal(opsRows(fixture).length, 0, "a refused approval writes no op")
-    assert.equal(stateOf(fixture, id), "raw")
-    assert.equal(existsSync(path.join(fixture.home, "profile.md")), false, "and it writes no profile")
+    const harness = toolHarness(fixture, [id])
+    const promoted = await runTool(harness, "memory_promote", { target: "profile", section: "长期约定", text: "- 先跑 npm test", evidence: [id] })
+    harness.close()
+    assert.equal(promoted.ok, true, promoted.output)
+    assert.deepEqual(listMemoryProposals(fixture.db), [], "a profile promotion is written, not proposed")
+    assert.match(readFileSync(path.join(fixture.home, "profile.md"), "utf8"), /先跑 npm test/u)
+    assert.equal(opsRows(fixture).length, 1, "one accepted promote op")
   } finally {
     closeFixture(fixture)
   }

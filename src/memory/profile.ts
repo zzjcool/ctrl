@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { charLength, clipChars } from "./events.ts"
+import { charLength, clipChars, errorMessage } from "./events.ts"
 
 export const PROFILE_FILENAME = "profile.md"
 
@@ -30,6 +30,10 @@ export const PROFILE_SHRINK_GUARD_CHARS = 200
 
 export const PROFILE_SHRINK_GUARD_RATIO = 0.5
 
+export const PROFILE_SHRINK_GUARD_MIN_BYTES = 256
+
+export const PROFILE_SHRINK_GUARD_MIN_RATIO = 0.01
+
 export interface ProfileSection {
   title: string
   body: string
@@ -56,6 +60,18 @@ export interface WriteProfileResult {
   path: string
   history?: string
   unchanged?: boolean
+}
+
+export interface WriteProfileOptions {
+  allowShrink?: boolean
+  stagingId?: () => string
+}
+
+interface ProfileShrinkInput {
+  current: string
+  next: string
+  sectionBefore?: string
+  sectionAfter?: string
 }
 
 export function profilePath(agentHome: string): string {
@@ -130,42 +146,78 @@ function orderProfileSections(sections: ProfileSection[]): ProfileSection[] {
   return [...known, ...rest]
 }
 
+export function profileOnDiskBytes(text: string): number {
+  return Buffer.byteLength(`${text.trim()}\n`, "utf8")
+}
+
+export function profileShrinkFloor(bytes: number): number {
+  return Math.max(PROFILE_SHRINK_GUARD_MIN_BYTES, Math.ceil(bytes * PROFILE_SHRINK_GUARD_MIN_RATIO))
+}
+
+function profileShrinkProblem(input: ProfileShrinkInput): string | undefined {
+  const beforeBytes = profileOnDiskBytes(input.current)
+  const afterBytes = profileOnDiskBytes(input.next)
+  const whole = profileWholeShrinkProblem(input, beforeBytes, afterBytes)
+  if (whole !== undefined) return whole
+  if (beforeBytes > PROFILE_MAX_BYTES) return undefined
+  return profileSectionShrinkProblem(input.sectionBefore, input.sectionAfter)
+}
+
+function profileWholeShrinkProblem(input: ProfileShrinkInput, beforeBytes: number, afterBytes: number): string | undefined {
+  if (beforeBytes > PROFILE_MAX_BYTES) {
+    if (afterBytes >= beforeBytes) return undefined
+    const shed = beforeBytes - afterBytes
+    const floor = profileShrinkFloor(beforeBytes)
+    if (shed >= floor) return undefined
+    return (
+      `this takes profile.md from ${beforeBytes} to ${afterBytes} bytes, ${shed} short of the ${floor} bytes a shrinking ` +
+      `replace has to shed while the profile is over the ${PROFILE_MAX_BYTES} byte budget: shrinking this slowly never ` +
+      `gets it under budget`
+    )
+  }
+  const before = charLength(input.current.trim())
+  const after = charLength(input.next.trim())
+  if (before < PROFILE_SHRINK_GUARD_CHARS || after >= before * PROFILE_SHRINK_GUARD_RATIO) return undefined
+  return `${before} characters would shrink to ${after}, more than half of a profile worth keeping`
+}
+
+function profileSectionShrinkProblem(before: string | undefined, after: string | undefined): string | undefined {
+  if (before === undefined || after === undefined) return undefined
+  const beforeChars = charLength(before)
+  if (beforeChars < PROFILE_SHRINK_GUARD_CHARS) return undefined
+  const afterChars = charLength(after)
+  if (afterChars >= beforeChars * PROFILE_SHRINK_GUARD_RATIO) return undefined
+  return `replacing a section of ${beforeChars} characters with ${afterChars} would cut it in half`
+}
+
+interface PatchOutcome {
+  rejected?: string
+  sections?: ProfileSection[]
+  text?: string
+}
+
 export function applyProfilePatches(current: string, patches: unknown): ProfilePatchResult {
   const drafts = Array.isArray(patches) ? patches : []
-  const parsed = parseProfileSections(current)
-  const migratedFromLegacy = parsed.sections.length === 0 && parsed.preamble.trim() !== ""
-  const migrated = migrateProfileSections(parsed)
-  const sections = orderProfileSections(migrated.sections.map((section) => ({ title: section.title, body: section.body })))
+  const migrated = migrateProfileSections(parseProfileSections(current))
+  let sections = orderProfileSections(migrated.sections.map((section) => ({ title: section.title, body: section.body })))
   const rejected: string[] = []
   let applied = 0
+  let text = current
   for (const draft of drafts) {
-    const outcome = patchOne(draft, sections, migratedFromLegacy)
+    const outcome = patchOne(draft, sections, migrated.preamble, text)
     if (outcome.rejected !== undefined) {
       rejected.push(outcome.rejected)
       continue
     }
+    sections = outcome.sections ?? sections
+    text = outcome.text ?? text
     applied += 1
   }
   if (applied === 0) return { text: current, applied: 0, rejected }
-  const next = renderProfileSections({ preamble: migrated.preamble, sections: orderProfileSections(sections) })
-  if (next.trim() === "") {
-    rejected.push("refused: every section would be emptied")
-    return { text: current, applied: 0, rejected }
-  }
-  const before = charLength(current.trim())
-  const after = charLength(next)
-  if (before >= PROFILE_SHRINK_GUARD_CHARS && after < before * PROFILE_SHRINK_GUARD_RATIO) {
-    rejected.push(`refused: ${before} characters would shrink to ${after}`)
-    return { text: current, applied: 0, rejected }
-  }
-  return { text: next, applied, rejected }
+  return { text, applied, rejected }
 }
 
-function patchOne(
-  draft: unknown,
-  sections: ProfileSection[],
-  migratedFromLegacy: boolean,
-): { rejected?: string } {
+function patchOne(draft: unknown, sections: ProfileSection[], preamble: string, current: string): PatchOutcome {
   if (typeof draft !== "object" || draft === null || Array.isArray(draft)) return { rejected: "patch is not an object" }
   const body = draft as Record<string, unknown>
   const rawText = typeof body.text === "string" ? body.text.trim() : ""
@@ -177,29 +229,31 @@ function patchOne(
   if (!(PROFILE_PATCH_MODES as readonly string[]).includes(mode)) return { rejected: `unknown mode ${mode}` }
   if (/^##\s+/mu.test(rawText)) return { rejected: `embedded heading in ${rawSection}` }
   const text = clipChars(rawText, PROFILE_PATCH_MAX_CHARS)
-  let target = sections.find((section) => section.title === rawSection)
-  if (target === undefined) {
-    target = { title: rawSection, body: "" }
-    sections.push(target)
-  }
-  if (
-    mode === "replace" &&
-    migratedFromLegacy &&
-    rawSection === PROFILE_DEFAULT_SECTION &&
-    charLength(target.body) >= PROFILE_SHRINK_GUARD_CHARS &&
-    charLength(text) < charLength(target.body) * PROFILE_SHRINK_GUARD_RATIO
-  ) {
-    return { rejected: `refused: replacing migrated ${rawSection} would shrink ${charLength(target.body)} to ${charLength(text)}` }
-  }
-  target.body = mode === "replace" ? text : target.body === "" ? text : `${target.body}\n${text}`
-  return {}
+  const index = sections.findIndex((section) => section.title === rawSection)
+  const before = index < 0 ? "" : (sections[index]?.body ?? "")
+  const nextBody = mode === "replace" ? text : before === "" ? text : `${before}\n${text}`
+  const draftSections =
+    index < 0
+      ? [...sections, { title: rawSection, body: nextBody }]
+      : sections.map((section, at) => (at === index ? { title: section.title, body: nextBody } : section))
+  const ordered = orderProfileSections(draftSections)
+  const next = renderProfileSections({ preamble, sections: ordered })
+  if (next.trim() === "") return { rejected: "every section would be emptied" }
+  const problem = profileShrinkProblem({ current, next, sectionBefore: before, sectionAfter: nextBody })
+  if (problem !== undefined) return { rejected: problem }
+  return { sections: ordered, text: next }
+}
+
+function stagedProfilePath(agentHome: string, stagingId: (() => string) | undefined): string {
+  const id = stagingId === undefined ? String(Math.floor(Math.random() * 1_000_000)) : stagingId()
+  return join(agentHome, `.${PROFILE_FILENAME}.${process.pid}.${id}.tmp`)
 }
 
 export function writeProfile(
   agentHome: string,
   text: string,
   now: Date = new Date(),
-  opts: { allowShrink?: boolean } = {},
+  opts: WriteProfileOptions = {},
 ): WriteProfileResult {
   const body = text.trim()
   if (body === "") throw new Error("profile text must be a non-empty string")
@@ -207,18 +261,12 @@ export function writeProfile(
   const current = readProfile(agentHome)
   if (current !== undefined && current.trim() === body) return { path: file, unchanged: true }
   if (current !== undefined && opts.allowShrink !== true) {
-    const before = Array.from(current.trim()).length
-    const after = Array.from(body).length
-    if (before >= PROFILE_SHRINK_GUARD_CHARS && after < before * PROFILE_SHRINK_GUARD_RATIO) {
-      throw new Error(
-        `profile rewrite refused: ${before} characters would shrink to ${after}, ` +
-          `more than half of a profile worth keeping`,
-      )
-    }
+    const problem = profileShrinkProblem({ current, next: body })
+    if (problem !== undefined) throw new Error(`profile rewrite refused: ${problem}`)
   }
   const history = stashProfileHistory(agentHome, current, now)
   mkdirSync(agentHome, { recursive: true })
-  const staged = join(agentHome, `.${PROFILE_FILENAME}.${process.pid}.${Math.floor(Math.random() * 1_000_000)}.tmp`)
+  const staged = stagedProfilePath(agentHome, opts.stagingId)
   try {
     writeFileSync(staged, `${body}\n`)
     renameSync(staged, file)
@@ -233,9 +281,9 @@ export function writeProfile(
 
 function discard(target: string): void {
   try {
-    rmSync(target, { force: true, recursive: true })
-  } catch {
-
+    rmSync(target, { force: true })
+  } catch (error) {
+    process.stderr.write(`ctrl: could not clean up ${target}: ${errorMessage(error)}\n`)
   }
 }
 

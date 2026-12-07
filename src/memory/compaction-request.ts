@@ -157,10 +157,11 @@ function parsePromoteSection(args: Record<string, unknown>, target: string): str
 
 function parsePromoteMode(args: Record<string, unknown>, target: string): string | { error: string } {
   const mode = asString(args.mode)?.trim().toLowerCase() ?? ""
-  if (target !== "profile" || mode === "") return mode
+  if (mode === "") return mode
   if (!(PROFILE_PATCH_MODES as readonly string[]).includes(mode)) {
     return { error: `memory_promote mode must be append or replace` }
   }
+  if (target !== "profile") return { error: `memory_promote mode applies to target=profile only` }
   return mode
 }
 

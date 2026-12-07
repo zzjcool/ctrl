@@ -56,9 +56,18 @@ function newMemoryProposalId(now: Date): string {
   return newPrefixedId("mprop", now)
 }
 
+export interface InsertedProposal {
+  proposal: MemoryProposal
+  duplicate: boolean
+}
+
 export function insertMemoryProposal(db: DatabaseSync, input: MemoryProposalInput): MemoryProposal {
+  return insertMemoryProposalOnce(db, input).proposal
+}
+
+export function insertMemoryProposalOnce(db: DatabaseSync, input: MemoryProposalInput): InsertedProposal {
   const existing = pendingProposal(db, input)
-  if (existing !== undefined) return existing
+  if (existing !== undefined) return { proposal: existing, duplicate: true }
   const targets = JSON.stringify(input.targets)
   const id = newMemoryProposalId(input.now)
   db.prepare(
@@ -77,7 +86,7 @@ export function insertMemoryProposal(db: DatabaseSync, input: MemoryProposalInpu
   )
   const stored = getMemoryProposal(db, id)
   if (stored === undefined) throw new Error(`memory proposal ${id} was not stored`)
-  return stored
+  return { proposal: stored, duplicate: false }
 }
 
 function pendingProposal(db: DatabaseSync, input: MemoryProposalInput): MemoryProposal | undefined {
@@ -87,11 +96,22 @@ function pendingProposal(db: DatabaseSync, input: MemoryProposalInput): MemoryPr
     .prepare(`SELECT * FROM memory_proposals WHERE ${runClause} AND op = ? AND status = 'pending' ORDER BY at ASC`)
     .all(...values, input.op) as unknown[]
   const wanted = targetKey(input.targets)
+  const wantedPayload = input.op === "promote" ? payloadKey(input.payload) : undefined
   for (const row of rows) {
     const proposal = mapProposal(row)
-    if (targetKey(proposal.targets) === wanted) return proposal
+    if (targetKey(proposal.targets) !== wanted) continue
+    if (wantedPayload !== undefined && payloadKey(proposal.payload) !== wantedPayload) continue
+    return proposal
   }
   return undefined
+}
+
+function payloadKey(payload: Record<string, unknown>): string {
+  const target = typeof payload.target === "string" ? payload.target : ""
+  const section = typeof payload.section === "string" ? payload.section : ""
+  const mode = typeof payload.mode === "string" ? payload.mode : ""
+  const text = typeof payload.text === "string" ? payload.text : ""
+  return JSON.stringify([target, section, mode, text])
 }
 
 function targetKey(targets: readonly string[]): string {
@@ -174,12 +194,7 @@ function refuse(db: DatabaseSync, proposal: MemoryProposal, reason: string, now:
 }
 
 function approvalProblems(db: DatabaseSync, request: CompactionOpRequest): string | undefined {
-  if (request.op === "promote") {
-    if (request.target === "profile") {
-      return "a profile promotion is written by the compaction run, not by an approval: approve it there"
-    }
-    return undefined
-  }
+  if (request.op === "promote") return undefined
   const problems = targetProblems(db, opTargets(request))
   if (request.op === "retire") {
     problems.push(...evidenceProblems(db, request.evidence, undefined), ...decisionProblems(db, request.ids))

@@ -221,6 +221,43 @@ test("a second distill is idempotent and a new lesson updates only its own scope
   assert.equal(global?.updatedAt, globalBefore, "the untouched scope keeps its stamp")
 })
 
+test("retiring the only source lesson deletes the sop it derived, and the injection stops", async () => {
+  const db = await seedDb()
+  const lesson = liveLesson(db, {
+    text: "src/memory 的 lesson 被 retire 之后不能继续当经验注入",
+    importance: 0.9,
+    now: new Date("2026-11-20T10:00:00Z"),
+  })
+  const first = distillSopsFromLessons(db, { now: new Date("2026-11-21T10:00:00Z") })
+  assert.equal(first.created, 1)
+  assert.equal(first.removed, 0)
+  assert.deepEqual(listSops(db).map((sop) => sop.scope), ["src/memory"])
+  const matched = matchSopsForTask(db, { task: "src/memory 的经验", paths: ["src/memory/index.ts"] })
+  assert.equal(matched[0]?.scope, "src/memory")
+
+  setMemoryState(db, lesson, "retired")
+  const second = distillSopsFromLessons(db, { now: new Date("2026-11-22T10:00:00Z") })
+  assert.deepEqual([second.created, second.updated, second.unchanged, second.removed], [0, 0, 0, 1])
+  assert.deepEqual(listSops(db), [], "the sop of a retired lesson does not survive the next distill")
+  assert.deepEqual(matchSopsForTask(db, { task: "src/memory 的经验", paths: ["src/memory/index.ts"] }), [])
+
+  const third = distillSopsFromLessons(db, { now: new Date("2026-11-23T10:00:00Z") })
+  assert.equal(third.removed, 0, "there is nothing left to remove")
+  assert.deepEqual(third.sops, [])
+})
+
+test("a sop keeps living while one of its source lessons is still live", async () => {
+  const db = await seedDb()
+  const first = liveLesson(db, { text: "src/memory 的第一条经验", importance: 0.9, now: new Date("2026-11-20T11:00:00Z") })
+  const second = liveLesson(db, { text: "src/memory 的第二条经验", importance: 0.9, now: new Date("2026-11-20T11:01:00Z") })
+  distillSopsFromLessons(db)
+  setMemoryState(db, first, "superseded")
+  const pruned = distillSopsFromLessons(db, { now: new Date("2026-11-22T11:00:00Z") })
+  assert.equal(pruned.removed, 0, "one live source is enough")
+  assert.deepEqual(listSops(db)[0]?.sourceLessonIds, [second])
+  assert.doesNotMatch(listSops(db)[0]?.body ?? "", /第一条经验/u, "the retired lesson's line left the body")
+})
+
 test("scope detection reads the module paths out of text and tags", () => {
   assert.equal(sopScopeForText("src/memory 的 FTS"), "src/memory")
   assert.equal(sopScopeForText("look at src/web/public/app.js"), "src/web/public")

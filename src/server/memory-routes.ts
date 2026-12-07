@@ -256,6 +256,7 @@ function handleSops(response: ServerResponse, ctx: AppContext, method: string): 
       created: result.created,
       updated: result.updated,
       unchanged: result.unchanged,
+      removed: result.removed,
       sops: result.sops.map((row) => sopView(row)),
     })
     return

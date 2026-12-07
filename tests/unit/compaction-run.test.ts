@@ -276,16 +276,21 @@ test("the round prompt tells the model how big the profile is and what the budge
     const first = scripted.requests[0]
     assert.ok(first !== undefined, "the round must reach the model")
     const text = roundInputOf(first)
-    assert.match(text, new RegExp(`profile\\.md is ${Buffer.byteLength(small, "utf8")} of ${PROFILE_MAX_BYTES} bytes`, "u"))
+    const bytes = Buffer.byteLength(`${small}\n`, "utf8")
+    assert.match(text, new RegExp(`profile\\.md is ${bytes} of 8192 bytes`, "u"), text)
+    assert.match(text, /the prompt tail injects at most 8192 bytes of it/u, "both caps use the same unit")
     assert.doesNotMatch(text, /over budget/u, "a profile inside the budget is not nagged about")
 
     writeProfile(fixture.home, `${small}\n${"长".repeat(3_000)}`)
     const big = scriptedLlm([reply("nothing to change")])
     await runCompaction({ db: fixture.db, llm: big.llm, home: fixture.home, cwd: fixture.home })
     const oversized = roundInputOf(big.requests[0])
-    assert.match(oversized, new RegExp(`of ${PROFILE_MAX_BYTES} bytes — \\d+ over budget`, "u"))
+    assert.match(oversized, new RegExp(`of ${PROFILE_MAX_BYTES} bytes and the prompt tail injects at most ${PROFILE_MAX_BYTES}`, "u"))
+    assert.match(oversized, /\d+ over budget: merge sections down/u)
     assert.match(oversized, /merge sections down/u)
+    assert.match(oversized, /8192 bytes of it/u)
     assert.match(COMPACTION_CONTRACT, new RegExp(`${PROFILE_MAX_BYTES}`, "u"), "the contract names the budget too")
+    assert.match(COMPACTION_CONTRACT, /shrinking replace may cut as deep as it likes/u)
   } finally {
     closeFixture(fixture)
   }

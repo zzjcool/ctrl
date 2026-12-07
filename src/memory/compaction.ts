@@ -10,7 +10,7 @@ import { clearCompactionFailure, recordCompactionFailure } from "./compaction-ba
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
 import { pendingBatchIds, pendingProposalTargets } from "./compaction-guards.ts"
 import { createMemoryIndex, type MemoryIndex } from "./index.ts"
-import { PROFILE_MAX_BYTES } from "./profile.ts"
+import { PROFILE_MAX_BYTES, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
 import { profileBudgetLine } from "./profile-promote.ts"
 import {
   createCompactionRunState,
@@ -60,8 +60,9 @@ export const COMPACTION_CONTRACT = [
   "- A merged text must keep every number, every path and every command line its members hold.",
   "  Abstracting 'npm run typecheck fails after 3 retries in src/memory/db.ts' into 'tests are flaky' is rejected.",
   "- A superseding text replaces the olds, so it may carry different numbers and paths; evidence must still name them.",
-  `- The profile is capped at ${PROFILE_MAX_BYTES} bytes: while profile.md is over that budget every append is`,
-  "  rejected, so rewrite the biggest section with mode=replace to merge it down first and only then append.",
+  `- The profile is capped at ${PROFILE_MAX_BYTES} bytes, and the prompt tail injects at most ${PROFILE_MAX_BYTES} bytes of it:`,
+  "  an append that would grow an over-budget profile is rejected, while a shrinking replace may cut as deep as it likes",
+  `  as long as it sheds at least ${PROFILE_SHRINK_GUARD_MIN_BYTES} bytes (or 1% of the file) in one go.`,
   "- Retiring needs evidence. Pinned, high-importance, decision and keeper rows are protected: retiring one only",
   "  files a proposal a human must approve, and a decision is never retired, not even by that approval.",
   "",

@@ -34,6 +34,38 @@ function minutesAgo(minutes: number): Date {
   return new Date(NOW.getTime() - minutes * 60_000)
 }
 
+function insertRun(fixture: { db: import("node:sqlite").DatabaseSync }, id: string, started: Date, ended: Date | null): void {
+  fixture.db
+    .prepare(
+      "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
+        "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) VALUES (?, ?, ?, '[]', 1, 0, 0, 0, 0, 0, 0, 0, 0, 'done', NULL)",
+    )
+    .run(id, started.toISOString(), ended === null ? null : ended.toISOString())
+}
+
+test("the latest run is the one that finished last, not the one that started last", () => {
+  const fixture = newFixture("ctrl-compaction-latest-")
+  try {
+    insertRun(fixture, "run-long", minutesAgo(90), minutesAgo(20))
+    insertRun(fixture, "run-short", minutesAgo(30), minutesAgo(25))
+    assert.equal(latestCompactionRun(fixture.db)?.runId, "run-long", "the run that ended last anchors the cooldown")
+    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(20).getTime())
+
+    insertRun(fixture, "run-in-flight", minutesAgo(1), null)
+    assert.equal(latestCompactionRun(fixture.db)?.runId, "run-in-flight", "a run with no end yet falls back to its start")
+
+    fixture.db.prepare("UPDATE compaction_runs SET ended_at = ? WHERE id = ?").run(minutesAgo(2).toISOString(), "run-in-flight")
+    insertRun(fixture, "run-started-later", minutesAgo(4), null)
+    assert.equal(
+      latestCompactionRun(fixture.db)?.runId,
+      "run-in-flight",
+      "a run that started earlier but ended later outranks a fresher start that has not ended",
+    )
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
 test("the gate stays shut with no raw memory, with automation off, and while the agent is active", () => {
   const idle = (over: Partial<Parameters<typeof compactionDue>[0]>) =>
     compactionDue({ rawCount: 3, lastEventAt: minutesAgo(1), lastDispatchAt: minutesAgo(1), now: NOW, idleMinutes: 10, ...over })

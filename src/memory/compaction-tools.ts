@@ -16,13 +16,14 @@ import {
   parseCompactionOp,
   type CompactionOpRequest,
 } from "./compaction-request.ts"
-import { insertMemoryProposal } from "./compaction-proposals.ts"
+import { insertMemoryProposal, insertMemoryProposalOnce } from "./compaction-proposals.ts"
 import { compactionScopeOf, noteCompactionAccept, noteCompactionReject, type CompactionRunState } from "./compaction-run-state.ts"
 import { MEMORY_EDGE_KINDS } from "./edges.ts"
+import { errorMessage } from "./events.ts"
 import type { MemoryIndex } from "./index.ts"
 import { MAX_MEMORY_TEXT, MEMORY_KINDS, getMemory } from "./memories.ts"
-import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS } from "./profile.ts"
-import { promoteToProfile } from "./profile-promote.ts"
+import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
+import { promoteToProfile, restoreProfileSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
 import { createRecallTool } from "./recall.ts"
 import { createSearchContextTool } from "./tools.ts"
 
@@ -60,6 +61,7 @@ export interface CompactionToolsOptions {
   state: CompactionRunState
   home?: string
   now?: () => Date
+  stagingId?: () => string
 }
 
 interface AppliedOp {
@@ -77,6 +79,13 @@ interface RejectedOp {
 interface Ledger {
   applied: AppliedOp[]
   rejected: RejectedOp[]
+}
+
+export interface PromotionNote {
+  profile?: { path: string; bytes: number; budget: number; overBudget: boolean }
+  diff?: { added: string[]; removed: string[] }
+  unchanged?: boolean
+  duplicate?: boolean
 }
 
 interface ToolContext {
@@ -278,9 +287,9 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
     name: COMPACTION_PROMOTE_TOOL,
     description:
       "Promote something into the long-term context. target=profile writes it straight into profile.md, which is capped " +
-      `at ${PROFILE_MAX_BYTES} bytes: while the profile is over budget every append is refused, so rewrite the biggest ` +
-      "section with mode=replace to merge it down first. target=agents_md only files a proposal for a human: this run " +
-      "never writes AGENTS.md.",
+      `at ${PROFILE_MAX_BYTES} bytes: appending to an over-budget profile is refused, while a shrinking replace may cut ` +
+      `as deep as it likes as long as it sheds at least ${PROFILE_SHRINK_GUARD_MIN_BYTES} bytes (or 1% of the file) in ` +
+      "one go. target=agents_md only files a proposal for a human: this run never writes AGENTS.md.",
     parameters: schema(
       {
         target: { type: "string", enum: [...COMPACTION_PROMOTE_TARGETS], description: "profile or agents_md." },
@@ -302,10 +311,12 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("promote", args)
       if ("error" in parsed) return rejectTool(context, "promote", [], parsed.error)
+      const blocking = visibleProblems(context, parsed.evidence)
       const missing = missingMemoryIds(context.db, parsed.evidence)
-      if (missing.length > 0) return rejectTool(context, "promote", [], `evidence does not exist: ${missing.join(", ")}`)
+      if (missing.length > 0) blocking.push(`evidence does not exist: ${missing.join(", ")}`)
+      if (blocking.length > 0) return rejectTool(context, "promote", [], blocking.join("; "))
       if (parsed.target === "agents_md") return proposeToAgentsMd(context, parsed)
-      return writeToProfile(context, opts.home, parsed)
+      return writeToProfile(context, opts, parsed)
     },
   }
 }
@@ -313,7 +324,7 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
 function proposeToAgentsMd(context: ToolContext, request: Extract<CompactionOpRequest, { op: "promote" }>): ToolResult {
   const outcome = applyCompactionOp(context.db, request, opContext(context))
   if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
-  const proposal = insertMemoryProposal(context.db, {
+  const inserted = insertMemoryProposalOnce(context.db, {
     op: "promote",
     runId: context.state.runId,
     targets: [],
@@ -322,14 +333,19 @@ function proposeToAgentsMd(context: ToolContext, request: Extract<CompactionOpRe
     now: context.now,
   })
   noteCompactionAccept(context.state)
-  return ledgerResult({ applied: [{ op: "promote", ids: request.evidence }], rejected: [] }, proposal.id)
+  return ledgerResult(
+    { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
+    inserted.proposal.id,
+    inserted.duplicate ? { duplicate: true } : {},
+  )
 }
 
 function writeToProfile(
   context: ToolContext,
-  home: string | undefined,
+  opts: CompactionToolsOptions,
   request: Extract<CompactionOpRequest, { op: "promote" }>,
 ): ToolResult {
+  const home = opts.home
   if (home === undefined) return rejectTool(context, "promote", [], "promoting into the profile needs an agent home")
   if (request.evidence.length === 0) {
     return rejectTool(context, "promote", [], "promoting into the profile needs evidence ids")
@@ -340,9 +356,14 @@ function writeToProfile(
     ...(request.mode === undefined ? {} : { mode: request.mode }),
     text: request.text,
     now: context.now,
+    ...(opts.stagingId === undefined ? {} : { stagingId: opts.stagingId }),
   })
   if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
-  auditMemoryOp(context.db, {
+  const receipt = {
+    profile: { path: outcome.path, bytes: outcome.bytes, budget: PROFILE_MAX_BYTES, overBudget: outcome.overBudget },
+  }
+  if (outcome.unchanged) return ledgerResult({ applied: [], rejected: [] }, undefined, { ...receipt, unchanged: true })
+  const audited = auditMemoryOp(context.db, {
     id: newCompactionOpId(context.now),
     runId: context.state.runId,
     at: context.now.toISOString(),
@@ -353,20 +374,25 @@ function writeToProfile(
     after: [outcome.after],
     accepted: true,
   })
+  if (!audited) return rejectTool(context, "promote", [], putProfileBack(context, home, outcome.before))
   noteCompactionAccept(context.state)
   return ledgerResult(
     { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
     undefined,
-    {
-      profile: {
-        path: outcome.path,
-        bytes: outcome.bytes,
-        budget: PROFILE_MAX_BYTES,
-        overBudget: outcome.overBudget,
-      },
-      diff: outcome.diff,
-    },
+    { ...receipt, diff: outcome.diff },
   )
+}
+
+function putProfileBack(context: ToolContext, home: string, before: ProfileOpSnapshot): string {
+  try {
+    restoreProfileSnapshot(home, before, context.now)
+  } catch (error) {
+    return (
+      "profile.md was written but the promotion could not be recorded in memory_ops, and putting profile.md back failed " +
+      `too: ${errorMessage(error)}`
+    )
+  }
+  return "profile.md was put back as it was: the promotion could not be recorded in memory_ops, so nothing changed"
 }
 
 function retireWithProposal(
@@ -478,7 +504,7 @@ function rejectTool(
   return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] }, proposalId)
 }
 
-function ledgerResult(ledger: Ledger, proposalId?: string, extra?: Record<string, unknown>): ToolResult {
+function ledgerResult(ledger: Ledger, proposalId?: string, extra?: PromotionNote): ToolResult {
   const output = {
     ok: ledger.rejected.length === 0,
     applied: ledger.applied,

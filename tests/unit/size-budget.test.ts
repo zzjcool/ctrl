@@ -89,7 +89,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/jobs/tools.ts::execute/guard", 88],
   ["src/tools/no-comments.ts::scanCode", 88],
   ["tests/unit/partial-bubble.test.ts::fakeNode", 88],
-  ["src/memory/sops.ts::distillSopsFromLessons", 86],
   ["src/server/server.ts::startServer", 84],
   ["src/memory/ask.ts::createAskTool", 83],
   ["tests/unit/timeline-stick-gap.test.ts::harness", 81],
@@ -98,8 +97,8 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
 export const GRANDFATHERED_FILE_TOTAL = 29753
-export const GRANDFATHERED_FUNCTION_ENTRIES = 50
-export const GRANDFATHERED_FUNCTION_TOTAL = 7688
+export const GRANDFATHERED_FUNCTION_ENTRIES = 49
+export const GRANDFATHERED_FUNCTION_TOTAL = 7602
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

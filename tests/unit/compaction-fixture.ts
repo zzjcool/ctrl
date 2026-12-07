@@ -102,14 +102,21 @@ export function failingLlm(message: string = "the model went away"): ScriptedLlm
   }
 }
 
-export function toolHarness(fixture: Fixture, batch: string[], now?: () => Date): ToolHarness {
+export function toolHarness(fixture: Fixture, batch: string[], now?: () => Date, stagingId?: () => string): ToolHarness {
   const index = createMemoryIndex({
     agentHome: fixture.home,
     eventsFile: path.join(fixture.home, "events.jsonl"),
     warn: () => undefined,
   })
   const state = createCompactionRunState("run-test", batch)
-  const tools = createCompactionTools({ db: fixture.db, index, state, home: fixture.home, ...(now === undefined ? {} : { now }) })
+  const tools = createCompactionTools({
+    db: fixture.db,
+    index,
+    state,
+    home: fixture.home,
+    ...(now === undefined ? {} : { now }),
+    ...(stagingId === undefined ? {} : { stagingId }),
+  })
   return { tools, state, index, close: () => index.close() }
 }
 
