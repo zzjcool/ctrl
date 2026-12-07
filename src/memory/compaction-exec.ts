@@ -20,6 +20,15 @@ import {
   type OpContext,
   type OpOutcome,
 } from "./compaction-ops.ts"
+import {
+  REJECT_EVIDENCE,
+  REJECT_INVENTED,
+  REJECT_OTHER,
+  REJECT_PROTECTED,
+  REJECT_VISIBILITY,
+  MemoryOpRejection,
+  rejectCodeOf,
+} from "./compaction-reject.ts"
 import { foldTags, opTargets, type CompactionOpRequest } from "./compaction-request.ts"
 import { memoryHash } from "./memory-text.ts"
 
@@ -68,8 +77,9 @@ export function applyCompactionOp(db: DatabaseSync, request: CompactionOpRequest
       after: [],
       accepted: false,
       rejectReason: reason,
+      rejectCode: rejectCodeOf(error),
     })
-    return { ok: false, targets, reason }
+    return { ok: false, targets, reason, code: rejectCodeOf(error) }
   }
 }
 
@@ -88,10 +98,12 @@ function runKeep(db: DatabaseSync, ids: readonly string[], ctx: OpContext): unde
 }
 
 function runRetire(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "retire" }>, ctx: OpContext): undefined {
-  if (request.evidence.length === 0) throw new Error("retire needs evidence")
+  if (request.evidence.length === 0) throw new MemoryOpRejection(REJECT_EVIDENCE, "retire needs evidence")
   for (const id of request.ids) {
     const row = requireRow(db, id, "retire")
-    if (row.kind === "decision") throw new Error(`memory ${id} is a decision: decisions are never retired`)
+    if (row.kind === "decision") {
+      throw new MemoryOpRejection(REJECT_PROTECTED, `memory ${id} is a decision: decisions are never retired`)
+    }
     transition(db, row, "retired", { reason: reasonOf("retire", request.evidence, ctx, request.note) }, ctx)
     unindexMemory(db, id)
   }
@@ -101,12 +113,14 @@ function runRetire(db: DatabaseSync, request: Extract<CompactionOpRequest, { op:
 function runEdge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "edge" }>, ctx: OpContext): undefined {
   const kind = cleanEdgeKind(request.kind) ?? DEFAULT_MEMORY_EDGE_KIND
   const written = addMemoryEdge(db, request.from, request.to, kind, ctx.now)
-  if (!written) throw new Error(`edge ${request.from} -${kind}-> ${request.to} already exists`)
+  if (!written) {
+    throw new MemoryOpRejection(REJECT_OTHER, `edge ${request.from} -${kind}-> ${request.to} already exists`)
+  }
   return undefined
 }
 
 function runSupersede(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "supersede" }>, ctx: OpContext): string {
-  if (request.evidence.length === 0) throw new Error("supersede needs evidence")
+  if (request.evidence.length === 0) throw new MemoryOpRejection(REJECT_EVIDENCE, "supersede needs evidence")
   const olds = loadActiveRows(db, request.olds, "supersede")
   const newId = newMemoryId(ctx.now)
   for (const row of olds) {
@@ -129,7 +143,7 @@ function runSupersede(db: DatabaseSync, request: Extract<CompactionOpRequest, { 
 }
 
 function runMerge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "merge" }>, ctx: OpContext): string | undefined {
-  if (request.ids.length < 2) throw new Error("merge needs at least two members")
+  if (request.ids.length < 2) throw new MemoryOpRejection(REJECT_OTHER, "merge needs at least two members")
   const rows = loadActiveRows(db, request.ids, "merge")
   const into = request.into?.trim() ?? ""
   if (into === "") return mergeIntoNewRow(db, rows, request, ctx)
@@ -170,7 +184,10 @@ function mergeIntoKeeper(
   ctx: OpContext,
 ): undefined {
   const keeper = getMemory(db, into)
-  if (keeper === undefined || !isActiveState(keeper.state)) throw new Error(`merge into ${into}: not an active memory`)
+  if (keeper === undefined) throw new MemoryOpRejection(REJECT_INVENTED, `merge into ${into}: not an active memory`)
+  if (!isActiveState(keeper.state)) {
+    throw new MemoryOpRejection(REJECT_VISIBILITY, `merge into ${into}: not an active memory`)
+  }
   const members = rows.some((row) => row.id === into) ? rows : [...rows, keeper]
   for (const row of members) {
     if (row.id === into) continue
@@ -206,8 +223,10 @@ function loadActiveRows(db: DatabaseSync, ids: readonly string[], op: string): M
   const rows: MemoryRow[] = []
   for (const id of ids) {
     const row = getMemory(db, id)
-    if (row === undefined) throw new Error(`${op} member ${id} does not exist`)
-    if (!isActiveState(row.state)) throw new Error(`${op} member ${id} is ${row.state}, not raw or live`)
+    if (row === undefined) throw new MemoryOpRejection(REJECT_INVENTED, `${op} member ${id} does not exist`)
+    if (!isActiveState(row.state)) {
+      throw new MemoryOpRejection(REJECT_VISIBILITY, `${op} member ${id} is ${row.state}, not raw or live`)
+    }
     rows.push(row)
   }
   return rows
@@ -215,8 +234,10 @@ function loadActiveRows(db: DatabaseSync, ids: readonly string[], op: string): M
 
 function requireRow(db: DatabaseSync, id: string, op: string): MemoryRow {
   const row = getMemory(db, id)
-  if (row === undefined) throw new Error(`${op} target ${id} does not exist`)
-  if (!isActiveState(row.state)) throw new Error(`${op} target ${id} is ${row.state}, not raw or live`)
+  if (row === undefined) throw new MemoryOpRejection(REJECT_INVENTED, `${op} target ${id} does not exist`)
+  if (!isActiveState(row.state)) {
+    throw new MemoryOpRejection(REJECT_VISIBILITY, `${op} target ${id} is ${row.state}, not raw or live`)
+  }
   return row
 }
 
@@ -286,7 +307,7 @@ function insertCompactedRow(db: DatabaseSync, input: InsertCompactedRowInput): v
 
 function requireOneChange(result: { changes?: number | bigint }, row: MemoryRow, what: string): void {
   if (Number(result.changes) === 1) return
-  throw new Error(`memory ${row.id} changed while the ${what} ran (expected state ${row.state})`)
+  throw new MemoryOpRejection(REJECT_OTHER, `memory ${row.id} changed while the ${what} ran (expected state ${row.state})`)
 }
 
 interface OpReason {

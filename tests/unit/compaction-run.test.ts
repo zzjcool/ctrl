@@ -206,6 +206,8 @@ function assertRunRow(fixture: ReturnType<typeof newFixture>, summary: Compactio
   assert.equal(Number(row.ops_accepted), summary.opsAccepted)
   assert.equal(Number(row.ops_rejected), summary.opsRejected)
   assert.equal(Number(row.digested), summary.digested)
+  assert.equal(Number(row.hallucinated), summary.hallucinated, "the run row keeps the invented id count, not just the summary")
+  assert.equal(Number(row.hallucinated), 3)
   assert.equal(Number(row.tokens_in), summary.tokensIn)
   assert.equal(Number(row.tokens_out), summary.tokensOut)
   assert.equal(row.stopped, "no-progress")

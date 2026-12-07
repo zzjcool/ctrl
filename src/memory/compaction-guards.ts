@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { REJECT_EVIDENCE, REJECT_INVENTED, REJECT_VISIBILITY, problem, type CodedProblem } from "./compaction-reject.ts"
 import { isRecord } from "./events.ts"
 import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
 import { asString, parseStringList } from "./values.ts"
@@ -179,17 +180,17 @@ export function missingMemoryIds(db: DatabaseSync, ids: readonly string[]): stri
   return ids.filter((id) => memoryState(db, id) === undefined)
 }
 
-export function visibilityProblems(db: DatabaseSync, scope: CompactionScope, ids: readonly string[]): string[] {
+export function visibilityIssues(db: DatabaseSync, scope: CompactionScope, ids: readonly string[]): CodedProblem[] {
   const visible = compactionScopeIds(scope)
-  const problems: string[] = []
+  const problems: CodedProblem[] = []
   for (const id of ids) {
     if (!visible.has(id)) {
-      problems.push(`${id} is neither in this batch nor recalled this round`)
+      problems.push(problem(REJECT_VISIBILITY, `${id} is neither in this batch nor recalled this round`))
       continue
     }
     const state = memoryState(db, id)
-    if (state === undefined) problems.push(`${id} does not exist`)
-    else if (!isActiveState(state)) problems.push(`${id} is ${state}, not raw or live`)
+    if (state === undefined) problems.push(problem(REJECT_INVENTED, `${id} does not exist`))
+    else if (!isActiveState(state)) problems.push(problem(REJECT_VISIBILITY, `${id} is ${state}, not raw or live`))
   }
   return problems
 }
@@ -221,21 +222,29 @@ export function protectionReason(db: DatabaseSync, row: MemoryRow): string | und
   return `keeper of ${keeperId}`
 }
 
+export function evidenceIssues(
+  db: DatabaseSync,
+  evidence: readonly string[],
+  mustPointAt: readonly string[] | undefined,
+): CodedProblem[] {
+  if (evidence.length === 0) return [problem(REJECT_EVIDENCE, "evidence is required")]
+  const problems: CodedProblem[] = []
+  for (const id of evidence) {
+    if (mustPointAt !== undefined && !mustPointAt.includes(id)) {
+      problems.push(problem(REJECT_EVIDENCE, `evidence ${id} is not one of the targets (${mustPointAt.join(", ")})`))
+      continue
+    }
+    if (memoryState(db, id) === undefined) problems.push(problem(REJECT_INVENTED, `evidence ${id} does not exist`))
+  }
+  return problems
+}
+
 export function evidenceProblems(
   db: DatabaseSync,
   evidence: readonly string[],
   mustPointAt: readonly string[] | undefined,
 ): string[] {
-  if (evidence.length === 0) return ["evidence is required"]
-  const problems: string[] = []
-  for (const id of evidence) {
-    if (mustPointAt !== undefined && !mustPointAt.includes(id)) {
-      problems.push(`evidence ${id} is not one of the targets (${mustPointAt.join(", ")})`)
-      continue
-    }
-    if (memoryState(db, id) === undefined) problems.push(`evidence ${id} does not exist`)
-  }
-  return problems
+  return evidenceIssues(db, evidence, mustPointAt).map((entry) => entry.text)
 }
 
 function oneLine(text: string): string {

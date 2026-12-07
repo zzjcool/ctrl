@@ -1,5 +1,5 @@
 import { els } from "./store.js"
-import { el } from "./web-utils.js"
+import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import {
@@ -74,15 +74,9 @@ const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "sto
 
 const observeView = { data: null, loaded: false, error: false }
 
-function fill(node, rows) {
-  if (!node) return
-  node.replaceChildren(...rows)
-}
-
 function metricCell(name, value) {
   return statCard({ label: name, value, inline: true })
 }
-
 
 function reasonOf(value) {
   return value === null ? "" : REASON_NAMES[value] ?? value

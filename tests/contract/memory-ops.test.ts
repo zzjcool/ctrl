@@ -1,52 +1,14 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
+import { auditMemoryOp, newCompactionOpId } from "../../src/memory/compaction-ops.ts"
 import { memoryDbPath, openMemoryDb, writeMeta } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-
-interface Reply {
-  status: number
-  text: string
-  json: any
-  headers: Record<string, string | string[] | undefined>
-}
-
-function request(port: number, method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return new Promise<Reply>((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body)
-    const req = httpRequest(
-      {
-        host: "127.0.0.1",
-        port,
-        method,
-        path: requestPath,
-        headers: payload === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
-      },
-      (response) => {
-        const chunks: Buffer[] = []
-        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8")
-          let json: unknown
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = undefined
-          }
-          resolve({ status: response.statusCode ?? 0, text, json, headers: response.headers })
-        })
-      },
-    )
-    req.on("error", reject)
-    if (payload !== undefined) req.write(payload)
-    req.end()
-  })
-}
+import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
 
 const AGENT = "memory-ops"
 
@@ -84,8 +46,8 @@ function memoryState(id: string): string {
   return withDb((db) => String(db.prepare("SELECT state FROM memories WHERE id = ?").get(id)?.state ?? "missing"))
 }
 
-function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return request(running.port, method, requestPath, body)
+function api(method: string, requestPath: string, body?: unknown): Promise<GatewayReply> {
+  return apiRequest(running.port, method, requestPath, body)
 }
 
 before(async () => {
@@ -230,4 +192,100 @@ test("an op older than the rows memory_ops keeps is refused instead of pretendin
   assert.equal(refused.status, 404, refused.text)
   assert.match(String(refused.json.error), /older than the 500 rows memory_ops keeps/u)
   assert.match(String(refused.json.error), /trimmed away/u)
+})
+
+const OP_KEYS = [
+  "accepted",
+  "actor",
+  "at",
+  "createdId",
+  "id",
+  "op",
+  "rejectReason",
+  "rollbackable",
+  "rolledBackAt",
+  "runId",
+  "targets",
+]
+
+const SECRET_TEXT = "the op history secret row keeps its text on the server"
+
+function auditHistoryRow(target: string, offset: number, accepted: boolean): string {
+  const opId = newCompactionOpId(new Date(NOW.getTime() + offset))
+  withDb((db) => {
+    auditMemoryOp(db, {
+      id: opId,
+      at: new Date(NOW.getTime() + offset).toISOString(),
+      op: "keep",
+      actor: "compactor",
+      targets: [target],
+      before: [],
+      after: [],
+      accepted,
+      ...(accepted ? {} : { rejectReason: "not unprocessed raw of this batch", rejectCode: "visibility" as never }),
+    })
+  })
+  return opId
+}
+
+test("the ops of a row are newest first, carry no text or snapshots, and honour a bounded limit", async () => {
+  const id = seedRaw(SECRET_TEXT)
+  const oldest = auditHistoryRow(id, 0, true)
+  const middle = auditHistoryRow(id, 1000, false)
+  const newest = auditHistoryRow(id, 2000, true)
+
+  const all = await api("GET", `/api/memories/${id}/ops`)
+  assert.equal(all.status, 200, all.text)
+  assert.deepEqual(all.json.ops.map((op: any) => op.id), [newest, middle, oldest], "the newest op leads")
+  for (const op of all.json.ops) {
+    assert.deepEqual(Object.keys(op).sort(), OP_KEYS, "the op view carries exactly its own fields")
+    assert.equal("before" in op, false, "the before snapshot never leaves the server")
+    assert.equal("after" in op, false, "the after snapshot never leaves the server")
+    assert.equal("text" in op, false, "the retired text never leaves the server")
+    assert.equal(JSON.stringify(op).includes(SECRET_TEXT.slice(0, 30)), false, "and nothing smuggles the text in another field")
+  }
+
+  const two = await api("GET", `/api/memories/${id}/ops?limit=2`)
+  assert.equal(two.status, 200, two.text)
+  assert.equal(two.json.count, 2)
+  assert.deepEqual(two.json.ops.map((op: any) => op.id), [newest, middle], "the limit cuts from the oldest end")
+
+  const capped = await api("GET", `/api/memories/${id}/ops?limit=50`)
+  assert.equal(capped.status, 200, `the documented maximum is accepted: ${capped.text}`)
+  for (const bad of ["0", "51", "abc", "2.5", "-1"]) {
+    const refused = await api("GET", `/api/memories/${id}/ops?limit=${bad}`)
+    assert.equal(refused.status, 400, `limit=${bad} must be refused`)
+    assert.match(String(refused.json.error), /limit must be an integer between 1 and 50/u)
+  }
+})
+
+test("a row a merge created lists the op that made it, and rolling that op back removes it", async () => {
+  const first = seedRaw("deploy runs npm run deploy from /srv/app on port 8080")
+  const second = seedRaw("deploy uses npm run deploy inside /srv/app, port 8080")
+  const createdId = withDb((db) => {
+    const applied = applyCompactionOp(
+      db,
+      { op: "merge", ids: [first, second], text: "deploy runs npm run deploy from /srv/app on port 8080" },
+      { actor: "compactor", now: NOW },
+    )
+    assert.equal(applied.ok, true)
+    return applied.ok ? applied.createdId ?? "" : ""
+  })
+  assert.notEqual(createdId, "")
+  const history = await api("GET", `/api/memories/${createdId}/ops`)
+  assert.equal(history.status, 200, history.text)
+  assert.equal(history.json.count, 1, "the new row lists the op that created it, not an empty history")
+  const created = history.json.ops[0]
+  assert.equal(created.op, "merge")
+  assert.equal(created.createdId, createdId)
+  assert.equal(created.rollbackable, true, "and that op is the one that can undo the creation")
+  assert.deepEqual(created.targets, [first, second])
+
+  const rolled = await api("POST", `/api/memory-ops/${created.id}/rollback`)
+  assert.equal(rolled.status, 200, rolled.text)
+  assert.deepEqual(rolled.json.rollback.deleted, [createdId])
+  assert.equal(memoryState(first), "raw")
+  assert.equal(memoryState(second), "raw")
+  const gone = await api("GET", `/api/memories/${createdId}/ops`)
+  assert.equal(gone.status, 404, gone.text)
 })

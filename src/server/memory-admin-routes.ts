@@ -9,10 +9,16 @@ import {
   rejectMemoryProposal,
 } from "../memory/compaction-proposals.ts"
 import type { MemoryProposal, MemoryProposalStatus } from "../memory/compaction-proposals.ts"
+import { pendingProposalCount } from "../memory/compaction-status.ts"
 import { rollbackCompactionOps } from "../memory/compaction-rollback.ts"
 import type { RollbackSummary } from "../memory/compaction-rollback.ts"
 import { getMemory } from "../memory/memories.ts"
-import { listMemoryOpsForTarget, readOpRollbackState } from "../memory/memory-op-history.ts"
+import {
+  MEMORY_OP_HISTORY_LIMIT,
+  MEMORY_OP_HISTORY_MAX,
+  listMemoryOpsForTarget,
+  readOpRollbackState,
+} from "../memory/memory-op-history.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -34,17 +40,17 @@ export async function handleMemoryAdminRoutes(
 ): Promise<void> {
   const db = memoryDb(ctx)
   if (segments[1] === "memory-proposals") {
-    await handleProposalRoutes(request, response, db, url, method, segments)
+    await handleMemoryProposalRoutes(request, response, db, url, method, segments)
     return
   }
   if (segments[1] === "memory-ops") {
     await handleOpRollback(request, response, db, ctx, method, segments)
     return
   }
-  await handleOpHistory(response, db, method, segments)
+  await handleOpHistory(response, db, url, method, segments)
 }
 
-async function handleProposalRoutes(
+async function handleMemoryProposalRoutes(
   request: IncomingMessage,
   response: ServerResponse,
   db: DatabaseSync,
@@ -64,7 +70,7 @@ async function handleProposalRoutes(
   }
   if (!ID_PATTERN.test(id)) throw new HttpError(400, "invalid memory proposal id")
   if (action !== "approve" && action !== "reject") {
-    methodNotAllowed(response, method, ["POST"])
+    notFound(response)
     return
   }
   if (method !== "POST") {
@@ -85,8 +91,7 @@ function handleProposalList(response: ServerResponse, db: DatabaseSync, url: URL
   }
   const status = statusParam(url)
   const proposals = listMemoryProposals(db, status)
-  const pending = listMemoryProposals(db, "pending").length
-  sendJson(response, 200, { proposals: proposals.map(proposalView), count: proposals.length, pending })
+  sendJson(response, 200, { proposals: proposals.map(proposalView), count: proposals.length, pending: pendingProposalCount(db) })
 }
 
 function statusParam(url: URL): MemoryProposalStatus | undefined {
@@ -129,11 +134,22 @@ async function rejectRoute(request: IncomingMessage, response: ServerResponse, d
   const existing = getMemoryProposal(db, id)
   if (existing === undefined) throw new HttpError(404, `no memory proposal ${id}`)
   if (existing.status !== "pending") {
-    throw new HttpError(409, `memory proposal ${id} is already ${existing.status}: only a pending proposal can be rejected`)
+    sendJson(response, 200, {
+      proposal: proposalView(existing),
+      result: null,
+      paste: proposalPaste(existing),
+      alreadyDecided: true,
+    })
+    return
   }
   const decided = rejectMemoryProposal(db, id, note, new Date())
   if (decided === undefined) throw new HttpError(409, `memory proposal ${id} changed while it was being rejected`)
-  sendJson(response, 200, { proposal: proposalView(decided) })
+  sendJson(response, 200, {
+    proposal: proposalView(decided),
+    result: null,
+    paste: proposalPaste(decided),
+    alreadyDecided: false,
+  })
 }
 
 async function handleOpRollback(
@@ -166,10 +182,28 @@ async function handleOpRollback(
   if (summary.replayed === 0) {
     throw new HttpError(409, summary.reason ?? `nothing was replayed for op ${opId}`)
   }
+  if (!summary.ok) {
+    sendJson(response, 500, {
+      error: summary.reason ?? `the rollback of op ${opId} only half finished`,
+      rollback: rollbackView(opId, summary),
+    })
+    return
+  }
   sendJson(response, 200, { rollback: rollbackView(opId, summary) })
 }
 
-function handleOpHistory(response: ServerResponse, db: DatabaseSync, method: string, segments: string[]): void {
+function historyLimit(url: URL): number {
+  const raw = (url.searchParams.get("limit") ?? "").trim()
+  if (raw === "") return MEMORY_OP_HISTORY_LIMIT
+  if (!/^\d+$/u.test(raw)) throw new HttpError(400, `limit must be an integer between 1 and ${MEMORY_OP_HISTORY_MAX}`)
+  const parsed = Number.parseInt(raw, 10)
+  if (parsed < 1 || parsed > MEMORY_OP_HISTORY_MAX) {
+    throw new HttpError(400, `limit must be an integer between 1 and ${MEMORY_OP_HISTORY_MAX}`)
+  }
+  return parsed
+}
+
+function handleOpHistory(response: ServerResponse, db: DatabaseSync, url: URL, method: string, segments: string[]): void {
   const id = segments[2]
   if (segments[3] !== "ops" || segments[4] !== undefined || id === undefined) {
     notFound(response)
@@ -181,7 +215,7 @@ function handleOpHistory(response: ServerResponse, db: DatabaseSync, method: str
   }
   if (!ID_PATTERN.test(id)) throw new HttpError(400, "invalid memory id")
   if (getMemory(db, id) === undefined) throw new HttpError(404, `no memory ${id}`)
-  const ops = listMemoryOpsForTarget(db, id)
+  const ops = listMemoryOpsForTarget(db, id, historyLimit(url))
   sendJson(response, 200, { id, ops, count: ops.length })
 }
 

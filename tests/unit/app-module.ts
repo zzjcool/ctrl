@@ -68,8 +68,43 @@ function realClassList(element: FakeElement): FakeClassList {
   }
 }
 
-function isElement(node: unknown): node is FakeElement {
+export class FakeNode {}
+
+export function isElement(node: unknown): node is FakeElement {
   return Boolean(node) && typeof node === "object" && typeof (node as FakeElement).className === "string"
+}
+
+export function flatText(value: unknown): string {
+  if (!isElement(value)) return ""
+  const parts = [typeof value.textContent === "string" ? value.textContent : ""]
+  for (const child of Array.isArray(value.children) ? value.children : []) parts.push(flatText(child))
+  return parts.filter((part) => part !== "").join(" ").trim()
+}
+
+function matchesSimple(node: FakeElement, selector: string): boolean {
+  const pieces = selector.split(".")
+  const tag = pieces[0]
+  if (tag !== "" && node.tagName.toLowerCase() !== tag.toLowerCase()) return false
+  const names = node.className.split(/\s+/)
+  for (const name of pieces.slice(1)) if (!names.includes(name)) return false
+  return true
+}
+
+function closestOf(node: FakeElement, selector: string): FakeElement | null {
+  let current: FakeElement | null = node
+  while (current !== null) {
+    if (matchesSelector(current, selector)) return current
+    current = current.parentElement
+  }
+  return null
+}
+
+function matchesSelector(node: FakeElement, selector: string): boolean {
+  return selector
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .some((part) => matchesSimple(node, part))
 }
 
 function matchClass(node: FakeElement, selector: string): boolean {
@@ -88,7 +123,7 @@ function findClass(node: FakeElement, selector: string): FakeElement | null {
 }
 
 export function fakeElement(id: string, tagName = "div"): FakeElement {
-  const element: FakeElement = {
+  const element: FakeElement = Object.assign(Object.create(FakeNode.prototype), {
     id,
     tagName: tagName.toUpperCase(),
     className: "",
@@ -185,15 +220,15 @@ export function fakeElement(id: string, tagName = "div"): FakeElement {
     scrollIntoView: () => undefined,
     getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0, width: 0, left: 0, right: 0 }),
     cloneNode: () => fakeElement(id, tagName),
-    matches: () => false,
+    matches: (selector: string) => matchesSelector(element, selector),
     contains: () => false,
-    closest: () => null,
+    closest: (selector: string) => closestOf(element, selector),
     firstElementChild: null,
     lastElementChild: null,
     childElementCount: 0,
     nextElementSibling: null,
     parentElement: null,
-  }
+  }) as FakeElement
   element.classList = realClassList(element)
   Object.defineProperty(element, "childElementCount", {
     get: () => element.children.filter(isElement).length,
@@ -545,6 +580,7 @@ let pending: Promise<Record<string, any>> | null = null
 export async function loadApp(): Promise<Record<string, any>> {
   if (pending) return pending
   installFakeDom()
+  ;(globalThis as unknown as Record<string, unknown>).Element = FakeNode
   const target = new URL("../../src/web/public/app.js", import.meta.url).href
   pending = import(target).then((module: { __testOnly?: Record<string, any> }) => {
     const exported = module.__testOnly

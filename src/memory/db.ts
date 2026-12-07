@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS memory_ops (
   after TEXT,
   accepted INTEGER NOT NULL DEFAULT 1,
   reject_reason TEXT,
+  reject_code TEXT,
   proposal_id TEXT
 );
 
@@ -447,6 +448,7 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
 export function ensureMemoryOpsTable(db: DatabaseSync): void {
   db.exec(MEMORY_OPS_DDL)
   ensureColumn(db, "memory_ops", "proposal_id", "TEXT")
+  ensureColumn(db, "memory_ops", "reject_code", "TEXT")
 }
 
 export function ensureCompactionRunsTable(db: DatabaseSync): void {

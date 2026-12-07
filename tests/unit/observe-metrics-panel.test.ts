@@ -1,20 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, loadApp, reply, resetRequests, respondWith } from "./app-module.ts"
+import { element, flatText, loadApp, reply, resetRequests, respondWith } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
-
-function isElement(value: unknown): value is FakeElement {
-  return Boolean(value) && typeof value === "object" && typeof (value as FakeElement).className === "string"
-}
-
-function flat(value: unknown): string {
-  if (!isElement(value)) return ""
-  const parts = [typeof value.textContent === "string" ? value.textContent : ""]
-  for (const child of Array.isArray(value.children) ? value.children : []) parts.push(flat(child))
-  return parts.filter((part) => part !== "").join(" ").trim()
-}
 
 function ring(): FakeElement {
   const found = element("observe-ring")
@@ -23,20 +12,22 @@ function ring(): FakeElement {
 }
 
 function ringText(): string {
-  return flat(ring())
+  return flatText(ring())
 }
 
 function sayLines(): FakeElement[] {
   return ring().querySelectorAll(".observe-say") as FakeElement[]
 }
 
-function metrics(overrides: Record<string, any> = {}): Record<string, any> {
+type Json = Record<string, unknown>
+
+function metrics(overrides: Json = {}): Json {
   return {
     raw: { count: 3, chars: 300, oldestAt: "2026-05-01T03:30:00.000Z", oldestAgeMs: 10_800_000 },
     live: { count: 7, chars: 700 },
     ratio: { value: 0.7, numerator: 700, denominator: 1000, definition: "liveChars / (rawChars + liveChars)" },
-    rejected: { visibility: 2, anchors: 1, inventedIds: 4 },
-    rollbacks: { total: 3, human: 2, agent: 1 },
+    rejected: { visibility: 2, anchors: 1, evidence: 3, protected: 1, other: 0, invented: 5, inventedIds: 4 },
+    rollbacks: { total: 3, human: 2, agent: 1, other: 0 },
     runs: {
       count: 2,
       recent: [
@@ -45,11 +36,12 @@ function metrics(overrides: Record<string, any> = {}): Record<string, any> {
       ],
       totals: { runs: 2, rounds: 4, opsAccepted: 6, opsRejected: 2, digested: 5, hallucinated: 1, charsIn: 1400, charsOut: 1200, tokensIn: 1800, tokensOut: 400 },
     },
+    window: { memoryOps: 500, compactionRuns: 200, opsTrimmed: 10 },
     ...overrides,
   }
 }
 
-function payload(metricBlock: Record<string, any> | null): Record<string, unknown> {
+function payload(metricBlock: Json | null): Json {
   return {
     generatedAt: "2026-05-01T06:30:00.000Z",
     days: 7,
@@ -70,7 +62,7 @@ function payload(metricBlock: Record<string, any> | null): Record<string, unknow
   }
 }
 
-async function paint(metricBlock: Record<string, any> | null): Promise<void> {
+async function paint(metricBlock: Json | null): Promise<void> {
   respondWith(() => reply(payload(metricBlock)))
   resetRequests()
   assert.equal(await app.refreshObserve(), true)
@@ -87,12 +79,20 @@ test("the panel states the backlog, the ratio and its two numbers", async () => 
   assert.match(text, /待批提案 2/u, "the compaction line counts the pending proposals")
 })
 
-test("the panel names hallucinated ids, the rejections behind them and the rollbacks", async () => {
+test("the ratio line explains its formula instead of hiding the definition in the payload", async () => {
+  await paint(metrics())
+  const ratioLine = sayLines().find((line) => flatText(line).includes("压缩比"))
+  assert.ok(ratioLine !== undefined, "the panel paints a ratio line")
+  const first = (ratioLine.children ?? [])[0] as FakeElement | undefined
+  assert.equal(first?.title, "liveChars / (rawChars + liveChars)")
+})
+
+test("the panel names the reject code split, the hallucinated ids behind them and the rollbacks", async () => {
   await paint(metrics())
   const text = ringText()
-  assert.match(text, /幻觉 id 4/u)
-  assert.match(text, /可见集\/锚点拒绝 2 \/ 1 op/u)
-  assert.match(text, /回滚 3（人工 2 · agent 1）/u)
+  assert.match(text, /拒绝 op（可见集 \/ 锚点 \/ 证据 \/ 受保护 \/ 其它） 2 \/ 1 \/ 3 \/ 1 \/ 0/u)
+  assert.match(text, /幻觉 id 4 个（5 op）/u)
+  assert.match(text, /回滚 3（人工 2 · agent 1 · 其它 0）/u)
 })
 
 test("the panel shows the newest run and the totals in the same line shape", async () => {
@@ -106,18 +106,28 @@ test("the panel shows the newest run and the totals in the same line shape", asy
   assert.match(text, /幻觉 id 1/u)
 })
 
+test("the panel says the metrics cover a trimmed window and how many runs it has seen", async () => {
+  await paint(metrics())
+  const text = ringText()
+  assert.match(text, /指标窗口 最近 500 条操作内 · 最近 200 轮压缩内/u)
+  assert.match(text, /已裁掉 10 条更老操作（不计入）/u)
+  assert.match(text, /压缩历史 2 轮（明细画最近一轮）/u)
+})
+
 test("a library that never compacted says so, and a zero live share is a dash", async () => {
   await paint(
     metrics({
       ratio: { value: null, numerator: 0, denominator: 0, definition: "liveChars / (rawChars + liveChars)" },
-      rollbacks: { total: 0, human: 0, agent: 0 },
+      rollbacks: { total: 0, human: 0, agent: 0, other: 0 },
       runs: { count: 0, recent: [], totals: { runs: 0, rounds: 0, opsAccepted: 0, opsRejected: 0, digested: 0, hallucinated: 0, charsIn: 0, charsOut: 0, tokensIn: 0, tokensOut: 0 } },
+      window: { memoryOps: 500, compactionRuns: 200, opsTrimmed: 0 },
     }),
   )
   const text = ringText()
   assert.match(text, /还没有跑过压缩/u)
   assert.match(text, /压缩比 —/u, "no live and no raw characters has no ratio to paint")
-  assert.match(text, /回滚 0（人工 0 · agent 0）/u)
+  assert.match(text, /回滚 0（人工 0 · agent 0 · 其它 0）/u)
+  assert.match(text, /压缩历史 0 轮/u)
 })
 
 test("a reply without metrics adds no metric line, so an older server still paints", async () => {
@@ -130,10 +140,20 @@ test("a reply without metrics adds no metric line, so an older server still pain
 
 test("the cleaner keeps one frozen shape for the metrics block and drops half a block", () => {
   const cleaned = app.readObserve(payload(metrics()))
-  assert.deepEqual(Object.keys(cleaned.memory.metrics).sort(), ["live", "ratio", "raw", "rejected", "rollbacks", "runs"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics).sort(), ["live", "ratio", "raw", "rejected", "rollbacks", "runs", "window"])
   assert.deepEqual(Object.keys(cleaned.memory.metrics.raw).sort(), ["chars", "count", "oldestAgeMs", "oldestAt"])
   assert.deepEqual(Object.keys(cleaned.memory.metrics.ratio).sort(), ["definition", "denominator", "numerator", "value"])
-  assert.deepEqual(Object.keys(cleaned.memory.metrics.rollbacks).sort(), ["agent", "human", "total"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.rejected).sort(), [
+    "anchors",
+    "evidence",
+    "invented",
+    "inventedIds",
+    "other",
+    "protected",
+    "visibility",
+  ])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.rollbacks).sort(), ["agent", "human", "other", "total"])
+  assert.deepEqual(Object.keys(cleaned.memory.metrics.window).sort(), ["compactionRuns", "memoryOps", "opsTrimmed"])
   assert.deepEqual(Object.keys(cleaned.memory.metrics.runs).sort(), ["count", "recent", "totals"])
   assert.deepEqual(Object.keys(cleaned.memory.metrics.runs.recent[0]).sort(), [
     "charsIn",
@@ -151,9 +171,17 @@ test("the cleaner keeps one frozen shape for the metrics block and drops half a 
     "tokensOut",
   ])
   assert.equal(cleaned.memory.metrics.ratio.value, 0.7)
+  assert.equal(cleaned.memory.metrics.window.opsTrimmed, 10)
   assert.equal(cleaned.memory.compaction.pendingProposals, 2, "the pending proposal count survives the cleaner")
   const half = app.readObserve(payload({ raw: { count: 1, chars: 1 }, live: null }))
   assert.equal(half.memory.metrics, null, "a half block is no block: the panel paints nothing rather than zeros")
+  const withoutWindow = app.readObserve(
+    payload({
+      ...metrics(),
+      window: undefined,
+    }),
+  )
+  assert.equal(withoutWindow.memory.metrics, null, "a metrics block with no window cannot be painted as if the window were everything")
   const noMetrics = app.readObserve(payload(null))
   assert.equal(noMetrics.memory.metrics, null)
 })

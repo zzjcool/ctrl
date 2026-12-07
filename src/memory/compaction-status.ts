@@ -26,7 +26,7 @@ export interface CompactionStatusView {
   failures: number
   needsAttention: boolean
   retryAfter: string | null
-  pendingProposals: number
+  pendingProposals: number | null
   last: CompactionRunView | null
 }
 
@@ -110,12 +110,12 @@ export function readCompactionStatus(db: DatabaseSync, now: Date = new Date()): 
   }
 }
 
-export function pendingProposalCount(db: DatabaseSync): number {
+export function pendingProposalCount(db: DatabaseSync): number | null {
   try {
     const row = db.prepare("SELECT count(*) AS n FROM memory_proposals WHERE status = 'pending'").get()
-    return isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : 0
+    return isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : null
   } catch {
-    return 0
+    return null
   }
 }
 
@@ -126,7 +126,7 @@ export function emptyCompactionStatus(): CompactionStatusView {
     failures: 0,
     needsAttention: false,
     retryAfter: null,
-    pendingProposals: 0,
+    pendingProposals: null,
     last: null,
   }
 }

@@ -125,6 +125,8 @@ interface MemoryRowRead {
   importance: number | null
   state: string
   pinned: boolean
+  intoId?: string
+  reason?: Record<string, unknown>
 }
 
 function readMemoriesHarness(): (payload: unknown) => MemoryRowRead[] | null {
@@ -223,6 +225,26 @@ test("a memory row arrives with its state and its pin, and a terse reply gets th
   assert.equal(rows?.[0].text, "钉住的约束", "the text arrives trimmed")
   assert.equal(rows?.[1].kind, "note", "a row with no kind still gets one")
   assert.equal(rows?.[1].importance, null, "a missing importance is not a number the row can print")
+})
+
+test("a memory row keeps its destination and its reason, and drops the shapes the drawer cannot print", () => {
+  const read = readMemoriesHarness()
+  const rows = read({
+    memories: [
+      { id: "mem-1", text: "已合并的一条", state: "merged", intoId: "mem-new", reason: { op: "merge", evidence: ["a"], note: "folded" } },
+      { id: "mem-2", text: "空白去向", intoId: "   ", reason: null },
+      { id: "mem-3", text: "脏形状", intoId: 42, reason: "supersede" },
+      { id: "mem-4", text: "数组不是理由", intoId: { id: "mem-new" }, reason: ["op", "merge"] },
+    ],
+  })
+  assert.deepEqual(rows?.[0].intoId, "mem-new", "a merged row says where it went")
+  assert.deepEqual(rows?.[0].reason, { op: "merge", evidence: ["a"], note: "folded" }, "and keeps the reason object whole")
+  assert.equal(rows?.[1].intoId, undefined, "a blank destination is no destination")
+  assert.equal(rows?.[1].reason, undefined, "a null reason is no reason")
+  assert.equal(rows?.[2].intoId, undefined, "a number is not an id")
+  assert.equal(rows?.[2].reason, undefined, "a string is not a reason object")
+  assert.equal(rows?.[3].intoId, undefined)
+  assert.equal(rows?.[3].reason, undefined, "an array is not a reason object")
 })
 
 test("a reply that carries no memories list is not an empty drawer", () => {

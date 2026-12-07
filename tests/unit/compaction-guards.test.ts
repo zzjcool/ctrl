@@ -9,7 +9,7 @@ import {
   pendingBatchIds,
   pendingProposalTargets,
   protectionReason,
-  visibilityProblems,
+  visibilityIssues,
   type CompactionScope,
 } from "../../src/memory/compaction-guards.ts"
 import { selectMemoryBatch } from "../../src/memory/compaction.ts"
@@ -21,6 +21,7 @@ const RETRY_TEXT = "npm run typecheck failed 3 times after the merge in src/memo
 function scopeOf(batch: string[], recall: string[] = [], created: string[] = []): CompactionScope {
   return { batch, recall: new Set(recall), created }
 }
+
 
 test("anchor tokens carry the numbers, paths and command lines a memory would lose if abstracted", () => {
   const anchors = anchorTokens(RETRY_TEXT)
@@ -81,13 +82,16 @@ test("visibility accepts this batch, this round's recall hits and rows this run 
     const seeded = seedTexts(fixture, ["a batch row", "a recalled row", "a created row", "an invisible row"])
     const [batchId, recalledId, createdId, invisibleId] = seeded.ids as [string, string, string, string]
     const scope = scopeOf([batchId], [recalledId], [createdId])
-    assert.deepEqual(visibilityProblems(fixture.db, scope, [batchId, recalledId, createdId]), [])
-    assert.deepEqual(visibilityProblems(fixture.db, scope, [invisibleId]), [
-      `${invisibleId} is neither in this batch nor recalled this round`,
+    assert.deepEqual(visibilityIssues(fixture.db, scope, [batchId, recalledId, createdId]), [])
+    assert.deepEqual(visibilityIssues(fixture.db, scope, [invisibleId]), [
+      { code: "visibility", text: `${invisibleId} is neither in this batch nor recalled this round` },
     ])
-    assert.deepEqual(visibilityProblems(fixture.db, scope, ["mem-does-not-exist"]), [
-      "mem-does-not-exist is neither in this batch nor recalled this round",
+    assert.deepEqual(visibilityIssues(fixture.db, scope, ["mem-does-not-exist"]), [
+      { code: "visibility", text: "mem-does-not-exist is neither in this batch nor recalled this round" },
     ])
+    assert.deepEqual(visibilityIssues(fixture.db, scopeOf([batchId, "mem-vanished"]), ["mem-vanished"]), [
+      { code: "invented", text: "mem-vanished does not exist" },
+    ], "a scoped id with no row is an invented id, not a visibility problem")
   } finally {
     closeFixture(fixture)
   }
@@ -99,7 +103,9 @@ test("visibility refuses a rolled-up row even when it is visible, and names its 
     const seeded = seedTexts(fixture, ["already merged away"])
     const id = seeded.ids[0] as string
     setMemoryState(fixture.db, id, "merged", { intoId: "mem-keeper" })
-    assert.deepEqual(visibilityProblems(fixture.db, scopeOf([id]), [id]), [`${id} is merged, not raw or live`])
+    assert.deepEqual(visibilityIssues(fixture.db, scopeOf([id]), [id]), [
+      { code: "visibility", text: `${id} is merged, not raw or live` },
+    ])
     assert.deepEqual(missingMemoryIds(fixture.db, [id, "mem-ghost"]), ["mem-ghost"])
   } finally {
     closeFixture(fixture)

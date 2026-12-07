@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, ensureCompactionRunsTable, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { addMemory, countMemories, getMemory } from "../../src/memory/memories.ts"
 
 const dirs: string[] = []
@@ -167,6 +167,7 @@ function assertOpLedgers(db: DatabaseSync): void {
     "after",
     "accepted",
     "reject_reason",
+    "reject_code",
     "proposal_id",
   ])
   assert.deepEqual(columns(db, "compaction_runs"), [
@@ -299,6 +300,27 @@ test("an older ledger gains proposal_id and pending_at_start without a rebuild",
     assert.equal(row?.proposal_id, "mprop-x")
   } finally {
     second.close()
+  }
+})
+
+test("a compaction_runs table from before the hallucinated column gains it once, and a second open keeps its rows", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("ALTER TABLE compaction_runs DROP COLUMN hallucinated")
+    assert.equal(columns(db, "compaction_runs").includes("hallucinated"), false, "the old table really lacked the column")
+    ensureCompactionRunsTable(db)
+    assert.equal(columns(db, "compaction_runs").includes("hallucinated"), true, "the column is added by the idempotent open")
+    db.prepare("INSERT INTO compaction_runs(id, started_at, hallucinated) VALUES ('run-null', '2026-12-08T10:00:00.000Z', NULL)").run()
+    ensureCompactionRunsTable(db)
+    const row = db.prepare("SELECT hallucinated FROM compaction_runs WHERE id = 'run-null'").get()
+    assert.equal(row?.hallucinated, null, "a second open neither fails nor rewrites the row")
+    assert.deepEqual(
+      columns(db, "compaction_runs").filter((name) => name === "hallucinated"),
+      ["hallucinated"],
+      "the column is added once",
+    )
+  } finally {
+    db.close()
   }
 })
 

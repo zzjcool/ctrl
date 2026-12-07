@@ -4,7 +4,26 @@ import { loadApp, reply, requests, resetRequests, respondWith } from "./app-modu
 
 const app = await loadApp()
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
-const store = (await import(storeUrl)) as Record<string, any>
+const store = (await import(storeUrl)) as Record<string, unknown>
+
+interface DrawerState {
+  memories: DrawerMemory[]
+  memoriesLoaded: boolean
+  memoriesError: string
+  memoryCount: number | null
+}
+
+interface DrawerEls {
+  drawerSum: { textContent: string }
+}
+
+function state(): DrawerState {
+  return store.state as unknown as DrawerState
+}
+
+function els(): DrawerEls {
+  return store.els as unknown as DrawerEls
+}
 
 interface DrawerMemory {
   id: string
@@ -30,22 +49,20 @@ function memory(overrides: Partial<DrawerMemory> = {}): DrawerMemory {
 }
 
 function reset(): void {
-  store.state.memories = []
-  store.state.memoriesLoaded = false
-  store.state.memoriesError = ""
+  const current = state()
+  current.memories = []
+  current.memoriesLoaded = false
+  current.memoriesError = ""
   resetRequests()
 }
 
-test("every state has one label, and the active ones say they are active", () => {
-  const expected: Array<[string, string]> = [
-    ["raw", "未整理"],
-    ["live", "已整理"],
-    ["merged", "已合并"],
-    ["superseded", "已被取代"],
-    ["retired", "已退休"],
-    ["deleted", "已删除"],
-  ]
-  for (const [state, label] of expected) assert.equal(app.memoryStateText(state), label, `${state} maps to its own label`)
+test("the drawer requirement is that all six states read differently, raw and live included", () => {
+  const states = ["raw", "live", "merged", "superseded", "retired", "deleted"]
+  const labels = states.map((name) => app.memoryStateText(name) as string)
+  assert.deepEqual(labels, ["未整理", "已整理", "已合并", "已被取代", "已退休", "已删除"])
+  assert.equal(new Set(labels).size, states.length, "no two states share a label")
+  assert.notEqual(labels[0], "", "raw is not an unlabelled row any more: the drawer has to show that it is not folded yet")
+  assert.notEqual(labels[1], "", "live says it is folded instead of looking like raw")
   assert.equal(app.memoryStateText(""), "")
   assert.equal(app.memoryStateText(undefined), "")
   assert.equal(app.memoryStateText("somethingelse"), "somethingelse", "an unknown state is shown as it arrived")
@@ -53,64 +70,64 @@ test("every state has one label, and the active ones say they are active", () =>
 
 test("the drawer count separates active rows from the rest and says when the list is capped", () => {
   reset()
-  store.state.memoriesLoaded = true
-  store.state.memories = [memory({ id: "a" }), memory({ id: "b", state: "deleted" })]
+  state().memoriesLoaded = true
+  state().memories = [memory({ id: "a" }), memory({ id: "b", state: "deleted" })]
   app.renderMemories()
-  assert.equal(store.els.drawerSum.textContent, "1 条 · 1 条非活跃", "a deleted row is not counted as a memory")
-  store.state.memories = [memory({ id: "c" })]
+  assert.equal(els().drawerSum.textContent, "1 条 · 1 条非活跃", "a deleted row is not counted as a memory")
+  state().memories = [memory({ id: "c" })]
   app.renderMemories()
-  assert.equal(store.els.drawerSum.textContent, "1 条", "an all-active list prints one number")
+  assert.equal(els().drawerSum.textContent, "1 条", "an all-active list prints one number")
 })
 
 test("a successful pin round trip flips the row and the count follows", async () => {
   reset()
   const item = memory()
-  store.state.memories = [item]
-  store.state.memoriesLoaded = true
+  state().memories = [item]
+  state().memoriesLoaded = true
   respondWith(() => reply({ memory: { ...item, pinned: true } }))
-  await app.toggleMemoryPin(item as any)
+  await app.toggleMemoryPin(item)
   assert.equal(requests.length, 1)
   assert.equal(requests[0]?.path, "/api/memories/mem-drawer-1")
   assert.equal(requests[0]?.init.method, "PATCH")
   assert.equal(requests[0]?.init.body, JSON.stringify({ pinned: true }))
   assert.equal(item.pinned, true)
-  assert.equal(store.state.memoriesError, "")
-  assert.equal(store.els.drawerSum.textContent, "1 条")
+  assert.equal(state().memoriesError, "")
+  assert.equal(els().drawerSum.textContent, "1 条")
 })
 
 test("a failed pin keeps the old value and puts the reason in the drawer", async () => {
   reset()
   const item = memory()
-  store.state.memories = [item]
-  store.state.memoriesLoaded = true
+  state().memories = [item]
+  state().memoriesLoaded = true
   respondWith(() => {
     throw new Error("network down")
   })
-  await app.toggleMemoryPin(item as any)
+  await app.toggleMemoryPin(item)
   assert.equal(item.pinned, false, "a failed write does not pretend the row is pinned")
-  assert.match(store.state.memoriesError, /钉不住这条记忆/u)
-  assert.match(store.state.memoriesError, /network down/u)
+  assert.match(state().memoriesError, /钉不住这条记忆/u)
+  assert.match(state().memoriesError, /network down/u)
 })
 
 test("a pin round trip leaves a list error alone until the list itself comes back", async () => {
   reset()
   const item = memory()
-  store.state.memoriesError = "拉不到记忆：server down"
+  state().memoriesError = "拉不到记忆：server down"
   app.applyPinnedMemory(item, { memory: { pinned: true } }, true)
   assert.equal(item.pinned, true)
-  assert.equal(store.state.memoriesError, "拉不到记忆：server down", "a pin reply is not a list read")
+  assert.equal(state().memoriesError, "拉不到记忆：server down", "a pin reply is not a list read")
   respondWith(() => reply({ memories: [{ ...item, pinned: true }], count: 1 }))
   await app.refreshMemories()
-  assert.equal(store.state.memoriesError, "")
+  assert.equal(state().memoriesError, "")
 })
 
 test("a snapshot without a memory count shows no number, never a zero", () => {
   reset()
-  store.state.memoryCount = 7
+  state().memoryCount = 7
   app.applyMemoryMeta({ memory: { memories: null, focusOpen: 0 } })
-  assert.equal(store.state.memoryCount, null, "an unknown count cannot keep the last number on screen")
+  assert.equal(state().memoryCount, null, "an unknown count cannot keep the last number on screen")
   app.applyMemoryMeta({ memory: { memories: 3, focusOpen: 0 } })
-  assert.equal(store.state.memoryCount, 3)
+  assert.equal(state().memoryCount, 3)
   app.applyMemoryMeta({ memory: { memories: "not a number", focusOpen: 0 } })
-  assert.equal(store.state.memoryCount, null)
+  assert.equal(state().memoryCount, null)
 })

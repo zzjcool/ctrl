@@ -6,6 +6,8 @@ import { asString, parseStringList } from "./values.ts"
 
 export const MEMORY_OP_HISTORY_LIMIT = 20
 
+export const MEMORY_OP_HISTORY_MAX = 50
+
 export interface MemoryOpView {
   id: string
   runId: string | null
@@ -51,7 +53,7 @@ export function listMemoryOpsForTarget(db: DatabaseSync, memoryId: string, limit
   const marks = rollbackMarks(db)
   const views: MemoryOpView[] = []
   for (const record of opRecords(db)) {
-    if (!record.targets.includes(memoryId)) continue
+    if (!record.targets.includes(memoryId) && record.createdId !== memoryId) continue
     const rolledBackAt = marks.get(record.id) ?? null
     views.push({
       id: record.id,

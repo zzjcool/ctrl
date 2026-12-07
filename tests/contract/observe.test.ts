@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -8,32 +7,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
-interface Reply {
-  status: number
-  text: string
-  json: any
-}
-
-function request(port: number, method: string, requestPath: string): Promise<Reply> {
-  return new Promise<Reply>((resolve, reject) => {
-    const req = httpRequest({ host: "127.0.0.1", port, method, path: requestPath }, (response) => {
-      const chunks: Buffer[] = []
-      response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-      response.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8")
-        let json: unknown
-        try {
-          json = JSON.parse(text)
-        } catch {
-          json = undefined
-        }
-        resolve({ status: response.statusCode ?? 0, text, json })
-      })
-    })
-    req.on("error", reject)
-    req.end()
-  })
-}
+import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
 
 const AGENT = "observe"
 
@@ -84,8 +58,8 @@ function seed(work: (db: ReturnType<typeof openMemoryDb>) => void): void {
   }
 }
 
-function observe(query = ""): Promise<Reply> {
-  return request(running.port, "GET", `/api/observe${query}`)
+function observe(query = ""): Promise<GatewayReply> {
+  return apiRequest(running.port, "GET", `/api/observe${query}`)
 }
 
 before(async () => {
@@ -210,7 +184,7 @@ test("days stays inside 1..90 and only GET is taken", async () => {
     assert.equal(reply.status, 400, `days=${bad} must be refused`)
     assert.match(String(reply.json.error), /days must be an integer between 1 and 90/u)
   }
-  const refused = await request(running.port, "POST", "/api/observe")
+  const refused = await apiRequest(running.port, "POST", "/api/observe")
   assert.equal(refused.status, 405, refused.text)
   assert.match(String(refused.json.error), /method POST not allowed/u)
 })
@@ -348,13 +322,17 @@ const SECTION_SHAPES: Shape[] = [
     path: "memory.compaction",
     keys: ["claim", "failures", "last", "needsAttention", "pendingProposals", "retryAfter", "running"],
   },
-  { path: "memory.metrics", keys: ["live", "ratio", "raw", "rejected", "rollbacks", "runs"] },
+  { path: "memory.metrics", keys: ["live", "ratio", "raw", "rejected", "rollbacks", "runs", "window"] },
   { path: "memory.metrics.raw", keys: ["chars", "count", "oldestAgeMs", "oldestAt"] },
   { path: "memory.metrics.live", keys: ["chars", "count"] },
   { path: "memory.metrics.ratio", keys: ["definition", "denominator", "numerator", "value"] },
-  { path: "memory.metrics.rejected", keys: ["anchors", "inventedIds", "visibility"] },
-  { path: "memory.metrics.rollbacks", keys: ["agent", "human", "total"] },
+  {
+    path: "memory.metrics.rejected",
+    keys: ["anchors", "evidence", "invented", "inventedIds", "other", "protected", "visibility"],
+  },
+  { path: "memory.metrics.rollbacks", keys: ["agent", "human", "other", "total"] },
   { path: "memory.metrics.runs", keys: ["count", "recent", "totals"] },
+  { path: "memory.metrics.window", keys: ["compactionRuns", "memoryOps", "opsTrimmed"] },
   {
     path: "memory.metrics.runs.totals",
     keys: [
@@ -508,6 +486,9 @@ test("every level of the reply keeps the frozen key set", async () => {
   assert.equal(reply.json.memory.metrics.runs.totals.rounds, 1)
   assert.equal(reply.json.memory.metrics.raw.count, reply.json.memory.raw, "the metric backlog agrees with the section's own raw count")
   assert.equal(reply.json.memory.metrics.ratio.definition, "liveChars / (rawChars + liveChars)")
+  assert.equal(reply.json.memory.metrics.window.memoryOps, 500, "the window marker names how many ops the counts cover")
+  assert.equal(reply.json.memory.metrics.window.compactionRuns, 200)
+  assert.equal(reply.json.memory.metrics.window.opsTrimmed, 0)
   for (const item of reply.json.verdict.items) expectKeys(item, `verdict.items[${item.metric}]`, VERDICT_ITEM_KEYS)
   for (const kind of reply.json.cost.byKind) expectKeys(kind, `cost.byKind[${kind.kind}]`, COST_KIND_KEYS)
   expectKeys(reply.json.cost.days[0], "cost.days[0]", COST_DAY_KEYS)

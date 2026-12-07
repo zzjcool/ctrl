@@ -3,16 +3,29 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import {
   anchorLosses,
   anchorReason,
-  evidenceProblems,
+  evidenceIssues,
   missingMemoryIds,
   pendingBatchIds,
   protectionReason,
-  visibilityProblems,
+  visibilityIssues,
 } from "./compaction-guards.ts"
+import {
+  REJECT_ANCHORS,
+  REJECT_EVIDENCE,
+  REJECT_INVENTED,
+  REJECT_OTHER,
+  REJECT_PROTECTED,
+  REJECT_VISIBILITY,
+  issueCode,
+  problem,
+  type CodedProblem,
+  type MemoryOpRejectCode,
+} from "./compaction-reject.ts"
 import { applyCompactionOp } from "./compaction-exec.ts"
 import { auditMemoryOp, auditRejectedOp, newCompactionOpId } from "./compaction-ops.ts"
 import {
   COMPACTION_PROMOTE_TARGETS,
+  opTargets,
   parseCompactionOp,
   type CompactionOpRequest,
 } from "./compaction-request.ts"
@@ -153,14 +166,15 @@ function keepTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("keep", args)
-      if ("error" in parsed) return rejectTool(context, "keep", idsOf(args.ids), parsed.error)
+      if ("error" in parsed) return rejectTool(context, "keep", idsOf(args.ids), parsed.error, { code: REJECT_OTHER })
       const pending = new Set(pendingBatchIds(context.db, context.state.batch))
       const outside = parsed.ids.filter((id) => !pending.has(id))
       if (outside.length > 0) {
-        return rejectTool(context, "keep", parsed.ids, `not unprocessed raw of this batch: ${outside.join(", ")}`)
+        const reason = `not unprocessed raw of this batch: ${outside.join(", ")}`
+        return rejectTool(context, "keep", parsed.ids, reason, { code: REJECT_VISIBILITY })
       }
-      const problems = visibleProblems(context, parsed.ids)
-      if (problems.length > 0) return rejectTool(context, "keep", parsed.ids, problems.join("; "))
+      const issues = visibleIssues(context, parsed.ids)
+      if (issues.length > 0) return rejectIssues(context, "keep", parsed.ids, issues)
       return applyTool(context, parsed)
     },
   }
@@ -185,9 +199,9 @@ function mergeTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("merge", args)
-      if ("error" in parsed) return rejectTool(context, "merge", idsOf(args.ids), parsed.error)
-      const problems = mergeProblems(context, parsed)
-      if (problems.length > 0) return rejectTool(context, "merge", parsed.ids, problems.join("; "))
+      if ("error" in parsed) return rejectTool(context, "merge", idsOf(args.ids), parsed.error, { code: REJECT_OTHER })
+      const issues = mergeIssues(context, parsed)
+      if (issues.length > 0) return rejectIssues(context, "merge", opTargets(parsed), issues)
       return applyTool(context, parsed)
     },
   }
@@ -213,9 +227,9 @@ function supersedeTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("supersede", args)
-      if ("error" in parsed) return rejectTool(context, "supersede", idsOf(args.olds), parsed.error)
-      const problems = supersedeProblems(context, parsed)
-      if (problems.length > 0) return rejectTool(context, "supersede", parsed.olds, problems.join("; "))
+      if ("error" in parsed) return rejectTool(context, "supersede", idsOf(args.olds), parsed.error, { code: REJECT_OTHER })
+      const issues = supersedeIssues(context, parsed)
+      if (issues.length > 0) return rejectIssues(context, "supersede", parsed.olds, issues)
       return applyTool(context, parsed)
     },
   }
@@ -238,10 +252,10 @@ function retireTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("retire", args)
-      if ("error" in parsed) return rejectTool(context, "retire", idsOf(args.ids), parsed.error)
-      const blocking = visibleProblems(context, parsed.ids)
-      blocking.push(...evidenceProblems(context.db, parsed.evidence, undefined))
-      if (blocking.length > 0) return rejectTool(context, "retire", parsed.ids, blocking.join("; "))
+      if ("error" in parsed) return rejectTool(context, "retire", idsOf(args.ids), parsed.error, { code: REJECT_OTHER })
+      const blocking = visibleIssues(context, parsed.ids)
+      blocking.push(...evidenceIssues(context.db, parsed.evidence, undefined))
+      if (blocking.length > 0) return rejectIssues(context, "retire", parsed.ids, blocking)
       const guarded = new Map<string, string>()
       for (const id of parsed.ids) {
         const row = getMemory(context.db, id)
@@ -274,9 +288,11 @@ function edgeTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("edge", args)
-      if ("error" in parsed) return rejectTool(context, "edge", [textOf(args.from), textOf(args.to)], parsed.error)
-      const problems = visibleProblems(context, [parsed.from, parsed.to])
-      if (problems.length > 0) return rejectTool(context, "edge", [parsed.from, parsed.to], problems.join("; "))
+      if ("error" in parsed) {
+        return rejectTool(context, "edge", [textOf(args.from), textOf(args.to)], parsed.error, { code: REJECT_OTHER })
+      }
+      const issues = visibleIssues(context, [parsed.from, parsed.to])
+      if (issues.length > 0) return rejectIssues(context, "edge", [parsed.from, parsed.to], issues)
       return applyTool(context, parsed)
     },
   }
@@ -310,11 +326,11 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
     async execute(args): Promise<ToolResult> {
       const context = contextOf(opts)
       const parsed = parseCompactionOp("promote", args)
-      if ("error" in parsed) return rejectTool(context, "promote", [], parsed.error)
-      const blocking = visibleProblems(context, parsed.evidence)
+      if ("error" in parsed) return rejectTool(context, "promote", [], parsed.error, { code: REJECT_OTHER })
+      const blocking = visibleIssues(context, parsed.evidence)
       const missing = missingMemoryIds(context.db, parsed.evidence)
-      if (missing.length > 0) blocking.push(`evidence does not exist: ${missing.join(", ")}`)
-      if (blocking.length > 0) return rejectTool(context, "promote", [], blocking.join("; "))
+      if (missing.length > 0) blocking.push(problem(REJECT_INVENTED, `evidence does not exist: ${missing.join(", ")}`))
+      if (blocking.length > 0) return rejectIssues(context, "promote", parsed.evidence, blocking)
       if (parsed.target === "agents_md") return proposeToAgentsMd(context, parsed)
       return writeToProfile(context, opts, parsed)
     },
@@ -323,7 +339,7 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
 
 function proposeToAgentsMd(context: ToolContext, request: Extract<CompactionOpRequest, { op: "promote" }>): ToolResult {
   const outcome = applyCompactionOp(context.db, request, opContext(context))
-  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
+  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason, { code: outcome.code })
   const inserted = insertMemoryProposalOnce(context.db, {
     op: "promote",
     runId: context.state.runId,
@@ -346,9 +362,11 @@ function writeToProfile(
   request: Extract<CompactionOpRequest, { op: "promote" }>,
 ): ToolResult {
   const home = opts.home
-  if (home === undefined) return rejectTool(context, "promote", [], "promoting into the profile needs an agent home")
+  if (home === undefined) {
+    return rejectTool(context, "promote", [], "promoting into the profile needs an agent home", { code: REJECT_OTHER })
+  }
   if (request.evidence.length === 0) {
-    return rejectTool(context, "promote", [], "promoting into the profile needs evidence ids")
+    return rejectTool(context, "promote", [], "promoting into the profile needs evidence ids", { code: REJECT_EVIDENCE })
   }
   const outcome = promoteToProfile({
     agentHome: home,
@@ -358,7 +376,7 @@ function writeToProfile(
     now: context.now,
     ...(opts.stagingId === undefined ? {} : { stagingId: opts.stagingId }),
   })
-  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
+  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason, { code: REJECT_OTHER })
   const receipt = {
     profile: { path: outcome.path, bytes: outcome.bytes, budget: PROFILE_MAX_BYTES, overBudget: outcome.overBudget },
   }
@@ -374,7 +392,9 @@ function writeToProfile(
     after: [outcome.after],
     accepted: true,
   })
-  if (!audited) return rejectTool(context, "promote", [], putProfileBack(context, home, outcome.before))
+  if (!audited) {
+    return rejectTool(context, "promote", [], putProfileBack(context, home, outcome.before), { code: REJECT_OTHER })
+  }
   noteCompactionAccept(context.state)
   return ledgerResult(
     { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
@@ -415,7 +435,9 @@ function retireWithProposal(
   const applied: AppliedOp[] = []
   if (open.length > 0) {
     const outcome = applyCompactionOp(context.db, { ...request, ids: [...open] }, opContext(context))
-    if (!outcome.ok) return rejectTool(context, "retire", outcome.targets, outcome.reason, proposal.id)
+    if (!outcome.ok) {
+      return rejectTool(context, "retire", outcome.targets, outcome.reason, { code: outcome.code, proposalId: proposal.id })
+    }
     noteCompactionAccept(context.state, outcome.createdId)
     applied.push({ op: "retire", ids: outcome.targets })
   }
@@ -426,27 +448,28 @@ function retireWithProposal(
     op: "retire",
     targets: closed,
     reason,
+    code: REJECT_PROTECTED,
   })
   noteCompactionReject(context.state, "retire", closed, reason)
   return ledgerResult({ applied, rejected: [{ op: "retire", ids: [...closed], reason }] }, proposal.id)
 }
 
-function mergeProblems(context: ToolContext, request: Extract<CompactionOpRequest, { op: "merge" }>): string[] {
-  const problems = visibleProblems(context, request.ids)
-  if (new Set(request.ids).size < 2) problems.push("merge needs at least two members")
+function mergeIssues(context: ToolContext, request: Extract<CompactionOpRequest, { op: "merge" }>): CodedProblem[] {
+  const problems = visibleIssues(context, request.ids)
+  if (new Set(request.ids).size < 2) problems.push(problem(REJECT_OTHER, "merge needs at least two members"))
   const sources = request.ids.map((id) => ({ id, text: getMemory(context.db, id)?.text ?? "" }))
   if (request.into !== undefined && !request.ids.includes(request.into)) {
-    problems.push(...visibleProblems(context, [request.into]))
+    problems.push(...visibleIssues(context, [request.into]))
     sources.push({ id: request.into, text: getMemory(context.db, request.into)?.text ?? "" })
   }
   const anchor = anchorReason(anchorLosses(sources, request.text))
-  if (anchor !== undefined) problems.push(anchor)
+  if (anchor !== undefined) problems.push(problem(REJECT_ANCHORS, anchor))
   return problems
 }
 
-function supersedeProblems(context: ToolContext, request: Extract<CompactionOpRequest, { op: "supersede" }>): string[] {
-  const problems = visibleProblems(context, request.olds)
-  problems.push(...evidenceProblems(context.db, request.evidence, request.olds))
+function supersedeIssues(context: ToolContext, request: Extract<CompactionOpRequest, { op: "supersede" }>): CodedProblem[] {
+  const problems = visibleIssues(context, request.olds)
+  problems.push(...evidenceIssues(context.db, request.evidence, request.olds))
   return problems
 }
 
@@ -460,8 +483,13 @@ function promotePayload(request: Extract<CompactionOpRequest, { op: "promote" }>
   }
 }
 
-function visibleProblems(context: ToolContext, ids: readonly string[]): string[] {
-  return visibilityProblems(context.db, compactionScopeOf(context.state), ids)
+function visibleIssues(context: ToolContext, ids: readonly string[]): CodedProblem[] {
+  return visibilityIssues(context.db, compactionScopeOf(context.state), ids)
+}
+
+function rejectIssues(context: ToolContext, op: string, ids: readonly string[], issues: readonly CodedProblem[]): ToolResult {
+  const reason = issues.map((entry) => entry.text).join("; ")
+  return rejectTool(context, op, ids, reason, { code: issueCode(issues) })
 }
 
 function contextOf(opts: CompactionToolsOptions): ToolContext {
@@ -474,7 +502,7 @@ function opContext(context: ToolContext): { actor: string; runId: string; now: D
 
 function applyTool(context: ToolContext, request: CompactionOpRequest): ToolResult {
   const outcome = applyCompactionOp(context.db, request, opContext(context))
-  if (!outcome.ok) return rejectTool(context, request.op, outcome.targets, outcome.reason)
+  if (!outcome.ok) return rejectTool(context, request.op, outcome.targets, outcome.reason, { code: outcome.code })
   noteCompactionAccept(context.state, outcome.createdId)
   const applied: AppliedOp = {
     op: request.op,
@@ -484,14 +512,20 @@ function applyTool(context: ToolContext, request: CompactionOpRequest): ToolResu
   return ledgerResult({ applied: [applied], rejected: [] })
 }
 
+interface RejectOptions {
+  code?: MemoryOpRejectCode
+  proposalId?: string
+}
+
 function rejectTool(
   context: ToolContext,
   op: string,
   ids: readonly string[],
   reason: string,
-  proposalId?: string,
+  options: RejectOptions = {},
 ): ToolResult {
-  const hallucinated = missingMemoryIds(context.db, ids).length
+  const missing = missingMemoryIds(context.db, ids)
+  const code: MemoryOpRejectCode = missing.length > 0 ? REJECT_INVENTED : options.code ?? REJECT_OTHER
   auditRejectedOp(context.db, {
     runId: context.state.runId,
     actor: COMPACTION_ACTOR,
@@ -499,9 +533,10 @@ function rejectTool(
     op,
     targets: ids,
     reason,
+    code,
   })
-  noteCompactionReject(context.state, op, ids, reason, hallucinated)
-  return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] }, proposalId)
+  noteCompactionReject(context.state, op, ids, reason, missing.length)
+  return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] }, options.proposalId)
 }
 
 function ledgerResult(ledger: Ledger, proposalId?: string, extra?: PromotionNote): ToolResult {

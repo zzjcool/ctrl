@@ -1,16 +1,34 @@
 import type { DatabaseSync } from "node:sqlite"
+import { COMPACTION_RUN_HISTORY } from "./compaction.ts"
+import { MEMORY_OPS_LIMIT, memoryOpsTrimmed } from "./compaction-ops.ts"
+import {
+  REJECT_ANCHORS,
+  REJECT_EVIDENCE,
+  REJECT_INVENTED,
+  REJECT_OTHER,
+  REJECT_PROTECTED,
+  REJECT_VISIBILITY,
+  isMemoryOpRejectCode,
+  type MemoryOpRejectCode,
+} from "./compaction-reject.ts"
 import { isRecord } from "./events.ts"
 import { asInteger, asString, parseStringList } from "./values.ts"
 
-export const COMPACTION_METRIC_RUNS = 10
+const METRIC_RUNS = 10
 
-export const VISIBILITY_REJECT_MARKS = [
-  "is neither in this batch nor recalled this round",
-  "does not exist",
-  "not raw or live",
-] as const
+const OP_CODE_FIELDS: Array<[MemoryOpRejectCode, keyof RejectedCounts]> = [
+  [REJECT_VISIBILITY, "visibility"],
+  [REJECT_ANCHORS, "anchors"],
+  [REJECT_EVIDENCE, "evidence"],
+  [REJECT_PROTECTED, "protected"],
+  [REJECT_OTHER, "other"],
+]
 
-export const ANCHOR_REJECT_MARK = "the new text drops "
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u
+
+const AGENT_ACTORS = new Set(["agent", "compactor"])
+
+const HUMAN_ACTOR_NAME = "human"
 
 export interface CompactionRunMetric {
   runId: string
@@ -61,6 +79,10 @@ export interface CompactionRatio {
 export interface RejectedCounts {
   visibility: number
   anchors: number
+  evidence: number
+  protected: number
+  other: number
+  invented: number
   inventedIds: number
 }
 
@@ -68,6 +90,13 @@ export interface RollbackCounts {
   total: number
   human: number
   agent: number
+  other: number
+}
+
+export interface MetricsWindow {
+  memoryOps: number
+  compactionRuns: number
+  opsTrimmed: number
 }
 
 export interface CompactionMetricsView {
@@ -77,6 +106,7 @@ export interface CompactionMetricsView {
   rejected: RejectedCounts
   rollbacks: RollbackCounts
   runs: { count: number; recent: CompactionRunMetric[]; totals: CompactionRunTotals }
+  window: MetricsWindow
 }
 
 const RUN_COLUMNS =
@@ -93,32 +123,7 @@ export function readCompactionMetrics(db: DatabaseSync, now: Date = new Date()):
     rejected: rejectedCounts(db),
     rollbacks: rollbackCounts(db),
     runs: runHistory(db),
-  }
-}
-
-export function emptyCompactionMetrics(): CompactionMetricsView {
-  return {
-    raw: { count: 0, chars: 0, oldestAt: null, oldestAgeMs: null },
-    live: { count: 0, chars: 0 },
-    ratio: compactRatio(0, 0),
-    rejected: { visibility: 0, anchors: 0, inventedIds: 0 },
-    rollbacks: { total: 0, human: 0, agent: 0 },
-    runs: {
-      count: 0,
-      recent: [],
-      totals: {
-        runs: 0,
-        rounds: 0,
-        opsAccepted: 0,
-        opsRejected: 0,
-        digested: 0,
-        hallucinated: 0,
-        charsIn: 0,
-        charsOut: 0,
-        tokensIn: 0,
-        tokensOut: 0,
-      },
-    },
+    window: metricsWindow(db),
   }
 }
 
@@ -129,12 +134,24 @@ function stateTotals(db: DatabaseSync, state: string): MemoryChars {
 }
 
 function oldestRaw(db: DatabaseSync, now: Date): { oldestAt: string | null; oldestAgeMs: number | null } {
-  const row = db.prepare("SELECT min(created_at) AS at FROM memories WHERE state = 'raw'").get()
-  const at = isRecord(row) ? asString(row.at) : undefined
-  if (at === undefined || at === "") return { oldestAt: null, oldestAgeMs: null }
-  const millis = Date.parse(at)
-  if (!Number.isFinite(millis)) return { oldestAt: at, oldestAgeMs: null }
-  return { oldestAt: at, oldestAgeMs: Math.max(0, now.getTime() - millis) }
+  const rows = db.prepare("SELECT created_at FROM memories WHERE state = 'raw'").all() as unknown[]
+  let oldestAt: string | null = null
+  let oldest = Number.POSITIVE_INFINITY
+  for (const row of rows) {
+    const text = isRecord(row) ? asString(row.created_at) : undefined
+    const millis = instantOf(text)
+    if (millis === undefined || millis >= oldest) continue
+    oldest = millis
+    oldestAt = text ?? null
+  }
+  if (oldestAt === null) return { oldestAt: null, oldestAgeMs: null }
+  return { oldestAt, oldestAgeMs: Math.max(0, now.getTime() - oldest) }
+}
+
+function instantOf(raw: string | undefined): number | undefined {
+  if (raw === undefined || !ISO_INSTANT.test(raw)) return undefined
+  const millis = Date.parse(raw)
+  return Number.isFinite(millis) ? millis : undefined
 }
 
 export function compactRatio(rawChars: number, liveChars: number): CompactionRatio {
@@ -149,40 +166,82 @@ export function compactRatio(rawChars: number, liveChars: number): CompactionRat
 }
 
 function rejectedCounts(db: DatabaseSync): RejectedCounts {
-  const rows = db.prepare("SELECT targets, reject_reason FROM memory_ops WHERE accepted = 0").all() as unknown[]
-  const counts: RejectedCounts = { visibility: 0, anchors: 0, inventedIds: 0 }
+  const rows = db.prepare("SELECT reject_code, targets, before FROM memory_ops WHERE accepted = 0").all() as unknown[]
+  const counts: RejectedCounts = {
+    visibility: 0,
+    anchors: 0,
+    evidence: 0,
+    protected: 0,
+    other: 0,
+    invented: 0,
+    inventedIds: 0,
+  }
   const invented = new Set<string>()
   for (const row of rows) {
-    const reason = isRecord(row) ? asString(row.reject_reason) ?? "" : ""
-    const targets = isRecord(row) ? parseStringList(asString(row.targets)) : []
-    if (VISIBILITY_REJECT_MARKS.some((mark) => reason.includes(mark))) counts.visibility += 1
-    if (reason.includes(ANCHOR_REJECT_MARK)) counts.anchors += 1
-    for (const id of targets) if (!memoryExists(db, id)) invented.add(id)
+    const code = rejectCode(row)
+    if (code === REJECT_INVENTED) {
+      counts.invented += 1
+      const existed = snapshotIds(asString(isRecord(row) ? row.before : undefined))
+      for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) {
+        if (!existed.has(id)) invented.add(id)
+      }
+      continue
+    }
+    const field = OP_CODE_FIELDS.find(([value]) => value === code)?.[1] ?? "other"
+    counts[field] += 1
   }
   counts.inventedIds = invented.size
   return counts
 }
 
-function memoryExists(db: DatabaseSync, id: string): boolean {
-  return db.prepare("SELECT 1 AS hit FROM memories WHERE id = ?").get(id) !== undefined
+function snapshotIds(raw: string | undefined): Set<string> {
+  const ids = new Set<string>()
+  if (raw === undefined || raw === "") return ids
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return ids
+  }
+  for (const entry of Array.isArray(parsed) ? parsed : []) {
+    const id = isRecord(entry) ? asString(entry.id) : undefined
+    if (id !== undefined && id !== "") ids.add(id)
+  }
+  return ids
+}
+
+function rejectCode(row: unknown): MemoryOpRejectCode {
+  const raw = isRecord(row) ? (asString(row.reject_code) ?? "").trim() : ""
+  return isMemoryOpRejectCode(raw) ? raw : REJECT_OTHER
 }
 
 function rollbackCounts(db: DatabaseSync): RollbackCounts {
   const rows = db.prepare("SELECT actor, count(*) AS n FROM memory_ops WHERE op = 'rollback' AND accepted = 1 GROUP BY actor").all() as unknown[]
-  const counts: RollbackCounts = { total: 0, human: 0, agent: 0 }
+  const counts: RollbackCounts = { total: 0, human: 0, agent: 0, other: 0 }
   for (const row of rows) {
     const count = isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : 0
+    if (count === 0) continue
     counts.total += count
-    if (isRecord(row) && asString(row.actor) === "human") counts.human += count
+    const actor = isRecord(row) ? (asString(row.actor) ?? "") : ""
+    if (actor === HUMAN_ACTOR_NAME) counts.human += count
+    else if (AGENT_ACTORS.has(actor)) counts.agent += count
+    else counts.other += count
   }
-  counts.agent = Math.max(0, counts.total - counts.human)
   return counts
+}
+
+function metricsWindow(db: DatabaseSync): MetricsWindow {
+  return {
+    memoryOps: MEMORY_OPS_LIMIT,
+    compactionRuns: COMPACTION_RUN_HISTORY,
+    opsTrimmed: memoryOpsTrimmed(db),
+  }
 }
 
 function runHistory(db: DatabaseSync): CompactionMetricsView["runs"] {
   const rows = db
     .prepare(`SELECT ${RUN_COLUMNS} FROM compaction_runs ORDER BY COALESCE(ended_at, started_at) DESC, rowid DESC LIMIT ?`)
-    .all(COMPACTION_METRIC_RUNS) as unknown[]
+    .all(METRIC_RUNS) as unknown[]
   const totals = runTotals(db)
   return {
     count: totals.runs,

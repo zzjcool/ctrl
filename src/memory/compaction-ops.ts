@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { MemoryOpRejectCode } from "./compaction-reject.ts"
 import { readMeta, writeMeta } from "./db.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { getMemory, type MemoryRow } from "./memories.ts"
@@ -46,6 +47,7 @@ export interface OpFailure {
   ok: false
   targets: string[]
   reason: string
+  code: MemoryOpRejectCode
 }
 
 export type OpOutcome = OpSuccess | OpFailure
@@ -63,6 +65,7 @@ export interface MemoryOpRecord {
   after: MemoryOpEntry[]
   accepted: boolean
   rejectReason?: string
+  rejectCode?: MemoryOpRejectCode
 }
 
 export function newCompactionOpId(now: Date): string {
@@ -99,8 +102,8 @@ export function snapshotMemories(db: DatabaseSync, ids: readonly string[]): Memo
 export function auditMemoryOp(db: DatabaseSync, record: MemoryOpRecord): boolean {
   try {
     db.prepare(
-      "INSERT INTO memory_ops(id, run_id, at, op, actor, targets, created_id, before, after, accepted, reject_reason, proposal_id) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO memory_ops(id, run_id, at, op, actor, targets, created_id, before, after, accepted, reject_reason, reject_code, proposal_id) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       record.id,
       record.runId ?? null,
@@ -113,6 +116,7 @@ export function auditMemoryOp(db: DatabaseSync, record: MemoryOpRecord): boolean
       JSON.stringify(record.after),
       record.accepted ? 1 : 0,
       record.rejectReason ?? null,
+      record.rejectCode ?? null,
       record.proposalId ?? null,
     )
     trimMemoryOps(db)
@@ -166,7 +170,16 @@ function trimMemoryOps(db: DatabaseSync): void {
 
 export function auditRejectedOp(
   db: DatabaseSync,
-  input: { runId?: string; actor: string; now: Date; op: string; targets: readonly string[]; reason: string; proposalId?: string },
+  input: {
+    runId?: string
+    actor: string
+    now: Date
+    op: string
+    targets: readonly string[]
+    reason: string
+    code: MemoryOpRejectCode
+    proposalId?: string
+  },
 ): void {
   auditMemoryOp(db, {
     id: newCompactionOpId(input.now),
@@ -180,6 +193,7 @@ export function auditRejectedOp(
     after: [],
     accepted: false,
     rejectReason: input.reason,
+    rejectCode: input.code,
   })
 }
 

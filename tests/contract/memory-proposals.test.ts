@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -10,45 +9,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-
-interface Reply {
-  status: number
-  text: string
-  json: any
-  headers: Record<string, string | string[] | undefined>
-}
-
-function request(port: number, method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return new Promise<Reply>((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body)
-    const req = httpRequest(
-      {
-        host: "127.0.0.1",
-        port,
-        method,
-        path: requestPath,
-        headers: payload === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
-      },
-      (response) => {
-        const chunks: Buffer[] = []
-        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8")
-          let json: unknown
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = undefined
-          }
-          resolve({ status: response.statusCode ?? 0, text, json, headers: response.headers })
-        })
-      },
-    )
-    req.on("error", reject)
-    if (payload !== undefined) req.write(payload)
-    req.end()
-  })
-}
+import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
 
 const AGENT = "memory-proposals"
 
@@ -107,8 +68,8 @@ function memoryState(id: string): string {
   return withDb((db) => String(db.prepare("SELECT state FROM memories WHERE id = ?").get(id)?.state ?? "missing"))
 }
 
-function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return request(running.port, method, requestPath, body)
+function api(method: string, requestPath: string, body?: unknown): Promise<GatewayReply> {
+  return apiRequest(running.port, method, requestPath, body)
 }
 
 before(async () => {
@@ -196,7 +157,7 @@ test("approving a retire runs the op once and answers the same settled proposal 
   assert.equal(after, 1, "still exactly one op row")
 })
 
-test("a rejected proposal is refused once and stays rejected", async () => {
+test("a rejected proposal answers its settled status on the second call instead of a 409", async () => {
   const target = seedMemory("an unrelated raw memory kept for this test")
   const id = seedProposal({
     op: "retire",
@@ -210,8 +171,10 @@ test("a rejected proposal is refused once and stays rejected", async () => {
   assert.equal(rejected.json.proposal.note, "not yet")
   assert.equal(memoryState(target.id), "raw", "a rejection changes no memory")
   const again = await api("POST", `/api/memory-proposals/${id}/reject`)
-  assert.equal(again.status, 409, again.text)
-  assert.match(String(again.json.error), /already rejected/u)
+  assert.equal(again.status, 200, again.text)
+  assert.equal(again.json.alreadyDecided, true, "a second reject is answered from the settled proposal")
+  assert.equal(again.json.proposal.status, "rejected", "the reply says what the proposal really is")
+  assert.equal(again.json.result, null)
   const approveAfter = await api("POST", `/api/memory-proposals/${id}/approve`)
   assert.equal(approveAfter.status, 200, approveAfter.text)
   assert.equal(approveAfter.json.alreadyDecided, true)
@@ -269,5 +232,41 @@ test("an unknown proposal is a 404, a bad id is a 400 and the wrong method is a 
   assert.equal(wrongMethod.status, 405, wrongMethod.text)
   assert.equal(wrongMethod.headers.allow, "POST")
   const noAction = await api("POST", "/api/memory-proposals/mprop-unknown")
-  assert.equal(noAction.status, 405, noAction.text)
+  assert.equal(noAction.status, 404, noAction.text)
+  const wrongWord = await api("POST", "/api/memory-proposals/mprop-unknown/apply")
+  assert.equal(wrongWord.status, 404, "an action nobody serves is a missing path, not a method problem")
+  const wrongMethodOnKnown = await api("PUT", "/api/memory-proposals/mprop-unknown/reject")
+  assert.equal(wrongMethodOnKnown.status, 405, wrongMethodOnKnown.text)
+  assert.equal(wrongMethodOnKnown.headers.allow, "POST", "the allow header names the method the action really takes")
+})
+
+test("the pending count is one number read from the table, so an approved proposal does not inflate it", async () => {
+  const snapshot = (await api("GET", "/api/memory-proposals")).json
+  const before = snapshot.pending
+  const totalBefore = snapshot.count
+  const first = seedMemory("pending count target one: the sweep starts at 03:00")
+  seedProposal({ op: "retire", targets: [first.id], evidence: [first.id], payload: { ids: [first.id], evidence: [first.id] } })
+  const second = seedMemory("pending count target two: the sweep writes /var/log/sweep.log")
+  seedProposal({ op: "retire", targets: [second.id], evidence: [second.id], payload: { ids: [second.id], evidence: [second.id] } })
+  const third = seedMemory("pending count approved target: npm run typecheck runs tsc --noEmit")
+  const approvedId = seedProposal({
+    op: "promote",
+    targets: [],
+    evidence: [third.id],
+    payload: { target: "agents_md", section: "部署", text: "先跑 npm test", evidence: [third.id] },
+  })
+  const approved = await api("POST", `/api/memory-proposals/${approvedId}/approve`)
+  assert.equal(approved.status, 200, approved.text)
+  assert.equal(approved.json.proposal.status, "approved")
+
+  const listed = await api("GET", "/api/memory-proposals?status=pending")
+  assert.equal(listed.status, 200, listed.text)
+  assert.equal(listed.json.count, before + 2, "the two still pending proposals are listed")
+  assert.equal(listed.json.pending, before + 2, "and the count agrees with the list")
+  const all = await api("GET", "/api/memory-proposals")
+  assert.equal(all.json.count, totalBefore + 3, "the unfiltered list carries every proposal")
+  assert.equal(all.json.pending, before + 2, "the pending count ignores the approved one")
+  const panel = await api("GET", "/api/observe?fresh=1")
+  assert.equal(panel.status, 200, panel.text)
+  assert.equal(panel.json.memory.compaction.pendingProposals, before + 2, "the panel reads the same single count")
 })

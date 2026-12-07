@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { request as httpRequest } from "node:http"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -11,44 +10,7 @@ import { memoryCatalogueLine } from "../../src/memory/recall.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
 
-interface Reply {
-  status: number
-  headers: Record<string, string | string[] | undefined>
-  text: string
-  json: any
-}
-
-function request(port: number, method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return new Promise<Reply>((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body)
-    const req = httpRequest(
-      {
-        host: "127.0.0.1",
-        port,
-        method,
-        path: requestPath,
-        headers: payload === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
-      },
-      (response) => {
-        const chunks: Buffer[] = []
-        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8")
-          let json: unknown
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = undefined
-          }
-          resolve({ status: response.statusCode ?? 0, headers: response.headers, text, json })
-        })
-      },
-    )
-    req.on("error", reject)
-    if (payload !== undefined) req.write(payload)
-    req.end()
-  })
-}
+import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
 
 const AGENT = "memory-loop"
 
@@ -78,8 +40,8 @@ function withDb<T>(read: (db: ReturnType<typeof openMemoryDb>) => T): T {
   }
 }
 
-function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return request(running.port, method, requestPath, body)
+function api(method: string, requestPath: string, body?: unknown): Promise<GatewayReply> {
+  return apiRequest(running.port, method, requestPath, body)
 }
 
 async function snapshot(): Promise<Stream> {
@@ -169,6 +131,13 @@ afterEach(() => {
 })
 
 test("remember writes raw, a compaction folds it live, recall reads it back and the prompt tail names it", async () => {
+  const memoryId = await rememberPhase()
+  await compactionPhase(memoryId)
+  await recallPhase(memoryId)
+  await injectionPhase()
+})
+
+async function rememberPhase(): Promise<string> {
   fake.push({ toolCalls: [{ name: "remember", arguments: { kind: "fact", text: MEMORY_TEXT } }] })
   fake.push({ content: "记下了。" })
   const written = await turn("记住：灰发部署只在夜间窗口")
@@ -184,12 +153,18 @@ test("remember writes raw, a compaction folds it live, recall reads it back and 
   const listedRow = listed.json.memories.find((row: any) => row.id === memoryId)
   assert.equal(listedRow.state, "raw")
 
-  const beforePanel = await api("GET", "/api/observe?fresh=1")
-  assert.equal(beforePanel.json.memory.raw, 1)
-  assert.equal(beforePanel.json.memory.metrics.raw.count, 1, "the metric backlog matches the real raw rows")
-  assert.equal(beforePanel.json.memory.metrics.live.count, 0)
-  assert.equal(beforePanel.json.memory.metrics.runs.count, 0, "nothing compacted yet")
+  const panel = await api("GET", "/api/observe?fresh=1")
+  assert.equal(panel.json.memory.raw, 1)
+  assert.equal(panel.json.memory.metrics.raw.count, 1, "the metric backlog matches the real raw rows")
+  assert.equal(panel.json.memory.metrics.live.count, 0)
+  assert.equal(panel.json.memory.metrics.runs.count, 0, "nothing compacted yet")
+  const ratio = panel.json.memory.metrics.ratio
+  assert.equal(ratio.value, 0, "no character is folded yet")
+  assert.equal(ratio.denominator, MEMORY_TEXT.length, "the denominator is the real text, so a zero ratio means something")
+  return memoryId
+}
 
+async function compactionPhase(memoryId: string): Promise<void> {
   fake.push({ toolCalls: [{ name: "memory_keep", arguments: { ids: [memoryId] } }] })
   fake.push({ content: "nothing else worth changing" })
   const compacted = await api("POST", "/api/compaction", { force: true })
@@ -198,7 +173,9 @@ test("remember writes raw, a compaction folds it live, recall reads it back and 
   assert.equal(compacted.json.pending.length, 0)
   const folded = withDb((db) => db.prepare("SELECT state FROM memories WHERE id = ?").get(memoryId)?.state)
   assert.equal(folded, "live", "the keep op really moved the row")
-  const run = withDb((db) => db.prepare("SELECT stopped, ops_accepted, hallucinated FROM compaction_runs ORDER BY rowid DESC LIMIT 1").get() as Record<string, unknown>)
+  const run = withDb(
+    (db) => db.prepare("SELECT stopped, ops_accepted, hallucinated FROM compaction_runs ORDER BY rowid DESC LIMIT 1").get() as Record<string, unknown>,
+  )
   assert.equal(run.stopped, "batch-empty", "the only raw row was folded, so the batch ran dry")
   assert.equal(Number(run.ops_accepted), 1)
   assert.equal(Number(run.hallucinated), 0)
@@ -208,18 +185,24 @@ test("remember writes raw, a compaction folds it live, recall reads it back and 
   assert.equal(ops[0]?.actor, "compactor")
   assert.equal(Number(ops[0]?.accepted), 1)
 
-  const afterPanel = await api("GET", "/api/observe?fresh=1")
-  assert.equal(afterPanel.json.memory.raw, 0)
-  assert.equal(afterPanel.json.memory.metrics.raw.count, 0, "the backlog is empty because the row is live now")
-  assert.equal(afterPanel.json.memory.metrics.live.count, 1)
-  assert.equal(afterPanel.json.memory.metrics.live.chars, MEMORY_TEXT.length)
-  assert.equal(afterPanel.json.memory.metrics.ratio.value, 1, "every active character is folded now")
-  assert.equal(afterPanel.json.memory.metrics.runs.count, 1)
-  assert.equal(afterPanel.json.memory.metrics.runs.totals.opsAccepted, 1)
-  assert.equal(afterPanel.json.memory.metrics.rollbacks.total, 0)
+  const panel = await api("GET", "/api/observe?fresh=1")
+  assert.equal(panel.json.memory.raw, 0)
+  assert.equal(panel.json.memory.metrics.raw.count, 0, "the backlog is empty because the row is live now")
+  assert.equal(panel.json.memory.metrics.live.count, 1)
+  assert.equal(panel.json.memory.metrics.live.chars, MEMORY_TEXT.length)
+  const ratio = panel.json.memory.metrics.ratio
+  assert.equal(ratio.numerator, MEMORY_TEXT.length, "the numerator is the live text, never a default")
+  assert.equal(ratio.denominator, MEMORY_TEXT.length, "raw is empty, so the denominator is the live text alone")
+  assert.equal(ratio.value, 1, "every remaining character is folded, and there are characters to fold")
+  assert.equal(panel.json.memory.metrics.runs.count, 1)
+  assert.equal(panel.json.memory.metrics.runs.totals.opsAccepted, 1)
+  assert.equal(panel.json.memory.metrics.rollbacks.total, 0)
+  assert.equal(panel.json.memory.metrics.window.memoryOps, 500, "the panel says which window the counts cover")
   const usage = await api("GET", "/api/usage?byKind=1")
   assert.equal(usage.json.byKind.compaction.calls >= 1, true, "the compaction round is billed to the compaction kind")
+}
 
+async function recallPhase(memoryId: string): Promise<void> {
   fake.push({ toolCalls: [{ name: "recall", arguments: { mode: "grep", pattern: "灰发 部署" } }] })
   fake.push({ content: "看到了。" })
   const recalled = await turn("灰发部署的事还记得吗")
@@ -227,7 +210,9 @@ test("remember writes raw, a compaction folds it live, recall reads it back and 
   assert.equal(hits.length, 1, "the recall tool answered")
   assert.match(hits[0] ?? "", new RegExp(memoryId, "u"), "the folded row is what grep finds")
   assert.match(hits[0] ?? "", /live/u, "and it reports the folded state")
+}
 
+async function injectionPhase(): Promise<void> {
   const catalogue = withDb((db) => memoryCatalogueLine(db))
   assert.match(catalogue, /fact 1/u)
   assert.match(catalogue, /未整理 0/u)
@@ -237,7 +222,7 @@ test("remember writes raw, a compaction folds it live, recall reads it back and 
   assert.match(injected, /记忆库：/u, "the prompt tail carries the memory catalogue line")
   assert.match(injected, /fact 1/u)
   assert.match(injected, /未整理 0/u)
-})
+}
 
 test("a human rollback from the panel puts the row back in raw and the panel says so", async () => {
   const created = await api("POST", "/api/memories", { text: "the cache TTL is 300 seconds", kind: "fact" })

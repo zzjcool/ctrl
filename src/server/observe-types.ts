@@ -151,12 +151,12 @@ export interface ObserveLatency {
 }
 
 export interface ObserveMemorySection {
-  memories: number
-  raw: number
+  memories: number | null
+  raw: number | null
   edges: number
   summaries: number
   compaction: CompactionStatusView
-  metrics: CompactionMetricsView
+  metrics: CompactionMetricsView | null
 }
 
 export interface ObserveQueueWorkers {

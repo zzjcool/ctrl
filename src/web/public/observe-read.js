@@ -243,11 +243,15 @@ function readCompactionRatio(value) {
 }
 
 function readRejected(value) {
-  return readNumbers(value, ["visibility", "anchors", "inventedIds"])
+  return readNumbers(value, ["visibility", "anchors", "evidence", "protected", "other", "invented", "inventedIds"])
 }
 
 function readRollbacks(value) {
-  return readNumbers(value, ["total", "human", "agent"])
+  return readNumbers(value, ["total", "human", "agent", "other"])
+}
+
+function readMetricsWindow(value) {
+  return readNumbers(value, ["memoryOps", "compactionRuns", "opsTrimmed"])
 }
 
 function readCompactionRunMetric(value) {
@@ -288,9 +292,11 @@ function readMemoryMetrics(value) {
   const rejected = readRejected(raw.rejected)
   const rollbacks = readRollbacks(raw.rollbacks)
   const runs = readCompactionRuns(raw.runs)
+  const window = readMetricsWindow(raw.window)
   if (rawBacklog === null || live === null || ratio === null) return null
   if (rejected === null || rollbacks === null || runs === null || runs.totals === null) return null
-  return { raw: rawBacklog, live, ratio, rejected, rollbacks, runs }
+  if (window === null || window.memoryOps === null || window.compactionRuns === null || window.opsTrimmed === null) return null
+  return { raw: rawBacklog, live, ratio, rejected, rollbacks, runs, window }
 }
 
 function readMemory(value) {

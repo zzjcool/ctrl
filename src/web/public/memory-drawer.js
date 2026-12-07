@@ -15,19 +15,17 @@ const MEMORY_STATE_TEXT = {
   deleted: "已删除",
 }
 
-const OPS_LIMIT = 20
-
 const opsFor = new Map()
 
 const opsExpanded = new Set()
 
 const opsError = new Map()
 
-const proposalView = { list: [], error: "", loaded: false }
+const proposalView = { list: [], error: "", pending: 0 }
 
 const pasteNote = { section: "", text: "" }
 
-let wired = false
+let wiring = null
 
 const refreshers = { refreshMemories: () => false, refreshPanel: () => false }
 
@@ -204,7 +202,7 @@ async function deleteMemory(id) {
 
 async function loadOps(id) {
   try {
-    const data = await request(`${MEMORIES_API}/${encodeURIComponent(id)}/ops?limit=${OPS_LIMIT}`)
+    const data = await request(`${MEMORIES_API}/${encodeURIComponent(id)}/ops`)
     opsFor.set(id, Array.isArray(data && data.ops) ? data.ops : [])
     opsError.delete(id)
   } catch (error) {
@@ -225,12 +223,20 @@ export async function toggleMemoryOps(id) {
   await loadOps(id)
 }
 
+function rollbackToast(rollback) {
+  const replayed = rollback === null ? 0 : Number(rollback.replayed ?? 0)
+  if (rollback !== null && rollback.ok === false) {
+    const reason = typeof rollback.reason === "string" && rollback.reason !== "" ? rollback.reason : "服务端没有给出原因"
+    return `回滚只做了一半：${reason}`
+  }
+  return `回滚完成：重放 ${replayed} 个操作`
+}
+
 export async function rollbackMemoryOp(memoryId, opId) {
   try {
     const data = await request(`${MEMORY_OPS_API}/${encodeURIComponent(opId)}/rollback`, { method: "POST", body: {} })
     const rollback = data && typeof data.rollback === "object" && data.rollback ? data.rollback : null
-    const replayed = rollback === null ? 0 : Number(rollback.replayed ?? 0)
-    toast(`回滚完成：重放 ${replayed} 个操作`)
+    toast(rollbackToast(rollback))
   } catch (error) {
     toast(`回滚失败：${messageOf(error)}`)
   }
@@ -249,10 +255,16 @@ function proposalHead(proposal) {
   return head
 }
 
-function proposalPasteEl(paste) {
+function pasteBlock(lead, paste) {
   const wrap = el("div", "memory-paste")
+  if (typeof lead === "string" && lead !== "") wrap.appendChild(el("p", "memory-note", lead))
   if (typeof paste.section === "string" && paste.section !== "") wrap.appendChild(el("p", "memory-note", `section: ${paste.section}`))
   wrap.appendChild(el("pre", "memory-paste-text is-mono", paste.text))
+  return wrap
+}
+
+function proposalPasteEl(paste) {
+  const wrap = pasteBlock("", paste)
   wrap.appendChild(el("p", "memory-note", "AGENTS.md 属于人：这段要手工粘进 AGENTS.md，agent 不会替你写"))
   return wrap
 }
@@ -284,30 +296,38 @@ export function renderMemoryProposals() {
   host.replaceChildren()
   const blocks = []
   if (pasteNote.text !== "") {
-    const confirmed = el("div", "memory-paste")
-    confirmed.appendChild(el("p", "memory-note", "已批准，把下面的内容手工粘进 AGENTS.md："))
-    if (pasteNote.section !== "") confirmed.appendChild(el("p", "memory-note", `section: ${pasteNote.section}`))
-    confirmed.appendChild(el("pre", "memory-paste-text is-mono", pasteNote.text))
-    blocks.push(confirmed)
+    blocks.push(pasteBlock("已批准，把下面的内容手工粘进 AGENTS.md：", pasteNote))
   }
   if (proposalView.error !== "") blocks.push(el("p", "memory-note", `拉不到提案：${proposalView.error}`))
   const list = el("ul", "memory-proposal-list")
   for (const proposal of proposalView.list) list.appendChild(proposalEl(proposal))
   blocks.push(list)
   host.append(...blocks)
-  host.hidden = pasteNote.text === "" && proposalView.error === "" && proposalView.list.length === 0
+  host.hidden = pasteNote.text === "" && proposalView.error === "" && proposalView.list.length === 0 && proposalView.pending === 0
 }
 
 export async function refreshMemoryProposals() {
   try {
     const data = await request(`${MEMORY_PROPOSALS_API}?status=pending`)
     proposalView.list = Array.isArray(data && data.proposals) ? data.proposals : []
+    proposalView.pending = typeof data.pending === "number" && Number.isFinite(data.pending) ? data.pending : proposalView.list.length
     proposalView.error = ""
   } catch (error) {
     proposalView.error = messageOf(error)
   }
-  proposalView.loaded = true
   renderMemoryProposals()
+}
+
+function proposalStatusWords(status) {
+  if (status === "approved") return "已批准"
+  if (status === "rejected") return "已拒绝"
+  return "待批"
+}
+
+function decidedToast(data, action) {
+  const status = data && typeof data.proposal === "object" && data.proposal && typeof data.proposal.status === "string" ? data.proposal.status : ""
+  if (data && data.alreadyDecided === true) return `提案${proposalStatusWords(status)}，没有重复执行`
+  return action === "approve" ? "提案已批准" : "提案已拒绝"
 }
 
 export async function decideProposal(id, action) {
@@ -318,8 +338,11 @@ export async function decideProposal(id, action) {
       pasteNote.text = paste.text
       pasteNote.section = typeof paste.section === "string" ? paste.section : ""
     }
-    toast(action === "approve" ? "提案已批准" : "提案已拒绝")
+    toast(decidedToast(data, action))
     proposalView.list = proposalView.list.filter((proposal) => proposal.id !== id)
+    if (data === null || data === undefined || data.alreadyDecided !== true) {
+      proposalView.pending = Math.max(0, proposalView.pending - 1)
+    }
     renderMemoryProposals()
   } catch (error) {
     toast(action === "approve" ? `批准失败：${messageOf(error)}` : `拒绝失败：${messageOf(error)}`)
@@ -328,7 +351,7 @@ export async function decideProposal(id, action) {
   void refreshers.refreshMemories()
 }
 
-export function memoryRowClick(target) {
+function memoryRowClick(target) {
   if (!(target instanceof Element)) return false
   const del = target.closest("button.memory-del")
   const row = del === null ? null : target.closest("li.memory-item")
@@ -350,7 +373,7 @@ export function memoryRowClick(target) {
   return true
 }
 
-export function proposalClick(target) {
+function proposalClick(target) {
   if (!(target instanceof Element)) return false
   const approve = target.closest("button.memory-approve")
   const reject = approve === null ? target.closest("button.memory-reject") : null
@@ -362,18 +385,18 @@ export function proposalClick(target) {
 }
 
 export function wireMemoryDrawer(host) {
-  if (wired) return false
-  wired = true
+  if (wiring !== null) return false
   if (host && typeof host.refreshMemories === "function") refreshers.refreshMemories = host.refreshMemories
   if (host && typeof host.refreshPanel === "function") refreshers.refreshPanel = host.refreshPanel
-  els.memoryList.addEventListener("click", (event) => {
+  const rows = (event) => {
     memoryRowClick(event.target)
-  })
-  if (els.memoryProposals) {
-    els.memoryProposals.addEventListener("click", (event) => {
-      proposalClick(event.target)
-    })
   }
+  const proposals = (event) => {
+    proposalClick(event.target)
+  }
+  els.memoryList.addEventListener("click", rows)
+  if (els.memoryProposals) els.memoryProposals.addEventListener("click", proposals)
+  wiring = { rows, proposals }
   return true
 }
 
@@ -383,7 +406,14 @@ export function __resetMemoryDrawerForTests() {
   opsError.clear()
   proposalView.list = []
   proposalView.error = ""
-  proposalView.loaded = false
+  proposalView.pending = 0
   pasteNote.text = ""
   pasteNote.section = ""
+  if (wiring !== null) {
+    els.memoryList.removeEventListener("click", wiring.rows)
+    if (els.memoryProposals) els.memoryProposals.removeEventListener("click", wiring.proposals)
+    wiring = null
+  }
+  refreshers.refreshMemories = () => false
+  refreshers.refreshPanel = () => false
 }

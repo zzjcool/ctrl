@@ -354,7 +354,7 @@ test("a write lock held by another handle is a busy database, not a claim somebo
 test("the status view answers the backlog, the failure ledger, the claim and the last run", () => {
   const fixture = newFixture("ctrl-compaction-status-")
   try {
-    assert.deepEqual(readCompactionStatus(fixture.db, NOW), emptyCompactionStatus())
+    assert.deepEqual(readCompactionStatus(fixture.db, NOW), { ...emptyCompactionStatus(), pendingProposals: 0 })
     assert.deepEqual(Object.keys(emptyCompactionStatus()).sort(), [
       "claim",
       "failures",
