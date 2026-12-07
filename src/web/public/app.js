@@ -221,7 +221,7 @@ function applyMemoryMeta(data) {
   const memory = data && typeof data.memory === "object" && data.memory ? data.memory : null
   if (!memory) return
   const count = numberOf(memory.memories)
-  if (count !== null) state.memoryCount = Math.max(0, count)
+  state.memoryCount = count === null ? null : Math.max(0, count)
 }
 
 function applyQueueMeta(data) {
@@ -863,10 +863,10 @@ function memoryStateText(stateName) {
 
 function memoryPinButton(memory) {
   const pinned = memory.pinned === true
-  const pin = el("button", "memory-pin", pinned ? "已钉住" : "钉住")
+  const pin = el("button", "memory-pin", pinned ? "已标记" : "标记")
   pin.type = "button"
   pin.setAttribute("aria-pressed", pinned ? "true" : "false")
-  pin.title = pinned ? "取消钉住：压缩时可以把它退休" : "钉住这条记忆：压缩时不会被退休"
+  pin.title = pinned ? "取消标记：不再把它标为重要" : "标记为重要，供压缩时参考"
   pin.addEventListener("click", () => void toggleMemoryPin(memory))
   return pin
 }
@@ -902,7 +902,6 @@ function applyPinnedMemory(memory, data, pinned) {
   const row = data && typeof data.memory === "object" && data.memory ? data.memory : null
   memory.pinned = row !== null && typeof row.pinned === "boolean" ? row.pinned : pinned
   if (row !== null && typeof row.state === "string" && row.state.trim() !== "") memory.state = row.state.trim()
-  state.memoriesError = ""
 }
 
 async function toggleMemoryPin(memory) {
@@ -2766,6 +2765,13 @@ export const __testOnly = {
   prependEvents,
   updateHead,
   renderCounts: (payload) => renderCounts(els, payload),
+  applyMemoryMeta,
+  memoryStateText,
+  memoryItemEl,
+  renderMemories,
+  refreshMemories,
+  toggleMemoryPin,
+  applyPinnedMemory,
   refreshFocus,
   refreshCounts: () => countsRail.refreshCounts(),
   updateEmpty,
