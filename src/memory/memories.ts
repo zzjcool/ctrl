@@ -744,7 +744,7 @@ function markMemoryIndexDirty(db: DatabaseSync): void {
   }
 }
 
-function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; tags: string[] }): void {
+export function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; tags: string[] }): void {
   try {
     const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
     if (row === undefined) return
