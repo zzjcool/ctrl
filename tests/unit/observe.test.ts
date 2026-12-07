@@ -66,11 +66,6 @@ function snapshot(overrides: Partial<DiagnosticsSnapshot> = {}): DiagnosticsSnap
       successRate: 0.8,
       timeoutRate: 0.1,
     },
-    dreams: {
-      totalRuns: 5,
-      failedRuns: 1,
-      failureRate: 0.2,
-    },
     mergeAudit: {
       ok: true,
       totalMerges: 5,

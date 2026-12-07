@@ -210,12 +210,8 @@ export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): 
 export function countMemories(db: DatabaseSync, states: readonly MemoryState[] = ACTIVE_MEMORY_STATES): number {
   const sql =
     "SELECT count(*) AS n FROM memories" + (states.length === 0 ? "" : ` WHERE state IN (${states.map(() => "?").join(", ")})`)
-  try {
-    const row = db.prepare(sql).get(...states)
-    return asInteger(row?.n) ?? 0
-  } catch {
-    return 0
-  }
+  const row = db.prepare(sql).get(...states)
+  return asInteger(row?.n) ?? 0
 }
 
 export function liveMemoryCount(db: DatabaseSync): number {

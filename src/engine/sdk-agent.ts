@@ -70,7 +70,7 @@ export type SessionSink = Pick<
 > & { contextEvents?: () => { events: SessionEvent[] } }
 
 export interface AgentMemory {
-  remember(input: { kind: MemoryKind; text: string; tags?: string[] }): MemoryEntry
+  remember(input: { kind: MemoryKind; text: string; tags?: string[]; salience?: number }): MemoryEntry
 }
 
 export interface AgentRunOptions {

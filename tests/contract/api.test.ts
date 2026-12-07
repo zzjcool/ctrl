@@ -894,7 +894,7 @@ test("the model is offered nineteen tools with dev mode off and twenty-two once 
     "job_continue",
     "job_diff",
     "job_cleanup",
-    "recall",
+    "memory_pin",
     "remember",
     "search_context",
     "view_image",
@@ -1275,10 +1275,10 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
       assert.equal(model.options.includes(choice), true, `${key} must offer the code default ${choice}`)
     }
   }
-  assert.equal(byKey.get("maxRecall")?.kind, "int")
-  assert.equal(byKey.get("maxRecall")?.group, "tuning")
-  assert.equal(byKey.get("maxRecall")?.block, "memory")
-  assert.equal(byKey.get("maxRecall")?.tier, "basic")
+  assert.equal(byKey.get("maxSearchChars")?.kind, "int")
+  assert.equal(byKey.get("maxSearchChars")?.group, "tuning")
+  assert.equal(byKey.get("maxSearchChars")?.block, "memory")
+  assert.equal(byKey.get("maxSearchChars")?.tier, "basic")
   assert.equal(byKey.get("schedulerTickMs")?.block, "automation")
   assert.equal(byKey.get("schedulerTickMs")?.tier, "advanced")
   assert.equal(byKey.get("turnModel")?.block, "model")
@@ -1327,13 +1327,13 @@ test("the settings endpoint refuses an unknown key with 400 and a non json body 
   assert.equal(unknown.status, 400, unknown.text)
   assert.equal(typeof unknown.json.error, "string")
 
-  const plain = await apiAs("POST", "/api/settings", { values: { maxRecall: 3 } }, "text/plain")
+  const plain = await apiAs("POST", "/api/settings", { values: { maxSearchChars: 3_000 } }, "text/plain")
   assert.equal(plain.status, 415, plain.text)
   assert.deepEqual(plain.json, { error: "content-type must be application/json" })
 
   const after = await api("GET", "/api/settings")
-  const maxRecall = (after.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "maxRecall")
-  assert.equal(maxRecall?.overridden, false, "a refused write must not land")
+  const untouched = (after.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "maxSearchChars")
+  assert.equal(untouched?.overridden, false, "a refused write must not land")
 })
 
 test("GET /api/proposals answers an empty shape and unknown ids 404", async () => {

@@ -434,7 +434,6 @@ test("a turn fills the prompt with the words and the tail, recalls nothing, and 
   assert.deepEqual(result.memoriesRecalled, [])
 })
 
-
 test("a turn stores the reasoning it answered with on that message", async () => {
   const { home, session } = await newSession()
   const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])

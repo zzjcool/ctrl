@@ -30,7 +30,6 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/memory/focus.ts", 1912],
   ["tests/contract/api.test.ts", 1596],
   ["src/server/server.ts", 1560],
-  ["src/memory/dream.ts", 1471],
   ["tests/e2e/agent.test.ts", 1409],
   ["src/server/scheduler.ts", 1396],
   ["src/engine/sdk-agent.ts", 1369],
@@ -39,10 +38,9 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["tests/unit/jump-pill.test.ts", 1325],
   ["tests/unit/jobs.test.ts", 1286],
   ["src/jobs/repo-ledger.ts", 1039],
-  ["src/memory/memories.ts", 973],
+  ["src/memory/memories.ts", 545],
   ["src/memory/index.ts", 894],
   ["src/engine/llm.ts", 882],
-  ["src/memory/dream-consolidate.ts", 700],
 ])
 
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
@@ -52,9 +50,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/web/public/app.js::bind", 293],
   ["src/engine/sdk-agent.ts::runAgent", 269],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
-  ["src/memory/dream.ts::runDream", 215],
   ["src/memory/tools.ts::createFocusSetTool", 209],
-  ["tests/e2e/agent.test.ts::test(focus, memories and dreams are the panel's three surfaces...)", 201],
   ["tests/unit/thinking-block.test.ts::harness", 182],
   ["tests/unit/partial-bubble.test.ts::harness", 176],
   ["src/tools/no-comments.ts::scanJavaScript", 175],
@@ -63,13 +59,11 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/jobs/attach.ts::attachLiveJobs", 159],
   ["src/cli/index.ts::parseArgs", 154],
   ["src/engine/llm.ts::createChatCompletionsClient", 153],
-  ["src/memory/tools.ts::createSearchContextTool", 149],
   ["tests/unit/optimistic-user-row.test.ts::ui", 149],
   ["src/memory/index.ts::importEvents", 141],
   ["tests/unit/pending-phase.test.ts::harness", 136],
   ["tests/contract/api.test.ts::startFakeLlm", 133],
   ["src/selfedit/gate.ts::startOnce", 126],
-  ["src/engine/memory.ts::createMemoryStore", 125],
   ["src/server/wake.ts::createWaker", 125],
   ["src/server/server.ts::createSchedulerDispatch", 121],
   ["tests/unit/app-module.ts::fakeElement", 119],
@@ -80,8 +74,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/contract/api.test.ts::startFakeLlm/createServer", 106],
   ["src/selfedit/gate.ts::merge", 105],
   ["tests/unit/mobile-input-zoom.test.ts::parseStyles", 104],
-  ["src/memory/agent-memory.ts::createSqliteAgentMemory", 101],
-  ["src/memory/tools.ts::execute", 101],
   ["src/selfedit/gate.ts::autoApply", 101],
   ["src/server/proposal-routes.ts::handleProposalRoutes", 100],
   ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 46],
@@ -97,24 +89,22 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/server/memory-routes.ts::handleFocusRoot", 94],
   ["tests/unit/timeline-scroll.test.ts::fakes", 92],
   ["src/jobs/tools.ts::execute", 91],
-  ["src/memory/dream.ts::parseDreamPayload", 90],
   ["src/jobs/tools.ts::execute/guard", 89],
   ["src/tools/no-comments.ts::scanCode", 88],
   ["tests/unit/partial-bubble.test.ts::fakeNode", 88],
   ["src/memory/sops.ts::distillSopsFromLessons", 86],
   ["src/memory/ask.ts::createAskTool", 83],
-  ["tests/unit/dream-merge.test.ts::test(one model call returns memories, lessons, edges and profi...)", 81],
   ["tests/unit/timeline-stick-gap.test.ts::harness", 81],
-  ["src/memory/dream-consolidate.ts::runConsolidate", 50],
+  ["tests/e2e/agent.test.ts::test(focus and memories are the panel's two surfaces (MEMORY.m...)", 187],
 ])
 
-export const GRANDFATHERED_FILE_ENTRIES = 20
+export const GRANDFATHERED_FILE_ENTRIES = 18
 
-export const GRANDFATHERED_FILE_TOTAL = 33069
+export const GRANDFATHERED_FILE_TOTAL = 30470
 
-export const GRANDFATHERED_FUNCTION_ENTRIES = 60
+export const GRANDFATHERED_FUNCTION_ENTRIES = 52
 
-export const GRANDFATHERED_FUNCTION_TOTAL = 8894
+export const GRANDFATHERED_FUNCTION_TOTAL = 7968
 
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 

@@ -94,7 +94,6 @@ export interface LoopLagOptions {
 
 export interface TaskSources {
   turns: { isRunning: (sessionId: string) => boolean }
-  dreams: { running: boolean }
 }
 
 export function withTaskLabel<T>(name: string, fn: () => T): T {
@@ -114,7 +113,6 @@ export function withTaskLabel<T>(name: string, fn: () => T): T {
 export function describeRunningTasks(ctx: TaskSources, sessionId: string): string {
   const names = new Set(activeTaskNames())
   if (ctx.turns.isRunning(sessionId)) names.add("turn")
-  if (ctx.dreams.running) names.add("dream")
   return names.size === 0 ? "none" : [...names].sort().join(",")
 }
 

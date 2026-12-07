@@ -6,8 +6,6 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import { after, beforeEach, test } from "node:test"
-import { DreamController } from "../../src/memory/dream.ts"
-import type { DreamResult } from "../../src/memory/dream.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { describeRunningTasks } from "../../src/server/loop-lag.ts"
 import type { TaskSources } from "../../src/server/loop-lag.ts"
@@ -26,10 +24,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const dirs: string[] = []
 
-function idleCtx(turnsRunning = false, dreaming = false): TaskSources {
+function idleCtx(turnsRunning = false): TaskSources {
   return {
     turns: { isRunning: () => turnsRunning },
-    dreams: { running: dreaming },
   }
 }
 
@@ -39,20 +36,6 @@ function deferred(): { promise: Promise<void>; release: () => void } {
     release = resolve
   })
   return { promise, release }
-}
-
-const DREAM_RESULT: DreamResult = {
-  id: "dream-1",
-  startedAt: "2026-11-23T01:00:00.000Z",
-  endedAt: "2026-11-23T01:00:01.000Z",
-  fromSeq: 0,
-  toSeq: 0,
-  added: 0,
-  merged: 0,
-  superseded: 0,
-  profileRewritten: false,
-  batchEvents: 0,
-  lessons: 0,
 }
 
 beforeEach(() => {
@@ -118,10 +101,8 @@ test("describeRunningTasks reports a registered task instead of none", () => {
 
 test("describeRunningTasks keeps the ctx fallback and merges it with the registry", () => {
   assert.equal(describeRunningTasks(idleCtx(true), "s"), "turn")
-  assert.equal(describeRunningTasks(idleCtx(false, true), "s"), "dream")
-  assert.equal(describeRunningTasks(idleCtx(true, true), "s"), "dream,turn")
   const handle = registerTask("sweep")
-  assert.equal(describeRunningTasks(idleCtx(true, false), "s"), "sweep,turn")
+  assert.equal(describeRunningTasks(idleCtx(true), "s"), "sweep,turn")
   handle.unregister()
   assert.equal(describeRunningTasks(idleCtx(), "s"), "none")
 })
@@ -141,24 +122,6 @@ test("a real turn is registered while it runs and released when it settles", asy
   await turns.settled("session-1")
   assert.deepEqual(activeTaskNames(), [])
   assert.equal(describeRunningTasks(idleCtx(), "session-1"), "none")
-})
-
-test("a real dream is registered while it runs and released when it settles", async () => {
-  const gate = deferred()
-  const controller = new DreamController({
-    run: async () => {
-      await gate.promise
-      return DREAM_RESULT
-    },
-  })
-  const running = controller.start()
-  assert.equal(controller.running, true)
-  assert.deepEqual(activeTaskNames(), ["dream"])
-  assert.equal(describeRunningTasks(idleCtx(), "s"), "dream")
-  gate.release()
-  assert.equal(await running, DREAM_RESULT)
-  assert.equal(controller.running, false)
-  assert.deepEqual(activeTaskNames(), [])
 })
 
 test("a real proposal that settles keeps selfedit registered until the gate is done", async () => {
@@ -205,7 +168,6 @@ test("a real proposal that settles keeps selfedit registered until the gate is d
 test("every wired task path registers and releases in a finally block", () => {
   const wired = [
     ["src/server/turns.ts", 'registerTask\\("turn"\\)'],
-    ["src/memory/dream.ts", 'registerTask\\("dream"\\)'],
     ["src/selfedit/gate.ts", 'registerTask\\("selfedit"\\)'],
     ["src/selfedit/gate.ts", 'registerTask\\("promote"\\)'],
     ["src/jobs/runner.ts", 'registerTask\\("sweep"\\)'],
@@ -222,7 +184,7 @@ test("every wired task path registers and releases in a finally block", () => {
   const cliSource = readFileSync(path.join(repoRoot, "src/cli/index.ts"), "utf8")
   assert.match(cliSource, /startLoopLagMonitor\(\{ tasks: \(\) => describeRunningTasks\(/)
   assert.match(readFileSync(path.join(repoRoot, "src/engine/log.ts"), "utf8"), /timed\("session\.append"/)
-  assert.match(readFileSync(path.join(repoRoot, "src/memory/memories.ts"), "utf8"), /timed\("memories\.search"/)
+  assert.match(readFileSync(path.join(repoRoot, "src/memory/memories.ts"), "utf8"), /timed\("memories\.list"/)
   assert.match(readFileSync(path.join(repoRoot, "src/memory/index.ts"), "utf8"), /timed\("recall\.select"/)
 })
 

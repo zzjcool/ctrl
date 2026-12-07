@@ -381,14 +381,13 @@ async function checkDiagnosticsShape(repoRoot: string, baseBranch: string): Prom
       baseBranch,
       now: new Date("2026-05-04T12:00:00.000Z"),
     })
-    const sections = ["loopLag", "slowOps", "promptCache", "flakes", "workers", "dreams", "mergeAudit", "git"] as const
+    const sections = ["loopLag", "slowOps", "promptCache", "flakes", "workers", "mergeAudit", "git"] as const
     for (const section of sections) {
       if (typeof snapshot[section] !== "object" || snapshot[section] === null) return false
     }
     return (
       typeof snapshot.loopLag.p99Ms === "number" &&
       typeof snapshot.workers.timeoutRate === "number" &&
-      typeof snapshot.dreams.failureRate === "number" &&
       typeof snapshot.promptCache.hitRate === "number"
     )
   } catch {

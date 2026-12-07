@@ -1,8 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import path from "node:path"
-import { after, test } from "node:test"
+import { test } from "node:test"
 import type { LlmClient, LlmDelta } from "../../src/engine/durable.ts"
 import {
   LLM_ERROR_BODY_CHARS,
@@ -14,15 +11,6 @@ import {
   parseRetryAfterMs,
   waitBeforeRetry,
 } from "../../src/engine/llm.ts"
-import { openMemoryDb } from "../../src/memory/db.ts"
-import { runDream, type DreamLlm, type DreamResult } from "../../src/memory/dream.ts"
-import type { LogEvent } from "../../src/memory/events.ts"
-
-const dirs: string[] = []
-
-after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
-})
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] }
 
@@ -282,37 +270,4 @@ test("a retryable response hands its retry-after header to the failure", async (
       return true
     },
   )
-})
-
-function dreamLog(): LogEvent[] {
-  return [
-    { seq: 0, ts: "2026-11-20T07:50:00.000Z", type: "user_message", data: { text: "我们继续做记忆系统" } },
-    { seq: 1, ts: "2026-11-20T07:51:00.000Z", type: "assistant_message", data: { text: "好，先做窗口压缩" } },
-  ]
-}
-
-test("a dream model failure records the prompt size beside the upstream error", async () => {
-  const agentHome = await mkdtemp(path.join(tmpdir(), "ctrl-llm-error-"))
-  dirs.push(agentHome)
-  const db = openMemoryDb(":memory:")
-  const llm: DreamLlm = {
-    async complete() {
-      throw new Error('HTTP 502 from http://fake.local/v1/chat/completions: {"error":"upstream timeout"}')
-    },
-  }
-  let result: DreamResult
-  try {
-    result = await runDream({ db, agentHome, events: dreamLog(), llm, force: true })
-  } finally {
-    db.close()
-  }
-  const message = String(result.error)
-  assert.match(message, /dream model call failed: HTTP 502/)
-  assert.match(message, /upstream timeout/)
-  const scale = /\[system=(\d+) chars, user=(\d+) chars, events=(\d+), total=(\d+)\]/.exec(message)
-  assert.ok(scale !== null, `missing prompt scale in: ${message}`)
-  assert.equal(Number(scale[3]), 2, "the event count comes from the batch")
-  assert.ok(Number(scale[1]) > 0, "the system prompt is counted")
-  assert.ok(Number(scale[2]) > 0, "the user prompt is counted")
-  assert.equal(Number(scale[1]) + Number(scale[2]), Number(scale[4]))
 })

@@ -6,7 +6,6 @@ import {
   DEFAULT_AGENT,
   AgentError,
   agentHome,
-  ensureAgent,
   isAgentName,
   listAgents,
   LOG_ID,

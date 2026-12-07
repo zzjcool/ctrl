@@ -32,7 +32,7 @@ interface Harness {
 
 interface Reply {
   status: number
-  json: Record<string, any>
+  json: Record<string, unknown>
 }
 
 function harness(): Harness {
@@ -95,7 +95,13 @@ async function call(h: Harness, method: string, segments: string[], body?: unkno
   const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
   const url = new URL("http://127.0.0.1/api/focus")
   await handleMemoryRoutes(fakeRequest(body), response, ctx, url, method, segments)
-  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
+}
+
+function itemOf(reply: Reply): Record<string, unknown> {
+  const item = reply.json.item
+  assert.ok(item !== undefined && item !== null && typeof item === "object", "the reply must carry an item")
+  return item as Record<string, unknown>
 }
 
 function withFocusTitle(body: Record<string, unknown>): Record<string, unknown> {
@@ -107,16 +113,22 @@ function postFocus(h: Harness, body: Record<string, unknown>): Promise<Reply> {
   return call(h, "POST", ["", "focus"], withFocusTitle(body))
 }
 
-async function listFocus(h: Harness): Promise<Record<string, any>[]> {
+async function listFocus(h: Harness): Promise<Record<string, unknown>[]> {
   const reply = await call(h, "GET", ["", "focus"])
   assert.equal(reply.status, 200, JSON.stringify(reply.json))
-  return reply.json.items as Record<string, any>[]
+  return reply.json.items as Record<string, unknown>[]
 }
 
-async function focusRow(h: Harness, id: string): Promise<Record<string, any>> {
+async function focusRow(h: Harness, id: string): Promise<Record<string, unknown>> {
   const row = (await listFocus(h)).find((item) => item.id === id)
   assert.ok(row !== undefined, `focus ${id} must be on the panel`)
-  return row as Record<string, any>
+  return row as Record<string, unknown>
+}
+
+function blockedByOf(row: Record<string, unknown>): Array<Record<string, unknown>> {
+  const refs = row.blockedBy
+  assert.ok(Array.isArray(refs), "the row must carry a blockedBy list")
+  return refs as Array<Record<string, unknown>>
 }
 
 function rawRow(db: DatabaseSync, id: string): Record<string, unknown> {
@@ -161,24 +173,24 @@ test("a satisfied job ref stops blocking without rewriting the stored state", as
       blocked_by: [{ kind: "job", id: RUNNING_JOB }],
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
-    const id = created.json.item.id as string
+    const id = itemOf(created).id as string
 
     const running = await focusRow(h, id)
     assert.equal(running.state, "blocked")
     assert.equal(running.ready, false)
-    assert.equal(running.blockedBy.length, 1)
-    assert.equal(running.blockedBy[0].kind, "job")
-    assert.equal(running.blockedBy[0].id, RUNNING_JOB)
-    assert.equal(running.blockedBy[0].met, false)
-    assert.equal(running.blockedBy[0].detail, "running")
+    assert.equal(blockedByOf(running).length, 1)
+    assert.equal(blockedByOf(running)[0].kind, "job")
+    assert.equal(blockedByOf(running)[0].id, RUNNING_JOB)
+    assert.equal(blockedByOf(running)[0].met, false)
+    assert.equal(blockedByOf(running)[0].detail, "running")
 
     writeFileSync(metaPath, jobMeta(h.home, true))
     const exited = await focusRow(h, id)
     assert.equal(exited.ready, true)
     assert.equal(exited.state, "blocked", "the stored state is never rewritten")
     assert.equal(exited.why, "等 job 跑完")
-    assert.equal(exited.blockedBy[0].met, true)
-    assert.equal(exited.blockedBy[0].detail, "exit=0")
+    assert.equal(blockedByOf(exited)[0].met, true)
+    assert.equal(blockedByOf(exited)[0].detail, "exit=0")
     assert.equal((getFocus(h.db, id) as FocusItem).state, "blocked", "the row keeps its state too")
     assert.equal(rawRow(h.db, id).state, "blocked")
   } finally {
@@ -196,7 +208,7 @@ test("a user ref never clears itself no matter how old the row is", async () => 
       blocked_by: [{ kind: "user", note: "等用户拍板" }],
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
-    const id = created.json.item.id as string
+    const id = itemOf(created).id as string
 
     const tenDaysAgo = new Date(Date.now() - 10 * DAY_MS).toISOString()
     h.db.prepare("UPDATE focus SET updated_at = ? WHERE id = ?").run(tenDaysAgo, id)
@@ -205,18 +217,18 @@ test("a user ref never clears itself no matter how old the row is", async () => 
     const stale = await focusRow(h, id)
     assert.equal(stale.updatedAt, tenDaysAgo)
     assert.equal(stale.ready, false)
-    assert.equal(stale.blockedBy[0].kind, "user")
-    assert.equal(stale.blockedBy[0].id, "等用户拍板")
-    assert.equal(stale.blockedBy[0].met, false)
-    assert.equal(stale.blockedBy[0].detail, "等用户拍板")
+    assert.equal(blockedByOf(stale)[0].kind, "user")
+    assert.equal(blockedByOf(stale)[0].id, "等用户拍板")
+    assert.equal(blockedByOf(stale)[0].met, false)
+    assert.equal(blockedByOf(stale)[0].detail, "等用户拍板")
 
     const tenYearsAhead = new Date(Date.now() + 10 * 365 * DAY_MS).toISOString()
     h.db.prepare("UPDATE focus SET updated_at = ? WHERE id = ?").run(tenYearsAhead, id)
     const future = await focusRow(h, id)
     assert.equal(future.updatedAt, tenYearsAhead)
     assert.equal(future.ready, false)
-    assert.equal(future.blockedBy[0].met, false)
-    assert.equal(future.blockedBy[0].detail, "等用户拍板")
+    assert.equal(blockedByOf(future)[0].met, false)
+    assert.equal(blockedByOf(future)[0].detail, "等用户拍板")
   } finally {
     h.close()
   }
@@ -381,7 +393,7 @@ test("clearing blocked_by is refused without evidence and recorded with it", asy
       blocked_by: [{ kind: "signal", name: "deploy", until: new Date(Date.now() + DAY_MS).toISOString() }],
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
-    const id = created.json.item.id as string
+    const id = itemOf(created).id as string
     assert.notEqual(rawRow(h.db, id).blocked_by, null)
 
     const withoutEvidence = await postFocus(h, { id, clear_blocked_by: true })
@@ -391,9 +403,9 @@ test("clearing blocked_by is refused without evidence and recorded with it", asy
 
     const cleared = await postFocus(h, { id, clear_blocked_by: true, evidence: ["联调通过：GET /api/focus 200"] })
     assert.equal(cleared.status, 200, JSON.stringify(cleared.json))
-    assert.equal(cleared.json.item.ready, true)
-    assert.deepEqual(cleared.json.item.blockedBy, [])
-    assert.equal(cleared.json.item.state, "blocked")
+    assert.equal(itemOf(cleared).ready, true)
+    assert.deepEqual(itemOf(cleared).blockedBy, [])
+    assert.equal(itemOf(cleared).state, "blocked")
 
     const row = rawRow(h.db, id)
     assert.equal(row.blocked_by, null)
@@ -412,15 +424,15 @@ test("the panel says whether it created the row, reused a key or reused a name",
     assert.equal(created.json.outcome, "created")
     const named = await postFocus(h, { text: "  面板新建的事。", accept: "面板能看到" })
     assert.equal(named.json.outcome, "reused-name")
-    assert.equal(named.json.item.id, created.json.item.id)
+    assert.equal(itemOf(named).id, itemOf(created).id)
     const keyed = await postFocus(h, { text: "按 key 命名的事", key: "panel-key" })
     assert.equal(keyed.json.outcome, "created")
     const again = await postFocus(h, { text: "按 key 命名的事换了个说法", key: "panel-key" })
     assert.equal(again.json.outcome, "reused-key")
-    assert.equal(again.json.item.id, keyed.json.item.id)
-    const updated = await postFocus(h, { id: created.json.item.id, state: "doing", evidence: ["开工了"] })
+    assert.equal(itemOf(again).id, itemOf(keyed).id)
+    const updated = await postFocus(h, { id: itemOf(created).id, state: "doing", evidence: ["开工了"] })
     assert.equal(updated.json.outcome, "updated")
-    assert.equal(updated.json.item.state, "doing")
+    assert.equal(itemOf(updated).state, "doing")
   } finally {
     h.close()
   }
@@ -464,7 +476,7 @@ test("a ref whose target vanished stays unmet instead of unlocking", async () =>
       ],
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
-    const row = await focusRow(h, created.json.item.id as string)
+    const row = await focusRow(h, itemOf(created).id as string)
     assert.equal(row.ready, false)
     assert.deepEqual(
       (row.blockedBy as Record<string, unknown>[]).map((ref) => [ref.kind, ref.met, ref.detail]),
@@ -484,11 +496,11 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
   try {
     const open = await postFocus(h, { text: "老键全在", accept: "能读到" })
     assert.equal(open.status, 200, JSON.stringify(open.json))
-    assert.equal(Object.keys(open.json.item).sort().join(","), FOCUS_VIEW_KEYS)
-    assert.deepEqual(open.json.item.jobs, [])
-    assert.deepEqual(open.json.item.proposals, [])
-    assert.equal(open.json.item.ready, true)
-    assert.deepEqual(open.json.item.blockedBy, [])
+    assert.equal(Object.keys(itemOf(open)).sort().join(","), FOCUS_VIEW_KEYS)
+    assert.deepEqual(itemOf(open).jobs, [])
+    assert.deepEqual(itemOf(open).proposals, [])
+    assert.equal(itemOf(open).ready, true)
+    assert.deepEqual(itemOf(open).blockedBy, [])
 
     const blocked = await postFocus(h, {
       text: "阻塞的也在",
@@ -496,12 +508,12 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       why: "等 job",
       blocked_by: [{ kind: "job", id: RUNNING_JOB }],
     })
-    assert.equal(Object.keys(blocked.json.item).sort().join(","), FOCUS_VIEW_BASE.replace(",whyNotDispatchable", ",why,whyNotDispatchable"))
-    assert.equal(blocked.json.item.ready, false)
+    assert.equal(Object.keys(itemOf(blocked)).sort().join(","), FOCUS_VIEW_BASE.replace(",whyNotDispatchable", ",why,whyNotDispatchable"))
+    assert.equal(itemOf(blocked).ready, false)
 
     const dropped = await postFocus(h, { text: "放弃的也在", state: "dropped", reason: "不做了" })
-    assert.equal(Object.keys(dropped.json.item).sort().join(","), FOCUS_VIEW_BASE.replace("ready,", "ready,reason,"))
-    assert.deepEqual(dropped.json.item.blockedBy, [])
+    assert.equal(Object.keys(itemOf(dropped)).sort().join(","), FOCUS_VIEW_BASE.replace("ready,", "ready,reason,"))
+    assert.deepEqual(itemOf(dropped).blockedBy, [])
 
     for (const row of await listFocus(h)) {
       assert.equal(typeof row.ready, "boolean", `${String(row.id)} carries ready`)

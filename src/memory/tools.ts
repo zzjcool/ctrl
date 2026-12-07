@@ -75,6 +75,82 @@ function offsetArg(value: unknown): number | undefined {
   return parsed !== undefined && Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
+function requestedQueries(args: Record<string, unknown>): string[] {
+  const first = typeof args.query === "string" ? args.query.trim() : ""
+  const extra = Array.isArray(args.queries)
+    ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
+    : []
+  return [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, getIntSetting("maxSearchQueries"))
+}
+
+function verbatimHit(hit: MemoryHit): string {
+  return `[${formatEventTime(hit.ts)} seq ${hit.seq} ${eventKind(hit.type)}] ${hit.body}`
+}
+
+function quoted(queries: string[]): string {
+  return queries.map((query) => `"${query}"`).join(", ")
+}
+
+interface CollectedEntries {
+  entries: Array<{ line: string }>
+  empty: string[]
+  cursor?: number
+}
+
+function collectEntries(
+  index: MemoryIndex,
+  queries: string[],
+  limit: number,
+  before: number | undefined,
+  fetched: { seq: number; line: string } | undefined,
+): CollectedEntries {
+  const seen = new Set<string>()
+  const seenSeqs = new Set<number>()
+  const entries: Array<{ line: string }> = []
+  if (fetched !== undefined) {
+    seen.add(fetched.line)
+    seenSeqs.add(fetched.seq)
+    entries.push({ line: fetched.line })
+  }
+  const empty: string[] = []
+  let cursor: number | undefined
+  for (const query of queries) {
+    const hits = searchWithArchives(index, query, {
+      limit,
+      ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
+    })
+    if (hits.length === 0) {
+      empty.push(query)
+      continue
+    }
+    for (const hit of hits) {
+      if (seenSeqs.has(hit.seq)) continue
+      const line = renderHit(hit)
+      if (seen.has(line)) continue
+      seen.add(line)
+      seenSeqs.add(hit.seq)
+      entries.push({ line })
+    }
+    if (hits.length >= limit) {
+      const smallest = Math.min(...hits.map((hit) => hit.seq))
+      cursor = cursor === undefined ? smallest : Math.min(cursor, smallest)
+    }
+  }
+  return { entries, empty, ...(cursor !== undefined ? { cursor } : {}) }
+}
+
+function capLines(entries: Array<{ line: string }>, searchChars: number): string[] {
+  const capped: string[] = []
+  let used = 0
+  for (const entry of entries) {
+    if (capped.length >= MAX_SEARCH_LINES) break
+    if (used + entry.line.length > searchChars && capped.length > 0) break
+    capped.push(entry.line.slice(0, searchChars))
+    used += entry.line.length + 1
+  }
+  return capped
+}
+
 export const MEMORY_TOOL = {
   searchContext: "search_context",
   focusSet: "focus_set",
@@ -168,11 +244,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       ["query"],
     ),
     async execute(args): Promise<ToolResult> {
-      const first = typeof args.query === "string" ? args.query.trim() : ""
-      const extra = Array.isArray(args.queries)
-        ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
-        : []
-      const queries = [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, getIntSetting("maxSearchQueries"))
+      const queries = requestedQueries(args)
       const wantedSeq = integerArg(args.seq)
       if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
         return { ok: true, output: "search_context needs a non-empty query or a seq" }
@@ -180,74 +252,31 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       const offset = offsetArg(args.offset)
       if (offset === undefined) return { ok: false, output: `search_context: offset must be a non-negative integer (got ${JSON.stringify(args.offset)})` }
       if (!index.available) {
-
         return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
       }
-
       index.importEvents()
-
       const fetched = wantedSeq === undefined || wantedSeq < 0 ? undefined : index.eventAt(wantedSeq)
-      const fetchedLine =
-        fetched === undefined
-          ? undefined
-          : `[${formatEventTime(fetched.ts)} seq ${fetched.seq} ${eventKind(fetched.type)}] ${fetched.body}`
+      const fetchedLine = fetched === undefined ? undefined : verbatimHit(fetched)
       if (queries.length === 0) {
         if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
-        const window = seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars"))
-        return { ok: true, output: window }
+        return { ok: true, output: seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars")) }
       }
-
       const requested = integerArg(args.limit)
       const limit = requested === undefined ? defaultLimit : Math.max(1, Math.min(requested, MAX_SEARCH_LIMIT))
-      const before = integerArg(args.before)
-      const seen = new Set<string>()
-      const seenSeqs = new Set<number>()
-      const entries: Array<{ line: string }> = []
-      if (fetchedLine !== undefined && fetched !== undefined) {
-        seen.add(fetchedLine)
-        seenSeqs.add(fetched.seq)
-        entries.push({ line: fetchedLine })
+      const collected = collectEntries(
+        index,
+        queries,
+        limit,
+        integerArg(args.before),
+        fetched === undefined || fetchedLine === undefined ? undefined : { seq: fetched.seq, line: fetchedLine },
+      )
+      if (collected.entries.length === 0) {
+        return { ok: true, output: `no matches for ${quoted(collected.empty)}` }
       }
-      const empty: string[] = []
-      let cursor: number | undefined
-
-      for (const query of queries) {
-        const hits = searchWithArchives(index, query, {
-          limit,
-          ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
-        })
-        if (hits.length === 0) {
-          empty.push(query)
-          continue
-        }
-        for (const hit of hits) {
-          if (seenSeqs.has(hit.seq)) continue
-          const line = renderHit(hit)
-          if (seen.has(line)) continue
-          seen.add(line)
-          seenSeqs.add(hit.seq)
-          entries.push({ line })
-        }
-        if (hits.length >= limit) {
-          const smallest = Math.min(...hits.map((hit) => hit.seq))
-          cursor = cursor === undefined ? smallest : Math.min(cursor, smallest)
-        }
-      }
-
-      if (entries.length === 0) return { ok: true, output: `no matches for ${empty.map((query) => `"${query}"`).join(", ")}` }
-      const capped: string[] = []
-      const searchChars = getIntSetting("maxSearchChars")
-      let used = 0
-      for (const entry of entries) {
-        if (capped.length >= MAX_SEARCH_LINES) break
-        if (used + entry.line.length > searchChars && capped.length > 0) break
-        capped.push(entry.line.slice(0, searchChars))
-        used += entry.line.length + 1
-      }
-      const included = capped.length
-      if (cursor !== undefined) capped.push(pagingHint(cursor))
-      if (empty.length > 0) capped.push(`no matches for ${empty.map((query) => `"${query}"`).join(", ")}`)
-      if (entries.length > included) capped.push("(more hits withheld — narrow the query or page with before=)")
+      const capped = capLines(collected.entries, getIntSetting("maxSearchChars"))
+      if (collected.cursor !== undefined) capped.push(pagingHint(collected.cursor))
+      if (collected.empty.length > 0) capped.push(`no matches for ${quoted(collected.empty)}`)
+      if (collected.entries.length > capped.length) capped.push("(more hits withheld — narrow the query or page with before=)")
       return { ok: true, output: capped.join("\n") }
     },
   }

@@ -9,7 +9,7 @@ import { createJobTools } from "../../src/jobs/tools.ts"
 import { checkDelegateDeclaration } from "../../src/jobs/write-guard.ts"
 import { workerTask } from "../../src/selfedit/gate.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { addMemory, getMemory, listMemories } from "../../src/memory/memories.ts"
+import { addMemory, listMemories, setMemoryState } from "../../src/memory/memories.ts"
 import {
   DEFAULT_MAX_SOPS,
   SOP_HEADER,
@@ -45,38 +45,39 @@ async function seedDb(): Promise<DatabaseSync> {
   return db
 }
 
+function liveLesson(db: DatabaseSync, input: { text: string; tags?: string[]; importance: number; now: Date }): string {
+  const written = addMemory(db, { text: input.text, kind: "lesson", tags: input.tags, importance: input.importance, now: input.now })
+  setMemoryState(db, written.memory.id, "live", {}, input.now)
+  return written.memory.id
+}
+
 function seedLessons(db: DatabaseSync): void {
-  addMemory(db, {
+  liveLesson(db, {
     text: "src/memory 的 FTS 索引在每次更新后都要重建，否则检索会漏",
-    kind: "lesson",
     tags: ["fts"],
     importance: 0.92,
     now: new Date("2026-11-20T08:00:00Z"),
   })
-  addMemory(db, {
+  liveLesson(db, {
     text: "src/memory 的 recall 不能对同一条记忆重复加分",
-    kind: "lesson",
     tags: [],
     importance: 0.88,
     now: new Date("2026-11-20T08:01:00Z"),
   })
-  addMemory(db, {
+  liveLesson(db, {
     text: "src/web/public 的移动端按钮至少 44px 高，否则点不中",
-    kind: "lesson",
     tags: ["design"],
     importance: 0.9,
     now: new Date("2026-11-20T08:02:00Z"),
   })
-  addMemory(db, {
+  liveLesson(db, {
     text: "交付前先跑完四道门禁再提交，不要靠重跑抹红",
-    kind: "lesson",
     tags: ["process"],
     importance: 0.86,
     now: new Date("2026-11-20T08:03:00Z"),
   })
-  addMemory(db, {
+  liveLesson(db, {
     text: "这条经验不重要，不该沉淀成 SOP",
-    kind: "lesson",
     tags: ["lesson"],
     importance: 0.4,
     now: new Date("2026-11-20T08:04:00Z"),
@@ -90,15 +91,13 @@ function seedLessons(db: DatabaseSync): void {
   })
 }
 
-test("lessons are distilled by kind and importance, not by confidence or the lesson tag", async () => {
+test("lessons are distilled by kind, state and importance, not by the lesson tag", async () => {
   const db = await seedDb()
   seedLessons(db)
-  const lessons = listMemories(db, { kind: "lesson" }).filter((row) => row.importance >= 0.85)
+  const lessons = listMemories(db, { kind: "lesson", state: "live" }).filter((row) => row.importance >= 0.85)
   assert.equal(lessons.length, 4, "the low-importance lesson stays out")
-  for (const lesson of lessons) {
-    assert.equal(lesson.confidence, 0.8, "the production corpus stores a constant 0.8 confidence")
-  }
-  assert.equal(getMemory(db, lessons[0]?.id ?? "")?.confidence, 0.8)
+  assert.equal(listMemories(db, { kind: "lesson" }).length, 5, "only raw and live lessons are listed by default")
+  assert.equal(listMemories(db, { kind: "lesson", state: "raw" }).length, 0, "the seeds are live")
 
   const result = distillSopsFromLessons(db)
   assert.equal(result.created, 3)
@@ -127,6 +126,43 @@ test("lessons are distilled by kind and importance, not by confidence or the les
   assert.ok(!stored.some((sop) => sop.body.includes("不该沉淀")))
 })
 
+test("only a live lesson above the importance floor feeds a sop", async () => {
+  const db = await seedDb()
+  const raw = addMemory(db, {
+    text: "src/memory 的经验要先复核成 live 才能沉淀",
+    kind: "lesson",
+    tags: [],
+    importance: 0.99,
+    now: new Date("2026-11-20T08:00:00Z"),
+  })
+  liveLesson(db, {
+    text: "src/memory 的这条经验虽然 live 但不够重要",
+    tags: [],
+    importance: 0.4,
+    now: new Date("2026-11-20T08:01:00Z"),
+  })
+  const retired = addMemory(db, {
+    text: "src/server 的经验已经 retired，不该再沉淀",
+    kind: "lesson",
+    tags: [],
+    importance: 0.95,
+    now: new Date("2026-11-20T08:02:00Z"),
+  })
+  setMemoryState(db, retired.memory.id, "retired")
+
+  const idle = distillSopsFromLessons(db)
+  assert.deepEqual([idle.created, idle.updated, idle.unchanged], [0, 0, 0], "a raw lesson, a weak lesson and a retired lesson feed nothing")
+  assert.deepEqual(listSops(db), [])
+
+  setMemoryState(db, raw.memory.id, "live")
+  const distilled = distillSopsFromLessons(db, { now: new Date("2026-11-21T08:00:00Z") })
+  assert.equal(distilled.created, 1)
+  assert.deepEqual(distilled.sops.map((sop) => sop.id), ["sop-src-memory"])
+  assert.deepEqual(distilled.sops[0]?.sourceLessonIds, [raw.memory.id])
+  assert.match(distilled.sops[0]?.body ?? "", /复核成 live/u)
+  assert.ok(!distilled.sops.some((sop) => sop.id === "sop-src-server"), "the retired lesson never gets a scope")
+})
+
 test("a second distill is idempotent and a new lesson updates only its own scope", async () => {
   const db = await seedDb()
   seedLessons(db)
@@ -135,9 +171,8 @@ test("a second distill is idempotent and a new lesson updates only its own scope
   assert.deepEqual([again.created, again.updated, again.unchanged], [0, 0, 3])
 
   const globalBefore = listSops(db).find((sop) => sop.scope === "global")?.updatedAt
-  addMemory(db, {
+  liveLesson(db, {
     text: "src/memory 的 sop 注入必须追加在任务尾部",
-    kind: "lesson",
     tags: [],
     importance: 0.95,
     now: new Date("2026-11-21T10:00:00Z"),

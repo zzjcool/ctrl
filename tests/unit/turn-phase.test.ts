@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import type { LlmCompleteRequest, LlmResponse, MemoryHit, ToolSpec } from "../../src/engine/durable.ts"
+import type { LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/durable.ts"
 import { createSession, runAgent } from "../../src/engine/durable.ts"
 import type { LlmClient } from "../../src/engine/durable.ts"
 import { createChatCompletionsClient } from "../../src/engine/llm.ts"
@@ -131,7 +131,6 @@ function fakeContext(
     turns,
     agentMemory: {
       remember: (input: { kind: string; text: string }) => ({ id: "m1", seq: 0, ts: "", ...input, tags: [], salience: 1 }),
-      recall: (): MemoryHit[] => [],
     },
     attachments: new ImageAttachments(),
     memory: { handle: () => undefined, importEvents: () => undefined },

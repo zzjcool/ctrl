@@ -31,7 +31,7 @@ const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
-const KIND_NAMES = { wake: "唤醒", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度" }
+const KIND_NAMES = { wake: "唤醒", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", dream: "做梦" }
 
 let chartLoad = null
 let chartWatched = false

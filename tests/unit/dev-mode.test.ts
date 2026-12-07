@@ -14,17 +14,26 @@ import { createTools } from "../../src/tools/index.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 
-const SELF_EDIT_TOOLS = ["self_edit", "apply_proposal"]
+const SELF_EDIT_TOOLS = ["self_edit", "apply_proposal", "reverify_proposal"]
 
 const SHARED_TOOLS = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "codemode",
   "delegate",
   "job_status",
+  "job_continue",
+  "job_diff",
+  "job_cleanup",
   "job_stop",
   "search_context",
   "focus_set",
   "focus_list",
+  "memory_pin",
+  "ask_user",
   "remember",
-  "recall",
   "view_image",
   "tool_help",
 ]
@@ -102,14 +111,14 @@ async function callDevMode(db: DatabaseSync, method: string, body?: unknown): Pr
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
 }
 
-test("dev mode off keeps self_edit and apply_proposal out of the tool list", async () => {
+test("dev mode off keeps the self-edit tools out of the tool list", async () => {
   const names = await toolNames(false)
   for (const name of SELF_EDIT_TOOLS) {
     assert.equal(names.includes(name), false, `${name} must not be advertised while dev mode is off`)
   }
 })
 
-test("dev mode on advertises self_edit and apply_proposal", async () => {
+test("dev mode on advertises the self-edit tools", async () => {
   const names = await toolNames(true)
   for (const name of SELF_EDIT_TOOLS) {
     assert.equal(names.includes(name), true, `${name} must be advertised while dev mode is on`)
@@ -121,6 +130,15 @@ test("createTools keeps the tool set when devMode is not passed at all", async (
   for (const name of SELF_EDIT_TOOLS) {
     assert.equal(names.includes(name), true, `${name} must stay for callers that do not pass devMode`)
   }
+})
+
+test("the tool set is the prompt inventory plus the three dev-mode tools", async () => {
+  const off = await toolNames(false)
+  const on = await toolNames(true)
+  assert.deepEqual([...off].sort(), [...SHARED_TOOLS].sort(), "dev mode off advertises exactly the shared inventory")
+  assert.deepEqual([...on].sort(), [...SHARED_TOOLS, ...SELF_EDIT_TOOLS].sort())
+  assert.equal(off.length, 19)
+  assert.equal(on.length, 22)
 })
 
 test("the shared tools survive either dev mode", async () => {
