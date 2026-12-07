@@ -131,7 +131,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     createSearchContextTool({ index: opts.memory }),
     createRecallTool({ db: opts.memory.handle() }),
     createMemoryPinTool({ db: opts.memory.handle() }),
-    createMemoryRollbackTool({ db: opts.memory.handle() }),
+    createMemoryRollbackTool({ db: opts.memory.handle(), agentHome: opts.agentHome }),
     createFocusSetTool({
       db: opts.memory.handle(),
       agentHome: opts.agentHome,

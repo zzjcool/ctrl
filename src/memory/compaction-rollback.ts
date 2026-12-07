@@ -1,17 +1,23 @@
 import type { DatabaseSync } from "node:sqlite"
+import { rmSync } from "node:fs"
 import {
   auditMemoryOp,
   rollbackSavepoint,
   snapshotMemories,
+  type MemoryOpEntry,
   type MemorySnapshot,
 } from "./compaction-ops.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash } from "./memory-text.ts"
 import { HUMAN_ACTOR } from "./compaction-proposals.ts"
+import { isProfileOpSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
+import { profilePath, readProfile, writeProfile } from "./profile.ts"
 import { asString, newPrefixedId, parseStringList } from "./values.ts"
 
 export const ROLLBACK_OP = "rollback"
+
+export const PROMOTE_OP = "promote"
 
 export const AGENT_ACTOR = "agent"
 
@@ -30,6 +36,8 @@ export interface CompactionOpRow {
   proposalId?: string
   before: MemorySnapshot[]
   after: MemorySnapshot[]
+  profileBefore?: ProfileOpSnapshot
+  profileAfter?: ProfileOpSnapshot
 }
 
 export interface RollbackConflict {
@@ -48,12 +56,15 @@ export interface RollbackSummary {
   conflicts: RollbackConflict[]
   missing: string[]
   kept: string[]
+  profiles: string[]
+  profilesRemoved: string[]
   reason?: string
 }
 
 export interface RollbackRef {
   runId?: string
   opId?: string
+  agentHome?: string
   actor?: string
   now?: Date
 }
@@ -102,12 +113,23 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
   }
   const summary = emptySummary()
   summary.kept.push(...human.map((op) => op.id))
-  const touched = [...new Set(ops.flatMap((op) => op.before.map((entry) => entry.id)))]
+  const rowOps = ops.filter((op) => op.op !== PROMOTE_OP)
+  const touched = [...new Set(rowOps.flatMap((op) => op.before.map((entry) => entry.id)))]
   const before = snapshotMemories(db, touched)
+  const profilesBefore: ProfileOpSnapshot[] = []
   const applied: CompactionOpRow[] = []
   db.exec(`SAVEPOINT ${ROLLBACK_SAVEPOINT}`)
   try {
     for (const op of ops) {
+      const profileReplay = replayProfileOp(op, ref, summary, now)
+      if (profileReplay !== undefined) {
+        if (!profileReplay.replayed) continue
+        if (profileReplay.before !== undefined) profilesBefore.push(profileReplay.before)
+        summary.replayed += 1
+        applied.push(op)
+        resetProposal(db, op, summary, now)
+        continue
+      }
       const deleted = removeCreatedRow(db, op)
       const edgesRemoved = removeOpEdges(db, op)
       const restored = restoreSnapshots(db, op, summary, now)
@@ -132,8 +154,60 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
     }
   }
   summary.ok = true
-  auditRollback(db, ref, actor, now, { applied, before, deleted: summary.deleted })
+  auditRollback(db, ref, actor, now, {
+    applied,
+    before,
+    deleted: summary.deleted,
+    profiles: profilesBefore,
+    profilesRemoved: summary.profilesRemoved.length,
+  })
   return summary
+}
+
+function replayProfileOp(
+  op: CompactionOpRow,
+  ref: RollbackRef,
+  summary: RollbackSummary,
+  now: Date,
+): { replayed: boolean; before?: ProfileOpSnapshot } | undefined {
+  if (op.op !== PROMOTE_OP) return undefined
+  const home = ref.agentHome
+  const wrote = op.profileAfter
+  if (home === undefined || wrote === undefined) {
+    summary.conflicts.push({
+      id: op.id,
+      activeId: "",
+      reason: `promote op ${op.id} carries no profile snapshot, so profile.md cannot be compared: leaving it alone`,
+    })
+    return { replayed: false }
+  }
+  const current = readProfile(home)
+  if (current === undefined || current.trim() !== wrote.text.trim()) {
+    summary.conflicts.push({
+      id: op.id,
+      activeId: "",
+      reason: `profile.md is not the ${wrote.bytes} byte version promote op ${op.id} wrote: not overwriting it`,
+    })
+    return { replayed: false }
+  }
+  const before = op.profileBefore
+  if (before === undefined || before.created === true || before.text.trim() === "") {
+    rmSync(profilePath(home), { force: true })
+    summary.profilesRemoved.push(op.id)
+    return { replayed: true }
+  }
+  try {
+    writeProfile(home, before.text, now, { allowShrink: true })
+  } catch (error) {
+    summary.conflicts.push({
+      id: op.id,
+      activeId: "",
+      reason: `profile.md could not be restored to the ${before.bytes} byte version: ${errorMessage(error)}`,
+    })
+    return { replayed: false }
+  }
+  summary.profiles.push(op.id)
+  return { replayed: true, before }
 }
 
 function auditRollback(
@@ -141,9 +215,20 @@ function auditRollback(
   ref: RollbackRef,
   actor: string,
   now: Date,
-  input: { applied: readonly CompactionOpRow[]; before: MemorySnapshot[]; deleted: readonly string[] },
+  input: {
+    applied: readonly CompactionOpRow[]
+    before: MemorySnapshot[]
+    deleted: readonly string[]
+    profiles: readonly ProfileOpSnapshot[]
+    profilesRemoved: number
+  },
 ): void {
   const ids = [...new Set([...input.before.map((entry) => entry.id), ...input.deleted])]
+  const before: MemoryOpEntry[] = [...input.before, ...input.profiles]
+  const after: MemoryOpEntry[] = snapshotMemories(db, ids)
+  if (input.profilesRemoved > 0 || input.profiles.length > 0) {
+    after.push(...profileAuditEntries(ref.agentHome))
+  }
   auditMemoryOp(db, {
     id: newPrefixedId("mop-rollback", now),
     ...(ref.runId === undefined ? {} : { runId: ref.runId }),
@@ -151,10 +236,25 @@ function auditRollback(
     op: ROLLBACK_OP,
     actor,
     targets: input.applied.map((op) => op.id),
-    before: input.before,
-    after: snapshotMemories(db, ids),
+    before,
+    after,
     accepted: true,
   })
+}
+
+function profileAuditEntries(agentHome: string | undefined): ProfileOpSnapshot[] {
+  if (agentHome === undefined) return []
+  const text = (readProfile(agentHome) ?? "").trim()
+  return [
+    {
+      path: profilePath(agentHome),
+      bytes: Buffer.byteLength(text, "utf8"),
+      section: null,
+      mode: null,
+      text,
+      ...(text === "" ? { created: true } : {}),
+    },
+  ]
 }
 
 function resetProposal(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
@@ -323,6 +423,8 @@ function emptySummary(reason?: string): RollbackSummary {
     conflicts: [],
     missing: [],
     kept: [],
+    profiles: [],
+    profilesRemoved: [],
     ...(reason === undefined ? {} : { reason }),
   }
 }
@@ -332,6 +434,10 @@ function mapOpRow(raw: unknown): CompactionOpRow {
   const runId = asString(row.run_id)
   const createdId = asString(row.created_id)
   const proposalId = asString(row.proposal_id)
+  const before = asString(row.before)
+  const after = asString(row.after)
+  const profileBefore = parseProfileEntry(before)
+  const profileAfter = parseProfileEntry(after)
   return {
     id: asString(row.id) ?? "",
     ...(runId === undefined ? {} : { runId }),
@@ -341,8 +447,24 @@ function mapOpRow(raw: unknown): CompactionOpRow {
     targets: parseStringList(asString(row.targets)),
     ...(createdId === undefined ? {} : { createdId }),
     ...(proposalId === undefined ? {} : { proposalId }),
-    before: parseSnapshots(asString(row.before)),
-    after: parseSnapshots(asString(row.after)),
+    before: parseSnapshots(before),
+    after: parseSnapshots(after),
+    ...(profileBefore === undefined ? {} : { profileBefore }),
+    ...(profileAfter === undefined ? {} : { profileAfter }),
+  }
+}
+
+function parseProfileEntry(raw: string | undefined): ProfileOpSnapshot | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return undefined
+    for (const entry of parsed) {
+      if (isProfileOpSnapshot(entry)) return entry
+    }
+    return undefined
+  } catch {
+    return undefined
   }
 }
 

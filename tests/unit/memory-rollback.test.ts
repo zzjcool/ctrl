@@ -175,7 +175,7 @@ test("an op a human approved is a human decision, and the agent tool says so ins
     assert.equal(stateOf(fixture, target), "retired", "a model cannot overrule an approval")
     assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "approved")
 
-    const byHuman = rollbackCompactionOps(fixture.db, { runId: "run-human", actor: HUMAN_ACTOR })
+    const byHuman = rollbackCompactionOps(fixture.db, { runId: "run-human", actor: HUMAN_ACTOR, agentHome: fixture.home })
     assert.equal(byHuman.ok, true, JSON.stringify(byHuman))
     assert.equal(byHuman.replayed, 1)
     assert.equal(stateOf(fixture, target), "raw")

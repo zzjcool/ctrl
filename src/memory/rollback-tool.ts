@@ -9,6 +9,7 @@ export const MEMORY_ROLLBACK_TOOL = "memory_rollback"
 
 interface MemoryRollbackOptions {
   db?: DatabaseSync
+  agentHome?: string
   now?: () => Date
 }
 
@@ -20,7 +21,8 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
       "it created, rebuild their search index and record the rollback itself as an op. Give a runId to undo a whole " +
       "pass, or an opId from recall's ops: line to undo one step. Reach for it when a merge, a supersede or a retire " +
       "lost something you can still name. An op already rolled back is refused instead of applied twice, and a row whose " +
-      "text now lives in another active row is restored as merged into it rather than overwriting that row.",
+      "text now lives in another active row is restored as merged into it rather than overwriting that row. A profile " +
+      "promotion is undone only while profile.md still holds exactly the version that op wrote.",
     parameters: {
       type: "object",
       properties: {
@@ -42,6 +44,7 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
         actor: AGENT_ACTOR,
         ...(runId === undefined ? {} : { runId }),
         ...(opId === undefined ? {} : { opId }),
+        ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
         ...(opts.now === undefined ? {} : { now: opts.now() }),
       })
       const again = summary.replayed === 0 ? replayGuard(db, { runId, opId }) : undefined
@@ -57,10 +60,15 @@ function renderRollback(summary: RollbackSummary, guard?: string): string {
   }
   const lines = [
     `rolled back ${summary.replayed} op(s): restored ${summary.restored.length}, deleted ${summary.deleted.length}, ` +
-      `edges removed ${summary.edgesRemoved}, proposals reopened ${summary.proposalsReset.length}`,
+      `edges removed ${summary.edgesRemoved}, proposals reopened ${summary.proposalsReset.length}, ` +
+      `profile rewritten ${summary.profiles.length + summary.profilesRemoved.length}`,
   ]
   if (summary.deleted.length > 0) lines.push(`deleted: ${summary.deleted.join(", ")}`)
   if (summary.restored.length > 0) lines.push(`restored: ${summary.restored.join(", ")}`)
+  if (summary.profiles.length > 0) lines.push(`profile.md restored: ${summary.profiles.join(", ")}`)
+  if (summary.profilesRemoved.length > 0) {
+    lines.push(`profile.md removed (those promotions created it): ${summary.profilesRemoved.join(", ")}`)
+  }
   if (summary.proposalsReset.length > 0) lines.push(`reopened proposals: ${summary.proposalsReset.join(", ")}`)
   lines.push(...conflictLines(summary), ...missingLines(summary), ...keptLines(summary))
   if (summary.reason !== undefined) lines.push(`note: ${summary.reason}`)
