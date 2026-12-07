@@ -39,6 +39,17 @@ export const PROSE_QUESTION_PROMPT_TRUNCATION_MARK = "…(omitted)"
 
 export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
 
+export const MEMORY_CATALOGUE_PREFIX = "记忆库："
+
+export const MEMORY_CATALOGUE_MARKER = "需要过去的经验时"
+
+export function stripMemoryCatalogueLine(text: string): string {
+  const lines = text.split("\n")
+  const last = lines.at(-1) ?? ""
+  if (!last.startsWith(MEMORY_CATALOGUE_PREFIX) || !last.includes(MEMORY_CATALOGUE_MARKER)) return text
+  return lines.slice(0, -1).join("\n").replace(/\n+$/u, "")
+}
+
 export const FOCUS_OMISSION_MAX_IDS = 5
 
 export function focusLineId(line: string): string | undefined {
@@ -232,7 +243,7 @@ function clipLinesFromTail(body: string, room: number): string {
 
 export function stripPromptTail(text: string): string {
   return stripProfilePromptBlock(
-    stripFocusPromptBlock(stripAgentsMdPromptBlock(stripProseQuestionPromptBlock(text))),
+    stripFocusPromptBlock(stripAgentsMdPromptBlock(stripProseQuestionPromptBlock(stripMemoryCatalogueLine(text)))),
   )
 }
 

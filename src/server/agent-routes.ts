@@ -25,6 +25,7 @@ import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
+import { memoryCatalogueLine } from "../memory/recall.ts"
 import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
 import { lastTurnProseQuestions } from "../memory/prose-question.ts"
 import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
@@ -631,12 +632,7 @@ async function runTurnBody(
   try {
     const memoryDb = ctx.memory.handle()
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
-    const tail = composePromptTail([
-      renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
-      focus.block,
-      renderAgentsMdPromptBlock(readAgentsMd(ctx.agentHome) ?? ""),
-      askGateBlock(log.events(), before),
-    ])
+    const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
     await runAgent({
       sessionId: LOG_ID,
       input: text,
@@ -692,6 +688,22 @@ export function askGateBlock(events: readonly SessionEvent[], before?: number): 
   return renderProseQuestionPromptBlock(lastTurnProseQuestions(events, before))
 }
 
+export function turnPromptTail(
+  agentHome: string,
+  memoryDb: DatabaseSync | undefined,
+  focusBlock: string,
+  log: Session,
+  before: number,
+): string {
+  return composePromptTail([
+    renderProfilePromptBlock(readProfile(agentHome) ?? ""),
+    focusBlock,
+    renderAgentsMdPromptBlock(readAgentsMd(agentHome) ?? ""),
+    askGateBlock(log.events(), before),
+    memoryCatalogueLine(memoryDb),
+  ])
+}
+
 export function toolNamesForPrompt(): string[] {
   return [
     ...readOnlyToolNames(),
@@ -733,6 +745,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "so a focus_set repeating the same key is what answers it otherwise. " +
     "The log is your memory; every turn replays the recent window of it. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
+    "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
+    "and per-kind counts, grep finds memories by their words, and read returns one row in full. " +
     `Your workspace is ${opts.cwd}.` +
     " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be."

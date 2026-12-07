@@ -248,6 +248,8 @@ test("the system prompt names the agent and states what it holds", () => {
       "so a focus_set repeating the same key is what answers it otherwise. " +
       "The log is your memory; every turn replays the recent window of it. " +
       "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
+      "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
+      "and per-kind counts, grep finds memories by their words, and read returns one row in full. " +
       "Your workspace is /srv/proj." +
       " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
       " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be.",

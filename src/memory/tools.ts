@@ -28,6 +28,7 @@ import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
+import { RECALL_TOOL_NAME } from "./recall.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -153,6 +154,7 @@ function capLines(entries: Array<{ line: string }>, searchChars: number): string
 
 export const MEMORY_TOOL = {
   searchContext: "search_context",
+  recall: RECALL_TOOL_NAME,
   focusSet: "focus_set",
   focusList: "focus_list",
   memoryPin: "memory_pin",
@@ -160,6 +162,7 @@ export const MEMORY_TOOL = {
 
 export const MEMORY_TOOL_NAMES: readonly string[] = [
   MEMORY_TOOL.searchContext,
+  MEMORY_TOOL.recall,
   MEMORY_TOOL.focusSet,
   MEMORY_TOOL.focusList,
   MEMORY_TOOL.memoryPin,

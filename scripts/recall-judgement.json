@@ -1,0 +1,101 @@
+{
+  "rubric": "ok = top1 would change how I do this task; weak = same domain but not actionable; bad = unrelated",
+  "source": "19 real queries sampled from scout user messages (last 400 events), top1 labelled by the assistant",
+  "rows": [
+    {
+      "query": "再来一次极小 self_edit 验收，这次要走到合入：只改 README.md 里一个无意义字符（比如把某个英文词后面多加一个空格，或在文末加一个空行），不要碰 src/、不要碰测试。",
+      "top1": "用户要求验证流程时跑「极小 self_edit」只允许改 README.md，绝对不碰 src/、tests/、scripts/、package.json，禁止任何 git 写操作、不重启服务、不跑完整测试套件。",
+      "label": "ok"
+    },
+    {
+      "query": "验证一件事，别做大改动：用 self_edit 发一个极小的改动（比如在某个测试文件里加一条无害的注释级断言，或改一个 README 里的错别字——不要碰 src/），拿到 job id 后立刻回我一句「已发起 self_edit，job=<id>」，然后就停，不要等它结束。",
+      "top1": "self_edit 流程实测：发起后立刻回一句「已发起 self_edit，job=<id>」即可停，不必等它结束；job 结束后 proposal 出现在 self/<时间戳> 分支，green 就直接 apply_proposal 合入（服务会自动重启）。用极小改动（README.md 加空行/改标点）可在 ~2 ",
+      "label": "ok"
+    },
+    {
+      "query": "第一段我自己验完了，真的能用（我直接调模块，不是看测试报告）：",
+      "top1": "验证 recall 打分改动时不能复用提案 worker 自己产出的 /tmp/recall-after*.json / recall-before*.json 当结论（出过「拿自己验自己」）；必须用当前 HEAD 自己 fresh 拷库 + VACUUM INTO 只读副本，并直接调用真实 createSqliteA",
+      "label": "ok"
+    },
+    {
+      "query": "用户拍板了：一步到位，把依赖模型建起来（不是先做反应式触发）。分三段做，这是第一段：数据模型 + 求值器，不碰调度器，不碰 UI 样式。",
+      "top1": "用户拍板把 focus 改造成依赖模型，一步到位，分三段做；第一段只做数据模型 + 求值器，不碰调度器和 UI 样式。契约：focus 表新增 blocked_by（JSON 数组）和 attempts 两列，schema_version +1；BlockedRef 五种 kind（focus/job/proposal",
+      "label": "ok"
+    },
+    {
+      "query": "首屏那条 worker 被 30 分钟硬超时杀了（143），但它先提交了一个改动，我审了：",
+      "top1": "首屏那条 worker 被 30 分钟硬超时杀掉（143），但它死前提交了一个改动：boot 里 loadTail({scroll:false}) 改成 {scroll:true}。不能合——这翻掉了 48c6fca/d5c461e 首屏改造特意立下的 pin-once 契约（测试 671），等于用「跳两下」换掉「先顶",
+      "label": "ok"
+    },
+    {
+      "query": "对比度这条合格了，我在两个主题下实测计算样式，三个通道方向一致：",
+      "top1": "写对比度类单测时必须先按主题 block 切开再在 block 内取 token：styles.css 里 --bg 出现两次，全文 grep 取第一处会让两个主题取到同一值、断言恰好通过而实际没测两个主题；并要加自检断言证明拿到的是两个不同且合法的 hex 值。",
+      "label": "ok"
+    },
+    {
+      "query": "dark  禁用描边 3.196  vs panel 12161d   ✓ ≥3",
+      "top1": "禁用态描边对比度的最终口径（已验收）：dark 启用描边 3.974 / 文字 7.08 / 字重 500，禁用 3.196 / 5.18 / 400；light 启用 3.928 / 6.44 / 500，禁用 3.377 / 5.03 / 400。两主题均 ≥3:1、启用>禁用、文字 ≥4.5。注意：mono 字体",
+      "label": "ok"
+    },
+    {
+      "query": "继续推进。两条 open 一起做，但先做对比度这条，做完停下报告，再做首屏闪帧。",
+      "top1": "focus 数据清理的合法状态路径只有 doing→review→done 或 open→doing→review→done，blocked 必须先回 doing；每步 POST 后读回确认，遇 400 停下报告，不绕过、不直接改库。",
+      "label": "weak"
+    },
+    {
+      "query": "回退已合（305f022，704 测试全绿）。这是正确的处置——按我自己定的退出条件执行，没有硬撑。",
+      "top1": "focus 依赖模型第一段已合并到主分支（43fc25b，756 测试全绿）并通过用户手工验收：job/proposal/signal/focus 四类依赖就绪判定正确，环检测能拒绝并给出链路。经验：验证 job 引用时 job id 里的时间是 UTC，写成本地时间会误判为 missing。",
+      "label": "weak"
+    },
+    {
+      "query": "先承认我的口径错：那 4 条是 20 条真实问法里的 3/11/13/16，不该要求 0 命中。 我的本意是\"meta 类不许占 top1\"，写成了\"必须 0/4 噪声\"，你按字面实现，结果把合法查询也杀掉了。这个信息损失是我的责任。",
+      "top1": "语义检索修复的验收口径修正：不再要求「反证查询 0/4 命中」——那 4 条本就是 20 条真实问法里的 #3/#11/#13/#16，要求 0 命中会杀掉合法查询。改为「meta 污染记忆（7 个 id）不得占 top8」，且 Q2/Q3/Q4 期望命中各自真答案（它们 score 本就可能 <0.5，属召回问题，不",
+      "label": "ok"
+    },
+    {
+      "query": "第三步合了（74f4317），噪声那条 8.39 确实没了。但我复测发现问题换了个样子，而且这个发现比前两步都重要：",
+      "top1": "首屏那条 worker 被 30 分钟硬超时杀掉（143），但它死前提交了一个改动：boot 里 loadTail({scroll:false}) 改成 {scroll:true}。不能合——这翻掉了 48c6fca/d5c461e 首屏改造特意立下的 pin-once 契约（测试 671），等于用「跳两下」换掉「先顶",
+      "label": "bad"
+    },
+    {
+      "query": "第二步没达到目标，我在合并后的代码上直接跑 searchMemoriesScored 复测了（不是看你的报告，是调用真实函数）：",
+      "top1": "验证自己刚 apply 的提案时，不要复用提案 worker 自己产出的 /tmp 结果文件（自我验证陷阱）；必须用当前 HEAD 代码 fresh 拷库、直接调用真实函数重新生成全部数据，与旧结论不符时以自己实测为准并报告差异。",
+      "label": "ok"
+    },
+    {
+      "query": "基线收到：hit 10 / unrelated 10 / top1 正确 6，延迟 p50 4ms（余量 400 倍）。50% 命中属于我定的\"低于 50% 再谈\"的边界上——做，但按数据做。",
+      "top1": "语义检索第二步改法（用户按基线数据拍板）：①like/light 分支（2 字符词）先按匹配质量排（命中词数 / 词是否在开头 / 文本长度归一），importance 只作同分次序；②加最低分阈值，低于就返回更少甚至 0 条，宁可少也不能用噪声占位；③recall 在 memories 结果 < 3 条时追加一次 e",
+      "label": "ok"
+    },
+    {
+      "query": "按用户拍板的方向走：不上 embedding，做两件零依赖的事。顺序严格按这个来：",
+      "top1": "语义检索路线（用户拍板）：不上 embedding，走三步——①先量基线（20 条真实问法，走真实 recall 路径，存 /tmp/recall-baseline.json）②修排序 ③低分兜底 LLM 改写（仅在 0 结果或分数普遍低时触发，3 秒超时，LLM 挂了返回原结果，埋点 recall.expand 记是",
+      "label": "ok"
+    },
+    {
+      "query": "这个诊断把两件事都解释清楚了，而且推翻了我的判定方式——我拿\"日志里 afterSeq=none\"当作\"增量没生效\"的证据，但那个日志本身被两层过滤（50ms 阈值 + 10s 限流）挡过，只能看到每个窗口的第一条慢读。是我的观测工具在说谎，不是代码没改。",
+      "top1": "**launchd 的 `ProcessType` 会决定 Node 服务的定时器精度和 CPU 优先级，这是环境级陷阱，不是代码问题。**\n\n`~/Library/LaunchAgents/*.plist` 里 `ProcessType = Background` 会让 macOS 对这个进程做 **timer co",
+      "label": "weak"
+    },
+    {
+      "query": "停。你刚才直接往 main 上提交了。",
+      "top1": "2026-11-23 我的 worker 把 events.read 增量改动**直接 commit 到 main**（4da8c28，父提交 e355a17，单亲非 merge），完全绕过 self_edit/apply_proposal 闸门：四项验证、保护路径检查、experience 一样没跑，665 个测试是",
+      "label": "ok"
+    },
+    {
+      "query": "你的诊断把我按在地上摩擦了一次，而且是对的——我拿 SQLite 的 TEXT 字节和当成了文件 offset。证据（delta=0 精确到字节）我认。events.read 走的是 store.sqlite，跟文件 I/O 无关。",
+      "top1": "ctrl 的 `/api/agent/events` 在 store（sqlite）就绪时**不读 events.jsonl**，走的是 `readSessionEvents()` 的 `SELECT … FROM events` + 5223 行 JSON.parse，单次 p50 ≈ 36.3ms。而 `readR",
+      "label": "ok"
+    },
+    {
+      "query": "memories.search 结案质量很高，三点我都认可：",
+      "top1": "memories.search 已结案：线上重启后该行不再出现在 slow 日志（agent-memory.ts:70 每 turn 必调，新窗口 2 个 turn 均无记录，说明已降到 SLOW_MS=50 阈值以下）；旧代码窗口 9 条中 median=1076.2ms、max=1504.9ms。SQL 层的 `+",
+      "label": "ok"
+    },
+    {
+      "query": "+m.superseded_by IS NULL 那个改法很漂亮——我独立验过查询计划：",
+      "top1": "ctrl 的 `memories.search` 慢（线上 900–1076ms）根因：`src/memory/memories.ts:402` 的 FTS 分支 `SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid ",
+      "label": "ok"
+    }
+  ]
+}

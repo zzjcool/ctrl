@@ -1,0 +1,201 @@
+{
+  "rubric": "ok = a recall grep must bring back a hit that carries every point of this row within the top 5",
+  "source": "scripts/recall-judgement.json (15 ok rows) rewritten from 'top1 is the same memory' to 'these points must be recallable'",
+  "rows": [
+    {
+      "query": "再来一次极小 self_edit 验收，这次要走到合入：只改 README.md 里一个无意义字符（比如把某个英文词后面多加一个空格，或在文末加一个空行），不要碰 src/、不要碰测试。",
+      "label": "ok",
+      "patterns": [
+        "self_edit",
+        "README"
+      ],
+      "points": [
+        "README.md",
+        "package.json",
+        "不重启服务"
+      ]
+    },
+    {
+      "query": "验证一件事，别做大改动：用 self_edit 发一个极小的改动（比如在某个测试文件里加一条无害的注释级断言，或改一个 README 里的错别字——不要碰 src/），拿到 job id 后立刻回我一句「已发起 self_edit，job=<id>」，然后就停，不要等它结束。",
+      "label": "ok",
+      "patterns": [
+        "self_edit",
+        "apply_proposal"
+      ],
+      "points": [
+        "apply_proposal",
+        "green",
+        "README.md"
+      ]
+    },
+    {
+      "query": "第一段我自己验完了，真的能用（我直接调模块，不是看测试报告）：",
+      "label": "ok",
+      "patterns": [
+        "recall-after",
+        "VACUUM"
+      ],
+      "points": [
+        "/tmp/recall-after",
+        "VACUUM INTO",
+        "HEAD"
+      ]
+    },
+    {
+      "query": "用户拍板了：一步到位，把依赖模型建起来（不是先做反应式触发）。分三段做，这是第一段：数据模型 + 求值器，不碰调度器，不碰 UI 样式。",
+      "label": "ok",
+      "patterns": [
+        "blocked_by",
+        "BlockedRef"
+      ],
+      "points": [
+        "blocked_by",
+        "schema_version",
+        "BlockedRef"
+      ]
+    },
+    {
+      "query": "首屏那条 worker 被 30 分钟硬超时杀了（143），但它先提交了一个改动，我审了：",
+      "label": "ok",
+      "patterns": [
+        "loadTail",
+        "143"
+      ],
+      "points": [
+        "loadTail({scroll:false})",
+        "48c6fca",
+        "671"
+      ]
+    },
+    {
+      "query": "对比度这条合格了，我在两个主题下实测计算样式，三个通道方向一致：",
+      "label": "ok",
+      "patterns": [
+        "styles.css",
+        "block"
+      ],
+      "points": [
+        "styles.css",
+        "--bg",
+        "hex"
+      ]
+    },
+    {
+      "query": "dark  禁用描边 3.196  vs panel 12161d   ✓ ≥3",
+      "label": "ok",
+      "patterns": [
+        "禁用态描边",
+        "3.196"
+      ],
+      "points": [
+        "3.974",
+        "3.196",
+        "3.928"
+      ]
+    },
+    {
+      "query": "先承认我的口径错：那 4 条是 20 条真实问法里的 3/11/13/16，不该要求 0 命中。 我的本意是\"meta 类不许占 top1\"，写成了\"必须 0/4 噪声\"，你按字面实现，结果把合法查询也杀掉了。这个信息损失是我的责任。",
+      "label": "ok",
+      "patterns": [
+        "污染记忆",
+        "top8"
+      ],
+      "points": [
+        "top8",
+        "召回问题",
+        "<0.5"
+      ]
+    },
+    {
+      "query": "第二步没达到目标，我在合并后的代码上直接跑 searchMemoriesScored 复测了（不是看你的报告，是调用真实函数）：",
+      "label": "ok",
+      "patterns": [
+        "自我验证陷阱",
+        "worker"
+      ],
+      "points": [
+        "自我验证陷阱",
+        "/tmp 结果文件",
+        "fresh 拷库"
+      ]
+    },
+    {
+      "query": "基线收到：hit 10 / unrelated 10 / top1 正确 6，延迟 p50 4ms（余量 400 倍）。50% 命中属于我定的\"低于 50% 再谈\"的边界上——做，但按数据做。",
+      "label": "ok",
+      "patterns": [
+        "最低分阈值",
+        "importance"
+      ],
+      "points": [
+        "like/light",
+        "importance 只作同分次序",
+        "最低分阈值"
+      ]
+    },
+    {
+      "query": "按用户拍板的方向走：不上 embedding，做两件零依赖的事。顺序严格按这个来：",
+      "label": "ok",
+      "patterns": [
+        "embedding",
+        "recall-baseline"
+      ],
+      "points": [
+        "不上 embedding",
+        "/tmp/recall-baseline.json",
+        "recall.expand"
+      ]
+    },
+    {
+      "query": "停。你刚才直接往 main 上提交了。",
+      "label": "ok",
+      "patterns": [
+        "4da8c28",
+        "e355a17"
+      ],
+      "points": [
+        "4da8c28",
+        "e355a17",
+        "绕过 self_edit/apply_proposal 闸门"
+      ]
+    },
+    {
+      "query": "你的诊断把我按在地上摩擦了一次，而且是对的——我拿 SQLite 的 TEXT 字节和当成了文件 offset。证据（delta=0 精确到字节）我认。events.read 走的是 store.sqlite，跟文件 I/O 无关。",
+      "label": "ok",
+      "patterns": [
+        "readSessionEvents",
+        "5223"
+      ],
+      "points": [
+        "events.jsonl",
+        "readSessionEvents()",
+        "5223"
+      ]
+    },
+    {
+      "query": "memories.search 结案质量很高，三点我都认可：",
+      "label": "ok",
+      "patterns": [
+        "SLOW_MS",
+        "median"
+      ],
+      "points": [
+        "agent-memory.ts:70",
+        "SLOW_MS=50",
+        "median=1076.2ms"
+      ]
+    },
+    {
+      "query": "+m.superseded_by IS NULL 那个改法很漂亮——我独立验过查询计划：",
+      "label": "ok",
+      "patterns": [
+        "memories.ts:402",
+        "rowid"
+      ],
+      "points": [
+        "memories.ts:402",
+        "memories_fts",
+        "rowid"
+      ]
+    }
+  ]
+}

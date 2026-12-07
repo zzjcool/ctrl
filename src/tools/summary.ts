@@ -20,6 +20,8 @@ export const TOOL_SUMMARY = {
     "Open or update one piece of work under a stable key, so the user sees it and a repeat call lands on that item.",
   focus_list: "Read the focus list back with keys, states, ages and blockers before you claim what is in flight.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
+  recall:
+    "Recall a past decision, lesson or pitfall before it shapes this step: ls the library, grep its text, read one row.",
   remember: "Write a durable fact, preference or lesson down when it should outlive this conversation's window.",
   memory_pin: "Mark one memory as important for the compactor, or clear the mark you set.",
   view_image: "Look at a screenshot or a picture a worker produced when the answer depends on what it shows.",

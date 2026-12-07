@@ -15,6 +15,7 @@ import {
 } from "../../src/engine/durable.ts"
 import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { memoryCatalogueLine } from "../../src/memory/recall.ts"
 import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { charLength, eventChars, eventText } from "../../src/memory/events.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
@@ -114,6 +115,7 @@ function tailOf(home: string, db?: DatabaseSync): string {
   return composePromptTail([
     renderProfilePromptBlock(readProfile(home) ?? ""),
     db === undefined ? "" : focusPromptBlockWithIds(db).block,
+    memoryCatalogueLine(db),
   ])
 }
 

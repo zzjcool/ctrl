@@ -9,6 +9,7 @@ import { createSession, type Session } from "../../src/engine/durable.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { AGENTS_MD_FILE, agentsMdPath, readAgentsMd } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { memoryCatalogueLine } from "../../src/memory/recall.ts"
 import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING } from "../../src/memory/focus-prompt.ts"
@@ -112,6 +113,7 @@ function expectedTail(home: string, db?: DatabaseSync): string {
     renderProfilePromptBlock(readProfile(home) ?? ""),
     db === undefined ? "" : focusPromptBlockWithIds(db).block,
     renderAgentsMdPromptBlock(readAgentsMd(home) ?? ""),
+    memoryCatalogueLine(db),
   ])
 }
 
