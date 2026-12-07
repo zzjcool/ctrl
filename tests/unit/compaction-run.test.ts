@@ -454,7 +454,7 @@ test("the run loop recovers a compaction_runs row a crashed process left in runn
     seedTwenty(fixture)
     fixture.db
       .prepare("INSERT INTO compaction_runs(id, started_at, ended_at, batch, stopped) VALUES ('run-stale', ?, NULL, '[]', 'running')")
-      .run(new Date(BASE).toISOString())
+      .run(new Date(BASE - 90 * 60_000).toISOString())
     assert.equal(recoverStaleCompactionRuns(fixture.db, new Date(BASE + 1_000)), 1)
     const stale = runRow(fixture, "run-stale")
     assert.equal(stale?.stopped, "failed")
@@ -462,7 +462,7 @@ test("the run loop recovers a compaction_runs row a crashed process left in runn
     assert.equal(stale?.ended_at, new Date(BASE + 1_000).toISOString())
     fixture.db
       .prepare("INSERT INTO compaction_runs(id, started_at, ended_at, batch, stopped) VALUES ('run-stale-2', ?, NULL, '[]', 'running')")
-      .run(new Date(BASE).toISOString())
+      .run(new Date(Date.now() - 90 * 60_000).toISOString())
     const scripted = scriptedLlm([reply("nothing to do")])
     const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
     assert.equal(summary.stopped, "no-progress")

@@ -7,6 +7,7 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../en
 import { errorMessage } from "./events.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
+import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
 import { pendingBatchIds, pendingProposalTargets } from "./compaction-guards.ts"
 import { createMemoryIndex, type MemoryIndex } from "./index.ts"
 import {
@@ -36,6 +37,9 @@ export const COMPACTION_EVENTS_FILE = join("sessions", "main", "events.jsonl")
 export const COMPACTION_PENDING_PREVIEW = 40
 export const COMPACTION_ROW_CHARS = 200
 export const COMPACTION_STALE_ERROR = "stale run: the process that started it never finished it"
+export const COMPACTION_RUN_TIMEOUT_MS = 45 * 60_000
+export const COMPACTION_RUN_HISTORY = 200
+export const COMPACTION_TIMEOUT_ERROR = "compaction timed out"
 
 export const COMPACTION_CONTRACT = [
   "You are the compaction pass over your own memory library. Your only way to change memory is the memory_* tools;",
@@ -69,6 +73,7 @@ export interface CompactionRunOptions {
   roundCap?: number
   tokenBudget?: number
   maxSteps?: number
+  timeoutMs?: number
   signal?: AbortSignal
   now?: () => Date
 }
@@ -117,14 +122,18 @@ interface RunContext {
   sessionId?: string
   tools?: ToolSpec[]
   cwd?: string
-  signal?: AbortSignal
+  signal: AbortSignal
+  timeout: AbortSignal
 }
 
 export async function runCompaction(opts: CompactionRunOptions): Promise<CompactionRunSummary> {
   const clock = opts.now ?? (() => new Date())
   const startedAt = clock()
-  const runId = newPrefixedId("run", startedAt)
+  const timeout = AbortSignal.timeout(clampCount(opts.timeoutMs, COMPACTION_RUN_TIMEOUT_MS, 1))
+  const signal = opts.signal === undefined ? timeout : AbortSignal.any([opts.signal, timeout])
+  pruneCompactionRuns(opts.db)
   recoverStaleCompactionRuns(opts.db, startedAt)
+  const runId = newPrefixedId("run", startedAt)
   const batch = selectMemoryBatch(opts.db, opts.batchLimit)
   insertCompactionRun(opts.db, { id: runId, startedAt, batch })
   const state = createCompactionRunState(runId, batch)
@@ -142,8 +151,9 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     tokensIn: 0,
     tokensOut: 0,
     stopped: "failed",
+    signal,
+    timeout,
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
-    ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   }
   if (batch.length === 0) {
     ctx.stopped = "batch-empty"
@@ -208,8 +218,8 @@ async function runRound(
       maxSteps: ctx.maxSteps,
       memory: undefined,
       promptTail: undefined,
+      signal: ctx.signal,
       ...(ctx.cwd === undefined ? {} : { cwd: ctx.cwd }),
-      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     })
   } catch (error) {
     failure = errorMessage(error)
@@ -250,7 +260,13 @@ function useCount(value: unknown): number {
 
 function failRun(ctx: RunContext, message: string): void {
   ctx.error = message
-  if (ctx.signal?.aborted === true) {
+  if (ctx.timeout.aborted) {
+    ctx.stopped = "failed"
+    ctx.error = `${COMPACTION_TIMEOUT_ERROR}: ${message}`
+    recordCompactionFailure(ctx.db, ctx.clock())
+    return
+  }
+  if (ctx.signal.aborted) {
     ctx.stopped = "aborted"
     ctx.error = `compaction aborted by the caller: ${message}`
     return
@@ -325,18 +341,32 @@ function finishRun(ctx: RunContext): CompactionRunSummary {
     createdIds: [...ctx.state.createdIds],
   }
   updateCompactionRun(ctx.db, summary, ctx.clock())
-  if (ctx.stopped !== "failed") clearCompactionFailure(ctx.db)
+  if (ctx.state.opsAccepted > 0 || ctx.state.digested > 0) clearCompactionFailure(ctx.db)
   return summary
 }
 
-export function recoverStaleCompactionRuns(db: DatabaseSync, now: Date = new Date()): number {
+export function recoverStaleCompactionRuns(
+  db: DatabaseSync,
+  now: Date = new Date(),
+  staleMs: number = COMPACTION_CLAIM_STALE_MS,
+): number {
+  const cutoff = new Date(now.getTime() - Math.max(0, staleMs)).toISOString()
   const result = db
     .prepare(
       "UPDATE compaction_runs SET stopped = 'failed', ended_at = COALESCE(ended_at, ?), error = COALESCE(error, ?) " +
-        "WHERE stopped = ? AND ended_at IS NULL",
+        "WHERE stopped = ? AND ended_at IS NULL AND started_at < ?",
     )
-    .run(now.toISOString(), COMPACTION_STALE_ERROR, COMPACTION_RUNNING)
-  return Number(result.changes ?? 0)
+    .run(now.toISOString(), COMPACTION_STALE_ERROR, COMPACTION_RUNNING, cutoff)
+  const recovered = Number(result.changes ?? 0)
+  for (let index = 0; index < recovered; index += 1) recordCompactionFailure(db, now)
+  return recovered
+}
+
+function pruneCompactionRuns(db: DatabaseSync, keep: number = COMPACTION_RUN_HISTORY): void {
+  db.prepare(
+    "DELETE FROM compaction_runs WHERE rowid NOT IN (" +
+      "SELECT rowid FROM compaction_runs ORDER BY started_at DESC, rowid DESC LIMIT ?)",
+  ).run(Math.max(1, keep))
 }
 
 export function selectMemoryBatch(db: DatabaseSync, limit: unknown): string[] {

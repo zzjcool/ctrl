@@ -32,9 +32,15 @@ export function startBackgroundLoops(
 }
 
 function fireTick(loop: BackgroundTickLoop): void {
-  try {
-    void loop.tick()
-  } catch (error) {
+  const warn = (error: unknown) => {
     process.stderr.write(`ctrl: background tick failed: ${error instanceof Error ? error.message : String(error)}\n`)
+  }
+  try {
+    const running = loop.tick()
+    if (running !== undefined && running !== null) {
+      void Promise.resolve(running).catch(warn)
+    }
+  } catch (error) {
+    warn(error)
   }
 }

@@ -1,18 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import type { LlmClient } from "../engine/types.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import type { AppContext } from "./route-shared.ts"
 import { methodNotAllowed } from "./route-shared.ts"
-import { compactionInFlight, startCompactionRun } from "./compaction-run.ts"
-import type { CompactionStart } from "./compaction-run.ts"
+import { compactionInFlight, startCompactionRun } from "./compaction-runner.ts"
+import type { CompactionStart } from "./compaction-runner.ts"
+import { compactingLlm } from "./llm-factory.ts"
 import { lastActivityMs } from "./session-activity.ts"
 
 export const COMPACTION_PATH = "/api/compaction"
-
-export function compactingLlm(ctx: AppContext): LlmClient {
-  const build = ctx.compactionLlm ?? ((model: string) => ctx.createLlm(model, "compaction"))
-  return build(ctx.defaultModel)
-}
 
 export async function handleCompactionRoute(
   request: IncomingMessage,
@@ -21,7 +16,7 @@ export async function handleCompactionRoute(
   method: string,
 ): Promise<void> {
   if (method !== "POST") {
-    methodNotAllowed(response, method)
+    methodNotAllowed(response, method, ["POST"])
     return
   }
   const body = await readJson(request)
@@ -39,6 +34,7 @@ export async function handleCompactionRoute(
     cwd: ctx.workspace,
     model: ctx.defaultModel,
     force: body.force === true,
+    trigger: "manual",
     lastEventAt: lastActivity === undefined ? null : new Date(lastActivity),
   })
   respondStarted(response, started)
@@ -46,7 +42,7 @@ export async function handleCompactionRoute(
 
 function respondStarted(response: ServerResponse, started: CompactionStart): void {
   if (!started.ok) {
-    throw new HttpError(started.kind === "failed" ? 502 : 409, started.reason)
+    throw new HttpError(httpStatusOf(started), started.reason)
   }
   const status = started.status
   if (started.summary.stopped === "failed") {
@@ -58,4 +54,10 @@ function respondStarted(response: ServerResponse, started: CompactionStart): voi
     return
   }
   sendJson(response, 200, { ...started.summary, status })
+}
+
+function httpStatusOf(started: Extract<CompactionStart, { ok: false }>): number {
+  if (started.kind === "failed") return 502
+  if (started.kind === "busy-db") return 503
+  return 409
 }

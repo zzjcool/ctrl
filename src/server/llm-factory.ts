@@ -37,6 +37,15 @@ export function resolveEffortSetting(kind: UsageKind, base: string | undefined):
   return isOverridden(key) ? String(getSetting(key)) : base
 }
 
+export interface CompactionLlmSource {
+  createLlm: (requested: string, kind?: UsageKind) => LlmClient
+  defaultModel: string
+}
+
+export function compactingLlm(source: CompactionLlmSource): LlmClient {
+  return source.createLlm(source.defaultModel, "compaction")
+}
+
 export const MAX_CACHED_CLIENTS = 8
 
 export interface SettingLlmFactoryOptions {

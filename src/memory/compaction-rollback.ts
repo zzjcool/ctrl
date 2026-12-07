@@ -8,9 +8,12 @@ import {
 import { errorMessage, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash } from "./memory-text.ts"
+import { HUMAN_ACTOR } from "./compaction-proposals.ts"
 import { asString, newPrefixedId, parseStringList } from "./values.ts"
 
 export const ROLLBACK_OP = "rollback"
+
+export const AGENT_ACTOR = "agent"
 
 export const ROLLBACK_SAVEPOINT = "compaction_rollback"
 
@@ -44,12 +47,14 @@ export interface RollbackSummary {
   proposalsReset: string[]
   conflicts: RollbackConflict[]
   missing: string[]
+  kept: string[]
   reason?: string
 }
 
 export interface RollbackRef {
   runId?: string
   opId?: string
+  actor?: string
   now?: Date
 }
 
@@ -82,10 +87,21 @@ function rolledBackOpIds(db: DatabaseSync): Set<string> {
 
 export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): RollbackSummary {
   const now = ref.now ?? new Date()
+  const actor = ref.actor ?? AGENT_ACTOR
   if (ref.opId === undefined && ref.runId === undefined) return emptySummary("rollback needs a runId or an opId")
-  const ops = listCompactionOps(db, ref)
-  if (ops.length === 0) return emptySummary("no accepted op matches that runId or opId")
+  const matched = listCompactionOps(db, ref)
+  if (matched.length === 0) return emptySummary("no accepted op matches that runId or opId")
+  const human = actor === HUMAN_ACTOR ? [] : matched.filter((op) => op.actor === HUMAN_ACTOR)
+  const ops = matched.filter((op) => !human.includes(op))
+  if (ops.length === 0) {
+    const ids = human.map((op) => op.id).join(", ")
+    return {
+      ...emptySummary(`op(s) ${ids} were approved by a human, so an agent cannot undo them: a human has to roll them back`),
+      kept: human.map((op) => op.id),
+    }
+  }
   const summary = emptySummary()
+  summary.kept.push(...human.map((op) => op.id))
   const touched = [...new Set(ops.flatMap((op) => op.before.map((entry) => entry.id)))]
   const before = snapshotMemories(db, touched)
   const applied: CompactionOpRow[] = []
@@ -112,16 +128,18 @@ export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): Rollb
       ...emptySummary("nothing to replay: every op of that run or opId was already rolled back or has moved on"),
       conflicts: summary.conflicts,
       missing: summary.missing,
+      kept: summary.kept,
     }
   }
   summary.ok = true
-  auditRollback(db, ref, now, { applied, before, deleted: summary.deleted })
+  auditRollback(db, ref, actor, now, { applied, before, deleted: summary.deleted })
   return summary
 }
 
 function auditRollback(
   db: DatabaseSync,
   ref: RollbackRef,
+  actor: string,
   now: Date,
   input: { applied: readonly CompactionOpRow[]; before: MemorySnapshot[]; deleted: readonly string[] },
 ): void {
@@ -131,7 +149,7 @@ function auditRollback(
     ...(ref.runId === undefined ? {} : { runId: ref.runId }),
     at: now.toISOString(),
     op: ROLLBACK_OP,
-    actor: "human",
+    actor,
     targets: input.applied.map((op) => op.id),
     before: input.before,
     after: snapshotMemories(db, ids),
@@ -304,6 +322,7 @@ function emptySummary(reason?: string): RollbackSummary {
     proposalsReset: [],
     conflicts: [],
     missing: [],
+    kept: [],
     ...(reason === undefined ? {} : { reason }),
   }
 }

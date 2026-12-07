@@ -659,6 +659,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
   const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName }
+  const settingsLlm = createSettingLlmFactory({
+    ...llmOptions,
+    wrap: (client, kind) =>
+      kind === "compaction"
+        ? createImageLlm(client)
+        : createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
+  })
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
 
@@ -740,8 +747,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     jobSummaries,
     snapshots,
     env,
-    createLlm: config.createLlm ?? createSettingLlmFactory({ ...llmOptions, wrap: (client, kind) => createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }) }),
-    compactionLlm: config.createLlm ?? createSettingLlmFactory(llmOptions),
+    createLlm: config.createLlm ?? settingsLlm,
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
@@ -1380,6 +1386,18 @@ function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"
 }
 
+function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: number): { stop: () => void } {
+  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
+  const idleMs = config.dreamIdleMs
+  const intervalMs = config.dreamIntervalMs
+  const compaction = startCompactionLoop(ctx, {
+    enabled: config.dream !== false,
+    ...(idleMs === undefined ? {} : { idleMinutes: idleMs / 60_000 }),
+    ...(intervalMs === undefined ? {} : { intervalMs }),
+  })
+  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction)
+}
+
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
   bootTrace("listen:start")
   const { server, ctx } = createAppServer(config)
@@ -1413,8 +1431,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     Number.isFinite(config.sweepIntervalMs) && (config.sweepIntervalMs ?? 0) > 0
       ? Math.floor(config.sweepIntervalMs as number)
       : DEFAULT_SWEEP_INTERVAL_MS
-  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
-  const loops = startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, startCompactionLoop(ctx, config))
+  const loops = startLoops(ctx, config, sweepIntervalMs)
   return {
     server,
     ctx,

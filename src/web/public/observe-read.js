@@ -210,7 +210,6 @@ function readCompaction(value) {
   if (raw === null) return null
   const claim = objectOf(raw.claim)
   return {
-    raw: numberOf(raw.raw),
     running: raw.running === true,
     claim: claim === null ? null : { pid: numberOf(claim.pid), startedAt: stringOrNull(claim.startedAt) },
     failures: numberOf(raw.failures),

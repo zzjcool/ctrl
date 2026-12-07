@@ -13,7 +13,7 @@ export type MemoryProposalStatus = (typeof MEMORY_PROPOSAL_STATUSES)[number]
 
 const MEMORY_PROPOSAL_ACTOR = "compactor"
 
-const HUMAN_ACTOR = "human"
+export const HUMAN_ACTOR = "human"
 
 export interface MemoryProposal {
   id: string

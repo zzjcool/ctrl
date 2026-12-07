@@ -66,7 +66,7 @@ test("rolling back a whole run restores its members, drops the row it created an
     const rows = opsRows(fixture)
     const rollback = rows.at(-1)
     assert.equal(rollback?.op, "rollback")
-    assert.equal(rollback?.actor, "human")
+    assert.equal(rollback?.actor, "agent")
     assert.deepEqual(JSON.parse(String(rollback?.targets)), [String(op?.id)])
     assert.equal(rows.length, 2, "the rollback itself is an audited op")
   } finally {

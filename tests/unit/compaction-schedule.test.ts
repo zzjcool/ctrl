@@ -1,13 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  COMPACTION_STALE_RUN_MS,
   compactionDue,
   compactionGateNote,
   compactionStaleWaitMs,
 } from "../../src/memory/compaction-gate.ts"
 import {
-  COMPACTION_CLAIM_STALE_MS,
   META_COMPACTION_CLAIM,
   claimCompaction,
   compactionClaimStale,
@@ -15,10 +13,12 @@ import {
   readCompactionClaim,
   releaseCompactionClaim,
 } from "../../src/memory/compaction-claim.ts"
-import { recordCompactionFailure, clearCompactionFailure } from "../../src/memory/compaction-backoff.ts"
+import { compactionBackoffMs, recordCompactionFailure, clearCompactionFailure } from "../../src/memory/compaction-backoff.ts"
 import {
   compactionBacklogSince,
   compactionDispatchAt,
+  compactionLastRunAt,
+  compactionWorkCounts,
   emptyCompactionStatus,
   latestCompactionRun,
   rawMemoryCount,
@@ -39,10 +39,12 @@ test("the gate stays shut with no raw memory, with automation off, and while the
     compactionDue({ rawCount: 3, lastEventAt: minutesAgo(1), lastDispatchAt: minutesAgo(1), now: NOW, idleMinutes: 10, ...over })
 
   assert.deepEqual(idle({ rawCount: 0 }), { due: false, reason: "no-raw" })
+  assert.deepEqual(idle({ rawCount: 0, parkedCount: 2 }), { due: false, reason: "all-pending" })
+  assert.match(compactionGateNote({ due: false, reason: "all-pending" }), /human proposal decision/u)
   assert.deepEqual(idle({ idleMinutes: 0 }), { due: false, reason: "auto-off" })
   assert.deepEqual(idle({}), { due: false, reason: "waiting" })
-  assert.match(compactionGateNote({ due: false, reason: "auto-off" }), /force/)
-  assert.match(compactionGateNote({ due: false, reason: "no-raw" }), /nothing to compact/)
+  assert.match(compactionGateNote({ due: false, reason: "auto-off" }), /manual request/u)
+  assert.match(compactionGateNote({ due: false, reason: "no-raw" }), /nothing to compact/u)
 })
 
 test("the gate opens once the agent has been idle past its window", () => {
@@ -56,13 +58,13 @@ test("the gate opens once the agent has been idle past its window", () => {
   assert.deepEqual(result, { due: true, reason: "idle" })
 })
 
-test("an agent that never wrote an event still compacts its backlog", () => {
+test("an agent that never wrote an event waits for the stale window before it compacts its backlog", () => {
   const result = compactionDue({ rawCount: 1, lastEventAt: null, lastDispatchAt: null, now: NOW, idleMinutes: 10 })
   assert.deepEqual(result, { due: false, reason: "waiting" })
   const stale = compactionDue({
     rawCount: 1,
     lastEventAt: minutesAgo(1),
-    lastDispatchAt: minutesAgo(COMPACTION_STALE_RUN_MS / 60_000),
+    lastDispatchAt: minutesAgo(180),
     now: NOW,
     idleMinutes: 10,
   })
@@ -70,8 +72,8 @@ test("an agent that never wrote an event still compacts its backlog", () => {
 })
 
 test("the stale window is three hours or twice the idle window, whichever is longer", () => {
-  assert.equal(compactionStaleWaitMs(0), COMPACTION_STALE_RUN_MS)
-  assert.equal(compactionStaleWaitMs(10), COMPACTION_STALE_RUN_MS)
+  assert.equal(compactionStaleWaitMs(0), 3 * 60 * 60_000)
+  assert.equal(compactionStaleWaitMs(10), 3 * 60 * 60_000)
   assert.equal(compactionStaleWaitMs(120), 4 * 60 * 60_000)
   const busy = compactionDue({
     rawCount: 4,
@@ -105,6 +107,79 @@ test("a retry stamp holds the gate shut until it passes, then opens it again", (
   assert.deepEqual(freed, { due: true, reason: "idle" })
 })
 
+test("the failure ledger walks five minutes, thirty minutes, then two hours and stops there", () => {
+  assert.equal(compactionBackoffMs(0), 0)
+  assert.equal(compactionBackoffMs(1), 5 * 60_000)
+  assert.equal(compactionBackoffMs(2), 30 * 60_000)
+  assert.equal(compactionBackoffMs(3), 2 * 60 * 60_000)
+  assert.equal(compactionBackoffMs(9), 2 * 60 * 60_000)
+})
+
+test("an automatic run waits out a fifteen minute cooldown after the last run, and a manual one does not", () => {
+  const cooling = compactionDue({
+    rawCount: 2,
+    lastEventAt: minutesAgo(30),
+    lastDispatchAt: minutesAgo(30),
+    lastRunAt: minutesAgo(5),
+    now: NOW,
+    idleMinutes: 10,
+  })
+  assert.deepEqual(cooling, { due: false, reason: "cooldown", retryAt: "2026-12-07T12:10:00.000Z" })
+  assert.match(compactionGateNote(cooling), /12:10/u)
+  const expired = compactionDue({
+    rawCount: 2,
+    lastEventAt: minutesAgo(30),
+    lastDispatchAt: minutesAgo(30),
+    lastRunAt: minutesAgo(15),
+    now: NOW,
+    idleMinutes: 10,
+  })
+  assert.deepEqual(expired, { due: true, reason: "idle" })
+  const manual = compactionDue({
+    rawCount: 2,
+    lastEventAt: minutesAgo(30),
+    lastDispatchAt: minutesAgo(30),
+    lastRunAt: minutesAgo(1),
+    now: NOW,
+    idleMinutes: 10,
+    trigger: "manual",
+  })
+  assert.deepEqual(manual, { due: true, reason: "idle" }, "a manual request is an explicit act and skips the cooldown")
+})
+
+test("a manual request still runs with automation switched off, and the gate reads odd idle windows instead of trusting them", () => {
+  const manual = compactionDue({
+    rawCount: 1,
+    lastEventAt: minutesAgo(1),
+    lastDispatchAt: minutesAgo(1),
+    now: NOW,
+    idleMinutes: 0,
+    trigger: "manual",
+  })
+  assert.deepEqual(manual, { due: true, reason: "idle" }, "an idle window of zero makes any activity old enough for a manual run")
+  const backoffStillBinds = compactionDue({
+    rawCount: 1,
+    lastEventAt: minutesAgo(1),
+    lastDispatchAt: minutesAgo(1),
+    now: NOW,
+    idleMinutes: 0,
+    trigger: "manual",
+    retryAfter: minutesAgo(-1),
+  })
+  assert.equal(backoffStillBinds.reason, "backoff", "a manual request without force still honours the backoff ledger")
+  assert.deepEqual(compactionDue({ rawCount: 0, now: NOW, idleMinutes: 0 }), { due: false, reason: "no-raw" })
+  assert.equal(compactionDue({ rawCount: 1, now: NOW, idleMinutes: -5 }).reason, "auto-off")
+  assert.equal(compactionDue({ rawCount: 1, now: NOW, idleMinutes: Number.NaN }).reason, "auto-off")
+  const endless = compactionDue({
+    rawCount: 1,
+    lastEventAt: minutesAgo(1),
+    lastDispatchAt: minutesAgo(240),
+    now: NOW,
+    idleMinutes: Number.POSITIVE_INFINITY,
+  })
+  assert.deepEqual(endless, { due: true, reason: "stale" }, "an infinite idle window never opens the idle branch, so the stale fallback carries it")
+})
+
 test("a claim belongs to one process until it releases it or goes stale", () => {
   const fixture = newFixture("ctrl-compaction-claim-")
   try {
@@ -118,10 +193,12 @@ test("a claim belongs to one process until it releases it or goes stale", () => 
     const second = claimCompaction(fixture.db, { now: NOW, pid: 202 })
     assert.equal(second.ok, false)
     if (second.ok) return
+    assert.equal(second.kind, "held")
     assert.match(second.reason, /another compaction is running: pid 101/u)
     assert.equal(readCompactionClaim(fixture.db)?.token, first.claim.token, "the loser leaves the winner's claim alone")
 
     assert.equal(releaseCompactionClaim(fixture.db, "claim-somebody-else"), false)
+    assert.equal(readCompactionClaim(fixture.db)?.token, first.claim.token, "a losing release leaves the winner's claim alone")
     assert.equal(releaseCompactionClaim(fixture.db, first.claim.token), true)
     assert.equal(readCompactionClaim(fixture.db), undefined)
     assert.equal(claimCompaction(fixture.db, { now: NOW, pid: 202 }).ok, true)
@@ -153,12 +230,12 @@ test("a second handle on the same database sees the claim the first one wrote", 
 test("a claim older than the stale threshold is reclaimed instead of blocking the library", () => {
   const fixture = newFixture("ctrl-compaction-claim-")
   try {
-    const old = new Date(NOW.getTime() - COMPACTION_CLAIM_STALE_MS - 60_000)
+    const old = new Date(NOW.getTime() - 60 * 60_000 - 60_000)
     const first = claimCompaction(fixture.db, { now: old, pid: 101 })
     assert.equal(first.ok, true)
     if (!first.ok) return
     assert.equal(compactionClaimStale(first.claim, NOW), true)
-    assert.equal(compactionClaimStale(first.claim, NOW, COMPACTION_CLAIM_STALE_MS * 10), false)
+    assert.equal(compactionClaimStale(first.claim, NOW, 10 * 60 * 60_000), false)
     const reclaimed = claimCompaction(fixture.db, { now: NOW, pid: 202 })
     assert.equal(reclaimed.ok, true)
     if (!reclaimed.ok) return
@@ -179,6 +256,7 @@ test("a claim written by a crashed process is described with its pid and age", (
     const claim = readCompactionClaim(fixture.db)
     assert.ok(claim !== undefined)
     assert.match(describeCompactionClaim(claim, NOW), /pid 4242 .*7m/u)
+    assert.match(describeCompactionClaim({ token: "t", pid: 7, startedAt: "garbage" }, NOW), /an unknown time/u)
     fixture.db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(META_COMPACTION_CLAIM, "not json")
     assert.equal(readCompactionClaim(fixture.db), undefined)
     assert.equal(readMeta(fixture.db, META_COMPACTION_CLAIM), "not json")
@@ -188,19 +266,55 @@ test("a claim written by a crashed process is described with its pid and age", (
   }
 })
 
-test("the status view answers the raw backlog, the failure ledger, the claim and the last run", () => {
+test("a write lock held by another handle is a busy database, not a claim somebody won", () => {
+  const fixture = newFixture("ctrl-compaction-claim-")
+  try {
+    const other = openMemoryDb(memoryDbPath(fixture.home))
+    try {
+      other.exec("BEGIN IMMEDIATE")
+      fixture.db.exec("PRAGMA busy_timeout = 0")
+      const blocked = claimCompaction(fixture.db, { now: NOW, pid: 515 })
+      assert.equal(blocked.ok, false)
+      if (blocked.ok) return
+      assert.equal(blocked.kind, "busy-db")
+      assert.match(blocked.reason, /memory database is busy/u)
+      assert.equal(readCompactionClaim(fixture.db), undefined)
+      other.exec("ROLLBACK")
+      const later = claimCompaction(fixture.db, { now: NOW, pid: 515 })
+      assert.equal(later.ok, true, "once the writer lets go the claim goes through")
+      if (later.ok) assert.equal(releaseCompactionClaim(fixture.db, later.claim.token), true)
+    } finally {
+      other.close()
+    }
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("the status view answers the backlog, the failure ledger, the claim and the last run", () => {
   const fixture = newFixture("ctrl-compaction-status-")
   try {
     assert.deepEqual(readCompactionStatus(fixture.db, NOW), emptyCompactionStatus())
+    assert.deepEqual(Object.keys(emptyCompactionStatus()).sort(), [
+      "claim",
+      "failures",
+      "last",
+      "needsAttention",
+      "retryAfter",
+      "running",
+    ])
     const seeded = seedTexts(fixture, ["the cache TTL is 300 seconds", "deploy runs from /srv/app"])
     for (const id of seeded.ids) {
       fixture.db.prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(minutesAgo(30).toISOString(), id)
     }
     assert.equal(rawMemoryCount(fixture.db), 2)
+    assert.deepEqual(compactionWorkCounts(fixture.db), { batchable: 2, parked: 0 })
     assert.equal(latestCompactionRun(fixture.db), undefined)
+    assert.equal(compactionLastRunAt(fixture.db), undefined)
     const backlog = compactionBacklogSince(fixture.db)
     assert.ok(backlog !== undefined)
-    assert.deepEqual(compactionDispatchAt(fixture.db), backlog, "with no run yet the wait starts when the oldest raw row arrived")
+    for (const id of seeded.ids) fixture.db.prepare("UPDATE memories SET created_at = ? WHERE id = ?").run(minutesAgo(30).toISOString(), id)
+    assert.equal(compactionDispatchAt(fixture.db)?.getTime(), minutesAgo(30).getTime())
 
     fixture.db
       .prepare(
@@ -213,22 +327,23 @@ test("the status view answers the raw backlog, the failure ledger, the claim and
     claimCompaction(fixture.db, { now: NOW, pid: 909 })
 
     const status = readCompactionStatus(fixture.db, NOW)
-    assert.equal(status.raw, 2)
     assert.equal(status.running, true)
     assert.deepEqual(status.claim, { pid: 909, startedAt: NOW.toISOString() })
     assert.equal(status.failures, 2)
     assert.equal(status.needsAttention, false)
-    assert.equal(status.retryAfter, new Date(minutesAgo(2).getTime() + 1_800_000).toISOString())
+    assert.equal(status.retryAfter, new Date(minutesAgo(2).getTime() + 30 * 60_000).toISOString())
     assert.equal(status.last?.runId, "run-last")
     assert.equal(status.last?.stopped, "no-progress")
     assert.equal(status.last?.opsAccepted, 1)
     assert.equal(status.last?.tokensIn, 70)
-    assert.deepEqual(compactionDispatchAt(fixture.db), minutesAgo(5), "the last attempt is newer than the backlog")
+    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(5).getTime())
+    assert.equal(compactionDispatchAt(fixture.db)?.getTime(), minutesAgo(5).getTime(), "the last attempt is newer than the backlog")
 
     clearCompactionFailure(fixture.db)
     assert.equal(readCompactionStatus(fixture.db, NOW).retryAfter, null)
     addMemory(fixture.db, { text: "a third raw row" })
-    assert.equal(readCompactionStatus(fixture.db, NOW).raw, 3)
+    assert.equal(rawMemoryCount(fixture.db), 3)
+    assert.equal(readCompactionStatus(fixture.db, NOW).last?.runId, "run-last")
   } finally {
     closeFixture(fixture)
   }

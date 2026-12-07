@@ -1,17 +1,16 @@
 import { existsSync } from "node:fs"
-import { createChatCompletionsClient } from "../engine/llm.ts"
+import { DEFAULT_TURN_MODEL, createChatCompletionsClient } from "../engine/llm.ts"
 import type { LlmClient } from "../engine/types.ts"
 import { errorMessage } from "../memory/events.ts"
 import type { CompactionRunSummary } from "../memory/compaction.ts"
 import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
 import { agentHome, hasAgentLog, resolveRoot } from "../server/agents.ts"
-import { startCompactionRun } from "../server/compaction-run.ts"
+import { startCompactionRun } from "../server/compaction-runner.ts"
 import { resolveEffortSetting, resolveModelSetting } from "../server/llm-factory.ts"
 import { lastActivityMs } from "../server/session-activity.ts"
-import { DEFAULT_MODEL } from "../server/server.ts"
 import { clearSettingsCache, loadSettings } from "../settings/settings.ts"
 
-export interface CompactionCommandOptions {
+interface CompactionCommandOptions {
   root?: string
   agent: string
   force: boolean
@@ -49,6 +48,7 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
       cwd: options.cwd ?? process.cwd(),
       model: llm.model,
       force: options.force,
+      trigger: "manual",
       lastEventAt: lastActivity === undefined ? null : new Date(lastActivity),
     })
     if (!started.ok) {
@@ -71,7 +71,7 @@ function buildLlm(env: NodeJS.ProcessEnv): { llm: LlmClient } | { error: string 
   try {
     return {
       llm: createChatCompletionsClient({
-        model: resolveModelSetting("compaction", env.PI_DURABLE_MODEL?.trim() || DEFAULT_MODEL),
+        model: resolveModelSetting("compaction", env.PI_DURABLE_MODEL?.trim() || DEFAULT_TURN_MODEL),
         env,
         reasoningEffort: () => resolveEffortSetting("compaction", undefined),
       }),

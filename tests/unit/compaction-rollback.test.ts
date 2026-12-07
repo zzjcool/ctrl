@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { rollbackCompactionOps, type RollbackSummary } from "../../src/memory/compaction-rollback.ts"
-import { approveMemoryProposal, getMemoryProposal, insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
+import { HUMAN_ACTOR, approveMemoryProposal, getMemoryProposal, insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
 import { addMemory, getMemory } from "../../src/memory/memories.ts"
 import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
 
@@ -249,7 +249,7 @@ test("a rollback puts the proposal an op came from back into pending", () => {
     const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
     assert.equal(approved.ok, true, JSON.stringify(approved))
     assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "approved")
-    const byRun = rollbackCompactionOps(fixture.db, { runId: "run-p", now: NOW })
+    const byRun = rollbackCompactionOps(fixture.db, { runId: "run-p", actor: HUMAN_ACTOR, now: NOW })
     assert.equal(byRun.ok, true, JSON.stringify(byRun))
     assert.equal(byRun.replayed, 1, "the human op carries the proposal run id, so the run finds it")
     assert.deepEqual(byRun.proposalsReset, [proposal.id])

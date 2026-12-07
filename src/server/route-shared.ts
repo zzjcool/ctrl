@@ -61,7 +61,6 @@ export interface AppContext {
   stopSettingsPump?: () => void
   env: NodeJS.ProcessEnv
   createLlm: (model: string, kind?: UsageKind) => LlmClient
-  compactionLlm?: (model: string) => LlmClient
   defaultLogId?: string
   eventBus?: EventBus
   streams?: StreamHub
@@ -167,7 +166,8 @@ export function errorStatus(error: unknown): number {
   return errorMessage(error).startsWith("Session not found:") ? 404 : 500
 }
 
-export function methodNotAllowed(response: ServerResponse, method: string): void {
+export function methodNotAllowed(response: ServerResponse, method: string, allow?: readonly string[]): void {
+  if (allow !== undefined && allow.length > 0) response.setHeader("allow", allow.join(", "))
   sendJson(response, 405, { error: `method ${method} not allowed` })
 }
 

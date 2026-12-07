@@ -2,12 +2,12 @@ import type { DatabaseSync } from "node:sqlite"
 import type { LlmClient } from "../engine/types.ts"
 import { errorMessage } from "../memory/events.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { compactionInFlight, startCompactionRun } from "./compaction-run.ts"
-import { compactingLlm } from "./compaction-routes.ts"
+import { compactionInFlight, startCompactionRun } from "./compaction-runner.ts"
+import { compactingLlm } from "./llm-factory.ts"
 import type { AppContext } from "./route-shared.ts"
 import { lastActivityMs } from "./session-activity.ts"
 
-export interface CompactionLoopOptions {
+interface CompactionLoopOptions {
   db: () => DatabaseSync | undefined
   home: string
   cwd?: string
@@ -24,6 +24,12 @@ export interface CompactionLoop {
   tick: () => Promise<void>
 }
 
+export interface CompactionLoopConfig {
+  enabled: boolean
+  idleMinutes?: number
+  intervalMs?: number
+}
+
 export function createCompactionLoop(options: CompactionLoopOptions): CompactionLoop {
   const log = options.log ?? ((line: string) => process.stderr.write(`ctrl: ${line}\n`))
   const tick = async (): Promise<void> => {
@@ -37,7 +43,8 @@ export function createCompactionLoop(options: CompactionLoopOptions): Compaction
         db,
         llm: options.llm,
         home: options.home,
-        join: false,
+        log,
+        trigger: "auto",
         lastEventAt: lastActivity === undefined ? null : new Date(lastActivity),
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.idleMinutes === undefined ? {} : { idleMinutes: options.idleMinutes() }),
@@ -62,21 +69,16 @@ export function createCompactionLoop(options: CompactionLoopOptions): Compaction
   return { intervalMs: options.intervalMs ?? getIntSetting("dreamTickMs"), tick }
 }
 
-export interface CompactionLoopConfig {
-  dream?: boolean
-  dreamIdleMs?: number
-  dreamIntervalMs?: number
-}
-
 export function startCompactionLoop(ctx: AppContext, config: CompactionLoopConfig): CompactionLoop {
+  const idleMinutes = config.idleMinutes
   return createCompactionLoop({
     db: () => ctx.memory.handle(),
     home: ctx.agentHome,
     cwd: ctx.workspace,
     llm: () => compactingLlm(ctx),
-    enabled: config.dream !== false,
-    ...(config.dreamIdleMs === undefined ? {} : { idleMinutes: () => (config.dreamIdleMs as number) / 60_000 }),
-    ...(config.dreamIntervalMs === undefined ? {} : { intervalMs: config.dreamIntervalMs }),
+    enabled: config.enabled,
+    ...(idleMinutes === undefined ? {} : { idleMinutes: () => idleMinutes }),
+    ...(config.intervalMs === undefined ? {} : { intervalMs: config.intervalMs }),
   })
 }
 

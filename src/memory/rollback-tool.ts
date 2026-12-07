@@ -1,13 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { ROLLBACK_OP, rollbackCompactionOps } from "./compaction-rollback.ts"
+import { AGENT_ACTOR, ROLLBACK_OP, rollbackCompactionOps } from "./compaction-rollback.ts"
 import type { RollbackSummary } from "./compaction-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
 
 export const MEMORY_ROLLBACK_TOOL = "memory_rollback"
 
-export interface MemoryRollbackOptions {
+interface MemoryRollbackOptions {
   db?: DatabaseSync
   now?: () => Date
 }
@@ -39,6 +39,7 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
         return { ok: false, output: "memory_rollback takes exactly one of runId or opId" }
       }
       const summary = rollbackCompactionOps(db, {
+        actor: AGENT_ACTOR,
         ...(runId === undefined ? {} : { runId }),
         ...(opId === undefined ? {} : { opId }),
         ...(opts.now === undefined ? {} : { now: opts.now() }),
@@ -61,7 +62,7 @@ function renderRollback(summary: RollbackSummary, guard?: string): string {
   if (summary.deleted.length > 0) lines.push(`deleted: ${summary.deleted.join(", ")}`)
   if (summary.restored.length > 0) lines.push(`restored: ${summary.restored.join(", ")}`)
   if (summary.proposalsReset.length > 0) lines.push(`reopened proposals: ${summary.proposalsReset.join(", ")}`)
-  lines.push(...conflictLines(summary), ...missingLines(summary))
+  lines.push(...conflictLines(summary), ...missingLines(summary), ...keptLines(summary))
   if (summary.reason !== undefined) lines.push(`note: ${summary.reason}`)
   return lines.join("\n")
 }
@@ -83,6 +84,10 @@ function replayGuard(db: DatabaseSync, ref: { runId?: string; opId?: string }): 
 
 function conflictLines(summary: RollbackSummary): string[] {
   return summary.conflicts.map((conflict) => `conflict: ${conflict.reason}`)
+}
+
+function keptLines(summary: RollbackSummary): string[] {
+  return summary.kept.map((id) => `kept: ${id} was approved by a human, so it stays as it is`)
 }
 
 function missingLines(summary: RollbackSummary): string[] {

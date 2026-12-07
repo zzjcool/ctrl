@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { compactionFailureCount, compactionNeedsAttention, compactionRetryAfter } from "./compaction-backoff.ts"
 import { compactionClaimStale, readCompactionClaim } from "./compaction-claim.ts"
+import { pendingProposalTargets } from "./compaction-guards.ts"
 import { isRecord } from "./events.ts"
 import { asInteger, asString } from "./values.ts"
 
-export interface CompactionRunView {
+interface CompactionRunView {
   runId: string
   startedAt: string
   endedAt: string | null
@@ -20,7 +21,6 @@ export interface CompactionRunView {
 }
 
 export interface CompactionStatusView {
-  raw: number
   running: boolean
   claim: { pid: number; startedAt: string } | null
   failures: number
@@ -29,9 +29,26 @@ export interface CompactionStatusView {
   last: CompactionRunView | null
 }
 
+export interface CompactionWorkCounts {
+  batchable: number
+  parked: number
+}
+
 export function rawMemoryCount(db: DatabaseSync): number {
   const row = db.prepare("SELECT count(*) AS n FROM memories WHERE state = 'raw'").get()
   return isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : 0
+}
+
+export function compactionWorkCounts(db: DatabaseSync): CompactionWorkCounts {
+  const raw = rawMemoryCount(db)
+  const parkedIds = pendingProposalTargets(db)
+  if (parkedIds.size === 0) return { batchable: raw, parked: 0 }
+  let parked = 0
+  for (const id of parkedIds) {
+    const row = db.prepare("SELECT state FROM memories WHERE id = ?").get(id)
+    if (isRecord(row) && asString(row.state) === "raw") parked += 1
+  }
+  return { batchable: Math.max(0, raw - parked), parked }
 }
 
 export function compactionBacklogSince(db: DatabaseSync): Date | undefined {
@@ -61,6 +78,10 @@ export function latestCompactionRun(db: DatabaseSync): CompactionRunView | undef
   }
 }
 
+export function compactionLastRunAt(db: DatabaseSync): Date | undefined {
+  return dateOf(latestCompactionRun(db)?.startedAt)
+}
+
 export function compactionDispatchAt(db: DatabaseSync): Date | undefined {
   const lastAttempt = dateOf(latestCompactionRun(db)?.startedAt)
   const backlog = compactionBacklogSince(db)
@@ -74,7 +95,6 @@ export function readCompactionStatus(db: DatabaseSync, now: Date = new Date()): 
   const live = claim !== undefined && !compactionClaimStale(claim, now)
   const retryAfter = compactionRetryAfter(db)
   return {
-    raw: rawMemoryCount(db),
     running: live,
     claim: live && claim !== undefined ? { pid: claim.pid, startedAt: claim.startedAt } : null,
     failures: compactionFailureCount(db),
@@ -86,7 +106,6 @@ export function readCompactionStatus(db: DatabaseSync, now: Date = new Date()): 
 
 export function emptyCompactionStatus(): CompactionStatusView {
   return {
-    raw: 0,
     running: false,
     claim: null,
     failures: 0,
