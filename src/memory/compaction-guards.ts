@@ -1,0 +1,189 @@
+import type { DatabaseSync } from "node:sqlite"
+import { isRecord } from "./events.ts"
+import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
+import { asString } from "./values.ts"
+
+export const ANCHOR_COMMAND_WORDS = [
+  "npm",
+  "npx",
+  "pnpm",
+  "yarn",
+  "bun",
+  "deno",
+  "node",
+  "tsc",
+  "vitest",
+  "git",
+  "gh",
+  "curl",
+  "wget",
+  "docker",
+  "cargo",
+  "make",
+  "sqlite3",
+  "pip",
+  "python",
+] as const
+
+export const ANCHOR_PATH_EXTENSIONS = [
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "json",
+  "jsonl",
+  "md",
+  "css",
+  "sql",
+  "sh",
+  "yml",
+  "yaml",
+  "toml",
+  "py",
+  "go",
+  "rs",
+  "db",
+] as const
+
+const NUMBER_PATTERN = /(?<!\w)\d+(?:\.\d+)?(?!\w)/g
+
+const ANCHOR_LEAD = "[\\s\"'`(\\[=:,;，。、（]"
+
+const PATH_PATTERN = new RegExp(
+  `(?:^|${ANCHOR_LEAD})((?:~|\\.{1,2})?\\/[\\w.@+-]+(?:\\/[\\w.@+-]+)*` +
+    "|[\\w@+-][\\w.@+-]*(?:\\/[\\w.@+-]+)+" +
+    `|[\\w@+-][\\w.@+-]*\\.(?:${ANCHOR_PATH_EXTENSIONS.join("|")}))`,
+  "g",
+)
+
+const COMMAND_PATTERN = new RegExp(`(?:^|${ANCHOR_LEAD})((?:${ANCHOR_COMMAND_WORDS.join("|")})\\b(?:[ \\t]+[\\w./:@=+%-]+){0,2})`, "g")
+
+const ANCHOR_REPORT_LIMIT = 6
+
+export interface AnchorTokens {
+  numbers: string[]
+  paths: string[]
+  commands: string[]
+}
+
+export interface CompactionScope {
+  batch: readonly string[]
+  recall: ReadonlySet<string>
+  created: readonly string[]
+}
+
+export interface AnchorSource {
+  id: string
+  text: string
+}
+
+export function anchorTokens(text: string): AnchorTokens {
+  const numbers = new Set<string>()
+  for (const match of text.matchAll(NUMBER_PATTERN)) numbers.add(match[0])
+  const paths = new Set<string>()
+  for (const match of text.matchAll(PATH_PATTERN)) paths.add(oneLine(match[1] ?? "").toLowerCase())
+  const commands = new Set<string>()
+  for (const match of text.matchAll(COMMAND_PATTERN)) commands.add(oneLine(match[1] ?? "").toLowerCase())
+  return { numbers: [...numbers], paths: [...paths], commands: [...commands] }
+}
+
+export function anchorLosses(sources: readonly AnchorSource[], text: string): string[] {
+  const target = anchorTokens(text)
+  const numbers = new Set(target.numbers)
+  const paths = new Set(target.paths)
+  const flat = oneLine(text).toLowerCase()
+  const losses: string[] = []
+  for (const source of sources) {
+    const anchors = anchorTokens(source.text)
+    for (const number of anchors.numbers) {
+      if (!numbers.has(number)) losses.push(`number ${number} (${source.id})`)
+    }
+    for (const path of anchors.paths) {
+      if (!paths.has(path)) losses.push(`path ${path} (${source.id})`)
+    }
+    for (const command of anchors.commands) {
+      if (!flat.includes(command)) losses.push(`command ${command} (${source.id})`)
+    }
+  }
+  return losses
+}
+
+export function anchorReason(losses: readonly string[]): string | undefined {
+  if (losses.length === 0) return undefined
+  const shown = losses.slice(0, ANCHOR_REPORT_LIMIT)
+  const more = losses.length - shown.length
+  return `the new text drops ${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`
+}
+
+export function compactionScopeIds(scope: CompactionScope): Set<string> {
+  const ids = new Set<string>(scope.batch)
+  for (const id of scope.recall) ids.add(id)
+  for (const id of scope.created) ids.add(id)
+  return ids
+}
+
+export function memoryState(db: DatabaseSync, id: string): MemoryState | undefined {
+  const row = db.prepare("SELECT state FROM memories WHERE id = ?").get(id)
+  if (row === undefined) return undefined
+  return asString(isRecord(row) ? row.state : undefined) as MemoryState | undefined
+}
+
+export function missingMemoryIds(db: DatabaseSync, ids: readonly string[]): string[] {
+  return ids.filter((id) => memoryState(db, id) === undefined)
+}
+
+export function visibilityProblems(db: DatabaseSync, scope: CompactionScope, ids: readonly string[]): string[] {
+  const visible = compactionScopeIds(scope)
+  const problems: string[] = []
+  for (const id of ids) {
+    if (!visible.has(id)) {
+      problems.push(`${id} is neither in this batch nor recalled this round`)
+      continue
+    }
+    const state = memoryState(db, id)
+    if (state === undefined) problems.push(`${id} does not exist`)
+    else if (!isActiveState(state)) problems.push(`${id} is ${state}, not raw or live`)
+  }
+  return problems
+}
+
+export function pendingBatchIds(db: DatabaseSync, batch: readonly string[]): string[] {
+  const pending: string[] = []
+  for (const id of batch) {
+    if (memoryState(db, id) === "raw") pending.push(id)
+  }
+  return pending
+}
+
+export function protectionReason(db: DatabaseSync, row: MemoryRow): string | undefined {
+  if (row.pinned) return "pinned"
+  if (row.importance >= PROTECTED_IMPORTANCE) return `importance ${row.importance}`
+  if (row.kind === "decision") return "kind decision"
+  const keeper = db.prepare("SELECT id FROM memories WHERE into_id = ? ORDER BY created_at ASC LIMIT 1").get(row.id)
+  const keeperId = asString(isRecord(keeper) ? keeper.id : undefined)
+  if (keeperId === undefined || keeperId === "") return undefined
+  return `keeper of ${keeperId}`
+}
+
+export function evidenceProblems(
+  db: DatabaseSync,
+  evidence: readonly string[],
+  mustPointAt: readonly string[] | undefined,
+): string[] {
+  if (evidence.length === 0) return ["evidence is required"]
+  const problems: string[] = []
+  for (const id of evidence) {
+    if (mustPointAt !== undefined && !mustPointAt.includes(id)) {
+      problems.push(`evidence ${id} is not one of the targets (${mustPointAt.join(", ")})`)
+      continue
+    }
+    if (memoryState(db, id) === undefined) problems.push(`evidence ${id} does not exist`)
+  }
+  return problems
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, " ").trim()
+}

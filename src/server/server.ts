@@ -1391,7 +1391,7 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
 
 const WAKE_AUDIT_SHOW = 5
 
-const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker"]
+const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker", "compaction"]
 
 function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"

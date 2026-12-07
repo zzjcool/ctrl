@@ -6,6 +6,7 @@ import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
+import { ensureMemoryProposalsTable } from "./compaction-proposals.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -333,6 +334,7 @@ export function migrate(db: DatabaseSync, file?: string): void {
   ensureSopsTable(db)
   ensureMemoryOpsTable(db)
   ensureCompactionRunsTable(db)
+  ensureMemoryProposalsTable(db)
   migrateMemoriesV11(db, file)
   ensureActiveHashIndex(db)
   ensureMemoryEdgesTable(db)

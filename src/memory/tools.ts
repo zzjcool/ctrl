@@ -58,6 +58,8 @@ export interface SearchContextOptions {
   index: MemoryIndex
 
   defaultLimit?: number
+
+  archives?: boolean
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -99,6 +101,7 @@ function collectEntries(
   limit: number,
   before: number | undefined,
   fetched: { seq: number; line: string } | undefined,
+  archives: boolean = true,
 ): CollectedEntries {
   const seen = new Set<string>()
   const seenSeqs = new Set<number>()
@@ -111,10 +114,8 @@ function collectEntries(
   const empty: string[] = []
   let cursor: number | undefined
   for (const query of queries) {
-    const hits = searchWithArchives(index, query, {
-      limit,
-      ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}),
-    })
+    const searchOptions = { limit, ...(before !== undefined && before >= 0 ? { beforeSeq: before } : {}) }
+    const hits = archives ? searchWithArchives(index, query, searchOptions) : index.search(query, searchOptions)
     if (hits.length === 0) {
       empty.push(query)
       continue
@@ -269,6 +270,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
         limit,
         integerArg(args.before),
         fetched === undefined || fetchedLine === undefined ? undefined : { seq: fetched.seq, line: fetchedLine },
+        opts.archives !== false,
       )
       if (collected.entries.length === 0) {
         return { ok: true, output: `no matches for ${quoted(collected.empty)}` }

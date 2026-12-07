@@ -90,6 +90,7 @@ interface RecallFit {
 interface RecallToolOptions {
   db?: DatabaseSync
   now?: () => Date
+  onHits?: (ids: string[]) => void
 }
 
 function recallScope(raw: unknown): RecallScope | { error: string } {
@@ -568,20 +569,29 @@ export function createRecallTool(opts: RecallToolOptions): ToolSpec {
         ...(kind.value === undefined ? {} : { kind: kind.value }),
         limit: clampRecallLimit(args.limit),
       }
-      if (mode === "ls") return { ok: true, output: runRecallList(db, scope, options, now) }
-      if (mode === "grep") return { ok: true, output: runRecallGrep(db, scope, options, args, now) }
-      if (mode === "read") return { ok: true, output: runRecallRead(db, scope, args, now) }
+      const hits = opts.onHits
+      if (mode === "ls") return { ok: true, output: runRecallList(db, scope, options, now, hits) }
+      if (mode === "grep") return { ok: true, output: runRecallGrep(db, scope, options, args, now, hits) }
+      if (mode === "read") return { ok: true, output: runRecallRead(db, scope, args, now, hits) }
       return { ok: false, output: `recall needs mode: ${RECALL_MODES.join(", ")} (got ${JSON.stringify(args.mode)})` }
     },
   }
 }
 
-function runRecallList(db: DatabaseSync, scope: RecallScope, options: RecallListOptions, now: Date): string {
+function runRecallList(
+  db: DatabaseSync,
+  scope: RecallScope,
+  options: RecallListOptions,
+  now: Date,
+  onHits?: (ids: string[]) => void,
+): string {
   const header = renderCountsLine(db, scope, options.kind)
   if (header === undefined) return RECALL_UNAVAILABLE
   const rows = recallList(db, options)
   const fit = fitRecall(rows.map((row) => [renderListRow(row, now)]))
-  touchRecalled(db, rows.slice(0, fit.kept).map((row) => row.id), now)
+  const kept = rows.slice(0, fit.kept).map((row) => row.id)
+  touchRecalled(db, kept, now)
+  onHits?.(kept)
   if (fit.text === "") return header
   return `${header}\n${fit.text}`
 }
@@ -592,6 +602,7 @@ function runRecallGrep(
   options: RecallListOptions,
   args: Record<string, unknown>,
   now: Date,
+  onHits?: (ids: string[]) => void,
 ): string {
   const pattern = recallPattern(args)
   const result = recallGrep(db, { ...options, pattern })
@@ -601,12 +612,20 @@ function runRecallGrep(
   const context = clampRecallContext(args.context)
   const terms = ftsTerms(stripNul(pattern))
   const fit = fitRecall(result.rows.map((row) => [renderGrepRow(row, terms, context)]))
-  touchRecalled(db, result.rows.slice(0, fit.kept).map((row) => row.id), now)
+  const kept = result.rows.slice(0, fit.kept).map((row) => row.id)
+  touchRecalled(db, kept, now)
+  onHits?.(kept)
   const header = `mode ${result.mode} · states ${scope.label} · rows ${fit.kept} for ${JSON.stringify(clipChars(pattern, HEADER_PATTERN_CHARS))}`
   return `${header}\n${fit.text}`
 }
 
-function runRecallRead(db: DatabaseSync, scope: RecallScope, args: Record<string, unknown>, now: Date): string {
+function runRecallRead(
+  db: DatabaseSync,
+  scope: RecallScope,
+  args: Record<string, unknown>,
+  now: Date,
+  onHits?: (ids: string[]) => void,
+): string {
   const ids = recallIds(args)
   const entries: RecallReadEntry[] = []
   const hidden: string[] = []
@@ -629,7 +648,9 @@ function runRecallRead(db: DatabaseSync, scope: RecallScope, args: Record<string
   if (hidden.length > 0) header.push(`hidden: ${hidden.join(", ")} — ask for that state to read it`)
   if (missing.length > 0) header.push(`missing: ${missing.join(", ")}`)
   const fit = fitRecall(entries.map((entry) => renderReadEntry(entry, now)))
-  touchRecalled(db, entries.slice(0, fit.kept).map((entry) => entry.row.id), now)
+  const kept = entries.slice(0, fit.kept).map((entry) => entry.row.id)
+  touchRecalled(db, kept, now)
+  onHits?.(kept)
   const head = header.length === 0 ? "" : `${header.join("\n")}\n`
   return `${head}${fit.text}`
 }
