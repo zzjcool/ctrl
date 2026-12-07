@@ -406,6 +406,10 @@ export function migrateDreamRunsColumns(db: DatabaseSync): void {
   if (!existing.has("written")) db.exec("ALTER TABLE dream_runs ADD COLUMN written INTEGER")
   if (!existing.has("truncated")) db.exec("ALTER TABLE dream_runs ADD COLUMN truncated INTEGER")
   if (!existing.has("filtered")) db.exec("ALTER TABLE dream_runs ADD COLUMN filtered INTEGER")
+  if (!existing.has("clusters")) db.exec("ALTER TABLE dream_runs ADD COLUMN clusters INTEGER")
+  if (!existing.has("consolidated")) db.exec("ALTER TABLE dream_runs ADD COLUMN consolidated INTEGER")
+  if (!existing.has("rejected")) db.exec("ALTER TABLE dream_runs ADD COLUMN rejected INTEGER")
+  if (!existing.has("skipped")) db.exec("ALTER TABLE dream_runs ADD COLUMN skipped INTEGER")
 }
 
 export function migrateSummariesColumns(db: DatabaseSync): void {
