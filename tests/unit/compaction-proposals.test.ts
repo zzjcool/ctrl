@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
 import {
   approveMemoryProposal,
@@ -161,7 +163,62 @@ test("listMemoryProposals filters by status and a rejected proposal never execut
   }
 })
 
-test("approving a promote proposal is refused: promotion belongs to the profile writer", () => {
+test("approving an agents_md promote writes no file and hands the section and text back for a human to paste", async () => {
+  const fixture = newFixture("ctrl-compaction-proposals-")
+  const agentsMd = path.join(fixture.home, "AGENTS.md")
+  try {
+    const original = "## 人写的规则\n\n- 这条由人拥有，agent 不许改\n"
+    writeFileSync(agentsMd, original, "utf8")
+    const seeded = seedTexts(fixture, ["run npm test before a commit"])
+    const id = seeded.ids[0] as string
+    const harness = toolHarness(fixture, [id])
+    const promoted = await runTool(harness, "memory_promote", {
+      target: "agents_md",
+      section: "Testing",
+      text: "run npm test before a commit",
+      evidence: [id],
+    })
+    harness.close()
+    assert.equal(promoted.ok, true, promoted.output)
+    assert.equal(readFileSync(agentsMd, "utf8"), original, "the promote tool never writes AGENTS.md")
+    const proposal = listMemoryProposals(fixture.db, "pending")[0]
+    assert.ok(proposal !== undefined)
+
+    const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
+    assert.equal(approved.ok, true, JSON.stringify(approved))
+    assert.equal(approved.ok ? approved.paste?.section : undefined, "Testing")
+    assert.equal(approved.ok ? approved.paste?.text : undefined, "run npm test before a commit")
+    assert.match(getMemoryProposal(fixture.db, proposal.id)?.note ?? "", /AGENTS\.md belongs to the human/u)
+    assert.equal(readFileSync(agentsMd, "utf8"), original, "approving hands the paste back instead of writing")
+    assert.equal(stateOf(fixture, id), "raw", "promotion changes no memory state")
+    const ops = opsRows(fixture).filter((row) => row.op === "promote")
+    assert.equal(ops.length, 2, "both the filing and the approval are audited")
+    assert.equal(ops.find((row) => row.proposal_id === null || row.proposal_id === undefined)?.actor, "compactor")
+    const approvedOp = ops.find((row) => row.proposal_id === proposal.id)
+    assert.equal(approvedOp?.actor, "human")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a promote proposal that never touched AGENTS.md leaves the file absent", async () => {
+  const fixture = newFixture("ctrl-compaction-proposals-")
+  try {
+    const seeded = seedTexts(fixture, ["prefer small commits"])
+    const id = seeded.ids[0] as string
+    const harness = toolHarness(fixture, [id])
+    await runTool(harness, "memory_promote", { target: "agents_md", text: "prefer small commits", evidence: [id] })
+    harness.close()
+    const proposal = listMemoryProposals(fixture.db, "pending")[0]
+    assert.ok(proposal !== undefined)
+    assert.equal(approveMemoryProposal(fixture.db, proposal.id, NOW).ok, true)
+    assert.equal(existsSync(path.join(fixture.home, "AGENTS.md")), false, "no agent path creates AGENTS.md")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("approving a profile promote is refused: the compaction run is the profile writer", () => {
   const fixture = newFixture("ctrl-compaction-proposals-")
   try {
     const seeded = seedTexts(fixture, ["run npm test before a commit"])
@@ -170,15 +227,16 @@ test("approving a promote proposal is refused: promotion belongs to the profile 
       op: "promote",
       targets: [],
       evidence: [id],
-      payload: { target: "agents_md", section: "Testing", text: "run npm test before a commit", evidence: [id] },
+      payload: { target: "profile", section: "长期约定", text: "- 先跑 npm test", evidence: [id] },
       now: NOW,
     })
     const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
     assert.equal(approved.ok, false)
-    assert.match(String(approved.reason), /profile writer/)
+    assert.match(String(approved.reason), /written by the compaction run/u)
     assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "rejected")
     assert.equal(opsRows(fixture).length, 0, "a refused approval writes no op")
     assert.equal(stateOf(fixture, id), "raw")
+    assert.equal(existsSync(path.join(fixture.home, "profile.md")), false, "and it writes no profile")
   } finally {
     closeFixture(fixture)
   }

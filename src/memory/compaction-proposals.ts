@@ -41,8 +41,16 @@ export interface MemoryProposalInput {
 }
 
 export type ApproveOutcome =
-  | { ok: true; proposal: MemoryProposal; result: OpOutcome }
+  | { ok: true; proposal: MemoryProposal; result: OpOutcome; paste?: AgentsMdPaste }
   | { ok: false; reason: string; proposal?: MemoryProposal }
+
+export interface AgentsMdPaste {
+  section?: string
+  text: string
+}
+
+export const AGENTS_MD_PASTE_NOTE =
+  "AGENTS.md belongs to the human and no agent writes it: paste this section and text into AGENTS.md by hand"
 
 function newMemoryProposalId(now: Date): string {
   return newPrefixedId("mprop", now)
@@ -145,8 +153,19 @@ export function approveMemoryProposal(db: DatabaseSync, id: string, now: Date = 
     now,
   })
   if (!result.ok) return { ok: false, reason: result.reason, proposal }
+  if (parsed.op === "promote") {
+    const decided = decideMemoryProposal(db, id, "approved", AGENTS_MD_PASTE_NOTE, now)
+    return { ok: true, proposal: decided ?? proposal, result, paste: agentsMdPaste(parsed) }
+  }
   const decided = decideMemoryProposal(db, id, "approved", `approved by ${HUMAN_ACTOR}`, now)
   return { ok: true, proposal: decided ?? proposal, result }
+}
+
+function agentsMdPaste(request: Extract<CompactionOpRequest, { op: "promote" }>): AgentsMdPaste {
+  return {
+    ...(request.section === undefined ? {} : { section: request.section }),
+    text: request.text,
+  }
 }
 
 function refuse(db: DatabaseSync, proposal: MemoryProposal, reason: string, now: Date): ApproveOutcome {
@@ -155,7 +174,12 @@ function refuse(db: DatabaseSync, proposal: MemoryProposal, reason: string, now:
 }
 
 function approvalProblems(db: DatabaseSync, request: CompactionOpRequest): string | undefined {
-  if (request.op === "promote") return "promoting is the profile writer's job, not an approval"
+  if (request.op === "promote") {
+    if (request.target === "profile") {
+      return "a profile promotion is written by the compaction run, not by an approval: approve it there"
+    }
+    return undefined
+  }
   const problems = targetProblems(db, opTargets(request))
   if (request.op === "retire") {
     problems.push(...evidenceProblems(db, request.evidence, undefined), ...decisionProblems(db, request.ids))

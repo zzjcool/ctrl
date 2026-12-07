@@ -19,6 +19,7 @@ import {
   matchSopsForTask,
   sopScopeForText,
 } from "../../src/memory/sops.ts"
+import { runTool, toolHarness } from "./compaction-fixture.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -126,7 +127,7 @@ test("lessons are distilled by kind, state and importance, not by the lesson tag
   assert.ok(!stored.some((sop) => sop.body.includes("不该沉淀")))
 })
 
-test("a raw or live lesson above the importance floor feeds a sop", async () => {
+test("only a live lesson above the importance floor feeds a sop", async () => {
   const db = await seedDb()
   const raw = addMemory(db, {
     text: "src/memory 的经验要先复核成 live 才能沉淀",
@@ -138,7 +139,7 @@ test("a raw or live lesson above the importance floor feeds a sop", async () => 
   liveLesson(db, {
     text: "src/memory 的这条经验虽然 live 但不够重要",
     tags: [],
-    importance: 0.4,
+    importance: 0.84,
     now: new Date("2026-11-20T08:01:00Z"),
   })
   const retired = addMemory(db, {
@@ -151,16 +152,49 @@ test("a raw or live lesson above the importance floor feeds a sop", async () => 
   setMemoryState(db, retired.memory.id, "retired")
 
   const first = distillSopsFromLessons(db)
-  assert.deepEqual([first.created, first.updated, first.unchanged], [1, 0, 0], "the raw lesson feeds a sop, the weak and retired ones feed nothing")
-  assert.deepEqual(first.sops.map((sop) => sop.id), ["sop-src-memory"])
-  assert.deepEqual(first.sops[0]?.sourceLessonIds, [raw.memory.id])
+  assert.deepEqual([first.created, first.updated, first.unchanged], [0, 0, 0], "a raw lesson is unprocessed: it feeds nothing yet")
+  assert.deepEqual(first.sops, [])
 
   setMemoryState(db, raw.memory.id, "live")
   const distilled = distillSopsFromLessons(db, { now: new Date("2026-11-21T08:00:00Z") })
-  assert.equal(distilled.unchanged, 1, "promoting the lesson to live leaves the same sop")
+  assert.deepEqual([distilled.created, distilled.updated, distilled.unchanged], [1, 0, 0], "a kept lesson derives a sop")
+  assert.deepEqual(distilled.sops.map((sop) => sop.id), ["sop-src-memory"])
   assert.deepEqual(distilled.sops[0]?.sourceLessonIds, [raw.memory.id])
   assert.match(distilled.sops[0]?.body ?? "", /复核成 live/u)
   assert.ok(!distilled.sops.some((sop) => sop.id === "sop-src-server"), "the retired lesson never gets a scope")
+})
+
+test("the sop floor is exact and memory_keep is what lifts a raw lesson over it", async () => {
+  const home = await scratch("ctrl-sops-keep-")
+  const db = openMemoryDb(memoryDbPath(home))
+  dbs.push(db)
+  const at = new Date("2026-11-20T09:00:00Z")
+  const exact = liveLesson(db, { text: "src/memory 刚好到 0.85 的经验", importance: 0.85, now: at })
+  liveLesson(db, { text: "src/memory 差一点的经验", importance: 0.84, now: at })
+  const notLesson = addMemory(db, { text: "src/memory 的事实不是经验", kind: "fact", importance: 0.99, now: at })
+  setMemoryState(db, notLesson.memory.id, "live", {}, at)
+  const kept = addMemory(db, { text: "src/memory 经过 keep 才成为经验", kind: "lesson", importance: 0.9, now: at })
+
+  const before = distillSopsFromLessons(db)
+  assert.equal(before.created, 1)
+  assert.deepEqual(before.sops[0]?.sourceLessonIds, [exact], "only the live lesson at the floor derives")
+  assert.deepEqual(
+    listMemories(db, { kind: "lesson", states: ["raw"] }).map((row) => row.id),
+    [kept.memory.id],
+    "the kept lesson is still raw before memory_keep runs",
+  )
+
+  const harness = toolHarness({ home, db }, [kept.memory.id])
+  try {
+    const result = await runTool(harness, "memory_keep", { ids: [kept.memory.id] })
+    assert.equal(result.ok, true, result.output)
+  } finally {
+    harness.close()
+  }
+  const after = distillSopsFromLessons(db, { now: new Date("2026-11-23T08:00:00Z") })
+  assert.deepEqual([after.created, after.updated, after.unchanged], [0, 1, 0], "the kept lesson joins the same scope")
+  assert.deepEqual(after.sops[0]?.sourceLessonIds.sort(), [exact, kept.memory.id].sort())
+  assert.match(after.sops[0]?.body ?? "", /经过 keep 才成为经验/u)
 })
 
 test("a second distill is idempotent and a new lesson updates only its own scope", async () => {

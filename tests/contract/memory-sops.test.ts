@@ -8,6 +8,7 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engin
 import { buildTools } from "../../src/engine/tools.ts"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
+import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { getMemory } from "../../src/memory/memories.ts"
 import { recordUsage } from "../../src/memory/usage.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
@@ -106,7 +107,7 @@ test("a compaction usage row reaches /api/usage?byKind under its own lane", asyn
   assert.equal(plain.json.byKind, undefined, "byKind only appears when the query asks for it")
 })
 
-test("a lesson the model remembers becomes a SOP without any fixture writing live", async () => {
+test("a lesson only becomes a SOP after memory_keep makes it live", async () => {
   const db = running.ctx.memory.handle()
   assert.ok(db !== undefined, "the fixture runs with a memory database")
   const remember = buildTools().find((tool) => tool.name === "remember")
@@ -124,9 +125,18 @@ test("a lesson the model remembers becomes a SOP without any fixture writing liv
   const payload = JSON.parse(written.output) as { id: string; state?: string }
   assert.equal(getMemory(db, payload.id)?.state, "raw", "remember writes an unprocessed lesson")
 
+  const unprocessed = await send("POST", "/api/sops")
+  assert.equal(unprocessed.status, 200, unprocessed.text)
+  assert.equal(unprocessed.json.created, 0, "a raw lesson is unprocessed, so it derives nothing")
+  assert.deepEqual(unprocessed.json.sops, [])
+
+  const kept = applyCompactionOp(db, { op: "keep", ids: [payload.id] }, { actor: "compactor", now: new Date() })
+  assert.equal(kept.ok, true, JSON.stringify(kept))
+  assert.equal(getMemory(db, payload.id)?.state, "live", "memory_keep runs the same executor")
+
   const distilled = await send("POST", "/api/sops")
   assert.equal(distilled.status, 200, distilled.text)
-  assert.equal(distilled.json.created, 1, "a raw lesson still feeds SOP distillation")
+  assert.equal(distilled.json.created, 1, "the kept lesson now feeds SOP distillation")
   assert.equal(distilled.json.sops.length, 1)
   assert.match(String(distilled.json.sops[0].body), /FTS/u)
 
