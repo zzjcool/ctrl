@@ -133,7 +133,7 @@ test("one model call returns memories, lessons, edges and profile patches", asyn
     assert.equal(runs[0]?.lessons, 1)
     assert.deepEqual(Object.keys(runs[0] ?? {}).sort(), [
       "added", "candidates", "endedAt", "filtered", "fromSeq", "id", "lessons",
-      "merged", "startedAt", "superseded", "toSeq", "truncated", "written",
+      "merged", "skippedDuplicate", "startedAt", "superseded", "supersededDuplicate", "toSeq", "truncated", "written",
     ])
   } finally {
     db.close()

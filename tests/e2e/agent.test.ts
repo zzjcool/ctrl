@@ -925,7 +925,7 @@ test("focus, memories and dreams are the panel's three surfaces (MEMORY.md §10.
   assert.equal(runs[0]?.error, undefined)
   assert.deepEqual(Object.keys(runs[0] ?? {}).sort(), [
     "added", "candidates", "endedAt", "filtered", "fromSeq", "id", "lessons",
-    "merged", "startedAt", "superseded", "toSeq", "truncated", "written",
+    "merged", "skippedDuplicate", "startedAt", "superseded", "supersededDuplicate", "toSeq", "truncated", "written",
   ])
   assert.equal(runs[0]?.lessons, 0, "the script left no lessons")
 
