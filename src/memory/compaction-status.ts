@@ -79,7 +79,9 @@ export function latestCompactionRun(db: DatabaseSync): CompactionRunView | undef
 }
 
 export function compactionLastRunAt(db: DatabaseSync): Date | undefined {
-  return dateOf(latestCompactionRun(db)?.startedAt)
+  const last = latestCompactionRun(db)
+  if (last === undefined) return undefined
+  return dateOf(last.endedAt ?? undefined) ?? dateOf(last.startedAt)
 }
 
 export function compactionDispatchAt(db: DatabaseSync): Date | undefined {

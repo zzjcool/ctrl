@@ -587,7 +587,7 @@ test("the loop tick compacts a stale backlog, stays quiet while the gate is shut
       .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_retry_after', ?)")
       .run(new Date(Date.now() - 60_000).toISOString())
     fixture.db.prepare("UPDATE memories SET created_at = ? WHERE state = 'raw'").run(stale)
-    fixture.db.prepare("UPDATE compaction_runs SET started_at = ?").run(stale)
+    fixture.db.prepare("UPDATE compaction_runs SET started_at = ?, ended_at = ?").run(stale, stale)
     scripted.llm.complete = async () => {
       throw new Error("the model went away")
     }

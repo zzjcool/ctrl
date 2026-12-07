@@ -147,6 +147,34 @@ test("an automatic run waits out a fifteen minute cooldown after the last run, a
   assert.deepEqual(manual, { due: true, reason: "idle" }, "a manual request is an explicit act and skips the cooldown")
 })
 
+test("the cooldown is anchored to the run's end and falls back to its start while it is still running", () => {
+  const fixture = newFixture("ctrl-compaction-ended-")
+  try {
+    const seeded = seedTexts(fixture, ["a long run must not hand out a free cooldown"])
+    fixture.db
+      .prepare(
+        "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
+          "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) VALUES (?, ?, ?, ?, 3, 2, 0, 1, 40, 30, 70, 9, 2, ?, NULL)",
+      )
+      .run("run-ended", minutesAgo(40).toISOString(), minutesAgo(2).toISOString(), JSON.stringify(seeded.ids), "batch-empty")
+    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(2).getTime())
+    const gate = compactionDue({
+      rawCount: 1,
+      lastEventAt: minutesAgo(30),
+      lastDispatchAt: minutesAgo(40),
+      lastRunAt: compactionLastRunAt(fixture.db) ?? null,
+      now: NOW,
+      idleMinutes: 10,
+    })
+    assert.deepEqual(gate, { due: false, reason: "cooldown", retryAt: new Date(minutesAgo(2).getTime() + 15 * 60_000).toISOString() })
+
+    fixture.db.prepare("UPDATE compaction_runs SET ended_at = NULL WHERE id = ?").run("run-ended")
+    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(40).getTime(), "a running run still counts from its start")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
 test("a manual request still runs with automation switched off, and the gate reads odd idle windows instead of trusting them", () => {
   const manual = compactionDue({
     rawCount: 1,
@@ -336,7 +364,7 @@ test("the status view answers the backlog, the failure ledger, the claim and the
     assert.equal(status.last?.stopped, "no-progress")
     assert.equal(status.last?.opsAccepted, 1)
     assert.equal(status.last?.tokensIn, 70)
-    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(5).getTime())
+    assert.equal(compactionLastRunAt(fixture.db)?.getTime(), minutesAgo(4).getTime(), "the cooldown walks from the moment the run ended")
     assert.equal(compactionDispatchAt(fixture.db)?.getTime(), minutesAgo(5).getTime(), "the last attempt is newer than the backlog")
 
     clearCompactionFailure(fixture.db)

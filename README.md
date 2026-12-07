@@ -65,6 +65,9 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
   重复的合并、淘汰要证据；`ctrl compaction [--force] [--json]` 与 `POST /api/compaction` 手动触发，
   压错了用 `memory_rollback`（按 runId 或 opId）逆序回滚（人工批准的 op 它撤销不了），
   连续失败按 5m/30m/2h 退避并在观测面板告警。
+  **分层**：压缩器直接写 `profile.md`（≤ 8192 字节，超预算只许先合并再追加；staged 原子替换 + 保留 30 份
+  `profile.history` + 缩水守卫，promote op 可回滚），`AGENTS.md` 永远只写提案（由人自己粘贴），
+  SOP 只从 `kind=lesson` 且 `state=live`、importance ≥ 0.85 的记忆派生（`memory_keep` 之后才够格）。
 - **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker；
   「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）；观测面板显示上一轮压缩的结果、连续失败数与 raw 积压。
 - **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `recall` / `focus_set` / `remember` / `memory_pin` / `memory_rollback`
