@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { SCHEMA_VERSION, migrate, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { addMemory, countMemories, getMemory } from "../../src/memory/memories.ts"
 
 const dirs: string[] = []
@@ -13,13 +13,11 @@ after(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true })
 })
 
-const V11_COLUMNS = ",\n  state TEXT NOT NULL DEFAULT 'raw',\n  into_id TEXT,\n  reason TEXT"
-
 const V10_INSERT =
   "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, " +
   "superseded_by, normalized_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)"
 
-function v10Ddl(extraColumns: string): string {
+function v10Ddl(): string {
   return `
 CREATE TABLE memories (
   id TEXT PRIMARY KEY,
@@ -36,7 +34,7 @@ CREATE TABLE memories (
   normalized_hash TEXT,
   access_count INTEGER NOT NULL DEFAULT 0,
   last_recalled_at TEXT,
-  pinned INTEGER NOT NULL DEFAULT 0${extraColumns}
+  pinned INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX memories_superseded ON memories(superseded_by);
@@ -85,13 +83,13 @@ function countRows(db: DatabaseSync, table: string): number {
   return Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n ?? -1)
 }
 
-async function v10File(extraColumns: string): Promise<string> {
+async function v10File(): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "ctrl-memory-v11-"))
   dirs.push(home)
   const file = join(home, "memory.db")
   const legacy = new DatabaseSync(file)
   try {
-    legacy.exec(v10Ddl(extraColumns))
+    legacy.exec(v10Ddl())
     legacy
       .prepare(V10_INSERT)
       .run(
@@ -195,8 +193,17 @@ function assertSchemaEleven(db: DatabaseSync): void {
   assertFreshIndex(db)
 }
 
-test("a v10 file upgrades to schema 11 and the old memories are void", async () => {
-  const file = await v10File(V11_COLUMNS)
+test("a genuine v10 file opens as schema 11 and the old memories are void", async () => {
+  const file = await v10File()
+  const before = new DatabaseSync(file)
+  try {
+    assert.ok(columns(before, "memories").includes("confidence"))
+    assert.ok(columns(before, "memories").includes("superseded_by"))
+    assert.equal(columns(before, "memories").includes("state"), false, "v10 had no state column at all")
+    assert.equal(tables(before).includes("memory_ops"), false)
+  } finally {
+    before.close()
+  }
   const db = openMemoryDb(file)
   try {
     assertSchemaEleven(db)
@@ -205,22 +212,8 @@ test("a v10 file upgrades to schema 11 and the old memories are void", async () 
   }
 })
 
-test("a genuine v10 memories table without the v11 columns is rebuilt from scratch", async () => {
-  const file = await v10File("")
-  const legacy = new DatabaseSync(file)
-  try {
-    assert.ok(columns(legacy, "memories").includes("confidence"))
-    assert.ok(columns(legacy, "memories").includes("normalized_hash"), "v10 already stored the hash")
-    assert.equal(columns(legacy, "memories").includes("state"), false, "v10 had no state column at all")
-    migrate(legacy)
-    assertSchemaEleven(legacy)
-  } finally {
-    legacy.close()
-  }
-})
-
 test("opening the migrated file again is a no-op that keeps the rows written after it", async () => {
-  const file = await v10File(V11_COLUMNS)
+  const file = await v10File()
   const first = openMemoryDb(file)
   let id = ""
   try {

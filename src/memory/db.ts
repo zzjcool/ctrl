@@ -295,14 +295,10 @@ export function openMemoryDb(file: string): DatabaseSync {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   try {
-
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA foreign_keys = ON")
     db.exec("PRAGMA busy_timeout = 4000")
     db.exec(DDL)
-    db.exec(MEMORIES_DDL)
-    db.exec(MEMORY_OPS_DDL)
-    db.exec(COMPACTION_RUNS_DDL)
     migrate(db)
     return db
   } catch (error) {
