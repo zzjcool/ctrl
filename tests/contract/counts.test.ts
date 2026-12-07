@@ -6,7 +6,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
-import { addMemory } from "../../src/memory/memories.ts"
+import { addMemory, setMemoryState } from "../../src/memory/memories.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import { createQuestion } from "../../src/memory/questions.ts"
 import { git } from "../../src/selfedit/git.ts"
@@ -194,4 +194,47 @@ test("a source that cannot be read is unknown while the other three keep their n
   for (const key of ["focus", "workers", "changes"]) {
     assert.equal(reading(reply.json, key).known, true, `${key} was still readable and must keep its number`)
   }
+})
+
+test("all=1 returns every memory state, and an explicit state wins over it", async () => {
+  const db = openMemoryDb(memoryDbPath(running.ctx.agentHome))
+  try {
+    db.exec("DROP TABLE IF EXISTS memories")
+  } finally {
+    db.close()
+  }
+  seed((db) => {
+    addMemory(db, { text: "a fresh raw memory" })
+    const live = addMemory(db, { text: "a fresh live memory" })
+    setMemoryState(db, live.memory.id, "live")
+    const deleted = addMemory(db, { text: "a deleted memory" })
+    setMemoryState(db, deleted.memory.id, "deleted")
+  })
+
+  const active = await request(running.port, "GET", "/api/memories")
+  assert.equal(active.status, 200, active.text)
+  assert.equal(active.json.count, 2, "the default listing stays raw plus live")
+
+  const all = await request(running.port, "GET", "/api/memories?all=1")
+  assert.equal(all.status, 200, all.text)
+  assert.equal(all.json.count, 3, "all=1 reaches the inactive rows the drawer hides by default")
+  assert.deepEqual(all.json.memories.map((row: any) => row.state).sort(), ["deleted", "live", "raw"])
+
+  const stateAll = await request(running.port, "GET", "/api/memories?state=all")
+  assert.equal(stateAll.status, 200, stateAll.text)
+  assert.equal(stateAll.json.count, 3, "state=all says the same thing as all=1")
+
+  const deletedOnly = await request(running.port, "GET", "/api/memories?all=1&state=deleted")
+  assert.equal(deletedOnly.status, 200, deletedOnly.text)
+  assert.equal(deletedOnly.json.count, 1, "an explicit state is narrower than all=1")
+})
+
+test("GET /api/agent says the memory count is unknown when the table cannot be read", async () => {
+  seed((db) => {
+    db.exec("DROP TABLE memories")
+  })
+  const reply = await request(running.port, "GET", "/api/agent")
+  assert.equal(reply.status, 200, reply.text)
+  assert.equal(reply.json.memory.memories, null, "an unreadable memory table carries no number, so the panel shows a dash")
+  assert.equal(typeof reply.json.memory.focusOpen, "number", "the focus reading still answers")
 })

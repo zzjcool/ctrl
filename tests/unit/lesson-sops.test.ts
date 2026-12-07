@@ -126,7 +126,7 @@ test("lessons are distilled by kind, state and importance, not by the lesson tag
   assert.ok(!stored.some((sop) => sop.body.includes("不该沉淀")))
 })
 
-test("only a live lesson above the importance floor feeds a sop", async () => {
+test("a raw or live lesson above the importance floor feeds a sop", async () => {
   const db = await seedDb()
   const raw = addMemory(db, {
     text: "src/memory 的经验要先复核成 live 才能沉淀",
@@ -150,14 +150,14 @@ test("only a live lesson above the importance floor feeds a sop", async () => {
   })
   setMemoryState(db, retired.memory.id, "retired")
 
-  const idle = distillSopsFromLessons(db)
-  assert.deepEqual([idle.created, idle.updated, idle.unchanged], [0, 0, 0], "a raw lesson, a weak lesson and a retired lesson feed nothing")
-  assert.deepEqual(listSops(db), [])
+  const first = distillSopsFromLessons(db)
+  assert.deepEqual([first.created, first.updated, first.unchanged], [1, 0, 0], "the raw lesson feeds a sop, the weak and retired ones feed nothing")
+  assert.deepEqual(first.sops.map((sop) => sop.id), ["sop-src-memory"])
+  assert.deepEqual(first.sops[0]?.sourceLessonIds, [raw.memory.id])
 
   setMemoryState(db, raw.memory.id, "live")
   const distilled = distillSopsFromLessons(db, { now: new Date("2026-11-21T08:00:00Z") })
-  assert.equal(distilled.created, 1)
-  assert.deepEqual(distilled.sops.map((sop) => sop.id), ["sop-src-memory"])
+  assert.equal(distilled.unchanged, 1, "promoting the lesson to live leaves the same sop")
   assert.deepEqual(distilled.sops[0]?.sourceLessonIds, [raw.memory.id])
   assert.match(distilled.sops[0]?.body ?? "", /复核成 live/u)
   assert.ok(!distilled.sops.some((sop) => sop.id === "sop-src-server"), "the retired lesson never gets a scope")

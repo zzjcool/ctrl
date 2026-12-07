@@ -518,14 +518,14 @@ async function handleMemoriesRoot(
     const query = (url.searchParams.get("query") ?? "").trim()
     const kind = (url.searchParams.get("kind") ?? "").trim()
     if (kind !== "" && !isMemoryKind(kind)) {
-      throw new HttpError(400, `kind must be one of ${MEMORY_STATES.length > 0 ? "fact, preference, decision, event, skill, lesson" : "fact"}`)
+      throw new HttpError(400, "kind must be one of fact, preference, decision, event, skill, lesson")
     }
     const state = memoryStateParam(url)
     const limit = intParam(url.searchParams.get("limit"))
     const rows = listMemories(db, {
       ...(query !== "" ? { query } : {}),
       ...(kind !== "" ? { kind } : {}),
-      ...(state.length > 0 ? { states: state } : {}),
+      ...(state !== undefined ? { states: state } : {}),
       ...(limit !== undefined ? { limit } : {}),
     })
     sendJson(response, 200, { memories: rows.map(memoryView), count: rows.length })
@@ -556,9 +556,9 @@ async function handleMemoriesRoot(
   methodNotAllowed(response, method)
 }
 
-function memoryStateParam(url: URL): readonly MemoryState[] {
+function memoryStateParam(url: URL): readonly MemoryState[] | undefined {
   const raw = (url.searchParams.get("state") ?? "").trim()
-  if (raw === "") return url.searchParams.get("all") === "1" ? [] : ["raw", "live"]
+  if (raw === "") return url.searchParams.get("all") === "1" ? [] : undefined
   if (raw === "all") return []
   const state = isMemoryState(raw) ? raw : undefined
   if (state === undefined) throw new HttpError(400, `state must be one of ${MEMORY_STATES.join(", ")} or all`)

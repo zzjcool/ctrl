@@ -95,6 +95,24 @@ test("the pin tool pins by default and unpins on request", async () => {
   }
 })
 
+test("a pinned value that is not a boolean is refused, not coerced", async () => {
+  const db = fresh()
+  try {
+    const written = addMemory(db, { text: "a fact whose pin flag must not be guessed" })
+    const tool = pinTool(db)
+    for (const value of ["false", "true", 0, 1, null]) {
+      const result = await tool.execute({ id: written.memory.id, pinned: value }, CTX)
+      assert.equal(result.ok, false, `pinned=${JSON.stringify(value)} is refused`)
+      assert.equal(result.output, "memory_pin requires pinned to be true or false")
+      assert.equal(getMemory(db, written.memory.id)?.pinned, false, "a refused argument leaves the row alone")
+    }
+    const pinned = await tool.execute({ id: written.memory.id, pinned: true }, CTX)
+    assert.equal(pinned.ok, true, pinned.output)
+  } finally {
+    db.close()
+  }
+})
+
 test("the pin tool reports the state of a live row without changing it", async () => {
   const db = fresh()
   try {

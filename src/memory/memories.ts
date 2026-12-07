@@ -263,7 +263,15 @@ export function setMemoryState(
 export function deleteMemory(db: DatabaseSync, id: string, now: Date = new Date()): MemoryRow | undefined {
   const existing = getMemory(db, id)
   if (existing === undefined || existing.state === "deleted") return undefined
-  return setMemoryState(db, id, "deleted", { reason: { op: "delete", evidence: [], note: "human delete" } }, now)
+  const row = setMemoryState(db, id, "deleted", { reason: deletionReason(existing.reason) }, now)
+  if (row !== undefined) unindexMemory(db, id)
+  return row
+}
+
+function deletionReason(existing: MemoryReason | undefined): MemoryReason {
+  if (existing === undefined) return { op: "delete", evidence: [], note: "human delete" }
+  const marker = existing.note === undefined || existing.note.trim() === "" ? "human delete" : `${existing.note}; human delete`
+  return { ...existing, evidence: [...existing.evidence], note: marker }
 }
 
 export function isActiveMemory(db: DatabaseSync, id: string): boolean {
@@ -451,14 +459,10 @@ function stateFilter(opts: ListMemoriesOptions): readonly MemoryState[] | undefi
 
 function findActiveDuplicate(db: DatabaseSync, hash: string): MemoryRow | undefined {
   if (hash === "") return undefined
-  try {
-    const row = db
-      .prepare("SELECT * FROM memories WHERE state IN ('raw', 'live') AND normalized_hash = ? LIMIT 1")
-      .get(hash)
-    return row === undefined ? undefined : mapRow(row)
-  } catch {
-    return undefined
-  }
+  const row = db
+    .prepare("SELECT * FROM memories WHERE state IN ('raw', 'live') AND normalized_hash = ? LIMIT 1")
+    .get(hash)
+  return row === undefined ? undefined : mapRow(row)
 }
 
 function likePattern(term: string): string {

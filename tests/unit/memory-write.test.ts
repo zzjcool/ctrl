@@ -130,10 +130,13 @@ test("deleteMemory tombstones the row instead of dropping it", () => {
   const db = fresh()
   try {
     const written = addMemory(db, { text: "delete me later" })
+    assert.deepEqual(ftsHits(db, "later"), [rowid(db, written.memory.id)])
     const deleted = deleteMemory(db, written.memory.id)
     assert.equal(deleted?.state, "deleted")
     assert.equal(deleted?.reason?.op, "delete")
     assert.deepEqual(deleted?.reason?.evidence, [])
+    assert.deepEqual(ftsHits(db, "later"), [], "a deleted memory leaves the index as well")
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 0)
 
     assert.equal(getMemory(db, written.memory.id)?.state, "deleted", "the row is still on disk")
     assert.deepEqual(listMemories(db).map((row) => row.id), [], "a deleted memory is not active")
@@ -142,6 +145,43 @@ test("deleteMemory tombstones the row instead of dropping it", () => {
     assert.equal(countMemories(db), 0)
     assert.equal(countMemories(db, ["deleted"]), 1)
     assert.equal(deleteMemory(db, written.memory.id), undefined, "a second delete is a no-op")
+  } finally {
+    db.close()
+  }
+})
+
+test("deleting a merged row keeps the merge reason as the audit trail", () => {
+  const db = fresh()
+  try {
+    const written = addMemory(db, { text: "a memory that was merged away" })
+    setMemoryState(db, written.memory.id, "merged", {
+      intoId: "mem-keeper",
+      reason: { op: "merge", evidence: ["mem-a", "mem-b"], note: "folded into the keeper", runId: "run-7" },
+    })
+    const deleted = deleteMemory(db, written.memory.id)
+    assert.equal(deleted?.state, "deleted")
+    assert.equal(deleted?.intoId, "mem-keeper", "the keeper link survives the delete")
+    assert.equal(deleted?.reason?.op, "merge", "the delete appends to the merge trail instead of overwriting it")
+    assert.deepEqual(deleted?.reason?.evidence, ["mem-a", "mem-b"])
+    assert.equal(deleted?.reason?.runId, "run-7")
+    assert.match(String(deleted?.reason?.note), /folded into the keeper/u)
+    assert.match(String(deleted?.reason?.note), /human delete/u)
+  } finally {
+    db.close()
+  }
+})
+
+test("a duplicate lookup that fails aborts the write instead of inserting a second row", () => {
+  const db = fresh()
+  try {
+    const broken = {
+      prepare(sql: string) {
+        if (sql.includes("normalized_hash = ?")) throw new Error("duplicate lookup blew up")
+        return db.prepare(sql)
+      },
+    } as unknown as DatabaseSync
+    assert.throws(() => addMemory(broken, { text: "a memory with no working lookup" }), /duplicate lookup blew up/u)
+    assert.equal(countMemories(db, []), 0, "the failure happens before anything is written")
   } finally {
     db.close()
   }

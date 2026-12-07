@@ -173,15 +173,15 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
   return {
     name: MEMORY_TOOL.memoryPin,
     description:
-      "Pin or unpin one memory so it is protected from lossy compaction. Pinned memories, memories of importance 0.9 " +
-      "or higher and every decision are protected: the compactor may not retire them without a human approving it. " +
-      "Use it for the standing constraints the user expects you to honour forever.",
+      "Mark one memory as important for the compactor, or clear the mark you set. The mark lives on the memory row " +
+      "and is one of the signals a compaction pass reads. Use it for the standing constraints the user expects you " +
+      "to honour forever.",
     parameters: schema(
       {
         id: { type: "string", description: "The id of the memory to pin, as returned by remember or memory_pin." },
         pinned: {
           type: "boolean",
-          description: "true pins the memory (the default), false unpins it.",
+          description: "true marks the memory as important (the default), false clears the mark.",
         },
       },
       ["id"],
@@ -191,6 +191,9 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
       if (db === undefined) return { ok: false, output: "memory unavailable" }
       const id = typeof args.id === "string" ? args.id.trim() : ""
       if (id === "") return { ok: false, output: "memory_pin requires an id" }
+      if (args.pinned !== undefined && typeof args.pinned !== "boolean") {
+        return { ok: false, output: "memory_pin requires pinned to be true or false" }
+      }
       const pinned = args.pinned === undefined ? true : args.pinned === true
       const existing = getMemory(db, id)
       if (existing === undefined) return { ok: false, output: `no memory ${id}` }
