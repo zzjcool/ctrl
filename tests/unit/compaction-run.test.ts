@@ -21,7 +21,6 @@ import {
   activeCount,
   closeFixture,
   failingLlm,
-  ftsHits,
   newFixture,
   opsRows,
   reply,
