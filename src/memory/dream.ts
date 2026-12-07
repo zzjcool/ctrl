@@ -28,7 +28,8 @@ export { extractJsonObject } from "./dream-json.ts"
 export type { DreamBatch, DreamEvent, DreamMemoryDraft } from "./dream-json.ts"
 import { REASONING_EFFORT_VALUES, isQuotaBody } from "../engine/llm.ts"
 import { registerTask } from "../server/task-registry.ts"
-import { DREAM_IDLE_MS, DREAM_TICK_MS, DEFAULT_DREAM_REASONING_EFFORT } from "../settings/defaults.ts"
+import { DREAM_TICK_MS, DEFAULT_DREAM_REASONING_EFFORT } from "../settings/defaults.ts"
+import { dreamGate, dreamStaleNote, type DreamGateOptions } from "./dream-gate.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
 
 export const META_LAST_DREAM_SEQ = "last_dream_seq"
@@ -1341,7 +1342,7 @@ export interface DreamTrigger {
   force: boolean
 }
 
-export interface DreamControllerOptions {
+export interface DreamControllerOptions extends DreamGateOptions {
 
   run: (trigger: DreamTrigger) => Promise<DreamResult>
 
@@ -1349,10 +1350,7 @@ export interface DreamControllerOptions {
 
   busy?: () => boolean
 
-  lastActivity?: () => number | undefined
-  idleMs?: number | (() => number)
   intervalMs?: number
-  now?: () => number
   warn?: (message: string) => void
   paused?: () => boolean
 }
@@ -1408,13 +1406,9 @@ export class DreamController {
     if (this.running) return false
     if (this.opts.busy?.() === true) return false
     if (this.opts.hasWork !== undefined && !this.opts.hasWork()) return false
-    const last = this.opts.lastActivity?.()
-    if (last === undefined || !Number.isFinite(last)) return false
-    const now = this.opts.now?.() ?? Date.now()
-    const raw = typeof this.opts.idleMs === "function" ? this.opts.idleMs() : this.opts.idleMs
-    const idleMs = typeof raw === "number" && Number.isFinite(raw) ? raw : DREAM_IDLE_MS
-    if (idleMs <= 0) return false
-    if (now - last < idleMs) return false
+    const gate = dreamGate(this.opts)
+    if (gate === undefined) return false
+    if (gate === "stale") this.warnOnce("stale", dreamStaleNote(this.opts))
     void this.start()
     return true
   }

@@ -28,7 +28,7 @@ import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { lastIndexedSeq, readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
-import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamSeq } from "../memory/dream.ts"
+import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamAt, lastDreamSeq } from "../memory/dream.ts"
 import {
   attachTicketJob,
   backfillDispatchTickets,
@@ -944,17 +944,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   ctx.dreams = new DreamController({
     run: (trigger) => dreamOnce(ctx, trigger),
-    hasWork: () => {
-      const db = memory.handle()
-      if (db === undefined) return false
-      try {
-        return lastIndexedSeq(db) > lastDreamSeq(db)
-      } catch {
-        return false
-      }
-    },
+    hasWork: () => withDb(memory, false, (db) => lastIndexedSeq(db) > lastDreamSeq(db)),
     busy: () => ctx.turns.isRunning(LOG_ID),
     lastActivity: () => lastActivityMs(ctx.agentHome),
+    lastDreamAt: () => withDb<string | undefined>(memory, undefined, lastDreamAt),
     idleMs: () => {
       const minutes = settingOverride("dreamIdleMinutes")
       return minutes === undefined ? dreamIdleBase : minutes * 60_000
