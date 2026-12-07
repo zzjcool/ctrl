@@ -39,6 +39,7 @@ import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
 import type {
+  AgentMemory,
   LlmClient,
   LlmCompleteRequest,
   LlmContentPart,
@@ -46,8 +47,6 @@ import type {
   LlmMessage,
   LlmResponse,
   LlmToolCall,
-  MemoryEntry,
-  RememberInput,
   SessionEvent,
   ToolCall,
   ToolContext,
@@ -69,10 +68,7 @@ export type SessionSink = Pick<
   | "appendError"
 > & { contextEvents?: () => { events: SessionEvent[] } }
 
-export interface AgentMemory {
-  remember(input: RememberInput): MemoryEntry
-  setSources?(id: string, sourceFrom: number, sourceTo: number): MemoryEntry | undefined
-}
+export type { AgentMemory } from "./types.ts"
 
 export interface AgentRunOptions {
   sessionId: string

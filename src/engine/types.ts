@@ -160,6 +160,16 @@ export interface RememberInput {
   sourceSeqs?: number[]
 }
 
+export interface AgentMemory {
+  remember(input: RememberInput): MemoryEntry
+
+  setSources(id: string, sourceFrom: number, sourceTo: number): MemoryEntry | undefined
+}
+
+export interface MemoryWriteEventSink {
+  appendMemoryWrite(input: { memoryId: string; kind: string; text: string }): SessionEvent
+}
+
 export interface MemoryEntry {
   id: string
   seq: number
@@ -188,7 +198,7 @@ export interface ToolContext {
 
   maxOutputChars: number
 
-  remember?: (input: { kind: MemoryKind; text: string; tags?: string[]; salience?: number }) => MemoryEntry
+  remember?: (input: RememberInput) => MemoryEntry
 
   setCleanup?: (fn: () => void) => void
 }

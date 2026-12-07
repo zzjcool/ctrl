@@ -409,7 +409,7 @@ test("a turn fills the prompt with the words and the tail, recalls nothing, and 
     tools,
     cwd: "/w",
     promptTail: tail,
-    memory: { remember: () => REMEMBERED },
+    memory: { remember: () => REMEMBERED, setSources: () => REMEMBERED },
   })
 
   const asked = requests[0]?.messages.filter((message) => message.role === "user").at(-1)

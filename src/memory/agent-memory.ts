@@ -1,18 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { AgentMemory, MemoryEntry, MemoryKind } from "../engine/durable.ts"
+import type { AgentMemory, MemoryEntry, MemoryKind, RememberInput } from "../engine/types.ts"
 import { addMemory, isMemoryKind, setMemorySources, type MemoryRow } from "./memories.ts"
 
 const ENGINE_KINDS: readonly MemoryKind[] = ["fact", "preference", "decision", "event", "skill", "lesson"]
-
-export interface AgentMemoryInput {
-  kind: MemoryKind
-  text: string
-  tags?: string[]
-
-  salience?: number
-
-  sourceSeqs?: number[]
-}
 
 export interface AgentEventHit {
   seq: number
@@ -40,7 +30,7 @@ export interface SqliteAgentMemoryOptions {
 export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMemory {
   const now = opts.now ?? (() => new Date())
   return {
-    remember(input: AgentMemoryInput): MemoryEntry {
+    remember(input: RememberInput): MemoryEntry {
       const db = opts.db
       if (db === undefined) throw new Error("memory database unavailable: cannot remember anything right now")
       const kind = isMemoryKind(input.kind) ? input.kind : "fact"

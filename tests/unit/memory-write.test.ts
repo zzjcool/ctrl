@@ -15,6 +15,8 @@ import {
   isActiveMemory,
   listMemories,
   setMemoryState,
+  updateMemory,
+  type MemoryPatch,
 } from "../../src/memory/memories.ts"
 import { memoryBody, memoryHash } from "../../src/memory/memory-text.ts"
 
@@ -406,6 +408,55 @@ test("the count-claim gate still refuses an unsupported count before the store s
     assert.equal(refused.ok, false)
     assert.match(refused.output, /quote the assertion as/u)
     assert.equal(wired.calls(), 0, "a bare count never becomes a memory")
+  } finally {
+    db.close()
+  }
+})
+
+test("the store refuses a text that is not a string instead of stringifying it", () => {
+  const db = fresh()
+  try {
+    for (const text of [42, null, undefined, { text: "x" }, ["a"]]) {
+      assert.throws(
+        () => addMemory(db, { text: text as unknown as string }),
+        /memory text must be a non-empty string/u,
+        `${String(text)} is not a memory text`,
+      )
+    }
+    assert.equal(countMemories(db, []), 0, "nothing was written")
+  } finally {
+    db.close()
+  }
+})
+
+test("updateMemory only moves pinned: text, tags, importance, kind and the index stay put", () => {
+  const db = fresh()
+  try {
+    const written = addMemory(db, {
+      text: "the text that must not move",
+      tags: ["keep"],
+      importance: 0.4,
+      kind: "fact",
+    })
+    const id = written.memory.id
+    const hashBefore = String(db.prepare("SELECT normalized_hash AS h FROM memories WHERE id = ?").get(id)?.h)
+    const bodyBefore = String(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n)
+    const mixed = { text: "replaced text", tags: ["gone"], importance: 1, kind: "decision", pinned: true } as MemoryPatch
+
+    const row = updateMemory(db, id, mixed)
+    assert.equal(row?.pinned, true, "the one field the patch owns is applied")
+    assert.equal(row?.text, "the text that must not move")
+    assert.deepEqual(row?.tags, ["keep"])
+    assert.equal(row?.importance, 0.4)
+    assert.equal(row?.kind, "fact")
+    assert.equal(
+      String(db.prepare("SELECT normalized_hash AS h FROM memories WHERE id = ?").get(id)?.h),
+      hashBefore,
+      "the dedupe key is untouched",
+    )
+    assert.equal(String(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), bodyBefore)
+    assert.deepEqual(ftsHits(db, "keep"), [rowid(db, id)], "the old body is still searchable")
+    assert.deepEqual(ftsHits(db, "replaced"), [], "the refused text never entered the index")
   } finally {
     db.close()
   }
