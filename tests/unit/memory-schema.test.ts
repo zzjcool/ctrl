@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
@@ -13,12 +14,27 @@ after(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true })
 })
 
-const V10_INSERT =
-  "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, " +
-  "superseded_by, normalized_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)"
+const OTHER_ROWS = `
+INSERT INTO events(seq, ts, type, data) VALUES
+  (1, '2026-01-01T00:00:00.000Z', 'user', '{"text":"hello"}'),
+  (2, '2026-01-01T00:00:01.000Z', 'assistant', '{"text":"hi"}');
+INSERT INTO focus(id, text, title, state) VALUES ('f1', 'a', 'a', 'open'), ('f2', 'b', 'b', 'done');
+INSERT INTO proposals(id, branch, base, task, status, created_at) VALUES
+  ('p1', 'b', 'main', 't', 'open', '2026-01-01T00:00:00.000Z');
+INSERT INTO jobs(id, state, task, updated_at) VALUES ('j1', 'done', 'one', '2026-01-01T00:00:00.000Z');
+INSERT INTO usage(id, ts, kind) VALUES
+  ('u1', '2026-01-01T00:00:00.000Z', 'turn'),
+  ('u2', '2026-01-01T00:00:01.000Z', 'turn');
+INSERT INTO sops(id, scope, path_globs, title, body, source_lesson_ids, importance, updated_at) VALUES ('s1', 'repo', 'src/**', 't', 'b', '[]', 0.5, '2026-01-01T00:00:00.000Z');
+INSERT INTO summaries(id, level, from_seq, to_seq, text) VALUES ('sum1', 'batch', 1, 2, 's');
+INSERT INTO memory_edges(from_id, to_id, kind) VALUES ('m1', 'm2', 'related');
+`
 
-function v10Ddl(): string {
-  return `
+const DOWNGRADE_TO_V10 = `
+DROP TABLE memories_fts;
+DROP TABLE memories;
+DROP TABLE memory_ops;
+DROP TABLE compaction_runs;
 CREATE TABLE memories (
   id TEXT PRIMARY KEY,
   kind TEXT,
@@ -36,10 +52,12 @@ CREATE TABLE memories (
   last_recalled_at TEXT,
   pinned INTEGER NOT NULL DEFAULT 0
 );
-
 CREATE INDEX memories_superseded ON memories(superseded_by);
 CREATE INDEX memories_kind_created ON memories(kind, created_at);
+CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='');
+`
 
+const V11_ONLY_TABLES_BACK = `
 CREATE TABLE memory_embeddings (
   memory_id TEXT PRIMARY KEY,
   model TEXT NOT NULL,
@@ -47,9 +65,7 @@ CREATE TABLE memory_embeddings (
   vector BLOB NOT NULL,
   updated_at TEXT NOT NULL
 );
-
 CREATE INDEX memory_embeddings_model ON memory_embeddings(model);
-
 CREATE TABLE dream_runs (
   id TEXT PRIMARY KEY,
   started_at TEXT,
@@ -60,11 +76,29 @@ CREATE TABLE dream_runs (
   summary_id TEXT,
   error TEXT
 );
-
-CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='');
-
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 `
+
+const V10_MEMORY_ROW =
+  "INSERT INTO memories(id, kind, text, tags, importance, confidence, created_at, updated_at, " +
+  "superseded_by, normalized_hash) VALUES ('mem-old-1', 'fact', 'a v10 memory the plan voids', '[\"legacy\"]', 0.5, " +
+  "0.8, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL, 'hash-of-the-old-row'); " +
+  "INSERT INTO memories_fts(rowid, body) SELECT rowid, text FROM memories"
+
+const V10_EMBEDDING_ROW =
+  "INSERT INTO memory_embeddings(memory_id, model, dim, vector, updated_at) " +
+  "VALUES ('mem-old-1', 'bge-small', 768, x'010203', '2026-01-01T00:00:00.000Z')"
+
+const V10_DREAM_ROW = "INSERT INTO dream_runs(id, started_at) VALUES ('dream-1', '2026-01-01T00:00:00.000Z')"
+
+const OTHER_EXPECTED: Record<string, number> = {
+  events: 2,
+  focus: 2,
+  proposals: 1,
+  jobs: 1,
+  usage: 2,
+  sops: 1,
+  summaries: 1,
+  memory_edges: 1,
 }
 
 function columns(db: DatabaseSync, table: string): string[] {
@@ -87,31 +121,17 @@ async function v10File(): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "ctrl-memory-v11-"))
   dirs.push(home)
   const file = join(home, "memory.db")
-  const legacy = new DatabaseSync(file)
+  const current = openMemoryDb(file)
   try {
-    legacy.exec(v10Ddl())
-    legacy
-      .prepare(V10_INSERT)
-      .run(
-        "mem-old-1",
-        "fact",
-        "a v10 memory the plan voids",
-        JSON.stringify(["legacy"]),
-        0.5,
-        0.8,
-        "2026-01-01T00:00:00.000Z",
-        "2026-01-01T00:00:00.000Z",
-        "hash-of-the-old-row",
-      )
-    legacy
-      .prepare(
-        "INSERT INTO memory_embeddings(memory_id, model, dim, vector, updated_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run("mem-old-1", "bge-small", 768, new Uint8Array([1, 2, 3]), "2026-01-01T00:00:00.000Z")
-    legacy.prepare("INSERT INTO dream_runs(id, started_at) VALUES (?, ?)").run("dream-1", "2026-01-01T00:00:00.000Z")
-    legacy.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '10')").run()
+    current.exec(OTHER_ROWS)
+    current.exec(DOWNGRADE_TO_V10)
+    current.exec(V11_ONLY_TABLES_BACK)
+    current.exec(V10_MEMORY_ROW)
+    current.exec(V10_EMBEDDING_ROW)
+    current.exec(V10_DREAM_ROW)
+    current.prepare("INSERT INTO meta(key, value) VALUES ('schema_version', '10') ON CONFLICT(key) DO UPDATE SET value = '10'").run()
   } finally {
-    legacy.close()
+    current.close()
   }
   return file
 }
@@ -193,22 +213,38 @@ function assertSchemaEleven(db: DatabaseSync): void {
   assertFreshIndex(db)
 }
 
-test("a genuine v10 file opens as schema 11 and the old memories are void", async () => {
+test("a genuine v10 file opens as schema 11, is backed up first, and only memories are void", async () => {
   const file = await v10File()
+  const home = dirname(file)
   const before = new DatabaseSync(file)
   try {
     assert.ok(columns(before, "memories").includes("confidence"))
     assert.ok(columns(before, "memories").includes("superseded_by"))
     assert.equal(columns(before, "memories").includes("state"), false, "v10 had no state column at all")
     assert.equal(tables(before).includes("memory_ops"), false)
+    for (const [table, rows] of Object.entries(OTHER_EXPECTED)) {
+      assert.equal(countRows(before, table), rows, `${table} is seeded before the upgrade`)
+    }
   } finally {
     before.close()
   }
   const db = openMemoryDb(file)
   try {
     assertSchemaEleven(db)
+    for (const [table, rows] of Object.entries(OTHER_EXPECTED)) {
+      assert.equal(countRows(db, table), rows, `${table} keeps every row the rebuild does not own`)
+    }
   } finally {
     db.close()
+  }
+  const backups = readdirSync(home).filter((name) => name.startsWith("memory.db.pre-v11-"))
+  assert.equal(backups.length, 1, "a destructive rebuild leaves exactly one backup")
+  const backup = new DatabaseSync(join(home, backups[0] ?? ""))
+  try {
+    assert.equal(countRows(backup, "memories"), 1, "the backup still holds the rows the rebuild drops")
+    assert.equal(backup.prepare("SELECT text FROM memories").get()?.text, "a v10 memory the plan voids")
+  } finally {
+    backup.close()
   }
 })
 

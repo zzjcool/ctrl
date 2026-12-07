@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -184,6 +184,8 @@ const EXPECTED_PRESERVED: Record<string, number> = {
 
 const STAMP = "2026-01-02T03-04-05-678Z"
 const NOW = new Date("2026-01-02T03:04:05.678Z")
+const STAMP_LATER = "2026-01-03T04-05-06-789Z"
+const NOW_LATER = new Date("2026-01-03T04:05:06.789Z")
 
 function tempHome(): string {
   return mkdtempSync(path.join(tmpdir(), "ctrl-memory-reset-"))
@@ -192,6 +194,7 @@ function tempHome(): string {
 function seed(file: string, sql: string): string {
   const db = new DatabaseSync(file)
   try {
+    db.exec("PRAGMA journal_mode = WAL")
     db.exec(sql)
   } finally {
     db.close()
@@ -282,6 +285,7 @@ test("a dry run reports the plan and writes nothing", () => {
     assertPlanCounts(report.preserved, EXPECTED_PRESERVED)
     assert.equal(statSync(file).mtimeMs, before)
     assert.deepEqual(backupsIn(home), [])
+    assert.deepEqual(readdirSync(home), ["memory.db"], "a WAL db is read without leaving -wal or -shm behind")
     const after = snapshot(file, MEMORY_TABLES)
     for (const name of Object.keys(EXPECTED_MEMORY)) {
       assert.equal(rowsOf(after, name), EXPECTED_MEMORY[name], `${name} must keep its rows`)
@@ -317,6 +321,37 @@ test("a real run backs up once, clears memory tables and preserves the rest", ()
     for (const name of ["focus", "questions", "proposals", "usage", "jobs", "sops", "summaries", "events", "meta"]) {
       assert.equal(rowsOf(preservedBefore, name), EXPECTED_PRESERVED[name], `${name} seeded rows`)
     }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a second run clears nothing more, writes a fresh backup and keeps the preserved rows", () => {
+  const home = tempHome()
+  try {
+    const file = seed(memoryDbFilePath(home), SCHEMA)
+    const first = resetMemoryTables({ agentHome: home, now: NOW })
+    assert.equal(first.backup, path.join(home, `memory.db.bak-${STAMP}`))
+    const preserved = snapshot(file, PRESERVED_TABLES)
+    const second = resetMemoryTables({ agentHome: home, now: NOW_LATER })
+    assert.equal(second.dryRun, false)
+    assert.equal(second.backup, path.join(home, `memory.db.bak-${STAMP_LATER}`), "every run gets its own backup")
+    assert.deepEqual(backupsIn(home).sort(), [`memory.db.bak-${STAMP}`, `memory.db.bak-${STAMP_LATER}`].sort())
+    for (const count of second.cleared) assert.equal(count.rows, 0, `${count.name} was already empty`)
+    assert.deepEqual(snapshot(file, PRESERVED_TABLES), preserved, "a second reset does not touch the preserved tables")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a backup that fails leaves every memory row in place", () => {
+  const home = tempHome()
+  try {
+    const file = seed(memoryDbFilePath(home), SCHEMA)
+    mkdirSync(path.join(home, `memory.db.bak-${STAMP}`))
+    const before = snapshot(file, MEMORY_TABLES)
+    assert.throws(() => resetMemoryTables({ agentHome: home, now: NOW }), /memory\.db\.bak/u)
+    assert.deepEqual(snapshot(file, MEMORY_TABLES), before, "no backup means no delete")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

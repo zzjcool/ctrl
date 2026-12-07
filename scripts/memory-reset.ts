@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolvePaths } from "../src/engine/log.ts"
 
 export const MEMORY_TABLES: readonly string[] = [
@@ -17,6 +17,7 @@ export const MEMORY_TABLES: readonly string[] = [
 export const PRESERVED_TABLES: readonly string[] = [
   "focus",
   "focus_archive",
+  "focus_conditions",
   "questions",
   "proposals",
   "usage",
@@ -59,6 +60,10 @@ const SERVER_WARNING = "before running this, stop the ctrl server (it keeps the 
 
 export function memoryDbFilePath(agentHome: string): string {
   return join(agentHome, DB_FILENAME)
+}
+
+function immutableUri(file: string): string {
+  return `${pathToFileURL(file).href}?immutable=1`
 }
 
 function asCount(value: unknown): number {
@@ -106,7 +111,7 @@ export function readResetPlan(file: string): ResetPlan {
       preserved: absentTables(PRESERVED_TABLES),
     }
   }
-  const db = new DatabaseSync(file, { readOnly: true })
+  const db = new DatabaseSync(immutableUri(file), { readOnly: true })
   try {
     return {
       path: file,

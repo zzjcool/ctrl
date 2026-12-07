@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
@@ -299,7 +299,7 @@ export function openMemoryDb(file: string): DatabaseSync {
     db.exec("PRAGMA foreign_keys = ON")
     db.exec("PRAGMA busy_timeout = 4000")
     db.exec(DDL)
-    migrate(db)
+    migrate(db, file)
     return db
   } catch (error) {
     try {
@@ -311,7 +311,7 @@ export function openMemoryDb(file: string): DatabaseSync {
   }
 }
 
-export function migrate(db: DatabaseSync): void {
+export function migrate(db: DatabaseSync, file?: string): void {
   ensureProposalsTable(db)
   migrateProposalsColumns(db)
   migrateProposalFocusId(db)
@@ -328,7 +328,7 @@ export function migrate(db: DatabaseSync): void {
   ensureSopsTable(db)
   ensureMemoryOpsTable(db)
   ensureCompactionRunsTable(db)
-  migrateMemoriesV11(db)
+  migrateMemoriesV11(db, file)
   ensureMemoryEdgesTable(db)
   dropMemoryEmbeddingsTable(db)
   dropDreamRunsTable(db)
@@ -423,7 +423,7 @@ export function ensureCompactionRunsTable(db: DatabaseSync): void {
   db.exec(COMPACTION_RUNS_DDL)
 }
 
-export function migrateMemoriesV11(db: DatabaseSync): void {
+export function migrateMemoriesV11(db: DatabaseSync, file?: string): void {
   const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) {
     db.exec(MEMORIES_DDL)
@@ -440,6 +440,7 @@ export function migrateMemoriesV11(db: DatabaseSync): void {
     db.exec(MEMORIES_DDL)
     return
   }
+  backupPreV11Memories(db, file)
   db.exec("SAVEPOINT memories_v11")
   try {
     db.exec("DROP TABLE IF EXISTS memories_fts")
@@ -456,6 +457,19 @@ export function migrateMemoriesV11(db: DatabaseSync): void {
     }
     throw error
   }
+}
+
+function backupPreV11Memories(db: DatabaseSync, file: string | undefined): void {
+  if (file === undefined || file === "" || file === ":memory:") return
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+  const backup = join(dirname(file), `${basename(file)}.pre-v11-${stamp}`)
+  try {
+    db.exec(`VACUUM INTO '${backup.split("'").join("''")}'`)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`refusing the schema v11 rebuild without a backup at ${backup}: ${reason}`)
+  }
+  process.stderr.write(`ctrl: schema v11 rebuild wipes memories; the old rows are backed up at ${backup}\n`)
 }
 
 export function dropMemoryEmbeddingsTable(db: DatabaseSync): void {
