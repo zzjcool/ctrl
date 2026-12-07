@@ -239,7 +239,8 @@ export function opTargets(request: CompactionOpRequest): string[] {
   if (request.op === "edge") return [request.from, request.to]
   if (request.op === "supersede") return [...request.olds]
   if (request.op === "promote") return []
-  return [...request.ids]
+  const into = request.op === "merge" && request.into !== undefined && !request.ids.includes(request.into) ? [request.into] : []
+  return [...request.ids, ...into]
 }
 
 export function newCompactionOpId(now: Date): string {
@@ -405,7 +406,7 @@ function runSupersede(db: DatabaseSync, request: OpSupersede, ctx: OpContext): s
   return newId
 }
 
-function runMerge(db: DatabaseSync, request: OpMerge, ctx: OpContext): string {
+function runMerge(db: DatabaseSync, request: OpMerge, ctx: OpContext): string | undefined {
   if (request.ids.length < 2) throw new Error("merge needs at least two members")
   const rows = loadActiveRows(db, request.ids)
   const into = request.into?.trim() ?? ""
@@ -426,7 +427,7 @@ function runMerge(db: DatabaseSync, request: OpMerge, ctx: OpContext): string {
     unindexMemory(db, row.id)
   }
   rewriteMemoryText(db, keeper.id, fields, ctx.now)
-  return into
+  return undefined
 }
 
 function mergeIntoNewRow(db: DatabaseSync, rows: readonly MemoryRow[], request: OpMerge, ctx: OpContext): string {

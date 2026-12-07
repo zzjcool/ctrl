@@ -120,10 +120,33 @@ test("merge into an existing row rewrites it in place and leaves the survivor's 
     const text = "keeper holds /srv/app on port 8080"
     const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [keeper, duplicate], into: keeper, text }, context())
     assert.equal(outcome.ok, true)
+    if (!outcome.ok) return
+    assert.equal(outcome.createdId, undefined, "a merge into an existing row creates nothing")
+    assert.deepEqual([...outcome.targets].sort(), [keeper, duplicate].sort())
     assert.equal(stateOf(fixture, keeper), "raw")
     assert.equal(stateOf(fixture, duplicate), "merged")
     assert.equal(textOf(fixture, keeper), text)
     assert.equal(getMemory(fixture.db, duplicate)?.intoId, keeper)
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a merge into a row that is not a member lists that row as a target, so a rollback can restore it", () => {
+  const fixture = newFixture("ctrl-compaction-ops-")
+  try {
+    const seeded = seedTexts(fixture, ["one: /srv/app on port 8080", "two: /srv/app on port 8080", "survivor: /srv/app"])
+    const [one, two, survivor] = seeded.ids as [string, string, string]
+    const text = "one and two: /srv/app on port 8080"
+    const outcome = applyCompactionOp(fixture.db, { op: "merge", ids: [one, two], into: survivor, text }, context())
+    assert.equal(outcome.ok, true)
+    if (!outcome.ok) return
+    assert.deepEqual([...outcome.targets].sort(), [one, two, survivor].sort())
+    assert.equal(outcome.createdId, undefined)
+    assert.equal(textOf(fixture, survivor), text)
+    const row = opsRows(fixture)[0] as Record<string, unknown>
+    assert.equal(row.created_id, null)
+    assert.equal(snapshotsOf(row, "before").length, 3)
   } finally {
     closeFixture(fixture)
   }

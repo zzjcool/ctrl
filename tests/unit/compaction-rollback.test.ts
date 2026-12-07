@@ -129,6 +129,30 @@ test("rollback refuses an unknown target and answers with a reason instead of gu
   }
 })
 
+test("rolling back a merge into a survivor that was not a member restores the survivor instead of deleting it", () => {
+  const fixture = newFixture("ctrl-compaction-rollback-")
+  try {
+    const seeded = seedTexts(fixture, ["one: /srv/app on port 8080", "two: /srv/app on port 8080", "survivor: /srv/app"])
+    const [one, two, survivor] = seeded.ids as [string, string, string]
+    const survivorText = textOf(fixture, survivor)
+    const outcome = applyCompactionOp(
+      fixture.db,
+      { op: "merge", ids: [one, two], into: survivor, text: "one and two: /srv/app on port 8080" },
+      context(),
+    )
+    assert.equal(outcome.ok, true)
+    const summary = rollbackCompactionOps(fixture.db, { runId: "run-rb", now: NOW })
+    assert.equal(summary.ok, true, JSON.stringify(summary))
+    assert.deepEqual(summary.deleted, [], "nothing was created, so nothing is deleted")
+    assert.equal(stateOf(fixture, survivor), "raw")
+    assert.equal(textOf(fixture, survivor), survivorText)
+    assert.equal(stateOf(fixture, one), "raw")
+    assert.equal(stateOf(fixture, two), "raw")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
 test("rollback of an edge op removes the edge it added", () => {
   const fixture = newFixture("ctrl-compaction-rollback-")
   try {
