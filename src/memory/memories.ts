@@ -768,7 +768,7 @@ export function reindexMemory(db: DatabaseSync, id: string, previous?: { text: s
   }
 }
 
-function unindexMemory(db: DatabaseSync, id: string): void {
+export function unindexMemory(db: DatabaseSync, id: string): void {
   try {
     const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
     const rid = asInteger(row?.rid)
