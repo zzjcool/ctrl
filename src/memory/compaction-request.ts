@@ -1,5 +1,6 @@
 import { DEFAULT_MEMORY_EDGE_KIND, cleanEdgeKind } from "./edges.ts"
 import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, MEMORY_KINDS, isMemoryKind } from "./memories.ts"
+import { PROFILE_PATCH_MAX_CHARS, PROFILE_PATCH_MODES, PROFILE_SECTIONS, isProfileSectionName, type ProfilePatchMode } from "./profile.ts"
 import { asNumber, asString } from "./values.ts"
 
 const COMPACTION_OP_NAMES = ["keep", "merge", "supersede", "retire", "edge", "promote"] as const
@@ -50,6 +51,7 @@ export interface OpPromote {
   op: "promote"
   target: CompactionPromoteTarget
   section?: string
+  mode?: ProfilePatchMode
   text: string
   evidence: string[]
 }
@@ -128,15 +130,38 @@ function parsePromoteRequest(args: Record<string, unknown>): CompactionOpRequest
   }
   const text = asString(args.text)?.trim() ?? ""
   if (text === "") return { error: "memory_promote needs text" }
-  if (Array.from(text).length > MAX_MEMORY_TEXT) return { error: `memory_promote text is over ${MAX_MEMORY_TEXT} characters` }
-  const section = asString(args.section)?.trim()
+  const limit = target === "profile" ? PROFILE_PATCH_MAX_CHARS : MAX_MEMORY_TEXT
+  if (Array.from(text).length > limit) return { error: `memory_promote text is over ${limit} characters` }
+  const section = parsePromoteSection(args, target)
+  if (typeof section !== "string") return section
+  const mode = parsePromoteMode(args, target)
+  if (typeof mode !== "string") return mode
   return {
     op: "promote",
     target: target as CompactionPromoteTarget,
-    ...(section === undefined || section === "" ? {} : { section }),
+    ...(section === "" ? {} : { section }),
+    ...(mode === "" ? {} : { mode: mode as ProfilePatchMode }),
     text,
     evidence: cleanIdList(args.evidence),
   }
+}
+
+function parsePromoteSection(args: Record<string, unknown>, target: string): string | { error: string } {
+  const section = asString(args.section)?.trim() ?? ""
+  if (target !== "profile" || section === "") return section
+  if (!isProfileSectionName(section)) {
+    return { error: `memory_promote section must be one of ${PROFILE_SECTIONS.join(", ")}` }
+  }
+  return section
+}
+
+function parsePromoteMode(args: Record<string, unknown>, target: string): string | { error: string } {
+  const mode = asString(args.mode)?.trim().toLowerCase() ?? ""
+  if (target !== "profile" || mode === "") return mode
+  if (!(PROFILE_PATCH_MODES as readonly string[]).includes(mode)) {
+    return { error: `memory_promote mode must be append or replace` }
+  }
+  return mode
 }
 
 function parseTextOp(op: "merge" | "supersede", args: Record<string, unknown>): CompactionOpRequest | { error: string } {

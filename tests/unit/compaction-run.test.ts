@@ -1,12 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import {
-  COMPACTION_CONTRACT,
-  COMPACTION_STALE_ERROR,
-  recoverStaleCompactionRuns,
-  runCompaction,
-  type CompactionRunSummary,
-} from "../../src/memory/compaction.ts"
+import { COMPACTION_CONTRACT, COMPACTION_STALE_ERROR, recoverStaleCompactionRuns, runCompaction, type CompactionRunSummary } from "../../src/memory/compaction.ts"
+import type { LlmCompleteRequest } from "../../src/engine/types.ts"
+import { PROFILE_MAX_BYTES, writeProfile } from "../../src/memory/profile.ts"
 import { ANCHOR_COMMAND_WORDS, ANCHOR_PATH_EXTENSIONS, anchorLosses } from "../../src/memory/compaction-guards.ts"
 import {
   clearCompactionFailure,
@@ -268,6 +264,38 @@ test("the rejected reasons of one round are fed back into the next round's promp
     closeFixture(fixture)
   }
 })
+
+test("the round prompt tells the model how big the profile is and what the budget is", async () => {
+  const fixture = newFixture("ctrl-compaction-budget-")
+  try {
+    seedTwenty(fixture)
+    const small = "## 系统现状\n- 记忆库是 SQLite"
+    writeProfile(fixture.home, small)
+    const scripted = scriptedLlm([reply("nothing to change")])
+    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    const first = scripted.requests[0]
+    assert.ok(first !== undefined, "the round must reach the model")
+    const text = roundInputOf(first)
+    assert.match(text, new RegExp(`profile\\.md is ${Buffer.byteLength(small, "utf8")} of ${PROFILE_MAX_BYTES} bytes`, "u"))
+    assert.doesNotMatch(text, /over budget/u, "a profile inside the budget is not nagged about")
+
+    writeProfile(fixture.home, `${small}\n${"长".repeat(3_000)}`)
+    const big = scriptedLlm([reply("nothing to change")])
+    await runCompaction({ db: fixture.db, llm: big.llm, home: fixture.home, cwd: fixture.home })
+    const oversized = roundInputOf(big.requests[0])
+    assert.match(oversized, new RegExp(`of ${PROFILE_MAX_BYTES} bytes — \\d+ over budget`, "u"))
+    assert.match(oversized, /merge sections down/u)
+    assert.match(COMPACTION_CONTRACT, new RegExp(`${PROFILE_MAX_BYTES}`, "u"), "the contract names the budget too")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+function roundInputOf(request: LlmCompleteRequest | undefined): string {
+  assert.ok(request !== undefined, "the round must reach the model")
+  const lastUser = [...(request.messages ?? [])].reverse().find((message) => message.role === "user")
+  return typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content)
+}
 
 test("a round that accepts nothing and digests nothing ends the run as no-progress", async () => {
   const fixture = newFixture("ctrl-compaction-run-")

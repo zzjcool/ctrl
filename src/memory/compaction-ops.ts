@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { errorMessage } from "./events.ts"
 import { getMemory, type MemoryRow } from "./memories.ts"
+import type { ProfileOpSnapshot } from "./profile-promote.ts"
 import { newPrefixedId } from "./values.ts"
 
 export const COMPACTION_OP_SAVEPOINT = "compaction_op"
@@ -19,6 +20,8 @@ export interface MemorySnapshot {
   source_from: number | null
   source_to: number | null
 }
+
+export type MemoryOpEntry = MemorySnapshot | ProfileOpSnapshot
 
 export interface OpContext {
   actor: string
@@ -50,8 +53,8 @@ export interface MemoryOpRecord {
   targets: string[]
   createdId?: string
   proposalId?: string
-  before: MemorySnapshot[]
-  after: MemorySnapshot[]
+  before: MemoryOpEntry[]
+  after: MemoryOpEntry[]
   accepted: boolean
   rejectReason?: string
 }

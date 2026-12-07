@@ -109,7 +109,7 @@ export function toolHarness(fixture: Fixture, batch: string[], now?: () => Date)
     warn: () => undefined,
   })
   const state = createCompactionRunState("run-test", batch)
-  const tools = createCompactionTools({ db: fixture.db, index, state, ...(now === undefined ? {} : { now }) })
+  const tools = createCompactionTools({ db: fixture.db, index, state, home: fixture.home, ...(now === undefined ? {} : { now }) })
   return { tools, state, index, close: () => index.close() }
 }
 

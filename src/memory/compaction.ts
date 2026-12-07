@@ -10,6 +10,8 @@ import { clearCompactionFailure, recordCompactionFailure } from "./compaction-ba
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
 import { pendingBatchIds, pendingProposalTargets } from "./compaction-guards.ts"
 import { createMemoryIndex, type MemoryIndex } from "./index.ts"
+import { PROFILE_MAX_BYTES } from "./profile.ts"
+import { profileBudgetLine } from "./profile-promote.ts"
 import {
   createCompactionRunState,
   startCompactionRound,
@@ -50,13 +52,16 @@ export const COMPACTION_CONTRACT = [
   "memory_supersede — old memories are out of date: write one new row and point the olds at it.",
   "memory_retire — a memory should stop shaping future work. Lossy: evidence must name the memories it rests on.",
   "memory_edge — link two memories with refines, contradicts, supports, derives or related.",
-  "memory_promote — something belongs in the profile or in AGENTS.md: it files a proposal for a human.",
+  "memory_promote — something belongs in the profile or in AGENTS.md. target=profile writes profile.md straight away;",
+  "  target=agents_md only files a proposal for a human, because AGENTS.md belongs to the human.",
   "",
   "The host checks every call and rejects what it cannot verify, and the rejection names what went wrong:",
   "- Ids must be real: either in the batch below or returned by recall this round. Invented ids are rejected.",
   "- A merged text must keep every number, every path and every command line its members hold.",
   "  Abstracting 'npm run typecheck fails after 3 retries in src/memory/db.ts' into 'tests are flaky' is rejected.",
   "- A superseding text replaces the olds, so it may carry different numbers and paths; evidence must still name them.",
+  `- The profile is capped at ${PROFILE_MAX_BYTES} bytes: while profile.md is over that budget every append is`,
+  "  rejected, so rewrite the biggest section with mode=replace to merge it down first and only then append.",
   "- Retiring needs evidence. Pinned, high-importance, decision and keeper rows are protected: retiring one only",
   "  files a proposal a human must approve, and a decision is never retired, not even by that approval.",
   "",
@@ -107,6 +112,7 @@ export interface RoundUsage {
 interface RunContext {
   db: DatabaseSync
   llm: LlmClient
+  home: string
   state: CompactionRunState
   clock: () => Date
   runId: string
@@ -141,6 +147,7 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
   const ctx: RunContext = {
     db: opts.db,
     llm: opts.llm,
+    home: opts.home,
     state,
     clock,
     runId,
@@ -163,7 +170,7 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
   }
   const index = createMemoryIndex({ agentHome: opts.home, eventsFile: join(opts.home, COMPACTION_EVENTS_FILE) })
   try {
-    ctx.tools = createCompactionTools({ db: opts.db, index, state, now: clock })
+    ctx.tools = createCompactionTools({ db: opts.db, index, state, home: opts.home, now: clock })
     const session = createSession({
       sessionId: `${COMPACTION_SESSION_PREFIX}${runId}`,
       home: opts.home,
@@ -212,7 +219,7 @@ async function runRound(
   try {
     await runAgent({
       sessionId: ctx.sessionId ?? ctx.runId,
-      input: renderRoundInput(ctx.db, ctx.state, pending, ctx.rounds, feedback, omitted),
+      input: renderRoundInput(ctx, pending, ctx.rounds, feedback, omitted),
       llm: meteredLlm(ctx.llm, meter),
       tools: ctx.tools ?? [],
       session,
@@ -278,18 +285,19 @@ function failRun(ctx: RunContext, message: string): void {
 }
 
 function renderRoundInput(
-  db: DatabaseSync,
-  state: CompactionRunState,
+  ctx: RunContext,
   pending: readonly string[],
   round: number,
   feedback: readonly RejectedCompactionOp[],
   omitted: number,
 ): string {
+  const state = ctx.state
   const lines = [
     `round ${round}: ${pending.length} unprocessed raw memories are left in this batch.`,
+    profileBudgetLine(ctx.home),
     `unprocessed raw (${COMPACTION_PENDING_PREVIEW} at most):`,
   ]
-  const rows = listBatchRows(db, pending)
+  const rows = listBatchRows(ctx.db, pending)
   if (rows.length === 0) lines.push("(none)")
   lines.push(...rows)
   if (pending.length > rows.length) lines.push(`…(${pending.length - rows.length} more, read them with recall)`)

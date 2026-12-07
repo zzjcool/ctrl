@@ -10,7 +10,7 @@ import {
   visibilityProblems,
 } from "./compaction-guards.ts"
 import { applyCompactionOp } from "./compaction-exec.ts"
-import { auditRejectedOp } from "./compaction-ops.ts"
+import { auditMemoryOp, auditRejectedOp, newCompactionOpId } from "./compaction-ops.ts"
 import {
   COMPACTION_PROMOTE_TARGETS,
   parseCompactionOp,
@@ -21,6 +21,8 @@ import { compactionScopeOf, noteCompactionAccept, noteCompactionReject, type Com
 import { MEMORY_EDGE_KINDS } from "./edges.ts"
 import type { MemoryIndex } from "./index.ts"
 import { MAX_MEMORY_TEXT, MEMORY_KINDS, getMemory } from "./memories.ts"
+import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS } from "./profile.ts"
+import { promoteToProfile } from "./profile-promote.ts"
 import { createRecallTool } from "./recall.ts"
 import { createSearchContextTool } from "./tools.ts"
 
@@ -56,6 +58,7 @@ export interface CompactionToolsOptions {
   db: DatabaseSync
   index: MemoryIndex
   state: CompactionRunState
+  home?: string
   now?: () => Date
 }
 
@@ -274,13 +277,23 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
   return {
     name: COMPACTION_PROMOTE_TOOL,
     description:
-      "Propose that something belongs in the profile or in AGENTS.md. It only files a proposal for a human to apply; " +
-      "this run writes neither file.",
+      "Promote something into the long-term context. target=profile writes it straight into profile.md, which is capped " +
+      `at ${PROFILE_MAX_BYTES} bytes: while the profile is over budget every append is refused, so rewrite the biggest ` +
+      "section with mode=replace to merge it down first. target=agents_md only files a proposal for a human: this run " +
+      "never writes AGENTS.md.",
     parameters: schema(
       {
         target: { type: "string", enum: [...COMPACTION_PROMOTE_TARGETS], description: "profile or agents_md." },
-        section: { type: "string", description: "Optional section heading for the text." },
-        text: { type: "string", description: `The text to promote, at most ${MAX_MEMORY_TEXT} characters.` },
+        section: { type: "string", description: "Profile section for target=profile; AGENTS.md heading otherwise." },
+        mode: {
+          type: "string",
+          enum: ["append", "replace"],
+          description: "profile only: append to the section, or replace the whole section with this text.",
+        },
+        text: {
+          type: "string",
+          description: `The text to promote, at most ${PROFILE_PATCH_MAX_CHARS} characters for profile, ${MAX_MEMORY_TEXT} for agents_md.`,
+        },
         evidence: evidenceSchema,
       },
       ["target", "text"],
@@ -291,20 +304,69 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
       if ("error" in parsed) return rejectTool(context, "promote", [], parsed.error)
       const missing = missingMemoryIds(context.db, parsed.evidence)
       if (missing.length > 0) return rejectTool(context, "promote", [], `evidence does not exist: ${missing.join(", ")}`)
-      const outcome = applyCompactionOp(context.db, parsed, opContext(context))
-      if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
-      const proposal = insertMemoryProposal(context.db, {
-        op: "promote",
-        runId: context.state.runId,
-        targets: [],
-        evidence: [...parsed.evidence],
-        payload: promotePayload(parsed),
-        now: context.now,
-      })
-      noteCompactionAccept(context.state)
-      return ledgerResult({ applied: [{ op: "promote", ids: parsed.evidence }], rejected: [] }, proposal.id)
+      if (parsed.target === "agents_md") return proposeToAgentsMd(context, parsed)
+      return writeToProfile(context, opts.home, parsed)
     },
   }
+}
+
+function proposeToAgentsMd(context: ToolContext, request: Extract<CompactionOpRequest, { op: "promote" }>): ToolResult {
+  const outcome = applyCompactionOp(context.db, request, opContext(context))
+  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
+  const proposal = insertMemoryProposal(context.db, {
+    op: "promote",
+    runId: context.state.runId,
+    targets: [],
+    evidence: [...request.evidence],
+    payload: promotePayload(request),
+    now: context.now,
+  })
+  noteCompactionAccept(context.state)
+  return ledgerResult({ applied: [{ op: "promote", ids: request.evidence }], rejected: [] }, proposal.id)
+}
+
+function writeToProfile(
+  context: ToolContext,
+  home: string | undefined,
+  request: Extract<CompactionOpRequest, { op: "promote" }>,
+): ToolResult {
+  if (home === undefined) return rejectTool(context, "promote", [], "promoting into the profile needs an agent home")
+  if (request.evidence.length === 0) {
+    return rejectTool(context, "promote", [], "promoting into the profile needs evidence ids")
+  }
+  const outcome = promoteToProfile({
+    agentHome: home,
+    ...(request.section === undefined ? {} : { section: request.section }),
+    ...(request.mode === undefined ? {} : { mode: request.mode }),
+    text: request.text,
+    now: context.now,
+  })
+  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason)
+  auditMemoryOp(context.db, {
+    id: newCompactionOpId(context.now),
+    runId: context.state.runId,
+    at: context.now.toISOString(),
+    op: "promote",
+    actor: COMPACTION_ACTOR,
+    targets: [],
+    before: [outcome.before],
+    after: [outcome.after],
+    accepted: true,
+  })
+  noteCompactionAccept(context.state)
+  return ledgerResult(
+    { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
+    undefined,
+    {
+      profile: {
+        path: outcome.path,
+        bytes: outcome.bytes,
+        budget: PROFILE_MAX_BYTES,
+        overBudget: outcome.overBudget,
+      },
+      diff: outcome.diff,
+    },
+  )
 }
 
 function retireWithProposal(
@@ -366,6 +428,7 @@ function promotePayload(request: Extract<CompactionOpRequest, { op: "promote" }>
   return {
     target: request.target,
     ...(request.section === undefined ? {} : { section: request.section }),
+    ...(request.mode === undefined ? {} : { mode: request.mode }),
     text: request.text,
     evidence: [...request.evidence],
   }
@@ -415,12 +478,13 @@ function rejectTool(
   return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] }, proposalId)
 }
 
-function ledgerResult(ledger: Ledger, proposalId?: string): ToolResult {
+function ledgerResult(ledger: Ledger, proposalId?: string, extra?: Record<string, unknown>): ToolResult {
   const output = {
     ok: ledger.rejected.length === 0,
     applied: ledger.applied,
     rejected: ledger.rejected,
     ...(proposalId === undefined ? {} : { proposalId }),
+    ...extra,
   }
   return { ok: ledger.rejected.length === 0, output: JSON.stringify(output) }
 }

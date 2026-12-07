@@ -24,6 +24,8 @@ export type ProfilePatchMode = (typeof PROFILE_PATCH_MODES)[number]
 
 export const PROFILE_PATCH_MAX_CHARS = 4_000
 
+export const PROFILE_MAX_BYTES = 8_192
+
 export const PROFILE_SHRINK_GUARD_CHARS = 200
 
 export const PROFILE_SHRINK_GUARD_RATIO = 0.5
@@ -221,12 +223,20 @@ export function writeProfile(
     writeFileSync(staged, `${body}\n`)
     renameSync(staged, file)
   } catch (error) {
-    rmSync(staged, { force: true })
-    if (history !== undefined) rmSync(history, { force: true })
+    discard(staged)
+    if (history !== undefined) discard(history)
     throw error
   }
   trimProfileHistory(agentHome, MAX_PROFILE_HISTORY)
   return history === undefined ? { path: file } : { path: file, history }
+}
+
+function discard(target: string): void {
+  try {
+    rmSync(target, { force: true, recursive: true })
+  } catch {
+
+  }
 }
 
 function stashProfileHistory(agentHome: string, current: string | undefined, now: Date): string | undefined {
