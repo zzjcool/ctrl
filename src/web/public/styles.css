@@ -2486,20 +2486,6 @@ body {
   cursor: default;
 }
 
-.toast {
-  max-width: var(--content-max);
-  margin: 12px auto 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--warn);
-  opacity: 0;
-  transition: opacity var(--motion-fast) ease;
-}
-
-.toast.show {
-  opacity: 1;
-}
-
 .panel-backdrop {
   display: none;
 }
