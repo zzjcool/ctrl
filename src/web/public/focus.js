@@ -1,12 +1,13 @@
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
-import { el, oneLine, setBusy } from "./web-utils.js"
+import { el, oneLine, setBusy, retryButton } from "./web-utils.js"
 import { numberOf, toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { focusStageEl, readStages } from "./focus-stage.js"
+import { skeletonRows } from "./skeleton.js"
 
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
@@ -558,6 +559,18 @@ function focusChainRows(items) {
   return rows
 }
 
+const FOCUS_SKELETON_ROWS = 5
+
+const FOCUS_LOADING_LABEL = "正在读取 focus"
+
+let focusRetryControl = null
+
+function focusRetryAsk() {
+  state.focusError = false
+  renderFocus()
+  void refreshFocus()
+}
+
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
@@ -599,6 +612,9 @@ function renderFocus() {
     if (entry.more) els.focusList.appendChild(focusChainMoreEl(entry.depth))
     else els.focusList.appendChild(focusItemEl(entry.item, entry.depth))
   }
+  if (!state.focusLoaded && !state.focusError) {
+    els.focusList.append(...skeletonRows("li", "focus-item is-skeleton", "focus-body", FOCUS_SKELETON_ROWS, FOCUS_LOADING_LABEL))
+  }
 
   const rest = restRows.length - shown.length
   els.focusMore.hidden = rest <= 0
@@ -606,6 +622,10 @@ function renderFocus() {
 
   els.focusEmpty.hidden = shown.length + waitRows.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
+  if (state.focusError && els.focusError) {
+    focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
+    if (focusRetryControl.parentElement !== els.focusError) els.focusError.append(focusRetryControl)
+  }
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
     if (!live.has(id)) expandedFocusJobs.delete(id)

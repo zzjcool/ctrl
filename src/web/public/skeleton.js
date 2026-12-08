@@ -40,4 +40,19 @@ function fillBootRows(rows, height) {
   while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
 }
 
-export { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows }
+function skeletonRow(tag, className, bodyClass) {
+  const row = el(tag, className)
+  const body = el("div", bodyClass)
+  body.append(skeletonLine())
+  row.append(body)
+  return row
+}
+
+function skeletonRows(tag, className, bodyClass, count, label) {
+  const rows = []
+  for (let index = 0; index < count; index += 1) rows.push(skeletonRow(tag, className, bodyClass))
+  rows.push(el(tag, "skeleton-label", label))
+  return rows
+}
+
+export { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows, skeletonRow, skeletonRows }
