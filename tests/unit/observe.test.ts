@@ -146,7 +146,7 @@ test("a blocker breach fails the bar and a cache-only breach warns", () => {
   const worktrees = metricOf(crowded, "git.worktrees")
   assert.equal(worktrees.breached, true)
   assert.equal(worktrees.value, 15)
-  assert.equal(worktrees.threshold, 6)
+  assert.equal(worktrees.threshold, 10)
   assert.match(worktrees.detail, /15/u)
 
   const slow = verdictOf({ loopLag: { ...snapshot().loopLag, p99Ms: 900 } })
@@ -236,7 +236,7 @@ test("since is the first checkup day on record and stays null when there is none
     assert.equal(checkupDayOf("checkup-git-worktrees-2026-04-30"), new Date(2026, 3, 30).toISOString())
     assert.equal(checkupDayOf("other/row"), null)
     const verdict = buildVerdict({
-      snapshot: snapshot({ git: { pendingEdits: 0, worktrees: 9, selfBranches: 5, workerBranches: 4 } }),
+      snapshot: snapshot({ git: { pendingEdits: 0, worktrees: 11, selfBranches: 5, workerBranches: 4 } }),
       sinceByMetric: since,
       unavailable: {},
     })

@@ -30,7 +30,7 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
   minCacheHitRate: 0.2,
   maxWorkerTimeoutRate: 0.25,
   maxRecentUnauditedMerges: 0,
-  maxWorktrees: 6,
+  maxWorktrees: 10,
   maxLoopLagP99Ms: 500,
 }
 
