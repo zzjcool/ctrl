@@ -4,6 +4,7 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   BLOCKED_WHY_LINE_MAX,
   completeFocus,
+  focusPromptBlock,
   formatFocusLine,
   getFocus,
   listFocus,
@@ -12,6 +13,7 @@ import {
   type FocusItem,
 } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING, renderFocusPromptBlock, stripFocusPromptBlock } from "../../src/memory/focus-prompt.ts"
+import { MAX_FOCUS_CHECKPOINT_LINE, MAX_FOCUS_STAGE_LABEL } from "../../src/memory/focus-types.ts"
 import {
   FOCUS_OMISSION_MAX_IDS,
   composePromptTail,
@@ -257,6 +259,90 @@ test("focus_list refuses a state it does not know and survives a closed database
     assert.match(String((await tool.execute({}, CONTEXT)).output), /nothing on the list/u)
     const closed = createFocusListTool({ db: undefined })
     assert.match(String((await closed.execute({}, CONTEXT)).output), /focus_list is unavailable/u)
+  } finally {
+    db.close()
+  }
+})
+
+const FIVE_STAGES = [
+  { id: "read", title: "读现状" },
+  { id: "collect", title: "收集证据" },
+  { id: "fix", title: "改代码" },
+  { id: "verify", title: "跑验证" },
+  { id: "report", title: "写结论" },
+]
+
+test("a staged line names the stage it is on and where to pick up, and a row without a plan reads as before", () => {
+  const staged: FocusItem = {
+    id: "foc-s",
+    text: "改侧栏",
+    state: "doing",
+    updatedAt: NOW.toISOString(),
+    evidence: [],
+    plan: [
+      { id: "read", title: "读现状" },
+      { id: "collect", title: "收集证据" },
+      { id: "fix", title: "改代码" },
+    ],
+    stage: "collect",
+    checkpoint: "下一步跑 npm test",
+  }
+  assert.equal(
+    formatFocusLine(staged, NOW),
+    "- [doing] foc-s 改侧栏（0-1d, no evidence） stage=2/3 收集证据 next=下一步跑 npm test",
+    "the stage rides at the end of the line with the count in front of its title",
+  )
+  const plain: FocusItem = { ...staged, plan: undefined, stage: undefined, checkpoint: undefined }
+  assert.equal(
+    formatFocusLine(plain, NOW),
+    "- [doing] foc-s 改侧栏（0-1d, no evidence）",
+    "a row with no plan costs exactly what it always did",
+  )
+  const long = formatFocusLine({ ...staged, checkpoint: "断".repeat(200) }, NOW)
+  assert.ok(long.endsWith(`next=${"断".repeat(MAX_FOCUS_CHECKPOINT_LINE)}…`), long)
+  const ceiling = " stage=8/8 ".length + MAX_FOCUS_STAGE_LABEL + 1 + " next=".length + MAX_FOCUS_CHECKPOINT_LINE + 1
+  assert.ok(
+    long.length - formatFocusLine(plain, NOW).length <= ceiling,
+    `the progress fields may cost at most ${ceiling} characters, which keeps the row count: ${long}`,
+  )
+  const longTitle = formatFocusLine(
+    {
+      ...staged,
+      plan: [...FIVE_STAGES, { id: "handoff", title: "交接".repeat(30) }],
+      stage: "handoff",
+    },
+    NOW,
+  )
+  assert.match(longTitle, new RegExp(` stage=6/6 .{${MAX_FOCUS_STAGE_LABEL}}…`, "u"), longTitle)
+})
+
+test("focus_list carries the same stage and next step the prompt line carries", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const item = upsertFocus(db, {
+      text: "分阶段推进",
+      plan: FIVE_STAGES,
+      stage: "collect",
+      checkpoint: "跑测试",
+      now: NOW,
+    })
+    const tool = createFocusListTool({ db, now: () => NOW })
+    const page = String((await tool.execute({}, CONTEXT)).output)
+    assert.equal(rowsOf(page)[0], `${item.id} state=open 分阶段推进 age=0d stage=2/5 收集证据 next=跑测试`)
+  } finally {
+    db.close()
+  }
+})
+
+test("a five stage focus reads its next step out of the prompt block alone", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const opened = upsertFocus(db, { text: "给 focus 加进度", accept: "测试全绿", plan: FIVE_STAGES, stage: "read", now: NOW })
+    transitionFocus(db, { id: opened.id, stage: "collect", checkpoint: "先跑 tests/unit/focus-visible.test.ts" })
+    const block = focusPromptBlock(db, { now: NOW })
+    assert.match(block, /stage=2\/5 收集证据/u)
+    assert.match(block, /next=先跑 tests\/unit\/focus-visible\.test\.ts/u)
+    assert.equal(getFocus(db, opened.id)?.stage, "collect")
   } finally {
     db.close()
   }

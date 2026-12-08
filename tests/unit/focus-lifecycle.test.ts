@@ -20,6 +20,7 @@ import {
   type FocusSyncOrigin,
   type UpsertFocusInput,
 } from "../../src/memory/focus.ts"
+import { listFocusStageEvents } from "../../src/memory/focus-progress.ts"
 import { STALE_FOCUS_INSTRUCTION, heartbeatText } from "../../src/server/heartbeat.ts"
 
 function fresh(): DatabaseSync {
@@ -626,4 +627,148 @@ test("the heartbeat names every stale focus row and drops the section when nothi
   assert.ok(at > 0, loud)
   assert.equal(lines[at], "- [stale 4-7d] open foc-abc 陈旧任务（4-7d, no evidence）")
   assert.equal(lines[at + 1], "  继续（说明下一步）/ 合并到哪一条 / dropped（必须给 reason）")
+})
+
+const STAGED = [
+  { id: "read", title: "读现状" },
+  { id: "collect", title: "收集证据" },
+  { id: "fix", title: "改代码" },
+]
+
+function staged(db: DatabaseSync): FocusItem {
+  return create(db, { text: "分阶段推进", accept: "测试全绿", plan: STAGED, stage: "read" })
+}
+
+test("a stage has to name a stage the plan carries, and a focus without a plan has no stages", () => {
+  const db = fresh()
+  try {
+    const plain = create(db, { text: "没有计划", accept: "测试全绿" })
+    const noPlan = refusal(db, { id: plain.id, stage: "collect" })
+    assert.equal(noPlan.code, "missing-field")
+    assert.match(noPlan.message, /stage "collect" needs a plan: this focus has no plan stages/)
+    const item = staged(db)
+    const missing = refusal(db, { id: item.id, stage: "deploy" })
+    assert.equal(missing.code, "missing-field")
+    assert.match(missing.message, /stage "deploy" is not one of the plan stages \(read, collect, fix\)/)
+    const moved = create(db, { id: item.id, stage: "collect" })
+    assert.equal(moved.stage, "collect", "a stage the plan carries is accepted")
+    assert.deepEqual(moved.plan?.map((entry) => entry.id), ["read", "collect", "fix"])
+  } finally {
+    db.close()
+  }
+})
+
+test("replacing a plan has to name the stage the work continues in", () => {
+  const db = fresh()
+  try {
+    const item = staged(db)
+    const dropped = refusal(db, {
+      id: item.id,
+      plan: [
+        { id: "collect", title: "收集证据" },
+        { id: "fix", title: "改代码" },
+      ],
+    })
+    assert.equal(dropped.code, "missing-field")
+    assert.match(dropped.message, /the new plan has no stage "read": name the stage this call moves to/)
+    const moved = writeFocus(db, {
+      id: item.id,
+      plan: [
+        { id: "collect", title: "收集证据" },
+        { id: "fix", title: "改代码" },
+      ],
+      stage: "collect",
+    }).item
+    assert.deepEqual(moved.plan?.map((entry) => entry.id), ["collect", "fix"], "the new plan replaces the old one")
+    assert.equal(moved.stage, "collect", "the call names the stage the work continues in")
+  } finally {
+    db.close()
+  }
+})
+
+test("clear_plan drops the plan, its stage and the checkpoint in one move", () => {
+  const db = fresh()
+  try {
+    const item = create(db, { text: "分阶段推进", accept: "测试全绿", plan: STAGED, stage: "collect", checkpoint: "下一步跑测试" })
+    assert.equal(item.checkpoint, "下一步跑测试")
+    const cleared = writeFocus(db, { id: item.id, clearPlan: true }).item
+    assert.equal(cleared.plan, undefined, "the plan is gone")
+    assert.equal(cleared.stage, undefined, "the stage goes with the plan")
+    assert.equal(cleared.checkpoint, undefined, "the checkpoint goes with the plan")
+  } finally {
+    db.close()
+  }
+})
+
+test("the plan, its ids, its titles and the checkpoint are bounded, and a bound is never a silent cut", () => {
+  const db = fresh()
+  try {
+    const nine = Array.from({ length: 9 }, (_, index) => ({ id: `s${index}`, title: `第 ${index} 步` }))
+    assert.match(refusal(db, { text: "九步", accept: "全绿", plan: nine }).message, /plan has 9 stages: at most 8/)
+    assert.match(
+      refusal(db, { text: "大写 id", accept: "全绿", plan: [{ id: "Step_1", title: "读" }] }).message,
+      /plan stage id "Step_1" must match \[a-z0-9-\]\{1,24\}/,
+    )
+    assert.match(
+      refusal(db, { text: "标题超长", accept: "全绿", plan: [{ id: "read", title: "读".repeat(41) }] }).message,
+      /plan stage "read" has a 41-character title: at most 40/,
+    )
+    assert.match(
+      refusal(db, { text: "同名阶段", accept: "全绿", plan: [{ id: "read", title: "读现状" }, { id: "read", title: "再读" }] })
+        .message,
+      /plan repeats the stage id "read"/,
+    )
+    const item = staged(db)
+    assert.match(
+      refusal(db, { id: item.id, checkpoint: "断".repeat(201) }).message,
+      /checkpoint is 201 characters: at most 200/,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a done focus keeps the plan it finished with", () => {
+  const db = fresh()
+  try {
+    const item = staged(db)
+    const done = completeFocus(db, item.id)
+    assert.equal(done?.state, "done")
+    const locked = refusal(db, { id: item.id, stage: "collect" })
+    assert.equal(locked.code, "illegal-transition")
+    assert.match(locked.message, /is done: its plan and stage no longer change/)
+    assert.match(refusal(db, { id: item.id, plan: [{ id: "again", title: "重来" }] }).message, /is done/)
+    assert.equal(getFocus(db, item.id)?.stage, "read", "the refused calls left the row alone")
+  } finally {
+    db.close()
+  }
+})
+
+test("a stage that moves appends one focus_stage event, and a stage that repeats appends none", () => {
+  const db = fresh()
+  try {
+    const item = staged(db)
+    assert.deepEqual(listFocusStageEvents(db, item.id), [], "opening the row is not a stage move")
+    writeFocus(db, { id: item.id, stage: "collect", checkpoint: "下一步跑测试" })
+    const events = listFocusStageEvents(db, item.id)
+    assert.equal(events.length, 1)
+    assert.equal(events[0]?.focusId, item.id)
+    assert.equal(events[0]?.from, "read")
+    assert.equal(events[0]?.to, "collect")
+    assert.equal(events[0]?.index, 2)
+    assert.equal(events[0]?.total, 3)
+    writeFocus(db, { id: item.id, stage: "collect", checkpoint: "还是下一步跑测试" })
+    assert.equal(listFocusStageEvents(db, item.id).length, 1, "a stage that did not move writes nothing")
+    writeFocus(db, { id: item.id, stage: "fix" })
+    assert.deepEqual(
+      listFocusStageEvents(db, item.id).map((event) => [event.from, event.to, event.index]),
+      [
+        ["collect", "fix", 3],
+        ["read", "collect", 2],
+      ],
+      "the journal is append only, newest first",
+    )
+  } finally {
+    db.close()
+  }
 })

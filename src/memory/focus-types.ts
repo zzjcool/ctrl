@@ -23,3 +23,55 @@ export interface EvidenceRef {
 export type FocusEvidence = string | EvidenceRef
 
 export type FocusWriteOutcome = "created" | "reused-key" | "reused-name" | "updated"
+
+export interface FocusStage {
+  id: string
+  title: string
+}
+
+export interface FocusProgress {
+  plan?: FocusStage[]
+  stage?: string
+  checkpoint?: string
+}
+
+export interface FocusProgressInput {
+  plan?: unknown
+  stage?: unknown
+  checkpoint?: unknown
+  clearPlan?: boolean
+}
+
+export interface FocusProgressRow {
+  plan?: string | null
+  stage?: string | null
+  checkpoint?: string | null
+}
+
+export const MAX_FOCUS_PLAN_STAGES = 8
+
+export const MAX_FOCUS_STAGE_ID = 24
+
+export const MAX_FOCUS_STAGE_TITLE = 40
+
+export const MAX_FOCUS_CHECKPOINT = 200
+
+export const MAX_FOCUS_STAGE_LABEL = 24
+
+export const MAX_FOCUS_CHECKPOINT_LINE = 48
+
+export const FOCUS_STAGE_ID = new RegExp(`^[a-z0-9-]{1,${MAX_FOCUS_STAGE_ID}}$`, "u")
+
+export type FocusErrorCode = "missing-field" | "illegal-transition" | "cycle" | "unknown-parent" | "duplicate-key"
+
+export class FocusError extends Error {
+  readonly code: FocusErrorCode
+  readonly field: string | undefined
+
+  constructor(code: FocusErrorCode, message: string, field?: string) {
+    super(message)
+    this.name = "FocusError"
+    this.code = code
+    this.field = field
+  }
+}

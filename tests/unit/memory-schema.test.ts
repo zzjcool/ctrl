@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { SCHEMA_VERSION, ensureCompactionRunsTable, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, ensureCompactionRunsTable, migrateFocusColumns, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { ensureFocusArchiveTable } from "../../src/memory/focus-archive.ts"
 import { addMemory, countMemories, getMemory } from "../../src/memory/memories.ts"
 
 const dirs: string[] = []
@@ -319,6 +320,29 @@ test("a compaction_runs table from before the hallucinated column gains it once,
       ["hallucinated"],
       "the column is added once",
     )
+  } finally {
+    db.close()
+  }
+})
+
+test("an older focus table gains plan, stage and checkpoint once, and the rows it held read back empty", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.prepare("INSERT INTO focus(id, text, title, state) VALUES ('foc-old', '旧事项', '旧事项', 'doing')").run()
+    for (const column of ["plan", "stage", "checkpoint"]) db.exec(`ALTER TABLE focus DROP COLUMN ${column}`)
+    db.exec("CREATE TABLE IF NOT EXISTS focus_archive (archived_at TEXT NOT NULL)")
+    const three = ["plan", "stage", "checkpoint"]
+    const present = (table: string): string[] => columns(db, table).filter((name) => three.includes(name))
+    assert.deepEqual(present("focus"), [], "the old table really lacked the three columns")
+    migrateFocusColumns(db)
+    assert.deepEqual(present("focus"), three, "the plan, the stage and the checkpoint arrive in that order")
+    assert.deepEqual(present("focus_archive"), three, "the archive carries the same three columns")
+    migrateFocusColumns(db)
+    assert.deepEqual(present("focus"), three, "a second pass adds nothing")
+    const row = db.prepare("SELECT plan, stage, checkpoint FROM focus WHERE id = 'foc-old'").get()
+    assert.deepEqual([row?.plan, row?.stage, row?.checkpoint], [null, null, null], "an old row reads back with no progress")
+    ensureFocusArchiveTable(db)
+    assert.deepEqual(present("focus_archive"), three, "the archive table keeps the three columns when it is rebuilt")
   } finally {
     db.close()
   }

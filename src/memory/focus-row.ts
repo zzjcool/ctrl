@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { BlockedRef, FocusEvidence, FocusState } from "./focus-types.ts"
+import type { BlockedRef, FocusEvidence, FocusProgressRow, FocusState } from "./focus-types.ts"
 
 export interface FocusRowInput {
   id: string
@@ -21,7 +21,31 @@ export interface FocusRowInput {
   parentProposalId: string | null
   kind: string | null
   schedule: string | null
+  progress?: FocusProgressRow
   releaseKey?: boolean
+}
+
+const PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]
+
+export const FOCUS_ADDED_COLUMNS = [
+  "evidence",
+  "accept",
+  "why",
+  "reason",
+  "blocked_by",
+  "parent",
+  "dispatch_kind",
+  "repo",
+  "kind",
+  "schedule",
+  "parent_proposal_id",
+  "key",
+  "title",
+  ...PROGRESS_COLUMNS,
+]
+
+function progressValues(progress: FocusProgressRow | undefined): Array<string | null> {
+  return PROGRESS_COLUMNS.map((name) => progress?.[name as keyof FocusProgressRow] ?? null)
 }
 
 export function blockedByJson(refs: BlockedRef[]): string | null {
@@ -63,6 +87,7 @@ export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     "repo",
     "kind",
     "schedule",
+    ...PROGRESS_COLUMNS,
   ]
   const values: Array<string | number | null> = [
     row.id,
@@ -83,6 +108,7 @@ export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     row.repo,
     row.kind,
     row.schedule,
+    ...progressValues(row.progress),
   ]
   if (hasParentProposalColumn(db)) {
     columns.push("parent_proposal_id")
@@ -133,6 +159,11 @@ export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
     row.schedule,
     row.schedule,
   ]
+  const progress = progressValues(row.progress)
+  for (const [index, name] of PROGRESS_COLUMNS.entries()) {
+    assignments.push(`${name} = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), ${name}) END`)
+    values.push(progress[index] ?? null, progress[index] ?? null)
+  }
   if (hasParentProposalColumn(db)) {
     assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
     values.push(row.parentProposalId)

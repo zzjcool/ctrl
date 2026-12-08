@@ -26,6 +26,7 @@ import {
 } from "./focus.ts"
 import { focusKeySlug } from "./focus-key.ts"
 import { focusAgeDays } from "./focus-age.ts"
+import { focusProgressSuffix } from "./focus-progress.ts"
 import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
@@ -360,144 +361,159 @@ const FOCUS_SET_DESCRIPTION =
   "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
   "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
   "a proposal a human applies. " +
+  "`plan`, `stage` and `checkpoint` say how far the work got: the stages it goes through, the one you are on " +
+  "now, and where to pick up next. " +
   "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row " +
   "your key named, or reused the row that already carries those words." 
+
+const FOCUS_SET_PARAMETERS = schema(
+  {
+    text: { type: "string", description: "The item's text: what the work is, and the body the panel shows under the title. Required when creating a new item." },
+    title: {
+      type: "string",
+      description:
+        "One short line naming the item, drawn above `text` in the panel. Required when creating a new item; " +
+        "on an update leave it out and the item keeps the title it has.",
+    },
+    id: { type: "string", description: "Id of an existing item to update. Updating is all it does: to open a new item call focus_set without an id and name it with a `key`." },
+    key: {
+      type: "string",
+      description:
+        "A stable short name for this piece of work: the same key means the same item, so a repeat call lands on " +
+        "the item that already exists instead of opening a second one. One live key per parent.",
+    },
+    state: {
+      type: "string",
+      enum: [...FOCUS_STATES],
+      description:
+        "open | doing | blocked | review | done | dropped. Defaults to open when creating.",
+    },
+    evidence: {
+      type: "array",
+      description:
+        "Concrete proof the item is really done or under way (commands, files, results). A bare job id or " +
+        "proposal id is stored as a {kind:'job'|'proposal',id} reference.",
+      items: {
+        anyOf: [
+          { type: "string" },
+          {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["job", "proposal"] },
+              id: { type: "string" },
+            },
+            required: ["kind", "id"],
+            additionalProperties: false,
+          },
+        ],
+      },
+    },
+    parent: {
+      type: "string",
+      description:
+        "Id of the focus this item follows up on. The parent must already exist and must not lead back here.",
+    },
+    accept: { type: "string", description: "How you will know the item is finished." },
+    why: { type: "string", description: "What is blocking the item." },
+    reason: { type: "string", description: "Why the item was abandoned." },
+    blocked_by: {
+      type: "array",
+      description:
+        "What the item is waiting on. Each entry is {kind:'focus',id}, {kind:'job',id}, " +
+        "{kind:'proposal',id}, {kind:'user',note}, {kind:'signal',name,until}, or " +
+        "{kind:'condition',check,target,expect}.",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: [...BLOCKED_REF_KINDS] },
+          id: { type: "string", description: "focus, job or proposal id." },
+          note: { type: "string", description: "What you are waiting for from the user (kind user)." },
+          name: { type: "string", description: "Signal name (kind signal)." },
+          until: { type: "string", description: "ISO timestamp the signal is due at (kind signal)." },
+          check: {
+            type: "string",
+            enum: ["signal", "file", "http", "command"],
+            description:
+              "How a condition is settled (kind condition): a pushed signal, an existing file, an HTTP GET, " +
+              "or a whitelisted command that exits 0.",
+          },
+          target: {
+            type: "string",
+            description: "Signal name, file path, URL, or command line (kind condition).",
+          },
+          expect: {
+            type: "string",
+            description:
+              "Optional expectation: a file content regex, an HTTP status/JSON field/regex, or nothing (kind condition).",
+          },
+        },
+        required: ["kind"],
+        additionalProperties: false,
+      },
+    },
+    clear_blocked_by: {
+      type: "boolean",
+      description:
+        "Set true to drop every blocked_by entry. Needs non-empty evidence: what unblocked the item.",
+    },
+    dispatch_kind: {
+      type: "string",
+      enum: [...FOCUS_DISPATCH_KINDS],
+      description:
+        "How the scheduler should dispatch this item: delegate for a read-only or manual-merge item, " +
+        "self-edit for a code change. Defaults to what the text declares.",
+    },
+    kind: {
+      type: "string",
+      enum: [...FOCUS_KINDS],
+      description:
+        "goal marks a parent container that converges on its children and is never dispatched while one of " +
+        "them is unsettled. task marks an ordinary unit of work.",
+    },
+    schedule: {
+      type: "string",
+      description:
+        "Repeat this item: a 5-field cron in UTC ('0 9 * * 1'), @hourly/@daily/@weekly, or 'every 30m'.",
+    },
+    clear_schedule: {
+      type: "boolean",
+      description: "Set true to drop the schedule so a done item stays done.",
+    },
+    repo: {
+      type: "string",
+      description: "The repository this item belongs to. Stored as-is and shown with the item.",
+    },
+    plan: {
+      type: "array",
+      description: "The stages this work goes through, in order: at most 8 entries of {id,title}. Ids are [a-z0-9-]{1,24}.",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          title: { type: "string", description: "What happens in this stage, at most 40 characters." },
+        },
+        required: ["id", "title"],
+        additionalProperties: false,
+      },
+    },
+    stage: { type: "string", description: "The plan stage you are on now: one of the plan ids." },
+    checkpoint: { type: "string", description: "Where to pick up next, at most 200 characters." },
+    clear_plan: { type: "boolean", description: "Set true to drop the plan, its stage and its checkpoint." },
+  },
+)
 
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
   return {
     name: MEMORY_TOOL.focusSet,
     description: FOCUS_SET_DESCRIPTION,
-    parameters: schema(
-      {
-        text: { type: "string", description: "The item's text: what the work is, and the body the panel shows under the title. Required when creating a new item." },
-        title: {
-          type: "string",
-          description:
-            "One short line naming the item, drawn above `text` in the panel. Required when creating a new item; " +
-            "on an update leave it out and the item keeps the title it has.",
-        },
-        id: { type: "string", description: "Id of an existing item to update. Updating is all it does: to open a new item call focus_set without an id and name it with a `key`." },
-        key: {
-          type: "string",
-          description:
-            "A stable short name for this piece of work: the same key means the same item, so a repeat call lands on " +
-            "the item that already exists instead of opening a second one. One live key per parent.",
-        },
-        state: {
-          type: "string",
-          enum: [...FOCUS_STATES],
-          description:
-            "open | doing | blocked | review | done | dropped. Defaults to open when creating.",
-        },
-        evidence: {
-          type: "array",
-          description:
-            "Concrete proof the item is really done or under way (commands, files, results). A bare job id or " +
-            "proposal id is stored as a {kind:'job'|'proposal',id} reference.",
-          items: {
-            anyOf: [
-              { type: "string" },
-              {
-                type: "object",
-                properties: {
-                  kind: { type: "string", enum: ["job", "proposal"] },
-                  id: { type: "string" },
-                },
-                required: ["kind", "id"],
-                additionalProperties: false,
-              },
-            ],
-          },
-        },
-        parent: {
-          type: "string",
-          description:
-            "Id of the focus this item follows up on. The parent must already exist and must not lead back here.",
-        },
-        accept: { type: "string", description: "How you will know the item is finished." },
-        why: { type: "string", description: "What is blocking the item." },
-        reason: { type: "string", description: "Why the item was abandoned." },
-        blocked_by: {
-          type: "array",
-          description:
-            "What the item is waiting on. Each entry is {kind:'focus',id}, {kind:'job',id}, " +
-            "{kind:'proposal',id}, {kind:'user',note}, {kind:'signal',name,until}, or " +
-            "{kind:'condition',check,target,expect}.",
-          items: {
-            type: "object",
-            properties: {
-              kind: { type: "string", enum: [...BLOCKED_REF_KINDS] },
-              id: { type: "string", description: "focus, job or proposal id." },
-              note: { type: "string", description: "What you are waiting for from the user (kind user)." },
-              name: { type: "string", description: "Signal name (kind signal)." },
-              until: { type: "string", description: "ISO timestamp the signal is due at (kind signal)." },
-              check: {
-                type: "string",
-                enum: ["signal", "file", "http", "command"],
-                description:
-                  "How a condition is settled (kind condition): a pushed signal, an existing file, an HTTP GET, " +
-                  "or a whitelisted command that exits 0.",
-              },
-              target: {
-                type: "string",
-                description: "Signal name, file path, URL, or command line (kind condition).",
-              },
-              expect: {
-                type: "string",
-                description:
-                  "Optional expectation: a file content regex, an HTTP status/JSON field/regex, or nothing (kind condition).",
-              },
-            },
-            required: ["kind"],
-            additionalProperties: false,
-          },
-        },
-        clear_blocked_by: {
-          type: "boolean",
-          description:
-            "Set true to drop every blocked_by entry. Needs non-empty evidence: what unblocked the item.",
-        },
-        dispatch_kind: {
-          type: "string",
-          enum: [...FOCUS_DISPATCH_KINDS],
-          description:
-            "How the scheduler should dispatch this item: delegate for a read-only or manual-merge item, " +
-            "self-edit for a code change. Defaults to what the text declares.",
-        },
-        kind: {
-          type: "string",
-          enum: [...FOCUS_KINDS],
-          description:
-            "goal marks a parent container that converges on its children and is never dispatched while one of " +
-            "them is unsettled. task marks an ordinary unit of work.",
-        },
-        schedule: {
-          type: "string",
-          description:
-            "Repeat this item: a 5-field cron in UTC ('0 9 * * 1'), @hourly/@daily/@weekly, or 'every 30m'.",
-        },
-        clear_schedule: {
-          type: "boolean",
-          description: "Set true to drop the schedule so a done item stays done.",
-        },
-        repo: {
-          type: "string",
-          description: "The repository this item belongs to. Stored as-is and shown with the item.",
-        },
-      },
-      [],
-    ),
+    parameters: FOCUS_SET_PARAMETERS,
     async execute(args): Promise<ToolResult> {
       const db = opts.db
-      if (db === undefined) {
-        return { ok: true, output: "focus_set is unavailable: the memory database is not open" }
-      }
+      if (db === undefined) return { ok: true, output: "focus_set is unavailable: the memory database is not open" }
       const text = typeof args.text === "string" ? args.text.trim() : undefined
       const id = typeof args.id === "string" ? args.id.trim() : undefined
       const key = typeof args.key === "string" ? args.key.trim() : ""
-      if ((text === undefined || text === "") && (id === undefined || id === "")) {
-        return { ok: true, output: "focus_set needs text (to add) or id (to update)" }
-      }
+      if ((text === undefined || text === "") && (id === undefined || id === "")) return { ok: true, output: "focus_set needs text (to add) or id (to update)" }
       const rawState = typeof args.state === "string" ? args.state.trim() : undefined
       if (rawState !== undefined && rawState !== "" && !isFocusState(rawState)) {
         return { ok: true, output: `unknown state "${rawState}": use one of ${FOCUS_STATES.join(", ")}` }
@@ -542,6 +558,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(rawSchedule !== undefined && rawSchedule !== "" ? { schedule: rawSchedule } : {}),
           ...(args.clear_schedule === true ? { clearSchedule: true } : {}),
           ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
+          plan: args.plan, stage: args.stage, checkpoint: args.checkpoint, clearPlan: args.clear_plan === true,
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
@@ -647,6 +664,8 @@ function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
   parts.push(`state=${item.state}`, oneLine(item.text), `age=${focusAgeDays(item.updatedAt, now)}d`)
   if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
   if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
+  const progress = focusProgressSuffix(item).trim()
+  if (progress !== "") parts.push(progress)
   const refs = (item.blockedBy ?? []).map((ref) => focusRefLine(source, ref, now))
   return `${parts.join(" ")}${refs.length === 0 ? "" : ` blocked_by=${refs.join("；")}`}`
 }

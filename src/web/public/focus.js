@@ -6,6 +6,7 @@ import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
+import { focusStageEl, readStages } from "./focus-stage.js"
 
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
@@ -119,6 +120,8 @@ function readFocus(data) {
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
+    const plan = readStages(entry.plan)
+    const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
     items.push({
       id,
       text,
@@ -132,6 +135,8 @@ function readFocus(data) {
       jobs: readFocusJobs(entry.jobs),
       kind,
       schedule,
+      ...(plan.length === 0 ? {} : { plan }),
+      ...(stage === "" ? {} : { stage }),
       ...(progress === null
         ? {}
         : {
@@ -205,7 +210,7 @@ function focusItemEl(item, depth) {
   const running = item.state === "doing"
   const doc = typeof document === "undefined" ? null : document
   const stateEl = createChip({ label: running ? "在跑" : item.state, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : item.state, doc })
-  row.append(dot, body, stateEl)
+  row.append(dot, body, stateEl, focusStageEl(item))
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length > 0) {
     const goal = el("div", "focus-goal")

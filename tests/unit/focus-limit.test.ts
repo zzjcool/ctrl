@@ -168,6 +168,8 @@ const sandboxSource = [
   functionSource("shortJobId"),
   functionSource("shortTask"),
   functionSource("focusJobsEl"),
+  functionSource("focusStageEl"),
+  functionSource("readStages"),
   functionSource("focusItemEl"),
   functionSource("focusChainMoreEl"),
   functionSource("focusChainRows"),

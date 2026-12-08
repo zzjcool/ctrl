@@ -50,7 +50,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/web/public/app.js::bind", 19],
   ["src/engine/sdk-agent.ts::runAgent", 265],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
-  ["src/memory/tools.ts::createFocusSetTool", 202],
   ["tests/e2e/agent.test.ts::test(focus and memories are the panel's two surfaces (MEMORY.m...)", 187],
   ["tests/unit/thinking-block.test.ts::harness", 181],
   ["tests/unit/partial-bubble.test.ts::harness", 176],
@@ -97,8 +96,8 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
 export const GRANDFATHERED_FILE_TOTAL = 28488
-export const GRANDFATHERED_FUNCTION_ENTRIES = 49
-export const GRANDFATHERED_FUNCTION_TOTAL = 7354
+export const GRANDFATHERED_FUNCTION_ENTRIES = 48
+export const GRANDFATHERED_FUNCTION_TOTAL = 7152
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

@@ -10,6 +10,7 @@ import {
   isTerminalFocusState,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import { focusPlanLines } from "../memory/focus-progress.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
@@ -283,7 +284,7 @@ export function focusOutcomeTaskLines(): string[] {
 }
 
 export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [], parent?: FocusItem): string {
-  const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`]
+  const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`, ...focusPlanLines(item)]
   const goal = parent === undefined ? "" : oneLine(parent.text)
   if (goal !== "") lines.push(`所属目标：${goal}`)
   const why = item.why === undefined ? "" : item.why.trim()
