@@ -205,6 +205,8 @@ export interface ToolContext {
 
 export type TruncateMode = "head" | "tail" | "head-tail"
 
+export type ToolExposure = "direct" | "codemode" | "deferred"
+
 export interface ToolSpec {
   name: string
   description: string
@@ -215,6 +217,10 @@ export interface ToolSpec {
 
   hidden?: boolean
   timeoutMs?: number
+
+  exposure?: ToolExposure
+
+  scriptCallable?: boolean
 
   maxOutputChars?: number
 

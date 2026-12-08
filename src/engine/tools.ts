@@ -144,8 +144,26 @@ export function buildTools(opts: BuildToolsOptions = {}): ToolSpec[] {
     .map((tool) => ({ ...tool, hidden: false }))
 }
 
+export const DEFAULT_SCRIPT_CALLABLE_TOOLS = ["read", "grep", "find", "ls", "read_file", "list_dir"]
+
+export function toolExposure(tool: ToolSpec): "direct" | "codemode" | "deferred" {
+  return tool.exposure ?? "direct"
+}
+
+export function isDeclaredToModel(tool: ToolSpec): boolean {
+  return tool.hidden !== true && toolExposure(tool) === "direct"
+}
+
+export function isScriptCallable(tool: ToolSpec): boolean {
+  if (tool.hidden === true) return false
+  const exposure = toolExposure(tool)
+  if (exposure === "codemode" || exposure === "deferred") return true
+  if (tool.scriptCallable !== undefined) return tool.scriptCallable
+  return DEFAULT_SCRIPT_CALLABLE_TOOLS.includes(tool.name)
+}
+
 export function toLlmTools(toolSpecs: ToolSpec[]): LlmToolSpec[] {
-  return toolSpecs.filter((tool) => !tool.hidden).map(({ name, description, parameters }) => ({
+  return toolSpecs.filter(isDeclaredToModel).map(({ name, description, parameters }) => ({
     name,
     description,
     parameters,

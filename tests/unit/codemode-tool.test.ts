@@ -5,13 +5,14 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { executeTool, toLlmTools } from "../../src/engine/tools.ts"
+import { executeTool, isDeclaredToModel, toLlmTools, toolExposure } from "../../src/engine/tools.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import {
   CODEMODE_CPU_CAP_MS,
+  CODEMODE_MAX_CONCURRENT_CALLS,
   CODEMODE_SCRIPT_TIMEOUT_MS,
   CODEMODE_TOOL_NAMES,
   codemodeWasm,
@@ -253,4 +254,100 @@ test("the truncation trailer survives the shared output limit", async () => {
   assert.ok(result.output.length <= 8_400, `the shared limit still bounds it: ${result.output.length}`)
   assert.match(result.output, /\[codemode\] 1 tool result was truncated/, "the warning is at the end, where head-tail keeps it")
   assert.match(result.output, /2000 of 9000 lines/)
+})
+
+test("independent lookups inside one snippet overlap instead of queueing", async () => {
+  let started = 0
+  let open = (): void => {}
+  const bothStarted = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const gate = (name: string): ToolSpec => ({
+    name,
+    description: `${name} waits until its sibling has started`,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      started += 1
+      if (started === 2) open()
+      await Promise.race([bothStarted, new Promise((resolve) => setTimeout(resolve, 2_000))])
+      return { ok: true, output: `${name}-done` }
+    },
+  })
+  const codemode = createCodemodeTool({ tools: [gate("read"), gate("grep")] })
+  const startedAt = Date.now()
+  const result = await codemode.execute(
+    {
+      code:
+        "const both = await Promise.allSettled([tools.read({}), tools.grep({})])\n" +
+        'text(both.map((entry) => entry.value).join(","))',
+    },
+    toolContext(),
+  )
+  const elapsed = Date.now() - startedAt
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output, "read-done,grep-done")
+  assert.equal(started, 2, "both lookups must have started")
+  assert.ok(elapsed < 1_500, `the two lookups must overlap, took ${elapsed}ms`)
+})
+
+test("no more than the concurrency cap of lookups run at once", async () => {
+  let active = 0
+  let peak = 0
+  const slow = (name: string): ToolSpec => ({
+    name,
+    description: `${name} sleeps a little`,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      active -= 1
+      return { ok: true, output: name }
+    },
+  })
+  const names = ["read", "grep", "find", "ls"]
+  const codemode = createCodemodeTool({ tools: names.map(slow) })
+  const calls = names.map((name) => `tools.${name}({})`).join(", ")
+  const result = await codemode.execute(
+    { code: `const all = await Promise.allSettled([${calls}])\ntext(all.length)` },
+    toolContext(),
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output, "4")
+  assert.ok(peak >= 2, `the lookups must overlap, peak was ${peak}`)
+  assert.ok(peak <= CODEMODE_MAX_CONCURRENT_CALLS, `peak concurrency ${peak} must stay under the cap`)
+})
+
+test("exposure decides what a snippet may call and what the model is told", () => {
+  const seen: string[] = []
+  const tools: ToolSpec[] = [
+    { ...stubTool("read", "BODY", seen), scriptCallable: false },
+    { ...stubTool("write_file", "WROTE", seen), scriptCallable: true },
+    { ...stubTool("grep", "HIT", seen), exposure: "codemode" },
+    { ...stubTool("find", "PATH", seen), exposure: "deferred" },
+    { ...stubTool("ls", "ENTRY", seen), hidden: true },
+  ]
+  assert.deepEqual(scriptCallableTools(tools).map((tool) => tool.name), ["write_file", "grep", "find"])
+  assert.deepEqual(tools.filter(isDeclaredToModel).map((tool) => tool.name), ["read", "write_file"])
+  assert.deepEqual(tools.map(toolExposure), ["direct", "direct", "codemode", "deferred", "direct"])
+
+  const codemode = createCodemodeTool({ tools })
+  assert.equal(codemode.description.includes("tools.write_file("), true)
+  assert.equal(codemode.description.includes("tools.grep("), true)
+  assert.equal(codemode.description.includes("tools.find("), false, "a deferred tool stays out of the description")
+  assert.equal(codemode.description.includes("ALL_TOOLS"), true)
+  assert.equal(codemode.description.includes("tools.read("), false, "an opted-out tool is not advertised")
+})
+
+test("a deferred tool is callable and shows up in ALL_TOOLS without being advertised", async () => {
+  const seen: string[] = []
+  const tools: ToolSpec[] = [stubTool("read", "BODY", seen), { ...stubTool("find", "PATH", seen), exposure: "deferred" }]
+  const codemode = createCodemodeTool({ tools })
+  const listed = await codemode.execute({ code: 'text(ALL_TOOLS.map((tool) => tool.name).join(","))' }, toolContext())
+  assert.equal(listed.ok, true, listed.output)
+  assert.equal(listed.output, "read,find")
+  const called = await codemode.execute({ code: 'text(await tools.find({ pattern: "x" }))' }, toolContext())
+  assert.equal(called.ok, true, called.output)
+  assert.equal(called.output, "PATH")
+  assert.deepEqual(seen, ["find"])
 })
