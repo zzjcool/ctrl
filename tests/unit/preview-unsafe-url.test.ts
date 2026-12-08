@@ -158,7 +158,7 @@ test("html refs that resolve elsewhere stay quiet", async () => {
   const result = await tool.execute(
     {
       content:
-        '<img src="blob:https://x/y"><img src="data:image/gif;base64,R0"><a href="/api/preview?path=a.html">a</a><a href="#top">t</a><a href="//cdn.example.com/x.js">c</a>',
+        '<img src="blob:https://x/y"><img src="data:image/gif;base64,R0"><a href="/api/preview?path=a.html">a</a><a href="#top">t</a><a href="//cdn.example.com/x.js">c</a><a href="mailto:someone@例え.jp">m</a><a href="tel:+81-3-1234">p</a><img src="https://例え.jp/logo.png">',
       format: "html",
       name: "quiet-refs",
     },
@@ -166,6 +166,27 @@ test("html refs that resolve elsewhere stay quiet", async () => {
   )
   assert.equal(result.ok, true)
   assert.equal("warnings" in result, false)
+})
+
+test("an absolute html reference that cannot load is reported and the page is still written", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute(
+    {
+      content:
+        '<img src="https://"><a href="http://exa mple.com">a</a><script src="https:/app.js"></script><img src=\'https://"\'>',
+      format: "html",
+      name: "bad-abs",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.warnings, [
+    'absolute html reference "https://" will not load: it is not a well-formed absolute URL, so fix the address or drop the reference',
+    'absolute html reference "http://exa mple.com" will not load: it is not a well-formed absolute URL, so fix the address or drop the reference',
+    'absolute html reference "https:/app.js" will not load: it does not have the http:// or https:// form, so fix the address or drop the reference',
+    'absolute html reference "https://\\"" will not load: no browser can resolve its host name, so fix the address or drop the reference',
+  ])
+  assert.equal(page(previewDir, "bad-abs").includes('<img src="https://">'), true)
 })
 
 test("a dead interface listener keeps ok true but says the open request was not taken", async () => {

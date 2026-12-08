@@ -48,20 +48,29 @@ const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
 const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
 
-function checkUrl(url: string): { href: string } | { reason: string } {
+const QUIET_REF = /^(?:data|blob|mailto|tel):/i
+
+const HTTP_REF = /^https?:/i
+
+type UrlRefusalCode = "scheme" | "syntax" | "host"
+
+type UrlRefusal = { code: UrlRefusalCode; reason: string }
+
+function checkUrl(url: string): { href: string } | UrlRefusal {
   const candidate = url.trim()
   const lower = candidate.toLowerCase()
   if (!SAFE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
-    return { reason: "only http and https are opened, so its markdown text is shown instead" }
+    return { code: "scheme", reason: "only http and https are opened, so its markdown text is shown instead" }
   }
   let parsed: URL
   try {
     parsed = new URL(candidate)
   } catch {
-    return { reason: "it is not a well-formed absolute URL, so its markdown text is shown instead" }
+    return { code: "syntax", reason: "it is not a well-formed absolute URL, so its markdown text is shown instead" }
   }
   if (!HOST_SHAPE.test(parsed.hostname)) {
     return {
+      code: "host",
       reason:
         `its host name ${JSON.stringify(parsed.hostname)} cannot exist, so its markdown text is shown instead: ` +
         "write a plain or internationalised host name",
@@ -109,12 +118,29 @@ function warningsOf(dropped: DroppedUrl[]): string[] {
   return dropped.map((entry) => `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`)
 }
 
-function relativeHtmlRefs(html: string): string[] {
+const HTML_REF_FAULT: Record<UrlRefusalCode, string> = {
+  scheme: "it does not have the http:// or https:// form",
+  syntax: "it is not a well-formed absolute URL",
+  host: "no browser can resolve its host name",
+}
+
+function htmlRefWarnings(html: string): string[] {
   const found: string[] = []
   for (const match of html.matchAll(HTML_REF)) {
     const value = (match[1] ?? match[2] ?? "").trim()
-    if (value === "" || ABSOLUTE_REF.test(value)) continue
-    found.push(value)
+    if (value === "" || QUIET_REF.test(value)) continue
+    if (!ABSOLUTE_REF.test(value)) {
+      found.push(unresolvedRef(value))
+      continue
+    }
+    if (!HTTP_REF.test(value)) continue
+    const checked = checkUrl(value)
+    if ("code" in checked) {
+      found.push(
+        `absolute html reference ${JSON.stringify(value)} will not load: ${HTML_REF_FAULT[checked.code]}, ` +
+          "so fix the address or drop the reference",
+      )
+    }
   }
   return found
 }
@@ -332,7 +358,7 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       const name = `${baseName}.html`
       const rendered = format === "md" ? renderMarkdown(text) : null
       const body = rendered === null ? text : markdownPage(baseName, rendered.html)
-      const warnings = rendered === null ? relativeHtmlRefs(text).map(unresolvedRef) : warningsOf(rendered.dropped)
+      const warnings = rendered === null ? htmlRefWarnings(text) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
         return refused(`the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit`)
