@@ -13,12 +13,12 @@ import {
   readJobLogRaw,
   readJobMeta,
   resolveJobSession,
-  waitForJob,
   writeJobMeta,
 } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { waitForJob } from "../support/job-wait.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 
 const FAKE_PI = `#!/bin/sh
@@ -166,7 +166,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   const tool = toolsFor(runner, home).find((candidate) => candidate.name === "job_continue")
   assert.ok(tool)
 
-  const reply = await tool.execute({ id: parentId, message: "继续修那个 bug", wait: 10_000 }, toolContext(home))
+  const reply = await tool.execute({ id: parentId, message: "继续修那个 bug" }, toolContext(home))
   assert.equal(reply.ok, true, reply.output)
   assert.match(reply.output, /continued .* in the background/)
   assert.match(reply.output, new RegExp(`session: ${newest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))

@@ -504,20 +504,6 @@ export function elapsedMs(meta: JobMeta, now: number = Date.now()): number {
   return span > 0 ? span : 0
 }
 
-export async function waitForJob(
-  agentHome: string,
-  id: string,
-  waitMs: number,
-): Promise<JobView | undefined> {
-  const deadline = Date.now() + Math.max(0, waitMs)
-  let job = readJob(agentHome, id)
-  while (job !== undefined && job.state === "running" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    job = readJob(agentHome, id)
-  }
-  return job
-}
-
 interface MetaCacheEntry {
   key: string
   meta: JobMeta | undefined
