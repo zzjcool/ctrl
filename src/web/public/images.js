@@ -2,14 +2,118 @@ export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"]
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 
-export const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
+export const FILE_MAX_BYTES = 25 * 1024 * 1024
 
-export const MEDIA_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{6}\.(png|jpg|jpeg|webp)$/
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"]
 
-const MARKER_AT = /\[image:([^\[\]\r\n]+)\]/y
+export const TEXT_EXTENSIONS = [
+  "md",
+  "txt",
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "json",
+  "css",
+  "yml",
+  "yaml",
+  "toml",
+  "sh",
+  "sql",
+  "py",
+  "rs",
+  "go",
+  "java",
+  "c",
+  "h",
+  "cpp",
+  "log",
+  "csv",
+]
+
+export const BINARY_EXTENSIONS = ["zip", "gz", "tar", "pdf", "docx", "xlsx", "pptx"]
+
+export const BLOCKED_EXTENSIONS = [
+  "html",
+  "htm",
+  "xhtml",
+  "svg",
+  "php",
+  "phtml",
+  "phar",
+  "exe",
+  "dll",
+  "bat",
+  "cmd",
+  "com",
+  "msi",
+  "jar",
+  "app",
+]
+
+export const EXECUTABLE_EXTENSIONS = ["html", "htm", "svg", "svgz", "xml", "xhtml", "js", "mjs", "cjs"]
+
+export const SERVABLE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...TEXT_EXTENSIONS, ...BINARY_EXTENSIONS, "bin"].filter(
+  (extension) => !BLOCKED_EXTENSIONS.includes(extension) && !EXECUTABLE_EXTENSIONS.includes(extension),
+)
+
+export const ATTACHMENT_MARKER = /\[(image|file):([^\[\]\r\n]*)\]/g
+
+export const ATTACHMENT_ACCEPT = [
+  ...IMAGE_TYPES,
+  ...TEXT_EXTENSIONS.map((extension) => `.${extension}`),
+  ...BINARY_EXTENSIONS.map((extension) => `.${extension}`),
+  ".bin",
+].join(",")
+
+const attachmentSizes = new Map()
+
+export function rememberAttachment(path, bytes) {
+  const size = Number(bytes)
+  if (typeof path !== "string" || !(size > 0)) return
+  attachmentSizes.set(path, size)
+}
+
+export function attachmentBytes(path) {
+  return attachmentSizes.get(String(path))
+}
+
+export const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)
+
+const EXTENSION = /^[a-z0-9]{1,8}$/
+
+const MARKER_AT = new RegExp(ATTACHMENT_MARKER.source, "y")
+const PLACEHOLDER = /^[.．…·]+$/u
 const FENCE_AT = /^ {0,3}(`{3,}|~{3,})/
 const TICK = "`"
 const FENCE_SPACE = " \t\r"
+
+export function bareExtension(name) {
+  const base = String(name ?? "").split(/[\\/]/).pop() || ""
+  const dot = base.lastIndexOf(".")
+  if (dot <= 0 || dot === base.length - 1) return ""
+  const extension = base.slice(dot + 1).trim().toLowerCase()
+  if (!EXTENSION.test(extension)) return ""
+  if (BLOCKED_EXTENSIONS.includes(extension)) return ""
+  return extension
+}
+
+export function attachmentKind(extension) {
+  if (IMAGE_EXTENSIONS.includes(String(extension))) return "image"
+  if (TEXT_EXTENSIONS.includes(String(extension))) return "text"
+  return "binary"
+}
+
+export function fileKind(file) {
+  if (!file) return "binary"
+  const extension = bareExtension(file.name)
+  if (extension !== "") return attachmentKind(extension)
+  return String(file.type || "").startsWith("image/") ? "image" : "binary"
+}
+
+export function attachmentMaxBytes(kind) {
+  return kind === "image" ? IMAGE_MAX_BYTES : FILE_MAX_BYTES
+}
 
 export function mediaName(file) {
   const name = String(file ?? "").split("/").pop() || ""
@@ -19,6 +123,12 @@ export function mediaName(file) {
 export function mediaUrl(file) {
   const name = mediaName(file)
   return name ? `/media/${encodeURIComponent(name)}` : ""
+}
+
+export function imageName(file) {
+  const name = mediaName(file)
+  if (name === "") return ""
+  return attachmentKind(bareExtension(name)) === "image" ? name : ""
 }
 
 function fenceAt(line) {
@@ -73,6 +183,14 @@ function markerAt(source, at) {
   return MARKER_AT.exec(source)
 }
 
+function markerPayload(found) {
+  const whole = found[0]
+  const target = String(found[2] || "").trim()
+  if (target === "") return found[1] === "image" ? null : { whole }
+  if (PLACEHOLDER.test(target)) return { whole }
+  return { target }
+}
+
 export function splitImageMarkers(text) {
   const source = String(text ?? "")
   const images = []
@@ -118,11 +236,13 @@ export function splitImageMarkers(text) {
     if (char === "[") {
       const found = markerAt(source, index)
       if (found !== null) {
-        const target = String(found[1] || "").trim()
-        if (target) images.push(target)
-        kept.push(" ")
-        index += found[0].length
-        continue
+        const marked = markerPayload(found)
+        if (marked !== null) {
+          images.push(marked.target === undefined ? marked.whole : marked.target)
+          kept.push(" ")
+          index += found[0].length
+          continue
+        }
       }
     }
     kept.push(char)

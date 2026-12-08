@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
+import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
 
 export const MEDIA_DIR = "media"
 
@@ -21,24 +22,6 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
 }
-
-export const SERVABLE_EXTENSIONS: readonly string[] = ["png", "jpg", "jpeg", "webp", "bin", "md"]
-
-export const EXECUTABLE_EXTENSIONS: readonly string[] = [
-  "html",
-  "htm",
-  "svg",
-  "svgz",
-  "xml",
-  "xhtml",
-  "js",
-  "mjs",
-  "cjs",
-]
-
-export const FALLBACK_MEDIA_EXTENSION = "bin"
-
-const SAFE_EXTENSION = /^[a-z0-9]{1,8}$/
 
 const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)
 
@@ -68,8 +51,6 @@ export function imageMimeType(file: string): string | undefined {
 
 export function safeMediaExtension(extension: string): string {
   const bare = extension.trim().toLowerCase().replace(/^\.+/, "")
-  if (!SAFE_EXTENSION.test(bare)) return FALLBACK_MEDIA_EXTENSION
-  if (EXECUTABLE_EXTENSIONS.includes(bare)) return FALLBACK_MEDIA_EXTENSION
   return SERVABLE_EXTENSIONS.includes(bare) ? bare : FALLBACK_MEDIA_EXTENSION
 }
 
@@ -77,15 +58,15 @@ export function imageMarker(file: string): string {
   return `[image:${file}]`
 }
 
-function imageStamp(date: Date): string {
+export function mediaStamp(date: Date): string {
   const iso = date.toISOString()
   return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`
 }
 
-function writeMedia(agentHome: string, extension: string, bytes: Buffer, now: Date | undefined): SavedImage {
+export function writeMedia(agentHome: string, extension: string, bytes: Buffer, now: Date | undefined): SavedImage {
   const directory = mediaDir(agentHome)
   mkdirSync(directory, { recursive: true })
-  const id = `${imageStamp(now ?? new Date())}-${randomBytes(3).toString("hex")}`
+  const id = `${mediaStamp(now ?? new Date())}-${randomBytes(3).toString("hex")}`
   const target = path.join(directory, `${id}.${extension}`)
   writeFileSync(target, bytes)
   return { id, path: target, bytes: bytes.byteLength }
@@ -102,18 +83,6 @@ export function saveImage(input: {
   if (input.bytes.byteLength === 0) throw new Error("image body is empty")
   if (input.bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(`image is over the ${MAX_IMAGE_BYTES}-byte limit`)
   const extension = safeMediaExtension(EXTENSION_BY_TYPE[type] as string)
-  return writeMedia(input.agentHome, extension, input.bytes, input.now)
-}
-
-export function saveMediaFile(input: {
-  agentHome: string
-  name: string
-  bytes: Buffer
-  now?: Date
-}): SavedImage {
-  if (input.bytes.byteLength === 0) throw new Error("media body is empty")
-  if (input.bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(`media is over the ${MAX_IMAGE_BYTES}-byte limit`)
-  const extension = safeMediaExtension(path.extname(input.name))
   return writeMedia(input.agentHome, extension, input.bytes, input.now)
 }
 

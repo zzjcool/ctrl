@@ -54,6 +54,7 @@ export const STATE_CHANGING_METHODS: readonly string[] = ["POST", "PUT", "PATCH"
 
 export const RAW_BODY_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/agent/images": ["image/png", "image/jpeg", "image/webp"],
+  "/api/agent/files": ["*/*"],
 }
 
 export function headerValue(message: IncomingMessage, name: string): string | undefined {
@@ -81,7 +82,7 @@ export function bodyContentTypeAllowed(pathname: string, header: string | undefi
   const type = mediaTypeOf(header)
   if (type === JSON_MEDIA_TYPE) return true
   const raw = RAW_BODY_ROUTES[pathname]
-  return raw !== undefined && raw.includes(type)
+  return raw !== undefined && (raw.includes("*/*") || raw.includes(type))
 }
 
 export function originAllowed(

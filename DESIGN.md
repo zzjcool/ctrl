@@ -1160,16 +1160,34 @@ the card still reads the basename, the whole path in `title` and 预览. When ev
 an image the host carries `data-preview-image="1"`; a fence mixing pictures and documents carries it
 not, and its cards preview as documents.
 
-A `[image:<path>]` marker in a message is not a fence, and it renders the same way in a user's
-message and in the assistant's reply: the marker is lifted out of the text and becomes the transcript
-thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and
-opening the original in a new window. A marker the message writes as code is code, not a thumbnail:
-inside a fenced code block or a span of inline code the characters stay exactly as written, because
-that text is what the reader is reading about, and only the marker in the prose around it lifts out.
-The text around it keeps its own presentation (a user line, prose), so the marker itself never shows
-up as characters; the link is named by the file's basename in `aria-label`, and a name the media route
-does not serve, or one the browser cannot decode, falls back to the file-name chip instead of a broken
-icon.
+A message carries attachments as one of two markers, and both render the same way in a user's message
+and in the assistant's reply: a `[image:<path>]` marker is the transcript thumbnail — one
+`GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and opening the original
+in a new window — and a `[file:<path>]` marker is the attachment chip. Both are lifted out of the text
+around them, and that text keeps its own presentation (a user line, prose), so a marker never shows up
+as characters; the link is named by the file's basename in `aria-label`.
+
+A marker is read only in prose. Inside a fenced code block or a span of inline code both markers stay
+exactly as written, because that text is what the reader is reading about: a `[file:...]` example the
+page shows must not turn into a chip of the path it names.
+
+The chip reads the basename at `--text-micro` in `--font-mono` inside the dashed `.user-file` box, with
+the whole path in `title` and no link. The size rides with the chip only when this session was told it
+at upload time (`notes.md · 12 KB`); a size the page does not know is not invented, because the size
+lives in the tab that uploaded the file and not in the marker.
+
+A payload that is empty or only dots and ellipses (`[file:...]`, `[image:…]`) names no attachment, so
+the page paints the error chip instead of a chip named after it: `附件标记无效` on
+`.user-file.is-invalid` in `--fail`, with the marker it could not read in `title`. Any other payload
+the media route does not serve, and any picture the browser cannot decode, is the file-name chip rather
+than a broken icon; an empty `[image:]` stays the plain text it is, since it never named anything.
+
+Uploading reports itself above the field, never over it: a `.composer-progress` band sits inside the
+composer box, above the field, holding a 4px track in `--line` and its `--accent` fill plus the
+percentage and the bytes it has sent of the bytes it holds (`42% · 512 KB / 1.2 MB`); the band is
+`hidden` again the moment the last file is stored or refused. Bytes are the one progress signal the
+browser gives (`XMLHttpRequest.upload`), so the band is a measurement, not an animation, and a refused
+type, an over-limit file and a failed request each answer with the toast, never with silence.
 
 The picture is requested as soon as its row is built, never held back until the reader scrolls to
 it, and the thumbnail reserves its box before the bytes land, so a settled row does not jump when the

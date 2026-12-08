@@ -8,8 +8,8 @@ import {
   mediaPath,
   safeMediaExtension,
   saveImage,
-  saveMediaFile,
 } from "../../src/media/images.ts"
+import { FILE_MAX_BYTES, saveFile } from "../../src/media/files.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -35,7 +35,7 @@ function workspace(): string {
 test("an executable extension is rewritten to bin, keeping the bytes", () => {
   const home = workspace()
   for (const extension of [...EXECUTABLE_EXTENSIONS, ".HTML", ".Svg"]) {
-    const saved = saveMediaFile({ agentHome: home, name: `payload${extension}`, bytes: HTML })
+    const saved = saveFile({ agentHome: home, name: `payload${extension}`, bytes: HTML })
     assert.equal(path.extname(saved.path), ".bin", `${extension} must land as .bin`)
     assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.bin$/)
     assert.equal(saved.id, path.basename(saved.path, ".bin"))
@@ -47,19 +47,20 @@ test("an executable extension is rewritten to bin, keeping the bytes", () => {
 
 test("a safe document extension survives, and an unknown one falls back to bin", () => {
   const home = workspace()
-  const notes = saveMediaFile({ agentHome: home, name: "notes.md", bytes: HTML })
+  const notes = saveFile({ agentHome: home, name: "notes.md", bytes: HTML })
   assert.equal(path.extname(notes.path), ".md")
   assert.equal(mediaPath(home, path.basename(notes.path)), notes.path)
 
-  const plain = saveMediaFile({ agentHome: home, name: "notes", bytes: HTML })
+  const plain = saveFile({ agentHome: home, name: "notes", bytes: HTML })
   assert.equal(path.extname(plain.path), ".bin")
 
-  const nested = saveMediaFile({ agentHome: home, name: "../../etc/thing.exe", bytes: HTML })
+  const nested = saveFile({ agentHome: home, name: "../../etc/thing.exe", bytes: HTML })
   assert.equal(path.extname(nested.path), ".bin")
   assert.equal(path.dirname(nested.path), path.join(home, "media"), "a hostile name cannot pick the directory")
 
-  const archive = saveMediaFile({ agentHome: home, name: "bundle.tar.gz", bytes: HTML })
-  assert.equal(path.extname(archive.path), ".bin")
+  const archive = saveFile({ agentHome: home, name: "bundle.tar.gz", bytes: HTML })
+  assert.equal(path.extname(archive.path), ".gz", "an archive is servable, so it keeps the extension it was uploaded with")
+  assert.equal(mediaPath(home, path.basename(archive.path)), archive.path)
 })
 
 test("the extension decides the type, and every dangerous name maps to bin", () => {
@@ -84,11 +85,15 @@ test("an image upload still lands under its own extension", () => {
   assert.equal(mediaPath(home, path.basename(saved.path)), saved.path)
 })
 
-test("empty and oversized media are refused before anything is written", () => {
+test("empty media is refused, and the stored extension picks the ceiling", () => {
   const home = workspace()
-  assert.throws(() => saveMediaFile({ agentHome: home, name: "empty.md", bytes: Buffer.alloc(0) }), /empty/)
+  assert.throws(() => saveFile({ agentHome: home, name: "empty.md", bytes: Buffer.alloc(0) }), /empty/)
   assert.throws(
-    () => saveMediaFile({ agentHome: home, name: "huge.md", bytes: Buffer.alloc(MAX_IMAGE_BYTES + 1, 1) }),
+    () => saveFile({ agentHome: home, name: "huge.png", bytes: Buffer.alloc(MAX_IMAGE_BYTES + 1, 1) }),
     /over the 5242880-byte limit/,
+  )
+  assert.throws(
+    () => saveFile({ agentHome: home, name: "huge.md", bytes: Buffer.alloc(FILE_MAX_BYTES + 1, 1) }),
+    /over the 26214400-byte limit/,
   )
 })

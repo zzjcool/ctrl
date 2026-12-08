@@ -198,6 +198,7 @@ const PUBLIC_PATHS = new Set([
   "/palettes.css",
   "/ui.css",
   "/composer.css",
+  "/attach.css",
   "/preview.css",
   "/work.css",
   "/sheet.css",

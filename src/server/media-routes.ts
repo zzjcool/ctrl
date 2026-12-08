@@ -1,14 +1,13 @@
 import { readFile, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import path from "node:path"
-import { IMAGE_CACHE_CONTROL, imageMimeType, mediaPath } from "../media/images.ts"
+import { mediaContentType, mediaDisposition } from "../media/files.ts"
+import { IMAGE_CACHE_CONTROL, mediaPath } from "../media/images.ts"
 import { sendText } from "./http.ts"
 
 export const MEDIA_PREFIX = "/media/"
 
 export const MEDIA_POLICY = "default-src 'none'; sandbox"
-
-export const MEDIA_ATTACHMENT_TYPE = "application/octet-stream"
 
 const UNSAFE_NAME_CHARS = /[^A-Za-z0-9._-]/g
 
@@ -18,8 +17,7 @@ function headerFileName(file: string): string {
 }
 
 export function contentDisposition(file: string): string {
-  const kind = imageMimeType(file) === undefined ? "attachment" : "inline"
-  return `${kind}; filename="${headerFileName(file)}"`
+  return `${mediaDisposition(file)}; filename="${headerFileName(file)}"`
 }
 
 function applyMediaHeaders(response: ServerResponse): void {
@@ -69,7 +67,7 @@ export async function serveMedia(
     return
   }
   response.writeHead(200, {
-    "content-type": imageMimeType(target) ?? MEDIA_ATTACHMENT_TYPE,
+    "content-type": mediaContentType(target),
     "content-disposition": contentDisposition(target),
     "content-length": body.byteLength,
     "cache-control": IMAGE_CACHE_CONTROL,

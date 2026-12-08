@@ -54,7 +54,7 @@ import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-
 import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
-import { createImageLlm } from "../media/images.ts"
+import { createAttachmentLlm } from "../media/files.ts"
 import { git } from "../selfedit/git.ts"
 import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
@@ -663,8 +663,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...llmOptions,
     wrap: (client, kind) =>
       kind === "compaction"
-        ? createImageLlm(client)
-        : createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
+        ? createAttachmentLlm(client)
+        : createRecordingLlm(createAttachmentLlm(client), { db: () => memory.handle(), kind }),
   })
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")

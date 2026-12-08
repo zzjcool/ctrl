@@ -3,13 +3,14 @@ import { closeWork, openWork, releaseRailWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
-import { IMAGE_MAX_BYTES, isImageType, mediaName, mediaUrl, splitImageMarkers } from "./images.js"
+import { ATTACHMENT_ACCEPT, attachmentBytes, attachmentMaxBytes, fileKind, rememberAttachment, splitImageMarkers } from "./images.js"
+import { createProgress, uploadAttachment } from "./upload.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -439,7 +440,7 @@ function paintMessage(body, text, paintText) {
   if (parsed.text) paintText(body, parsed.text)
   if (parsed.images.length > 0) {
     const strip = el("div", "user-images")
-    for (const file of parsed.images) strip.appendChild(imageThumb(file))
+    for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file)))
     body.appendChild(strip)
   }
   return Boolean(parsed.text) || parsed.images.length > 0
@@ -1702,48 +1703,30 @@ function insertSnippet(snippet) {
   input.focus()
 }
 
-async function uploadImage(file) {
-  const response = await fetch(UPLOAD_API, {
-    method: "POST",
-    headers: { "content-type": String(file.type || "") },
-    body: file,
-  })
-  const raw = await response.text()
-  let data = null
-  if (raw) {
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      data = null
-    }
-  }
-  if (!response.ok) {
-    const message = data && typeof data.error === "string" ? data.error : `HTTP ${response.status}`
-    const error = new Error(message)
-    error.status = response.status
-    throw error
-  }
-  if (!data || typeof data.path !== "string") throw new Error("上传没有返回路径")
-  return data
+function attachProgress() {
+  return createProgress({ box: els.composerProgress, bar: els.composerProgressBar, text: els.composerProgressText })
 }
 
 async function attachFiles(list) {
-  const files = Array.from(list || []).filter((file) => file && isImageType(file.type))
-  if (files.length === 0) {
-    toast("只支持 PNG / JPEG / WebP 图片")
-    return
-  }
+  const files = Array.from(list || []).filter((file) => file && typeof file === "object")
+  if (files.length === 0) return
   els.composer.classList.add("is-attaching")
+  const progress = attachProgress()
   for (const file of files) {
-    if (Number(file.size) > IMAGE_MAX_BYTES) {
-      toast(`${file.name || "图片"} 超过 5 MB`)
+    const limit = attachmentMaxBytes(fileKind(file))
+    if (Number(file.size) > limit) {
+      toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，没有上传`)
       continue
     }
+    progress.begin(file.name)
     try {
-      const saved = await uploadImage(file)
-      insertSnippet(`[image:${saved.path}]`)
+      const saved = await uploadAttachment(file, progress.feed)
+      rememberAttachment(saved.path, saved.bytes)
+      insertSnippet(saved.kind === "image" ? `[image:${saved.path}]` : `[file:${saved.path}]`)
     } catch (error) {
       toast(`上传失败：${messageOf(error)}`)
+    } finally {
+      progress.end()
     }
   }
   els.composer.classList.remove("is-attaching")
@@ -1758,7 +1741,7 @@ function pastedImages(data) {
   }
   if (data.items) {
     for (const item of data.items) {
-      if (item && item.kind === "file" && String(item.type || "").startsWith("image/")) {
+      if (item && item.kind === "file") {
         const file = item.getAsFile ? item.getAsFile() : null
         if (file) files.push(file)
       }
@@ -1772,7 +1755,7 @@ function droppedImages(event) {
   const files = []
   if (!data || !data.files) return files
   for (const file of data.files) {
-    if (file && isImageType(file.type)) files.push(file)
+    if (file) files.push(file)
   }
   return files
 }
@@ -2146,10 +2129,10 @@ function bind() {
   els.input.addEventListener("input", autosize)
 
   els.input.addEventListener("paste", (event) => {
-    const images = pastedImages(event.clipboardData).filter((file) => isImageType(file.type))
-    if (images.length === 0) return
+    const files = pastedImages(event.clipboardData)
+    if (files.length === 0) return
     event.preventDefault()
-    void attachFiles(images)
+    void attachFiles(files)
   })
 
   els.attach.addEventListener("click", () => {
@@ -2176,12 +2159,12 @@ function bind() {
     const carriesFiles = Boolean(data && Array.from(data.types || []).includes("Files"))
     if (!carriesFiles) return
     event.preventDefault()
-    const images = droppedImages(event)
-    if (images.length === 0) {
-      toast("只支持 PNG / JPEG / WebP 图片")
+    const files = droppedImages(event)
+    if (files.length === 0) {
+      toast("拖进来的东西没有文件")
       return
     }
-    void attachFiles(images)
+    void attachFiles(files)
   })
   els.input.addEventListener("keydown", composerKey)
 
@@ -2412,6 +2395,7 @@ async function boot() {
     if (!iconName) continue
     host.outerHTML = iconMarkup(iconName)
   }
+  if (els.file) els.file.accept = ATTACHMENT_ACCEPT
   bind()
   mountBootSkeleton()
   window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)

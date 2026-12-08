@@ -93,10 +93,10 @@ test("an image keeps its real type and opens inline", async () => {
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), PNG_1X1)
 })
 
-test("a non-image is an octet-stream attachment, never executable content", async () => {
+test("a stored document is a plain-text attachment, never executable content", async () => {
   const response = await get(`/media/${MARKDOWN_NAME}`)
   assert.equal(response.status, 200)
-  assert.equal(response.headers.get("content-type"), "application/octet-stream")
+  assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8")
   assert.equal(response.headers.get("content-disposition"), `attachment; filename="${MARKDOWN_NAME}"`)
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), MARKDOWN)
 })
