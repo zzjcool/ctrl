@@ -37,7 +37,21 @@
     overflow: hidden;
     justify-content: flex-start;
     max-width: 120px;
-    transition: min-width var(--motion-base) ease, max-width var(--motion-base) ease, padding var(--motion-base) ease, background var(--motion-fast) ease, transform var(--motion-fast) ease;
+    transition:
+      min-width var(--composer-morph-desk-name) ease var(--composer-morph-none),
+      max-width var(--composer-morph-desk-name) ease var(--composer-morph-none),
+      padding var(--composer-morph-desk-name) ease var(--composer-morph-none),
+      background var(--motion-fast) ease var(--composer-morph-none),
+      transform var(--motion-fast) ease var(--composer-morph-none);
+  }
+
+  .composer.is-expanded .btn-send {
+    transition:
+      min-width var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      max-width var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      padding var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      background var(--motion-fast) ease var(--composer-morph-none),
+      transform var(--motion-fast) ease var(--composer-morph-none);
   }
 }
 
