@@ -2,6 +2,7 @@ import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
+import { createOverlay, escapeTaken } from "./overlay.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
@@ -48,6 +49,9 @@ let previewFile = ""
 let previewImages = []
 let previewSeq = 0
 let previewObserver = null
+let previewOverlay = null
+let previewOverlayDoc = null
+let previewReturn = null
 
 function previewWindow() {
   return typeof window === "undefined" ? null : window
@@ -60,6 +64,19 @@ function previewDocument() {
 
 function previewElement(doc, id) {
   return doc && typeof doc.getElementById === "function" ? (doc.getElementById(id) ?? null) : null
+}
+
+function previewOverlayFor(doc) {
+  if (previewOverlay !== null && previewOverlayDoc === doc) return previewOverlay
+  previewOverlayDoc = doc
+  previewOverlay = createOverlay({
+    doc,
+    surface: () => previewElement(doc, PREVIEW_PANEL),
+    closeDelay: PREVIEW_SLIDE_MS,
+    returnFocusTo: () => previewReturn,
+    onClose: () => previewRepaint(doc),
+  })
+  return previewOverlay
 }
 
 function previewStage(doc) {
@@ -376,7 +393,9 @@ export function openPreview(file, trigger) {
   const page = previewPage(doc)
   if (page) page.classList.add(PREVIEW_SPLIT_CLASS)
   previewMaxApply(stage, doc, previewMaxStored(doc, path))
+  previewReturn = trigger ?? null
   panel.hidden = false
+  previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
   if (label) label.textContent = previewName(path)
@@ -410,10 +429,22 @@ export function closePreview() {
   previewFile = ""
   previewImages = []
   previewStopWatch()
+  const trigger = previewTrigger
+  previewTrigger = null
+  previewReturn = trigger ?? null
+  if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
+  if (previewOverlayFor(doc).close()) return trigger
+  previewRepaint(doc)
+  if (trigger && typeof trigger.focus === "function") trigger.focus()
+  if (panel) previewHideSoon(doc, panel, seq)
+  return trigger
+}
+
+function previewRepaint(doc) {
+  const panel = previewElement(doc, PREVIEW_PANEL)
   if (panel) {
     panel.classList.remove(PREVIEW_OPEN_CLASS)
     panel.classList.remove("is-max")
-    previewHideSoon(doc, panel, seq)
     panel.setAttribute("aria-hidden", "true")
   }
   const stage = previewStage(doc)
@@ -424,11 +455,8 @@ export function closePreview() {
   previewMaxPaint(doc, false)
   const body = previewElement(doc, PREVIEW_BODY)
   if (body && typeof body.replaceChildren === "function") body.replaceChildren()
-  const trigger = previewTrigger
-  previewTrigger = null
-  if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
-  if (trigger && typeof trigger.focus === "function") trigger.focus()
-  return trigger
+  previewReturn = null
+  return true
 }
 
 export function previewClick(event) {
@@ -444,6 +472,7 @@ export function previewClick(event) {
 
 export function previewKeydown(event) {
   if (!event || event.key !== "Escape") return false
+  if (escapeTaken(event)) return false
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
   if (!panel || panel.hidden) return false
