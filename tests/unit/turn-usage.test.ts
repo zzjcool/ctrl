@@ -115,12 +115,12 @@ test("a turn publishes step by step and never lowers the reading while the next 
       if (step === 1) {
         onDelta("想", { kind: "thinking" })
         onDelta("first")
-        await pause(6)
+        await pause(60)
         return answer("first", 120, true)
       }
       if (step === 2) {
         onDelta("second")
-        await pause(6)
+        await pause(60)
         return answer("second", 260, true)
       }
       onDelta("third")
@@ -157,7 +157,7 @@ test("a turn publishes step by step and never lowers the reading while the next 
   assert.equal(inFlight?.outputTokens, 380, "the third step's tokens are not counted before it finishes")
   assert.equal(inFlight?.steps, 2)
   assert.ok((inFlight?.generatingMs ?? 0) > 0, "a real stream reports its own window")
-  await pause(20)
+  await pause(60)
   assert.deepEqual(published[1], inFlight, "the reading stands still while the third step generates")
 
   release()
@@ -268,6 +268,89 @@ test("a live rate does not sag while the characters keep arriving", () => {
     assert.ok(rate >= first * 0.7, `a rate of ${rate} tok/s must not sag under ${first * 0.7} while the model is writing`)
   }
   assert.equal(rates[rates.length - 1], first, "the same characters per second read as the same rate at every window")
+})
+
+test("a step that only streamed tool arguments does not rewrite the calibration", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(300)
+  clock = 1000
+  assert.deepEqual(meter.finish({ completionTokens: 150 }), { outputTokens: 150, generatingMs: 1000, steps: 1 })
+
+  clock = 1100
+  meter.delta(50)
+  clock = 2100
+  assert.deepEqual(
+    meter.finish({ completionTokens: 500 }),
+    { outputTokens: 650, generatingMs: 2000, steps: 2 },
+    "50 characters against 500 completion tokens is a step whose tokens are mostly arguments, not text",
+  )
+
+  clock = 2200
+  meter.delta(400)
+  clock = 2500
+  const live = meter.delta(0)
+  assert.equal(live?.live, true)
+  assert.equal(
+    live?.outputTokens,
+    850,
+    "400 characters still read at the 2-to-1 the text step measured, not at the 0.1 the argument step would have set",
+  )
+})
+
+test("the calibration stays between one and eight characters per token", () => {
+  let clock = 0
+  const ceiling = createTurnMeter(() => clock)
+  ceiling.delta(100_000)
+  clock = 1000
+  assert.deepEqual(ceiling.finish({ completionTokens: 1000 }), { outputTokens: 1000, generatingMs: 1000, steps: 1 })
+  clock = 1100
+  ceiling.delta(800)
+  clock = 1400
+  assert.equal(ceiling.delta(0)?.outputTokens, 1100, "100 characters per token is clamped to 8, so 800 characters are 100 tokens")
+
+  const floor = createTurnMeter(() => clock)
+  clock = 5000
+  floor.delta(400)
+  clock = 6000
+  floor.finish({ completionTokens: 400 })
+  clock = 6100
+  floor.delta(200)
+  clock = 6400
+  assert.equal(floor.delta(0)?.outputTokens, 600, "one character per token is the floor, so 200 characters stay 200 tokens")
+})
+
+test("a window shorter than 50ms adds no time, no step and no tokens", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(30)
+  clock = 1000
+  assert.deepEqual(meter.finish({ completionTokens: 90 }), { outputTokens: 90, generatingMs: 1000, steps: 1 })
+
+  clock = 1005
+  meter.delta(30)
+  clock = 1010
+  assert.deepEqual(
+    meter.finish({ completionTokens: 4000 }),
+    { outputTokens: 90, generatingMs: 1000, steps: 1 },
+    "a response buffered into 5ms has no measurable window, so its 4000 tokens are read as 4000 tokens per millisecond",
+  )
+})
+
+test("a window of half a second still counts toward the rate", () => {
+  let clock = 0
+  const meter = createTurnMeter(() => clock)
+  meter.delta(30)
+  clock = 500
+  assert.deepEqual(meter.finish({ completionTokens: 45 }), { outputTokens: 45, generatingMs: 500, steps: 1 })
+  clock = 700
+  meter.delta(30)
+  clock = 1200
+  assert.deepEqual(
+    meter.finish({ completionTokens: 55 }),
+    { outputTokens: 100, generatingMs: 1000, steps: 2 },
+    "two real streams add both of their windows",
+  )
 })
 
 test("a finished step publishes the measurement, not the estimate", () => {
