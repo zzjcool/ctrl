@@ -1,0 +1,210 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { checkArgs } from "../../src/engine/arg-check.ts"
+import { executeTool } from "../../src/engine/tools.ts"
+import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
+import { JobRunner } from "../../src/jobs/runner.ts"
+import { ImageAttachments } from "../../src/media/attachments.ts"
+import { createMemoryIndex } from "../../src/memory/index.ts"
+import type { SelfEditGate } from "../../src/selfedit/gate.ts"
+import { createCodemodeTool } from "../../src/tools/codemode.ts"
+import { createTools } from "../../src/tools/index.ts"
+
+const tool: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    path: { type: "string" },
+    limit: { type: "number" },
+    mode: { type: "string", enum: ["fast", "slow"] },
+    deep: { type: "object", properties: { inner: { type: "string" } } },
+  },
+  required: ["path"],
+  additionalProperties: false,
+}
+
+function context(cwd: string): ToolContext {
+  return { cwd, allowBash: false, timeoutMs: 60_000, maxOutputChars: 8_000 }
+}
+
+test("an unknown key is reported with the keys the schema allows", () => {
+  const warnings = checkArgs(tool, { path: "a.txt", colour: "red" })
+  assert.deepEqual(warnings, ['unknown key "colour" (allowed: path, limit, mode, deep)'])
+})
+
+test("a missing required key is reported", () => {
+  const warnings = checkArgs(tool, { limit: 3 })
+  assert.deepEqual(warnings, ['missing required "path"'])
+})
+
+test("a value of the wrong type is reported with what was expected and what arrived", () => {
+  const warnings = checkArgs(tool, { path: 7 })
+  assert.deepEqual(warnings, ['"path" should be a string, got a number'])
+})
+
+test("a value outside its enum is reported with the allowed values and the actual one", () => {
+  const warnings = checkArgs(tool, { path: "a.txt", mode: "medium" })
+  assert.deepEqual(warnings, ['"mode" must be one of: fast, slow (got "medium")'])
+})
+
+test("a legal argument object produces no warning at all", () => {
+  assert.deepEqual(checkArgs(tool, { path: "a.txt", limit: 2, mode: "fast", deep: { inner: "x" } }), [])
+})
+
+test("an empty or unrecognised parameters shape is silent instead of throwing", () => {
+  assert.deepEqual(checkArgs({}, { anything: 1 }), [])
+  assert.deepEqual(checkArgs({ properties: "nope", required: 5 }, { anything: 1 }), [])
+  assert.deepEqual(checkArgs({ properties: {} }, {}), [])
+  assert.deepEqual(checkArgs({ properties: {} }, { anything: 1 }), [], "a schema that describes nothing cannot call a key unknown")
+  assert.deepEqual(checkArgs(null as unknown as Record<string, unknown>, { a: 1 }), [])
+})
+
+test("only the top level is inspected: a bad nested value stays silent", () => {
+  assert.deepEqual(checkArgs(tool, { path: "a.txt", deep: { inner: 7 } }), [])
+})
+
+test("an integer schema rejects a fraction while a number schema accepts it", () => {
+  const parameters: Record<string, unknown> = {
+    type: "object",
+    properties: { seq: { type: "integer" }, ratio: { type: "number" } },
+    required: [],
+  }
+  assert.deepEqual(checkArgs(parameters, { seq: 1.5, ratio: 1.5 }), ['"seq" should be an integer, got a number'])
+})
+
+test("executeTool turns argument violations into warnings and still runs the tool", async () => {
+  let ran = false
+  const spec: ToolSpec = {
+    name: "lookup",
+    description: "reads a file",
+    parameters: tool as Record<string, unknown>,
+    async execute(args): Promise<{ ok: boolean; output: string }> {
+      ran = true
+      return { ok: true, output: `read ${String(args.path)}` }
+    },
+  }
+  const result = await executeTool(spec, { path: "a.txt", colour: "red" }, context(process.cwd()))
+  assert.equal(ran, true, "phase one warns, it never refuses to run")
+  assert.equal(result.ok, true)
+  assert.equal(result.output, "read a.txt")
+  assert.deepEqual(result.warnings, ['argument check: unknown key "colour" (allowed: path, limit, mode, deep)'])
+})
+
+test("executeTool keeps the tool's own warnings next to the argument check ones", async () => {
+  const spec: ToolSpec = {
+    name: "lookup",
+    description: "reads a file",
+    parameters: tool as Record<string, unknown>,
+    async execute(): Promise<{ ok: boolean; output: string; warnings: string[] }> {
+      return { ok: true, output: "body", warnings: ["lookup says hi"] }
+    },
+  }
+  const result = await executeTool(spec, { limit: 1 }, context(process.cwd()))
+  assert.deepEqual(result.warnings, ['argument check: missing required "path"', "lookup says hi"])
+})
+
+test("codemode reports an argument violation as itself, never as a truncated result", async () => {
+  const read: ToolSpec = {
+    name: "read",
+    description: "reads a file",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    async execute(): Promise<{ ok: boolean; output: string }> {
+      return { ok: true, output: "body" }
+    },
+  }
+  const codemode = createCodemodeTool({ tools: [read] })
+  const result = await executeTool(codemode, { code: 'await tools.read({ file: "a.txt" })' }, context(process.cwd()))
+  assert.match(result.output, /2 argument problems in nested tool calls:/)
+  assert.match(result.output, /argument check: unknown key "file" \(allowed: path\)/)
+  assert.match(result.output, /argument check: missing required "path"/)
+  assert.doesNotMatch(result.output, /truncated/)
+})
+
+function fakeGate(): SelfEditGate {
+  const stub = {
+    start: async () => ({ ok: true, output: "started" }),
+    apply: async () => {
+      throw new Error("unused")
+    },
+    scheduleRestart: () => {},
+  }
+  return stub as unknown as SelfEditGate
+}
+
+function dummyFor(declared: unknown): unknown {
+  const spec = declared as Record<string, unknown>
+  const allowed = spec.enum
+  if (Array.isArray(allowed) && allowed.length > 0) return allowed[0]
+  if (spec.type === "string") return "x"
+  if (spec.type === "number" || spec.type === "integer") return 1
+  if (spec.type === "boolean") return true
+  if (spec.type === "array") return []
+  if (spec.type === "object") return {}
+  return "x"
+}
+
+function validArgs(parameters: Record<string, unknown>): Record<string, unknown> {
+  const properties = parameters.properties as Record<string, Record<string, unknown>>
+  const required = Array.isArray(parameters.required) ? (parameters.required as string[]) : []
+  const args: Record<string, unknown> = {}
+  for (const key of required) args[key] = dummyFor(properties[key])
+  return args
+}
+
+async function registry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-arg-check-"))
+  const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
+  const runner = new JobRunner({ agentHome: home, model: "fake-model", thinking: "max" })
+  const tools = createTools({
+    agentHome: home,
+    runner,
+    memory: index,
+    sessionId: "main",
+    attachments: new ImageAttachments(),
+    selfEdit: fakeGate(),
+    devMode: true,
+  })
+  return {
+    tools,
+    close: () => {
+      index.close()
+      void rm(home, { recursive: true, force: true })
+    },
+  }
+}
+
+test("every registered tool accepts a legal argument object without a warning", async () => {
+  const { tools, close } = await registry()
+  try {
+    assert.ok(tools.length > 20, `the registry is the real one: ${tools.length} tools`)
+    for (const spec of tools) {
+      const args = validArgs(spec.parameters)
+      assert.deepEqual(checkArgs(spec.parameters, args), [], `${spec.name} warned on its own required fields`)
+    }
+  } finally {
+    close()
+  }
+})
+
+test("every registered tool declares required keys it actually describes", async () => {
+  const { tools, close } = await registry()
+  try {
+    const known = new Set(["string", "number", "integer", "boolean", "array", "object", "null"])
+    for (const spec of tools) {
+      const properties = spec.parameters.properties as Record<string, Record<string, unknown>>
+      assert.equal(typeof properties, "object", `${spec.name} has no properties object`)
+      const required = Array.isArray(spec.parameters.required) ? (spec.parameters.required as string[]) : []
+      for (const key of required) {
+        assert.ok(Object.hasOwn(properties, key), `${spec.name} requires ${key} without describing it`)
+      }
+      for (const [key, declared] of Object.entries(properties)) {
+        if (declared.type === undefined) continue
+        assert.ok(known.has(declared.type as string), `${spec.name}.${key} declares an unknown type ${String(declared.type)}`)
+      }
+    }
+  } finally {
+    close()
+  }
+})
