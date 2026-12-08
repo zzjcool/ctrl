@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources, moduleSlice } from "./app-source.ts"
+import { appSources, moduleSlice, moduleText } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -733,8 +733,11 @@ test("the first screen pins the timeline once, after the tail and the job cards 
 })
 
 test("loadTail can be asked to skip its own pin so the first screen only pins once", async () => {
-  const calls = [...appJs.matchAll(/(?<!function )\bloadTail\(([^)]*)\)/g)].map((match) => match[1].trim())
-  assert.deepEqual(calls, ["{ scroll: false }", "{ scroll: false }"], "both callers skip the inner pin so the first screen pins once")
+  const callsIn = (source: string): string[] =>
+    [...source.matchAll(/(?<!function )\bloadTail\(([^)]*)\)/g)].map((match) => match[1].trim())
+  assert.deepEqual(callsIn(appJs), ["{ scroll: false }", "{ scroll: false }"], "no module other than the boot and the standing line's retry may call loadTail, and both must skip the inner pin")
+  assert.deepEqual(callsIn(moduleText("app.js")), ["{ scroll: false }"], "the only caller in app.js is the boot, and it must disable the inner pin")
+  assert.deepEqual(callsIn(moduleText("boot-skeleton.js")), ["{ scroll: false }"], "the only caller in boot-skeleton.js is the standing line's retry, and it too must disable the inner pin")
 
   const off = tailHarness({ timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 } })
   await off.loadTail({ scroll: false })
