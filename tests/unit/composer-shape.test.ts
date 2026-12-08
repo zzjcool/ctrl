@@ -31,7 +31,7 @@ function splitMedia(source: string): { base: string; media: Array<{ query: strin
 
 interface Flight {
   keyframes: Array<Record<string, string>>
-  options: { duration: number; easing: string }
+  options: { duration: number; easing: string; delay?: number }
   cancelled: number
 }
 
@@ -66,6 +66,11 @@ function node(): FakeNode {
   return fake
 }
 
+const MORPH = {
+  desk: { box: 70, travel: 128, name: 122 },
+  phone: { box: 56, travel: 102 },
+}
+
 function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   const form = {
     classes: new Set<string>(),
@@ -97,6 +102,11 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     desktop: () => options.desktop !== false,
     reducedMotion: () => options.reduced === true,
     motionMs: () => 170,
+    morphMs: (kind: string) => {
+      const table: Record<string, number> = options.desktop === false ? MORPH.phone : MORPH.desk
+      const token = table[kind]
+      return token === undefined ? Number.NaN : token
+    },
     watch: (run) => {
       watcher = run
     },
@@ -129,7 +139,7 @@ test("text arriving grows the box from its measured height and lets the controls
   assert.equal(ui.shape.sync(), true)
   assert.equal(ui.form.classList.contains("is-expanded"), true)
   assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "64px" }, { height: "98px" }])
-  assert.deepEqual(ui.box.flights[0]?.options, { duration: 170, easing: "ease" }, "a structural move wears the base register and its curve")
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "ease", delay: 0 }, "the first segment (the box's own height) runs on --composer-morph-desk-box and starts at once")
   assert.deepEqual(ui.attach.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "the image control starts where the line kept it")
   assert.deepEqual(ui.send.flights[0]?.keyframes, [{ transform: "translate(16px, -38px)" }, { transform: "none" }], "the send control moves down and a little left; its width is the stylesheet's business")
   assert.deepEqual(ui.toggles, [false, true])
@@ -171,16 +181,76 @@ test("release cancels every flight in the air", () => {
   assert.equal(ui.send.flights[0]?.cancelled, 1)
 })
 
-test("a reader who asked for less motion, or a screen under the desktop breakpoint, gets the new shape in one step", () => {
-  for (const options of [{ reduced: true }, { desktop: false }]) {
-    const ui = harness(options)
-    ui.shape.sync()
-    ui.input.value = "你"
-    ui.shape.sync()
-    assert.equal(ui.form.classList.contains("is-expanded"), true)
-    assert.deepEqual(ui.box.flights, [])
-    assert.deepEqual(ui.attach.flights, [])
-  }
+test("unfolding starts the box at once and holds the controls until it has made room", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "ease", delay: 0 }, "the box grows on its own segment before anything moves")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "ease", delay: 70 }, "the travel segment starts where the box segment stops")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "ease", delay: 70 }, "the send control travels on the same segment as the image control")
+})
+
+test("folding back sends the controls home first and closes the box last", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "ease", delay: 0 }, "the line's own room is already there, so the controls move at once")
+  assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "ease", delay: 0 })
+  assert.deepEqual(ui.box.flights[1]?.options, { duration: 70, easing: "ease", delay: 250 }, "the label clears first: 128 of travel plus 122 of naming before the box closes")
+})
+
+test("the desktop score runs 70 + 128 + 122 = 320ms in one order", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  const box = ui.box.flights[0]?.options
+  const travel = ui.attach.flights[0]?.options
+  assert.ok(box !== undefined && travel !== undefined, "both segments take off")
+  assert.equal(box.delay, 0, "the box goes first")
+  assert.equal(travel.delay, box.duration, "the controls start exactly where the box stopped")
+  assert.equal(box.duration + travel.duration + MORPH.desk.name, 320, "three ordered segments total 320ms")
+  ui.input.value = ""
+  ui.shape.sync()
+  const back = ui.box.flights[1]?.options
+  assert.ok(back !== undefined)
+  assert.equal(back.delay, MORPH.desk.travel + MORPH.desk.name, "the box waits out the label segment and the travel segment")
+  assert.equal(Number(back.delay) + back.duration, 320, "winding back is the same 320ms, in reverse: 122 + 128 + 70")
+})
+
+test("a reader who asked for less motion gets the new shape in one step", () => {
+  const ui = harness({ reduced: true })
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  assert.equal(ui.form.classList.contains("is-expanded"), true)
+  assert.deepEqual(ui.box.flights, [])
+  assert.deepEqual(ui.attach.flights, [])
+})
+
+test("a phone under the desktop breakpoint flies the two segments it has, on the phone tokens", () => {
+  const ui = harness({ desktop: false })
+  ui.shape.sync()
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  assert.deepEqual(ui.form.classList.contains("is-expanded"), true)
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 56, easing: "ease", delay: 0 }, "the phone's box token is 56, not the desktop's 70")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "ease", delay: 56 }, "the controls travel on the phone's 102 once the box has made room")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "ease", delay: 56 })
+  const opening = ui.attach.flights[0]?.options
+  assert.ok(opening?.delay !== undefined)
+  assert.equal(opening.delay + opening.duration, 158, "the phone's two segments total 158ms, with no label segment to wait for")
+  ui.input.value = ""
+  assert.equal(ui.shape.sync(), true)
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "ease", delay: 0 })
+  assert.deepEqual(ui.box.flights[1]?.options, { duration: 56, easing: "ease", delay: 102 }, "the phone has no label segment, so the box closes at 102 and the score ends at 158")
+  const closing = ui.box.flights[1]?.options
+  assert.ok(closing?.delay !== undefined)
+  assert.equal(closing.delay + closing.duration, 158, "winding back is the same 158ms")
 })
 
 test("a motion token that cannot be read falls back to a plain duration", () => {
@@ -191,7 +261,7 @@ test("a motion token that cannot be read falls back to a plain duration", () => 
   shape.sync()
   input.value = "你"
   shape.sync()
-  assert.deepEqual(box.flights[0]?.options, { duration: 200, easing: "ease" })
+  assert.deepEqual(box.flights[0]?.options, { duration: 200, easing: "ease", delay: 0 })
   shape.release()
 })
 
@@ -255,7 +325,13 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
   const globe = globalThis as { window?: unknown; getComputedStyle?: unknown; MutationObserver?: unknown }
   const before = { window: globe.window, getComputedStyle: globe.getComputedStyle, MutationObserver: globe.MutationObserver }
   globe.window = { matchMedia: () => ({ matches: true }) }
-  globe.getComputedStyle = () => ({ getPropertyValue: () => "170ms" })
+  const tokens: Record<string, string> = {
+    "--motion-base": "170ms",
+    "--composer-morph-desk-box": "70ms",
+    "--composer-morph-desk-travel": "128ms",
+    "--composer-morph-desk-name": "122ms",
+  }
+  globe.getComputedStyle = () => ({ getPropertyValue: (name: string) => tokens[name] ?? "" })
   globe.MutationObserver = class {
     run: () => void
     constructor(run: () => void) {
@@ -272,7 +348,8 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     assert.equal(shape.sync(), true)
     assert.deepEqual(calls, [false, true])
     assert.equal(flights.length, 3, "the mount's desktop gate is the 901px media query, and it is open here")
-    assert.deepEqual(flights[0]?.options, { duration: 170, easing: "ease" }, "the duration is read from the --motion-base token")
+    assert.deepEqual(flights[0]?.options, { duration: 70, easing: "ease", delay: 0 }, "each segment reads its own --composer-morph-* token off the box, not --motion-base")
+    assert.deepEqual(flights[1]?.options, { duration: 128, easing: "ease", delay: 70 }, "the travel segment is the desk travel token and waits out the box segment")
     assert.equal(watchers.length, 1, "the class watcher is installed")
     form.classList.remove("is-dragging")
     input.value = ""
@@ -308,7 +385,9 @@ test("the compact state is one line with the toolbar beside the field at every w
   const wide = media.find((block) => block.query === "(min-width: 621px)")
   assert.ok(wide !== undefined, "composer.css names the desktop register once")
   assert.match(wide.body, /\.composer:not\(\.is-expanded\) \.btn-send \{\s*min-width: 40px;\s*max-width: 40px;/, "the send control rests as the desktop image control's square; the phone keeps the 44px one it already takes")
-  assert.match(wide.body, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition: min-width var\(--motion-base\) ease, max-width var\(--motion-base\) ease, padding var\(--motion-base\) ease/, "the label is clipped by the control and the width is interpolated by the stylesheet, in the base register")
+  assert.match(wide.body, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition:\s*min-width var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\),[^}]*max-width var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\),[^}]*padding var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\)/, "the label is clipped by the control and the width interpolates on the naming segment of the morph register")
+  assert.match(wide.body, /\.composer\.is-expanded \.btn-send \{[^}]*min-width var\(--composer-morph-desk-name\) ease calc\(var\(--composer-morph-desk-box\) \+ var\(--composer-morph-desk-travel\)\)/, "unfolding makes room and travels first, and only then does the label widen")
+  assert.doesNotMatch(wide.body, /--motion-base/, "the width is no longer interpolated on the structural register")
   assert.match(read("src/web/public/styles.css"), /@media \(max-width: 620px\) \{[\s\S]*?\.btn-send \{\s*flex-shrink: 0;\s*white-space: nowrap;\s*width: 44px;\s*min-width: 44px;\s*height: 44px;/, "the phone's resting send is the 44px square its own block declares")
   assert.doesNotMatch(css, /\.btn-send-label[^{]*\{[^}]*display: none/, "the label stays in the control and is clipped, never removed")
   assert.match(css, /@media \(max-width: 900px\) \{\s*\.composer \.btn-send \{\s*transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "below the desktop the control keeps only its hover fade")

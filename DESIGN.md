@@ -442,10 +442,24 @@ text, or an image is dragged over it or is being uploaded into it, the box unfol
 bands: the box grows by the toolbar's height, the image control travels to the band's left end, and
 the send control widens to name itself. A change that lands while the previous one is still flying
 starts from where the box visibly is and is measured against the shape it is flying into, never
-against the height the last flight pinned. That is a structural move, so it wears `--motion-base` (§8.5): the box's height is
-measured and interpolated, the controls travel by transform from where the line kept them, and the
-send control's width and padding interpolate between its two resting sizes. Below 901px the box keeps
-its `transition: none` (§1.1) and the unfold happens in one step, at every width. The resting shape
+against the height the last flight pinned. That is three moves in an order, not one, so it wears the
+morph register (§8.5): the box grows its own height first and stops, the controls then travel by
+transform from where the line kept them, and only then does the send control's width and padding
+interpolate between its two resting sizes. The three cannot share a frame — the controls would fly
+through a box that has not made room for them yet, and a width that changes while the control is
+still travelling reads as one shape smearing into another instead of a control that arrived and then
+named itself. Above 900px that is 70ms of growth, 128ms of travel and 122ms of naming, 320ms in all.
+Folding back runs the same score in reverse: the label clears first (122ms), the controls travel home
+while the room they need is already there (128ms), and the box closes last (70ms), so the line never
+sits in a box that shrank out from under it.
+
+The phone plays the same score with the segments it has: 56ms of growth and 102ms of travel, 158ms
+in all. At 620px and below the send control is its arrow alone (`styles.css`), so there is no label
+to clip and no third segment — that segment does not exist there, it is not skipped. Both widths
+animate because this is one component: the phone field is the same box folded, and a flat fill (§1.1)
+says the box does not float, never that it does not move. Sequencing is what forced a fourth duration
+token instead of `--motion-base`: three ordered segments inside 170ms leaves about 57ms each, too
+short to read as an order, which is worse than the simultaneous move it replaces. The resting shape
 is a state laid over the base rules (`composer.css`, `.is-expanded`), never a rewrite of them.
 
 20 is the one rung added for the phone's bottom sheet (`--radius-sheet`, §1.6). It is not 16 because the sheet is
@@ -563,9 +577,11 @@ its own icon.
 The composer on a phone is a filled field, not an outlined one: `border: 0` and
 `color-mix(in srgb, var(--fg) 5%, var(--bg))`, deepening to 7% on `:focus-within`, with the
 composer's own `border-top` removed so the field sits on the page. The same rule drops the card
-with the corner: no `box-shadow`, no `backdrop-filter`, and no `transition` either, because the two
-properties that transition used to carry — `border-color` and `box-shadow` — are the ones the rule
-just took away, and the corner falls to the panel's 16 in that same breath (§4). §1.1 forbids a
+with the corner: no `box-shadow` and no `backdrop-filter`, because the two properties the box's
+`border-color`/`box-shadow` transition used to carry are the ones the rule just took away, and the
+corner falls to the panel's 16 in that same breath (§4). That transition stays declared with nothing
+left to interpolate; the unfold is not a transition at all but the box's own measured flight (§8.5),
+so a flat fill is a reason not to float, never a reason to arrive in one step. §1.1 forbids a
 container inside a container, and a bordered input inside a bordered composer inside the page is
 exactly that; §1.4 says hierarchy does not come from borders or backgrounds. A 5% mix is one soft
 step of lightness — it marks where to type without drawing a second box and without spending the
@@ -728,9 +744,9 @@ steps down there and nowhere else, and no other `--text-*` token answers a media
 tokens outside this table (`--rail`, `--content-max`) are not type and may. A guard
 test (`tests/unit/design-guard.test.ts`) fails the build when a rule
 outside those blocks writes a raw color, an off-scale font size, an off-grid spacing value, an
-off-scale radius, a gradient, a duration that is not a `--motion-*` token, or a `max-height` that is
-not a `--clamp-*` token or `none`, and it fails when a media query touches a `--text-*` token other
-than `--text-read`, or when `--text-body` stops being 16px in any palette.
+off-scale radius, a gradient, a duration that is not one of §8.5's motion tokens, or a `max-height`
+that is not a `--clamp-*` token or `none`, and it fails when a media query touches a `--text-*` token
+other than `--text-read`, or when `--text-body` stops being 16px in any palette.
 
 A `var(--x)` reference is a claim on one of those three blocks, and a claim nobody honours is a
 defect: an undeclared custom property makes its declaration invalid at computed-value time, so the
@@ -753,6 +769,9 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--weight-regular/medium/semibold/bold` | `400 500 600 700` |
 | `--motion-fast` / `--motion-base` | `120ms` / `170ms` |
 | `--motion-slow` | `240ms` |
+| `--composer-morph-desk-box/travel/name` | `70` / `128` / `122` ms, the three segments of the desktop unfold (§8.5) |
+| `--composer-morph-phone-box/travel` | `56` / `102` ms, the two the phone has |
+| `--composer-morph-none` | `0ms`, the delay a segment starts on when it runs first |
 | `--motion-pulse` | `1.5s` |
 | `--motion-spin` | `900ms` | the run panel's ring, one turn per second of a turn |
 | `--ease-out` | `cubic-bezier(0.2, 0.7, 0.3, 1)` |
@@ -945,22 +964,35 @@ system dark block, and registers no query of its own.
    is changed and the server owns them. Saving repaints in place — no reload, no second control. The
    sidebar carries no theme row: a cycle there could only write the local cache, and the next
    settings load would silently revert it.
-5. Motion has three registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
+5. Motion has four registers, and they are not interchangeable. `--motion-fast` (120ms) is a control
    changing its own state — a hover or focus fade, a chevron turning; nothing changes size.
    `--motion-base` (170ms) is a structural move — a drawer sliding, the rail's track collapsing, a
-   disclosure growing its row track, the composer unfolding from one line into its bands. `--motion-slow` (240ms) is a block arriving in the transcript —
+   disclosure growing its row track. `--motion-slow` (240ms) is a block arriving in the transcript —
    the paragraph a reply starts writing, the list it grows into, the card a fence becomes. A block is
-   a large thing landing on a page that was still, so it takes the longest of the three and it wears
-   `--ease-out`, the curve that decelerates into its resting place; the two control registers keep
+   a large thing landing on a page that was still, so it takes its full 240ms and it wears
+   `--ease-out`, the curve that decelerates into its resting place; the other three keep
    the plain `ease` they had. A panel that arrives in 120ms reads as a glitch and a hover
    fade that takes 170ms reads as lag, so choosing the wrong register is a defect, not a taste.
+   The fourth register is the composer's morph, `--composer-morph-*`, and it is the only one that is
+   a sequence rather than a single curve: 320ms above 900px in three ordered segments, 158ms below in
+   the two the phone has. It exists because the unfold is three different things that have to happen
+   in an order — the box making room, the controls travelling into that room, the send control naming
+   itself — and running them together hides all three: a control that widens while it travels reads
+   as one shape smearing into another, and a control that flies into a box that has not grown yet
+   leaves the frame mid-flight. So each segment has its own token, the delays are those durations
+   summed rather than written out, and the widths run the same score backwards. 320 is not
+   `--motion-base` stretched: three ordered segments inside 170ms leaves about 57ms each, which is
+   past the point where an order is visible at all, so the register is a fourth number instead of a
+   reuse. It governs one move, so a second surface reaching for `--composer-morph-*` is a defect.
    The two older numbers are the ones the client already used: 120 is the small-change constant
    behind the three hover-revealed control fades (§8.1), and 170 is what the drawer and the rail
    move at. The 140ms and 160ms that sat between them had no basis of their own and were folded
    into the nearer register — the two chevrons and the toast onto fast, the thinking disclosure onto
    base. Every duration outside the `prefers-reduced-motion` block is one of these
-   tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms`, and a
-   bare `120ms` anywhere else inside a rule fails `tests/unit/design-guard.test.ts`.
+   tokens; that block is the off switch, so it is the only place that may write `0s` or `1ms` inside
+   a rule, and a bare `120ms` anywhere else inside a rule fails
+   `tests/unit/design-guard.test.ts`. A token block may declare `0ms` — `--composer-morph-none` is the
+   one that does — because a segment that starts immediately still has to be named where it starts.
 
    An arrival plays once, on the frame its block is inserted, and never again — a fade that restarts
    on every repaint of the same block is a flicker, not an arrival. So the animation is gated on the
@@ -1011,9 +1043,11 @@ system dark block, and registers no query of its own.
    The field is one line at both widths until it holds more. The textarea starts at one row, grows
    with its content to two, and then scrolls: `--clamp-composer` is those two lines plus the field's
    own padding, written once in `:root` and read by the same rule at every width, so the phone never
-   opens on a taller field than the desktop and neither end caps at a different number. The height
+   opens on a taller field than the desktop and neither end caps at a different number. That height
    is a structural move (§8.5), so it interpolates at `--motion-base` and settles on `--ease-out`;
-   the reduced-motion block turns that transition off with the rest of them.
+   the reduced-motion block turns that transition off with the rest of them. The box the field sits in
+   folds on the morph register instead, and the only thing the width changes there is how long each
+   segment runs: three of them above 900px, two on the phone, the same order at both.
    The band above the composer now belongs to the jump pill alone: the panel is inside the box, so
    no rule has to hide it while `回到最新` is up, and that `:has` rule is gone with the overlay.
    A reply in progress carries no clock. Its row is a stage, not a moment: the timestamp belongs to

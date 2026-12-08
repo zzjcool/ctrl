@@ -4,6 +4,18 @@ export const COMPOSER_SHAPE_FALLBACK_MS = 200
 
 export const COMPOSER_DESKTOP_QUERY = "(min-width: 901px)"
 
+const MORPH_TOKENS = {
+  desk: {
+    box: "--composer-morph-desk-box",
+    travel: "--composer-morph-desk-travel",
+    name: "--composer-morph-desk-name",
+  },
+  phone: {
+    box: "--composer-morph-phone-box",
+    travel: "--composer-morph-phone-travel",
+  },
+}
+
 export function composerExpanded(input, dragging, attaching) {
   if (dragging === true || attaching === true) return true
   return typeof input.value === "string" && input.value !== ""
@@ -21,11 +33,11 @@ export function createComposerShape(deps) {
       deps.form.classList.contains("is-attaching"),
     )
     if (next === expanded) return false
-    const animate = expanded !== null && deps.desktop() && !deps.reducedMotion()
+    const animate = expanded !== null && !deps.reducedMotion()
     const before = animate ? measure() : null
     expanded = next
     deps.form.classList.toggle("is-expanded", next)
-    if (before !== null) play(before)
+    if (before !== null) play(before, next)
     if (typeof deps.onToggle === "function") deps.onToggle(next)
     return true
   }
@@ -34,13 +46,29 @@ export function createComposerShape(deps) {
     return { height: deps.box.offsetHeight, attach: rect(deps.attach), send: rect(deps.send) }
   }
 
-  function play(before) {
+  function play(before, expandedNow) {
     release()
     const after = measure()
-    const options = { duration: settleMs(), easing: SHAPE_EASING }
-    fly(deps.box, [{ height: `${before.height}px` }, { height: `${after.height}px` }], options)
-    fly(deps.attach, [{ transform: shift(before.attach, after.attach) }, { transform: "none" }], options)
-    fly(deps.send, [{ transform: shift(before.send, after.send) }, { transform: "none" }], options)
+    const boxMs = morphMs("box")
+    const travelMs = morphMs("travel")
+    const nameMs = morphMs("name")
+    const boxDelay = expandedNow ? 0 : travelMs + nameMs
+    const travelDelay = expandedNow ? boxMs : 0
+    fly(
+      deps.box,
+      [{ height: `${before.height}px` }, { height: `${after.height}px` }],
+      { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay },
+    )
+    fly(
+      deps.attach,
+      [{ transform: shift(before.attach, after.attach) }, { transform: "none" }],
+      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay },
+    )
+    fly(
+      deps.send,
+      [{ transform: shift(before.send, after.send) }, { transform: "none" }],
+      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay },
+    )
   }
 
   function fly(node, keyframes, options) {
@@ -49,6 +77,16 @@ export function createComposerShape(deps) {
     flights.add(animation)
     const done = () => flights.delete(animation)
     animation.finished.then(done, done)
+  }
+
+  function morphMs(kind) {
+    if (kind === "name" && !onDesktop()) return 0
+    const token = typeof deps.morphMs === "function" ? deps.morphMs(kind) : Number.NaN
+    return Number.isFinite(token) && token >= 0 ? token : settleMs()
+  }
+
+  function onDesktop() {
+    return typeof deps.desktop === "function" && deps.desktop() === true
   }
 
   function settleMs() {
@@ -67,15 +105,20 @@ export function createComposerShape(deps) {
 export function mountComposerShape(els, reducedMotion, hooks = {}) {
   const media = typeof window !== "undefined" ? window.matchMedia : undefined
   const desktop = typeof media === "function" ? media.call(window, COMPOSER_DESKTOP_QUERY) : null
+  const group = () => (desktop !== null && desktop.matches === true ? "desk" : "phone")
   const shape = createComposerShape({
     form: els.composer,
     box: els.composerBox,
     attach: els.attach,
     send: els.send,
     input: els.input,
-    desktop: () => desktop !== null && desktop.matches === true,
+    desktop: () => group() === "desk",
     reducedMotion,
     motionMs: () => motionTokenMs(els.composerBox, "--motion-base"),
+    morphMs: (kind) => {
+      const token = MORPH_TOKENS[group()][kind]
+      return typeof token === "string" ? motionTokenMs(els.composerBox, token) : Number.NaN
+    },
     watch: (run) => {
       if (typeof MutationObserver !== "function") return
       new MutationObserver(run).observe(els.composer, { attributes: true, attributeFilter: ["class"] })

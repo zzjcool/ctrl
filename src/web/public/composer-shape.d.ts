@@ -3,6 +3,12 @@ export interface ShapeAnimation {
   cancel: () => void
 }
 
+export interface ShapeOptions {
+  duration: number
+  easing: string
+  delay?: number
+}
+
 export interface ShapeRect {
   left: number
   top: number
@@ -11,7 +17,7 @@ export interface ShapeRect {
 export interface ShapeNode {
   offsetHeight: number
   getBoundingClientRect: () => { left: number; top: number }
-  animate?: (keyframes: Record<string, string>[], options: { duration: number; easing: string }) => ShapeAnimation
+  animate?: (keyframes: Record<string, string>[], options: ShapeOptions) => ShapeAnimation
 }
 
 export interface ComposerShapeDeps {
@@ -23,6 +29,7 @@ export interface ComposerShapeDeps {
   desktop: () => boolean
   reducedMotion: () => boolean
   motionMs?: () => number
+  morphMs?: (kind: "box" | "travel" | "name") => number
   watch?: (run: () => void) => void
   onToggle?: (expanded: boolean) => void
 }

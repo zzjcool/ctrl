@@ -83,6 +83,8 @@
   --motion-fast: 120ms;
   --motion-base: 170ms;
   --motion-slow: 240ms;
+  --composer-morph-desk-box: 70ms; --composer-morph-desk-travel: 128ms; --composer-morph-desk-name: 122ms;
+  --composer-morph-phone-box: 56ms; --composer-morph-phone-travel: 102ms; --composer-morph-none: 0ms;
   --motion-pulse: 1.5s;
   --motion-spin: 900ms;
   --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
@@ -3519,7 +3521,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    transition: none;
   }
 
   .run-panel {
