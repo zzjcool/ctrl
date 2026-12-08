@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { oneLine } from "../shared/strings.ts"
 import { focusKeySlug } from "./focus-key.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
 
@@ -250,8 +251,7 @@ export function questionAnswered(db: DatabaseSync, id: string): boolean {
 }
 
 export function questionNote(question: Question): string {
-  const oneLine = question.text.replace(/\s+/gu, " ").trim()
-  return clip(oneLine, QUESTION_NOTE_MAX)
+  return clip(oneLine(question.text), QUESTION_NOTE_MAX)
 }
 
 export function formatAnswerMessage(question: Question, answer: string): string {

@@ -25,6 +25,7 @@ import { listJobRecords } from "../jobs/records.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
 import { timed } from "../shared/slow-op.ts"
+import { clampLimit, oneLine } from "../shared/strings.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
 import { isRecord } from "./events.ts"
@@ -674,7 +675,7 @@ export function isStale(item: FocusItem, now: Date = new Date()): boolean {
 
 export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusItem[] {
   const includeDone = opts.includeDone === true || opts.states !== undefined
-  const limit = opts.limit === "all" ? undefined : clampLimit(opts.limit)
+  const limit = opts.limit === "all" ? undefined : clampLimit(opts.limit, DEFAULT_FOCUS_LIMIT, MAX_FOCUS_LIMIT)
   const rows = timed("focus.list", () =>
     includeDone ? db.prepare("SELECT * FROM focus").all() : db.prepare(UNSETTLED_FOCUS_SQL).all(),
   ) as unknown[]
@@ -913,8 +914,8 @@ export function openQuestionTicket(db: DatabaseSync, question: Question, now: Da
 }
 
 function questionFocusText(text: string): string {
-  const oneLine = oneLineText(text)
-  return oneLine.length <= QUESTION_FOCUS_TEXT_MAX ? oneLine : `${oneLine.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
+  const flat = oneLine(text)
+  return flat.length <= QUESTION_FOCUS_TEXT_MAX ? flat : `${flat.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
 }
 
 export function adoptOrphanQuestionFocus(db: DatabaseSync, now: Date = new Date()): string[] {
@@ -1679,7 +1680,7 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
     item.evidence === undefined || item.evidence.length === 0
       ? "no evidence"
       : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head}${focusKeyNote(item)} ${oneLineText(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}`
+  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}`
 }
 
 function focusKeyNote(item: FocusItem): string {
@@ -1688,7 +1689,7 @@ function focusKeyNote(item: FocusItem): string {
 
 function blockedWhySuffix(item: FocusItem): string {
   if (item.state !== "blocked") return ""
-  const why = oneLineText(item.why ?? "")
+  const why = oneLine(item.why ?? "")
   if (why === "") return ""
   return ` why=${why.length > BLOCKED_WHY_LINE_MAX ? `${why.slice(0, BLOCKED_WHY_LINE_MAX)}…` : why}`
 }
@@ -1704,7 +1705,7 @@ function waitingOnUser(item: FocusItem): string {
   const ref = (item.blockedBy ?? []).find(
     (entry): entry is Extract<BlockedRef, { kind: "user" }> => entry.kind === "user" && entry.id !== undefined,
   )
-  const question = ref === undefined ? "" : oneLineText(ref.note).slice(0, WAITING_QUESTION_MAX)
+  const question = ref === undefined ? "" : oneLine(ref.note).slice(0, WAITING_QUESTION_MAX)
   return question === "" ? "" : ` 等用户回答：${question}`
 }
 
@@ -1722,12 +1723,8 @@ export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptio
   return focusPromptBlockWithIds(db, opts).block
 }
 
-function oneLineText(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
-}
-
 function clipFocusEvidence(value: FocusEvidence): string {
-  const text = oneLineText(evidenceText(value))
+  const text = oneLine(evidenceText(value))
   return text.length > FOCUS_EVIDENCE_MAX_CHARS ? `${text.slice(0, FOCUS_EVIDENCE_MAX_CHARS)}…` : text
 }
 
@@ -1888,12 +1885,5 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(schedule !== undefined ? { schedule } : {}),
     ...(repo !== undefined ? { repo } : {}),
   }
-}
-
-function clampLimit(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.max(1, Math.min(Math.trunc(value), MAX_FOCUS_LIMIT))
-  }
-  return DEFAULT_FOCUS_LIMIT
 }
 

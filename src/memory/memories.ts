@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../shared/slow-op.ts"
+import { clampLimit } from "../shared/strings.ts"
 import { clipChars, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash, normalizeMemoryText, parseTags } from "./memory-text.ts"
@@ -241,7 +242,7 @@ export function getMemory(db: DatabaseSync, id: string): MemoryRow | undefined {
 }
 
 export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): MemoryRow[] {
-  const limit = clampLimit(opts.limit)
+  const limit = clampLimit(opts.limit, DEFAULT_MEMORY_LIMIT, MAX_MEMORY_LIMIT)
   const states = opts.states === undefined ? ACTIVE_MEMORY_STATES : opts.states
   const kind = (opts.kind ?? "").trim()
   const query = normalizeMemoryText(opts.query ?? "")
@@ -521,12 +522,6 @@ function cleanSeqs(seqs: number[] | undefined): number[] {
   const clean = seqs.filter((seq) => Number.isFinite(seq)).map((seq) => Math.trunc(seq))
   if (clean.length === 0) return []
   return [Math.min(...clean), Math.max(...clean)]
-}
-
-function clampLimit(value: unknown): number {
-  const parsed = asNumber(value)
-  if (parsed === undefined) return DEFAULT_MEMORY_LIMIT
-  return Math.max(1, Math.min(Math.trunc(parsed), MAX_MEMORY_LIMIT))
 }
 
 function clamp01(value: unknown, fallback: number): number {

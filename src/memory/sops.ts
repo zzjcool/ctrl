@@ -5,6 +5,7 @@ import { ensureSopsTable } from "./db.ts"
 import { mapRow } from "./memories.ts"
 import type { MemoryRow } from "./memories.ts"
 import { asNumber, asString, nonEmptyString } from "./values.ts"
+import { oneLine } from "../shared/strings.ts"
 
 export const MIN_SOP_IMPORTANCE = 0.85
 
@@ -157,10 +158,6 @@ export function getSop(db: DatabaseSync, id: string): SopRow | undefined {
   ensureSops(db)
   const row = db.prepare("SELECT * FROM sops WHERE id = ?").get(id)
   return row === undefined ? undefined : mapSop(row)
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }
 
 function clip(text: string, max: number): string {

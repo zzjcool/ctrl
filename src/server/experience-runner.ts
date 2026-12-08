@@ -6,6 +6,7 @@ import type { ExperienceRun, ExperienceRunner } from "../selfedit/gate.ts"
 import { errorMessage, runCommand } from "../selfedit/git.ts"
 import type { CommandOptions, CommandResult } from "../selfedit/git.ts"
 import { EXPERIENCE_URL_KEY, readExperienceUrl } from "./auto-apply.ts"
+import { clip } from "../shared/strings.ts"
 
 export type ExperienceCommandRunner = (command: string, args: string[], opts: CommandOptions) => Promise<CommandResult>
 
@@ -71,9 +72,4 @@ function experienceFailing(output: string): number | undefined {
   if (match === null) return undefined
   const value = Number.parseInt(match[1] as string, 10)
   return Number.isFinite(value) ? value : undefined
-}
-
-function clip(text: string, max = 500): string {
-  const flat = text.trim()
-  return flat.length <= max ? flat : flat.slice(0, max)
 }

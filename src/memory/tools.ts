@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { oneLine } from "../shared/strings.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage, clipChars } from "./events.ts"
 import { integerArg } from "./args.ts"
@@ -47,7 +48,7 @@ export function eventKind(type: string): string {
 }
 
 export function renderHit(hit: MemoryHit): string {
-  const body = hit.body.replace(/\s+/g, " ").trim()
+  const body = oneLine(hit.body)
   return `[${formatEventTime(hit.ts)} seq ${hit.seq} ${eventKind(hit.type)}] ${body}`
 }
 
@@ -304,7 +305,7 @@ export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
-  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${item.text.replace(/\s+/g, " ").trim()}`
+  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${oneLine(item.text)}`
 }
 
 function focusTitleNote(item: FocusItem): string {
@@ -654,8 +655,4 @@ function focusRefLine(source: RefSource, ref: BlockedRef, now: Date): string {
   const resolved = resolveRef(source, ref, now.getTime())
   const detail = clipChars(oneLine(resolved.detail), FOCUS_LIST_DETAIL_MAX)
   return `${resolved.kind}:${resolved.id} met=${resolved.met} ${detail}`
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }

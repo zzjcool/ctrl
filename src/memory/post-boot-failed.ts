@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { markMergeReverted } from "./merge-audit.ts"
 import { getProposal, updateProposal } from "./proposals.ts"
 import { errorMessage } from "../selfedit/git.ts"
+import { oneLine } from "../shared/strings.ts"
 
 export const POST_BOOT_MARKER = "post-boot-failed"
 
@@ -213,9 +214,4 @@ function removeMarker(path: string, warn: (message: string) => void): void {
   } catch (error) {
     warn(`could not remove the post-boot failure marker ${path}: ${errorMessage(error)}`)
   }
-}
-
-function oneLine(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length > max ? flat.slice(0, max) : flat
 }

@@ -17,7 +17,7 @@ import {
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
@@ -1378,10 +1378,6 @@ function refPhrase(ref: ResolvedRef): string {
 
 function isTerminal(state: FocusItem["state"]): boolean {
   return isTerminalFocusState(state)
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }
 
 function optionValue(value: number | (() => number) | undefined, fallback: number): number {

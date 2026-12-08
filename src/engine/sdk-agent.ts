@@ -53,7 +53,7 @@ import type {
   ToolResult,
   ToolSpec,
 } from "./types.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, isRecord } from "../shared/strings.ts"
 
 export type SessionSink = Pick<
   Session,
@@ -812,10 +812,6 @@ function relaxSchema(schema: Record<string, unknown>): Record<string, unknown> {
     relaxed[key] = isRecord(value) ? relaxSchema(value) : value
   }
   return relaxed
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 export function latestCompactionSummary(events: SessionEvent[]): string | undefined {

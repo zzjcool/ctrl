@@ -6,7 +6,7 @@ import {
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export const HEARTBEAT_PREFIX = "[ctrl] heartbeat"
 
@@ -47,7 +47,7 @@ export function proposalSummary(
 ): ProposalSummary {
   const createdAt = Date.parse(proposal.createdAt)
   const ageMs = Number.isFinite(createdAt) ? Math.max(0, now - createdAt) : 0
-  const diffstat = proposal.diffstat === undefined ? "" : oneLine(proposal.diffstat)
+  const diffstat = proposal.diffstat === undefined ? "" : oneLine(proposal.diffstat, 200)
   return {
     id: proposal.id,
     ageMs,
@@ -188,11 +188,11 @@ export function heartbeatText(input: {
   const focus = input.focus.slice(0, HEARTBEAT_FOCUS_LINES)
   if (focus.length > 0) {
     lines.push(`open focus (${input.openFocus}):`)
-    for (const text of focus) lines.push(`- ${oneLine(text)}`)
+    for (const text of focus) lines.push(`- ${oneLine(text, 200)}`)
   } else if (input.openFocus > 0) {
     lines.push(`open focus: ${input.openFocus} item(s).`)
   }
-  const stale = (input.staleFocus ?? []).map(oneLine).filter((line) => line !== "")
+  const stale = (input.staleFocus ?? []).map((line) => oneLine(line)).filter((line) => line !== "")
   if (stale.length > 0) {
     lines.push(STALE_FOCUS_INSTRUCTION)
     for (const line of stale) {
@@ -400,10 +400,6 @@ function isoAt(at: number | null): string | null {
 
 function number(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, 200)
 }
 
 function warn(message: string): void {

@@ -1,3 +1,5 @@
+import { isRecord } from "../shared/strings.ts"
+
 export const WAKE_EVIDENCE_CHARS = 1_500
 
 const EVIDENCE_TRUNCATION_MARK = "…(evidence truncated)"
@@ -69,6 +71,3 @@ function contentParts(content: unknown): string[] {
   return parts
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}

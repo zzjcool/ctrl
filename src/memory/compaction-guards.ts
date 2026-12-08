@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { oneLine } from "../shared/strings.ts"
 import { REJECT_EVIDENCE, REJECT_INVENTED, REJECT_VISIBILITY, problem, type CodedProblem } from "./compaction-reject.ts"
 import { isRecord } from "./events.ts"
 import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
@@ -245,8 +246,4 @@ export function evidenceProblems(
   mustPointAt: readonly string[] | undefined,
 ): string[] {
   return evidenceIssues(db, evidence, mustPointAt).map((entry) => entry.text)
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { getIntSetting } from "../settings/settings.ts"
-import { errorMessage, utcStamp } from "../shared/strings.ts"
+import { errorMessage, oneLine, utcStamp } from "../shared/strings.ts"
 import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
@@ -391,7 +391,7 @@ export function writeJobOutcome(
   outcome: { state: JobOutcome["state"]; detail?: string; step?: string; now?: Date },
 ): JobOutcome | undefined {
   if (!isJobId(id)) return undefined
-  const detail = (outcome.detail ?? "").replace(/\s+/gu, " ").trim()
+  const detail = oneLine(outcome.detail ?? "")
   const record: JobOutcome = {
     state: outcome.state,
     detail: detail.length > JOB_OUTCOME_DETAIL_MAX ? `${detail.slice(0, JOB_OUTCOME_DETAIL_MAX)}…` : detail,
