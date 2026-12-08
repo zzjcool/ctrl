@@ -1,6 +1,6 @@
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
-import { WORKER_TASK_CHARS } from "./constants.js"
+import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
 import { toDate, formatDuration } from "./time-format.js"
 
 function shortJobId(id) {
@@ -15,6 +15,29 @@ function shortTask(text) {
   const line = oneLine(text)
   if (!line) return "（没写任务）"
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
+}
+
+function focusItemOf(focusId) {
+  const pool = Array.isArray(state.focus) ? state.focus : []
+  return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === focusId) ?? null
+}
+
+function focusChipText(focusId) {
+  const item = focusItemOf(focusId)
+  if (item === null) return ""
+  return oneLine(typeof item.title === "string" && item.title !== "" ? item.title : item.text)
+}
+
+function focusFullText(focusId) {
+  const item = focusItemOf(focusId)
+  if (item === null) return ""
+  return oneLine(item.text) || oneLine(item.title)
+}
+
+function focusChipLabel(focusId) {
+  const line = focusChipText(focusId)
+  if (line === "") return shortJobId(focusId)
+  return line.length > WORKER_FOCUS_CHARS ? `${line.slice(0, WORKER_FOCUS_CHARS - 1)}…` : line
 }
 
 function jobElapsed(job, now = Date.now()) {
@@ -33,6 +56,8 @@ function startedAtOf(job) {
 }
 
 const WORKER_TICK_MS = 1000
+
+let openFocus = () => {}
 
 let workerTicker = 0
 
@@ -79,7 +104,21 @@ function workerItemEl(job) {
   const stop = el("button", "worker-stop", "停止")
   stop.type = "button"
   stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
-  row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+  const focusId = typeof job.focusId === "string" ? job.focusId.trim() : ""
+  if (focusId === "") {
+    row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+    return row
+  }
+  const chip = el("button", "worker-focus", focusChipLabel(focusId))
+  chip.type = "button"
+  chip.dataset.focusId = focusId
+  chip.title = focusFullText(focusId) || focusId
+  chip.setAttribute("aria-label", `跳到 focus：${chip.title}`)
+  chip.addEventListener("click", (event) => {
+    event.stopPropagation()
+    openFocus(focusId)
+  })
+  row.append(idEl, chip, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
   return row
 }
 
@@ -92,4 +131,8 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
+export { shortJobId, shortTask, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
+
+export function wireWorkers(deps) {
+  ({ openFocus } = deps)
+}

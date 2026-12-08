@@ -53,7 +53,6 @@ async function boot(root: string, workspace: string, llm: ScriptedLlm): Promise<
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxSteps: 4,
     dream: false,
     createLlm: () => llm.client,
   })

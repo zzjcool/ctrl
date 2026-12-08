@@ -8,6 +8,7 @@ import { appSources } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const workStyles = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
 
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -55,34 +56,19 @@ function rules(body: string): Rule[] {
   return parsed
 }
 
-function baseDeclarationsFor(selector: string): string[] {
-  return rules(withoutMediaBlocks(stripComments(styles)))
+function declarationsFor(source: string, selector: string): string[] {
+  return rules(withoutMediaBlocks(stripComments(source)))
     .filter((rule) => rule.selectors.includes(selector))
     .map((rule) => rule.declarations.replace(/\s+/g, " ").trim())
+}
+
+function baseDeclarationsFor(selector: string): string[] {
+  return declarationsFor(styles, selector)
 }
 
 function hasDeclaration(declarations: string[], property: string, value: string): boolean {
   const pattern = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*${value}(?:\\s*;|\\s*$)`)
   return declarations.some((declaration) => pattern.test(declaration))
-}
-
-function tokenValue(name: string): string | undefined {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  return new RegExp(`${escaped}\\s*:\\s*([^;]+)`).exec(styles)?.[1]?.trim()
-}
-
-function resolveTokens(value: string): string {
-  return value.replace(/var\((--[a-z0-9-]+)\)/g, (whole, name: string) => tokenValue(name) ?? whole)
-}
-
-function pxOf(declarations: string[], property: string): number | undefined {
-  for (const declaration of declarations) {
-    const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declaration)
-    if (match?.[1] === undefined) continue
-    const px = /(\d+(?:\.\d+)?)px/.exec(resolveTokens(match[1]))
-    if (px?.[1] !== undefined) return Number(px[1])
-  }
-  return undefined
 }
 
 function functionSource(name: string): string {
@@ -259,17 +245,26 @@ test("the focus text clamps to two lines in css", () => {
   )
 })
 
-test("the focus panel is capped and scrolls inside itself", () => {
+test("the focus page scrolls once, so the list carries no cap of its own", () => {
   const declarations = baseDeclarationsFor(".focus-list")
   assert.ok(declarations.length > 0, ".focus-list has no rule")
-  assert.ok(
-    hasDeclaration(declarations, "overflow-y", "auto"),
-    `the focus list must scroll inside its own box, got: ${declarations.join(" | ")}`,
+  const caps = declarations.flatMap((declaration) =>
+    [...declaration.matchAll(/(?:^|;)\s*(?:max-height|max-block-size)\s*:\s*([^;]+)/g)].map((match) => match[1]?.trim()),
   )
-  const height = pxOf(declarations, "max-height")
-  assert.ok(height !== undefined, `the focus list needs a max-height, got: ${declarations.join(" | ")}`)
-  assert.ok(height >= 160, `a ${height}px cap shows less than a card and a half`)
-  assert.ok(height <= 280, `a ${height}px focus panel is tall enough to push the worker list off the first screen`)
+  assert.ok(
+    caps.every((value) => value === "none"),
+    `the list must carry no cap of its own, got: ${declarations.join(" | ")}`,
+  )
+  assert.ok(
+    declarations.every((declaration) => !/(?:^|;)\s*overflow(?:-y)?\s*:/.test(declaration)),
+    `the list must not scroll inside a box, got: ${declarations.join(" | ")}`,
+  )
+  const page = declarationsFor(workStyles, ".work-body")
+  assert.ok(page.length > 0, ".work-body has no rule")
+  assert.ok(
+    page.some((declaration) => hasDeclaration([declaration], "overflow-y", "auto")),
+    `the page body must own the one scroll, got: ${page.join(" | ")}`,
+  )
 })
 
 test("the focus list stays a grid so its rows keep the 4px rhythm", () => {

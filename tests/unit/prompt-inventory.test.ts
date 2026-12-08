@@ -49,6 +49,14 @@ test("a summary is one line that says when to reach for the tool, not what it is
   }
 })
 
+test("the persona forces one batched snippet instead of one tool call per step", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  assert.match(prompt, /three or more known lookups/u, "the count where batching becomes mandatory is stated")
+  assert.match(prompt, /Promise\.allSettled/u, "the batching mechanism is named")
+  assert.match(prompt, /never one read per step or one grep per step/u, "the serial walk is ruled out in so many words")
+  assert.match(prompt, /every separate call is another round trip through the model/u, "and the cost of ignoring it is stated")
+})
+
 test("the persona describes reach as what the agent holds, never as what it lacks", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   const offender = prompt.match(ABSENCE)

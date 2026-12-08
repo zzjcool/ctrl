@@ -120,7 +120,6 @@ import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
-export const DEFAULT_MAX_STEPS = 12
 
 export function resolveListenHost(host: string | undefined, env: NodeJS.ProcessEnv): string {
   const fromConfig = host?.trim() ?? ""
@@ -146,7 +145,6 @@ export interface ServerConfig {
   host?: string
 
   workspace?: string
-  maxSteps?: number
 
   model?: string
 
@@ -652,9 +650,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     Number.isFinite(config.maxTokens) && (config.maxTokens ?? 0) > 0
       ? Math.floor(config.maxTokens as number)
       : DEFAULT_MAX_TOKENS
-  const maxSteps = Number.isFinite(config.maxSteps) && (config.maxSteps ?? 0) > 0
-    ? Math.floor(config.maxSteps as number)
-    : DEFAULT_MAX_STEPS
   const root = resolveRoot(config.root, env)
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
@@ -716,7 +711,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     agent: agentName,
     agentHome: ensured.home,
     workspace,
-    maxSteps,
     defaultModel,
     allowedHosts: hostNamesAllowed([config.host], env),
     auth,

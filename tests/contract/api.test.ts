@@ -97,7 +97,6 @@ async function startCtrl(opts: {
     workspace: opts.workspace,
     port: 0,
     host: "127.0.0.1",
-    maxSteps: 6,
     dream: false,
     piBin: opts.piBin,
     piProvider: "any-endpoint",

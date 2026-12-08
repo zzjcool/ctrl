@@ -409,7 +409,8 @@ test("a refused or failing apply writes no audit row", async () => {
 
   const conflicted = await tool.execute({ id: "conflict" }, toolContext(repo))
   assert.equal(conflicted.ok, false)
-  assert.match(conflicted.output, /merge of self\/conflict failed/)
+  assert.match(conflicted.output, /merge of self\/conflict failed: \S/)
+  assert.match(conflicted.output, /merge of self\/conflict failed:.*README\.md/)
 
   assert.equal(auditRows(db).length, 0)
   assert.equal(getProposal(db, "conflict")?.status, "open")

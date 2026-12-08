@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { git } from "../selfedit/git.ts"
+import { readMergeAuditEpoch } from "./db.ts"
 import type { ProposalReason } from "./proposals.ts"
 
 export const MERGE_AUDIT_TABLE = "self_merge_audit"
@@ -171,12 +172,16 @@ export async function countMergedWithoutAudit(
   const windowSize = recentWindowSize(opts.recentWindow)
   const audited = auditedShas(db)
   const history = await mergeHistory(repo, base)
+  const epoch = readMergeAuditEpoch(db)
+  const covered = history.filter((entry) => afterEpoch(entry, epoch))
   const auditedMerges = history.filter((entry) => audited.has(entry.sha)).length
-  const window = history.slice(0, windowSize)
+  const window = covered.slice(0, windowSize)
   const windowAudited = window.filter((entry) => audited.has(entry.sha)).length
   const selfEdit = history.filter((entry) => entry.subject.startsWith(MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX))
   const selfEditAudited = selfEdit.filter((entry) => audited.has(entry.sha)).length
-  const selfEditFrame = selfEdit.slice(0, windowSize)
+  const selfEditFrame = covered
+    .filter((entry) => entry.subject.startsWith(MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX))
+    .slice(0, windowSize)
   const selfEditFrameAudited = selfEditFrame.filter((entry) => audited.has(entry.sha)).length
   return {
     totalMerges: history.length,
@@ -226,19 +231,32 @@ function auditedShas(db: DatabaseSync): Set<string> {
 interface MergeHistoryEntry {
   sha: string
   subject: string
+  committedAt: number
+}
+
+function afterEpoch(entry: MergeHistoryEntry, epoch: number | undefined): boolean {
+  if (epoch === undefined) return true
+  if (!Number.isFinite(entry.committedAt)) return true
+  return entry.committedAt >= epoch
 }
 
 async function mergeHistory(repo: string, base: string): Promise<MergeHistoryEntry[]> {
-  const result = await git(repo, ["log", "--merges", "--format=%H %s", base])
+  const result = await git(repo, ["log", "--merges", "--format=%H %ct %s", base])
   if (!result.ok) return []
   const entries: MergeHistoryEntry[] = []
   for (const line of result.stdout.split("\n")) {
     const row = line.trim()
     if (row === "") continue
-    const gap = row.indexOf(" ")
-    const sha = (gap === -1 ? row : row.slice(0, gap)).toLowerCase()
+    const shaGap = row.indexOf(" ")
+    const sha = (shaGap === -1 ? row : row.slice(0, shaGap)).toLowerCase()
     if (sha === "") continue
-    entries.push({ sha, subject: gap === -1 ? "" : row.slice(gap + 1) })
+    const stampGap = shaGap === -1 ? -1 : row.indexOf(" ", shaGap + 1)
+    const stamp = stampGap === -1 ? "" : row.slice(shaGap + 1, stampGap)
+    entries.push({
+      sha,
+      subject: stampGap === -1 ? "" : row.slice(stampGap + 1),
+      committedAt: Number.parseInt(stamp, 10),
+    })
   }
   return entries
 }

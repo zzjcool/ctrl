@@ -9,6 +9,8 @@ import { readCompactionStatus } from "../../src/memory/compaction-status.ts"
 import { element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
+process.env.TZ = "Asia/Shanghai"
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const webDir = path.join(repoRoot, "src/web/public")
 const html = readFileSync(path.join(webDir, "index.html"), "utf8")

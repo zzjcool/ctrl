@@ -362,6 +362,7 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

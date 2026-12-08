@@ -61,6 +61,7 @@ const DESCRIPTION_HEAD =
   "Run one JavaScript snippet that calls this turn's read-only tools, and get back only what the snippet prints. " +
   "Use it when answering needs more than one lookup: read several files in a single shot, filter or count search hits, " +
   "or join a few files and text() the summary. " +
+  "Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls. " +
   "For a single file, call the read tool directly; for a shell command, a test run or an edit, delegate a worker. " +
   "Inside the snippet: tools.<name>(args) runs a read-only tool and resolves to its text output; " +
   "text(value) adds a line to the answer, console.* comes back too, and a returned value comes back when nothing was printed. " +

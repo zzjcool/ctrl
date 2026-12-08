@@ -41,7 +41,6 @@ before(async () => {
     workspace,
     port: 0,
     host: "127.0.0.1",
-    maxSteps: 2,
     dream: false,
     env: { ...process.env, PI_DURABLE_API_KEY: "contract-key", PI_DURABLE_MODEL: "fake-model" },
   })

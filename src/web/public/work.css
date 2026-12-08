@@ -1003,6 +1003,41 @@
   color: var(--fg-faint);
 }
 
+.worker-focus {
+  max-width: 12ch;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.worker-focus:hover {
+  color: var(--fg-body);
+  border-color: var(--accent);
+}
+
+@media (max-width: 919px) {
+  .worker-item {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .worker-focus {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: start;
+    max-width: min(100%, 28ch);
+  }
+}
+
 @media (max-width: 900px) {
   .focus-answered-list {
     padding-right: var(--space-4);

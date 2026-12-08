@@ -125,7 +125,6 @@ function fakeContext(
     agent: "scout",
     agentHome: home,
     workspace: "/w",
-    maxSteps: 6,
     defaultModel: "fake-model",
     tools,
     turns,

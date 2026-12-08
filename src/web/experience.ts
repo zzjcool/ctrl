@@ -1,3 +1,7 @@
+import { existsSync, readdirSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
 export const DEFAULT_WIDTHS = [390, 1280]
 
 export const READY_TIMEOUT_MS = 15_000
@@ -12,7 +16,56 @@ export const ROW_SELECTOR = "#timeline .row"
 
 export const COMPOSER_SELECTOR = "#composer"
 
-export const CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+export const MAC_CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+const CHROME_CANDIDATES = [
+  MAC_CHROME_PATH,
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+]
+
+function cachedChrome(dir: string, locate: (entry: string) => string[]): string | undefined {
+  let entries: string[]
+  try {
+    entries = readdirSync(dir).sort().reverse()
+  } catch {
+    return undefined
+  }
+  for (const entry of entries) {
+    for (const file of locate(join(dir, entry))) {
+      if (existsSync(file)) return file
+    }
+  }
+  return undefined
+}
+
+export function resolveChromePath(env: Record<string, string | undefined> = process.env): string {
+  const override = (env.CTRL_CHROME_PATH ?? "").trim()
+  if (override !== "") return override
+  for (const candidate of CHROME_CANDIDATES) {
+    if (existsSync(candidate)) return candidate
+  }
+  const home = homedir()
+  const puppeteer = cachedChrome(join(home, ".cache", "puppeteer", "chrome"), (entry) => [
+    join(entry, "chrome-linux64", "chrome"),
+    join(entry, "chrome-linux", "chrome"),
+  ])
+  if (puppeteer !== undefined) return puppeteer
+  const playwright = cachedChrome(join(home, ".cache", "ms-playwright"), (entry) => [
+    join(entry, "chrome-linux", "chrome"),
+    join(entry, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+  ])
+  if (playwright !== undefined) return playwright
+  return (
+    cachedChrome(join(home, "Library", "Caches", "ms-playwright"), (entry) => [
+      join(entry, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+    ]) ?? MAC_CHROME_PATH
+  )
+}
+
+export const CHROME_PATH = resolveChromePath()
 
 export interface Box {
   tag: string

@@ -240,7 +240,8 @@ test("a conflicting integration merge refuses with the merge message and removes
     (error: unknown) => {
       assert.ok(error instanceof GateError)
       assert.equal(error.status, 409)
-      assert.match(error.message, /merge of self\/conflict failed/)
+      assert.match(error.message, /merge of self\/conflict failed: \S/)
+      assert.match(error.message, /merge of self\/conflict failed:.*README\.md/)
       return true
     },
   )

@@ -41,7 +41,6 @@ export interface AppContext {
   workspace: string
   repoRoot?: string
   baseBranch?: string
-  maxSteps: number
   defaultModel: string
   jobs: JobRunner
   jobTimeoutMinutes: number

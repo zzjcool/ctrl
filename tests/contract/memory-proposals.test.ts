@@ -81,7 +81,6 @@ before(async () => {
     workspace,
     port: 0,
     host: "127.0.0.1",
-    maxSteps: 2,
     dream: false,
     scheduler: { enabled: false },
     selfEdit: { repoRoot: workspace, verifyCommands: ["true"] },

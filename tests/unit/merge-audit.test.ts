@@ -4,7 +4,14 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import {
+  META_MERGE_AUDIT_EPOCH,
+  memoryDbPath,
+  openMemoryDb,
+  readMergeAuditEpoch,
+  schemaVersion,
+  stampMergeAuditEpoch,
+} from "../../src/memory/db.ts"
 import {
   MERGE_AUDIT_RECENT_WINDOW,
   MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX,
@@ -14,7 +21,7 @@ import {
   mergeAuditFor,
   recordMerge,
 } from "../../src/memory/merge-audit.ts"
-import { git } from "../../src/selfedit/git.ts"
+import { git, hardenedGitArgs, runCommand } from "../../src/selfedit/git.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -36,6 +43,15 @@ async function scratch(prefix: string): Promise<string> {
 
 async function mustGit(repo: string, args: string[]): Promise<string> {
   const result = await git(repo, args)
+  assert.equal(result.ok, true, `git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.stdout
+}
+
+async function mustGitAt(repo: string, args: string[], date: string): Promise<string> {
+  const result = await runCommand("git", hardenedGitArgs(args), {
+    cwd: repo,
+    env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  })
   assert.equal(result.ok, true, `git ${args.join(" ")} failed: ${result.stderr}`)
   return result.stdout
 }
@@ -121,6 +137,35 @@ async function makeMergeHistoryRepo(count: number): Promise<MergeHistoryRepo> {
   return { repo, mergeShas, branches }
 }
 
+async function makeBackdatedMergeRepo(count: number, date: string): Promise<MergeHistoryRepo> {
+  const repo = await scratch("ctrl-merge-audit-backdated-")
+  await mustGitAt(repo, ["init", "-q", "-b", "main"], date)
+  await mustGitAt(repo, ["config", "user.email", "audit@example.com"], date)
+  await mustGitAt(repo, ["config", "user.name", "audit"], date)
+  await mustGitAt(repo, ["config", "commit.gpgsign", "false"], date)
+  await writeFile(path.join(repo, "README.md"), "# repo\n", "utf8")
+  await mustGitAt(repo, ["add", "-A"], date)
+  await mustGitAt(repo, ["commit", "-q", "-m", "init"], date)
+  const mergeShas: string[] = []
+  const branches: string[] = []
+  for (let index = 1; index <= count; index += 1) {
+    const branch = `self/h${index}`
+    await mustGitAt(repo, ["checkout", "-q", "-b", branch, "main"], date)
+    await writeFile(path.join(repo, `h${index}.txt`), `${index}\n`, "utf8")
+    await mustGitAt(repo, ["add", "-A"], date)
+    await mustGitAt(repo, ["commit", "-q", "-m", `work ${index}`], date)
+    await mustGitAt(repo, ["checkout", "-q", "main"], date)
+    await mustGitAt(
+      repo,
+      ["merge", "--no-ff", branch, "-q", "-m", MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + branch],
+      date,
+    )
+    mergeShas.push((await mustGitAt(repo, ["rev-parse", "HEAD"], date)).trim())
+    branches.push(branch)
+  }
+  return { repo, mergeShas, branches }
+}
+
 function auditMerge(db: DatabaseSync, mergedSha: string, branch: string): void {
   recordMerge(db, {
     mergedSha,
@@ -149,6 +194,38 @@ const ZERO_COUNTS = {
 const SHA = "a".repeat(40)
 
 const NOW = "2026-01-01T00:00:00.000Z"
+
+test("opening a database stamps the merge audit ledger epoch exactly once", async () => {
+  const db = await makeDb()
+  const stamped = readMergeAuditEpoch(db)
+  assert.equal(typeof stamped, "number")
+  assert.ok(Math.abs((stamped ?? 0) - Math.floor(Date.now() / 1000)) <= 60)
+  assert.equal(stampMergeAuditEpoch(db, new Date(Date.parse(NOW))), stamped)
+  assert.equal(readMergeAuditEpoch(db), stamped)
+})
+
+test("a ledger that already holds rows stamps its epoch from the earliest audit", async () => {
+  const db = await makeDb()
+  db.prepare("DELETE FROM meta WHERE key = ?").run(META_MERGE_AUDIT_EPOCH)
+  recordMerge(db, {
+    mergedSha: "b".repeat(40),
+    proposalId: "legacy-early",
+    branch: "self/early",
+    mergedBy: "manual",
+    mergedAt: "2026-01-02T03:04:05.000Z",
+  })
+  recordMerge(db, {
+    mergedSha: "c".repeat(40),
+    proposalId: "legacy-late",
+    branch: "self/late",
+    mergedBy: "manual",
+    mergedAt: "2026-02-03T04:05:06.000Z",
+  })
+  assert.equal(readMergeAuditEpoch(db), undefined)
+  const epoch = stampMergeAuditEpoch(db)
+  assert.equal(epoch, Math.floor(Date.parse("2026-01-02T03:04:05.000Z") / 1000))
+  assert.equal(readMergeAuditEpoch(db), epoch)
+})
 
 test("opening a database creates an empty self_merge_audit table", async () => {
   const db = await makeDb()
@@ -520,6 +597,46 @@ test("the self-edit window only judges the newest merges so legacy gaps stop ala
     unaudited: 1,
     coverageRatio: (MERGE_AUDIT_RECENT_WINDOW - 1) / MERGE_AUDIT_RECENT_WINDOW,
   })
+})
+
+test("merges that predate the audit ledger never count as unaudited", async () => {
+  const fixture = await makeBackdatedMergeRepo(3, "2026-01-01T00:00:00.000Z")
+  const db = await makeDb()
+  const inherited = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(inherited.selfEditMerges, 3)
+  assert.equal(inherited.selfEditUnaudited, 3)
+  assert.equal(inherited.unaudited, 3)
+  assert.deepEqual(inherited.selfEditWindow, { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 })
+  assert.deepEqual(inherited.recentWindow, { n: 0, audited: 0, coverageRatio: 0 })
+
+  for (let index = 0; index < fixture.mergeShas.length; index += 1) {
+    auditMerge(db, fixture.mergeShas[index], fixture.branches[index])
+  }
+  const audited = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.equal(audited.selfEditAudited, 3)
+  assert.equal(audited.selfEditUnaudited, 0)
+  assert.deepEqual(audited.selfEditWindow, { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 })
+
+  await mustGit(fixture.repo, ["checkout", "-q", "-b", "self/live", "main"])
+  await writeFile(path.join(fixture.repo, "live.txt"), "live\n", "utf8")
+  await mustGit(fixture.repo, ["add", "-A"])
+  await mustGit(fixture.repo, ["commit", "-q", "-m", "live work"])
+  await mustGit(fixture.repo, ["checkout", "-q", "main"])
+  await mustGit(fixture.repo, [
+    "merge",
+    "--no-ff",
+    "self/live",
+    "-q",
+    "-m",
+    MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX + "self/live",
+  ])
+  const leak = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.deepEqual(leak.selfEditWindow, { n: 1, audited: 0, unaudited: 1, coverageRatio: 0 })
+
+  const liveSha = (await mustGit(fixture.repo, ["rev-parse", "HEAD"])).trim()
+  auditMerge(db, liveSha, "self/live")
+  const cleared = await countMergedWithoutAudit(db, { repo: fixture.repo })
+  assert.deepEqual(cleared.selfEditWindow, { n: 1, audited: 1, unaudited: 0, coverageRatio: 1 })
 })
 
 test("a new unaudited merge drops recentWindow coverage immediately", async () => {
