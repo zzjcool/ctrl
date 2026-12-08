@@ -217,10 +217,11 @@ test("an image dragged over the empty field unfolds it too, through the class wa
 
 test("the app feeds the shape from autosize, which every keystroke and every programmatic edit goes through", () => {
   const app = read("src/web/public/app.js")
-  const autosize = app.slice(app.indexOf("function autosize() {"), app.indexOf("const narrowViewport"))
+  const composer = read("src/web/public/composer.js")
+  const autosize = composer.slice(composer.indexOf("function autosize() {"), composer.indexOf("function updateComposer() {"))
   assert.match(autosize, /composerShape\.sync\(\)/)
   assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion, \{ onToggle: scheduleStickToBottom \}\)/, "the timeline re-sticks to the bottom when the composer changes height")
-  const attach = app.slice(app.indexOf("async function attachFiles(list) {"), app.indexOf("function pastedImages"))
+  const attach = composer.slice(composer.indexOf("async function attachFiles(list) {"), composer.indexOf("function pastedImages"))
   assert.match(attach, /classList\.add\("is-attaching"\)/)
   assert.match(attach, /classList\.remove\("is-attaching"\)/, "released after the last upload, failed or not")
 })

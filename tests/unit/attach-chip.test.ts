@@ -180,7 +180,7 @@ test("the progress band sits above the field and is released when the last uploa
   assert.match(css, /\.user-file\.is-invalid\s*\{[^}]*color: var\(--fail\)/)
   assert.equal(html.indexOf('href="/attach.css"') > html.indexOf('href="/composer.css"'), true, "the sheet loads after the composer rules")
 
-  const app = moduleText("app.js")
+  const app = moduleText("composer.js")
   const attach = app.slice(app.indexOf("async function attachFiles(list) {"), app.indexOf("function pastedImages"))
   assert.match(attach, /progress\.begin\(/)
   assert.match(attach, /progress\.end\(\)/)
