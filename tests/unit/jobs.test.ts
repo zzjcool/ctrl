@@ -1059,7 +1059,7 @@ test("a missing pi binary is refused up front, not turned into a ghost job", asy
   assert.match(onPath.delegate({ task: "not on PATH" }, work).output, /pi binary not found/)
 })
 
-test("the delegate tool waits out a fast worker and returns the finished job", async () => {
+test("the delegate tool returns at once even when the worker is fast", async () => {
   setEnv({ FAKE_PI_SLEEP: "0.2", FAKE_PI_LINES: "1" })
   const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
@@ -1067,8 +1067,8 @@ test("the delegate tool waits out a fast worker and returns the finished job", a
 
   const reply = await delegate?.execute({ task: "只读 quick", wait: 5_000 }, toolContext(work))
   assert.equal(reply?.ok, true, reply?.output)
-  assert.match(reply?.output ?? "", /state: exited/)
-  assert.match(reply?.output ?? "", /exit: 0/)
+  assert.match(reply?.output ?? "", /started job/)
+  assert.match(reply?.output ?? "", /you will be woken/)
 })
 
 test("job_status waits for a running worker instead of returning immediately", async () => {

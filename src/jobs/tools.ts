@@ -44,7 +44,7 @@ export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
 
 export const DELEGATE_WAIT_MS = 0
 
-export const DELEGATE_MAX_WAIT_MS = 15_000
+export const DELEGATE_MAX_WAIT_MS = 0
 
 export const DELEGATE_TIMEOUT_MS = 150_000
 
@@ -328,8 +328,8 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             minimum: 0,
             maximum: DELEGATE_MAX_WAIT_MS,
             description:
-              `Block this many ms (max ${DELEGATE_MAX_WAIT_MS}) for a fast job to finish before returning. ` +
-              `Default ${DELEGATE_WAIT_MS}: return at once with the job id.`,
+              `Always ${DELEGATE_MAX_WAIT_MS}: delegate never blocks, whatever you pass — ` +
+              "the job wakes you with a \"[ctrl] worker <id> finished\" message when it exits.",
           },
           worktree: {
             type: "string",
@@ -511,7 +511,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             type: "integer",
             minimum: 0,
             maximum: DELEGATE_MAX_WAIT_MS,
-            description: `Block this many ms for a fast continuation to finish (max ${DELEGATE_MAX_WAIT_MS}).`,
+            description: `Always ${DELEGATE_MAX_WAIT_MS}: a continuation never blocks — you are woken when it exits.`,
           },
         },
         ["id", "message"],
