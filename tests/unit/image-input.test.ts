@@ -40,6 +40,42 @@ test("a user message is split into its prose and its image paths", () => {
   assert.deepEqual(splitImageMarkers(null), { text: "", images: [] })
 })
 
+test("a marker inside a fenced code block is the code's characters, not an attachment", () => {
+  assert.deepEqual(splitImageMarkers("```\n[image:/a.png]\n```"), { text: "```\n[image:/a.png]\n```", images: [] })
+  assert.deepEqual(splitImageMarkers("```js\n[file:/a.md]\n```"), { text: "```js\n[file:/a.md]\n```", images: [] })
+  assert.deepEqual(splitImageMarkers("~~~\n[image:/a.png]\n~~~"), { text: "~~~\n[image:/a.png]\n~~~", images: [] })
+})
+
+test("a marker inside inline code is the code's characters, not an attachment", () => {
+  assert.deepEqual(splitImageMarkers("写 `[image:/a.png]` 这样"), { text: "写 `[image:/a.png]` 这样", images: [] })
+  assert.deepEqual(splitImageMarkers("看 `[file:/a.md]` 这样"), { text: "看 `[file:/a.md]` 这样", images: [] })
+  assert.deepEqual(splitImageMarkers("``[image:/a.png]``"), { text: "``[image:/a.png]``", images: [] })
+})
+
+test("a marker outside code still becomes a thumbnail", () => {
+  assert.deepEqual(splitImageMarkers("看这个 [image:/a.png] 是什么"), { text: "看这个 是什么", images: ["/a.png"] })
+  assert.deepEqual(splitImageMarkers("```\ncode\n```\n看这个 [image:/a.png]"), {
+    text: "```\ncode\n```\n看这个",
+    images: ["/a.png"],
+  })
+})
+
+test("a marker between two code blocks is still a thumbnail", () => {
+  const text = "```\n[image:/in1.png]\n```\n看 [image:/out.png]\n```\n[image:/in2.png]\n```"
+  assert.deepEqual(splitImageMarkers(text), {
+    text: "```\n[image:/in1.png]\n```\n看\n```\n[image:/in2.png]\n```",
+    images: ["/out.png"],
+  })
+})
+
+test("an unclosed fence swallows the rest of the message", () => {
+  assert.deepEqual(splitImageMarkers("```\n[image:/b.png]"), { text: "```\n[image:/b.png]", images: [] })
+  assert.deepEqual(splitImageMarkers("看 [image:/a.png]\n```\n[image:/b.png]\n没有收尾"), {
+    text: "看\n```\n[image:/b.png]\n没有收尾",
+    images: ["/a.png"],
+  })
+})
+
 test("only a stored media name becomes a thumbnail url", () => {
   assert.equal(mediaName("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.png"), "20240304T050607Z-abcdef.png")
   assert.equal(mediaUrl("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.jpg"), "/media/20240304T050607Z-abcdef.jpg")

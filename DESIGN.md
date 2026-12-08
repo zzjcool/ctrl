@@ -1163,10 +1163,13 @@ not, and its cards preview as documents.
 A `[image:<path>]` marker in a message is not a fence, and it renders the same way in a user's
 message and in the assistant's reply: the marker is lifted out of the text and becomes the transcript
 thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and
-opening the original in a new window. The text around it keeps its own presentation (a user line,
-prose), so the marker itself never shows up as characters; the link is named by the file's basename in
-`aria-label`, and a name the media route does not serve, or one the browser cannot decode, falls back
-to the file-name chip instead of a broken icon.
+opening the original in a new window. A marker the message writes as code is code, not a thumbnail:
+inside a fenced code block or a span of inline code the characters stay exactly as written, because
+that text is what the reader is reading about, and only the marker in the prose around it lifts out.
+The text around it keeps its own presentation (a user line, prose), so the marker itself never shows
+up as characters; the link is named by the file's basename in `aria-label`, and a name the media route
+does not serve, or one the browser cannot decode, falls back to the file-name chip instead of a broken
+icon.
 
 The picture is requested as soon as its row is built, never held back until the reader scrolls to
 it, and the thumbnail reserves its box before the bytes land, so a settled row does not jump when the
