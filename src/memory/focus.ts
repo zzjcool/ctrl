@@ -10,7 +10,7 @@ import {
 import type { Question } from "./questions.ts"
 import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import { focusKeySlug } from "./focus-key.ts"
-import { questionTitle, ticketTitle } from "./focus-title.ts"
+import { dispatchTicketTitle, questionTitle } from "./focus-title.ts"
 import {
   blockedByJson,
   evidenceJson,
@@ -21,8 +21,8 @@ import {
   updateFocusRow,
 } from "./focus-row.ts"
 import type { FocusRowInput } from "./focus-row.ts"
-import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
-import type { JobState } from "../jobs/store.ts"
+import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
+import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
 import { timed } from "../server/slow-op.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
@@ -369,8 +369,8 @@ export const TICKET_TEXT_MAX = 200
 export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
 
 export function ticketText(task: string): string {
-  const line = task.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? ""
-  return line.length > TICKET_TEXT_MAX ? line.slice(0, TICKET_TEXT_MAX) : line
+  const text = task.trim()
+  return text.length > TICKET_TEXT_MAX ? text.slice(0, TICKET_TEXT_MAX) : text
 }
 
 export function backfillTicketId(jobId: string): string {
@@ -417,18 +417,18 @@ function mergeTicketRefs(existing: BlockedRef[] | undefined, incoming: BlockedRe
 export interface OpenTicketInput {
   task: string
   source: DispatchTicketSource
+  title?: string
   id?: string
   key?: string
   now?: Date
 }
 
 export function openDispatchTicket(db: DatabaseSync, input: OpenTicketInput): FocusItem {
-  const text = ticketText(input.task)
   const now = input.now ?? new Date()
   return upsertFocus(db, {
     id: input.id ?? newFocusId(now),
-    text: text === "" ? "派单" : text,
-    title: ticketTitle(input.task),
+    text: ticketText(input.task) || "派单",
+    title: dispatchTicketTitle(input.task, input.title),
     state: "doing",
     source: input.source,
     ...(input.key === undefined ? {} : { key: input.key }),
@@ -612,7 +612,7 @@ export function backfillDispatchTickets(input: {
     const id = backfillTicketId(job.id)
     if (getFocus(db, id) !== undefined) continue
     const ticket = openDispatchTicket(db, {
-      task: job.task,
+      task: withoutDelegatePreamble(job.task, readJobMeta(agentHome, job.id)),
       source: "backfill",
       id,
       key: backfillTicketKey(job.id),

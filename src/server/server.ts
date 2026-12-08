@@ -8,7 +8,7 @@ import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
-import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
+import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
@@ -54,7 +54,7 @@ import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-
 import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
-import { createImageLlm } from "../media/images.ts"
+import { createAttachmentLlm } from "../media/files.ts"
 import { git } from "../selfedit/git.ts"
 import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
@@ -480,7 +480,7 @@ export function createSchedulerDispatch(
         )
         return undefined
       }
-      const reply = wiring.runner.delegate({ task: isolation.task, cwd: isolation.cwd, focusId }, wiring.workspace)
+      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId }, wiring.workspace)
       if (!reply.ok || reply.id === undefined) {
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
@@ -658,8 +658,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...llmOptions,
     wrap: (client, kind) =>
       kind === "compaction"
-        ? createImageLlm(client)
-        : createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
+        ? createAttachmentLlm(client)
+        : createRecordingLlm(createAttachmentLlm(client), { db: () => memory.handle(), kind }),
   })
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")

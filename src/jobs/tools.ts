@@ -9,15 +9,15 @@ import {
   getFocus,
   listFocus,
   openDispatchTicket,
+  upsertFocus,
 } from "../memory/focus.ts"
+import { clipTicketTitle } from "../memory/focus-title.ts"
 import type { FocusItem } from "../memory/focus.ts"
-import { getIntSetting } from "../settings/settings.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
-import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
+import { delegateInWorktree, delegatePromptText, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
-import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import { WORKER_ROLES, isReadOnlyRole, workerRole, type WorkerRole } from "./roles.ts"
 import type { JobRunner } from "./runner.ts"
 import {
@@ -33,18 +33,11 @@ import {
   readJobMeta,
   recordDelegateRefs,
   resolveJobSession,
-  waitForJob,
 } from "./store.ts"
 import { formatJobUsage } from "./usage.ts"
 import { renderStream } from "./stream.ts"
 import { checkDelegateDeclaration } from "./write-guard.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
-
-export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
-
-export const DELEGATE_WAIT_MS = 0
-
-export const DELEGATE_MAX_WAIT_MS = 0
 
 export const DELEGATE_TIMEOUT_MS = 150_000
 
@@ -149,15 +142,32 @@ interface OpenedTicket {
   refused?: string
 }
 
+function askedTitle(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function retitleInheritedTicket(
+  db: DatabaseSync | undefined,
+  agentHome: string,
+  jobId: string,
+  title: string | undefined,
+): void {
+  if (db === undefined || title === undefined) return
+  const focusId = readJobMeta(agentHome, jobId)?.focusId
+  const item = focusId === undefined ? undefined : getFocus(db, focusId)
+  if (item !== undefined) upsertFocus(db, { id: item.id, title: clipTicketTitle(title) })
+}
+
 async function openTicketOrAbandon(
   db: DatabaseSync | undefined,
   attribution: FocusAttribution,
   isolation: DelegateIsolation,
   task: string,
+  title: string | undefined,
 ): Promise<OpenedTicket> {
   if (db === undefined || attribution.focusId !== undefined) return {}
   try {
-    return { ticket: openDispatchTicket(db, { task, source: "chat" }) }
+    return { ticket: openDispatchTicket(db, { task, title, source: "chat" }) }
   } catch (error) {
     const rollback = await abandonDelegate(db, undefined, isolation)
     return { refused: `the ticket for this dispatch could not be opened: ${errorMessage(error)}${rollback}` }
@@ -194,17 +204,6 @@ export function formatExit(job: JobView): string | undefined {
   if (typeof job.signal === "string" && job.signal !== "") return `exit: signal ${job.signal}`
   if (job.state === "killed") return "exit: signal"
   return undefined
-}
-
-function waitMs(value: unknown): number {
-  const requested =
-    typeof value !== "number" || !Number.isFinite(value) ? getIntSetting("jobStatusWaitMs") : Math.floor(value)
-  return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), requested))
-}
-
-function delegateWaitMs(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DELEGATE_WAIT_MS
-  return Math.min(waitMs(value), DELEGATE_MAX_WAIT_MS)
 }
 
 function workerLimitLine(maxWorkers: number): string {
@@ -281,6 +280,21 @@ export function renderJobStatus(
   return `${heading}\n\n${body}${truncation}`
 }
 
+const DELEGATE_TITLE_PARAMETER = {
+  type: "string",
+  description:
+    "The ticket title: one short line naming this job for a human. You decide it when you hand the work out — " +
+    "say what the job does, never where it runs: no path, no worktree, no environment note. " +
+    "Omit it and the title falls back to the task's first line.",
+}
+
+const CONTINUE_TITLE_PARAMETER = {
+  type: "string",
+  description:
+    "The ticket title when the follow-up needs a name of its own: one short line you write, naming the follow-up work. " +
+    "Omit it and the continuation keeps the title the parent job's ticket already carries.",
+}
+
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   const { runner, agentHome, db } = opts
   const maxWorkers = runner.maxWorkers
@@ -323,14 +337,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               "Focus id this job works on. Default: the focus in doing, when exactly one is doing. " +
               "An unknown id is refused.",
           },
-          wait: {
-            type: "integer",
-            minimum: 0,
-            maximum: DELEGATE_MAX_WAIT_MS,
-            description:
-              `Always ${DELEGATE_MAX_WAIT_MS}: delegate never blocks, whatever you pass — ` +
-              "the job wakes you with a \"[ctrl] worker <id> finished\" message when it exits.",
-          },
           worktree: {
             type: "string",
             enum: ["auto", "on", "off"],
@@ -340,6 +346,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               "on: always open one and refuse the job when cwd is not a git work tree; " +
               "off: run in place. The worktree is kept after the worker exits and is never merged back.",
           },
+          title: DELEGATE_TITLE_PARAMETER,
         },
         ["task"],
       ),
@@ -349,10 +356,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const requestedRole = args.role
           const role = requestedRole === undefined ? undefined : workerRole(requestedRole)
           if (requestedRole !== undefined && role === undefined) {
-            return {
-              ok: false,
-              output: `unknown worker role: ${String(requestedRole)} (expected ${WORKER_ROLES.join(" / ")})`,
-            }
+            return { ok: false, output: `unknown worker role: ${String(requestedRole)} (expected ${WORKER_ROLES.join(" / ")})` }
           }
           const declaration = checkDelegateDeclaration(task, role)
           if (!declaration.ok) {
@@ -371,9 +375,9 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
-          const workerTaskText = appendSopsToTask(isolation.task, relevantSops(db, task))
+          const workerTaskText = appendSopsToTask(delegatePromptText(isolation), relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
-          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task)
+          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task, askedTitle(args.title))
           if (opened.refused !== undefined) return { ok: false, output: opened.refused }
           const ticket = opened.ticket
           const ticketFocusId = attribution.focusId ?? ticket?.id
@@ -422,15 +426,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             }
           }
 
-          const wait = delegateWaitMs(args.wait)
-          const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
-          if (job === undefined || job.state === "running") {
-            return {
-              ok: true,
-              output: `started job ${reply.id}${roleTrail} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
-            }
+          return {
+            ok: true,
+            output: `started job ${reply.id}${roleTrail} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
           }
-          return { ok: true, output: `${renderJobStatus(agentHome, job)}${trail}` }
         })
       },
     },
@@ -443,7 +442,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
-        "A finished job wakes you by itself, so this is for a quick look mid-flight, or pass wait to block (up to 120s). " +
+        "It returns at once: a finished job wakes you by itself, so this is for a quick look mid-flight. " +
         "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from delegate. Omit to list the recent jobs." },
@@ -453,12 +452,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           description: `How many trailing output lines to return. Default ${DEFAULT_TAIL_LINES}.`,
         },
         full: { type: "boolean", description: `Return the whole log instead of the tail (capped at ${MAX_OUTPUT_CHARS} characters).` },
-        wait: {
-          type: "integer",
-          minimum: 0,
-          maximum: MAX_WAIT_MS,
-          description: `Wait this many milliseconds for a running job to finish before returning (max ${MAX_WAIT_MS}). Default ${DEFAULT_WAIT_MS}.`,
-        },
       }),
       async execute(args) {
         return await guard(async () => {
@@ -481,7 +474,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
                 .join("\n"),
             }
           }
-          const job = await waitForJob(agentHome, id, waitMs(args.wait))
+          const job = readJob(agentHome, id)
           if (job === undefined) return { ok: false, output: `no such job: ${id}` }
           const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
           const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
@@ -507,12 +500,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         {
           id: { type: "string", description: "The exited job id from delegate." },
           message: { type: "string", description: "The follow-up message for the same worker session." },
-          wait: {
-            type: "integer",
-            minimum: 0,
-            maximum: DELEGATE_MAX_WAIT_MS,
-            description: `Always ${DELEGATE_MAX_WAIT_MS}: a continuation never blocks — you are woken when it exits.`,
-          },
+          title: CONTINUE_TITLE_PARAMETER,
         },
         ["id", "message"],
       ),
@@ -547,6 +535,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               : job.cwd
           const reply = runner.continueJob({ parent: job, message, sessionPath, cwd })
           if (!reply.ok || reply.id === undefined) return reply
+          retitleInheritedTicket(db, agentHome, id, askedTitle(args.title))
           const trail = `\nsession: ${sessionPath}\ncwd: ${cwd}`
           if (reply.state === "queued") {
             return {
@@ -554,15 +543,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               output: `queued continuation ${reply.id} of job ${id} — it starts by itself when a slot frees up.${trail}`,
             }
           }
-          const wait = delegateWaitMs(args.wait)
-          const started = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
-          if (started === undefined || started.state === "running") {
-            return {
-              ok: true,
-              output: `continued ${id} as job ${reply.id} in the background — you will be woken when it exits.${trail}`,
-            }
+          return {
+            ok: true,
+            output: `continued ${id} as job ${reply.id} in the background — you will be woken when it exits.${trail}`,
           }
-          return { ok: true, output: `${renderJobStatus(agentHome, started)}${trail}` }
         })
       },
     },

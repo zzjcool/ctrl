@@ -6,6 +6,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
+import { delegateWorktreeTaskLine, withoutDelegatePreamble } from "../../src/jobs/delegate-worktree.ts"
 import { jobsDir, readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -111,7 +112,7 @@ test("a chat delegate opens one ticket in doing and hands its id to the job", as
     const ticket = items[0] as FocusItem
     assert.equal(ticket.state, "doing", "a fresh ticket is doing, never open")
     assert.equal(ticket.source, "chat", "the origin marker is on the ticket")
-    assert.match(ticket.text, /看一眼 src\/server\/server\.ts/u, "the ticket carries the first task line")
+    assert.match(ticket.text, /看一眼 src\/server\/server\.ts/u, "the ticket carries the task it was dispatched with")
     assert.ok(
       ticket.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
       "the job is the evidence",
@@ -436,6 +437,62 @@ test("backfill opens one ticket per running job, never for history, and never tw
   }
 })
 
+test("a backfilled ticket carries the job body, never the worktree preamble", () => {
+  const home = scratchDir("ctrl-ticket-backfill-preamble-")
+  const db = openMemoryDb(":memory:")
+  const JOB_ID = "20261130T101013Z-wtm001"
+  const worktree = path.join(home, "worktrees", "plainer")
+  const branch = "delegate/20261130T101013Z-wtm001"
+  const repoRoot = path.join(home, "repo")
+  const body = "把 /Users/zheng/code/ctrl/src/memory/focus.ts:614 的 backfill 修掉"
+  const preamble = delegateWorktreeTaskLine(worktree, branch, repoRoot)
+  const task = `${preamble}\n\n${body}`
+  mkdirSync(path.join(jobsDir(home), JOB_ID), { recursive: true })
+  writeFileSync(
+    path.join(jobsDir(home), JOB_ID, "meta.json"),
+    JSON.stringify({
+      id: JOB_ID,
+      task,
+      cwd: worktree,
+      model: "",
+      thinking: "",
+      pid: 1,
+      startedAt: "2026-11-30T10:10:13.000Z",
+      worktree,
+      branch,
+      repoRoot,
+    }),
+  )
+  try {
+    const opened = backfillDispatchTickets({
+      db,
+      agentHome: home,
+      jobs: [{ id: JOB_ID, task, state: "running" as const }],
+    })
+    assert.deepEqual(opened.map((entry) => entry.jobId), [JOB_ID])
+    const ticket = getFocus(db, backfillTicketId(JOB_ID)) as FocusItem
+    assert.equal(ticket.text, ticketText(body), "the ticket text is the task, not the worktree preamble")
+    assert.equal(ticket.title, ticketText(body), "the ticket title is never the worktree preamble")
+    assert.ok(!ticket.text.includes("[工作目录]"), "the preamble never reaches the ticket body")
+    assert.ok(ticket.text.includes("/Users/zheng/code/ctrl/src/memory/focus.ts:614"), "an absolute path in the body is untouched")
+
+    assert.equal(
+      withoutDelegatePreamble(task),
+      body,
+      "a job that never recorded its refs still loses the marker line and keeps the body",
+    )
+    assert.equal(
+      withoutDelegatePreamble(task, { worktree: path.join(home, "other") }),
+      body,
+      "a preamble the refs do not reproduce is still cut at the structural separator",
+    )
+    assert.equal(withoutDelegatePreamble(body, { worktree, branch, repoRoot }), body, "a body without a preamble is untouched")
+    assert.equal(withoutDelegatePreamble("[工作目录] 只有一行", { worktree, branch, repoRoot }), "[工作目录] 只有一行")
+  } finally {
+    db.close()
+  }
+})
+
 test("a backfill ticket is named by its job key, so two jobs with one task stay two tickets", () => {
   const home = scratchDir("ctrl-ticket-backfill-key-")
   const db = openMemoryDb(":memory:")
@@ -493,10 +550,20 @@ test("the job api always exposes focusId and legacy jobs say null", () => {
   assert.equal(linkedSummary.focusId, "foc-1")
 })
 
-test("the ticket text is the first task line, cut at 200 characters", () => {
-  assert.equal(ticketText("\n\n第一行\n第二行"), "第一行")
+test("the ticket text is the body itself, never edited, cut at 200 characters", () => {
+  assert.equal(ticketText("\n\n第一行\n第二行"), "第一行\n第二行", "the whole body is the work, not just its first line")
   assert.equal(ticketText("   "), "")
   assert.equal(ticketText("字".repeat(500)).length, 200)
+  assert.equal(
+    ticketText("看一眼 /Users/x/y.ts"),
+    "看一眼 /Users/x/y.ts",
+    "a path inside the work is the work, so nothing is guessed out of the body",
+  )
+  assert.equal(
+    ticketText("/Users/x/y.ts"),
+    "/Users/x/y.ts",
+    "a body that is one absolute path stays whole, because no note reaches this layer",
+  )
 })
 
 test("a review item is claimed, ticketed and dispatched instead of refused", async () => {

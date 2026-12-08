@@ -4,11 +4,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
-import { MAX_WAIT_MS } from "../../src/jobs/limits.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
-import { getIntSetting } from "../../src/settings/settings.ts"
-import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { resetSettings } from "./settings-harness.ts"
 
 const SLOW_PI_SOURCE = `#!/bin/sh
 sleep "\${FAKE_PI_SLEEP:-30}"
@@ -61,7 +59,7 @@ function track(runner: JobRunner, id: string): string {
 }
 
 async function startSlowJob(runner: JobRunner): Promise<string> {
-  const reply = await jobTool(runner, "delegate").execute({ task: "只读 sleepy", wait: 0 }, toolContext())
+  const reply = await jobTool(runner, "delegate").execute({ task: "只读 sleepy" }, toolContext())
   assert.equal(reply.ok, true, reply.output)
   return track(runner, jobIdOf(reply.output))
 }
@@ -91,8 +89,18 @@ after(async () => {
   for (const dir of scratch) await rm(dir, { recursive: true, force: true })
 })
 
-test("job_status caps its default wait with jobStatusMaxWaitMs", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
+test("job_status takes no wait argument at all", () => {
+  const runner = makeRunner()
+  const properties = jobTool(runner, "job_status").parameters.properties as Record<string, unknown>
+  assert.equal(properties.wait, undefined, "job_status must not advertise a wait parameter")
+  assert.deepEqual(
+    Object.keys(properties).sort(),
+    ["full", "id", "lines"],
+    "job_status keeps only the id, lines and full parameters",
+  )
+})
+
+test("job_status answers a running job at once", async () => {
   const runner = makeRunner()
   const id = await startSlowJob(runner)
   const status = jobTool(runner, "job_status")
@@ -101,12 +109,10 @@ test("job_status caps its default wait with jobStatusMaxWaitMs", async () => {
     output = (await status.execute({ id }, toolContext())).output
   })
   assert.match(output, /state: running/)
-  assert.ok(wait < 3_000, `job_status with no wait must stop at the 1000ms cap, waited ${wait}ms`)
-  assert.ok(wait >= 600, `job_status with no wait must still block up to the cap, waited ${wait}ms`)
+  assert.ok(wait < 200, `job_status must not block on a running job, waited ${wait}ms`)
 })
 
-test("job_status caps an explicit wait with jobStatusMaxWaitMs", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
+test("a leftover wait argument does not make job_status block", async () => {
   const runner = makeRunner()
   const id = await startSlowJob(runner)
   const status = jobTool(runner, "job_status")
@@ -115,81 +121,13 @@ test("job_status caps an explicit wait with jobStatusMaxWaitMs", async () => {
     output = (await status.execute({ id, wait: 15_000 }, toolContext())).output
   })
   assert.match(output, /state: running/)
-  assert.ok(wait < 3_000, `an explicit wait of 15000 must stop at the 1000ms cap, waited ${wait}ms`)
-  assert.ok(wait >= 600, `an explicit wait must still block up to the cap, waited ${wait}ms`)
+  assert.ok(wait < 200, `a leftover wait argument must not block, waited ${wait}ms`)
 })
 
-test("job_status caps the wait it uses for a non-numeric argument", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
+test("an unfinished job keeps reporting running", async () => {
   const runner = makeRunner()
   const id = await startSlowJob(runner)
-  const status = jobTool(runner, "job_status")
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await status.execute({ id, wait: "soon" }, toolContext())).output
-  })
-  assert.match(output, /state: running/)
-  assert.ok(wait < 3_000, `a non-numeric wait must fall back to a capped default, waited ${wait}ms`)
-  assert.ok(wait >= 600, `a non-numeric wait must still block up to the cap, waited ${wait}ms`)
-})
-
-test("job_status keeps a zero or negative wait immediate under a tight cap", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
-  const runner = makeRunner()
-  const id = await startSlowJob(runner)
-  const status = jobTool(runner, "job_status")
-  const zero = await status.execute({ id, wait: 0 }, toolContext())
-  const negative = await timed(() => status.execute({ id, wait: -4_000 }, toolContext()))
-  assert.match(zero.output, /state: running/)
-  assert.ok(negative < 400, `a negative wait must return at once, waited ${negative}ms`)
-})
-
-test("delegate ignores jobStatusWaitMs when wait is omitted", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
-  const runner = makeRunner()
-  const delegate = jobTool(runner, "delegate")
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "只读 sleepy" }, toolContext())).output
-  })
-  track(runner, jobIdOf(output))
-  assert.match(output, /started job/)
-  assert.ok(wait < 400, `delegate without a wait argument must return at once, waited ${wait}ms`)
-})
-
-test("delegate ignores jobStatusMaxWaitMs because its wait is always 0", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000, jobStatusMaxWaitMs: 1_000 })
-  const runner = makeRunner()
-  const delegate = jobTool(runner, "delegate")
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "只读 sleepy", wait: 15_000 }, toolContext())).output
-  })
-  track(runner, jobIdOf(output))
-  assert.match(output, /started job/)
-  assert.ok(wait < 400, `an explicit delegate wait must not block at all, waited ${wait}ms`)
-})
-
-test("without the cap setting the default wait keeps its old behavior", async () => {
-  seedSettings({ jobStatusWaitMs: 800 })
-  assert.equal(getIntSetting("jobStatusMaxWaitMs"), MAX_WAIT_MS)
-  const runner = makeRunner()
-  const id = await startSlowJob(runner)
-  const status = jobTool(runner, "job_status")
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await status.execute({ id }, toolContext())).output
-  })
-  assert.match(output, /state: running/)
-  assert.ok(wait >= 500, `the default wait must still block for jobStatusWaitMs, waited ${wait}ms`)
-  assert.ok(wait < 3_000, `the fallback cap must not stretch the default wait, waited ${wait}ms`)
-})
-
-test("an unfinished job keeps reporting running while the cap is tight", async () => {
-  seedSettings({ jobStatusMaxWaitMs: 1_000 })
-  const runner = makeRunner()
-  const id = await startSlowJob(runner)
-  const shown = await jobTool(runner, "job_status").execute({ id, wait: 30_000 }, toolContext())
+  const shown = await jobTool(runner, "job_status").execute({ id }, toolContext())
   assert.match(shown.output, /state: running/)
   assert.match(shown.output, /still working/)
 })

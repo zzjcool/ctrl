@@ -6,7 +6,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { DEFAULT_MAX_WORKERS } from "../../src/jobs/limits.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { DELEGATE_WAIT_MS, createJobTools } from "../../src/jobs/tools.ts"
+import { createJobTools } from "../../src/jobs/tools.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 
 const SLOW_PI_SOURCE = `#!/bin/sh
@@ -79,9 +79,13 @@ after(async () => {
   for (const dir of scratch) await rm(dir, { recursive: true, force: true })
 })
 
-test("an omitted wait is the documented default 0 and returns at once", async () => {
-  seedSettings({ jobStatusWaitMs: 5_000 })
-  assert.equal(DELEGATE_WAIT_MS, 0)
+test("delegate takes no wait argument at all", () => {
+  const runner = makeRunner()
+  const properties = delegateTool(runner).parameters.properties as Record<string, unknown>
+  assert.equal(properties.wait, undefined, "delegate must not advertise a wait parameter")
+})
+
+test("an omitted wait returns at once", async () => {
   const runner = makeRunner()
   const delegate = delegateTool(runner)
   let output = ""
@@ -90,48 +94,10 @@ test("an omitted wait is the documented default 0 and returns at once", async ()
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job/)
-  assert.ok(wait < 400, `delegate without wait must not block on jobStatusWaitMs, waited ${wait}ms`)
+  assert.ok(wait < 400, `delegate without wait must return at once, waited ${wait}ms`)
 })
 
-test("wait: 0 still returns immediately with the started job id", async () => {
-  const runner = makeRunner()
-  const delegate = delegateTool(runner)
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "只读 sleepy", wait: 0 }, toolContext())).output
-  })
-  liveJobs.push({ runner, id: jobIdOf(output) })
-  assert.match(output, /started job /)
-  assert.ok(wait < 400, `wait: 0 must return at once, waited ${wait}ms`)
-})
-
-test("a non-zero wait returns at once because the delegate budget is zero", async () => {
-  const runner = makeRunner()
-  const delegate = delegateTool(runner)
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "只读 sleepy", wait: 1_200 }, toolContext())).output
-  })
-  liveJobs.push({ runner, id: jobIdOf(output) })
-  assert.match(output, /started job /)
-  assert.ok(wait < 400, `wait: 1200 must not block under the zero budget, waited ${wait}ms`)
-})
-
-test("a large explicit wait is clamped to the zero delegate budget instead of ignored", async () => {
-  seedSettings({ jobStatusMaxWaitMs: 1_500 })
-  const runner = makeRunner()
-  const delegate = delegateTool(runner)
-  let output = ""
-  const wait = await timed(async () => {
-    output = (await delegate.execute({ task: "只读 sleepy", wait: 60_000 }, toolContext())).output
-  })
-  liveJobs.push({ runner, id: jobIdOf(output) })
-  assert.match(output, /started job /)
-  assert.ok(wait < 400, `a large wait must stop at the zero cap, waited ${wait}ms`)
-})
-
-test("an explicit wait of 15000 returns at once instead of blocking", async () => {
-  seedSettings({ jobStatusMaxWaitMs: 30_000 })
+test("a leftover wait argument is ignored and returns at once", async () => {
   const runner = makeRunner()
   const delegate = delegateTool(runner)
   let output = ""
@@ -140,7 +106,7 @@ test("an explicit wait of 15000 returns at once instead of blocking", async () =
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
-  assert.ok(wait < 400, `wait: 15000 must be clamped to 0, waited ${wait}ms`)
+  assert.ok(wait < 400, `a leftover wait argument must not block, waited ${wait}ms`)
 })
 
 test("the delegate description tracks the configured maxWorkers", () => {

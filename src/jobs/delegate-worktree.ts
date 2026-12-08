@@ -89,11 +89,33 @@ export function delegateWorktreeId(now: Date = new Date()): string {
   return `${worktreeStamp(now)}-${randomBytes(4).toString("hex").slice(0, 6)}`
 }
 
+export const DELEGATE_PREAMBLE_MARKER = "[工作目录]"
+
+export const DELEGATE_PREAMBLE_SEPARATOR = "\n\n"
+
 export function delegateWorktreeTaskLine(worktree: string, branch: string, repoRoot: string): string {
   return (
-    `[工作目录] 你已在 ${worktree}——这是为这个 job 单独开的 git worktree（分支 ${branch}），不是主仓库。` +
+    `${DELEGATE_PREAMBLE_MARKER} 你已在 ${worktree}——这是为这个 job 单独开的 git worktree（分支 ${branch}），不是主仓库。` +
     `不要 cd 到其它目录，不要读写主仓库 ${repoRoot}；改动留在本 worktree 里。`
   )
+}
+
+export interface DelegateWorktreeRefs {
+  worktree?: string
+  branch?: string
+  repoRoot?: string
+}
+
+export function withoutDelegatePreamble(task: string, refs: DelegateWorktreeRefs = {}): string {
+  const { worktree, branch, repoRoot } = refs
+  const preamble =
+    worktree === undefined || branch === undefined || repoRoot === undefined
+      ? undefined
+      : `${delegateWorktreeTaskLine(worktree, branch, repoRoot)}${DELEGATE_PREAMBLE_SEPARATOR}`
+  if (preamble !== undefined && task.startsWith(preamble)) return task.slice(preamble.length)
+  if (!task.startsWith(`${DELEGATE_PREAMBLE_MARKER} `)) return task
+  const cut = task.indexOf(DELEGATE_PREAMBLE_SEPARATOR)
+  return cut === -1 ? task : task.slice(cut + DELEGATE_PREAMBLE_SEPARATOR.length)
 }
 
 function firstLine(text: string): string {
@@ -251,6 +273,7 @@ export interface DelegateIsolationInput {
 export interface DelegateIsolation {
   cwd: string
   task: string
+  preamble?: string
   mode: WorktreeMode
   root?: string
   worktree?: string
@@ -303,17 +326,25 @@ export async function delegateInWorktree(input: DelegateIsolationInput): Promise
         "unattended (fix the worktree or run the focus by hand)",
     }
   }
-  const isolation =
+  const preamble =
     plan.worktree === undefined || plan.branch === undefined || plan.root === undefined
-      ? ""
-      : `${delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)}\n\n`
+      ? undefined
+      : delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)
   return {
     cwd: plan.cwd,
-    task: `${isolation}${input.task}`,
+    task: input.task,
+    ...(preamble === undefined ? {} : { preamble }),
     mode,
     ...(plan.root === undefined ? {} : { root: plan.root }),
     ...(plan.worktree === undefined ? {} : { worktree: plan.worktree }),
     ...(plan.branch === undefined ? {} : { branch: plan.branch }),
     warnings: plan.warnings,
   }
+}
+
+export function delegatePromptText(isolation: DelegateIsolation): string {
+  const preamble = isolation.preamble
+  return preamble === undefined || preamble === ""
+    ? isolation.task
+    : `${preamble}${DELEGATE_PREAMBLE_SEPARATOR}${isolation.task}`
 }

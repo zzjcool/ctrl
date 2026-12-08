@@ -35,9 +35,7 @@ import {
   DEFAULT_MAX_QUEUED_JOBS,
   DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
-  DEFAULT_WAIT_MS,
   MAX_LIST_LIMIT,
-  MAX_WAIT_MS,
   STALL_GRACE_MS,
 } from "../jobs/limits.ts"
 import { knownModels } from "./models.ts"
@@ -503,34 +501,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
       "0 不生效（最小值 1000）。只想改「冷多长时间」用 schedulerCooldownMs，那个是立刻生效的。",
     restartRequired: true,
-  },
-  {
-    key: "jobStatusWaitMs",
-    group: "tuning",
-    block: "jobs",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: 60_000,
-    fallback: () => DEFAULT_WAIT_MS,
-    label: "job_status 默认等待",
-    unit: "毫秒",
-    notes:
-      "job_status 没传 wait 时最多阻塞多久，单位毫秒，默认 30000（30 秒）。调大：模型一次调用就能等到更久的任务，少一轮往返，但这一轮会一直占着；调小：更快把控制权交回模型，更容易只拿到“还在跑”。0 表示完全不等，立刻返回当前状态。",
-  },
-  {
-    key: "jobStatusMaxWaitMs",
-    group: "tuning",
-    block: "jobs",
-    tier: "advanced",
-    kind: "int",
-    min: 1_000,
-    max: 600_000,
-    fallback: () => MAX_WAIT_MS,
-    label: "job_status 单次等待硬上限",
-    unit: "毫秒",
-    notes:
-      "job_status 显式传了 wait 时的硬上限，单位毫秒，默认 120000（2 分钟）。调大：模型可以一次阻塞好几分钟，长任务少一次查询，但整轮响应更慢、更容易撞上工具超时；调小：强制模型分批查询、频繁返回。传更大的 wait 会被压到这个值，不报错。0 不生效（最小值 1000），真不想等就调 jobStatusWaitMs。",
   },
   {
     key: "maxSearchChars",

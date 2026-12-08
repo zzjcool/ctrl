@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
+import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
 
 export const MEDIA_DIR = "media"
 
@@ -22,7 +23,7 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   "image/webp": "webp",
 }
 
-const MEDIA_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{6}\.(png|jpg|jpeg|webp)$/
+const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)
 
 const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
 
@@ -48,13 +49,27 @@ export function imageMimeType(file: string): string | undefined {
   return MIME_BY_EXTENSION[path.extname(file).toLowerCase()]
 }
 
+export function safeMediaExtension(extension: string): string {
+  const bare = extension.trim().toLowerCase().replace(/^\.+/, "")
+  return SERVABLE_EXTENSIONS.includes(bare) ? bare : FALLBACK_MEDIA_EXTENSION
+}
+
 export function imageMarker(file: string): string {
   return `[image:${file}]`
 }
 
-function imageStamp(date: Date): string {
+export function mediaStamp(date: Date): string {
   const iso = date.toISOString()
   return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`
+}
+
+export function writeMedia(agentHome: string, extension: string, bytes: Buffer, now: Date | undefined): SavedImage {
+  const directory = mediaDir(agentHome)
+  mkdirSync(directory, { recursive: true })
+  const id = `${mediaStamp(now ?? new Date())}-${randomBytes(3).toString("hex")}`
+  const target = path.join(directory, `${id}.${extension}`)
+  writeFileSync(target, bytes)
+  return { id, path: target, bytes: bytes.byteLength }
 }
 
 export function saveImage(input: {
@@ -67,13 +82,8 @@ export function saveImage(input: {
   if (type === undefined) throw new Error(`unsupported image type: ${input.contentType ?? "(none)"}`)
   if (input.bytes.byteLength === 0) throw new Error("image body is empty")
   if (input.bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(`image is over the ${MAX_IMAGE_BYTES}-byte limit`)
-  const extension = EXTENSION_BY_TYPE[type] as string
-  const directory = mediaDir(input.agentHome)
-  mkdirSync(directory, { recursive: true })
-  const id = `${imageStamp(input.now ?? new Date())}-${randomBytes(3).toString("hex")}`
-  const target = path.join(directory, `${id}.${extension}`)
-  writeFileSync(target, input.bytes)
-  return { id, path: target, bytes: input.bytes.byteLength }
+  const extension = safeMediaExtension(EXTENSION_BY_TYPE[type] as string)
+  return writeMedia(input.agentHome, extension, input.bytes, input.now)
 }
 
 export function mediaPath(agentHome: string, name: string): string | undefined {

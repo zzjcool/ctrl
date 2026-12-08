@@ -60,8 +60,6 @@ const EXPECTED_KEYS = [
   "schedulerDebounceMs",
   "schedulerMaxAttemptsPerDay",
   "schedulerTickMs",
-  "jobStatusWaitMs",
-  "jobStatusMaxWaitMs",
   "maxSearchChars",
   "maxSearchQueries",
   "replayToolChars",
