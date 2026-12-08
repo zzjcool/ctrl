@@ -17,6 +17,10 @@ const PENDING_TICK_MS = 1000
 
 const PENDING_RATE_UNIT = "tok/s"
 
+const PENDING_RATE_CEILING = 2000
+
+const PENDING_RATE_UNKNOWN = "—"
+
 const PENDING_RATE_PHASES = ["thinking", "writing"]
 
 let pendingTicker = 0
@@ -50,7 +54,9 @@ function pendingRateOf(turn) {
   if (!PENDING_RATE_PHASES.includes(turnPhaseOf(turn))) return ""
   const usage = turn && typeof turn.usage === "object" ? turn.usage : null
   if (!usage || !isTurnUsage(usage)) return ""
-  const rate = `${Math.round(usage.outputTokens / (usage.generatingMs / 1000))} ${PENDING_RATE_UNIT}`
+  const perSecond = Math.round(usage.outputTokens / (usage.generatingMs / 1000))
+  if (!Number.isFinite(perSecond) || perSecond > PENDING_RATE_CEILING) return PENDING_RATE_UNKNOWN
+  const rate = `${perSecond} ${PENDING_RATE_UNIT}`
   return usage.live === true ? `≈ ${rate}` : rate
 }
 
