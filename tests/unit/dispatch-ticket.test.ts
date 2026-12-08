@@ -6,7 +6,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { delegateWorktreeTaskLine } from "../../src/jobs/delegate-worktree.ts"
+import { delegateWorktreeTaskLine, withoutDelegatePreamble } from "../../src/jobs/delegate-worktree.ts"
 import { jobsDir, readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -16,7 +16,6 @@ import {
   backfillDispatchTickets,
   backfillTicketId,
   backfillTicketKey,
-  backfillTicketTask,
   claimTicketForDispatch,
   closeTicketUnstarted,
   getFocus,
@@ -468,7 +467,7 @@ test("a backfilled ticket carries the job body, never the worktree preamble", ()
     const opened = backfillDispatchTickets({
       db,
       agentHome: home,
-      jobs: [{ id: JOB_ID, task, state: "running" as const, worktree, branch, repoRoot }],
+      jobs: [{ id: JOB_ID, task, state: "running" as const }],
     })
     assert.deepEqual(opened.map((entry) => entry.jobId), [JOB_ID])
     const ticket = getFocus(db, backfillTicketId(JOB_ID)) as FocusItem
@@ -478,12 +477,17 @@ test("a backfilled ticket carries the job body, never the worktree preamble", ()
     assert.ok(ticket.text.includes("/Users/zheng/code/ctrl/src/memory/focus.ts:614"), "an absolute path in the body is untouched")
 
     assert.equal(
-      backfillTicketTask({ id: JOB_ID, task, state: "running" }),
+      withoutDelegatePreamble(task),
       body,
       "a job that never recorded its refs still loses the marker line and keeps the body",
     )
-    assert.equal(backfillTicketTask({ id: JOB_ID, task: body, state: "running" }), body)
-    assert.equal(backfillTicketTask({ id: JOB_ID, task: "[工作目录] 只有一行", state: "running" }), "[工作目录] 只有一行")
+    assert.equal(
+      withoutDelegatePreamble(task, { worktree: path.join(home, "other") }),
+      body,
+      "a preamble the refs do not reproduce is still cut at the structural separator",
+    )
+    assert.equal(withoutDelegatePreamble(body, { worktree, branch, repoRoot }), body, "a body without a preamble is untouched")
+    assert.equal(withoutDelegatePreamble("[工作目录] 只有一行", { worktree, branch, repoRoot }), "[工作目录] 只有一行")
   } finally {
     db.close()
   }

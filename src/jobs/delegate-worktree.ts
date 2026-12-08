@@ -100,6 +100,24 @@ export function delegateWorktreeTaskLine(worktree: string, branch: string, repoR
   )
 }
 
+export interface DelegateWorktreeRefs {
+  worktree?: string
+  branch?: string
+  repoRoot?: string
+}
+
+export function withoutDelegatePreamble(task: string, refs: DelegateWorktreeRefs = {}): string {
+  const { worktree, branch, repoRoot } = refs
+  const preamble =
+    worktree === undefined || branch === undefined || repoRoot === undefined
+      ? undefined
+      : `${delegateWorktreeTaskLine(worktree, branch, repoRoot)}${DELEGATE_PREAMBLE_SEPARATOR}`
+  if (preamble !== undefined && task.startsWith(preamble)) return task.slice(preamble.length)
+  if (!task.startsWith(`${DELEGATE_PREAMBLE_MARKER} `)) return task
+  const cut = task.indexOf(DELEGATE_PREAMBLE_SEPARATOR)
+  return cut === -1 ? task : task.slice(cut + DELEGATE_PREAMBLE_SEPARATOR.length)
+}
+
 function firstLine(text: string): string {
   const line = text.trim().split("\n")[0] ?? ""
   return line.length > 200 ? `${line.slice(0, 199)}…` : line
