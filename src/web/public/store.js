@@ -188,7 +188,6 @@ const els = {
   queueCount: document.getElementById("queue-count"),
   queueText: document.getElementById("queue-text"),
   queueCancel: document.getElementById("queue-cancel"),
-  hint: document.getElementById("composer-hint"),
   toast: document.getElementById("toast"),
   focusCount: document.getElementById("focus-count"),
   focusDot: document.getElementById("focus-dot"),
