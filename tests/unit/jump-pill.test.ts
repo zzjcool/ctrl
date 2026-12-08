@@ -67,7 +67,7 @@ function pillHeightFrom(block: string): number {
 
 const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_SLACK_PX", "JUMP_PILL_MIN_ROWS"].map(constantOf).join("\n")
 const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
-const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const appendSource = `${sliceFrom("function appendEvents", "function prependEvents")}\n${sliceFrom("function claimOptimisticUser(", "function buildPartial()")}`
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
 const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
