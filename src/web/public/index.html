@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="/palettes.css" />
     <link rel="stylesheet" href="/ui.css" />
     <link rel="stylesheet" href="/composer.css" />
+    <link rel="stylesheet" href="/attach.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
     <link rel="stylesheet" href="/sheet.css" />
@@ -496,6 +497,10 @@
               <span class="status-rate" id="status-rate"></span>
               <button class="stop-button" id="stop-button" type="button">停止</button>
             </div>
+            <div class="composer-progress" id="composer-progress" hidden>
+              <div class="composer-progress-track" aria-hidden="true"><div class="composer-progress-bar" id="composer-progress-bar"></div></div>
+              <span class="composer-progress-text" id="composer-progress-text" role="status" aria-live="polite"></span>
+            </div>
             <div class="composer-line">
               <textarea
                 class="composer-input"
@@ -506,7 +511,7 @@
                 autocomplete="off"
               ></textarea>
               <div class="composer-row">
-                <button class="icon-btn btn-attach" id="attach" type="button" title="粘贴、拖进来或选一张图" aria-label="添加图片">
+                <button class="icon-btn btn-attach" id="attach" type="button" title="粘贴、拖进来或选一个文件" aria-label="添加附件">
                   <span class="icon" data-icon="image" aria-hidden="true"></span>
                 </button>
                 <input
@@ -529,7 +534,7 @@
               <button class="queue-cancel" id="queue-cancel" type="button">取消排队</button>
             </div>
           </div>
-          <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘图</span>
+          <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘图/拖文件</span>
           <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
         </form>
 

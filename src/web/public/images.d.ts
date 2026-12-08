@@ -1,7 +1,21 @@
 export const IMAGE_TYPES: string[]
 export const IMAGE_MAX_BYTES: number
+export const FILE_MAX_BYTES: number
+export const TEXT_MAX_BYTES: number
+export const IMAGE_EXTENSIONS: string[]
+export const TEXT_EXTENSIONS: string[]
+export const BLOCKED_EXTENSIONS: string[]
 export const IMAGE_MARKER: RegExp
+export const ATTACHMENT_MARKER: RegExp
+export const ATTACHMENT_ACCEPT: string
 export const MEDIA_NAME: RegExp
+export function bareExtension(name: unknown): string
+export function attachmentKind(extension: unknown): "image" | "text" | "binary"
+export function fileKind(file: { name?: string; type?: string } | null | undefined): "image" | "text" | "binary"
+export function attachmentMaxBytes(kind: unknown): number
+export function attachmentMarker(saved: { path?: string; kind?: string } | null | undefined): string
+export function rememberAttachment(path: unknown, bytes: unknown): void
+export function attachmentBytes(path: unknown): number | undefined
 export function mediaName(file: unknown): string
 export function mediaUrl(file: unknown): string
 export function splitImageMarkers(text: unknown): { text: string; images: string[] }
