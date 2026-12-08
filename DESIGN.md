@@ -422,6 +422,13 @@ that width; a 24px corner on a fill is the drawer's shape drawn around a box tha
 and the rung has to move with the material or the corner claims an elevation nothing else in the
 rule provides.
 
+An upload reports itself above the field, never over it: a `.composer-progress` band inside the box
+holds a 4px track in `--line` and its `--accent` fill plus the percentage and the bytes it has sent of
+the bytes it holds (`42% · 512 KB / 1.2 MB`), and the band is `hidden` again the moment the last file
+is stored or refused. Bytes are the one progress signal the browser gives (`XMLHttpRequest.upload`),
+so the band is a measurement, not an animation; a refused type, an over-limit file and a failed
+request each answer with the toast, never with silence.
+
 The composer rests as one line at every width while it holds nothing. The field and its toolbar
 share the field's band — the toolbar beside the field, not under it — and the send control rests as
 the image control's own square: 40px above 620px, and on the phone the 44px square it already takes
@@ -1160,13 +1167,20 @@ the card still reads the basename, the whole path in `title` and 预览. When ev
 an image the host carries `data-preview-image="1"`; a fence mixing pictures and documents carries it
 not, and its cards preview as documents.
 
-A `[image:<path>]` marker in a message is not a fence, and it renders the same way in a user's
-message and in the assistant's reply: the marker is lifted out of the text and becomes the transcript
-thumbnail — one `GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and
-opening the original in a new window. The text around it keeps its own presentation (a user line,
-prose), so the marker itself never shows up as characters; the link is named by the file's basename in
-`aria-label`, and a name the media route does not serve, or one the browser cannot decode, falls back
-to the file-name chip instead of a broken icon.
+A message carries attachments as one of two markers, and both render the same way in a user's
+message and in the assistant's reply: a `[image:<path>]` marker is the transcript thumbnail — one
+`GET /media/<name>` per stored media name, capped at `--clamp-media-msg` (§7) and opening the original
+in a new window — and a `[file:<path>]` marker is the attachment chip: the basename at
+`--text-micro` in `--font-mono`, a ` · ` and the stored size when the page knows it (`notes.md · 12 KB`),
+the whole path in `title`, no link. The chip is the same chip a name the media route does not serve
+falls back to, and a name the browser cannot decode falls back to it too, instead of a broken icon.
+The text around a marker keeps its own presentation (a user line, prose), so the marker itself never
+shows up as characters; the link is named by the file's basename in `aria-label`.
+
+A marker whose payload is empty or only dots and ellipses (`[file:...]`) is not an attachment: it is
+lifted out of the text like one and painted as the error chip, `附件标记无效` on `.user-file.is-invalid`
+in `--fail`, with the marker it could not read in `title`. A malformed marker therefore never passes
+for a stored attachment, which is what a bare `...` chip used to do.
 
 The picture is requested as soon as its row is built, never held back until the reader scrolls to
 it, and the thumbnail reserves its box before the bytes land, so a settled row does not jump when the
