@@ -1,5 +1,5 @@
 import { SETTINGS_API } from "./constants.js"
-import { el } from "./web-utils.js"
+import { el, retryButton } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
@@ -99,10 +99,27 @@ function settingsClampText(clamp) {
   return `${name} 超出范围，已调整为 ${clamp.applied}`
 }
 
+let settingsErrorText = null
+
+let settingsRetryControl = null
+
+function settingsRetryAsk() {
+  state.settingsError = ""
+  renderSettings()
+  void loadSettings()
+}
+
+function settingsRetryEl() {
+  if (settingsRetryControl === null) settingsRetryControl = retryButton(settingsRetryAsk)
+  return settingsRetryControl
+}
+
 function renderSettingsFeedback() {
   if (!els.settingsError || !els.settingsClamped) return
+  if (settingsErrorText === null) settingsErrorText = el("span", "settings-error-text")
+  settingsErrorText.textContent = state.settingsError
+  els.settingsError.replaceChildren(settingsErrorText, settingsRetryEl())
   els.settingsError.hidden = state.settingsError === ""
-  els.settingsError.textContent = state.settingsError
   els.settingsClamped.hidden = state.settingsClamped.length === 0
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
@@ -432,6 +449,46 @@ function settingsScrollRestore(anchors) {
   for (const anchor of anchors) anchor[0].scrollTop = anchor[1]
 }
 
+const SETTING_SKELETON_GROUPS = 2
+
+const SETTING_SKELETON_ROWS = 4
+
+const SETTINGS_LOADING_LABEL = "正在读取设置"
+
+function settingSkeletonRow() {
+  const row = el("div", "setting-row is-skeleton")
+  const main = el("div", "setting-main")
+  const head = el("div", "setting-head")
+  const label = el("span", "setting-label")
+  label.append(el("span", "skeleton-line"))
+  head.append(label)
+  const control = el("div", "setting-control")
+  const input = el("div", "setting-input")
+  input.append(el("span", "skeleton-line"))
+  control.append(input)
+  main.append(head, control)
+  row.append(main, el("div", "setting-bar"))
+  return row
+}
+
+function settingSkeletonGroup() {
+  const section = el("section", "settings-group is-skeleton")
+  const title = el("h3", "settings-group-title")
+  const name = el("span", "settings-group-name")
+  name.append(el("span", "skeleton-line"))
+  title.append(name)
+  section.append(title)
+  for (let index = 0; index < SETTING_SKELETON_ROWS; index += 1) section.append(settingSkeletonRow())
+  return section
+}
+
+function settingsSkeleton() {
+  const nodes = []
+  for (let index = 0; index < SETTING_SKELETON_GROUPS; index += 1) nodes.push(settingSkeletonGroup())
+  nodes.push(el("span", "skeleton-label", SETTINGS_LOADING_LABEL))
+  return nodes
+}
+
 function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
@@ -463,7 +520,8 @@ function renderSettings() {
     for (const setting of items) section.append(settingRowEl(setting))
     body.append(section)
   }
-  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
+  if (!state.settingsLoaded && state.settingsError === "") body.append(...settingsSkeleton())
+  else if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
   settingsApplyTier()
   settingsScrollRestore(anchors)
 }
