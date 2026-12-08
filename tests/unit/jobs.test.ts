@@ -1071,21 +1071,20 @@ test("the delegate tool returns at once even when the worker is fast", async () 
   assert.match(reply?.output ?? "", /you will be woken/)
 })
 
-test("job_status waits for a running worker instead of returning immediately", async () => {
+test("job_status answers a running worker at once instead of blocking on it", async () => {
   setEnv({ FAKE_PI_SLEEP: "1.5" })
   const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   const tools = createJobTools({ runner, agentHome })
   const delegate = tools.find((tool) => tool.name === "delegate")
   const status = tools.find((tool) => tool.name === "job_status")
-
-  const started = await delegate?.execute({ task: "只读 slowish", wait: 100 }, toolContext(work))
-  assert.match(started?.output ?? "", /started job/)
+  const started = await delegate?.execute({ task: "只读 slowish" }, toolContext(work))
   const id = /job (\S+)/.exec(started?.output ?? "")?.[1] as string
-
-  const waited = await status?.execute({ id, wait: 5000 }, toolContext(work))
-  assert.match(waited?.output ?? "", /state: exited/)
-  assert.match(waited?.output ?? "", /exit: 0/)
+  const at = Date.now()
+  const shown = await status?.execute({ id }, toolContext(work))
+  assert.match(shown?.output ?? "", /state: running/)
+  assert.ok(Date.now() - at < 200, `job_status must not block on a running worker, waited ${Date.now() - at}ms`)
+  await runner.stop(id)
 })
 
 test("a worker that ignores SIGTERM is still stopped, with SIGKILL", async () => {

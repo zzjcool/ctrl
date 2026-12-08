@@ -11,13 +11,11 @@ import {
   openDispatchTicket,
 } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
-import { getIntSetting } from "../settings/settings.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
-import { DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./limits.ts"
 import { WORKER_ROLES, isReadOnlyRole, workerRole, type WorkerRole } from "./roles.ts"
 import type { JobRunner } from "./runner.ts"
 import {
@@ -33,18 +31,11 @@ import {
   readJobMeta,
   recordDelegateRefs,
   resolveJobSession,
-  waitForJob,
 } from "./store.ts"
 import { formatJobUsage } from "./usage.ts"
 import { renderStream } from "./stream.ts"
 import { checkDelegateDeclaration } from "./write-guard.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
-
-export { DEFAULT_WAIT_MS, MAX_WAIT_MS }
-
-export const DELEGATE_WAIT_MS = 0
-
-export const DELEGATE_MAX_WAIT_MS = 0
 
 export const DELEGATE_TIMEOUT_MS = 150_000
 
@@ -196,17 +187,6 @@ export function formatExit(job: JobView): string | undefined {
   return undefined
 }
 
-function waitMs(value: unknown): number {
-  const requested =
-    typeof value !== "number" || !Number.isFinite(value) ? getIntSetting("jobStatusWaitMs") : Math.floor(value)
-  return Math.max(0, Math.min(getIntSetting("jobStatusMaxWaitMs"), requested))
-}
-
-function delegateWaitMs(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DELEGATE_WAIT_MS
-  return Math.min(waitMs(value), DELEGATE_MAX_WAIT_MS)
-}
-
 function workerLimitLine(maxWorkers: number): string {
   return (
     `At most ${maxWorkers} ${maxWorkers === 1 ? "worker runs" : "workers run"} at once; past that the task waits ` +
@@ -323,14 +303,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               "Focus id this job works on. Default: the focus in doing, when exactly one is doing. " +
               "An unknown id is refused.",
           },
-          wait: {
-            type: "integer",
-            minimum: 0,
-            maximum: DELEGATE_MAX_WAIT_MS,
-            description:
-              `Always ${DELEGATE_MAX_WAIT_MS}: delegate never blocks, whatever you pass — ` +
-              "the job wakes you with a \"[ctrl] worker <id> finished\" message when it exits.",
-          },
           worktree: {
             type: "string",
             enum: ["auto", "on", "off"],
@@ -422,15 +394,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             }
           }
 
-          const wait = delegateWaitMs(args.wait)
-          const job = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
-          if (job === undefined || job.state === "running") {
-            return {
-              ok: true,
-              output: `started job ${reply.id}${roleTrail} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
-            }
+          return {
+            ok: true,
+            output: `started job ${reply.id}${roleTrail} — it runs in the background; you will be woken when it exits. Do not poll.${trail}`,
           }
-          return { ok: true, output: `${renderJobStatus(agentHome, job)}${trail}` }
         })
       },
     },
@@ -443,7 +410,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs. " +
-        "A finished job wakes you by itself, so this is for a quick look mid-flight, or pass wait to block (up to 120s). " +
+        "It returns at once: a finished job wakes you by itself, so this is for a quick look mid-flight. " +
         "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from delegate. Omit to list the recent jobs." },
@@ -453,12 +420,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           description: `How many trailing output lines to return. Default ${DEFAULT_TAIL_LINES}.`,
         },
         full: { type: "boolean", description: `Return the whole log instead of the tail (capped at ${MAX_OUTPUT_CHARS} characters).` },
-        wait: {
-          type: "integer",
-          minimum: 0,
-          maximum: MAX_WAIT_MS,
-          description: `Wait this many milliseconds for a running job to finish before returning (max ${MAX_WAIT_MS}). Default ${DEFAULT_WAIT_MS}.`,
-        },
       }),
       async execute(args) {
         return await guard(async () => {
@@ -481,7 +442,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
                 .join("\n"),
             }
           }
-          const job = await waitForJob(agentHome, id, waitMs(args.wait))
+          const job = readJob(agentHome, id)
           if (job === undefined) return { ok: false, output: `no such job: ${id}` }
           const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
           const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
@@ -507,12 +468,6 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         {
           id: { type: "string", description: "The exited job id from delegate." },
           message: { type: "string", description: "The follow-up message for the same worker session." },
-          wait: {
-            type: "integer",
-            minimum: 0,
-            maximum: DELEGATE_MAX_WAIT_MS,
-            description: `Always ${DELEGATE_MAX_WAIT_MS}: a continuation never blocks — you are woken when it exits.`,
-          },
         },
         ["id", "message"],
       ),
@@ -554,15 +509,10 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               output: `queued continuation ${reply.id} of job ${id} — it starts by itself when a slot frees up.${trail}`,
             }
           }
-          const wait = delegateWaitMs(args.wait)
-          const started = wait === 0 ? undefined : await waitForJob(agentHome, reply.id, wait)
-          if (started === undefined || started.state === "running") {
-            return {
-              ok: true,
-              output: `continued ${id} as job ${reply.id} in the background — you will be woken when it exits.${trail}`,
-            }
+          return {
+            ok: true,
+            output: `continued ${id} as job ${reply.id} in the background — you will be woken when it exits.${trail}`,
           }
-          return { ok: true, output: `${renderJobStatus(agentHome, started)}${trail}` }
         })
       },
     },
