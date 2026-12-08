@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -143,12 +145,14 @@ function panelSandbox(items: Array<Record<string, any>>, stateExtra: Record<stri
     focusCount: new FakeEl("span"),
   }
   const state = { focus: items, focusLoaded: true, focusError: false, focusOpen: null, ...stateExtra }
-  const build = new Function("document", "state", "els", sandboxSource()) as (
+  const build = new Function("document", "state", "els", "createChip", "createDisclosure", sandboxSource()) as (
     document: unknown,
     state: unknown,
     els: unknown,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => Omit<PanelSandbox, "state" | "els">
-  return { ...build(fakeDocument, state, els), state, els }
+  return { ...build(fakeDocument, state, els, createChip, createDisclosure), state, els }
 }
 
 function card(id: string, depth: number, children: string[] = [], extra: Record<string, unknown> = {}) {

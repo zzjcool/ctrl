@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -166,11 +168,15 @@ function sandbox() {
     functionSource("focusItemEl"),
     "return { readFocus, focusItemEl }",
   ].join("\n\n")
-  const build = new Function("document", source) as (document: unknown) => {
+  const build = new Function("document", "createChip", "createDisclosure", source) as (
+    document: unknown,
+    createChip: unknown,
+    createDisclosure: unknown,
+  ) => {
     readFocus: (data: unknown) => Array<Record<string, unknown>> | null
     focusItemEl: (item: unknown) => FakeEl
   }
-  return build(fakeDocument)
+  return build(fakeDocument, createChip, createDisclosure)
 }
 
 function textOf(node: FakeEl): string {

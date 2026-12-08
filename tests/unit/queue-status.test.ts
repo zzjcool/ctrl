@@ -316,6 +316,6 @@ test("the dev switch renders on and reveals the proposal surface", () => {
 
 test("the console keeps a failed proposal status and its badge color", () => {
   assert.deepEqual(statuses, ["open", "failed", "applied", "discarded"])
-  assert.match(css, /\.proposal-badge\[data-status="failed"\]/, "styles.css has no failed proposal badge")
+  assert.match(css, /\.proposal-badge\[data-chip="fail"\]/, "styles.css has no failed proposal badge")
   assert.match(css, /\.status-value\.is-cut\s*\{[^}]*text-overflow:\s*ellipsis/, "the cut value needs an ellipsis")
 })

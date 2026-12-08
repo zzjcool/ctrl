@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -133,13 +135,15 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("focusItemEl"),
     "return { focusItemEl }",
   ].join("\n\n")
-  const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", source) as (
+  const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", source) as (
     document: unknown,
     next: Record<string, string>,
     finished: Record<string, string>,
     chars: number,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => { focusItemEl: (item: unknown) => FakeEl }
-  return build(fakeDocument, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 60)
+  return build(fakeDocument, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 60, createChip, createDisclosure)
 }
 
 const JOB_ID = "20261124T100000Z-aaaaaa"
@@ -378,6 +382,8 @@ function focusPanelSandbox(): FocusPanel {
     "FOCUS_CHAIN_DEPTH",
     "FOCUS_MAX",
     "WORKER_TASK_CHARS",
+    "createChip",
+    "createDisclosure",
     source,
   ) as (
     document: unknown,
@@ -388,8 +394,10 @@ function focusPanelSandbox(): FocusPanel {
     chainDepth: number,
     max: number,
     chars: number,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => { renderFocus: () => void; expandedFocusJobs: Set<string> }
-  const built = build(fakeDocument, state, els, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 3, 10, 60)
+  const built = build(fakeDocument, state, els, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 3, 10, 60, createChip, createDisclosure)
   return { renderFocus: built.renderFocus, state, list, expanded: built.expandedFocusJobs }
 }
 

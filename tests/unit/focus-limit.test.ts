@@ -11,6 +11,8 @@ import { readCounts } from "../../src/server/counts-routes.ts"
 import { HttpError } from "../../src/server/http.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -265,14 +267,16 @@ function panel(open: unknown, finished: unknown): Panel {
     assert.ok(reply !== undefined, `the panel asked for an unexpected path: ${fullPath}`)
     return reply
   }
-  const build = new Function("document", "state", "els", "request", "FOCUS_API", sandboxSource) as (
+  const build = new Function("document", "state", "els", "request", "FOCUS_API", "createChip", "createDisclosure", sandboxSource) as (
     document: unknown,
     state: unknown,
     els: unknown,
     request: unknown,
     focusApi: string,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => Omit<Panel, "state" | "els" | "calls">
-  const api = build(fakeDocument, state, els, request, "/api/focus")
+  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure)
   return { ...api, state, els, calls }
 }
 

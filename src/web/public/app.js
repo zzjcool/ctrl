@@ -6,7 +6,7 @@ import { htmlPaint } from "./html.js"
 import { ATTACHMENT_ACCEPT, attachmentBytes, attachmentMaxBytes, fileKind, rememberAttachment, splitImageMarkers } from "./images.js"
 import { createProgress, uploadAttachment } from "./upload.js"
 import { iconMarkup } from "./icons.js"
-import { createChip } from "./chip.js"
+import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
@@ -976,8 +976,7 @@ function proposalItemEl(proposal) {
   row.title = proposal.createdAt ? `${full}\n${absoluteTime(proposal.createdAt)}` : full
 
   const head = el("div", "proposal-line")
-  const badge = el("span", "proposal-badge", proposal.status || "—")
-  badge.dataset.status = proposal.status || "unknown"
+  const badge = createChip({ label: proposal.status || "—", state: proposal.status || "unknown", className: "proposal-badge" })
   head.appendChild(badge)
   if (proposal.reason) {
     const reason = el("span", "proposal-reason", proposalReasonText(proposal.reason))
@@ -993,7 +992,7 @@ function proposalItemEl(proposal) {
   for (const key of PROPOSAL_TEST_KEYS) {
     const stateName = proposalTestState(proposal.tests[key])
     const dot = el("span", "proposal-dot")
-    dot.dataset.state = stateName
+    dot.dataset.chip = chipToneOf(stateName)
     dot.title = `${key}: ${proposalStateText(stateName)}`
     dots.appendChild(dot)
     labels.push(`${key} ${proposalStateText(stateName)}`)
@@ -1105,10 +1104,12 @@ function proposalMetaRow(key, value) {
 function proposalTestEl(key, result) {
   const stateName = proposalTestState(result)
   const box = el("div", "proposal-test")
-  box.dataset.state = stateName
 
   const head = el("div", "proposal-test-head")
-  head.append(el("span", "proposal-test-name", key), el("span", "proposal-test-state", proposalStateText(stateName)))
+  head.append(
+    el("span", "proposal-test-name", key),
+    createChip({ label: proposalStateText(stateName), state: stateName, className: "proposal-test-state" }),
+  )
   box.appendChild(head)
 
   if (result && result.output) {
@@ -1178,7 +1179,7 @@ function syncProposalFoot() {
 
   els.proposalNote.textContent = state.proposalNote
   els.proposalBadge.textContent = proposal ? proposal.status || "…" : "…"
-  els.proposalBadge.dataset.status = proposal && proposal.status ? proposal.status : "unknown"
+  els.proposalBadge.dataset.chip = chipToneOf(proposal && proposal.status ? proposal.status : "unknown")
 }
 
 function renderProposalDrawer() {
@@ -2509,6 +2510,7 @@ function fillJobDrawer(els, detail) {
   const state = job.state || ""
   els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
   els.badge.dataset.state = state
+  els.badge.dataset.chip = chipToneOf(state)
   els.task.textContent = job.task || ""
   els.meta.textContent = ""
   const rows = [

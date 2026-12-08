@@ -1071,16 +1071,16 @@ body {
   color: var(--fg-faint);
 }
 
-.tool[data-state="running"] .tool-state {
+.tool-state[data-chip="busy"] {
   color: var(--warn);
 }
 
-.tool[data-state="ok"] .tool-state {
+.tool-state[data-chip="ok"] {
   color: var(--ok);
   border-color: var(--ok-line);
 }
 
-.tool[data-state="fail"] .tool-state {
+.tool-state[data-chip="fail"] {
   color: var(--fail);
   border-color: var(--fail-line);
 }
@@ -2651,17 +2651,17 @@ body {
   white-space: nowrap;
 }
 
-.proposal-badge[data-status="open"] {
+.proposal-badge[data-chip="busy"] {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.proposal-badge[data-status="applied"] {
+.proposal-badge[data-chip="ok"] {
   border-color: var(--ok-line);
   color: var(--ok);
 }
 
-.proposal-badge[data-status="failed"] {
+.proposal-badge[data-chip="fail"] {
   border-color: var(--fail);
   color: var(--fail);
 }
@@ -2797,11 +2797,11 @@ body {
   background: var(--line-strong);
 }
 
-.proposal-dot[data-state="ok"] {
+.proposal-dot[data-chip="ok"] {
   background: var(--ok);
 }
 
-.proposal-dot[data-state="fail"] {
+.proposal-dot[data-chip="fail"] {
   background: var(--fail);
 }
 
@@ -2910,11 +2910,11 @@ body {
   color: var(--fg-faint);
 }
 
-.proposal-test[data-state="ok"] .proposal-test-state {
+.proposal-test-state[data-chip="ok"] {
   color: var(--ok);
 }
 
-.proposal-test[data-state="fail"] .proposal-test-state {
+.proposal-test-state[data-chip="fail"] {
   color: var(--fail);
 }
 
