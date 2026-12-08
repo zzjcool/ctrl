@@ -1061,6 +1061,64 @@ system dark block, and registers no query of its own.
    gauge, and a tool call has no output rate to report. It comes back when the next step writes,
    and nothing follows it on the line, so its leaving costs no layout. It takes the duration's own
    grey and `tabular-nums`, so a rising count does not shake the line it stands on.
+9. An error is drawn on exactly one channel, and the channel is decided by how long the reader must
+   keep it, not by which file raised it. Three channels, and they are not interchangeable:
+   - the toast is the momentary one: the result of one act the reader just took and does not have to
+     remember — 上传失败, 已回退, 应用失败, `这一轮出错：…` (`polling.js:161`). It states an
+     outcome and leaves. It never stands in for state: the row, the field and the counter keep
+     whatever the server still holds, and a toast is never the only place a value is written.
+   - a panel's own error line is the standing one: a failure bound to one region that lasts until
+     that region renders a good result — `#settings-error`, `#auth-error`, `拉不到时间线：…`
+     (`app.js:1351`), a preview saying 取不到文件：<status> (§11). It lives in the panel's own
+     flow as a `.panel-note.is-fail` line, is hidden in the frame the region succeeds, and a toast
+     is never the channel that says it.
+   - `#conn-dot`, together with `.is-conn-fail` on the body, is the ambient one: one global fact the
+     reader did not cause and cannot fix from the page — whether the client still reaches the
+     server. It never carries the result of an act.
+   One failure, one channel. A write that fails inside a panel is either that panel's line or a
+   toast, never both; a poll failure that has already set `#conn-dot` is not repeated as a toast; an
+   error already named in a panel's line is not also announced. Two renderings of one failure read
+   as two failures, and the one the reader dismisses is not the one that is still standing.
+   Every standing error container carries `role="alert"`, so it is announced when the region paints
+   it instead of waiting behind the reads around it. Today only `#settings-error` (`index.html:343`)
+   and `#auth-error` (`index.html:656`) do, and every other `.panel-note.is-fail` that stays until
+   its region succeeds — the proposal timeline's line and the preview's 取不到文件 line included —
+   is a defect until it carries the role. The toast host keeps its polite `role="status"`
+   (`index.html:538`): the same failure is already announced assertively by the channel that owns
+   it, and an assertive toast would be its second announcement.
+10. The toast is a queue, not a slot, and every parameter of that queue is written here so the
+    client has one behaviour to implement. The host is one live region (`#toast`, `role="status"`,
+    `aria-live="polite"`, `index.html:538`) holding one `.toast-entry` element per message; an entry
+    is appended, never written over the host's `textContent`, which is what `api.js:156-166` does
+    today and why the poll's 这一轮出错 can be erased unseen behind an upload failure.
+    - Three entries are visible at once, the queue holds five more, and eight is the whole of it.
+      Three is the smallest count that lets a failure, a success and the next act's failure be told
+      apart without stacking a wall over the transcript the reader is reading; with three slots
+      turning over together, eight entries bound the worst wait to two dwell windows (7.2s), which
+      is the longest a message can sit unseen and still describe what the reader just did.
+    - A ninth arrival drops the oldest waiting entry. An entry already on screen is never dropped to
+      make room: that is a message the reader has begun reading. With three slots and an
+      eight-entry cap there is always a waiting entry when the cap is reached, so the rule never
+      has to invent one.
+    - Arrival order is display order: an entry never overtakes one that arrived before it. There is
+      no error-over-success priority. Reordering makes the screen claim an order the acts did not
+      have, and the cap already bounds an error's wait, so the only thing a priority would buy is a
+      lie about sequence.
+    - Identical text is one entry. A message whose text equals an entry that is still visible adds
+      no slot, and the visible entry keeps its own expiry instead of restarting it, so a failure
+      that repeats every poll cannot pin a toast to the screen forever. The comparison is the exact
+      text after `String(message)` — no pattern, no case folding, no prefix match.
+    - An entry dwells 3600ms from the frame it takes a slot, so a queued entry's clock starts when
+      it becomes visible, not when it arrived. That number is a named constant in `api.js`
+      (`TOAST_DWELL_MS`, 3600), not a token: §7's `--motion-*` names are the three one-shot CSS
+      registers (120/170/240ms) plus `--motion-pulse` (1.5s) and `--motion-spin` (900ms), and the
+      guard test only measures durations written in `styles.css`. Stretching one register to 3.6s,
+      or minting a sixth motion token for a JavaScript timer, would make §8.5's table stop meaning
+      what it says; a JS dwell time has no rendering job and belongs to the queue that schedules it.
+    - The entry's own fade in and out is `--motion-fast` (§8.5), and under `prefers-reduced-motion`
+      it is the same instant swap the rest of the page uses.
+    - A click on an entry removes it and frees its slot immediately; it does not shorten the dwell
+      of any other entry. The queue is memory, not storage: a reload drops it.
 
 ## 9. Acceptance
 
