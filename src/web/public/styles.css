@@ -1902,14 +1902,18 @@ body {
 }
 
 .focus-option:hover,
+.focus-reply-send:hover,
+.focus-close:hover {
+  border-color: var(--accent);
+}
+
 .focus-option:focus-visible,
 .focus-reply-input:focus-visible,
-.focus-reply-send:hover,
 .focus-reply-send:focus-visible,
-.focus-close:hover,
 .focus-close:focus-visible {
   border-color: var(--accent);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .focus-item {
