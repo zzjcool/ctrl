@@ -53,6 +53,7 @@ import type {
   ToolResult,
   ToolSpec,
 } from "./types.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export type SessionSink = Pick<
   Session,
@@ -541,7 +542,7 @@ function recordFailure(
   save: (error: Error) => void,
   aborted: boolean,
 ): AssistantMessage {
-  const detail = error instanceof Error ? error.message : String(error)
+  const detail = errorMessage(error)
   const message = detail.startsWith("LLM request failed") ? detail : `LLM request failed: ${detail}`
   if (inCompaction) {
     process.stderr.write(`ctrl: compaction request failed: ${message}\n`)
@@ -777,7 +778,7 @@ function buildSdkTools(
         try {
           result = await untilAborted(executeTool(tool, args, toolContext), opts.signal)
         } catch (error) {
-          result = { ok: false, output: error instanceof Error ? error.message : String(error) }
+          result = { ok: false, output: errorMessage(error) }
         } finally {
           span.end({ tool: tool.name })
         }
@@ -1220,8 +1221,4 @@ function noteCompletedStep(meter: TurnMeter, usage: LlmUsage, sink: ((usage: Tur
 
 function zeroUsage(): LlmUsage {
   return { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

@@ -18,6 +18,7 @@ import { isJobId, jobsDir } from "../jobs/store.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export { ORPHAN_MAX_IDS, ORPHAN_MIN_AGE_MS } from "../jobs/orphan-ledger.ts"
 
@@ -259,8 +260,4 @@ function jobDirsOnDisk(root: string): DiskJobDir[] {
     dirs.push({ id: entry.name, path: full, mtimeMs: mtimeOf(full) })
   }
   return dirs
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

@@ -12,6 +12,7 @@ import type {
 } from "@earendil-works/pi-codemode"
 import { DEFAULT_SCRIPT_CALLABLE_TOOLS, executeTool, isScriptCallable, toolExposure } from "../engine/tools.ts"
 import type { JsonSchema, NestedCallRecord, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const CODEMODE_TOOL_NAMES = DEFAULT_SCRIPT_CALLABLE_TOOLS
 
@@ -131,7 +132,7 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
       try {
         options = parseSnippetOptions(code, timeoutMs, ctx.maxOutputChars)
       } catch (error) {
-        return { ok: false, output: error instanceof Error ? error.message : String(error) }
+        return { ok: false, output: errorMessage(error) }
       }
       return runSnippet({ ...options, callable, ctx, store })
     },
@@ -301,7 +302,7 @@ async function answer(
   try {
     outcome = await callOutcome(call, callable, ctx, warnings)
   } catch (error) {
-    outcome = { ok: false, message: error instanceof Error ? error.message : String(error) }
+    outcome = { ok: false, message: errorMessage(error) }
   }
   records.push({ name: call.name, ok: outcome.ok, ...(outcome.ok ? {} : { message: outcome.message }) })
   try {

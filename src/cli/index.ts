@@ -38,6 +38,7 @@ import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAU
 import { applyUpdate, checkForUpdate } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "compaction" | "help" | "version"
 
@@ -695,10 +696,6 @@ export function authLine(auth: AuthManager | undefined, base: string): string {
 
 function isPortInUse(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "EADDRINUSE"
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 const entry = process.argv[1]

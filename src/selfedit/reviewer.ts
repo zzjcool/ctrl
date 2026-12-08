@@ -1,5 +1,6 @@
 import { parseNameStatus } from "./apply.ts"
 import { gitDiff, gitDiffNameStatus, gitDiffStat } from "./git.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const REVIEW_VERDICTS = ["PASS", "REQUEST_CHANGES"] as const
 
@@ -369,7 +370,7 @@ export function createProposalReviewer(
         ...(reason === undefined || reason === "" ? {} : { reason }),
       }
     } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+      return { ok: false, reason: errorMessage(error) }
     } finally {
       if (prepared !== undefined) {
         try {

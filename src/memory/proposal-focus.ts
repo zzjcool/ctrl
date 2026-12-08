@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { evidenceText, getFocus, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
 
@@ -121,10 +122,6 @@ function announce(proposalId: string): void {
   } catch (error) {
     process.stderr.write(`ctrl: proposal focus listener failed: ${errorMessage(error)}\n`)
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function appliedNote(proposalId: string, mergedCommit: string | undefined): string {

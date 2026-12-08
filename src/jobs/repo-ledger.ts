@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
+import { errorMessage } from "../shared/strings.ts"
 
 export const REPO_LEDGER_FILENAME = "repo-ledger.json"
 
@@ -1026,8 +1027,4 @@ function readEntry(value: unknown): LedgerEntry | undefined {
     ? candidate.dirty.filter((entry): entry is string => typeof entry === "string")
     : []
   return { branch, head, dirty, at, jobId, open: candidate.open === true }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

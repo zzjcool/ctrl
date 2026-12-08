@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { focusFromRow } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const FOCUS_ARCHIVE_TABLE = "focus_archive"
 
@@ -143,7 +144,7 @@ export function sweepFocusArchive(db: DatabaseSync | undefined): number {
     if (moved > 0) process.stderr.write(`ctrl: archived ${moved} settled focus item(s)\n`)
     return moved
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
+    const reason = errorMessage(error)
     process.stderr.write(`ctrl: could not archive the settled focus items: ${reason}\n`)
     return 0
   }

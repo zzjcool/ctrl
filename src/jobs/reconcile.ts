@@ -1,4 +1,5 @@
 import { isProcessAlive, isQueuedJob, listJobIds, readJobMeta, updateJobMeta } from "./store.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const ORPHAN_REASON = "server restarted while the job was running"
 
@@ -17,10 +18,6 @@ export interface ReconcileOptions {
 interface OrphanCandidate {
   id: string
   pid: number
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function defaultWarn(message: string): void {

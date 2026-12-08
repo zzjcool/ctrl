@@ -15,6 +15,7 @@ import type {
   LlmUsage,
 } from "./types.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
@@ -185,7 +186,7 @@ export function createChatCompletionsClient(
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
 
-          lastError = new Error(`LLM network request failed (${describeError(error)})`)
+          lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
         }
 
         if (response !== undefined) {
@@ -249,7 +250,7 @@ export function createChatCompletionsClient(
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
 
-          lastError = new Error(`LLM network request failed (${describeError(error)})`)
+          lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
         }
 
         if (response !== undefined) {
@@ -593,15 +594,11 @@ function hrNow(): number {
   return Number(process.hrtime.bigint()) / 1e6
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 async function readErrorBody(response: Response): Promise<string> {
   try {
     return clipBody(await response.text())
   } catch (error) {
-    return `<body unavailable: ${describeError(error)}>`
+    return `<body unavailable: ${errorMessage(error)}>`
   }
 }
 
@@ -616,7 +613,7 @@ async function readResponseText(response: Response): Promise<ResponseText> {
   try {
     return { ok: true, text: await response.text() }
   } catch (error) {
-    return { ok: false, error: new Error(`Invalid LLM response: body read failed (${describeError(error)})`) }
+    return { ok: false, error: new Error(`Invalid LLM response: body read failed (${errorMessage(error)})`) }
   }
 }
 
@@ -690,7 +687,7 @@ async function readStreamResponse(
     if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta, trace)
   } catch (error) {
     sse.end({ chunks, sumMs, maxMs, maxGapMs })
-    throw new Error(`${describeError(error)} [${partialSummary(state)}]`)
+    throw new Error(`${errorMessage(error)} [${partialSummary(state)}]`)
   }
   sse.end({ chunks, sumMs, maxMs, maxGapMs })
   if (state.done) {

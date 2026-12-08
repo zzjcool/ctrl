@@ -69,6 +69,7 @@ import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 
@@ -477,10 +478,6 @@ function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
     }
   }
   return normalizeBlockedRefs(value)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function handleMemories(

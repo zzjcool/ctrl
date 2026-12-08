@@ -6,6 +6,7 @@ import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -532,7 +533,7 @@ function backupPreV11Memories(db: DatabaseSync, file: string | undefined): void 
   try {
     db.exec(`VACUUM INTO '${backup.split("'").join("''")}'`)
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
+    const reason = errorMessage(error)
     throw new Error(`refusing the schema v11 rebuild without a backup at ${backup}: ${reason}`)
   }
   process.stderr.write(`ctrl: schema v11 rebuild wipes memories; the old rows are backed up at ${backup}\n`)

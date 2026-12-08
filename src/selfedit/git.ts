@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 600_000
 
@@ -319,9 +320,7 @@ export async function gitDeleteBranch(repo: string, branch: string, opts: GitOpt
   return await git(repo, ["branch", "-D", branch], opts)
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+export { errorMessage } from "../shared/strings.ts"
 
 function killGroup(pid: number | undefined): void {
   if (pid === undefined) return

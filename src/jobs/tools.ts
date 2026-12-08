@@ -39,6 +39,7 @@ import { formatJobUsage } from "./usage.ts"
 import { renderStream } from "./stream.ts"
 import { checkDelegateDeclaration } from "./write-guard.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DELEGATE_TIMEOUT_MS = 150_000
 
@@ -177,10 +178,6 @@ async function openTicketOrAbandon(
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
   return { type: "object", properties, required, additionalProperties: false }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function guard(run: () => Promise<ToolResult> | ToolResult): Promise<ToolResult> {

@@ -17,6 +17,7 @@ import {
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
@@ -1389,8 +1390,4 @@ function optionValue(value: number | (() => number) | undefined, fallback: numbe
 
 function number(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

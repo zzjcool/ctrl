@@ -14,6 +14,7 @@ import {
   asRecord,
 } from "./orphan-ledger.ts"
 import type { JobLedger } from "./orphan-ledger.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const JOBS_ARCHIVE_DIRNAME = "jobs-archive"
 
@@ -405,8 +406,4 @@ function runTar(args: string[]): Promise<string> {
       reject(new Error(`${args[0] ?? "tar"} failed (${code ?? "signal"}): ${stderr.trim().slice(0, 300)}`))
     })
   })
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

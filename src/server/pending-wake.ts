@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { META_PENDING_WAKE, readMeta } from "../memory/db.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export interface PendingWakeDeps {
   db: () => DatabaseSync | undefined
@@ -42,8 +43,4 @@ export function flushPendingWake(deps: PendingWakeDeps): boolean {
     warn(`the pending wake was delivered but not cleared: ${errorMessage(error)}`)
   }
   return true
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
