@@ -136,7 +136,11 @@ test("the scheduler wires its own setting and bills the uncached side of the led
     /schedulerBudgetState\(todayTokens, todayBillableTokens, budget\)/,
     "the pause decision must go through the pure budget state",
   )
-  assert.match(server, /todayBillableTokensByKind\(db, \["scheduler"\]\)/, "the pause must bill uncached tokens")
+  assert.match(
+    server,
+    /todayBillableTokensByKind\(db, \["scheduler"\], \{ timeZone: usageTimeZone\(\) \}\)/,
+    "the pause must bill uncached tokens in the configured zone",
+  )
   const block = server.slice(server.indexOf("budget: () => {"))
   const head = block.slice(0, block.indexOf("start: (text, settled)"))
   assert.equal(head.includes("heartbeat"), false, "the scheduler budget must not read the heartbeat budget")
