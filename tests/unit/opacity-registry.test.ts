@@ -98,6 +98,13 @@ const REGISTRY: Row[] = [
     why: "an absent level is a neutral disc at full weight, and its word is the dash",
   },
   {
+    sheet: "ui.css",
+    selector: "button.is-busy:disabled",
+    value: "0.5",
+    kind: "disabled",
+    why: "a control waiting on its own request refuses a second click, and half weight plus the progress cursor is the whole of what it can say without resizing",
+  },
+  {
     sheet: "styles.css",
     selector: ".fence-html .html-frame",
     value: "0",
