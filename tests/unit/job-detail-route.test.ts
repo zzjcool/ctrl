@@ -29,5 +29,7 @@ test("the drawer is a panel over the timeline, not a second page", () => {
 test("job ids in the log are clickable, and an open running job keeps refreshing", () => {
   assert.match(app, /function appendTextWithJobLinks\(/)
   assert.match(app, /dataset\.jobId = id/)
-  assert.match(app, /state === "running" \? window\.setTimeout\(\(\) => void refreshJobDrawer\(\), 2000\)/)
+  assert.match(app, /const JOB_DRAWER_POLL_MS = 2000/)
+  assert.match(app, /delay = state === "running" \? JOB_DRAWER_POLL_MS : 0/)
+  assert.match(app, /window\.setTimeout\(\(\) => void refreshJobDrawer\(\), delay\)/)
 })
