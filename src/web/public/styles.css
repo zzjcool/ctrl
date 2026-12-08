@@ -2220,7 +2220,6 @@ body {
 }
 
 .composer {
-  position: relative;
   padding: var(--space-3) var(--space-gutter) var(--space-5);
   border-top: 1px solid var(--line);
   background: transparent;
@@ -2485,31 +2484,6 @@ body {
 .btn-send:disabled {
   opacity: 0.28;
   cursor: default;
-}
-
-.toast {
-  position: absolute;
-  left: var(--space-gutter);
-  right: var(--space-gutter);
-  bottom: 100%;
-  z-index: 21;
-  display: grid;
-  gap: var(--space-1);
-  margin: 0 0 var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--warn);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity var(--motion-fast) ease;
-}
-
-.toast[hidden] {
-  display: none;
-}
-
-.toast.show {
-  opacity: 1;
 }
 
 .panel-backdrop {
@@ -3811,11 +3785,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .composer {
     padding-left: 16px;
     padding-right: 16px;
-  }
-
-  .toast {
-    left: 16px;
-    right: 16px;
   }
 
   .rows,

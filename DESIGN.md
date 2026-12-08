@@ -1123,25 +1123,40 @@ system dark block, and registers no query of its own.
       apart without stacking a wall over the transcript the reader is reading; with three slots
       turning over together, eight entries bound the worst wait to two dwell windows (7.2s), which
       is the longest a message can sit unseen and still describe what the reader just did.
-    - The queue stands in the composer's own flow, never in an overlay. Its host is the form's last
-      child (`index.html:540`), a static block below `#composer-hint` (`styles.css:2489`) whose
-      entries are plain blocks (`composer.css:1`), so a message opens downward inside the composer
-      box and the transcript keeps every row it had. Three rows is the whole of what that costs,
-      and three rows is not the wall this rule forbids: nothing is covered, nothing is dismissed
-      before it has been read, and the message shares the frame with the act it reports. An overlay
-      would paint over rows the reader is still reading — the exact covering this rule exists to
-      prevent — so a toast host that takes `position: fixed` or `position: absolute` is a defect,
-      not a variant.
-    - That height is the accepted price, written here so it is not rediscovered as a bug: while
-      entries are visible the composer stands up to three rows taller than it rests, one row per
-      visible entry at the copy the client sends today (`--text-micro`, one line each), and the
-      timeline gives up that same height until the entries leave. Known and accepted; the dwell
-      above bounds how long it is paid.
-    - This decision is re-opened by a number, not by a mood. If the visible count (three), the rows
-      an entry takes, or the length of the text a caller passes grows until the queue visibly eats
-      the timeline it stands above — an entry that wraps onto a second line is the first sign —
-      then the queue moves into an overlay, and this bullet is rewritten in the commit that changes
-      that number. Until one of those numbers changes, a floating toast is a defect.
+    - The queue floats above the composer, never in its flow. Its host is `.composer-box`'s last
+      child (`index.html:538`) but it is taken out of flow: `position: absolute`, `left: 0`,
+      `right: 0`, `bottom: 100%` (`composer.css:1`), measured against a box that is already the
+      layer's containing block (`position: relative`, `styles.css:2228`), so the layer's bottom
+      edge stands on the composer box's top edge and a message rises off it instead of opening a
+      gap in the column. Height is the whole reason. An in-flow host is a row the composer gains
+      while entries are visible and gives back when they leave, so every toast moves the transcript
+      under the reader's eyes — up to three rows, twice per message, without the reader having
+      touched anything. The timeline keeps every row and every pixel of height it had: a box that
+      takes no space cannot change another box's measure, which is the one property this rule is
+      named for. A `position: static` toast host is therefore a defect, not a variant.
+    - It floats; it does not cover. The layer takes the composer box's own width from its two
+      insets rather than a width of its own, so there is no gutter to spend twice and no breakpoint
+      to re-anchor it, and it is at most three rows — one row per visible entry, each entry one
+      line at the copy the client sends today (`--text-micro`, nowrap with an ellipsis and the full
+      text in the entry's `title`), so the layer never grows to meet the copy. Entries are chips on
+      `var(--panel)` with the jump pill's shadow and `--radius-sm` (`composer.css:26`), not a bare
+      block of text, so what they stand over stays legible around them and behind them. The layer
+      never becomes a click shield: the host is `pointer-events: none` and only an entry takes the
+      click, which is the click that dismisses it — the strip between entries passes every click
+      through to the rows underneath. Stacking says the same thing: the host sits at `z-index: 21`,
+      above the jump pill's dock (20) and below every drawer (60/70/80), so a message is never
+      hidden behind a control and a message never covers a dialog. The one overlap this accepts is
+      the jump pill itself, which anchors to the same strip: while an entry is up it is drawn over
+      the pill, because a message nobody can read is the worse of the two failures, and the pill is
+      a scroll affordance the reader can press again the moment the entry leaves.
+    - This decision is re-opened by a number, not by a mood. Three things are measured: the visible
+      count (three), the rows an entry takes, and the length of the text a caller passes. An entry
+      that wraps onto a second line, a fourth visible slot, or copy that runs past the ellipsis in
+      what the client actually sends today — each one turns three rows into a wall over the
+      transcript, and each one is the signal to re-open this bullet rather than to nudge a token.
+      The rewrite happens in the commit that changes the number, and the numbers above (three
+      visible, five waiting, eight in all, 3600ms) are the ones that have to be argued with first.
+      Until one of them changes, a toast row that takes space in the composer's flow is a defect.
     - A ninth arrival drops the oldest waiting entry. An entry already on screen is never dropped to
       make room: that is a message the reader has begun reading. With three slots and an
       eight-entry cap there is always a waiting entry when the cap is reached, so the rule never
