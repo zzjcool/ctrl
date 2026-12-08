@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources, composerHintText } from "./app-source.ts"
 
 const appJs = appSources()
@@ -41,6 +42,11 @@ class FakeEl {
       if (!on && at >= 0) this.classes.splice(at, 1)
     },
   }
+  readonly attributes: Record<string, string> = {}
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = String(value)
+  }
 }
 
 interface ComposerState {
@@ -56,15 +62,16 @@ function composerSandbox(): {
   els: { send: FakeEl; input: FakeEl; hint: FakeEl }
 } {
   const source = [functionSource("updateComposer"), "return { updateComposer }"].join("\n\n")
-  const build = new Function("state", "els", "narrowViewport", source) as (
+  const build = new Function("state", "els", "narrowViewport", "setBusy", source) as (
     state: ComposerState,
     els: { send: FakeEl; input: FakeEl; hint: FakeEl },
     viewport: { matches: boolean },
+    setBusy: (button: unknown, busy: unknown) => void,
   ) => { updateComposer: () => void }
   const state: ComposerState = { turn: { running: false }, runningJobId: null, aborting: false, sending: false }
   const els = { send: new FakeEl(), input: new FakeEl(), hint: new FakeEl() }
   els.hint.textContent = composerHintText()
-  const built = build(state, els, { matches: false })
+  const built = build(state, els, { matches: false }, setBusy)
   return { updateComposer: built.updateComposer, state, els }
 }
 

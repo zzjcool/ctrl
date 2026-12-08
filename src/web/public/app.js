@@ -15,7 +15,7 @@ import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
-import { el, sleep, oneLine } from "./web-utils.js"
+import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { mountComposerShape } from "./composer-shape.js"
@@ -675,7 +675,7 @@ function prependEvents(events) {
 function updateLoadEarlier() {
   const more = state.loaded && state.oldest !== null && state.oldest > 0 && !state.exhausted
   els.loadWrap.hidden = !more
-  els.loadBtn.disabled = state.loadingEarlier
+  setBusy(els.loadBtn, state.loadingEarlier)
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }
 
@@ -1131,7 +1131,9 @@ function renderProposalBody(proposal) {
   els.proposalBody.textContent = ""
   if (!proposal) {
     const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : "加载中…"
-    els.proposalBody.appendChild(el("p", "proposal-hint", note))
+    const line = el("p", "proposal-hint", note)
+    if (state.proposalDetailError) line.setAttribute("role", "alert")
+    els.proposalBody.appendChild(line)
     return
   }
 
@@ -1351,7 +1353,9 @@ function renderTimeline() {
     return
   }
   if (state.timelineError) {
-    els.proposalTimeline.appendChild(el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`))
+    const line = el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`)
+    line.setAttribute("role", "alert")
+    els.proposalTimeline.appendChild(line)
     return
   }
   const timeline = state.timeline
@@ -1681,7 +1685,7 @@ function updateComposer() {
   const label = running ? "排队" : "发送"
   if (els.sendLabel) els.sendLabel.textContent = label
   else els.send.textContent = label
-  els.send.disabled = state.sending
+  setBusy(els.send, state.sending)
   els.send.title = running ? "排队，这一轮结束就发出" : "发送（Enter）"
   els.input.placeholder = running ? "说一句，排在这轮之后…" : "输入消息…"
   if (els.queueBar) renderQueue()

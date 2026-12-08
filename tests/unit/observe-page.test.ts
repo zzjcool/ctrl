@@ -1108,7 +1108,7 @@ test("the page is a card stack inside the same work-column page, with no rail co
   assert.equal(markup.includes("side-count"), false, "观测 has no counter: its data is too expensive to poll with the rail")
 
   assert.match(html, /<p class="panel-empty" id="observe-empty" hidden>还没有观测数据<\/p>/, "the empty state is the faint one-line class, never the failure class")
-  assert.match(html, /<p class="panel-note is-fail" id="observe-error" hidden>/, "the failure line keeps the failure class")
+  assert.match(html, /<p class="panel-note is-fail" id="observe-error" role="alert" hidden>/, "the failure line keeps the failure class and is announced when it paints")
 
   const cards = html.slice(page).match(/<section class="ui-card/g) ?? []
   assert.equal(cards.length, 7, "seven cards share the one component")

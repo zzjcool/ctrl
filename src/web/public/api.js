@@ -1,6 +1,7 @@
 import { API, API_ROOT, AUTH_STATUS_API, AUTH_LOGIN_API } from "./constants.js"
 import { createOverlay } from "./overlay.js"
 import { state, els } from "./store.js"
+import { setBusy } from "./web-utils.js"
 
 const authSignals = { lockForAuth: () => {}, unlockForAuth: () => {} }
 
@@ -119,7 +120,7 @@ function renderAuth() {
   const gate = authGate()
   if (locked) gate.open()
   else gate.close()
-  if (els.authSubmit) els.authSubmit.disabled = state.auth.busy === true && locked
+  setBusy(els.authSubmit, state.auth.busy === true && locked)
 }
 
 async function refreshAuth() {
@@ -167,16 +168,68 @@ function setConnected(ok) {
   document.body.classList.toggle("is-conn-fail", !ok)
 }
 
-let toastTimer = 0
-function toast(message) {
-  els.toast.textContent = String(message)
-  els.toast.hidden = false
-  els.toast.classList.add("show")
-  window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => {
-    els.toast.classList.remove("show")
+const TOAST_DWELL_MS = 3600
+const TOAST_VISIBLE = 3
+const TOAST_CAP = 8
+const TOAST_FADE_MS = 120
+
+const toastVisible = []
+const toastWaiting = []
+
+let toastLeaving = 0
+
+function toastSettle() {
+  if (toastVisible.length === 0 && toastWaiting.length === 0 && toastLeaving === 0) {
     els.toast.hidden = true
-  }, 3600)
+    els.toast.classList.remove("show")
+  }
 }
 
-export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, applyAuth, renderAuth, refreshAuth, submitAuth, setConnected, toastTimer, toast, connectAuthLock }
+function toastFill() {
+  while (toastVisible.length < TOAST_VISIBLE && toastWaiting.length > 0) toastShow(toastWaiting.shift())
+}
+
+function toastShow(text) {
+  const el = document.createElement("span")
+  el.classList.add("toast-entry")
+  el.textContent = text
+  const entry = { text, el, timer: 0 }
+  el.addEventListener("click", () => toastRetire(entry, true))
+  els.toast.appendChild(el)
+  els.toast.hidden = false
+  els.toast.classList.add("show")
+  toastVisible.push(entry)
+  entry.timer = window.setTimeout(() => toastRetire(entry, false), TOAST_DWELL_MS)
+  window.requestAnimationFrame(() => el.classList.add("show"))
+}
+
+function toastRetire(entry, now) {
+  const at = toastVisible.indexOf(entry)
+  if (at < 0) return
+  toastVisible.splice(at, 1)
+  if (entry.timer) window.clearTimeout(entry.timer)
+  const el = entry.el
+  if (now) {
+    el.remove()
+    toastSettle()
+  } else {
+    toastLeaving += 1
+    el.classList.remove("show")
+    window.setTimeout(() => {
+      el.remove()
+      toastLeaving -= 1
+      toastSettle()
+    }, TOAST_FADE_MS)
+  }
+  toastFill()
+}
+
+function toast(message) {
+  const text = String(message)
+  if (toastVisible.some((entry) => entry.text === text)) return
+  if (toastVisible.length + toastWaiting.length >= TOAST_CAP) toastWaiting.shift()
+  toastWaiting.push(text)
+  toastFill()
+}
+
+export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, applyAuth, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock }

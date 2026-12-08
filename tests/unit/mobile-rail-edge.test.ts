@@ -182,7 +182,7 @@ test("the phone bar names the connection beside the agent instead of a bare dot"
   assert.match(appJs, /barConn: document\.getElementById\("bar-conn"\)/, "app.js must reach the bar's connection slot")
   const setConnected = appJs.slice(
     appJs.indexOf("function setConnected"),
-    appJs.indexOf("let toastTimer"),
+    appJs.indexOf("const TOAST_DWELL_MS"),
   )
   assert.match(
     setConnected,

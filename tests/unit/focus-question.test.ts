@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources, moduleText } from "./app-source.ts"
 
 const appJs = appSources()
@@ -65,12 +66,16 @@ class FakeEl {
     if (this.text === "") this.children.length = 0
   }
 
-  get classList(): { add: (name: string) => void } {
+  get classList(): { add: (name: string) => void; toggle: (name: string, on: boolean) => void } {
     return {
       add: (name: string) => {
         const names = this.className.split(" ").filter((entry) => entry !== "")
         if (names.includes(name)) return
         this.className = [...names, name].join(" ")
+      },
+      toggle: (name: string, on: boolean) => {
+        const names = this.className.split(" ").filter((entry) => entry !== "" && entry !== name)
+        this.className = (on ? [...names, name] : names).join(" ")
       },
     }
   }
@@ -236,6 +241,7 @@ function panel(): Panel {
     "QUESTIONS_API",
     "createChip",
     "createDisclosure",
+    "setBusy",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -248,9 +254,10 @@ function panel(): Panel {
     questionsApi: string,
     createChip: unknown,
     createDisclosure: unknown,
+    setBusy: (button: unknown, busy: unknown) => void,
   ) => { readFocusBlocked: Panel["readFocusBlocked"]; readFocus: Panel["readFocus"]; renderFocus: Panel["renderFocus"]; refreshed: () => number }
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure)
+  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy)
   return {
     ...api,
     state,
