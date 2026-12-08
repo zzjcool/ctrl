@@ -1879,7 +1879,7 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   font: inherit;
-  font-size: var(--text-micro);
+  font-size: var(--text-body);
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
@@ -4763,7 +4763,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-radius: var(--radius-xs);
   background: var(--bg-soft);
   color: var(--fg);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   line-height: 1.5;
   outline: none;
 }
