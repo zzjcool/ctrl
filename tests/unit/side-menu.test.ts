@@ -185,12 +185,16 @@ test("escape closes the innermost layer first", () => {
   assert.equal(nextEscapeTarget(undefined), null)
 
   const escapeHandlers = documentKeydownHandlers().filter((block) => block.includes("Escape"))
-  assert.ok(escapeHandlers.length >= 2, "the escape order is wired from more than one keydown listener")
+  assert.equal(escapeHandlers.length, 1, "one keydown listener carries the ordered list; the old second registration is gone")
   for (const block of escapeHandlers) {
     assert.match(block, /closeInnermostLayer\(event\)/, "every Escape handler goes through the ordered list")
     assert.doesNotMatch(block, /closeDrawer\(\)|closeJobDrawer\(\)|closeProposalDrawer\(\)|closeWork\(\)|setPanelOpen\(false\)/)
   }
   const closer = functionSource("closeInnermostLayer")
+  assert.match(closer, /if \(escapeTaken\(event\)\) return/, "a surface that already took the key is left alone")
+  const overlay = read("overlay.js")
+  assert.match(overlay, /doc\.addEventListener\("keydown", listener, true\)/, "the layer stack hears the key first")
+  assert.match(overlay, /if \(topOverlay\(\) !== self\) return,?/, "only the top surface takes the escape")
   assert.match(closer, /nextEscapeTarget\(/)
   assert.match(closer, /work: workOpen\(\),/, "the work column is the first layer Escape can close")
   assert.match(closer, /if \(layer === "work"\) return closeWork\(\)/)

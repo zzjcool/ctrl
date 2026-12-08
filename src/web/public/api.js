@@ -1,4 +1,5 @@
 import { API, API_ROOT, AUTH_STATUS_API, AUTH_LOGIN_API } from "./constants.js"
+import { createOverlay } from "./overlay.js"
 import { state, els } from "./store.js"
 
 const authSignals = { lockForAuth: () => {}, unlockForAuth: () => {} }
@@ -100,10 +101,24 @@ function applyAuth(status) {
   else authSignals.unlockForAuth()
 }
 
+let authOverlay = null
+
+function authGate() {
+  if (authOverlay !== null) return authOverlay
+  authOverlay = createOverlay({
+    doc: typeof document === "undefined" ? null : document,
+    surface: () => els.authDrawer,
+    escape: false,
+  })
+  return authOverlay
+}
+
 function renderAuth() {
   if (!els.authDrawer) return
   const locked = state.auth.locked && state.auth.required
-  els.authDrawer.hidden = !locked
+  const gate = authGate()
+  if (locked) gate.open()
+  else gate.close()
   if (els.authSubmit) els.authSubmit.disabled = state.auth.busy === true && locked
 }
 

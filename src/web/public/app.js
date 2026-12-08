@@ -9,6 +9,8 @@ import { iconMarkup } from "./icons.js"
 import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
+import { escapeTaken } from "./overlay.js"
+import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
@@ -1566,15 +1568,11 @@ function wireWorkEntries() {
   }
 }
 
-function isJobDrawerOpen() {
-  const drawer = drawerEls()
-  return Boolean(drawer.root && !drawer.root.hidden)
-}
-
 let escapedEvent = null
 
 function closeInnermostLayer(event) {
   if (escapedEvent === event) return
+  if (escapeTaken(event)) return
   const layer = nextEscapeTarget({
     work: workOpen(),
     jobDrawer: isJobDrawerOpen(),
@@ -2309,11 +2307,6 @@ function bind() {
   })
 
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return
-    closeInnermostLayer(event)
-  })
-
-  document.addEventListener("keydown", (event) => {
     if (event.key !== "End") return
     const target = event.target instanceof Element ? event.target : null
     const editing = Boolean(target && target.closest("input, textarea, [contenteditable]"))
@@ -2445,53 +2438,9 @@ async function boot() {
 
 void boot()
 
-const JOB_DRAWER_API = "/api/jobs/"
-
-let drawerJobId = ""
-let drawerTimer = 0
-let drawerReturn = null
-
-function drawerEls() {
-  return {
-    root: document.getElementById("job-drawer"),
-    backdrop: document.getElementById("job-drawer-backdrop"),
-    close: document.getElementById("job-drawer-close"),
-    title: document.getElementById("job-drawer-title"),
-    badge: document.getElementById("job-drawer-badge"),
-    task: document.getElementById("job-drawer-task"),
-    meta: document.getElementById("job-drawer-meta"),
-    lines: document.getElementById("job-drawer-lines"),
-    hint: document.getElementById("job-drawer-hint"),
-    focus: document.getElementById("job-drawer-focus"),
-    log: document.getElementById("job-drawer-log"),
-  }
-}
-
-function closeJobDrawer() {
-  drawerJobId = ""
-  drawerReturn = null
-  window.clearTimeout(drawerTimer)
-  drawerTimer = 0
-  const els = drawerEls()
-  if (els.root) els.root.hidden = true
-}
-
-function showDrawerFocus(els, returnTo) {
-  if (!els.focus) return
-  if (!returnTo || returnTo.kind !== "focus" || !returnTo.id) {
-    els.focus.hidden = true
-    els.focus.textContent = ""
-    els.focus.dataset.id = ""
-    return
-  }
-  els.focus.hidden = false
-  els.focus.dataset.id = returnTo.id
-  els.focus.textContent = `属于 focus ${returnTo.id}`
-}
-
 function backToFocus() {
-  const drawer = drawerEls()
-  const focusId = drawer.focus ? String(drawer.focus.dataset.id || "") : ""
+  const pill = document.getElementById("job-drawer-focus")
+  const focusId = pill ? String(pill.dataset.id || "") : ""
   closeJobDrawer()
   setPanelOpen(true)
   refreshFocus()
@@ -2503,77 +2452,13 @@ function backToFocus() {
   row.focus()
 }
 
-function fillJobDrawer(els, detail) {
-  const job = detail.job || {}
-  els.title.textContent = job.id || drawerJobId
-  showDrawerFocus(els, drawerReturn)
-  const state = job.state || ""
-  els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
-  els.badge.dataset.state = state
-  els.badge.dataset.chip = chipToneOf(state)
-  els.task.textContent = job.task || ""
-  els.meta.textContent = ""
-  const rows = [
-    ["状态", state],
-    ["排队", queueWaitLabel(job)],
-    ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
-    ["开始", job.startedAt ? new Date(job.startedAt).toLocaleString() : "—"],
-    ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
-  ]
-  for (const [key, value] of rows) {
-    const dt = el("dt", "", key)
-    const dd = el("dd", "", value)
-    els.meta.append(dt, dd)
-  }
-  els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
-  els.hint.textContent = detail.truncated ? "只显示末尾，完整日志在 job 目录" : ""
-  const log = String(detail.log || "")
-  const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
-  els.log.textContent = log === "" ? "(还没有输出)" : log
-  if (stick) els.log.scrollTop = els.log.scrollHeight
-}
-
-async function refreshJobDrawer() {
-  if (drawerJobId === "") return
-  const els = drawerEls()
-  try {
-    const detail = await request(JOB_DRAWER_API + encodeURIComponent(drawerJobId))
-    if (drawerJobId === "") return
-    fillJobDrawer(els, detail)
-    const state = detail.job && detail.job.state
-    window.clearTimeout(drawerTimer)
-    drawerTimer = state === "running" ? window.setTimeout(() => void refreshJobDrawer(), 2000) : 0
-  } catch {
-    els.log.textContent = "读不到这个 job 的日志"
-  }
-}
-
-function openJobDrawer(id, returnTo) {
-  const jobId = String(id || "").trim()
-  if (jobId === "") return
-  drawerJobId = jobId
-  drawerReturn = returnTo && returnTo.kind === "focus" && returnTo.id ? { kind: "focus", id: String(returnTo.id) } : null
-  const els = drawerEls()
-  if (!els.root) return
-  els.root.hidden = false
-  els.log.replaceChildren(logSkeleton("读取中…"))
-  showDrawerFocus(els, drawerReturn)
-  void refreshJobDrawer()
-}
-
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return
   closeInnermostLayer(event)
 })
 
-for (const [name, handler] of [
-  ["job-drawer-close", closeJobDrawer],
-  ["job-drawer-backdrop", closeJobDrawer],
-  ["job-drawer-focus", backToFocus],
-]) {
-  const node = document.getElementById(name)
-  if (node) node.addEventListener("click", handler)
-}
+const focusPill = document.getElementById("job-drawer-focus")
+if (focusPill) focusPill.addEventListener("click", backToFocus)
 
 const THEME_KEY = "ctrl-theme"
 const THEME_MODES = ["auto", "light", "dark"]
@@ -2680,6 +2565,8 @@ export const __testOnly = {
   fillJobCall,
   setPanelOpen,
   closeInnermostLayer,
+  renderAuth,
+  authState: state.auth,
   railHidden,
   railExpanded,
   syncRailToggle,
