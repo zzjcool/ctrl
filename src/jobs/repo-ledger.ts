@@ -85,9 +85,11 @@ export interface AppliedMerge {
   branch: string
 }
 
-export type AppliedMergeReader = (agentHome: string) => AppliedMerge[]
+export type LedgerRows<T> = { rows: T[] } | { error: string }
 
-export type PendingBranchReader = (agentHome: string) => string[]
+export type AppliedMergeReader = (agentHome: string) => LedgerRows<AppliedMerge>
+
+export type PendingBranchReader = (agentHome: string) => LedgerRows<string>
 
 export interface CommitWindow {
   commits: WindowCommit[]
@@ -442,9 +444,9 @@ export function ledgerPath(agentHome: string): string {
   return path.join(agentHome, REPO_LEDGER_FILENAME)
 }
 
-export function readAppliedMerges(agentHome: string): AppliedMerge[] {
+export function readAppliedMerges(agentHome: string): LedgerRows<AppliedMerge> {
   const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
-  if (!existsSync(file)) return []
+  if (!existsSync(file)) return { rows: [] }
   let db: DatabaseSync | undefined
   try {
     db = new DatabaseSync(file, { readOnly: true })
@@ -456,23 +458,21 @@ export function readAppliedMerges(agentHome: string): AppliedMerge[] {
       const branch = typeof row.branch === "string" ? row.branch.trim() : ""
       merges.push({ sha, branch })
     }
-    return merges
-  } catch {
-    return []
+    return { rows: merges }
+  } catch (error) {
+    return { error: errorMessage(error) }
   } finally {
     if (db !== undefined) {
       try {
         db.close()
-      } catch {
-
-      }
+      } catch {}
     }
   }
 }
 
-export function readPendingProposalBranches(agentHome: string): string[] {
+export function readPendingProposalBranches(agentHome: string): LedgerRows<string> {
   const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
-  if (!existsSync(file)) return []
+  if (!existsSync(file)) return { rows: [] }
   let db: DatabaseSync | undefined
   try {
     db = new DatabaseSync(file, { readOnly: true })
@@ -484,16 +484,14 @@ export function readPendingProposalBranches(agentHome: string): string[] {
       if (branches.includes(branch)) continue
       branches.push(branch)
     }
-    return branches
-  } catch {
-    return []
+    return { rows: branches }
+  } catch (error) {
+    return { error: errorMessage(error) }
   } finally {
     if (db !== undefined) {
       try {
         db.close()
-      } catch {
-
-      }
+      } catch {}
     }
   }
 }
@@ -640,22 +638,18 @@ export class RepoLedger {
   }
 
   private applied(): AppliedMerge[] {
-    const read = this.options.appliedMerges ?? readAppliedMerges
-    try {
-      return read(this.agentHome)
-    } catch {
-      return []
-    }
+    return ledgerRows(this.options.appliedMerges ?? readAppliedMerges, this.agentHome, "applied merges")
   }
 
   private pendingBranches(): string[] {
-    const read = this.options.pendingBranches ?? readPendingProposalBranches
-    try {
-      return read(this.agentHome)
-    } catch {
-      return []
-    }
+    return ledgerRows(this.options.pendingBranches ?? readPendingProposalBranches, this.agentHome, "pending branches")
   }
+}
+
+function ledgerRows<T>(read: (agentHome: string) => LedgerRows<T>, agentHome: string, what: string): T[] {
+  const result = read(agentHome)
+  if ("error" in result) throw new Error(`repo ledger ${what} unreadable: ${result.error}`)
+  return result.rows
 }
 
 function skippedSample(phase: "start" | "finish", result: SnapshotResult): LedgerNotice {

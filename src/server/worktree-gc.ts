@@ -127,6 +127,11 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     const jobs = readJobs(input.agentHome, now, warn)
     if (jobs === undefined) return idle("in-flight")
     if (!worktreeGcDue(input.db, now)) return idle("throttled")
+    const proposalBranches = openProposalBranches(input.db, warn)
+    if (proposalBranches === undefined) {
+      warn("worktree gc skipped this round: the open proposal branches could not be read, so a branch could be deleted blind")
+      return idle("failed")
+    }
     writeMeta(input.db, WORKTREE_GC_LAST_AT, now.toISOString())
     const busyDirs = new Set<string>()
     for (const job of jobs) {
@@ -134,7 +139,7 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
       if (job.cwd !== undefined) busyDirs.add(job.cwd)
     }
-    const protectedBranches = new Set<string>(openProposalBranches(input.db, warn))
+    const protectedBranches = new Set<string>(proposalBranches)
     for (const row of listPendingEdits(input.db)) {
       protectedBranches.add(row.branch)
       if (row.worktree !== undefined) busyDirs.add(row.worktree)
@@ -254,7 +259,7 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
   return result
 }
 
-function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] {
+function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] | undefined {
   try {
     const rows = db
       .prepare("SELECT branch FROM proposals WHERE status IN ('open', 'failed')")
@@ -266,7 +271,7 @@ function openProposalBranches(db: DatabaseSync, warn: (message: string) => void)
     return branches
   } catch (error) {
     warn(`worktree gc could not read the open proposals: ${errorMessage(error)}`)
-    return []
+    return undefined
   }
 }
 
