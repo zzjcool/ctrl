@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -147,18 +147,43 @@ test("refusals name the rule and write nothing", async () => {
   const { previewDir, cwd, tool } = setup()
   writeFileSync(path.join(cwd, "notes.txt"), "plain")
   writeFileSync(path.join(cwd, "big.md"), "a".repeat(PREVIEW_MAX_BYTES + 1))
+  writeFileSync(path.join(cwd, "empty.md"), "")
   const outside = path.join(path.dirname(cwd), "outside.md")
   writeFileSync(outside, "outside body")
+  symlinkSync(outside, path.join(cwd, "link.md"))
   const refusals: Array<[string, Record<string, unknown>, RegExp]> = [
     ["exactly one source", { content: "# a", file: "notes.md" }, /exactly one of content or file/],
     ["a source at all", {}, /exactly one of content or file/],
     ["a known format", { content: "# a", format: "pdf" }, /is not one of md, html/],
     ["a known file type", { file: "notes.txt" }, /cannot tell how to render/],
-    ["a body", { content: "   \n\n " }, /body is empty/],
-    ["an in-limit body", { content: "a".repeat(PREVIEW_MAX_BYTES + 1) }, /larger than the \d+ byte preview limit/],
-    ["an in-limit file", { file: "big.md" }, /larger than the \d+ byte preview limit/],
-    ["a workspace path", { file: "../outside.md" }, /stay inside the workspace/],
-    ["a relative path", { file: outside }, /path inside the workspace/],
+    [
+      "a body",
+      { content: "   \n\n " },
+      /content is empty: pass the markdown or html to show, or pass file to preview a workspace file/,
+    ],
+    [
+      "an empty file",
+      { file: "empty.md" },
+      /the file "empty\.md" is empty: write the text into it, or pass content instead/,
+    ],
+    [
+      "an in-limit body",
+      { content: "a".repeat(PREVIEW_MAX_BYTES + 1) },
+      /content is \d+ bytes, over the \d+ byte preview limit: split it into a few smaller previews/,
+    ],
+    [
+      "an in-limit file",
+      { file: "big.md" },
+      /the file "big\.md" is \d+ bytes, over the \d+ byte preview limit: preview one section at a time/,
+    ],
+    [
+      "an in-limit page",
+      { content: "a".repeat(PREVIEW_MAX_BYTES - 500) },
+      /the rendered page is \d+ bytes, over the \d+ byte preview limit: shorten the body/,
+    ],
+    ["a workspace path", { file: "../outside.md" }, /must stay inside the workspace: a \.\. segment resolves to .*outside\.md, so give the path relative to/],
+    ["a symlinked path", { file: "link.md" }, /must stay inside the workspace: it resolves to .*outside\.md, outside .*workspace/],
+    ["a relative path", { file: outside }, /path inside the workspace, not ".*outside\.md": pass it relative to/],
     ["an existing file", { file: "missing.md" }, /no such file/],
     ["a file name", { content: "# a", name: "../escape" }, /must be one file name/],
     ["a flat file name", { content: "# a", name: "deep/page" }, /must be one file name/],
