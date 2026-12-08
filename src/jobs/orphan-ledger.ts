@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import { containedStrict } from "../util/path.ts"
 import { isJobId } from "./store.ts"
 
 export const ORPHAN_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -113,7 +114,7 @@ export function dirProblem(root: string, id: string, now: number): string | unde
   const real = realPath(dir)
   if (realRoot === undefined || real === undefined) return "unresolvable path"
   if (real !== path.join(realRoot, id)) return "outside the jobs dir"
-  if (!isUnderPath(realRoot, real)) return "outside the jobs dir"
+  if (!containedStrict(realRoot, real)) return "outside the jobs dir"
   const newest = Math.max(info.mtimeMs, newestChildMtime(dir))
   if (now - newest < ORPHAN_MIN_AGE_MS) {
     return `modified less than ${Math.round(ORPHAN_MIN_AGE_MS / DAY_MS)} days ago`
@@ -145,12 +146,6 @@ function realPath(target: string): string | undefined {
   } catch {
     return undefined
   }
-}
-
-function isUnderPath(root: string, candidate: string): boolean {
-  if (!candidate.startsWith("/")) return false
-  if (candidate === root) return false
-  return candidate.startsWith(root.endsWith("/") ? root : `${root}/`)
 }
 
 export function mtimeOf(target: string): number {

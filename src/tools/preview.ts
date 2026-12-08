@@ -2,6 +2,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Marked } from "../web/public/vendor/marked/marked.esm.js"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import { containedStrict } from "../util/path.ts"
 import { TOOL_SUMMARY } from "./summary.ts"
 
 export const PREVIEW_TOOL_NAME = "preview"
@@ -128,11 +129,6 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;")
 }
 
-function previewInside(root: string, target: string): boolean {
-  const relative = path.relative(root, target)
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
-}
-
 function stampOf(now: Date): string {
   const pad = (value: number, width = 2): string => String(value).padStart(width, "0")
   return [
@@ -197,7 +193,7 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
   } catch {
     return { error: `no such file: ${raw}` }
   }
-  if (!previewInside(rootReal, targetReal)) {
+  if (!containedStrict(rootReal, targetReal)) {
     return { error: `file must stay inside the workspace, not ${JSON.stringify(raw)}` }
   }
   const info = await stat(targetReal).catch(() => null)

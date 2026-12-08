@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises"
 import type { ServerResponse } from "node:http"
 import path from "node:path"
+import { containedStrict } from "../util/path.ts"
 import { sendText } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -31,11 +32,6 @@ export interface PreviewRequest {
 
 export function previewRoot(ctx: Pick<AppContext, "root">): string {
   return path.join(ctx.root, PREVIEW_DIR)
-}
-
-function previewInside(root: string, target: string): boolean {
-  const relative = path.relative(root, target)
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
 }
 
 function previewRefusal(requested: string): number | null {
@@ -69,7 +65,7 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
     return
   }
   const target = path.resolve(root, request.requested)
-  if (!previewInside(root, target)) {
+  if (!containedStrict(root, target)) {
     previewReject(response, 403)
     return
   }
@@ -80,7 +76,7 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
     previewReject(response, 404)
     return
   }
-  if (!previewInside(rootReal, fileReal)) {
+  if (!containedStrict(rootReal, fileReal)) {
     previewReject(response, 403)
     return
   }
