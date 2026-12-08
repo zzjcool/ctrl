@@ -16,7 +16,8 @@ import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
-import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
+import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
+import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
@@ -41,6 +42,7 @@ import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
 
 connectAuthLock({ lockForAuth, unlockForAuth })
+wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
@@ -115,43 +117,6 @@ const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓�
 try {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
 } catch {}
-
-function mountBootSkeleton() {
-  const host = els.timeline ? els.timeline.parentElement : null
-  if (!host || host.querySelector(".boot-skeleton")) return
-  const box = el("div", "boot-skeleton")
-  const rows = el("div", "boot-skeleton-rows")
-  for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
-  box.appendChild(rows)
-  box.appendChild(el("span", "skeleton-label", "正在读取会话"))
-  host.insertBefore(box, els.timeline.nextSibling)
-  fillBootRows(rows, els.timeline.clientHeight)
-}
-
-function clearBootSkeleton() {
-  const host = els.timeline ? els.timeline.parentElement : null
-  const box = host ? host.querySelector(".boot-skeleton") : null
-  if (box) box.remove()
-}
-
-function lockForAuth() {
-  state.auth.required = true
-  state.auth.authenticated = false
-  if (state.auth.locked) {
-    renderAuth()
-    return
-  }
-  state.auth.locked = true
-  window.clearTimeout(pollTimer)
-  stopStream()
-  renderAuth()
-}
-
-function unlockForAuth() {
-  state.auth.locked = false
-  state.auth.authenticated = true
-  renderAuth()
-}
 
 function pickName(data) {
   if (typeof data?.agent === "string" && data.agent.trim()) return data.agent.trim()
