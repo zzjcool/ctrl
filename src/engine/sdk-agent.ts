@@ -201,7 +201,6 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
       keepRecentTokens: Math.min(budget.keepRecentTokens, LIVE_KEEP_RECENT_TOKENS),
     },
     retry: { enabled: false },
-    enableInstallTelemetry: false,
     enableAnalytics: false,
     quietStartup: true,
   })
