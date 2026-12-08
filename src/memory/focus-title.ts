@@ -1,6 +1,10 @@
 import { QUESTION_FOCUS_TITLE } from "./questions.ts"
 
-export const TICKET_TITLE_MAX = 60
+export const TICKET_TITLE_MAX = 100
+
+const ENVIRONMENT_NOTE = /(——这是为这个 job 单独开的|不要 cd 到其它目录)/u
+
+const PATH_ONLY = /^[/~]/u
 
 function oneLineText(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
@@ -11,10 +15,24 @@ export function clipTicketTitle(value: string): string {
   return line.length > TICKET_TITLE_MAX ? `${line.slice(0, TICKET_TITLE_MAX - 1)}…` : line
 }
 
+function isEnvironmentNote(line: string): boolean {
+  return line.startsWith("[工作目录]") || ENVIRONMENT_NOTE.test(line) || PATH_ONLY.test(line)
+}
+
 export function ticketTitle(task: string): string {
-  const line = task.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? ""
+  const line =
+    task
+      .split("\n")
+      .map((part) => part.trim())
+      .find((part) => part !== "" && !isEnvironmentNote(part)) ?? ""
   const named = clipTicketTitle(line.replace(/^(\[[^\]]*\]\s*)+/u, ""))
   return named === "" ? "派单" : named
+}
+
+export function dispatchTicketTitle(task: string, title: string | undefined): string {
+  if (title === undefined) return ticketTitle(task)
+  const named = clipTicketTitle(title)
+  return named === "" ? ticketTitle(task) : named
 }
 
 export function questionTitle(text: string): string {

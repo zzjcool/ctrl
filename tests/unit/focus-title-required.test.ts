@@ -12,6 +12,7 @@ import {
 } from "../../src/memory/focus.ts"
 import { TICKET_TITLE_MAX } from "../../src/memory/focus-title.ts"
 import { createQuestion } from "../../src/memory/questions.ts"
+import { delegateWorktreeTaskLine } from "../../src/jobs/delegate-worktree.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 
 const CONTEXT = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
@@ -148,17 +149,22 @@ test("a question ticket names itself so the swallowed path still opens one", () 
   }
 })
 
-test("every dispatch source opens a ticket whose title is the task's own first line", () => {
+test("every dispatch source opens a ticket whose title is the task's own first real line", () => {
   const db = openMemoryDb(":memory:")
   try {
+    const note = delegateWorktreeTaskLine("/w/delegate/x", "delegate/x", "/w")
     for (const source of DISPATCH_TICKET_SOURCES) {
       const ticket = openDispatchTicket(db, {
-        task: `[工作目录] 你已在 /w 里。把侧栏改成单层导航。\n第二段不该进标题`,
+        task: `${note}\n把侧栏改成单层导航。\n第二段不该进标题`,
         source,
       })
-      assert.equal(ticket.title, "你已在 /w 里。把侧栏改成单层导航。", "the working-directory prefix is not a title")
+      assert.equal(ticket.title, "把侧栏改成单层导航。", "the work-directory note is not a title")
       assert.equal(getFocus(db, ticket.id)?.title, ticket.title)
     }
+    const pathOnly = openDispatchTicket(db, { task: "[工作目录] 你已在 /w 里。\n~/.ctrl/agents/scout\n改 pump", source: "chat" })
+    assert.equal(pathOnly.title, "改 pump", "a note line and a bare path are both skipped")
+    const allNote = openDispatchTicket(db, { task: `${note}\n/w/delegate/x`, source: "chat" })
+    assert.equal(allNote.title, "派单", "a task that is nothing but environment notes still names itself")
     const long = openDispatchTicket(db, { task: "很".repeat(TICKET_TITLE_MAX + 40), source: "chat" })
     assert.ok((long.title ?? "").length <= TICKET_TITLE_MAX, "a title never carries the whole task")
     assert.ok((openDispatchTicket(db, { task: "", source: "chat" }).title ?? "").length > 0, "an empty task still names itself")
