@@ -23,6 +23,11 @@ import {
 import type { FocusRowInput } from "./focus-row.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobState } from "../jobs/store.ts"
+import {
+  DELEGATE_PREAMBLE_MARKER,
+  DELEGATE_PREAMBLE_SEPARATOR,
+  delegateWorktreeTaskLine,
+} from "../jobs/delegate-worktree.ts"
 import { timed } from "../server/slow-op.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
@@ -590,11 +595,26 @@ export interface BackfillJob {
   task: string
   state: JobState
   focusId?: string
+  worktree?: string
+  branch?: string
+  repoRoot?: string
 }
 
 export interface BackfillResult {
   id: string
   jobId: string
+}
+
+export function backfillTicketTask(job: BackfillJob): string {
+  const { worktree, branch, repoRoot } = job
+  const preamble =
+    worktree === undefined || branch === undefined || repoRoot === undefined
+      ? undefined
+      : `${delegateWorktreeTaskLine(worktree, branch, repoRoot)}${DELEGATE_PREAMBLE_SEPARATOR}`
+  if (preamble !== undefined && job.task.startsWith(preamble)) return job.task.slice(preamble.length)
+  if (!job.task.startsWith(`${DELEGATE_PREAMBLE_MARKER} `)) return job.task
+  const cut = job.task.indexOf(DELEGATE_PREAMBLE_SEPARATOR)
+  return cut === -1 ? job.task : job.task.slice(cut + DELEGATE_PREAMBLE_SEPARATOR.length)
 }
 
 export function backfillDispatchTickets(input: {
@@ -612,7 +632,7 @@ export function backfillDispatchTickets(input: {
     const id = backfillTicketId(job.id)
     if (getFocus(db, id) !== undefined) continue
     const ticket = openDispatchTicket(db, {
-      task: job.task,
+      task: backfillTicketTask(job),
       source: "backfill",
       id,
       key: backfillTicketKey(job.id),

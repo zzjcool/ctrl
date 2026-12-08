@@ -908,6 +908,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
               task: job.task,
               state: job.state,
               ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
+              ...(job.worktree === undefined ? {} : { worktree: job.worktree }),
+              ...(job.branch === undefined ? {} : { branch: job.branch }),
+              ...(job.repoRoot === undefined ? {} : { repoRoot: job.repoRoot }),
             })),
           })
     if (backfilled.length > 0) {

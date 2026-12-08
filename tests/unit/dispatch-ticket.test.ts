@@ -6,6 +6,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
+import { delegateWorktreeTaskLine } from "../../src/jobs/delegate-worktree.ts"
 import { jobsDir, readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -15,6 +16,7 @@ import {
   backfillDispatchTickets,
   backfillTicketId,
   backfillTicketKey,
+  backfillTicketTask,
   claimTicketForDispatch,
   closeTicketUnstarted,
   getFocus,
@@ -431,6 +433,57 @@ test("backfill opens one ticket per running job, never for history, and never tw
       jobs: [{ id: GONE, task: "早就退出的历史 job", state: "exited" as const }],
     })
     assert.deepEqual(retired, [], "a job that already exited is never backfilled")
+  } finally {
+    db.close()
+  }
+})
+
+test("a backfilled ticket carries the job body, never the worktree preamble", () => {
+  const home = scratchDir("ctrl-ticket-backfill-preamble-")
+  const db = openMemoryDb(":memory:")
+  const JOB_ID = "20261130T101013Z-wtm001"
+  const worktree = path.join(home, "worktrees", "plainer")
+  const branch = "delegate/20261130T101013Z-wtm001"
+  const repoRoot = path.join(home, "repo")
+  const body = "把 /Users/zheng/code/ctrl/src/memory/focus.ts:614 的 backfill 修掉"
+  const preamble = delegateWorktreeTaskLine(worktree, branch, repoRoot)
+  const task = `${preamble}\n\n${body}`
+  mkdirSync(path.join(jobsDir(home), JOB_ID), { recursive: true })
+  writeFileSync(
+    path.join(jobsDir(home), JOB_ID, "meta.json"),
+    JSON.stringify({
+      id: JOB_ID,
+      task,
+      cwd: worktree,
+      model: "",
+      thinking: "",
+      pid: 1,
+      startedAt: "2026-11-30T10:10:13.000Z",
+      worktree,
+      branch,
+      repoRoot,
+    }),
+  )
+  try {
+    const opened = backfillDispatchTickets({
+      db,
+      agentHome: home,
+      jobs: [{ id: JOB_ID, task, state: "running" as const, worktree, branch, repoRoot }],
+    })
+    assert.deepEqual(opened.map((entry) => entry.jobId), [JOB_ID])
+    const ticket = getFocus(db, backfillTicketId(JOB_ID)) as FocusItem
+    assert.equal(ticket.text, ticketText(body), "the ticket text is the task, not the worktree preamble")
+    assert.equal(ticket.title, ticketText(body), "the ticket title is never the worktree preamble")
+    assert.ok(!ticket.text.includes("[工作目录]"), "the preamble never reaches the ticket body")
+    assert.ok(ticket.text.includes("/Users/zheng/code/ctrl/src/memory/focus.ts:614"), "an absolute path in the body is untouched")
+
+    assert.equal(
+      backfillTicketTask({ id: JOB_ID, task, state: "running" }),
+      body,
+      "a job that never recorded its refs still loses the marker line and keeps the body",
+    )
+    assert.equal(backfillTicketTask({ id: JOB_ID, task: body, state: "running" }), body)
+    assert.equal(backfillTicketTask({ id: JOB_ID, task: "[工作目录] 只有一行", state: "running" }), "[工作目录] 只有一行")
   } finally {
     db.close()
   }

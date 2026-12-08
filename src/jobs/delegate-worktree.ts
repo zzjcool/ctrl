@@ -89,9 +89,13 @@ export function delegateWorktreeId(now: Date = new Date()): string {
   return `${worktreeStamp(now)}-${randomBytes(4).toString("hex").slice(0, 6)}`
 }
 
+export const DELEGATE_PREAMBLE_MARKER = "[工作目录]"
+
+export const DELEGATE_PREAMBLE_SEPARATOR = "\n\n"
+
 export function delegateWorktreeTaskLine(worktree: string, branch: string, repoRoot: string): string {
   return (
-    `[工作目录] 你已在 ${worktree}——这是为这个 job 单独开的 git worktree（分支 ${branch}），不是主仓库。` +
+    `${DELEGATE_PREAMBLE_MARKER} 你已在 ${worktree}——这是为这个 job 单独开的 git worktree（分支 ${branch}），不是主仓库。` +
     `不要 cd 到其它目录，不要读写主仓库 ${repoRoot}；改动留在本 worktree 里。`
   )
 }
@@ -322,5 +326,7 @@ export async function delegateInWorktree(input: DelegateIsolationInput): Promise
 
 export function delegatePromptText(isolation: DelegateIsolation): string {
   const preamble = isolation.preamble
-  return preamble === undefined || preamble === "" ? isolation.task : `${preamble}\n\n${isolation.task}`
+  return preamble === undefined || preamble === ""
+    ? isolation.task
+    : `${preamble}${DELEGATE_PREAMBLE_SEPARATOR}${isolation.task}`
 }
