@@ -11,7 +11,7 @@ import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createOverlay, escapeTaken } from "./overlay.js"
 import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
-import { StreamClient, STREAM_TOPICS } from "./stream.js"
+import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
@@ -1918,115 +1918,6 @@ async function loadEarlier() {
 
 let pollTimer = 0
 
-let streamClient = null
-
-const STREAM_SAFETY_MS = 15_000
-
-function streamLive() {
-  return state.streamLive === true
-}
-
-function applyStreamDelta(data) {
-  if (!data || typeof data.text !== "string") return
-  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
-  const reset = data.reset === true
-  if (data.kind === "thinking") {
-    const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
-    state.turn = { ...base, running: true, thinking: prior + data.text }
-  } else {
-    const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
-    state.turn = { ...base, running: true, partial: prior + data.text }
-    if (reset && data.text === "") partialHold.hold()
-    else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
-  }
-  syncPartial()
-  syncThinking()
-  updateHead()
-  updateComposer()
-}
-
-function applyStreamTurn(data) {
-  const turn = data && typeof data.turn === "object" && data.turn ? data.turn : null
-  if (!turn) return
-  const wasRunning = Boolean(state.turn && state.turn.running)
-  applyTurn(turn)
-  if (wasRunning && !(state.turn && state.turn.running) && state.partialEl) partialHold.hold()
-  syncRunPanel()
-  updateHead()
-  updateComposer()
-  if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
-}
-
-function streamPayload(frame) {
-  const parsed = frame ? frame.data : null
-  if (!parsed || typeof parsed !== "object") return parsed
-  if (parsed.topic !== frame.topic) return parsed
-  return Object.prototype.hasOwnProperty.call(parsed, "data") ? parsed.data : parsed
-}
-
-function applyStreamFrame(frame) {
-  if (!frame || typeof frame.topic !== "string") return
-  if (!STREAM_TOPICS.includes(frame.topic)) return
-  const payload = streamPayload(frame)
-  if (frame.topic === "turn.delta") {
-    applyStreamDelta(payload)
-    return
-  }
-  if (frame.topic === "turn.state") {
-    const wasRunning = Boolean(state.turn && state.turn.running)
-    applyStreamTurn(payload)
-    if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
-    return
-  }
-  if (frame.topic === "preview.show") {
-    const file = payload && typeof payload.path === "string" ? payload.path : ""
-    if (file !== "") openPreview(file, null)
-    return
-  }
-  schedulePoll(POLL_CATCHUP_MS, true)
-}
-
-function setStreamLive(live) {
-  const next = live === true
-  const changed = streamLive() !== next
-  state.streamLive = next
-  if (!changed) return
-  setConnected(next || state.errors === 0)
-  schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
-}
-
-let streamTried = false
-
-function startStream() {
-  if (streamClient) return streamClient
-  if (streamTried) return null
-  streamTried = true
-  if (typeof window === "undefined" || typeof window.EventSource !== "function") {
-    state.streamLive = false
-    return null
-  }
-  streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
-  streamClient.open()
-  document.addEventListener("visibilitychange", syncStreamVisibility)
-  return streamClient
-}
-
-function stopStream() {
-  if (streamClient) streamClient.close()
-  streamClient = null
-  state.streamLive = false
-}
-
-function syncStreamVisibility() {
-  if (!streamClient) return
-  if (document.visibilityState === "hidden") {
-    streamClient.suspend()
-    return
-  }
-  streamClient.resume()
-  schedulePoll(POLL_CATCHUP_MS, true)
-}
-
 function trimTimeline(limit = TIMELINE_WINDOW) {
   const outcome = pruneTimeline(state, limit)
   if (!outcome.removed.length) return outcome
@@ -2447,6 +2338,8 @@ async function boot() {
 }
 
 void boot()
+
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll })
 
 function backToFocus() {
   const pill = document.getElementById("job-drawer-focus")
