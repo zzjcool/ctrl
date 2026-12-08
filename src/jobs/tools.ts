@@ -15,6 +15,7 @@ import { clipTicketTitle } from "../memory/focus-title.ts"
 import type { FocusItem } from "../memory/focus.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
+import { formatDuration } from "../util/duration.ts"
 import { delegateInWorktree, delegatePromptText, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
@@ -191,12 +192,7 @@ async function guard(run: () => Promise<ToolResult> | ToolResult): Promise<ToolR
 }
 
 export function formatElapsed(ms: number): string {
-  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms) : 0
-  if (total < 60_000) return `${(total / 1000).toFixed(1)}s`
-  const seconds = Math.floor(total / 1000)
-  if (seconds < 3_600) return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
-  const minutes = Math.floor(seconds / 60)
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
+  return formatDuration(ms, "spaced")
 }
 
 export function formatExit(job: JobView): string | undefined {
