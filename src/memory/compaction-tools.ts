@@ -35,7 +35,7 @@ import { MEMORY_EDGE_KINDS } from "./edges.ts"
 import { errorMessage } from "./events.ts"
 import type { MemoryIndex } from "./index.ts"
 import { MAX_MEMORY_TEXT, MEMORY_KINDS, getMemory } from "./memories.ts"
-import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
+import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS, PROFILE_SECTIONS, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
 import { promoteToProfile, restoreProfileSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
 import { createRecallTool } from "./recall.ts"
 import { createSearchContextTool } from "./tools.ts"
@@ -309,7 +309,12 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
     parameters: schema(
       {
         target: { type: "string", enum: [...COMPACTION_PROMOTE_TARGETS], description: "profile or agents_md." },
-        section: { type: "string", description: "Profile section for target=profile; AGENTS.md heading otherwise." },
+        section: {
+          type: "string",
+          description:
+            `Profile section for target=profile, one of ${PROFILE_SECTIONS.join(" / ")}; ` +
+            "the four-value restriction applies only to target=profile. For target=agents_md this is a free-form AGENTS.md heading.",
+        },
         mode: {
           type: "string",
           enum: ["append", "replace"],
