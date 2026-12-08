@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises"
+import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
@@ -262,6 +262,26 @@ export async function readJson(
   return parsed as Record<string, unknown>
 }
 
+type StaticVerdict = "ok" | "missing" | "forbidden"
+
+async function staticVerdict(base: string, target: string): Promise<StaticVerdict> {
+  let baseReal: string
+  try {
+    baseReal = await realpath(base)
+  } catch {
+    return "missing"
+  }
+  let targetReal: string
+  try {
+    targetReal = await realpath(target)
+  } catch {
+    return "missing"
+  }
+  const relative = path.relative(baseReal, targetReal)
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return "forbidden"
+  return "ok"
+}
+
 export async function serveStatic(
   request: IncomingMessage,
   response: ServerResponse,
@@ -286,6 +306,15 @@ export async function serveStatic(
 
   if (target !== base && !target.startsWith(`${base}${path.sep}`)) {
     sendText(response, 403, "forbidden")
+    return true
+  }
+  const verdict = await staticVerdict(base, target)
+  if (verdict === "forbidden") {
+    sendText(response, 403, "forbidden")
+    return true
+  }
+  if (verdict === "missing") {
+    sendText(response, 404, "not found")
     return true
   }
   let info
