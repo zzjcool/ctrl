@@ -15,6 +15,7 @@ import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS } from "./observe-types.ts"
 import { buildVerdict, checkupSinceByMetric } from "./observe-verdict.ts"
 import type { AppContext } from "./route-shared.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
+import { usageTimeZone } from "./usage-zone.ts"
 
 export interface CollectObserveInput {
   ctx: AppContext
@@ -103,7 +104,7 @@ export async function collectObserve(input: CollectObserveInput): Promise<Observ
       sinceByMetric: checkupSinceByMetric(db),
       unavailable: unavailableMetrics(expensive),
     }),
-    cost: buildCost(db, input.days, now),
+    cost: buildCost(db, input.days, now, usageTimeZone()),
     scheduler: buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat),
     latency: buildLatencySection(),
     memory: buildMemorySection(db, now),

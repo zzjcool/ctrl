@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
+import { dateKey, dateKeyRange, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import { errorMessage, isRecord } from "./events.ts"
 
 export const USAGE_DEFAULT_DAYS = 7
@@ -116,9 +117,15 @@ export function createRecordingLlm(client: LlmClient, opts: RecordingLlmOptions)
   }
 }
 
-export function todayTokensByKind(db: DatabaseSync, kinds: UsageKind[], now: Date = new Date()): number {
+export interface UsageMoment {
+  now?: Date
+  timeZone?: string
+}
+
+export function todayTokensByKind(db: DatabaseSync, kinds: UsageKind[], moment: UsageMoment = {}): number {
   if (kinds.length === 0) return 0
-  const start = startOfLocalDay(now)
+  const now = moment.now ?? new Date()
+  const start = dayStartInstant(dateKey(now, moment.timeZone), moment.timeZone)
   const placeholders = kinds.map(() => "?").join(", ")
   const row = db
     .prepare(
@@ -132,10 +139,11 @@ export function todayTokensByKind(db: DatabaseSync, kinds: UsageKind[], now: Dat
 export function todayBillableTokensByKind(
   db: DatabaseSync,
   kinds: UsageKind[],
-  now: Date = new Date(),
+  moment: UsageMoment = {},
 ): number {
   if (kinds.length === 0) return 0
-  const start = startOfLocalDay(now)
+  const now = moment.now ?? new Date()
+  const start = dayStartInstant(dateKey(now, moment.timeZone), moment.timeZone)
   const billable = hasCachedColumn(db)
     ? sumUsage(db, kinds, start, "max(0, prompt_tokens - cached_tokens) + completion_tokens")
     : undefined
@@ -184,33 +192,35 @@ export interface UsageByKindSummary extends UsageSummary {
   byKind: Record<string, UsageTotals>
 }
 
-export function usageSummary(db: DatabaseSync, opts: { days?: number; now?: Date } = {}): UsageSummary {
+export interface UsageSummaryOptions {
+  days?: number
+  now?: Date
+  timeZone?: string
+}
+
+export function usageSummary(db: DatabaseSync, opts: UsageSummaryOptions = {}): UsageSummary {
   return summarizeUsage(db, opts, undefined)
 }
 
-export function usageSummaryByKind(
-  db: DatabaseSync,
-  opts: { days?: number; now?: Date } = {},
-): UsageByKindSummary {
+export function usageSummaryByKind(db: DatabaseSync, opts: UsageSummaryOptions = {}): UsageByKindSummary {
   const byKind: Record<string, UsageTotals> = { worker: emptyTotals() }
   return { ...summarizeUsage(db, opts, byKind), byKind }
 }
 
 function summarizeUsage(
   db: DatabaseSync,
-  opts: { days?: number; now?: Date },
+  opts: UsageSummaryOptions,
   byKind: Record<string, UsageTotals> | undefined,
 ): UsageSummary {
   const days = clampUsageDays(opts.days)
   const now = opts.now ?? new Date()
-  const dates: string[] = []
+  const timeZone = opts.timeZone
+  const dates = dateKeyRange(now, days, timeZone)
   const buckets = new Map<string, UsageDay>()
-  for (let offset = days - 1; offset >= 0; offset -= 1) {
-    const date = localDate(addDays(now, -offset))
-    dates.push(date)
+  for (const date of dates) {
     buckets.set(date, { date, calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 })
   }
-  const todayKey = localDate(now)
+  const todayKey = dateKey(now, timeZone)
   const today = emptyTotals()
   const total = emptyTotals()
   const kindColumn = byKind === undefined ? "" : ", kind"
@@ -219,14 +229,14 @@ function summarizeUsage(
       `SELECT ts, prompt_tokens, completion_tokens, ${hasCachedColumn(db) ? "cached_tokens" : "0 AS cached_tokens"}, ms${kindColumn} FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
     )
     .all(
-      startOfLocalDay(addDays(now, -(days - 1))).toISOString(),
-      startOfLocalDay(addDays(now, 1)).toISOString(),
+      dayStartInstant(dates[0], timeZone).toISOString(),
+      dayStartInstant(shiftDateKey(dates[dates.length - 1], 1), timeZone).toISOString(),
     ) as unknown[]
   for (const raw of rows) {
     const row = isRecord(raw) ? raw : {}
     const at = typeof row.ts === "string" ? new Date(row.ts) : undefined
     if (at === undefined || Number.isNaN(at.getTime())) continue
-    const date = localDate(at)
+    const date = dateKey(at, timeZone)
     const promptTokens = count(row.prompt_tokens)
     const completionTokens = count(row.completion_tokens)
     const cachedTokens = count(row.cached_tokens)
@@ -299,25 +309,6 @@ function count(value: unknown): number {
   if (typeof value === "bigint") return Math.max(0, Number(value))
   if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number.parseInt(value.trim(), 10)
   return 0
-}
-
-function addDays(at: Date, offset: number): Date {
-  const next = new Date(at.getTime())
-  next.setHours(12, 0, 0, 0)
-  next.setDate(next.getDate() + offset)
-  return next
-}
-
-function startOfLocalDay(at: Date): Date {
-  const start = new Date(at.getTime())
-  start.setHours(0, 0, 0, 0)
-  return start
-}
-
-function localDate(at: Date): string {
-  const month = String(at.getMonth() + 1).padStart(2, "0")
-  const day = String(at.getDate()).padStart(2, "0")
-  return `${at.getFullYear()}-${month}-${day}`
 }
 
 function emptyTotals(): UsageTotals {

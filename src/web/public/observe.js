@@ -1,4 +1,4 @@
-import { els } from "./store.js"
+import { els, state } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
@@ -98,6 +98,20 @@ function usageTitle(bucket) {
 function statOf(name, bucket, today) {
   if (bucket === null) return statCard({ label: name, value: DASH, emphasis: today })
   return statCard({ label: name, value: countText(bucket.calls), emphasis: today, title: usageTitle(bucket) })
+}
+
+function timezoneTag() {
+  const setting = state.settings.find((entry) => entry.key === "timezone")
+  const zone = setting === undefined || typeof setting.value !== "string" ? "" : setting.value.trim()
+  if (zone === "") return ""
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date())
+    const name = parts.find((part) => part.type === "timeZoneName")
+    const offset = name === undefined ? "" : String(name.value)
+    return offset === "GMT" ? "（+00:00）" : `（${offset.replace("GMT", "")}）`
+  } catch {
+    return ""
+  }
 }
 
 function tokenParts(cost) {
@@ -283,7 +297,8 @@ function kindsPart(cost) {
 function renderCost(cost) {
   const trend = trendParts(cost)
   const hit = hitParts(cost)
-  fill(els.observeCost, cost === null ? [] : [statOf("今天调用", cost.today, true), statOf("昨天调用", cost.yesterday, false), statOf("近 7 天日均", cost.avg7d, false)])
+  const zone = timezoneTag()
+  fill(els.observeCost, cost === null ? [] : [statOf(`今天调用${zone}`, cost.today, true), statOf(`昨天调用${zone}`, cost.yesterday, false), statOf("近 7 天日均", cost.avg7d, false)])
   fill(els.observeTokens, tokenParts(cost))
   fill(els.observeHit, hit)
   if (els.observeHit) els.observeHit.hidden = hit.length === 0

@@ -690,6 +690,21 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "四个值以外写不进来（400），改完当场生效、下次打开页面也生效，不用重启 ctrl。" +
       "优先级：浏览器 localStorage 里那份 ctrl-palette 只是首屏防闪烁的缓存，打开页面时先按它上色，等服务端设置加载完再对齐成这里的值，之后一直以这里为准。",
   },
+  {
+    key: "timezone",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "string",
+    fallback: () => "",
+    label: "时区",
+    notes:
+      "用量按哪个时区切自然日，默认留空 = 跟随机器时区（ctrl 进程的 TZ，容器里通常是 UTC）。" +
+      "填 IANA 时区名（如 Asia/Shanghai、America/New_York）以后，观测页的「今天/昨天」、近 N 天用量曲线，以及 heartbeat / scheduler 的每日 token 预算，都按这个时区的零点重新切分：" +
+      "调成你所在的时区，跨零点那几小时的用量就落回你日历上的那一天；" +
+      "留空或写错（+08:00 这种偏移写法、或者系统里不存在的名字）都不会报错，会静默回落成机器时区，日桶照旧算出来，所以改完看一眼「今天」的日期对不对。" +
+      "它不改动已写入 usage 表的历史行，只影响按自然日归桶和「今日」的起点；改完下一次读取就生效，不用重启。",
+  },
 ]
 
 const BY_KEY = new Map<string, SettingSpec>(SETTING_SPECS.map((spec) => [spec.key, spec]))
