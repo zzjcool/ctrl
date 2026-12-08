@@ -231,7 +231,7 @@ test("viewableImage keeps the agent to its own home and /tmp", () => {
   const home = workspace()
   const tmpName = `ctrl-view-image-${process.pid}-${Date.now()}.png`
   const tmpFile = path.join("/tmp", tmpName)
-  const elsewhere = mkdtempSync(path.join(tmpdir(), "ctrl-media-outside-"))
+  const elsewhere = mkdtempSync(path.join("/var/tmp", "ctrl-media-outside-"))
   try {
     const inside = writeImage(home, "inside.png")
     assert.deepEqual(viewableImage(inside, home), { path: inside })

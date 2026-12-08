@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, chmod } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -42,6 +42,12 @@ async function scratch(prefix: string): Promise<string> {
 
 async function scratchUnderTmp(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join("/tmp", prefix))
+  dirs.push(dir)
+  return dir
+}
+
+async function scratchOutsideTmp(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join("/var/tmp", prefix))
   dirs.push(dir)
   return dir
 }
@@ -202,7 +208,7 @@ test("gcBranches prunes stale worktrees and only sweeps orphan merged self branc
     })
   }
 
-  const activeDir = path.join(await scratch("ctrl-gc-active-"), "tree")
+  const activeDir = path.join(await scratchOutsideTmp("ctrl-gc-active-"), "tree")
   await mustGit(repo, ["worktree", "add", activeDir, "self/active"])
 
   const outside = await scratch("ctrl-gc-outside-")
@@ -292,7 +298,7 @@ test("worktree gc never touches a worktree that sits outside the allowed temp ro
   const gate = makeGate(repo, db)
   await commitOnly(repo, "self/wt-outside", "outside.txt", "outside\n")
   await mergeBranch(repo, "self/wt-outside")
-  const dir = path.join(await scratch("ctrl-gc-outside-wt-"), "tree")
+  const dir = path.join(await scratchOutsideTmp("ctrl-gc-outside-wt-"), "tree")
   const real = await attachWorktree(repo, dir, "self/wt-outside")
 
   const result = await gate.gcBranches()
@@ -431,28 +437,28 @@ test("worktree gc records remove-refused when git itself cannot delete a clean w
   const db = await makeDb()
   const warnings: string[] = []
   const gate = recordingGate(repo, db, warnings)
+  const submodule = await scratchUnderTmp("ctrl-gc-submodule-")
+  await initRepo(submodule)
   await commitOnly(repo, "self/wt-refused", "kept.txt", "kept\n")
   await mergeBranch(repo, "self/wt-refused")
+  await mustGit(repo, ["-c", "protocol.file.allow=always", "submodule", "add", submodule, "sub"])
+  await mustGit(repo, ["commit", "-q", "-m", "add submodule"])
   const dir = path.join(await scratchUnderTmp("ctrl-gc-wt-"), "tree")
   await mustGit(repo, ["worktree", "add", "--detach", dir, "main"])
   const real = realpathSync(dir)
-  await chmod(real, 0o555)
-  try {
-    const status = await gitStatusPorcelain(real)
-    assert.equal(status.stdout.trim(), "", "the status predicate waves the tree through; only git can veto the removal")
-    const result = await gate.gcBranches()
-    assert.deepEqual(result.reclaimed, [])
-    assert.equal(skipReason(result, real), "remove-refused")
-    assert.equal(existsSync(path.join(real, "kept.txt")), true, "the tree stays where git left it")
-    assert.equal(await readFile(path.join(real, "kept.txt"), "utf8"), "kept\n")
-    assert.equal(
-      warnings.some((line) => line.includes(real) && line.includes("in place")),
-      true,
-      warnings.join("\n"),
-    )
-  } finally {
-    await chmod(real, 0o755)
-  }
+  await mustGit(real, ["-c", "protocol.file.allow=always", "submodule", "update", "--init"])
+  const status = await gitStatusPorcelain(real)
+  assert.equal(status.stdout.trim(), "", "the status predicate waves the tree through; only git can veto the removal")
+  const result = await gate.gcBranches()
+  assert.deepEqual(result.reclaimed, [])
+  assert.equal(skipReason(result, real), "remove-refused")
+  assert.equal(existsSync(path.join(real, "kept.txt")), true, "the tree stays where git left it")
+  assert.equal(await readFile(path.join(real, "kept.txt"), "utf8"), "kept\n")
+  assert.equal(
+    warnings.some((line) => line.includes(real) && line.includes("in place")),
+    true,
+    warnings.join("\n"),
+  )
 })
 
 test("worktree gc skips a worktree that lives inside the repository root", async () => {
