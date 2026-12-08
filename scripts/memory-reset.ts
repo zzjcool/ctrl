@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -112,7 +113,8 @@ export function readResetPlan(file: string): ResetPlan {
       preserved: absentTables(PRESERVED_TABLES),
     }
   }
-  const db = new DatabaseSync(immutableUri(file), { readOnly: true })
+  const copy = walAwareCopy(file)
+  const db = new DatabaseSync(copy === undefined ? immutableUri(file) : copy.path, { readOnly: true })
   try {
     return {
       path: file,
@@ -122,6 +124,30 @@ export function readResetPlan(file: string): ResetPlan {
     }
   } finally {
     db.close()
+    if (copy !== undefined) rmSync(copy.dir, { recursive: true, force: true })
+  }
+}
+
+function walAwareCopy(file: string): { path: string; dir: string } | undefined {
+  if (!existsSync(`${file}-wal`)) return undefined
+  const dir = mkdtempSync(join(tmpdir(), "ctrl-memory-reset-read-"))
+  try {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      if (existsSync(`${file}${suffix}`)) copyFileSync(`${file}${suffix}`, join(dir, `memory.db${suffix}`))
+    }
+    return { path: join(dir, "memory.db"), dir }
+  } catch {
+    rmSync(dir, { recursive: true, force: true })
+    return undefined
+  }
+}
+
+function planFrom(db: DatabaseSync, file: string): ResetPlan {
+  return {
+    path: file,
+    exists: true,
+    memory: describeTables(db, MEMORY_TABLES),
+    preserved: describeTables(db, PRESERVED_TABLES),
   }
 }
 
@@ -180,11 +206,12 @@ export function resetMemoryTables(options: { agentHome: string; now?: Date; dryR
   const backup = join(dirname(file), `${BACKUP_PREFIX}${stamp}`)
   writeBackup(file, backup)
   const db = new DatabaseSync(file)
+  let after: ResetPlan
   try {
     db.exec("PRAGMA busy_timeout = 4000")
     db.exec("BEGIN IMMEDIATE")
     try {
-      for (const table of plan.memory) {
+      for (const table of describeTables(db, MEMORY_TABLES)) {
         if (!table.present) continue
         clearTable(db, table.name)
       }
@@ -193,15 +220,16 @@ export function resetMemoryTables(options: { agentHome: string; now?: Date; dryR
       rollback(db)
       throw error
     }
+    after = planFrom(db, file)
   } finally {
     db.close()
   }
-  const after = readResetPlan(file)
   return { dryRun: false, path: file, backup, cleared: after.memory, preserved: after.preserved }
 }
 
 interface CliOptions {
   home: string | null
+  agent: string | null
   dryRun: boolean
   json: boolean
   help: boolean
@@ -215,14 +243,27 @@ function usage(): string {
     "",
     "options:",
     "  --dry-run       report what would be cleared and write nothing",
-    "  --home <dir>    agent home to reset (default: resolvePaths().home)",
+    "  --home <dir>    agent home to reset (wins over --agent)",
+    "  --agent <name>  agent whose home to reset (default: $CTRL_AGENT)",
     "  --json          print the reset report as json",
     "  --help          show this help",
+    "",
+    "one of --home, --agent or $CTRL_AGENT is required: without a target this used to",
+    "report a clean run against the state root, which holds no memory database.",
   ].join("\n")
 }
 
+function resolveTargetHome(options: CliOptions): string {
+  if (options.home !== null) return options.home
+  const agent = options.agent ?? process.env.CTRL_AGENT
+  if (agent === undefined || agent.trim() === "") {
+    throw new Error("memory-reset needs a target: pass --home <agent home> or --agent <name>, or set CTRL_AGENT")
+  }
+  return join(resolvePaths().home, "agents", agent.trim())
+}
+
 function parseArgs(argv: string[]): CliOptions {
-  const options: CliOptions = { home: null, dryRun: false, json: false, help: false }
+  const options: CliOptions = { home: null, agent: null, dryRun: false, json: false, help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === "--dry-run") {
@@ -238,6 +279,13 @@ function parseArgs(argv: string[]): CliOptions {
       index += 1
     } else if (arg.startsWith("--home=")) {
       options.home = arg.slice("--home=".length)
+    } else if (arg === "--agent") {
+      const value = argv[index + 1]
+      if (value === undefined) throw new Error("--agent needs a name")
+      options.agent = value
+      index += 1
+    } else if (arg.startsWith("--agent=")) {
+      options.agent = arg.slice("--agent=".length)
     } else {
       throw new Error(`unknown argument: ${arg}`)
     }
@@ -266,19 +314,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function run(argv: string[]): number {
+export function run(argv: string[]): number {
   try {
     const options = parseArgs(argv)
     if (options.help) {
       console.log(usage())
       return 0
     }
+    const agentHome = resolveTargetHome(options)
+    const file = memoryDbFilePath(agentHome)
+    if (!existsSync(file)) {
+      throw new Error(`no memory database at ${file}: check the target before clearing anything`)
+    }
     if (!options.dryRun) {
       const warning = `warning: ${SERVER_WARNING}`
       if (options.json) console.error(warning)
       else console.log(warning)
     }
-    const report = resetMemoryTables({ agentHome: options.home ?? resolvePaths().home, dryRun: options.dryRun })
+    const report = resetMemoryTables({ agentHome, dryRun: options.dryRun })
     console.log(options.json ? JSON.stringify(report, null, 2) : formatReport(report))
     return 0
   } catch (error) {
