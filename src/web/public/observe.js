@@ -23,6 +23,8 @@ import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileG
 import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
 import { renderMemory, sayLine } from "./observe-memory.js"
+import { fillObserveSkeleton } from "./observe-skeleton.js"
+import { skeletonLine } from "./skeleton.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/observe"
@@ -74,6 +76,7 @@ const MARGIN_NEAR = 0.2
 const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
 
 const observeView = { data: null, loaded: false, error: false }
+const OBSERVE_ERROR_TEXT = "观测拉不到：后端可能还没接上。"
 
 function metricCell(name, value) {
   return statCard({ label: name, value, inline: true })
@@ -671,22 +674,51 @@ function renderAnomalies(anomalies) {
   fill(els.observeAnomalies, anomalies === null ? [] : [anomalyParts(anomalies)])
 }
 
+function observeRetryButton() {
+  const retry = el("button", "ui-retry", "重试")
+  retry.type = "button"
+  retry.addEventListener("click", () => {
+    observeView.error = false
+    renderObserve()
+    void refreshObserve(false)
+  })
+  return retry
+}
+
+function renderObserveLoading() {
+  renderCost(null)
+  renderVerdict(null)
+  renderScheduler(null)
+  renderLatency(null, null)
+  renderMemory(null)
+  renderQueue(null, null)
+  renderAnomalies(null)
+  fill(els.observeHit, [dataRow({ label: HIT_NAME, labelSize: "long", value: DASH, visual: skeletonLine() })])
+  if (els.observeHit) els.observeHit.hidden = false
+  fillObserveSkeleton()
+}
+
 function renderObserve() {
   if (!els.observeVerdict || typeof document === "undefined") return
-  const data = observeView.data
-  if (els.observeStamp) {
-    els.observeStamp.textContent = data === null ? DASH : `生成 ${stampText(data.generatedAt)} · 近 ${countText(data.days)} 天`
+  const loading = !observeView.loaded && !observeView.error
+  if (loading) renderObserveLoading()
+  else {
+    const data = observeView.data
+    if (els.observeStamp) {
+      els.observeStamp.textContent = data === null ? DASH : `生成 ${stampText(data.generatedAt)} · 近 ${countText(data.days)} 天`
+    }
+    renderCost(data === null ? null : data.cost)
+    renderVerdict(data === null ? null : data.verdict)
+    renderScheduler(data === null ? null : data.scheduler)
+    renderLatency(data === null ? null : data.latency, data === null ? null : data.verdict)
+    renderMemory(data === null ? null : data.memory)
+    renderQueue(data === null ? null : data.queue, data === null ? null : data.verdict)
+    renderAnomalies(data === null ? null : data.anomalies)
+    flushCharts()
   }
-  renderCost(data === null ? null : data.cost)
-  renderVerdict(data === null ? null : data.verdict)
-  renderScheduler(data === null ? null : data.scheduler)
-  renderLatency(data === null ? null : data.latency, data === null ? null : data.verdict)
-  renderMemory(data === null ? null : data.memory)
-  renderQueue(data === null ? null : data.queue, data === null ? null : data.verdict)
-  renderAnomalies(data === null ? null : data.anomalies)
-  flushCharts()
-  if (els.observeEmpty) els.observeEmpty.hidden = observeView.loaded || observeView.error
+  if (els.observeEmpty) els.observeEmpty.hidden = !(observeView.loaded && !observeView.error && observeView.data === null)
   if (els.observeError) els.observeError.hidden = !observeView.error
+  if (els.observeError && observeView.error) els.observeError.replaceChildren(el("span", null, OBSERVE_ERROR_TEXT), observeRetryButton())
 }
 
 let observeBusy = false
@@ -733,6 +765,7 @@ export function startObserve() {
   if (typeof window !== "undefined" && typeof window.setInterval === "function") {
     observeTimer = window.setInterval(() => void refreshObserve(false), OBSERVE_POLL_MS)
   }
+  renderObserve()
   void refreshObserve(false)
   return true
 }

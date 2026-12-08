@@ -510,6 +510,11 @@
   display: none;
 }
 
+.observe-chart-plot.is-skeleton > .skeleton-lines {
+  height: 100%;
+  align-content: space-between;
+}
+
 .observe-dist {
   display: flex;
   flex-wrap: wrap;
