@@ -19,6 +19,7 @@ import {
   type FocusItem,
   type ResolvedRef,
   type SchedulerDeps,
+  type SchedulerDispatch,
   type SchedulerSource,
 } from "../../src/server/scheduler.ts"
 import {
@@ -884,6 +885,32 @@ test("an idle doing focus wakes the agent to resume instead of sitting there", (
     assert.deepEqual(h.resumes, [], "the resume event waits for the wake to land")
     h.starts[0]?.settle?.(true)
     assert.deepEqual(h.resumes, [{ id: "foc-idle", at: NOW }], "a landed wake is journalled")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a worker already running on another focus does not hold the doing resume back", () => {
+  const h = resumeHarness([item("foc-open"), idleDoing("foc-idle", 31)])
+  let release: ((jobId: string | undefined) => void) | undefined
+  const dispatch: SchedulerDispatch = () =>
+    new Promise<string | undefined>((resolve) => {
+      release = resolve
+    })
+  const scheduler = createScheduler(
+    { ...h.deps, dispatch, slots: () => ({ running: 0, max: 3 }) },
+    { debounceMs: 0 },
+  )
+  try {
+    assert.equal(scheduler.tick(), true, "the first tick pumps the open item into a worker")
+    assert.deepEqual(resumeStarts(h), [], "the pump had no doing item to resume")
+    assert.equal(scheduler.tick(), true, "the second tick still resumes the idle doing item")
+    assert.match(
+      resumeStarts(h)[0] ?? "",
+      /^\[ctrl\] 继续 focus foc-idle/u,
+      "a worker on another focus does not starve the resume wake",
+    )
+    release?.(undefined)
   } finally {
     scheduler.stop()
   }

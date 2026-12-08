@@ -640,11 +640,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         armSignalWake()
         return true
       }
-      if (awaitingWorker > 0) {
+      const resumed = resumeOnce({ listFocus: deps.listFocus, turnRunning: deps.turnRunning, now, source })
+      if (!resumed && awaitingWorker > 0) {
         armSignalWake()
         return false
       }
-      const resumed = resumeOnce({ listFocus: deps.listFocus, turnRunning: deps.turnRunning, now, source })
       const dispatched = resumed || dispatchOnce(now, source)
       armSignalWake()
       return dispatched
