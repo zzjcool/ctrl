@@ -116,10 +116,10 @@ in the commit message — do not quietly break it.
    handles leave the tab order with the column. While a preview collapses the work track (below
    1720px) the work width steps aside too, so the two columns keep their exclusive rule and a
    dragged 640px cannot revive a track the layout closed.
-   Below 920px there is no work column: the rail is the phone's one sheet (§1.6), so the four pages
-   become views inside it — the same `#work` node moved into the rail's scroll area, one page shown
-   at a time, the rail's rows leaving the flow, and 返回 puts the menu back. No second sheet is
-   raised above the rail.
+   Below 920px there is no work column, and below 900 the rail is the phone's one sheet (§1.6), so
+   the four pages become views inside it — the same `#work` node moved into the rail's scroll area,
+   one page shown at a time, the rail's rows leaving the flow, and 返回 puts the menu back. No second
+   sheet is raised above the rail.
    The rail is one level of navigation, not a stack of disclosures: a group caption (编排 / 记忆)
    above rows of icon + name, the count after the name where the module has one, and no chevron on
    any row. Every row is a `button` carrying `data-work-open`; a click opens the page that row names
@@ -739,7 +739,7 @@ reference and the declaration move in the same commit, or the guard is red.
 | Token | Value |
 | --- | --- |
 | `--space-1` … `--space-8` | `4 8 12 16 24 32 48 64` px |
-| `--radius-xs/sm/md/lg/xl` | `8 12 16 24 40` px |
+| `--radius-xs` / `--radius-sm` / `--radius-md` / `--radius-lg` / `--radius-xl` | `8 12 16 24 40` px |
 | `--text-title/body/small/micro` | `18 16 14 12` px |
 | `--text-read` | `16px`, `15px` under `max-width: 620px` |
 | `--weight-regular/medium/semibold/bold` | `400 500 600 700` |
@@ -807,6 +807,7 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-media-msg` | `420px` | the thumbnail of a message image (§11) |
 | `--clamp-tool` | `340px` | tool output |
 | `--clamp-thought` | `260px` | the thinking body |
+| `--clamp-help` | `min(280px, 60dvh)` | the setting row's note layer (§8) |
 | `--clamp-composer` | `2 × 1.65 × 16px + 12px` | the composer field: two lines and their padding (§8.5) |
 | `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
 | `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
@@ -850,11 +851,32 @@ so that a new ceiling has to be argued for instead of typed into a rule.
 
 ### 7.1 The breakpoint registry
 
-Every `@media` query in `src/web/public/styles.css` must appear in this table, and a query that is
-not registered fails `tests/unit/styles-single-definition.test.ts`. Adding a breakpoint is a
-two-sided change: register it here with its reason, then use it. A row marked `yes` must also stay
-present in the stylesheet, so a load-bearing breakpoint cannot disappear silently. How many times a
-registered query is used is free — only the set is pinned.
+Every `@media` query in **every** stylesheet under `src/web/public` must appear in this table, and a
+query that is not registered fails `tests/unit/styles-single-definition.test.ts`. Adding a
+breakpoint is a two-sided change: register it here with its reason, then use it. A row marked `yes`
+must also stay present in a stylesheet, so a load-bearing breakpoint cannot disappear silently. How
+many times a registered query is used is free — only the set is pinned.
+
+A width query is half of one *axis*, and the axis is what a row's reason names: the axis's `max-width`
+side is the narrow half and its `min-width` side is the same split one pixel up, never a second
+opinion about where the layout breaks. `tests/unit/styles-single-definition.test.ts` checks that
+pairing, so a third phone number cannot arrive unnoticed. The axis table lives beside that test.
+
+Two width axes sit close together on purpose, and both are load-bearing:
+
+- **`rail` (900 / 901)** is the collapse of the left column: at or below 900 the rail is no longer a
+  column in the grid, the stage takes the whole width, the settings page trades its 44px tab strip
+  for a bottom bar, and the composer drops to its narrow shape. `side-menu.js` (`NARROW_BREAKPOINT_PX`),
+  `settings.js` and `composer-shape.js` (`COMPOSER_DESKTOP_QUERY`) read the same number.
+- **`phone` (919 / 920)** is the phone's *geometry*: at or below 919 the work column leaves the page,
+  the preview panel and the memory drawer take the `.sheet` shape (`sheet.css`), and nothing is left
+  to drag (`splitter.js` `PHONE_QUERY`, `work.js`, `widths.js`).
+
+They are two axes, not two spellings of one: a 912px viewport is wide enough for the rail column and
+too narrow for a third column beside it, which is exactly what 901–919 paints. What was wrong before
+this registry covered them was not the numbers but the prose: §1.7 said the rail *is* the phone's one
+sheet below 920px, while the rail only stops being a column below 900. Both numbers now have a row,
+and the sentence says which one does what.
 
 `palettes.css` (§2.6) reuses the registered `prefers-color-scheme` query for each colour system's
 system dark block, and registers no query of its own.
@@ -863,9 +885,14 @@ system dark block, and registers no query of its own.
 | --- | --- | --- |
 | `@media (hover: hover)` | yes | the secondary actions that fade in only for a real pointer |
 | `@media (hover: hover) and (pointer: fine)` | yes | the hint block that only a mouse can use |
-| `@media (max-width: 620px)` | yes | reading text steps down here and nowhere else (§3) |
-| `@media (max-width: 900px)` | yes | the phone layout: no work column, the pages become rail views (§1.7) |
-| `@media (min-width: 901px)` | yes | the desktop half of the same split |
+| `@media (hover: none)` | yes | a finger keeps no hover tint: the settings tab strip's `:hover` stays where the current row already is |
+| `@media (max-width: 620px)` | yes | the `reading` axis: reading text steps down here and nowhere else (§3) |
+| `@media (min-width: 621px)` | yes | the wide half of the `reading` split, which the composer's send control rests on |
+| `@media (max-width: 900px)` | yes | the `rail` axis: the rail leaves the grid, the pages become rail views, the settings tabs become a bottom bar, the composer turns narrow (§1.7) |
+| `@media (min-width: 901px)` | yes | the desktop half of the same `rail` split |
+| `@media (max-width: 919px)` | yes | the `phone` axis: no work column, and the preview panel and the memory drawer take the bottom-sheet shape (§1.6, §11) |
+| `@media (min-width: 920px)` | yes | the wide half of the same `phone` split: the preview panel is the stage's second column again |
+| `@media (max-width: 1719px)` | yes | the `columns` axis: below 1720 a preview and the work column never paint together (§1.7), and `splitter.js` keeps its mirror as `(min-width: 1720px)` because the wide side needs no rule |
 | `@media (prefers-color-scheme: dark)` | yes | the system dark palette (§2.5) |
 | `@media (prefers-reduced-motion: reduce)` | yes | motion is dropped for a reader who asked for less of it (§8.5) |
 

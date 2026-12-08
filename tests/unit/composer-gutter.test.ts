@@ -133,8 +133,8 @@ test("the composer's gutter measures the column it divides, never the viewport",
   }
   assert.deepEqual(
     [...declared.keys()].sort(),
-    ["preview.css", "styles.css"],
-    "the gutter is declared where :root holds it and where the split preview re-spends it, nowhere else",
+    ["styles.css"],
+    "the gutter is declared once, where :root holds it: a component that copied the formula would be a second truth, and a percentage token resolves against the element that spends it whoever declared it",
   )
   const offenders = [...declared.entries()].flatMap(([file, values]) =>
     values.filter((value) => value !== GUTTER_FORMULA).map((value) => `${file}: --space-gutter: ${value}`),
