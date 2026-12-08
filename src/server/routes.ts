@@ -8,6 +8,7 @@ import {
   deleteSetting,
   describeSettings,
   getIntSetting,
+  getSetting,
   resetSettings,
   setSettings,
 } from "../settings/settings.ts"
@@ -88,7 +89,12 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
       }
     },
     devMode: readDevMode(ctx.memory.handle()),
+    codemodeMode: readCodemodeMode(),
   })
+}
+
+function readCodemodeMode(): "on" | "only" {
+  return getSetting("codemodeMode") === "only" ? "only" : "on"
 }
 
 export const DEV_MODE_PATH = "/api/dev-mode"

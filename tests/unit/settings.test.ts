@@ -72,11 +72,12 @@ const EXPECTED_KEYS = [
   "jobsListLimitMax",
   "compactionReserveTokens",
   "sdkMaxTokens",
+  "codemodeMode",
   "theme",
   "palette",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "theme", "palette"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
 
 const STRING_KEYS = new Set(["modelsUri"])
 

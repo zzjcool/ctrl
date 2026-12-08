@@ -9,7 +9,7 @@ import type {
   CodemodeWasmModule,
 } from "@earendil-works/pi-codemode"
 import { DEFAULT_SCRIPT_CALLABLE_TOOLS, executeTool, isScriptCallable, toolExposure } from "../engine/tools.ts"
-import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
+import type { JsonSchema, NestedCallRecord, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
 
 export const CODEMODE_TOOL_NAMES = DEFAULT_SCRIPT_CALLABLE_TOOLS
 
@@ -22,6 +22,15 @@ export const CODEMODE_MAX_WARNINGS = 6
 export const CODEMODE_MAX_TOOL_CALLS = 200
 
 export const CODEMODE_MAX_CONCURRENT_CALLS = 8
+
+export const CODEMODE_MAX_REPORTED_FAILURES = 6
+
+export const CODEMODE_ERROR_CHARS = 200
+
+export type CodemodeMode = "on" | "only"
+
+const CODEMODE_NOTE =
+  "Codemode: tools.{name}(args) runs this tool inside a codemode snippet and resolves to its text output."
 
 export const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
 
@@ -57,6 +66,14 @@ export function codemodeWasm(): Promise<CodemodeWasmModule> {
 
 export function scriptCallableTools(tools: ToolSpec[]): ToolSpec[] {
   return tools.filter(isScriptCallable)
+}
+
+export function applyCodemodeMode(tools: ToolSpec[], mode: CodemodeMode): ToolSpec[] {
+  return tools.map((tool) => {
+    if (!isScriptCallable(tool)) return tool
+    if (mode === "only") return { ...tool, exposure: "codemode" }
+    return { ...tool, description: `${tool.description}\n\n${CODEMODE_NOTE.replace("{name}", tool.name)}` }
+  })
 }
 
 export interface CreateCodemodeToolOptions {
@@ -144,6 +161,7 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
     let seq = 0
     let overflow = false
     const warnings: string[] = []
+    const records: NestedCallRecord[] = []
     const pending = new Set<Promise<void>>()
     const limit = createLimiter(CODEMODE_MAX_CONCURRENT_CALLS)
     const run: CodemodeRun = sandbox.start(opts.code, {
@@ -159,7 +177,7 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
           abort.abort()
           return
         }
-        const work = limit(() => answer(run, seq, call, callable, nestedContext, warnings))
+        const work = limit(() => answer(run, seq, call, callable, nestedContext, warnings, records))
         const tracked: Promise<void> = work.then(
           () => {
             pending.delete(tracked)
@@ -173,7 +191,7 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
     })
     const result = await run.result
     await Promise.allSettled([...pending])
-    return renderResult(result, overflow, warnings)
+    return renderResult(result, overflow, warnings, records)
   } finally {
     await sandbox?.close().catch(() => {})
   }
@@ -205,6 +223,7 @@ async function answer(
   callable: ToolSpec[],
   ctx: ToolContext,
   warnings: string[],
+  records: NestedCallRecord[],
 ): Promise<void> {
   let outcome: CodemodeOutcome
   try {
@@ -212,6 +231,7 @@ async function answer(
   } catch (error) {
     outcome = { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
+  records.push({ name: call.name, ok: outcome.ok, ...(outcome.ok ? {} : { message: outcome.message }) })
   try {
     run.deliver(seq, Date.now(), call.id, outcome)
   } catch {
@@ -243,18 +263,47 @@ function declareTool(tool: ToolSpec): CodemodeDeclaredTool {
   return { name: tool.name, description: tool.description }
 }
 
-function renderResult(result: CodemodeResult, overflow: boolean, warnings: string[] = []): ToolResult {
+function renderResult(
+  result: CodemodeResult,
+  overflow: boolean,
+  warnings: string[] = [],
+  records: NestedCallRecord[] = [],
+): ToolResult {
   const printed = renderOutput(result.output)
-  const trailer = warningsTrailer(warnings)
+  const trailer = [callsTrailer(records), warningsTrailer(warnings)].filter((part) => part !== "").join("\n\n")
   if (result.ok) {
     const body = printed !== "" ? printed : renderValue(result.value)
-    return { ok: true, output: trailer === "" ? body : `${body}\n\n${trailer}` }
+    return {
+      ok: true,
+      output: trailer === "" ? body : `${body}\n\n${trailer}`,
+      ...(records.length === 0 ? {} : { nested: records }),
+    }
   }
   const reason = overflow
     ? `the snippet was stopped after more than ${CODEMODE_MAX_TOOL_CALLS} tool calls`
     : `the snippet ${failureLabel(result)}: ${result.error.message}`
   const body = printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}`
-  return { ok: false, output: trailer === "" ? body : `${body}\n\n${trailer}` }
+  return {
+    ok: false,
+    output: trailer === "" ? body : `${body}\n\n${trailer}`,
+    ...(records.length === 0 ? {} : { nested: records }),
+  }
+}
+
+function callsTrailer(records: NestedCallRecord[]): string {
+  const failed = records.filter((record) => !record.ok)
+  if (failed.length === 0) return ""
+  const head = `[codemode] ${failed.length} of ${records.length} nested tool call${records.length === 1 ? "" : "s"} failed`
+  const lines = failed
+    .slice(0, CODEMODE_MAX_REPORTED_FAILURES)
+    .map((record) => `- ${record.name}: ${clip(record.message ?? "failed", CODEMODE_ERROR_CHARS)}`)
+  const hidden = failed.length - lines.length
+  if (hidden > 0) lines.push(`- and ${hidden} more`)
+  return `${head}\n${lines.join("\n")}`
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}…`
 }
 
 function warningsTrailer(warnings: string[]): string {

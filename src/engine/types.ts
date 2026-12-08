@@ -183,10 +183,17 @@ export interface MemoryEntry {
   state?: MemoryState
 }
 
+export interface NestedCallRecord {
+  name: string
+  ok: boolean
+  message?: string
+}
+
 export interface ToolResult {
   ok: boolean
   output: string
   warnings?: string[]
+  nested?: NestedCallRecord[]
 }
 
 export interface ToolContext {

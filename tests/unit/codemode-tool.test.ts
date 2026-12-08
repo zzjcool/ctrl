@@ -6,11 +6,13 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { executeTool, isDeclaredToModel, toLlmTools, toolExposure } from "../../src/engine/tools.ts"
+import { SETTING_SPECS } from "../../src/settings/registry.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import {
+  applyCodemodeMode,
   CODEMODE_CPU_CAP_MS,
   CODEMODE_MAX_CONCURRENT_CALLS,
   CODEMODE_SCRIPT_TIMEOUT_MS,
@@ -350,4 +352,128 @@ test("a deferred tool is callable and shows up in ALL_TOOLS without being advert
   assert.equal(called.ok, true, called.output)
   assert.equal(called.output, "PATH")
   assert.deepEqual(seen, ["find"])
+})
+
+function failingTool(name: string, message: string, seen: string[]): ToolSpec {
+  return {
+    name,
+    description: `${name} fails on purpose`,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      seen.push(name)
+      return { ok: false, output: message }
+    },
+  }
+}
+
+test("a failed lookup is reported even when the snippet prints a clean answer", async () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "BODY", seen), failingTool("grep", "no such file: src/missing.ts", seen)]
+  const codemode = createCodemodeTool({ tools })
+  const result = await codemode.execute(
+    {
+      code:
+        'const hits = await tools.grep({ pattern: "x" }).catch((error) => String(error.message))\n' +
+        'text("answer: " + hits.slice(0, 5))',
+    },
+    toolContext(),
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.match(result.output, /^answer: /)
+  assert.match(result.output, /\[codemode\] 1 of 1 nested tool call failed/)
+  assert.match(result.output, /- grep: no such file: src\/missing\.ts/)
+  assert.deepEqual(result.nested, [{ name: "grep", ok: false, message: "no such file: src/missing.ts" }])
+})
+
+test("a mixed snippet reports only the failed lookups and records every call", async () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "BODY", seen), failingTool("grep", "boom", seen)]
+  const codemode = createCodemodeTool({ tools })
+  const result = await codemode.execute(
+    { code: 'const a = await tools.read({ path: "x" })\nawait tools.grep({ pattern: "y" }).catch(() => "")\ntext(a)' },
+    toolContext(),
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.match(result.output, /^BODY/)
+  assert.match(result.output, /\[codemode\] 1 of 2 nested tool calls failed/)
+  assert.match(result.output, /- grep: boom/)
+  assert.deepEqual(result.nested, [
+    { name: "read", ok: true },
+    { name: "grep", ok: false, message: "boom" },
+  ])
+})
+
+test("a clean snippet keeps its answer bare and still records what it called", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "SMALL", seen), stubTool("grep", "HIT", seen)] })
+  const result = await codemode.execute(
+    { code: 'const a = await tools.read({ path: "x" })\nconst b = await tools.grep({ pattern: "y" })\ntext(a + b)' },
+    toolContext(),
+  )
+  assert.equal(result.output, "SMALLHIT")
+  assert.equal(result.output.includes("[codemode]"), false, "a clean snippet gains no trailer")
+  assert.deepEqual(result.nested, [
+    { name: "read", ok: true },
+    { name: "grep", ok: true },
+  ])
+})
+
+test("mode on keeps the read-only tools declared and says how to script them", () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "BODY", seen), stubTool("write_file", "WROTE", seen)]
+  const on = applyCodemodeMode(tools, "on")
+  assert.deepEqual(on.filter(isDeclaredToModel).map((tool) => tool.name), ["read", "write_file"])
+  assert.equal(on[0]?.description.includes("Codemode: tools.read(args)"), true)
+  assert.equal(on[1]?.description.includes("Codemode:"), false, "a tool the snippet cannot call gets no note")
+})
+
+test("mode only hides the script-callable tools from the model but keeps them callable", async () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "BODY", seen), stubTool("write_file", "WROTE", seen)]
+  const only = applyCodemodeMode(tools, "only")
+  assert.deepEqual(only.filter(isDeclaredToModel).map((tool) => tool.name), ["write_file"])
+  const codemode = createCodemodeTool({ tools: only })
+  assert.equal(codemode.description.includes("tools.read("), true)
+  const result = await codemode.execute({ code: 'text(await tools.read({ path: "x" }))' }, toolContext())
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output, "BODY")
+  assert.deepEqual(seen, ["read"])
+})
+
+test("the main turn can be assembled so the read-only tools are reachable only through codemode", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-codemode-only-"))
+  const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
+  try {
+    const runner = new JobRunner({ agentHome: home, model: "fake-model", thinking: "max" })
+    const tools = createTools({
+      agentHome: home,
+      runner,
+      memory: index,
+      sessionId: "main",
+      attachments: new ImageAttachments(),
+      codemodeMode: "only",
+    })
+    const declared = toLlmTools(tools).map((tool) => tool.name)
+    for (const name of ["read", "grep", "find", "ls"]) {
+      assert.equal(declared.includes(name), false, `${name} must not be declared in only mode`)
+    }
+    assert.equal(declared.includes("codemode"), true)
+    assert.equal(declared.includes("remember"), true, "a tool the snippet cannot call stays declared")
+    assert.equal(declared.includes("recall"), true, "so does another one")
+    const codemode = tools.find((tool) => tool.name === "codemode")
+    assert.ok(codemode !== undefined, "codemode must still be there")
+    const result = await codemode.execute({ code: 'text((await tools.read({ path: "package.json" })).slice(0, 1))' }, toolContext())
+    assert.equal(result.ok, true, result.output)
+    assert.equal(result.output, "{")
+  } finally {
+    index.close()
+  }
+})
+
+test("the codemode mode setting offers the two modes and defaults to on", () => {
+  const spec = SETTING_SPECS.find((entry) => entry.key === "codemodeMode")
+  assert.ok(spec !== undefined, "the mode must be configurable")
+  assert.equal(spec.kind, "enum")
+  assert.deepEqual(spec.options, ["on", "only"])
+  assert.equal(spec.fallback(), "on")
 })
