@@ -1,3 +1,13 @@
+.toast-entry {
+  display: block;
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.toast-entry.show {
+  opacity: 1;
+}
+
 .composer-input::placeholder {
   white-space: nowrap;
   overflow: hidden;

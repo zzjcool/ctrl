@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, flatText, isElement, loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
+import { element, flatText, isElement, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
@@ -52,6 +52,21 @@ function memory(overrides: Partial<MemoryRow> = {}): MemoryRow {
 
 const flat = flatText
 
+function toastHost(): FakeElement {
+  const host = element("toast")
+  assert.ok(host, "index.html carries the toast live region")
+  return host
+}
+
+function drainToasts(): void {
+  for (let round = 0; round < 4 && toastHost().children.length > 0; round += 1) tick(4000)
+}
+
+function toastText(): string {
+  const host = toastHost()
+  return flat(host.lastElementChild)
+}
+
 function list(): FakeElement {
   const found = element("memory-list")
   assert.ok(found !== undefined, "index.html carries the memory list")
@@ -85,6 +100,7 @@ function within(root: FakeElement, selector: string): FakeElement[] {
 }
 
 function reset(items: MemoryRow[]): void {
+  drainToasts()
   app.__resetMemoryDrawerForTests()
   const current = state()
   current.memories = items
@@ -152,14 +168,14 @@ test("a rollback from the drawer posts to the human endpoint and says what it re
   assert.ok(post !== undefined, "the drawer calls the memory-ops endpoint")
   assert.equal(post.path, "/api/memory-ops/mop-a/rollback")
   assert.equal(post.init.method, "POST")
-  assert.equal(flat(element("toast")), "回滚完成：重放 1 个操作")
+  assert.equal(toastText(), "回滚完成：重放 1 个操作")
 })
 
 test("a refused rollback keeps the reason on the toast instead of pretending it worked", async () => {
   reset([memory({ id: "mem-history-1", state: "live" })])
   respondWith(() => reply({ error: "op mop-a was already rolled back at 2026-12-08T09:20:00.000Z" }, 409))
   await app.rollbackMemoryOp("mem-history-1", "mop-a")
-  const toast = flat(element("toast"))
+  const toast = toastText()
   assert.match(toast, /回滚失败/u)
   assert.match(toast, /already rolled back/u)
 })
@@ -262,10 +278,11 @@ test("clicking rollback on an op posts to the human endpoint and the toast says 
   assert.ok(post !== undefined, "the click reached the rollback endpoint")
   assert.equal(post.path, "/api/memory-ops/mop-a/rollback")
   assert.equal(post.init.method, "POST")
-  assert.equal(flat(element("toast")), "回滚完成：重放 1 个操作")
+  assert.equal(toastText(), "回滚完成：重放 1 个操作")
 })
 
 test("clicking approve on a proposal posts to that proposal and says it was approved", async () => {
+  drainToasts()
   app.__resetMemoryDrawerForTests()
   resetRequests()
   respondWith(() =>
@@ -291,23 +308,25 @@ test("clicking approve on a proposal posts to that proposal and says it was appr
   assert.ok(post !== undefined, "the click reached the approve endpoint")
   assert.equal(post.path, "/api/memory-proposals/mprop-1/approve")
   assert.equal(post.init.method, "POST")
-  assert.equal(flat(element("toast")), "提案已批准")
+  assert.equal(toastText(), "提案已批准")
 })
 
 test("a second approve says the proposal is already approved instead of claiming it was approved again", async () => {
+  drainToasts()
   app.__resetMemoryDrawerForTests()
   resetRequests()
   respondWith(() => reply({ proposal: { id: "mprop-1", status: "approved" }, result: null, paste: null, alreadyDecided: true }))
   await app.decideProposal("mprop-1", "approve")
-  assert.equal(flat(element("toast")), "提案已批准，没有重复执行")
+  assert.equal(toastText(), "提案已批准，没有重复执行")
 })
 
 test("a second reject says the proposal is already rejected instead of claiming it was approved", async () => {
+  drainToasts()
   app.__resetMemoryDrawerForTests()
   resetRequests()
   respondWith(() => reply({ proposal: { id: "mprop-1", status: "rejected" }, result: null, paste: null, alreadyDecided: true }))
   await app.decideProposal("mprop-1", "reject")
-  assert.equal(flat(element("toast")), "提案已拒绝，没有重复执行")
+  assert.equal(toastText(), "提案已拒绝，没有重复执行")
 })
 
 test("a rollback the server reports as half finished is a failure on the toast, with its reason", async () => {
@@ -316,7 +335,7 @@ test("a rollback the server reports as half finished is a failure on the toast, 
     reply({ error: "1 profile write(s) failed after the database was already rolled back: run the rollback again" }, 500),
   )
   await app.rollbackMemoryOp("mem-history-1", "mop-a")
-  const toast = flat(element("toast"))
+  const toast = toastText()
   assert.match(toast, /回滚失败/u)
   assert.match(toast, /profile write/u)
 })
@@ -327,7 +346,7 @@ test("a 200 whose summary says it is not ok still never reads as a green check",
     reply({ rollback: { opId: "mop-a", ok: false, replayed: 1, reason: "the rollback itself could not be written to memory_ops" } }),
   )
   await app.rollbackMemoryOp("mem-history-1", "mop-a")
-  const toast = flat(element("toast"))
+  const toast = toastText()
   assert.match(toast, /回滚只做了一半/u)
   assert.match(toast, /could not be written/u)
 })
