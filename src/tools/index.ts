@@ -22,6 +22,7 @@ import { createSelfEditTool } from "../selfedit/tool.ts"
 import { applyCodemodeMode, createCodemodeTool, type CodemodeMode } from "./codemode.ts"
 import { createToolHelpTool } from "./help.ts"
 import { createPiReadOnlyTools } from "./pi-readonly.ts"
+import { createPreviewTool, previewDirOf } from "./preview.ts"
 import { withSummaries } from "./summary.ts"
 
 
@@ -41,6 +42,10 @@ export interface CreateToolsOptions {
   attachments: ImageAttachments
 
   cwd?: string
+
+  previewDir?: string
+
+  onPreview?: (file: string) => void
 
   devMode?: boolean
 
@@ -155,6 +160,10 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
       attachments: opts.attachments,
     }),
     ...createPiReadOnlyTools(opts.cwd),
+    createPreviewTool({
+      previewDir: opts.previewDir ?? previewDirOf(opts.agentHome),
+      ...(opts.onPreview === undefined ? {} : { onShow: opts.onPreview }),
+    }),
   ]
   const registry = withSummaries(applyCodemodeMode([...base, createCodemodeTool({ tools: base, ...(opts.codemodeStore === undefined ? {} : { store: opts.codemodeStore }) })], opts.codemodeMode ?? "on"))
   registry.push(createToolHelpTool({ tools: registry }))

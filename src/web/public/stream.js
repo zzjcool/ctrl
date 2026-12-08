@@ -11,6 +11,7 @@ export const STREAM_TOPICS = [
   "focus.update",
   "proposal.update",
   "events.append",
+  "preview.show",
 ]
 
 export function retryDelay(attempt, base = STREAM_RETRY_BASE_MS, max = STREAM_RETRY_MAX_MS) {

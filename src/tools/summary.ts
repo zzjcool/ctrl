@@ -27,6 +27,8 @@ export const TOOL_SUMMARY = {
   memory_rollback:
     "Undo one compaction pass or one memory op by its id when a merge, a supersede or a retire lost something you can name.",
   view_image: "Look at a screenshot or a picture a worker produced when the answer depends on what it shows.",
+  preview:
+    "Show a rendered page to the user's interface and get back only a receipt: the file, its size and its preview URL.",
   self_edit: "Change your own source: hand the edit to a worker and get a proposal with the checks already run.",
   apply_proposal: "Merge one of your self-edit proposals into the running code after you read its diff and checks.",
   reverify_proposal: "Re-run the checks of a proposal whose slot failed on a flaky suite, leaving the branch alone.",
