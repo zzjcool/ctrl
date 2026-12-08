@@ -1,4 +1,5 @@
 const ESCAPE = "Escape"
+const INERT = "inert"
 
 const stack = []
 const handled = new WeakSet()
@@ -42,6 +43,49 @@ function listen(doc, listener) {
 function unlisten(doc, listener) {
   if (!doc || typeof doc.removeEventListener !== "function") return
   doc.removeEventListener("keydown", listener, true)
+}
+
+function inertable(node) {
+  return (
+    Boolean(node) &&
+    typeof node.hasAttribute === "function" &&
+    typeof node.setAttribute === "function" &&
+    typeof node.removeAttribute === "function"
+  )
+}
+
+function trappedSiblings(surface, doc, scrim) {
+  const targets = []
+  const root = doc && (doc.body || doc.documentElement)
+  let node = surface
+  while (inertable(node) && node.parentElement) {
+    const parent = node.parentElement
+    const siblings = Array.isArray(parent.children) ? parent.children : []
+    for (const sibling of siblings) {
+      if (sibling === node || sibling === scrim) continue
+      if (inertable(sibling)) targets.push(sibling)
+    }
+    if (parent === root) break
+    node = parent
+  }
+  return targets
+}
+
+function trapFocus(memo, surface, doc) {
+  const marked = []
+  for (const element of trappedSiblings(surface, doc, memo.scrim)) {
+    if (element.hasAttribute(INERT)) continue
+    element.setAttribute(INERT, "")
+    marked.push(element)
+  }
+  memo.trapped = marked
+}
+
+function releaseTrap(memo) {
+  const marked = memo.trapped
+  memo.trapped = null
+  if (!marked) return
+  for (const element of marked) element.removeAttribute(INERT)
 }
 
 function clearTimer(memo, win) {
@@ -108,7 +152,7 @@ export function createOverlay(options = {}) {
   const doc = documentOf(options)
   const win = timerHost(doc, options)
   const notify = typeof options.onClose === "function" ? options.onClose : null
-  const memo = { timer: 0, scrim: null, savedFocus: null }
+  const memo = { timer: 0, scrim: null, savedFocus: null, trapped: null }
 
   const handle = {
     dismissible: options.escape !== false,
@@ -122,9 +166,11 @@ export function createOverlay(options = {}) {
 
   function open() {
     if (handle.isOpen()) return handle
-    if (!resolve(options.surface, doc)) return handle
+    const surface = resolve(options.surface, doc)
+    if (!surface) return handle
     memo.savedFocus = activeIn(doc)
     showSurface(options, doc, memo)
+    trapFocus(memo, surface, doc)
     clearTimer(memo, win)
     leaveStack(handle)
     stack.push(handle)
@@ -137,6 +183,7 @@ export function createOverlay(options = {}) {
     leaveStack(handle)
     unlisten(doc, listener)
     dropScrim(memo)
+    releaseTrap(memo)
     clearTimer(memo, win)
     scheduleHide(options, doc, memo, win)
     restoreFocus(options, doc, memo)
@@ -154,6 +201,7 @@ export function createOverlay(options = {}) {
     unlisten(doc, listener)
     clearTimer(memo, win)
     dropScrim(memo)
+    releaseTrap(memo)
     memo.savedFocus = null
     hideSurface(options, doc, memo)
     return wasOpen
