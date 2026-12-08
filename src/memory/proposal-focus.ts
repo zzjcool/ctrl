@@ -75,6 +75,7 @@ export function syncFocusOnClosed(
   const why = closedWhy(state, proposalId, summary)
   const refused: unknown[] = []
   for (const item of items) {
+    if (keepsSettledFocus(state, item)) continue
     try {
       upsertFocusStrict(
         db,
@@ -93,6 +94,10 @@ export function syncFocusOnClosed(
   }
   if (state === "failed") announce(proposalId)
   if (refused.length > 0) throw refused[0]
+}
+
+function keepsSettledFocus(state: "failed" | "discarded", item: FocusItem): boolean {
+  return state === "discarded" && item.state === "done"
 }
 
 function closedRefs(item: FocusItem, state: "failed" | "discarded", proposalId: string): BlockedRef[] {
@@ -124,8 +129,9 @@ function appliedNote(proposalId: string, mergedCommit: string | undefined): stri
 }
 
 function closedWhy(state: "failed" | "discarded", proposalId: string, summary: string): string {
-  const detail = oneLine(typeof summary === "string" ? summary : "") || proposalId.trim()
-  return state === "discarded" ? `提案已丢弃: ${detail}` : `提案失败: ${detail}`
+  const id = proposalId.trim()
+  if (state === "discarded") return `提案已丢弃: ${id}`
+  return `提案失败: ${oneLine(typeof summary === "string" ? summary : "") || id}`
 }
 
 function oneLine(text: string): string {
@@ -133,6 +139,7 @@ function oneLine(text: string): string {
 }
 
 function closedNote(state: "failed" | "discarded", summary: string): string {
+  if (state === "discarded") return state
   const text = clipSummary(typeof summary === "string" ? summary : "")
   if (text === "") return state
   return `${state}:${text}`
