@@ -57,7 +57,7 @@ export function createComposerShape(deps) {
     fly(
       deps.box,
       [{ height: `${before.height}px` }, { height: `${after.height}px` }],
-      { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay },
+      { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay, fill: "backwards" },
     )
     fly(
       deps.attach,
