@@ -493,16 +493,20 @@ test("the job api always exposes focusId and legacy jobs say null", () => {
   assert.equal(linkedSummary.focusId, "foc-1")
 })
 
-test("the ticket text keeps the body and drops the environment note, cut at 200 characters", () => {
+test("the ticket text is the body itself, never edited, cut at 200 characters", () => {
   assert.equal(ticketText("\n\n第一行\n第二行"), "第一行\n第二行", "the whole body is the work, not just its first line")
   assert.equal(ticketText("   "), "")
   assert.equal(ticketText("字".repeat(500)).length, 200)
   assert.equal(
-    ticketText("[工作目录] 你已在 /x——这是为这个 job 单独开的\n真正的任务"),
-    "真正的任务",
-    "the worktree note above the work never reaches the body",
+    ticketText("看一眼 /Users/x/y.ts"),
+    "看一眼 /Users/x/y.ts",
+    "a path inside the work is the work, so nothing is guessed out of the body",
   )
-  assert.equal(ticketText("[工作目录] 纯注脚"), "", "a body of nothing but notes stays empty")
+  assert.equal(
+    ticketText("/Users/x/y.ts"),
+    "/Users/x/y.ts",
+    "a body that is one absolute path stays whole, because no note reaches this layer",
+  )
 })
 
 test("a review item is claimed, ticketed and dispatched instead of refused", async () => {

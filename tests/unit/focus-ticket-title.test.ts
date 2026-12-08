@@ -97,7 +97,7 @@ test("a title the caller writes is the ticket title, not the task's first line",
   const db = openMemoryDb(":memory:")
   try {
     const ticket = openDispatchTicket(db, {
-      task: `${NOTE}\n\n${READ_ONLY_TASK}`,
+      task: `${READ_ONLY_TASK}\n正文`,
       title: "修复上传图标",
       source: "chat",
     })
@@ -110,26 +110,22 @@ test("a title the caller writes is the ticket title, not the task's first line",
   }
 })
 
-test("a dispatch with no title skips the work-directory note instead of naming the ticket after it", () => {
+test("a dispatch with no title is named after the task's own first line", () => {
   const db = openMemoryDb(":memory:")
   try {
-    const ticket = openDispatchTicket(db, { task: `${NOTE}\n\n${READ_ONLY_TASK}`, source: "chat" })
-    assert.equal(ticket.title, READ_ONLY_TASK, "the note line and the worktree path never become the title")
-    assert.equal(ticket.title.includes("/w/delegate"), false, "no path in the title")
+    const ticket = openDispatchTicket(db, { task: `${READ_ONLY_TASK}\n第二段不该进标题`, source: "chat" })
+    assert.equal(ticket.title, READ_ONLY_TASK, "the caller's own first line names the ticket")
+    assert.equal(getFocus(db, ticket.id)?.title, READ_ONLY_TASK)
   } finally {
     db.close()
   }
 })
 
-test("a dispatch that is nothing but environment notes still names itself instead of a path", () => {
+test("a dispatch with an empty body still names itself instead of dating an empty ticket", () => {
   const db = openMemoryDb(":memory:")
   try {
-    const ticket = openDispatchTicket(db, {
-      task: `${NOTE}\n\n~/.ctrl/agents/scout/worktrees/delegate\n[工作目录] 你已在 /w 里。\n/w/delegate/20261208T000000Z-aaaaaa`,
-      source: "chat",
-    })
-    assert.equal(ticket.title, "派单", "every line was a note or a bare path, so the ticket falls back to its own name")
-    assert.equal(ticket.title.includes("/w"), false, "no path in the fallback title either")
+    const ticket = openDispatchTicket(db, { task: "   ", source: "chat" })
+    assert.equal(ticket.title, "派单", "an empty body falls back to the ticket's own name")
   } finally {
     db.close()
   }
@@ -166,7 +162,8 @@ test("delegate declares a title the calling model fills in, and the ticket lands
     )
     assert.equal(reply.ok, true, reply.output)
     assert.equal(runner.calls.length, 1, "the worker was handed the job")
-    assert.equal(runner.calls[0]?.task.startsWith("[工作目录]"), true, "a worktree dispatch still opens with the note")
+    assert.equal(runner.calls[0]?.task.startsWith(NOTE), true, "a worktree dispatch still opens with the note")
+    assert.equal(runner.calls[0]?.task, `${NOTE}\n\n${READ_ONLY_TASK}`, "the note is composed in front of the caller's own task")
     const focusId = runner.calls[0]?.focusId
     assert.ok(focusId, "the dispatch opened a ticket")
     assert.equal(getFocus(db, focusId)?.title, "修复上传图标", "the LLM's title is the ticket title")
@@ -238,30 +235,25 @@ test("focus_set still takes the title from the caller and never derives it from 
   }
 })
 
-test("a dispatched body is the work itself, never the worktree note around it", () => {
+test("a dispatched body is the work itself, in full", () => {
   const db = openMemoryDb(":memory:")
   try {
-    const ticket = openDispatchTicket(db, { task: `${NOTE}\n\n${READ_ONLY_TASK}`, source: "chat" })
-    assert.equal(ticket.text, READ_ONLY_TASK, "the body is the work, not the environment note above it")
-    assert.equal(getFocus(db, ticket.id)?.text, READ_ONLY_TASK)
-    assert.equal(ticket.text.includes("/w/delegate"), false, "no worktree path reaches the body")
-    assert.equal(ticket.text.includes("——这是为这个 job 单独开的"), false, "no worktree note reaches the body")
-    assert.equal(ticket.text.includes("不要 cd 到其它目录"), false, "no isolation warning reaches the body")
+    const body = "把侧栏改成单层导航。\n验收：npx tsc --noEmit 与 npm test 全绿。"
+    const ticket = openDispatchTicket(db, { task: body, source: "chat" })
+    assert.equal(ticket.text, body, "the body is the work, every line of it")
+    assert.equal(getFocus(db, ticket.id)?.text, body)
+    assert.equal(ticket.title, "把侧栏改成单层导航。", "and only its first line names the ticket")
   } finally {
     db.close()
   }
 })
 
-test("a body of nothing but environment notes falls back to the ticket's own name", () => {
+test("an empty body falls back to the ticket's own name", () => {
   const db = openMemoryDb(":memory:")
   try {
-    const ticket = openDispatchTicket(db, {
-      task: `${NOTE}\n\n~/.ctrl/agents/scout/worktrees/delegate\n[工作目录] 你已在 /w 里。\n/w/delegate/20261208T000000Z-aaaaaa`,
-      source: "chat",
-    })
-    assert.equal(ticket.text, "派单", "every line was a note or a bare path, so the body falls back to the ticket's own name")
+    const ticket = openDispatchTicket(db, { task: "", source: "chat" })
+    assert.equal(ticket.text, "派单", "nothing to show means the ticket shows its own name")
     assert.equal(getFocus(db, ticket.id)?.text, "派单")
-    assert.equal(ticket.text.includes("/w"), false, "no path in the fallback body either")
   } finally {
     db.close()
   }
@@ -279,20 +271,14 @@ test("a body with no environment notes is carried over unchanged", () => {
   }
 })
 
-test("notes on both sides of the work only lose the notes", () => {
+test("a body the caller wrote line by line survives whole", () => {
   const db = openMemoryDb(":memory:")
   try {
     const first = "把侧栏改成单层导航。"
     const second = "验收：npx tsc --noEmit 与 npm test 全绿。"
-    const task = [
-      delegateWorktreeTaskLine("/w/delegate/20261208T000000Z-aaaaaa", "delegate/20261208T000000Z-aaaaaa", "/w"),
-      first,
-      "/w/delegate/20261208T000000Z-aaaaaa",
-      second,
-      "~/.ctrl/agents/scout/worktrees/delegate",
-    ].join("\n")
+    const task = [first, second].join("\n")
     const ticket = openDispatchTicket(db, { task, source: "chat" })
-    assert.equal(ticket.text, `${first}\n${second}`, "the work survives a note above it, a bare path below it and one in between")
+    assert.equal(ticket.text, `${first}\n${second}`, "every line the caller wrote is the work")
     assert.equal(ticket.title, first, "and the title still comes from the first real line")
   } finally {
     db.close()

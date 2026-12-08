@@ -10,7 +10,7 @@ import {
 import type { Question } from "./questions.ts"
 import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import { focusKeySlug } from "./focus-key.ts"
-import { dispatchTicketTitle, questionTitle, stripEnvFootnotes } from "./focus-title.ts"
+import { dispatchTicketTitle, questionTitle } from "./focus-title.ts"
 import {
   blockedByJson,
   evidenceJson,
@@ -369,7 +369,7 @@ export const TICKET_TEXT_MAX = 200
 export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
 
 export function ticketText(task: string): string {
-  const text = stripEnvFootnotes(task)
+  const text = task.trim()
   return text.length > TICKET_TEXT_MAX ? text.slice(0, TICKET_TEXT_MAX) : text
 }
 
