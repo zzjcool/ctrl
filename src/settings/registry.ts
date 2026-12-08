@@ -1,6 +1,7 @@
 import {
   COMPACTION_RESERVE_TOKENS,
   DEFAULT_DREAM_REASONING_EFFORT,
+  DEFAULT_FOCUS_RESUME_MINUTES,
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
   DEFAULT_HEARTBEAT_SAFETY_MS,
@@ -483,6 +484,25 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "调大：难题能多试几次；调小：更快放弃这一条、把接下来的机会让给别的 focus。" +
       "每条 focus 各有自己的计数，不是所有条目共享一个额度。" +
       "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "focusResumeMinutes",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: 1440,
+    fallback: () => DEFAULT_FOCUS_RESUME_MINUTES,
+    label: "doing 闲置唤醒分钟数",
+    unit: "分钟",
+    notes:
+      "标成 doing 的 focus 闲置多久以后允许唤醒续做，单位分钟，默认 30。" +
+      "doing 的意思是「agent 自己在做」，scheduler 不会给它派 worker；上下文一切走，这条 focus 就悬着——不派活、不唤醒，只有闲置够久才会被捡回来接着做。" +
+      "调大：更久才提醒一次，打扰更少、额度更省；调小：一停下来就更快续上，代价是连着唤醒、多花额度。" +
+      "唤醒只开一轮对话，文本里带这条 focus 的文字、计划、当前阶段和断点，外加三个出口（接着做 / 改成 open 交回队列 / 改成 blocked 或 dropped）；它不会被派成 worker 任务，也不会自动翻状态。" +
+      "冷却按 max(本项, 30) 分钟算，同一条 focus 24 小时内最多唤醒 3 次，正在被 turn 或引用它的 job 占用时一律跳过。" +
+      "0 表示关闭：doing 完全不会被唤醒，行为和以前一样。它每次 tick 判断时重新读，改完立刻生效、不用重启。",
   },
   {
     key: "schedulerTickMs",

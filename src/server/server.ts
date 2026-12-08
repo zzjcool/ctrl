@@ -102,6 +102,7 @@ import {
   schedulerExhaustedWhy,
   schedulerFailureKey,
 } from "./scheduler.ts"
+import { focusResumeWiring } from "./focus-resume.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
@@ -1068,11 +1069,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
         turnRunning: () => ctx.turns.isRunning(LOG_ID),
         jobRunning: () => {
-          try {
-            return countRunning(ensured.home) > 0
-          } catch {
-            return false
-          }
+          try { return countRunning(ensured.home) > 0 } catch { return false }
         },
         budget: () => {
           const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
@@ -1177,6 +1174,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           selfEdit: ctx.selfEdit,
           ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
         }),
+        resume: focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
         probeConditions: () => probeFocusConditions(memory, ensured.home),
         settleDependencies: () => {
           settleDeadFocusDependencies({

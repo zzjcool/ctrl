@@ -207,11 +207,14 @@ CREATE TABLE IF NOT EXISTS focus_events (
   from_stage TEXT,
   to_stage TEXT,
   stage_index INTEGER,
-  stage_total INTEGER
+  stage_total INTEGER,
+  type TEXT
 );
 
 CREATE INDEX IF NOT EXISTS focus_events_focus ON focus_events(focus_id, at);
 `
+
+export const FOCUS_RESUME_EVENT = "resume"
 
 export interface FocusStageEvent {
   id: string
@@ -234,6 +237,68 @@ export interface FocusStageEventInput {
 
 export function ensureFocusEventsTable(db: DatabaseSync): void {
   db.exec(FOCUS_EVENTS_DDL)
+  const columns = db.prepare("PRAGMA table_info(focus_events)").all() as unknown[]
+  const hasType = columns.some((raw) => {
+    const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+    return row.name === "type"
+  })
+  if (!hasType) db.exec("ALTER TABLE focus_events ADD COLUMN type TEXT")
+}
+
+export interface FocusResumeRecord {
+  id: string
+  at: string
+  focusId: string
+}
+
+export function appendFocusResumeEvent(db: DatabaseSync, input: { focusId: string; now?: Date }): boolean {
+  const now = input.now ?? new Date()
+  try {
+    ensureFocusEventsTable(db)
+    db.prepare("INSERT INTO focus_events(id, at, focus_id, type) VALUES (?, ?, ?, ?)").run(
+      newPrefixedId("fev", now),
+      now.toISOString(),
+      input.focusId,
+      FOCUS_RESUME_EVENT,
+    )
+    return true
+  } catch (error) {
+    process.stderr.write(`ctrl: resume event for ${input.focusId} was not written: ${errorMessage(error)}\n`)
+    return false
+  }
+}
+
+export function listFocusResumeEvents(db: DatabaseSync, focusId: string, since = 0): FocusResumeRecord[] {
+  const from = Number.isFinite(since) ? new Date(Math.max(0, since)).toISOString() : new Date(0).toISOString()
+  try {
+    ensureFocusEventsTable(db)
+    const rows = db
+      .prepare(
+        "SELECT id, at, focus_id FROM focus_events WHERE focus_id = ? AND type = ? AND at >= ? ORDER BY at DESC, id DESC",
+      )
+      .all(focusId, FOCUS_RESUME_EVENT, from) as unknown[]
+    return rows.map((raw) => {
+      const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+      return {
+        id: typeof row.id === "string" ? row.id : "",
+        at: typeof row.at === "string" ? row.at : "",
+        focusId: typeof row.focus_id === "string" ? row.focus_id : "",
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+export function countFocusResumes(db: DatabaseSync, focusId: string, since = 0): number {
+  return listFocusResumeEvents(db, focusId, since).length
+}
+
+export function lastFocusResumeAt(db: DatabaseSync, focusId: string): number | null {
+  const [newest] = listFocusResumeEvents(db, focusId)
+  if (newest === undefined) return null
+  const at = Date.parse(newest.at)
+  return Number.isFinite(at) ? at : null
 }
 
 export function appendFocusStageEvent(db: DatabaseSync, input: FocusStageEventInput): FocusStageEvent | undefined {
@@ -282,7 +347,7 @@ export function listFocusStageEvents(db: DatabaseSync, focusId: string, limit = 
   const rows = db
     .prepare(
       "SELECT id, at, focus_id, from_stage, to_stage, stage_index, stage_total FROM focus_events " +
-        "WHERE focus_id = ? ORDER BY at DESC, id DESC LIMIT ?",
+        "WHERE focus_id = ? AND (type IS NULL OR type <> 'resume') ORDER BY at DESC, id DESC LIMIT ?",
     )
     .all(focusId, Math.max(1, Math.trunc(limit))) as unknown[]
   return rows.map((raw) => {

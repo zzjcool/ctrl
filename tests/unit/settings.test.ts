@@ -59,6 +59,7 @@ const EXPECTED_KEYS = [
   "schedulerCooldownMs",
   "schedulerDebounceMs",
   "schedulerMaxAttemptsPerDay",
+  "focusResumeMinutes",
   "schedulerTickMs",
   "maxSearchChars",
   "maxSearchQueries",

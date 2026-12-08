@@ -20,7 +20,14 @@ import {
   type FocusSyncOrigin,
   type UpsertFocusInput,
 } from "../../src/memory/focus.ts"
-import { listFocusStageEvents } from "../../src/memory/focus-progress.ts"
+import {
+  appendFocusResumeEvent,
+  countFocusResumes,
+  ensureFocusEventsTable,
+  lastFocusResumeAt,
+  listFocusResumeEvents,
+  listFocusStageEvents,
+} from "../../src/memory/focus-progress.ts"
 import { STALE_FOCUS_INSTRUCTION, heartbeatText } from "../../src/server/heartbeat.ts"
 
 function fresh(): DatabaseSync {
@@ -767,6 +774,59 @@ test("a stage that moves appends one focus_stage event, and a stage that repeats
         ["read", "collect", 2],
       ],
       "the journal is append only, newest first",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a resume event lives in the journal without ever looking like a stage move", () => {
+  const db = fresh()
+  try {
+    const item = staged(db)
+    assert.equal(appendFocusResumeEvent(db, { focusId: item.id, now: new Date("2026-11-23T10:00:00.000Z") }), true)
+    assert.deepEqual(listFocusStageEvents(db, item.id), [], "a resume is not a stage move")
+    assert.deepEqual(
+      listFocusResumeEvents(db, item.id).map((event) => [event.focusId, event.at]),
+      [[item.id, "2026-11-23T10:00:00.000Z"]],
+    )
+    assert.equal(countFocusResumes(db, item.id), 1)
+    assert.equal(lastFocusResumeAt(db, item.id), Date.parse("2026-11-23T10:00:00.000Z"))
+    assert.equal(countFocusResumes(db, item.id, Date.parse("2026-11-23T10:00:00.001Z")), 0, "the window is a floor")
+    writeFocus(db, { id: item.id, stage: "collect" })
+    assert.equal(listFocusStageEvents(db, item.id).length, 1, "the two journals do not crowd each other out")
+  } finally {
+    db.close()
+  }
+})
+
+test("an older focus_events table picks up the type column instead of losing resume rows", () => {
+  const db = fresh()
+  try {
+    db.exec(
+      "CREATE TABLE focus_events (id TEXT PRIMARY KEY, at TEXT NOT NULL, focus_id TEXT NOT NULL, " +
+        "from_stage TEXT, to_stage TEXT, stage_index INTEGER, stage_total INTEGER)",
+    )
+    db.prepare("INSERT INTO focus_events(id, at, focus_id, from_stage, to_stage, stage_index, stage_total) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      "fev-old",
+      "2026-11-22T10:00:00.000Z",
+      "foc-old",
+      "read",
+      "collect",
+      2,
+      3,
+    )
+    ensureFocusEventsTable(db)
+    const columns = (db.prepare("PRAGMA table_info(focus_events)").all() as unknown[]).map(
+      (raw) => (raw as Record<string, unknown>).name,
+    )
+    assert.ok(columns.includes("type"), JSON.stringify(columns))
+    assert.equal(appendFocusResumeEvent(db, { focusId: "foc-old", now: new Date("2026-11-23T10:00:00.000Z") }), true)
+    assert.equal(countFocusResumes(db, "foc-old"), 1)
+    assert.deepEqual(
+      listFocusStageEvents(db, "foc-old").map((event) => [event.from, event.to, event.index]),
+      [["read", "collect", 2]],
+      "the stage written before the upgrade is still a stage",
     )
   } finally {
     db.close()
