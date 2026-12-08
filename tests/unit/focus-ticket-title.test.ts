@@ -237,3 +237,64 @@ test("focus_set still takes the title from the caller and never derives it from 
     db.close()
   }
 })
+
+test("a dispatched body is the work itself, never the worktree note around it", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, { task: `${NOTE}\n\n${READ_ONLY_TASK}`, source: "chat" })
+    assert.equal(ticket.text, READ_ONLY_TASK, "the body is the work, not the environment note above it")
+    assert.equal(getFocus(db, ticket.id)?.text, READ_ONLY_TASK)
+    assert.equal(ticket.text.includes("/w/delegate"), false, "no worktree path reaches the body")
+    assert.equal(ticket.text.includes("——这是为这个 job 单独开的"), false, "no worktree note reaches the body")
+    assert.equal(ticket.text.includes("不要 cd 到其它目录"), false, "no isolation warning reaches the body")
+  } finally {
+    db.close()
+  }
+})
+
+test("a body of nothing but environment notes falls back to the ticket's own name", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, {
+      task: `${NOTE}\n\n~/.ctrl/agents/scout/worktrees/delegate\n[工作目录] 你已在 /w 里。\n/w/delegate/20261208T000000Z-aaaaaa`,
+      source: "chat",
+    })
+    assert.equal(ticket.text, "派单", "every line was a note or a bare path, so the body falls back to the ticket's own name")
+    assert.equal(getFocus(db, ticket.id)?.text, "派单")
+    assert.equal(ticket.text.includes("/w"), false, "no path in the fallback body either")
+  } finally {
+    db.close()
+  }
+})
+
+test("a body with no environment notes is carried over unchanged", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const ticket = openDispatchTicket(db, { task: READ_ONLY_TASK, source: "chat" })
+    assert.equal(ticket.text, READ_ONLY_TASK, "a plain dispatch keeps the words it was handed")
+    const withPath = openDispatchTicket(db, { task: "看一眼 src/server/server.ts 的 dispatch 入口", source: "chat" })
+    assert.equal(withPath.text, "看一眼 src/server/server.ts 的 dispatch 入口", "a path inside a sentence is work, not a footnote")
+  } finally {
+    db.close()
+  }
+})
+
+test("notes on both sides of the work only lose the notes", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const first = "把侧栏改成单层导航。"
+    const second = "验收：npx tsc --noEmit 与 npm test 全绿。"
+    const task = [
+      delegateWorktreeTaskLine("/w/delegate/20261208T000000Z-aaaaaa", "delegate/20261208T000000Z-aaaaaa", "/w"),
+      first,
+      "/w/delegate/20261208T000000Z-aaaaaa",
+      second,
+      "~/.ctrl/agents/scout/worktrees/delegate",
+    ].join("\n")
+    const ticket = openDispatchTicket(db, { task, source: "chat" })
+    assert.equal(ticket.text, `${first}\n${second}`, "the work survives a note above it, a bare path below it and one in between")
+    assert.equal(ticket.title, first, "and the title still comes from the first real line")
+  } finally {
+    db.close()
+  }
+})

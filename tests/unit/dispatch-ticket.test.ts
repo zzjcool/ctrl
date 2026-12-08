@@ -111,7 +111,7 @@ test("a chat delegate opens one ticket in doing and hands its id to the job", as
     const ticket = items[0] as FocusItem
     assert.equal(ticket.state, "doing", "a fresh ticket is doing, never open")
     assert.equal(ticket.source, "chat", "the origin marker is on the ticket")
-    assert.match(ticket.text, /看一眼 src\/server\/server\.ts/u, "the ticket carries the first task line")
+    assert.match(ticket.text, /看一眼 src\/server\/server\.ts/u, "the ticket carries the task it was dispatched with")
     assert.ok(
       ticket.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
       "the job is the evidence",
@@ -493,10 +493,16 @@ test("the job api always exposes focusId and legacy jobs say null", () => {
   assert.equal(linkedSummary.focusId, "foc-1")
 })
 
-test("the ticket text is the first task line, cut at 200 characters", () => {
-  assert.equal(ticketText("\n\n第一行\n第二行"), "第一行")
+test("the ticket text keeps the body and drops the environment note, cut at 200 characters", () => {
+  assert.equal(ticketText("\n\n第一行\n第二行"), "第一行\n第二行", "the whole body is the work, not just its first line")
   assert.equal(ticketText("   "), "")
   assert.equal(ticketText("字".repeat(500)).length, 200)
+  assert.equal(
+    ticketText("[工作目录] 你已在 /x——这是为这个 job 单独开的\n真正的任务"),
+    "真正的任务",
+    "the worktree note above the work never reaches the body",
+  )
+  assert.equal(ticketText("[工作目录] 纯注脚"), "", "a body of nothing but notes stays empty")
 })
 
 test("a review item is claimed, ticketed and dispatched instead of refused", async () => {
