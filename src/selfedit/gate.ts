@@ -1236,7 +1236,7 @@ export class SelfEditGate {
       const merge = await gitMergeNoFf(this.repoRoot, proposal.branch, `self-edit: merge ${proposal.branch}`)
       if (!merge.ok) {
         await git(this.repoRoot, ["merge", "--abort"])
-        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip(merge.stderr)}`)
+        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip([merge.stdout, merge.stderr].join("\n"))}`)
       }
       mergedCommit = await gitRevParse(this.repoRoot, "HEAD")
     }
@@ -1291,7 +1291,7 @@ export class SelfEditGate {
       const merge = await gitMergeNoFf(root, proposal.branch, `self-edit: merge ${proposal.branch}`)
       if (!merge.ok) {
         await git(root, ["merge", "--abort"])
-        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip(merge.stderr)}`)
+        throw new GateError(409, `merge of ${proposal.branch} failed: ${clip([merge.stdout, merge.stderr].join("\n"))}`)
       }
       const tests = await this.verify(root)
       if (!fourGreen(tests)) {
