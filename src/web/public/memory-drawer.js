@@ -3,6 +3,7 @@ import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { el, oneLine } from "./web-utils.js"
+import { skeletonLine } from "./skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
 
@@ -168,10 +169,57 @@ export async function toggleMemoryPin(memory) {
   renderMemories()
 }
 
+const MEMORY_SKELETON_ROWS = [
+  { pinned: true, lines: 2 },
+  { pinned: false, lines: 1 },
+  { pinned: false, lines: 2 },
+  { pinned: false, lines: 1 },
+]
+
+function memorySkeletonRow(spec) {
+  const row = el("li", "memory-item memory-skeleton")
+  row.dataset.pinned = spec.pinned ? "true" : "false"
+  const head = el("div", "memory-head")
+  const kind = el("span", "memory-kind")
+  kind.appendChild(skeletonLine())
+  const time = el("span", "memory-time")
+  time.appendChild(skeletonLine())
+  head.append(kind, time)
+  row.appendChild(head)
+  for (let index = 0; index < spec.lines; index += 1) {
+    const line = el("p", "memory-text")
+    line.appendChild(skeletonLine())
+    row.appendChild(line)
+  }
+  return row
+}
+
+function memorySkeleton() {
+  const rows = MEMORY_SKELETON_ROWS.map(memorySkeletonRow)
+  rows[0].appendChild(el("span", "skeleton-label", "正在读记忆"))
+  return rows
+}
+
+function retryMemories() {
+  state.memoriesError = ""
+  renderMemories()
+  void refreshers.refreshMemories()
+}
+
+function memoryRetryButton() {
+  const retry = el("button", "ui-retry", "重试")
+  retry.type = "button"
+  retry.title = "再读一次记忆列表"
+  retry.addEventListener("click", retryMemories)
+  return retry
+}
+
 export function renderMemories() {
   const list = state.memories
   els.memoryList.replaceChildren()
-  for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
+  const loading = !state.memoriesLoaded && state.memoriesError === ""
+  if (loading) els.memoryList.append(...memorySkeleton())
+  else for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
 
   const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
   const parts = []
@@ -182,7 +230,7 @@ export function renderMemories() {
   els.drawerSum.textContent = parts.join(" · ")
   els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
-  if (state.memoriesError) els.memoryError.textContent = state.memoriesError
+  if (state.memoriesError) els.memoryError.replaceChildren(el("span", null, state.memoriesError), memoryRetryButton())
 }
 
 async function deleteMemory(id) {
