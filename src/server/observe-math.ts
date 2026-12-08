@@ -1,3 +1,5 @@
+import { formatDuration } from "../util/duration.ts"
+
 export const HIT_RATE_CEILING = 1
 
 export function count(value: unknown): number {
@@ -48,10 +50,7 @@ export function compactCount(value: number): string {
 
 export function msText(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—"
-  const abs = Math.abs(value)
-  if (abs >= 60_000) return `${roundTo(value / 60_000, 1)}m`
-  if (abs >= 1_000) return `${roundTo(value / 1_000, 1)}s`
-  return `${Math.round(value)}ms`
+  return formatDuration(value, "scaled")
 }
 
 export function messageOf(error: unknown): string {
