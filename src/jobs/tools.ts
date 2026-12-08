@@ -9,7 +9,9 @@ import {
   getFocus,
   listFocus,
   openDispatchTicket,
+  upsertFocus,
 } from "../memory/focus.ts"
+import { clipTicketTitle } from "../memory/focus-title.ts"
 import type { FocusItem } from "../memory/focus.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
@@ -140,15 +142,32 @@ interface OpenedTicket {
   refused?: string
 }
 
+function askedTitle(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function retitleInheritedTicket(
+  db: DatabaseSync | undefined,
+  agentHome: string,
+  jobId: string,
+  title: string | undefined,
+): void {
+  if (db === undefined || title === undefined) return
+  const focusId = readJobMeta(agentHome, jobId)?.focusId
+  const item = focusId === undefined ? undefined : getFocus(db, focusId)
+  if (item !== undefined) upsertFocus(db, { id: item.id, title: clipTicketTitle(title) })
+}
+
 async function openTicketOrAbandon(
   db: DatabaseSync | undefined,
   attribution: FocusAttribution,
   isolation: DelegateIsolation,
   task: string,
+  title: string | undefined,
 ): Promise<OpenedTicket> {
   if (db === undefined || attribution.focusId !== undefined) return {}
   try {
-    return { ticket: openDispatchTicket(db, { task, source: "chat" }) }
+    return { ticket: openDispatchTicket(db, { task, title, source: "chat" }) }
   } catch (error) {
     const rollback = await abandonDelegate(db, undefined, isolation)
     return { refused: `the ticket for this dispatch could not be opened: ${errorMessage(error)}${rollback}` }
@@ -261,6 +280,21 @@ export function renderJobStatus(
   return `${heading}\n\n${body}${truncation}`
 }
 
+const DELEGATE_TITLE_PARAMETER = {
+  type: "string",
+  description:
+    "The ticket title: one short line naming this job for a human. You decide it when you hand the work out — " +
+    "say what the job does, never where it runs: no path, no worktree, no environment note. " +
+    "Omit it and the title falls back to the task's first line.",
+}
+
+const CONTINUE_TITLE_PARAMETER = {
+  type: "string",
+  description:
+    "The ticket title when the follow-up needs a name of its own: one short line you write, naming the follow-up work. " +
+    "Omit it and the continuation keeps the title the parent job's ticket already carries.",
+}
+
 export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   const { runner, agentHome, db } = opts
   const maxWorkers = runner.maxWorkers
@@ -312,6 +346,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               "on: always open one and refuse the job when cwd is not a git work tree; " +
               "off: run in place. The worktree is kept after the worker exits and is never merged back.",
           },
+          title: DELEGATE_TITLE_PARAMETER,
         },
         ["task"],
       ),
@@ -321,10 +356,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           const requestedRole = args.role
           const role = requestedRole === undefined ? undefined : workerRole(requestedRole)
           if (requestedRole !== undefined && role === undefined) {
-            return {
-              ok: false,
-              output: `unknown worker role: ${String(requestedRole)} (expected ${WORKER_ROLES.join(" / ")})`,
-            }
+            return { ok: false, output: `unknown worker role: ${String(requestedRole)} (expected ${WORKER_ROLES.join(" / ")})` }
           }
           const declaration = checkDelegateDeclaration(task, role)
           if (!declaration.ok) {
@@ -345,7 +377,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
           const workerTaskText = appendSopsToTask(isolation.task, relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
-          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task)
+          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task, askedTitle(args.title))
           if (opened.refused !== undefined) return { ok: false, output: opened.refused }
           const ticket = opened.ticket
           const ticketFocusId = attribution.focusId ?? ticket?.id
@@ -468,6 +500,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         {
           id: { type: "string", description: "The exited job id from delegate." },
           message: { type: "string", description: "The follow-up message for the same worker session." },
+          title: CONTINUE_TITLE_PARAMETER,
         },
         ["id", "message"],
       ),
@@ -502,6 +535,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
               : job.cwd
           const reply = runner.continueJob({ parent: job, message, sessionPath, cwd })
           if (!reply.ok || reply.id === undefined) return reply
+          retitleInheritedTicket(db, agentHome, id, askedTitle(args.title))
           const trail = `\nsession: ${sessionPath}\ncwd: ${cwd}`
           if (reply.state === "queued") {
             return {

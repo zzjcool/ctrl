@@ -10,7 +10,7 @@ import {
 import type { Question } from "./questions.ts"
 import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import { focusKeySlug } from "./focus-key.ts"
-import { questionTitle, ticketTitle } from "./focus-title.ts"
+import { dispatchTicketTitle, questionTitle } from "./focus-title.ts"
 import {
   blockedByJson,
   evidenceJson,
@@ -417,18 +417,18 @@ function mergeTicketRefs(existing: BlockedRef[] | undefined, incoming: BlockedRe
 export interface OpenTicketInput {
   task: string
   source: DispatchTicketSource
+  title?: string
   id?: string
   key?: string
   now?: Date
 }
 
 export function openDispatchTicket(db: DatabaseSync, input: OpenTicketInput): FocusItem {
-  const text = ticketText(input.task)
   const now = input.now ?? new Date()
   return upsertFocus(db, {
     id: input.id ?? newFocusId(now),
-    text: text === "" ? "派单" : text,
-    title: ticketTitle(input.task),
+    text: ticketText(input.task) || "派单",
+    title: dispatchTicketTitle(input.task, input.title),
     state: "doing",
     source: input.source,
     ...(input.key === undefined ? {} : { key: input.key }),
