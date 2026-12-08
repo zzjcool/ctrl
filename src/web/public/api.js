@@ -193,6 +193,7 @@ function toastShow(text) {
   const el = document.createElement("span")
   el.classList.add("toast-entry")
   el.textContent = text
+  el.title = text
   const entry = { text, el, timer: 0 }
   el.addEventListener("click", () => toastRetire(entry, true))
   els.toast.appendChild(el)
