@@ -4,7 +4,17 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { SPLITTER_BOUNDS, SPLITTER_KEYS, clampWidth, mountSplitters } from "../../src/web/public/splitter.js"
+import {
+  SPLITTER_BOUNDS,
+  SPLITTER_KEYS,
+  clampWidth,
+  forgetTrack,
+  mountSplitters,
+  registerTrack,
+  trackIds,
+  trackOf,
+  type SplitterTrack,
+} from "../../src/web/public/splitter.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -270,8 +280,9 @@ function open(options: OpenOptions = {}): Session {
 test("splitter.js exports the drag entry and the three bounds the CSS clamps to", () => {
   const source = read("src/web/public/splitter.js")
   assert.match(source, /export function mountSplitters\(doc, win\)/, "the module exposes one mount entry")
-  assert.match(source, /export const SPLITTER_BOUNDS = \{ rail: \[240, 420\], work: \[320, 640\], pane: \[360, 720\] \}/)
-  assert.match(source, /export const SPLITTER_KEYS = \{ rail: "ctrl-rail-w", work: "ctrl-work-w", pane: "ctrl-pane-w" \}/)
+  assert.match(source, /export const SPLITTER_BOUNDS = Object\.fromEntries\(/, "the bounds are read off the registry")
+  assert.match(source, /export const SPLITTER_KEYS = Object\.fromEntries\(/, "and so are the storage keys")
+  assert.match(source, /export function registerTrack\(\{ id, cssVar, min, max, defaultPx, storageKey, handle, host, moving, sign, prePaint \}\)/, "one entry registers a track")
   assert.match(source, /addEventListener\("pointerdown"/, "a handle starts on pointerdown")
   assert.match(source, /setPointerCapture/, "the drag keeps receiving moves over the page")
   assert.match(source, /"pointercancel"/, "a cancelled pointer still settles the width")
@@ -544,7 +555,9 @@ function bootWidths(options: BootOptions = {}): Record<string, string> {
       },
     },
   }
-  vm.runInNewContext(bootSource, sandbox)
+  const context = vm.createContext(sandbox)
+  vm.runInContext(read("src/web/public/splitter-track.js"), context)
+  vm.runInContext(bootSource, context)
   return Object.fromEntries(written)
 }
 
@@ -591,4 +604,60 @@ test("the boot script leaves a collapsed rail and the phone's sheet to the style
 
 test("blocked storage boots on the stylesheet's default instead of throwing", () => {
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, blocked: true }), {})
+})
+
+function track(id: string): SplitterTrack {
+  const found = trackOf(id)
+  assert.notEqual(found, null, `${id} is not registered`)
+  return found as SplitterTrack
+}
+
+test("the three rails are registry rows, and the stylesheet defaults carry the same numbers", () => {
+  assert.deepEqual(trackIds(), ["rail", "work", "pane"], "the page paints three tracks")
+  assert.deepEqual(track("rail").vars, ["--rail", "--rail-full"])
+  assert.deepEqual(track("work").vars, ["--work"])
+  assert.deepEqual(track("pane").vars, ["--pane"])
+  assert.equal(track("work").host, "page", "the work track rides on .page, which does not exist in the head")
+  assert.equal(track("rail").prePaint, true, "the head repaints the rail before styles.css lands")
+  assert.equal(track("work").prePaint, false, "and leaves the work track to the module")
+  assert.equal(track("pane").sign, -1, "the preview widens as its handle moves left")
+  assert.equal(trackOf("nothing"), null)
+  const styles = read("src/web/public/styles.css")
+  const work = read("src/web/public/work.css")
+  assert.equal(track("rail").defaultPx, Number(/--rail-full: (\d+)px/.exec(styles)?.[1]), "one rail default")
+  assert.equal(track("pane").defaultPx, Number(/--pane: (\d+)px/.exec(styles)?.[1]), "one preview default")
+  assert.equal(track("work").defaultPx, Number(/--work: (\d+)px/.exec(work)?.[1]), "one work default")
+  for (const kind of ["rail", "work", "pane"] as const) {
+    assert.equal(SPLITTER_KEYS[kind], track(kind).storageKey, `${kind} stores its width under the registry's key`)
+  }
+})
+
+test("the head loads the one track table before the boot script and the module reads it too", () => {
+  const html = read("src/web/public/index.html")
+  const table = html.indexOf('src="/splitter-track.js"')
+  assert.ok(table >= 0, "index.html no longer loads the track table")
+  assert.ok(table < html.indexOf('src="/widths.js"'), "the boot script needs the table before it runs")
+  assert.ok(table < html.indexOf('href="/styles.css"'), "and so does the first frame")
+  const boot = read("src/web/public/widths.js")
+  assert.match(boot, /globalThis\.CTRL_SPLIT_TRACKS/, "the boot script reads the table instead of its own copy")
+  assert.equal(/240/.test(boot), false, "no rail floor survives in the boot script")
+  assert.equal(/720/.test(boot), false, "no preview ceiling survives either")
+  assert.match(read("src/web/public/splitter.js"), /^import "\.\/splitter-track\.js"$/m, "the module imports the same table")
+})
+
+test("a fourth track registers its own bounds without touching the primitive", () => {
+  const track = registerTrack({ id: "probe", cssVar: "--probe", min: 128, max: 512, defaultPx: 256, storageKey: "ctrl-probe-w" })
+  try {
+    assert.deepEqual(track.bounds, [128, 512])
+    assert.deepEqual(track.vars, ["--probe"])
+    assert.equal(track.handle, "probe")
+    assert.equal(track.host, "root")
+    assert.equal(clampWidth("probe", 900), 512, "a registered track clamps to its own ceiling")
+    assert.equal(clampWidth("probe", 16), 128, "and to its own floor")
+    assert.deepEqual(trackIds(), ["rail", "work", "pane", "probe"])
+  } finally {
+    forgetTrack("probe")
+  }
+  assert.equal(trackOf("probe"), null, "a forgotten track owns no width again")
+  assert.deepEqual(trackIds(), ["rail", "work", "pane"])
 })

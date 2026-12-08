@@ -1,23 +1,82 @@
+import "./splitter-track.js"
+
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
 const WIDE_QUERY = "(min-width: 1720px)"
 const HANDLE_SELECTOR = ".splitter"
 const HANDLE_ATTR = "data-splitter"
-const KINDS = ["rail", "work", "pane"]
-const VARS = { rail: ["--rail", "--rail-full"], work: ["--work"], pane: ["--pane"] }
 const STEP_PX = 16
 const FAST_STEP_PX = 64
 
-export const SPLITTER_BOUNDS = { rail: [240, 420], work: [320, 640], pane: [360, 720] }
+const TRACKS = new Map()
 
-export const SPLITTER_KEYS = { rail: "ctrl-rail-w", work: "ctrl-work-w", pane: "ctrl-pane-w" }
+function finite(value, fallback) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+export function registerTrack({ id, cssVar, min, max, defaultPx, storageKey, handle, host, moving, sign, prePaint }) {
+  const vars = Array.isArray(cssVar) ? cssVar.map(String) : [String(cssVar)]
+  const low = finite(min, 0)
+  const track = {
+    id,
+    vars,
+    bounds: [low, Math.max(low, finite(max, low))],
+    defaultPx: finite(defaultPx, low),
+    storageKey,
+    handle: handle ?? id,
+    host: host ?? "root",
+    moving: moving ?? "page",
+    sign: finite(sign, 1),
+    prePaint: prePaint === true,
+  }
+  TRACKS.set(id, track)
+  return track
+}
+
+export function trackOf(id) {
+  return TRACKS.get(id) ?? null
+}
+
+export function trackIds() {
+  return [...TRACKS.keys()]
+}
+
+export function forgetTrack(id) {
+  return TRACKS.delete(id)
+}
+
+function seed() {
+  const table = globalThis.CTRL_SPLIT_TRACKS
+  for (const row of Array.isArray(table) ? table : []) {
+    registerTrack({
+      id: row.id,
+      cssVar: row.vars,
+      min: row.min,
+      max: row.max,
+      defaultPx: row.defaultPx,
+      storageKey: row.storageKey,
+      host: row.host,
+      moving: row.moving,
+      sign: row.sign,
+      prePaint: row.prePaint,
+    })
+  }
+}
+
+seed()
+
+export const SPLITTER_BOUNDS = Object.fromEntries(trackIds().map((id) => [id, trackOf(id).bounds]))
+
+export const SPLITTER_KEYS = Object.fromEntries(trackIds().map((id) => [id, trackOf(id).storageKey]))
 
 export function clampWidth(kind, width) {
-  const bounds = SPLITTER_BOUNDS[kind]
-  if (bounds === undefined) return 0
+  const track = trackOf(kind)
+  if (track === null) return 0
+  const [low, high] = track.bounds
   const value = Number(width)
-  if (!Number.isFinite(value)) return bounds[0]
-  return Math.min(bounds[1], Math.max(bounds[0], Math.round(value)))
+  if (!Number.isFinite(value)) return low
+  return Math.min(high, Math.max(low, Math.round(value)))
 }
 
 function storageOf(win) {
@@ -34,7 +93,7 @@ function readWidth(win, kind) {
   if (store === null || typeof store.getItem !== "function") return null
   let raw = null
   try {
-    raw = store.getItem(SPLITTER_KEYS[kind])
+    raw = store.getItem(trackOf(kind).storageKey)
   } catch {
     return null
   }
@@ -45,10 +104,11 @@ function readWidth(win, kind) {
 
 function remember(ctx, kind) {
   const store = storageOf(ctx.win)
+  const key = trackOf(kind).storageKey
   if (ctx.widths[kind] === null) {
     if (store === null || typeof store.removeItem !== "function") return false
     try {
-      store.removeItem(SPLITTER_KEYS[kind])
+      store.removeItem(key)
       return true
     } catch {
       return false
@@ -56,7 +116,7 @@ function remember(ctx, kind) {
   }
   if (store === null || typeof store.setItem !== "function") return false
   try {
-    store.setItem(SPLITTER_KEYS[kind], String(ctx.widths[kind]))
+    store.setItem(key, String(ctx.widths[kind]))
     return true
   } catch {
     return false
@@ -94,18 +154,23 @@ function workFree(ctx) {
 function applies(ctx, kind) {
   if (kind === "rail") return wide(ctx) && railFree(ctx)
   if (kind === "work") return wide(ctx) && hasClass(ctx.page, "has-work") && workFree(ctx)
+  if (trackOf(kind) === null) return false
   return true
 }
 
 function shows(ctx, kind) {
-  if (kind === "rail" || kind === "work") return applies(ctx, kind)
   if (kind === "pane") return hasClass(ctx.stage, "has-preview") && !hasClass(ctx.stage, "has-preview-max")
-  return false
+  return applies(ctx, kind)
+}
+
+function hostOf(ctx, host) {
+  if (host === "page") return ctx.page
+  if (host === "stage") return ctx.stage
+  return ctx.doc.documentElement === undefined ? null : ctx.doc.documentElement
 }
 
 function targetOf(ctx, kind) {
-  if (kind === "work") return ctx.page
-  return ctx.doc.documentElement === undefined ? null : ctx.doc.documentElement
+  return hostOf(ctx, trackOf(kind).host)
 }
 
 function currentWidth(ctx, kind) {
@@ -113,7 +178,7 @@ function currentWidth(ctx, kind) {
   if (!element || typeof ctx.win.getComputedStyle !== "function") return null
   const style = ctx.win.getComputedStyle(element)
   if (!style || typeof style.getPropertyValue !== "function") return null
-  const value = Number.parseFloat(style.getPropertyValue(VARS[kind][0]))
+  const value = Number.parseFloat(style.getPropertyValue(trackOf(kind).vars[0]))
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
@@ -124,7 +189,7 @@ function writeVar(ctx, kind) {
   const width = ctx.widths[kind]
   const using = applies(ctx, kind) && width !== null
   const next = using ? `${width}px` : ""
-  for (const name of VARS[kind]) {
+  for (const name of trackOf(kind).vars) {
     const settled = typeof style.getPropertyValue === "function" ? style.getPropertyValue(name) : ""
     if (next !== "" && settled === next) continue
     if (typeof style.removeProperty === "function") style.removeProperty(name)
@@ -133,7 +198,7 @@ function writeVar(ctx, kind) {
 }
 
 function sync(ctx) {
-  for (const kind of KINDS) writeVar(ctx, kind)
+  for (const kind of trackIds()) writeVar(ctx, kind)
   for (const handle of ctx.handles) {
     const kind = handle.getAttribute(HANDLE_ATTR)
     handle.hidden = !wide(ctx) || !shows(ctx, kind)
@@ -149,7 +214,7 @@ function apply(ctx, kind, width) {
 }
 
 function movingTarget(ctx, kind) {
-  return kind === "pane" ? ctx.stage : ctx.page
+  return hostOf(ctx, trackOf(kind).moving)
 }
 
 function pinTransition(ctx, kind) {
@@ -170,7 +235,7 @@ function startDrag(ctx, kind, handle, event) {
   if (start === null) return
   if (typeof event.preventDefault === "function") event.preventDefault()
   const from = Number(event.clientX)
-  const sign = kind === "pane" ? -1 : 1
+  const sign = trackOf(kind).sign
   const pinned = pinTransition(ctx, kind)
   const move = (next) => apply(ctx, kind, start + sign * (Number(next.clientX) - from))
   const finish = () => {
@@ -193,7 +258,7 @@ function stepWidth(ctx, kind, event) {
   if (start === null) return
   const step = event.shiftKey === true ? FAST_STEP_PX : STEP_PX
   const way = event.key === "ArrowRight" ? 1 : -1
-  apply(ctx, kind, start + (kind === "pane" ? -way : way) * step)
+  apply(ctx, kind, start + trackOf(kind).sign * way * step)
   remember(ctx, kind)
   if (typeof event.preventDefault === "function") event.preventDefault()
 }
@@ -223,7 +288,7 @@ function observe(ctx) {
 
 function wire(ctx, handle) {
   const kind = handle.getAttribute(HANDLE_ATTR)
-  if (SPLITTER_BOUNDS[kind] === undefined) return
+  if (trackOf(kind) === null) return
   if (typeof handle.addEventListener !== "function") return
   handle.addEventListener("pointerdown", (event) => startDrag(ctx, kind, handle, event))
   handle.addEventListener("keydown", (event) => stepWidth(ctx, kind, event))
@@ -237,13 +302,14 @@ export function mountSplitters(doc, win) {
   const found = typeof doc.querySelectorAll === "function" ? doc.querySelectorAll(HANDLE_SELECTOR) : []
   const handles = Array.from(found === null || found === undefined ? [] : found)
   if (handles.length === 0) return null
+  const widths = Object.fromEntries(trackIds().map((kind) => [kind, readWidth(win, kind)]))
   const ctx = {
     doc,
     win,
     page,
     handles,
     stage: typeof page.querySelector === "function" ? page.querySelector(".stage") : null,
-    widths: { rail: readWidth(win, "rail"), work: readWidth(win, "work"), pane: readWidth(win, "pane") },
+    widths,
   }
   for (const handle of handles) wire(ctx, handle)
   sync(ctx)
