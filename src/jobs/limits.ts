@@ -11,7 +11,3 @@ export const STALL_GRACE_MS = 120_000
 export const DEFAULT_LIST_LIMIT = 20
 
 export const MAX_LIST_LIMIT = 200
-
-export const DEFAULT_WAIT_MS = 30_000
-
-export const MAX_WAIT_MS = 120_000
