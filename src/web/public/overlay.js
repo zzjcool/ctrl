@@ -44,59 +44,59 @@ function unlisten(doc, listener) {
   doc.removeEventListener("keydown", listener, true)
 }
 
-function clearTimer(state, win) {
-  if (state.timer === 0) return
-  const id = state.timer
-  state.timer = 0
+function clearTimer(memo, win) {
+  if (memo.timer === 0) return
+  const id = memo.timer
+  memo.timer = 0
   if (win && typeof win.clearTimeout === "function") win.clearTimeout(id)
 }
 
-function hideSurface(options, doc, state) {
+function hideSurface(options, doc, memo) {
   const surface = resolve(options.surface, doc)
   if (surface) surface.hidden = true
-  const scrim = state.scrim
-  state.scrim = null
+  const scrim = memo.scrim
+  memo.scrim = null
   if (scrim) scrim.hidden = true
 }
 
-function showSurface(options, doc, state) {
+function showSurface(options, doc, memo) {
   const surface = resolve(options.surface, doc)
   if (!surface) return null
   surface.hidden = false
-  state.scrim = resolve(options.scrim, doc)
-  if (state.scrim) {
-    state.scrim.hidden = false
-    if (typeof state.scrim.addEventListener === "function") state.scrim.addEventListener("click", state.onScrimClick)
+  memo.scrim = resolve(options.scrim, doc)
+  if (memo.scrim) {
+    memo.scrim.hidden = false
+    if (typeof memo.scrim.addEventListener === "function") memo.scrim.addEventListener("click", memo.onScrimClick)
   }
   if (typeof surface.focus === "function") surface.focus()
   return surface
 }
 
-function restoreFocus(options, doc, state) {
-  const wanted = resolve(options.returnFocusTo, doc) ?? state.savedFocus
-  state.savedFocus = null
+function restoreFocus(options, doc, memo) {
+  const wanted = resolve(options.returnFocusTo, doc) ?? memo.savedFocus
+  memo.savedFocus = null
   if (wanted && typeof wanted.focus === "function") wanted.focus()
 }
 
-function scheduleHide(options, doc, state, win) {
+function scheduleHide(options, doc, memo, win) {
   const delay = Number.isFinite(options.closeDelay) ? Math.max(0, Number(options.closeDelay)) : 0
   if (delay > 0 && win && typeof win.setTimeout === "function") {
-    const scrim = state.scrim
-    state.scrim = null
-    state.timer = win.setTimeout(() => {
-      state.timer = 0
+    const scrim = memo.scrim
+    memo.scrim = null
+    memo.timer = win.setTimeout(() => {
+      memo.timer = 0
       const surface = resolve(options.surface, doc)
       if (surface) surface.hidden = true
       if (scrim) scrim.hidden = true
     }, delay)
     return
   }
-  hideSurface(options, doc, state)
+  hideSurface(options, doc, memo)
 }
 
-function dropScrim(state) {
-  if (!state.scrim) return
-  if (typeof state.scrim.removeEventListener === "function") state.scrim.removeEventListener("click", state.onScrimClick)
+function dropScrim(memo) {
+  if (!memo.scrim) return
+  if (typeof memo.scrim.removeEventListener === "function") memo.scrim.removeEventListener("click", memo.onScrimClick)
 }
 
 function leaveStack(handle) {
@@ -108,7 +108,7 @@ export function createOverlay(options = {}) {
   const doc = documentOf(options)
   const win = timerHost(doc, options)
   const notify = typeof options.onClose === "function" ? options.onClose : null
-  const state = { timer: 0, scrim: null, savedFocus: null }
+  const memo = { timer: 0, scrim: null, savedFocus: null }
 
   const handle = {
     dismissible: options.escape !== false,
@@ -123,9 +123,9 @@ export function createOverlay(options = {}) {
   function open() {
     if (handle.isOpen()) return handle
     if (!resolve(options.surface, doc)) return handle
-    state.savedFocus = activeIn(doc)
-    showSurface(options, doc, state)
-    clearTimer(state, win)
+    memo.savedFocus = activeIn(doc)
+    showSurface(options, doc, memo)
+    clearTimer(memo, win)
     leaveStack(handle)
     stack.push(handle)
     listen(doc, listener)
@@ -136,10 +136,10 @@ export function createOverlay(options = {}) {
     if (!handle.isOpen()) return false
     leaveStack(handle)
     unlisten(doc, listener)
-    dropScrim(state)
-    clearTimer(state, win)
-    scheduleHide(options, doc, state, win)
-    restoreFocus(options, doc, state)
+    dropScrim(memo)
+    clearTimer(memo, win)
+    scheduleHide(options, doc, memo, win)
+    restoreFocus(options, doc, memo)
     if (notify) notify()
     return true
   }
@@ -152,14 +152,14 @@ export function createOverlay(options = {}) {
     const wasOpen = handle.isOpen()
     leaveStack(handle)
     unlisten(doc, listener)
-    clearTimer(state, win)
-    dropScrim(state)
-    state.savedFocus = null
-    hideSurface(options, doc, state)
+    clearTimer(memo, win)
+    dropScrim(memo)
+    memo.savedFocus = null
+    hideSurface(options, doc, memo)
     return wasOpen
   }
 
-  state.onScrimClick = () => {
+  memo.onScrimClick = () => {
     handle.close()
   }
 

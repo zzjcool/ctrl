@@ -2565,6 +2565,8 @@ export const __testOnly = {
   fillJobCall,
   setPanelOpen,
   closeInnermostLayer,
+  renderAuth,
+  authState: state.auth,
   railHidden,
   railExpanded,
   syncRailToggle,
