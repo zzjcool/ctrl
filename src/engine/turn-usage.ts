@@ -14,6 +14,10 @@ const LIVE_EMIT_MS = 250
 
 const DEFAULT_CHARS_PER_TOKEN = 3
 
+const MIN_CHARS_PER_TOKEN = 1
+
+const MAX_CHARS_PER_TOKEN = 8
+
 export function createTurnMeter(clock: () => number = monotonicNow): TurnMeter {
   let outputTokens = 0
   let generatingMs = 0
@@ -54,10 +58,15 @@ export function createTurnMeter(clock: () => number = monotonicNow): TurnMeter {
       outputTokens += tokens
       generatingMs += span
       steps += 1
-      if (chars > 0 && tokens > 0) charsPerToken = chars / tokens
+      if (chars >= tokens && tokens > 0) charsPerToken = clampCharsPerToken(chars / tokens)
       return snapshot()
     },
   }
+}
+
+function clampCharsPerToken(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CHARS_PER_TOKEN
+  return Math.min(MAX_CHARS_PER_TOKEN, Math.max(MIN_CHARS_PER_TOKEN, value))
 }
 
 function estimatedTokens(chars: number, charsPerToken: number): number {
