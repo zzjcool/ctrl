@@ -11,6 +11,13 @@ function logSkeleton(label) {
   return box
 }
 
+function skeletonBox(count, label, className) {
+  const box = el("div", className === undefined ? "skeleton-lines" : `skeleton-lines ${className}`)
+  for (let index = 0; index < count; index += 1) box.appendChild(skeletonLine())
+  if (label !== undefined && label !== "") box.appendChild(el("span", "skeleton-label", label))
+  return box
+}
+
 function noteSkeleton(label) {
   const box = el("p", "fence-note disclosure-label")
   box.appendChild(skeletonLine())
@@ -40,4 +47,4 @@ function fillBootRows(rows, height) {
   while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
 }
 
-export { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows }
+export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows }
