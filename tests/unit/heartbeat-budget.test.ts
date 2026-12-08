@@ -233,8 +233,16 @@ test("the scheduler budget keeps billing only its own uncached rounds", () => {
 
 test("the server wires both budgets to the same uncached column", () => {
   const server = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
-  assert.match(server, /todayBillableTokensByKind\(db, \["heartbeat"\]\)/, "the heartbeat budget must bill uncached tokens")
-  assert.match(server, /todayBillableTokensByKind\(db, \["scheduler"\]\)/, "the scheduler budget must stay billable")
+  assert.match(
+    server,
+    /todayBillableTokensByKind\(db, \["heartbeat"\], \{ timeZone: usageTimeZone\(\) \}\)/,
+    "the heartbeat budget must bill uncached tokens on the configured zone",
+  )
+  assert.match(
+    server,
+    /todayBillableTokensByKind\(db, \["scheduler"\], \{ timeZone: usageTimeZone\(\) \}\)/,
+    "the scheduler budget must stay billable on the configured zone",
+  )
   assert.match(server, /schedulerBudgetState\(todayTokens, todayBillableTokens, budget\)/)
 
   const start = server.indexOf("ctx.heartbeat = createHeartbeat(")

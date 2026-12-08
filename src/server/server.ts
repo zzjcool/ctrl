@@ -117,6 +117,7 @@ import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
+import { usageTimeZone } from "./usage-zone.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -964,7 +965,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     {
       now: () => Date.now(),
       usageToday: () => ({
-        tokens: withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["heartbeat"])),
+        tokens: withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["heartbeat"], { timeZone: usageTimeZone() })),
       }),
       openFocus: () => withDb(memory, 0, (db) => openFocusCount(db)),
       focusTexts: () =>
@@ -1073,8 +1074,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         },
         budget: () => {
           const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
-          const todayTokens = withDb(memory, 0, (db) => todayTokensByKind(db, ["scheduler"]))
-          const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"]))
+          const todayTokens = withDb(memory, 0, (db) => todayTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
+          const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
           return schedulerBudgetState(todayTokens, todayBillableTokens, budget)
         },
         start: (text, settled) => {

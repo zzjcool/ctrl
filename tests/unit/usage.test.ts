@@ -472,3 +472,48 @@ test("the cache read reported by the provider lands on the row", async () => {
   assert.equal(written.completion_tokens, 20)
   assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 340)
 })
+
+test("the day buckets and their window follow the configured zone", async () => {
+  const db = await makeDb()
+  const now = new Date("2026-01-21T04:00:00Z")
+  insert(db, { at: new Date("2026-01-21T02:00:00Z"), promptTokens: 2 })
+  insert(db, { at: new Date("2026-01-20T20:00:00Z"), promptTokens: 4 })
+  insert(db, { at: new Date("2026-01-19T10:00:00Z"), promptTokens: 8 })
+
+  const newYork = usageSummary(db, { days: 2, now, timeZone: "America/New_York" })
+  assert.deepEqual(
+    newYork.days.map((day) => day.date),
+    ["2026-01-19", "2026-01-20"],
+  )
+  assert.deepEqual(
+    newYork.days.map((day) => day.calls),
+    [1, 2],
+  )
+  assert.equal(newYork.today.calls, 2)
+  assert.equal(newYork.total.calls, 3)
+
+  const utc = usageSummary(db, { days: 2, now, timeZone: "UTC" })
+  assert.deepEqual(
+    utc.days.map((day) => day.date),
+    ["2026-01-20", "2026-01-21"],
+  )
+  assert.deepEqual(
+    utc.days.map((day) => day.calls),
+    [1, 1],
+  )
+  assert.equal(utc.today.calls, 1)
+  assert.equal(utc.total.calls, 2)
+
+  assert.deepEqual(usageSummary(db, { days: 2, now }), usageSummary(db, { days: 2, now, timeZone: "" }))
+})
+
+test("today's token totals start at midnight of the configured zone", async () => {
+  const db = await makeDb()
+  const now = new Date("2026-01-21T04:00:00Z")
+  insert(db, { at: new Date("2026-01-21T02:00:00Z"), promptTokens: 5 })
+  insert(db, { at: new Date("2026-01-20T20:00:00Z"), promptTokens: 7 })
+  assert.equal(todayTokensByKind(db, ["turn"], { now, timeZone: "UTC" }), 5)
+  assert.equal(todayTokensByKind(db, ["turn"], { now, timeZone: "America/New_York" }), 12)
+  assert.equal(todayBillableTokensByKind(db, ["turn"], { now, timeZone: "America/New_York" }), 12)
+  assert.equal(usageSummary(db, { days: 1, now, timeZone: "UTC" }).days[0]?.promptTokens, 5)
+})
