@@ -10,6 +10,7 @@ import {
   memoryDbFilePath,
   readResetPlan,
   resetMemoryTables,
+  run,
   type TableCount,
 } from "../../scripts/memory-reset.ts"
 
@@ -234,6 +235,41 @@ function backupsIn(home: string): string[] {
   return readdirSync(home).filter((name) => name.startsWith("memory.db.bak-"))
 }
 
+function captureRun(argv: string[], env: Record<string, string | undefined>): { code: number; out: string; err: string } {
+  const out: string[] = []
+  const err: string[] = []
+  const log = console.log
+  const error = console.error
+  const saved = { agent: process.env.CTRL_AGENT, home: process.env.PI_DURABLE_HOME }
+  console.log = (...args: unknown[]) => {
+    out.push(args.map((arg) => String(arg)).join(" "))
+  }
+  console.error = (...args: unknown[]) => {
+    err.push(args.map((arg) => String(arg)).join(" "))
+  }
+  if (env.CTRL_AGENT === undefined) delete process.env.CTRL_AGENT
+  else process.env.CTRL_AGENT = env.CTRL_AGENT
+  if (env.PI_DURABLE_HOME === undefined) delete process.env.PI_DURABLE_HOME
+  else process.env.PI_DURABLE_HOME = env.PI_DURABLE_HOME
+  try {
+    return { code: run(argv), out: out.join("\n"), err: err.join("\n") }
+  } finally {
+    console.log = log
+    console.error = error
+    if (saved.agent === undefined) delete process.env.CTRL_AGENT
+    else process.env.CTRL_AGENT = saved.agent
+    if (saved.home === undefined) delete process.env.PI_DURABLE_HOME
+    else process.env.PI_DURABLE_HOME = saved.home
+  }
+}
+
+function agentRoot(): { root: string; home: string; file: string } {
+  const root = tempHome()
+  const home = path.join(root, "agents", "scout")
+  mkdirSync(home, { recursive: true })
+  return { root, home, file: seed(memoryDbFilePath(home), SCHEMA) }
+}
+
 function assertPlanCounts(counts: TableCount[], expected: Record<string, number>): void {
   const seen = new Set<string>()
   for (const count of counts) {
@@ -408,6 +444,94 @@ test("a missing db file reports nothing to clear and creates nothing", () => {
     assert.ok(report.preserved.every((count) => count.present === false && count.rows === 0))
     assert.equal(existsSync(file), false)
     assert.deepEqual(readdirSync(home), [])
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("the cli refuses to guess a target when nothing names one", () => {
+  const result = captureRun(["--dry-run"], {})
+  assert.equal(result.code, 1)
+  assert.match(result.err, /needs a target/)
+  assert.equal(result.out, "")
+})
+
+test("the cli takes --agent under the durable home and dry-runs that agent", () => {
+  const { root, home, file } = agentRoot()
+  try {
+    const result = captureRun(["--dry-run", "--agent", "scout"], { PI_DURABLE_HOME: root })
+    assert.equal(result.code, 0)
+    assert.ok(result.out.includes(file), result.out)
+    assert.match(result.out, /nothing was written/)
+    assert.deepEqual(backupsIn(home), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("CTRL_AGENT names the target when no flag does", () => {
+  const { root, home, file } = agentRoot()
+  try {
+    const result = captureRun(["--dry-run"], { PI_DURABLE_HOME: root, CTRL_AGENT: "scout" })
+    assert.equal(result.code, 0)
+    assert.ok(result.out.includes(file), result.out)
+    assert.deepEqual(backupsIn(home), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the cli fails when the target holds no memory database", () => {
+  const home = tempHome()
+  try {
+    const result = captureRun(["--dry-run", "--home", home], {})
+    assert.equal(result.code, 1)
+    assert.match(result.err, /no memory database at/)
+    assert.equal(existsSync(memoryDbFilePath(home)), false)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a table that only exists in the write-ahead log is still cleared", () => {
+  const home = tempHome()
+  try {
+    const file = seed(memoryDbFilePath(home), SCHEMA)
+    const writer = new DatabaseSync(file)
+    try {
+      writer.exec("CREATE TABLE memory_proposals(id TEXT PRIMARY KEY)")
+      writer.exec("INSERT INTO memory_proposals VALUES ('p1')")
+      assert.equal(countOf(writer, "memory_proposals"), 1)
+      const report = resetMemoryTables({ agentHome: home, now: NOW })
+      const proposals = report.cleared.find((count) => count.name === "memory_proposals")
+      assert.equal(proposals?.present, true)
+      assert.equal(proposals?.rows, 0)
+      assert.equal(countOf(writer, "memory_proposals"), 0)
+    } finally {
+      writer.close()
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a dry run reads what the write-ahead log holds and leaves the agent home untouched", () => {
+  const home = tempHome()
+  try {
+    const file = seed(memoryDbFilePath(home), SCHEMA)
+    const writer = new DatabaseSync(file)
+    try {
+      writer.exec("CREATE TABLE memory_proposals(id TEXT PRIMARY KEY)")
+      writer.exec("INSERT INTO memory_proposals VALUES ('p1')")
+      const before = readdirSync(home).sort()
+      const plan = readResetPlan(file)
+      const proposals = plan.memory.find((count) => count.name === "memory_proposals")
+      assert.equal(proposals?.present, true)
+      assert.equal(proposals?.rows, 1)
+      assert.deepEqual(readdirSync(home).sort(), before)
+    } finally {
+      writer.close()
+    }
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
