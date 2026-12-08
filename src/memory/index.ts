@@ -11,6 +11,7 @@ import {
 import { memoryArchiveWatermark } from "./events-archive.ts"
 import { timed } from "../shared/slow-op.ts"
 import { asInteger, asNumber, asString } from "./values.ts"
+import { clampLimit as clampLimitTo, clipChars } from "../shared/strings.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8
 
@@ -853,15 +854,8 @@ function codePointLength(text: string): number {
   return Array.from(text).length
 }
 
-function clipChars(text: string, max: number): string {
-  const points = Array.from(text)
-  return points.length <= max ? text : points.slice(0, max).join("")
-}
-
 export function clampLimit(value: unknown): number {
-  const parsed = asNumber(value)
-  if (parsed === undefined) return DEFAULT_SEARCH_LIMIT
-  return Math.max(1, Math.min(Math.trunc(parsed), MAX_SEARCH_LIMIT))
+  return clampLimitTo(value, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT)
 }
 
 function normaliseBefore(value: unknown): number | undefined {

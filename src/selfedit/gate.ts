@@ -102,6 +102,7 @@ import {
 import { inspectGitProperties } from "./git-guard.ts"
 import type { GitPropertyViolation } from "./git-guard.ts"
 import type { ReviewBlocker } from "./reviewer.ts"
+import { clip, localStamp, oneLine } from "../shared/strings.ts"
 
 export const SELF_BRANCH_PREFIX = "self/"
 
@@ -357,17 +358,7 @@ export function isSettleRefused(error: unknown): boolean {
 }
 
 export function selfEditBranchName(now: Date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0")
-  const stamp = [
-    now.getFullYear(),
-    pad(now.getMonth() + 1),
-    pad(now.getDate()),
-    "-",
-    pad(now.getHours()),
-    pad(now.getMinutes()),
-    pad(now.getSeconds()),
-  ].join("")
-  return `${SELF_BRANCH_PREFIX}${stamp}`
+  return `${SELF_BRANCH_PREFIX}${localStamp(now)}`
 }
 
 export function selfEditProposalId(now: Date = new Date()): string {
@@ -2580,11 +2571,6 @@ function experienceFailing(output: string): number | undefined {
   return Number.isFinite(value) ? value : undefined
 }
 
-function oneLine(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length > max ? flat.slice(0, max) : flat
-}
-
 function tailChars(text: string, max: number): string {
   return text.length <= max ? text : text.slice(text.length - max)
 }
@@ -2658,11 +2644,6 @@ function withFailCount(found: string[], lines: string[]): string[] {
   }
   if (count === undefined || found.includes(count)) return found
   return [...found, count]
-}
-
-function clip(text: string, max = 500): string {
-  const flat = text.trim()
-  return flat.length <= max ? flat : flat.slice(0, max)
 }
 
 function blockerJson(blockers: readonly ReviewBlocker[]): string {

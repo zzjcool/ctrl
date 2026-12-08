@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
+import { utcStamp } from "../shared/strings.ts"
 
 export const MEDIA_DIR = "media"
 
@@ -59,8 +60,7 @@ export function imageMarker(file: string): string {
 }
 
 export function mediaStamp(date: Date): string {
-  const iso = date.toISOString()
-  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`
+  return utcStamp(date)
 }
 
 export function writeMedia(agentHome: string, extension: string, bytes: Buffer, now: Date | undefined): SavedImage {

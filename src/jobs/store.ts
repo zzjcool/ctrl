@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { getIntSetting } from "../settings/settings.ts"
+import { utcStamp } from "../shared/strings.ts"
 import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
@@ -123,17 +124,7 @@ export function isJobId(value: unknown): value is string {
 }
 
 export function jobTimestamp(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0")
-  return [
-    date.getUTCFullYear(),
-    pad(date.getUTCMonth() + 1),
-    pad(date.getUTCDate()),
-    "T",
-    pad(date.getUTCHours()),
-    pad(date.getUTCMinutes()),
-    pad(date.getUTCSeconds()),
-    "Z",
-  ].join("")
+  return utcStamp(date)
 }
 
 export function jobSuffix(): string {

@@ -1,3 +1,5 @@
+import { clipChars } from "../shared/strings.ts"
+
 export interface LogEvent {
   seq: number
   ts?: string
@@ -107,11 +109,7 @@ export function charLength(text: string): number {
   return Array.from(text).length
 }
 
-export function clipChars(text: string, max: number): string {
-  const limit = Math.max(0, Math.floor(max))
-  const points = Array.from(text)
-  return points.length <= limit ? text : points.slice(0, limit).join("")
-}
+export { clipChars }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
