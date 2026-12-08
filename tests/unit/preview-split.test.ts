@@ -39,10 +39,10 @@ test("the open stage is two columns and the chat column keeps its 360px floor", 
     /transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);/,
     "the column width moves on the same motion the slide uses, so opening does not jump",
   )
-  assert.match(
-    split,
-    /--space-gutter: max\(var\(--space-5\), calc\(\(100% - var\(--content-max\)\) \/ 2\)\);/,
-    "the gutter is spent against the chat column, not the viewport",
+  assert.equal(
+    split.includes("--space-gutter"),
+    false,
+    "the gutter is spent against the chat column, not the viewport, and it is declared once on :root instead of restated here",
   )
   const styles = read("src/web/public/styles.css")
   assert.match(

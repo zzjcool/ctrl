@@ -1,11 +1,16 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const publicDir = path.join(repoRoot, "src/web/public")
+const styles = readFileSync(path.join(publicDir, "styles.css"), "utf8")
+const stylesheets = readdirSync(publicDir)
+  .filter((name) => name.endsWith(".css"))
+  .sort()
+  .map((name) => ({ file: `src/web/public/${name}`, source: readFileSync(path.join(publicDir, name), "utf8") }))
 
 interface Block {
   prelude: string
@@ -172,16 +177,94 @@ function registeredBreakpoints(): Map<string, boolean> {
   return registry
 }
 
-test("every breakpoint the stylesheet uses is registered in DESIGN.md §7.1", () => {
-  const used = new Set(
-    [...new Set(found.flatMap((definition) => definition.context.split(" << ")))]
-      .map((entry) => entry.replace(/@\d+$/, ""))
-      .filter((query) => query.startsWith("@media")),
-  )
+function queriesIn(definitionsOfFile: Definition[]): string[] {
+  return [...new Set(definitionsOfFile.flatMap((definition) => definition.context.split(" << ")))]
+    .map((entry) => entry.replace(/@\d+$/, ""))
+    .filter((query) => query.startsWith("@media"))
+}
+
+const queriesByFile = new Map(
+  stylesheets.map((sheet) => [sheet.file, queriesIn(sheet.file === "src/web/public/styles.css" ? found : definitions(sheet.source))]),
+)
+
+const usedQueries = new Set([...queriesByFile.values()].flat())
+
+const BREAKPOINT_AXES: Record<string, string> = {
+  "@media (hover: hover)": "pointer",
+  "@media (hover: hover) and (pointer: fine)": "pointer",
+  "@media (hover: none)": "pointer",
+  "@media (prefers-color-scheme: dark)": "palette",
+  "@media (prefers-reduced-motion: reduce)": "motion",
+  "@media (max-width: 620px)": "reading",
+  "@media (min-width: 621px)": "reading",
+  "@media (max-width: 900px)": "rail",
+  "@media (min-width: 901px)": "rail",
+  "@media (max-width: 919px)": "phone",
+  "@media (min-width: 920px)": "phone",
+  "@media (max-width: 1719px)": "columns",
+}
+
+test("every breakpoint any stylesheet uses is registered in DESIGN.md §7.1", () => {
   const registry = registeredBreakpoints()
   assert.ok(registry.size > 0, "DESIGN.md §7.1 registers no breakpoint, so the registry cannot be read")
-  const unregistered = [...used].filter((query) => !registry.has(query)).sort()
-  assert.deepEqual(unregistered, [], "register a breakpoint in DESIGN.md §7.1 before the stylesheet uses it")
-  const lost = [...registry.entries()].filter(([query, required]) => required && !used.has(query)).map(([query]) => query).sort()
-  assert.deepEqual(lost, [], "a breakpoint DESIGN.md marks required is no longer in the stylesheet")
+  assert.ok(stylesheets.length > 1, `only ${stylesheets.length} stylesheet is in scope, so this guard would pass on nothing`)
+  const unregistered = [...usedQueries].filter((query) => !registry.has(query)).sort()
+  assert.deepEqual(unregistered, [], "register a breakpoint in DESIGN.md §7.1 before a stylesheet uses it")
+  const lost = [...registry.entries()].filter(([query, required]) => required && !usedQueries.has(query)).map(([query]) => query).sort()
+  assert.deepEqual(lost, [], "a breakpoint DESIGN.md marks required is no longer in any stylesheet")
+})
+
+export function axisReport(queries: string[], axes: Record<string, string>): string[] {
+  const broken = [...new Set(queries.filter((query) => axes[query] === undefined))].sort().map((query) => `${query} names no axis`)
+  const widths = new Map<string, { max: number[]; min: number[] }>()
+  for (const query of queries) {
+    const axis = axes[query]
+    if (axis === undefined) continue
+    const boundary = widths.get(axis) ?? { max: [], min: [] }
+    const max = /^@media \(max-width: (\d+)px\)$/.exec(query)
+    const min = /^@media \(min-width: (\d+)px\)$/.exec(query)
+    if (max !== null) boundary.max.push(Number(max[1]))
+    if (min !== null) boundary.min.push(Number(min[1]))
+    widths.set(axis, boundary)
+  }
+  for (const [axis, boundary] of widths) {
+    if (boundary.max.length === 0 && boundary.min.length === 0) continue
+    if (boundary.max.length > 1) broken.push(`${axis} opens ${boundary.max.length} max-width boundaries (${boundary.max.join(", ")}); one axis is one split`)
+    if (boundary.min.length > 1) broken.push(`${axis} opens ${boundary.min.length} min-width boundaries (${boundary.min.join(", ")}); one axis is one split`)
+    if (boundary.min.length === 0) continue
+    const top = boundary.max[0]
+    if (top === undefined) broken.push(`${axis} has a min-width boundary (${boundary.min[0]}) but no max-width to answer it`)
+    else if (boundary.min[0] !== top + 1) broken.push(`${axis} splits at ${top} and ${boundary.min[0]}; the min side is the max side plus one`)
+  }
+  return broken
+}
+
+test("every width boundary names its axis and splits exactly once", () => {
+  assert.deepEqual(axisReport([...usedQueries], BREAKPOINT_AXES), [], "a new boundary has to name the axis it belongs to")
+})
+
+test("an axis is one max-width and the min-width one pixel above it", () => {
+  const axes = { "@media (max-width: 900px)": "rail", "@media (min-width: 901px)": "rail" }
+  assert.deepEqual(axisReport(["@media (max-width: 900px)", "@media (min-width: 901px)"], axes), [])
+  assert.deepEqual(axisReport(["@media (max-width: 900px)", "@media (min-width: 920px)"], axes), [
+    "@media (min-width: 920px) names no axis",
+  ])
+  assert.deepEqual(
+    axisReport(["@media (max-width: 900px)", "@media (min-width: 920px)"], { ...axes, "@media (min-width: 920px)": "rail" }),
+    ["rail splits at 900 and 920; the min side is the max side plus one"],
+    "a boundary that drifts off its pair is caught even once somebody has labelled it",
+  )
+  assert.deepEqual(
+    axisReport(["@media (max-width: 900px)", "@media (min-width: 901px)", "@media (max-width: 912px)"], {
+      ...axes,
+      "@media (max-width: 912px)": "rail",
+    }),
+    ["rail opens 2 max-width boundaries (900, 912); one axis is one split"],
+    "a second phone number inside one axis is the drift this guard exists for",
+  )
+  assert.deepEqual(
+    axisReport(["@media (min-width: 901px)"], axes),
+    ["rail has a min-width boundary (901) but no max-width to answer it"],
+  )
+  assert.deepEqual(axisReport(["@media (max-width: 1719px)"], { "@media (max-width: 1719px)": "columns" }), [], "the wide side of a split may be the default")
 })

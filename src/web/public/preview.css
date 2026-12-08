@@ -56,7 +56,6 @@
 
 .stage.has-preview {
   grid-template-columns: minmax(0, 1fr) min(560px, 100vw - var(--rail) - 360px);
-  --space-gutter: max(var(--space-5), calc((100% - var(--content-max)) / 2));
   transition: grid-template-columns var(--motion-base) var(--ease-out);
 }
 

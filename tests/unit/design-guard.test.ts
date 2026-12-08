@@ -4,16 +4,21 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import {
+  isTokenBlock,
+  lineOf,
+  lineStarts,
+  reportOf,
+  scanCssDeclarations,
+  splitValues,
+  stripCssComments,
+  violationText,
+  type Declaration,
+  type Violation,
+} from "../support/design-css.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const publicDir = path.join(repoRoot, "src/web/public")
-
-export interface Violation {
-  file: string
-  line: number
-  rule: string
-  value: string
-}
 
 const GRADIENT_RULE = "DESIGN.md §2.3: no gradients (linear, radial, conic, text, mask)"
 const COLOR_RULE = "DESIGN.md §7: a raw color literal belongs only in the :root token block"
@@ -25,153 +30,6 @@ const ICON_RULE = "DESIGN.md §6.2: an icon is an 18x18 body in a transparent 24
 const MOTION_RULE = "DESIGN.md §8.5: a transition or animation duration is a var(--motion-*) token"
 const CLAMP_RULE = "DESIGN.md §7: max-height is var(--clamp-*) or none"
 const VARIABLE_RULE = "DESIGN.md §7: a var(--x) reference must be declared in :root or a theme block"
-
-function lineStarts(text: string): number[] {
-  const starts = [0]
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === "\n") starts.push(index + 1)
-  }
-  return starts
-}
-
-function lineOf(starts: number[], offset: number): number {
-  let low = 0
-  let high = starts.length - 1
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2)
-    if (starts[middle] <= offset) low = middle
-    else high = middle - 1
-  }
-  return low + 1
-}
-
-export function violationText(violation: Violation): string {
-  return `${violation.rule} — ${violation.file}:${violation.line}: ${violation.value}`
-}
-
-function reportOf(violations: Violation[]): string {
-  return ["DESIGN.md violations:", ...violations.map(violationText)].join("\n")
-}
-
-export function stripCssComments(source: string): string {
-  let out = ""
-  let index = 0
-  while (index < source.length) {
-    if (source[index] === "/" && source[index + 1] === "*") {
-      let end = index + 2
-      while (end < source.length && !(source[end] === "*" && source[end + 1] === "/")) end += 1
-      const stop = Math.min(end + 2, source.length)
-      out += source.slice(index, stop).replace(/[^\n]/g, " ")
-      index = stop
-      continue
-    }
-    out += source[index]
-    index += 1
-  }
-  return out
-}
-
-function skipString(text: string, start: number): number {
-  const quote = text[start]
-  let index = start + 1
-  while (index < text.length) {
-    if (text[index] === "\\") {
-      index += 2
-      continue
-    }
-    if (text[index] === quote) return index + 1
-    index += 1
-  }
-  return text.length
-}
-
-function skipParens(text: string, start: number): number {
-  let depth = 0
-  let index = start
-  while (index < text.length) {
-    const char = text[index]
-    if (char === '"' || char === "'") {
-      index = skipString(text, index)
-      continue
-    }
-    if (char === "(") depth += 1
-    if (char === ")") {
-      depth -= 1
-      if (depth === 0) return index + 1
-    }
-    index += 1
-  }
-  return text.length
-}
-
-export interface Declaration {
-  property: string
-  value: string
-  line: number
-  ancestors: string[]
-}
-
-export function scanCssDeclarations(css: string): Declaration[] {
-  const text = stripCssComments(css)
-  const starts = lineStarts(text)
-  const declarations: Declaration[] = []
-  const ancestors: string[] = []
-  let statementStart = 0
-  let index = 0
-
-  const settle = (end: number): void => {
-    const from = statementStart
-    statementStart = end + 1
-    const raw = text.slice(from, end)
-    const colon = raw.indexOf(":")
-    if (colon <= 0) return
-    const lead = raw.length - raw.trimStart().length
-    const property = raw.slice(lead, colon).trim()
-    const value = raw.slice(colon + 1).trim()
-    if (property === "" || value === "") return
-    if (property.startsWith("@") || /\s/.test(property)) return
-    declarations.push({ property, value, line: lineOf(starts, from + lead), ancestors: [...ancestors] })
-  }
-
-  while (index < text.length) {
-    const char = text[index]
-    if (char === '"' || char === "'") {
-      index = skipString(text, index)
-      continue
-    }
-    if (char === "(") {
-      index = skipParens(text, index)
-      continue
-    }
-    if (char === "{") {
-      ancestors.push(text.slice(statementStart, index).trim())
-      statementStart = index + 1
-      index += 1
-      continue
-    }
-    if (char === ";") {
-      settle(index)
-      index += 1
-      continue
-    }
-    if (char === "}") {
-      settle(index)
-      ancestors.pop()
-      index += 1
-      continue
-    }
-    index += 1
-  }
-  return declarations
-}
-
-const TOKEN_SELECTOR = /^:root(?:\[data-palette=(?:"(?:terracotta|forest|dusk)"|terracotta|forest|dusk)\])?(?:\[data-theme=(?:"(?:light|dark)"|light|dark)\]|:not\(\[data-theme=(?:"light"|light)\]\))?$/
-
-function isTokenBlock(declaration: Declaration): boolean {
-  const own = declaration.ancestors[declaration.ancestors.length - 1]
-  if (own === undefined || own.startsWith("@")) return false
-  return own.split(",").every((part) => TOKEN_SELECTOR.test(part.trim()))
-}
 
 const GRADIENT_PATTERN = /(?:repeating-)?(?:linear|radial|conic)-gradient/gi
 
@@ -251,24 +109,6 @@ const RADIUS_STEPS = [8, 12, 16, 24, 40]
 const RADIUS_PROPERTY = /^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/
 const PX_VALUE = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i
 const SCALED_VALUE = /^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]+)$/i
-
-export function splitValues(value: string): string[] {
-  const parts: string[] = []
-  let current = ""
-  let depth = 0
-  for (const char of value) {
-    if (char === "(") depth += 1
-    if (char === ")") depth = Math.max(0, depth - 1)
-    if (/\s/.test(char) && depth === 0) {
-      if (current !== "") parts.push(current)
-      current = ""
-      continue
-    }
-    current += char
-  }
-  if (current !== "") parts.push(current.trim())
-  return parts.filter((part) => part !== "")
-}
 
 export function radiusPartOk(part: string): boolean {
   if (part === "0" || part === "inherit") return true
@@ -441,8 +281,8 @@ export function declaredTokens(css: string): Record<Palette, Map<string, string>
   }
 }
 
-export function undeclaredVariableViolations(css: string, file: string): Violation[] {
-  const palettes = declaredTokens(css)
+export function undeclaredVariableViolations(css: string, file: string, pool = declaredTokens(css)): Violation[] {
+  const palettes = pool
   const runtime = new Set(RUNTIME_TOKENS.map((token) => token.name))
   const text = stripCssComments(css)
   const starts = lineStarts(text)
@@ -465,6 +305,56 @@ export function undeclaredVariableViolations(css: string, file: string): Violati
     rule: VARIABLE_RULE,
     value: `var(${name}) referenced ${hit.count === 1 ? "once" : `${hit.count} times`}, declared in no ${hit.missing.join(" / ")} palette`,
   }))
+}
+
+const SCOPED_TOKEN_RULE = "DESIGN.md §7: a custom property is declared once, in the :root token block"
+
+interface ScopedTokenExemption {
+  file: string
+  property: string
+  limit: number
+  reason: string
+}
+
+export const SCOPED_TOKEN_EXEMPTIONS: ScopedTokenExemption[] = [
+  {
+    file: "src/web/public/work.css",
+    property: "--work",
+    limit: 3,
+    reason:
+      "DESIGN.md §1.7: the work track is a state value `.page` carries — 440px while the column is open, 0px in the 919px and 1719px blocks that close it — and splitter.js writes it inline on that same element, so it cannot live on :root",
+  },
+  {
+    file: "src/web/public/styles.css",
+    property: "--rail",
+    limit: 1,
+    reason:
+      "DESIGN.md §1.7: `:root[data-rail=\"hidden\"]` collapses the rail track the way a drag does, and splitter.js writes the same property inline on :root, so the hidden state rides on the element that owns the track",
+  },
+]
+
+function scopedTokenExempt(file: string, property: string, seen: number): boolean {
+  const entry = SCOPED_TOKEN_EXEMPTIONS.find((item) => item.file === file && item.property === property)
+  return entry !== undefined && seen <= entry.limit
+}
+
+export function scopedTokenViolations(css: string, file: string): Violation[] {
+  const violations: Violation[] = []
+  const seen = new Map<string, number>()
+  for (const declaration of scanCssDeclarations(css)) {
+    if (!declaration.property.startsWith("--")) continue
+    if (isTokenBlock(declaration)) continue
+    const count = (seen.get(declaration.property) ?? 0) + 1
+    seen.set(declaration.property, count)
+    if (scopedTokenExempt(file, declaration.property, count)) continue
+    violations.push({
+      file,
+      line: declaration.line,
+      rule: SCOPED_TOKEN_RULE,
+      value: `${declaration.property}: ${declaration.value} on ${declaration.ancestors[declaration.ancestors.length - 1] ?? "top level"}`,
+    })
+  }
+  return violations
 }
 
 const ICON_GLYPHS = [
@@ -1118,9 +1008,37 @@ test("every src/web/public stylesheet caps with --clamp-* or none", () => {
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
 })
 
-test("every token stylesheet declares the variables it references, in all three palettes", () => {
-  const violations = ["styles.css", "palettes.css"].flatMap((name) => undeclaredVariableViolations(requirePublic(name), `src/web/public/${name}`))
+test("every stylesheet resolves its var() against the token sheets, in all three palettes", () => {
+  const pool = declaredTokens("")
+  for (const file of publicFiles(".css")) {
+    const declared = declaredTokens(file.source)
+    for (const palette of PALETTES) {
+      for (const [name, value] of declared[palette]) pool[palette].set(name, value)
+    }
+  }
+  const violations = violationsAcross(publicFiles(".css"), (source, file) => undeclaredVariableViolations(source, file, pool))
   assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+})
+
+test("a custom property is declared once, in the token block DESIGN.md names", () => {
+  const violations = violationsAcross(publicFiles(".css"), scopedTokenViolations)
+  assert.deepEqual(violations.map(violationText), [], reportOf(violations))
+  for (const exemption of SCOPED_TOKEN_EXEMPTIONS) {
+    assert.ok(exemption.reason.length > 40, `the ${exemption.property} exemption carries a written reason`)
+    assert.ok(exemption.limit > 0, `the ${exemption.property} exemption allows at least one declaration`)
+    assert.equal(exemption.property.startsWith("--"), true, "an exemption names one literal custom property")
+    assert.ok(existsSync(path.join(repoRoot, exemption.file)), `${exemption.file} exists`)
+  }
+  const sneaky = fixtureSource(
+    "second-home.css",
+    [":root { --gap: 8px; }", ".card { --gap: 4px; }", ".panel { --gap: 16px; }"].join("\n"),
+  )
+  assert.deepEqual(
+    scopedTokenViolations(sneaky, "second-home.css").map((violation) => `${violation.line}:${violation.value}`),
+    ["2:--gap: 4px on .card", "3:--gap: 16px on .panel"],
+    "a token that already lives on :root may not open a second home on a component",
+  )
+  assert.deepEqual(scopedTokenViolations(":root { --gap: 8px; } .card { color: var(--gap) }", "ok.css"), [])
 })
 
 test("the default palette's accent is candy, in all three of its blocks", () => {
