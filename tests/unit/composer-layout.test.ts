@@ -235,6 +235,17 @@ test("the keyboard hint is a footnote under the box, not a line inside the surfa
   assert.equal(valueOf(hint, "justify-self"), undefined, `the footnote is not a grid item of the box, got: ${hint.join(" | ")}`)
 })
 
+test("the box packs its three bands against the bottom edge it grows from", () => {
+  const box = declared(".composer-box")
+  assert.ok(box.length > 0, ".composer-box has no base rule")
+  assert.equal(valueOf(box, "display"), "grid", `the property below only means anything on a grid box, got: ${box.join(" | ")}`)
+  assert.equal(
+    valueOf(box, "align-content"),
+    "end",
+    `the box grows upward from its bottom edge, so a height mid-flight must pack the bands against that edge rather than the top, or the toolbar hangs under the border, got: ${box.join(" | ")}`,
+  )
+})
+
 test("the footnote costs a row under the box and reserves no strip for a control", () => {
   const hint = declared(".composer-hint")
   assert.ok(hint.length > 0, ".composer-hint has no base rule")
