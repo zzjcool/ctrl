@@ -9,7 +9,7 @@ import { iconMarkup } from "./icons.js"
 import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
-import { escapeTaken } from "./overlay.js"
+import { createOverlay, escapeTaken } from "./overlay.js"
 import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
@@ -1545,8 +1545,25 @@ function closeDrawer() {
   els.drawer.hidden = true
 }
 
+let panelRailOverlay = null
+
+function panelSheetOverlay() {
+  if (panelRailOverlay !== null) return panelRailOverlay
+  panelRailOverlay = createOverlay({
+    surface: () => ({
+      set hidden(value) {
+        document.body.classList.toggle("panel-open", !value)
+      },
+    }),
+    closeDelay: 0,
+  })
+  return panelRailOverlay
+}
+
 function setPanelOpen(open) {
-  document.body.classList.toggle("panel-open", Boolean(open))
+  const overlay = panelSheetOverlay()
+  if (open) overlay.open()
+  else if (!overlay.close()) document.body.classList.remove("panel-open")
   syncRailToggle()
   if (!open) {
     if (state.drawerOpen) closeDrawer()
