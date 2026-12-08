@@ -125,6 +125,12 @@ export function renderProfileSections(parsed: ParsedProfile): string {
   return blocks.join("\n\n")
 }
 
+export function profileContentText(text: string): string {
+  const parsed = parseProfileSections(text)
+  const sections = parsed.sections.filter((section) => trimProfileBlock(section.body) !== "")
+  return renderProfileSections({ preamble: parsed.preamble, sections })
+}
+
 export function migrateProfileSections(parsed: ParsedProfile): ParsedProfile {
   if (parsed.sections.length > 0) return parsed
   if (parsed.preamble.trim() === "") return parsed
