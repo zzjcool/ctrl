@@ -207,6 +207,8 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     "appendEvents",
     "toast",
     "messageOf",
+    "showProblem",
+    "clearProblem",
     "TAIL",
     body,
   ) as (
@@ -219,6 +221,8 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     appendEvents: (events: unknown) => void,
     toast: (message: string) => void,
     messageOf: (error: unknown) => string,
+    showProblem: (message: string) => void,
+    clearProblem: () => void,
     TAIL: number,
   ) => { loadTail: (options?: { scroll?: boolean }) => Promise<void> }
 
@@ -235,6 +239,8 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     },
     (message) => calls.push(`toast:${message}`),
     (error) => String(error),
+    () => undefined,
+    () => undefined,
     100,
   )
   return { ...observed, ...api, calls }
@@ -371,7 +377,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "updateComposer",
     "tryLoadAgent",
     "toast",
-    "sleep",
+    "bootPause",
     "schedulePoll",
     "revealTimeline",
     "revealSealBoot",
@@ -411,7 +417,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
       return ok
     },
     () => calls.push("toast"),
-    async () => calls.push("sleep"),
+    async () => calls.push("bootPause"),
     (ms: number) => calls.push(`schedulePoll:${ms}`),
     () => calls.push("revealTimeline"),
     () => calls.push("revealSealBoot"),
@@ -728,7 +734,7 @@ test("the first screen pins the timeline once, after the tail and the job cards 
 
 test("loadTail can be asked to skip its own pin so the first screen only pins once", async () => {
   const calls = [...appJs.matchAll(/(?<!function )\bloadTail\(([^)]*)\)/g)].map((match) => match[1].trim())
-  assert.deepEqual(calls, ["{ scroll: false }"], "the only caller is the boot, and it must disable the inner pin")
+  assert.deepEqual(calls, ["{ scroll: false }", "{ scroll: false }"], "both callers skip the inner pin so the first screen pins once")
 
   const off = tailHarness({ timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 } })
   await off.loadTail({ scroll: false })
