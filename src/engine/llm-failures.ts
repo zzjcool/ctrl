@@ -1,12 +1,10 @@
+import { isRecord, oneLine } from "../shared/strings.ts"
+
 export type LlmFailureKind = "quota" | "rate-limit"
 
 export const QUOTA_ERROR_CODES = ["14018"] as const
 
 export const QUOTA_BODY_MARKERS = ["insufficient_quota", "额度已用尽", "额度已耗尽", "配额已用尽", "配额已耗尽"] as const
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function scalarField(payload: Record<string, unknown>, field: string): string | undefined {
   const value = payload[field]
@@ -107,7 +105,7 @@ export function clipSnippet(text: string, limit: number = LLM_ERROR_BODY_CHARS):
 }
 
 export function clipBody(text: string): string {
-  const compact = text.replace(/\s+/g, " ").trim()
+  const compact = oneLine(text)
   if (compact === "") return "<empty body>"
   return clipSnippet(compact)
 }

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { oneLine } from "../shared/strings.ts"
 
 export const DEFAULT_WIDTHS = [390, 1280]
 
@@ -141,10 +142,6 @@ export function classifyConsole(events: ConsoleEvent[]): ConsoleProblem[] {
     problems.push({ kind: "console", text: event.text })
   }
   return problems
-}
-
-export function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim()
 }
 
 export function boxName(box: Box): string {

@@ -1,4 +1,4 @@
-import { clipChars } from "../shared/strings.ts"
+import { clipChars, isRecord } from "../shared/strings.ts"
 
 export interface LogEvent {
   seq: number
@@ -109,11 +109,7 @@ export function charLength(text: string): number {
   return Array.from(text).length
 }
 
-export { clipChars }
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
+export { clipChars, isRecord }
 
 export { errorMessage } from "../shared/strings.ts"
 

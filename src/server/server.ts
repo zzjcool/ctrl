@@ -28,6 +28,7 @@ import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
+import { oneLine } from "../shared/strings.ts"
 import {
   attachTicketJob,
   backfillDispatchTickets,
@@ -324,7 +325,7 @@ export interface JobExitWiring {
 }
 
 export function postBootFocusSummary(failure: PostBootFailure): string {
-  const note = failure.note.replace(/\s+/gu, " ").trim()
+  const note = oneLine(failure.note)
   return note === "" ? `post-boot 回滚: ${failure.reason}` : `post-boot 回滚: ${failure.reason} ${note}`
 }
 

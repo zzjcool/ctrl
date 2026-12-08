@@ -15,7 +15,7 @@ import type {
   LlmUsage,
 } from "./types.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, isRecord } from "../shared/strings.ts"
 import {
   LlmHttpError,
   clipBody,
@@ -712,10 +712,6 @@ function mergeFragment(current: string, incoming: string): string {
   if (current === "") return incoming
   if (current === incoming || current.endsWith(incoming)) return current
   return current + incoming
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function retryAfterDelay(error: Error | undefined): number | undefined {

@@ -1,6 +1,6 @@
 import { parseNameStatus } from "./apply.ts"
 import { gitDiff, gitDiffNameStatus, gitDiffStat } from "./git.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export const REVIEW_VERDICTS = ["PASS", "REQUEST_CHANGES"] as const
 
@@ -109,10 +109,6 @@ function clip(text: string, max: number): string {
   return `${text.slice(0, max - 1)}…`
 }
 
-function collapse(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
-}
-
 function jsonObjects(text: string): string[] {
   const found: string[] = []
   for (let start = 0; start < text.length; start += 1) {
@@ -174,7 +170,7 @@ function verdictOf(record: JsonRecord): ParsedReview | string {
   if (verdict !== "PASS" && verdict !== "REQUEST_CHANGES") {
     return `verdict must be PASS or REQUEST_CHANGES, got ${String(verdict)}`
   }
-  const summary = typeof record.summary === "string" ? collapse(record.summary) : ""
+  const summary = typeof record.summary === "string" ? oneLine(record.summary) : ""
   const blockers = parseBlockers(record.blockers)
   if (typeof blockers === "string") return blockers
   if (blockers.length > 0) {

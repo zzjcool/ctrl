@@ -13,7 +13,7 @@ export function clip(text: string, max = 500): string {
   return flat.length <= max ? flat : flat.slice(0, max)
 }
 
-export function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number = Number.POSITIVE_INFINITY): string {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length > max ? flat.slice(0, max) : flat
 }
@@ -59,4 +59,8 @@ export function utcStamp(date: Date): string {
 export function localStamp(date: Date): string {
   const [year, month, day, hour, minute, second] = stampParts(date, false)
   return `${year}${pad2(month)}${pad2(day)}-${pad2(hour)}${pad2(minute)}${pad2(second)}`
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

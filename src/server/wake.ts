@@ -12,7 +12,7 @@ import { getIntSetting } from "../settings/settings.ts"
 import { LOG_ID, logPath } from "./agents.ts"
 import { runTurn, stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export const WAKE_PREFIX = "[ctrl] worker"
 
@@ -106,10 +106,6 @@ export function proposalWakeText(job: JobView, proposal: Proposal): string {
   if (reason !== null) return `${lead} ${REASON_WAKE_TEXT[reason]}`
   if (proposal.status === "open") return `${lead} ${UNKNOWN_REASON_OPEN_TEXT}`
   return `${lead} ${UNKNOWN_REASON_TEXT}`
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }
 
 export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentHome = ""): string {

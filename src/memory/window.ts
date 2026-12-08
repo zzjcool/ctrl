@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { clipChars, sessionChars, type LogEvent } from "./events.ts"
+import { oneLine } from "../shared/strings.ts"
 
 export interface WindowInfo {
   windowStart: number
@@ -145,7 +146,7 @@ function epochText(rows: readonly SummaryRow[]): string {
   let used = 0
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!
-    const block = `- seq ${row.fromSeq}-${row.toSeq}: ${row.text.replace(/\s+/gu, " ").trim()}`
+    const block = `- seq ${row.fromSeq}-${row.toSeq}: ${oneLine(row.text)}`
     const reserve = index > 0 ? footerReserve : 0
     const cost = kept.length === 0 ? block.length : block.length + 1
     if (used + cost + reserve > SUMMARY_EPOCH_TEXT_MAX_CHARS) {

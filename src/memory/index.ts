@@ -11,7 +11,7 @@ import {
 import { memoryArchiveWatermark } from "./events-archive.ts"
 import { timed } from "../shared/slow-op.ts"
 import { asInteger, asNumber, asString } from "./values.ts"
-import { clampLimit as clampLimitTo, errorMessage } from "../shared/strings.ts"
+import { clampLimit as clampLimitTo, errorMessage, isRecord } from "../shared/strings.ts"
 import {
   TRIGRAM_MIN_CHARS,
   chunkRowid,
@@ -738,10 +738,6 @@ function parseEventsText(text: string, startSlot: number): ParsedEvents {
 }
 
 type SQLValue = null | number | bigint | string | Uint8Array | undefined
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function parseJson(text: string | undefined): unknown {
   if (text === undefined) return undefined

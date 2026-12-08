@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { timed } from "../shared/slow-op.ts"
+import { oneLine } from "../shared/strings.ts"
 import { integerArg } from "./args.ts"
 import { edgesFor } from "./edges.ts"
 import { clipChars, isRecord } from "./events.ts"
@@ -687,8 +688,4 @@ function recallKindArg(raw: unknown): { value?: string } | { error: string } {
 
 function schema(properties: Record<string, unknown>, required: string[]): JsonSchema {
   return { type: "object", properties, required, additionalProperties: false }
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
 }

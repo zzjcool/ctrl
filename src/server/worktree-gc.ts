@@ -18,6 +18,7 @@ import {
 } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"
+import { clip } from "../shared/strings.ts"
 
 export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
@@ -330,9 +331,4 @@ function worktreePathAlias(path: string): string {
   if (path.startsWith("/private/tmp/")) return path.slice("/private".length)
   if (path.startsWith("/tmp/")) return `/private${path}`
   return path
-}
-
-function clip(text: string, max = 500): string {
-  const flat = text.trim()
-  return flat.length <= max ? flat : flat.slice(0, max)
 }

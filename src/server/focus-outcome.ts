@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { FOCUS_OUTCOME_MARKER } from "./scheduler.ts"
+import { oneLine } from "../shared/strings.ts"
 
 export const FOCUS_OUTCOME_VALUES = ["done", "partial", "dropped"] as const
 
@@ -115,6 +116,6 @@ function partialText(text: string, detail: string): string {
 }
 
 function outcomeDetail(raw: string): string {
-  const text = raw.replace(DETAIL_PREFIX, "").replace(/\s+/gu, " ").trim()
+  const text = oneLine(raw.replace(DETAIL_PREFIX, ""))
   return text.length > FOCUS_OUTCOME_DETAIL_MAX ? `${text.slice(0, FOCUS_OUTCOME_DETAIL_MAX)}…` : text
 }

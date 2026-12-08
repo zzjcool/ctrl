@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { evidenceText, getFocus, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
-import { errorMessage } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
 
@@ -136,10 +136,6 @@ function closedWhy(state: "failed" | "discarded", proposalId: string, reason: st
   return `提案失败: ${reason === "" ? id : reason}`
 }
 
-function oneLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
-}
-
 function closedReason(state: "failed" | "discarded", summary: string): string {
   if (state === "discarded") return ""
   const text = oneLine(typeof summary === "string" ? summary : "")
@@ -158,7 +154,7 @@ function closedNote(state: "failed" | "discarded", reason: string): string {
 }
 
 function clipSummary(text: string): string {
-  const chars = [...text.replace(/\s+/gu, " ").trim()]
+  const chars = [...oneLine(text)]
   return chars.length > FOCUS_EVIDENCE_SUMMARY_CHARS
     ? chars.slice(0, FOCUS_EVIDENCE_SUMMARY_CHARS).join("")
     : chars.join("")

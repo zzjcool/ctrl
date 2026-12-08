@@ -1,4 +1,5 @@
 import type { ToolSpec } from "../engine/types.ts"
+import { oneLine } from "../shared/strings.ts"
 
 export const TOOL_SUMMARY_MAX_CHARS = 120
 
@@ -48,7 +49,7 @@ export function requireToolSummary(name: string): string {
 export function clippedSummary(tool: { name: string; description: string }): string {
   const summary = toolSummaryOf(tool.name)
   if (summary !== undefined) return summary
-  return tool.description.replace(/\s+/gu, " ").trim().slice(0, TOOL_SUMMARY_MAX_CHARS)
+  return oneLine(tool.description, TOOL_SUMMARY_MAX_CHARS)
 }
 
 export function withSummaries(tools: ToolSpec[]): ToolSpec[] {

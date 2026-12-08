@@ -5,6 +5,7 @@ import type { Session } from "../engine/log.ts"
 import { runAgent } from "../engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../engine/types.ts"
 import { errorMessage } from "./events.ts"
+import { oneLine } from "../shared/strings.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
@@ -311,7 +312,7 @@ function listBatchRows(db: DatabaseSync, pending: readonly string[]): string[] {
   for (const id of pending.slice(0, COMPACTION_PENDING_PREVIEW)) {
     const row = getMemory(db, id)
     if (row === undefined) continue
-    const text = row.text.replace(/\s+/gu, " ").trim()
+    const text = oneLine(row.text)
     const clipped = Array.from(text).length > COMPACTION_ROW_CHARS
       ? `${Array.from(text).slice(0, COMPACTION_ROW_CHARS).join("")}…`
       : text
