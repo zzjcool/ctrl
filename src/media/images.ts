@@ -22,7 +22,9 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   "image/webp": "webp",
 }
 
-const MEDIA_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{6}\.(png|jpg|jpeg|webp)$/
+export const SERVABLE_EXTENSIONS: readonly string[] = ["png", "jpg", "jpeg", "webp", "bin", "md"]
+
+const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)
 
 const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
 
