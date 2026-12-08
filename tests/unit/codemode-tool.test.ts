@@ -477,3 +477,84 @@ test("the codemode mode setting offers the two modes and defaults to on", () => 
   assert.deepEqual(spec.options, ["on", "only"])
   assert.equal(spec.fallback(), "on")
 })
+
+test("store and load carry small json between the snippets of one agent", async () => {
+  const seen: string[] = []
+  const store = new Map<string, unknown>()
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)], store })
+  const first = await codemode.execute({ code: 'store("paths", ["a.ts", "b.ts"])\ntext("stored")' }, toolContext())
+  assert.equal(first.ok, true, first.output)
+  assert.deepEqual(store.get("paths"), ["a.ts", "b.ts"])
+  const second = await codemode.execute({ code: 'text(load("paths").join("+"))' }, toolContext())
+  assert.equal(second.ok, true, second.output)
+  assert.equal(second.output, "a.ts+b.ts")
+  const cleared = await codemode.execute({ code: 'store("paths", undefined)\ntext("cleared")' }, toolContext())
+  assert.equal(cleared.ok, true, cleared.output)
+  assert.equal(store.has("paths"), false)
+})
+
+test("a snippet that fails leaves the store as it was", async () => {
+  const store = new Map<string, unknown>([["kept", 1]])
+  const codemode = createCodemodeTool({ tools: [], store })
+  const result = await codemode.execute({ code: 'store("added", 2)\nthrow new Error("boom")' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.equal(store.has("added"), false, "only a successful snippet may write")
+  assert.equal(store.get("kept"), 1)
+})
+
+test("searchTools ranks the callable tools and describeTool returns one schema", async () => {
+  const seen: string[] = []
+  const tools = [stubTool("read", "BODY", seen), stubTool("grep", "HIT", seen)]
+  tools[1] = { ...tools[1], description: "search file contents for a pattern" }
+  const codemode = createCodemodeTool({ tools })
+  const ranked = await codemode.execute(
+    {
+      code:
+        'const hits = await searchTools("search pattern", { limit: 1 })\n' +
+        'text(hits.map((tool) => tool.name).join(","))',
+    },
+    toolContext(),
+  )
+  assert.equal(ranked.ok, true, ranked.output)
+  assert.equal(ranked.output, "grep")
+  const described = await codemode.execute({ code: 'const tool = await describeTool("read")\ntext(tool.name + "|" + typeof tool.parameters)' }, toolContext())
+  assert.equal(described.ok, true, described.output)
+  assert.equal(described.output, "read|object")
+  const missing = await codemode.execute({ code: 'text(String(await describeTool("nothere")))' }, toolContext())
+  assert.equal(missing.ok, true, missing.output)
+  assert.equal(missing.output, "null")
+})
+
+test("the options line bounds the answer, and must be the first line and valid json", async () => {
+  const codemode = createCodemodeTool({ tools: [] })
+  const shaped = await codemode.execute(
+    { code: '// @options: {"max_output_tokens": 250}\ntext("x".repeat(4000))' },
+    toolContext(),
+  )
+  assert.equal(shaped.ok, true, shaped.output)
+  assert.ok(shaped.output.length < 1_400, `the answer must be bounded, got ${shaped.output.length}`)
+  assert.match(shaped.output, /chars omitted/)
+  const late = await codemode.execute({ code: 'text("hi")\n// @options: {"max_output_tokens": 10}' }, toolContext())
+  assert.equal(late.ok, false)
+  assert.match(late.output, /must be the first line/)
+  const broken = await codemode.execute({ code: "// @options: {oops}" }, toolContext())
+  assert.equal(broken.ok, false)
+  assert.match(broken.output, /must hold one JSON object/)
+})
+
+test("the options line can shorten the deadline but never extend it", async () => {
+  const codemode = createCodemodeTool({ tools: [], timeoutMs: 5_000 })
+  const started = Date.now()
+  const result = await codemode.execute({ code: '// @options: {"timeout_ms": 400}\nwhile (true) {}' }, toolContext())
+  const elapsed = Date.now() - started
+  assert.equal(result.ok, false)
+  assert.match(result.output, /timed out/)
+  assert.ok(elapsed < 3_000, `the shortened deadline must hold, took ${elapsed}ms`)
+})
+
+test("a snippet that prints past the output item cap fails instead of flooding the turn", async () => {
+  const codemode = createCodemodeTool({ tools: [] })
+  const result = await codemode.execute({ code: 'for (let index = 0; index < 10_001; index += 1) text("x")' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /output items/)
+})

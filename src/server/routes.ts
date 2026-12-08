@@ -90,7 +90,13 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     },
     devMode: readDevMode(ctx.memory.handle()),
     codemodeMode: readCodemodeMode(),
+    codemodeStore: codemodeStoreOf(ctx),
   })
+}
+
+function codemodeStoreOf(ctx: AppContext): Map<string, unknown> {
+  ctx.codemodeStore ??= new Map()
+  return ctx.codemodeStore
 }
 
 function readCodemodeMode(): "on" | "only" {
