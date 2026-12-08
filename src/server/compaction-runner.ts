@@ -5,6 +5,7 @@ import type { CompactionRunSummary } from "../memory/compaction.ts"
 import { compactionRetryAfter, recordCompactionFailure } from "../memory/compaction-backoff.ts"
 import { claimCompaction, releaseCompactionClaim } from "../memory/compaction-claim.ts"
 import { compactionDue, compactionGateNote } from "../memory/compaction-gate.ts"
+import type { CompactionGateReason } from "../memory/compaction-gate.ts"
 import {
   compactionDispatchAt,
   compactionLastRunAt,
@@ -40,7 +41,8 @@ export interface CompactionRunRequest {
 
 export type CompactionStart =
   | { ok: true; summary: CompactionRunSummary; status: CompactionStatusView }
-  | { ok: false; kind: CompactionStartKind; reason: string; retryAt?: string }
+  | { ok: false; kind: "not-due"; gateReason: CompactionGateReason; reason: string; retryAt?: string }
+  | { ok: false; kind: Exclude<CompactionStartKind, "not-due">; reason: string; retryAt?: string }
 
 const inFlight = new Map<string, Promise<CompactionRunSummary>>()
 
@@ -107,7 +109,13 @@ function gateRefusal(request: CompactionRunRequest, now: Date): CompactionStart 
   })
   if (gate.due) return undefined
   const retry = gate.retryAt
-  return { ok: false, kind: "not-due", reason: compactionGateNote(gate), ...(retry === undefined ? {} : { retryAt: retry }) }
+  return {
+    ok: false,
+    kind: "not-due",
+    gateReason: gate.reason,
+    reason: compactionGateNote(gate),
+    ...(retry === undefined ? {} : { retryAt: retry }),
+  }
 }
 
 function noteEscapedFailure(db: DatabaseSync, now: Date, reason: string, warn: (line: string) => void): void {
