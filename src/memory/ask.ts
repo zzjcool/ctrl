@@ -13,6 +13,7 @@ import {
   QUESTION_TEXT_MAX,
 } from "./questions.ts"
 import type { Question } from "./questions.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export interface AskToolOptions {
   db: DatabaseSync | undefined
@@ -92,7 +93,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
           ...(seq === undefined ? {} : { seq }),
         })
       } catch (error) {
-        return { ok: false, output: `ask_user failed: ${error instanceof Error ? error.message : String(error)}` }
+        return { ok: false, output: `ask_user failed: ${errorMessage(error)}` }
       }
       const opened = focusId === undefined ? openQuestionTicket(db, question) : undefined
       if (opened !== undefined) question = setQuestionFocus(db, question.id, opened.id) ?? question

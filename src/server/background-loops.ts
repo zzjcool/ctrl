@@ -1,4 +1,5 @@
 import { startModelRefresh, stopModelRefresh } from "../settings/remote-models.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export interface BackgroundLoops {
   stop: () => void
@@ -33,7 +34,7 @@ export function startBackgroundLoops(
 
 function fireTick(loop: BackgroundTickLoop): void {
   const warn = (error: unknown) => {
-    process.stderr.write(`ctrl: background tick failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.stderr.write(`ctrl: background tick failed: ${errorMessage(error)}\n`)
   }
   try {
     const running = loop.tick()

@@ -15,6 +15,7 @@ import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnQueue } from "./turn-queue.ts"
 import type { TurnRegistry } from "./turns.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export interface SummaryCache {
   get(key: string): Record<string, unknown> | undefined
@@ -157,9 +158,7 @@ export function intParam(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+export { errorMessage } from "../shared/strings.ts"
 
 export function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status

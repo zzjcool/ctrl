@@ -6,6 +6,7 @@ import {
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const HEARTBEAT_PREFIX = "[ctrl] heartbeat"
 
@@ -407,8 +408,4 @@ function oneLine(text: string): string {
 
 function warn(message: string): void {
   process.stderr.write(`ctrl: ${message}\n`)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

@@ -4,6 +4,10 @@ export function clipChars(text: string, max: number): string {
   return points.length <= limit ? text : points.slice(0, limit).join("")
 }
 
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function clip(text: string, max = 500): string {
   const flat = text.trim()
   return flat.length <= max ? flat : flat.slice(0, max)

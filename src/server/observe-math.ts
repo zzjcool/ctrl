@@ -49,6 +49,4 @@ export function msText(value: number | null): string {
   return formatDuration(value, "scaled")
 }
 
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+export { errorMessage as messageOf } from "../shared/strings.ts"

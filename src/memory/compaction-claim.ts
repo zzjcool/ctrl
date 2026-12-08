@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { deleteMeta, readMeta, writeMeta } from "./db.ts"
 import { isRecord } from "./events.ts"
 import { asInteger, asString, newPrefixedId } from "./values.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const META_COMPACTION_CLAIM = "compaction_claim"
 
@@ -79,7 +80,7 @@ export function claimCompaction(db: DatabaseSync, opts: ClaimCompactionOptions =
     return { ok: true, claim }
   } catch (error) {
     rollbackQuietly(db)
-    return { ok: false, kind: "failed", reason: `could not claim a compaction run: ${errorText(error)}` }
+    return { ok: false, kind: "failed", reason: `could not claim a compaction run: ${errorMessage(error)}` }
   }
 }
 
@@ -106,12 +107,8 @@ function beginImmediate(db: DatabaseSync): string | undefined {
     db.exec("BEGIN IMMEDIATE")
     return undefined
   } catch (error) {
-    return `the memory database is busy: ${errorText(error)}`
+    return `the memory database is busy: ${errorMessage(error)}`
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function rollbackQuietly(db: DatabaseSync): void {

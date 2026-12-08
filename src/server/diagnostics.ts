@@ -15,6 +15,7 @@ import { loopLagSnapshot } from "./loop-lag.ts"
 import type { LoopLagSnapshot } from "./loop-lag.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import type { SlowOpSnapshot } from "../shared/slow-op.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DIAGNOSTICS_DEFAULT_DAYS = 7
 
@@ -312,8 +313,4 @@ function count(value: unknown): number {
 function rate(part: number, total: number): number {
   if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0) return 0
   return Math.round((part / total) * 10_000) / 10_000
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

@@ -12,6 +12,7 @@ import { getIntSetting } from "../settings/settings.ts"
 import { LOG_ID, logPath } from "./agents.ts"
 import { runTurn, stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const WAKE_PREFIX = "[ctrl] worker"
 
@@ -357,8 +358,4 @@ function markNotified(agentHome: string, id: string): boolean {
 
 function warn(message: string): void {
   process.stderr.write(`ctrl: ${message}\n`)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

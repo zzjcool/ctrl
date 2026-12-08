@@ -5,6 +5,7 @@ import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { isNewerVersion, parseVersion, versionTag } from "./version.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_REPO = "zzjcool/ctrl"
 export const UPDATE_API_PATH = "/api/update"
@@ -141,7 +142,7 @@ export async function checkForUpdate(env: NodeJS.ProcessEnv = process.env, fetch
     const release = await fetchLatestRelease(repo, env, fetchImpl)
     return statusFromRelease(layout.version, layout.installed, repo, release)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     return statusFromRelease(layout.version, layout.installed, repo, null, message)
   }
 }

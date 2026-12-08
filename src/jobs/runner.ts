@@ -26,6 +26,7 @@ import {
 } from "./store.ts"
 import type { JobMeta, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_PI_BIN = "pi"
 
@@ -100,10 +101,6 @@ export interface ContinueJobInput {
   message: string
   sessionPath: string
   cwd?: string
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function nonEmpty(value: unknown): string | undefined {

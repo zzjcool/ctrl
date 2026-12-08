@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const CONDITION_CHECKS = ["signal", "file", "http", "command"] as const
 export type ConditionCheck = (typeof CONDITION_CHECKS)[number]
@@ -350,8 +351,4 @@ function mapConditionRow(raw: unknown): ConditionState {
     detail: typeof row.detail === "string" ? row.detail : CONDITION_UNCHECKED,
     checkedAt: typeof row.checked_at === "string" ? row.checked_at : "",
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

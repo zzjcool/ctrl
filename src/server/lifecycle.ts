@@ -1,6 +1,4 @@
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_CLOSE_TIMEOUT_MS = 10_000
 

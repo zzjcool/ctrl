@@ -10,6 +10,7 @@ import type {
   TruncateMode,
 } from "./types.ts"
 import { hasAssertionEvidence, isCountClaim } from "../memory/claims.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
@@ -202,7 +203,7 @@ export async function executeTool(
       ...(result.nested === undefined ? {} : { nested: result.nested }),
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     return { ok: false, output: truncate(message, maxOutputChars) }
   } finally {
     if (timer) clearTimeout(timer)

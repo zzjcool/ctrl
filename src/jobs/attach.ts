@@ -1,5 +1,6 @@
 import { isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
 import type { JobView } from "./store.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_ATTACH_POLL_MS = 2_000
 
@@ -33,10 +34,6 @@ interface Poller {
   timer: NodeJS.Timeout
   ids: string[]
   liveAtAttach: boolean
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function defaultWarn(message: string): void {

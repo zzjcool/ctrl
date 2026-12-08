@@ -118,6 +118,7 @@ import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 import { usageTimeZone } from "./usage-zone.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -864,7 +865,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     })
   } catch (error) {
     process.stderr.write(
-      `ctrl: could not reconcile orphaned jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+      `ctrl: could not reconcile orphaned jobs: ${errorMessage(error)}\n`,
     )
   }
   void ctx.selfEdit.reconcilePending().then(
@@ -878,7 +879,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     (error: unknown) => {
       process.stderr.write(
-        `ctrl: could not reconcile the pending self-edits: ${error instanceof Error ? error.message : String(error)}\n`,
+        `ctrl: could not reconcile the pending self-edits: ${errorMessage(error)}\n`,
       )
     },
   )
@@ -887,7 +888,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     if (pumped.length > 0) process.stderr.write(`ctrl: started ${pumped.length} queued job(s)\n`)
   } catch (error) {
     process.stderr.write(
-      `ctrl: could not start the queued jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+      `ctrl: could not start the queued jobs: ${errorMessage(error)}\n`,
     )
   }
   try {
@@ -917,7 +918,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     }
   } catch (error) {
     process.stderr.write(
-      `ctrl: could not open tickets for the running jobs: ${error instanceof Error ? error.message : String(error)}\n`,
+      `ctrl: could not open tickets for the running jobs: ${errorMessage(error)}\n`,
     )
   }
   bootTrace("context:orphaned-jobs")
@@ -1044,7 +1045,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           writeMeta(db, heartbeatCounterKey(date), String(count))
         } catch (error) {
           process.stderr.write(
-            `ctrl: heartbeat counter not saved: ${error instanceof Error ? error.message : String(error)}\n`,
+            `ctrl: heartbeat counter not saved: ${errorMessage(error)}\n`,
           )
         }
       },
@@ -1323,10 +1324,6 @@ function refLabel(ref: BlockedRef): string {
   return ref.id
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) => T): T {
   const db = memory.handle()
   if (db === undefined) return fallback
@@ -1361,7 +1358,7 @@ function sweepJobs(ctx: AppContext): void {
 }
 
 function warnSweep(label: string, error: unknown): void {
-  process.stderr.write(`ctrl: ${label} failed: ${error instanceof Error ? error.message : String(error)}\n`)
+  process.stderr.write(`ctrl: ${label} failed: ${errorMessage(error)}\n`)
 }
 
 export function createAppServer(config: ServerConfig = {}): { server: Server; ctx: AppContext } {
@@ -1508,7 +1505,7 @@ async function handleRequest(
 
     await serveStatic(request, response, pathname, publicDir)
   } catch (error) {
-    if (!response.headersSent) sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+    if (!response.headersSent) sendJson(response, 500, { error: errorMessage(error) })
     else if (!response.writableEnded) response.end()
   }
 }

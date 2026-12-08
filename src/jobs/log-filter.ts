@@ -4,6 +4,7 @@ import { futimesSync } from "node:fs"
 import path from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { fileURLToPath } from "node:url"
+import { errorMessage } from "../shared/strings.ts"
 
 export const LOG_FILTER_MODULE = fileURLToPath(new URL(import.meta.url))
 
@@ -172,7 +173,7 @@ function main(): void {
   try {
     child = spawn(binary, args, { stdio: ["ignore", "pipe", "inherit"] })
   } catch (error) {
-    note(`ctrl: could not start ${binary}: ${error instanceof Error ? error.message : String(error)}`)
+    note(`ctrl: could not start ${binary}: ${errorMessage(error)}`)
     finish(127, null)
     return
   }

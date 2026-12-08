@@ -3,6 +3,7 @@ import { isTurnPhase, TURN_PHASES } from "../shared/turn-phase.ts"
 import type { TurnPhase } from "../shared/turn-phase.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 import type { TurnUsage } from "../engine/turn-usage.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export { isTurnPhase, TURN_PHASES }
 export type { TurnPhase }
@@ -220,8 +221,4 @@ export function createAbortableLlm(base: LlmClient, signal: AbortSignal): LlmCli
           },
         }),
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

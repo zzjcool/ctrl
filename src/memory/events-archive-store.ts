@@ -22,6 +22,7 @@ import {
   writeMemoryArchiveWatermark,
 } from "./events-archive.ts"
 import { DEFAULT_SEARCH_LIMIT, chunkRowid, eventBody, eventChunks, type MemoryHit, type MemoryIndex } from "./index.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export const EVENTS_STORE_FILENAME = "store.sqlite"
 
@@ -227,7 +228,7 @@ export function applyEventsArchive(request: EventsArchiveRequest): EventsArchive
     report.ftRows = removed.chunks
     return { ...report, ok: true, dryRun: false }
   } catch (error) {
-    return { ...report, ok: false, dryRun: false, error: error instanceof Error ? error.message : String(error) }
+    return { ...report, ok: false, dryRun: false, error: errorMessage(error) }
   } finally {
     if (request.store === undefined) open?.close()
     if (request.memory === undefined) memory?.close()
@@ -331,7 +332,7 @@ export function restoreEvents(agentHome: string, archiveName: string): RestoreRe
     }
     return { ...report, ok: true }
   } catch (error) {
-    return { ...report, ok: false, error: error instanceof Error ? error.message : String(error) }
+    return { ...report, ok: false, error: errorMessage(error) }
   }
 }
 

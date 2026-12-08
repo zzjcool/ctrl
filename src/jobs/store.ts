@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { getIntSetting } from "../settings/settings.ts"
-import { utcStamp } from "../shared/strings.ts"
+import { errorMessage, utcStamp } from "../shared/strings.ts"
 import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
@@ -276,7 +276,7 @@ export function recordDelegateWorktree(agentHome: string, id: string, worktree: 
   try {
     updateJobMeta(agentHome, id, { worktree })
   } catch (error) {
-    return [`could not record the worktree in the job meta: ${error instanceof Error ? error.message : String(error)}`]
+    return [`could not record the worktree in the job meta: ${errorMessage(error)}`]
   }
   return []
 }
@@ -296,7 +296,7 @@ export function recordDelegateRefs(agentHome: string, id: string, refs: Delegate
   try {
     updateJobMeta(agentHome, id, patch)
   } catch (error) {
-    return [`could not record the worktree refs in the job meta: ${error instanceof Error ? error.message : String(error)}`]
+    return [`could not record the worktree refs in the job meta: ${errorMessage(error)}`]
   }
   return []
 }

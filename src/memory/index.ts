@@ -11,7 +11,7 @@ import {
 import { memoryArchiveWatermark } from "./events-archive.ts"
 import { timed } from "../shared/slow-op.ts"
 import { asInteger, asNumber, asString } from "./values.ts"
-import { clampLimit as clampLimitTo, clipChars } from "../shared/strings.ts"
+import { clampLimit as clampLimitTo, clipChars, errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8
 
@@ -861,8 +861,4 @@ export function clampLimit(value: unknown): number {
 function normaliseBefore(value: unknown): number | undefined {
   const parsed = asNumber(value)
   return parsed !== undefined && parsed >= 0 ? Math.trunc(parsed) : undefined
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
