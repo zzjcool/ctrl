@@ -3,6 +3,7 @@ import { chipToneOf } from "./chip.js"
 import { API, PROPOSALS_API, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { createOverlay } from "./overlay.js"
 import { createProposalTimeline } from "./proposal-timeline.js"
+import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime, numberOf } from "./time-format.js"
 import { el, oneLine } from "./web-utils.js"
@@ -52,12 +53,52 @@ export function wireProposalDrawer(deps) {
   })
 }
 
+const PROPOSAL_SKELETON_TASK_LINES = 2
+
+const PROPOSAL_SKELETON_META_ROWS = 5
+
+const PROPOSAL_SKELETON_DIFF_LINES = 6
+
+const PROPOSAL_LOADING_LABEL = "正在读提案"
+
+function proposalTestsSkeleton() {
+  const box = el("section", "proposal-tests")
+  box.appendChild(el("h3", "proposal-sub", "tests"))
+  for (const key of proposalTestKeys) {
+    const row = el("div", "proposal-test")
+    row.appendChild(skeletonBox(1))
+    box.appendChild(row)
+  }
+  return box
+}
+
+function proposalDiffSkeleton() {
+  const box = el("section", "proposal-diff-wrap")
+  box.appendChild(el("h3", "proposal-sub", "diff"))
+  const pre = el("pre", "proposal-diff")
+  pre.appendChild(skeletonBox(PROPOSAL_SKELETON_DIFF_LINES))
+  box.appendChild(pre)
+  return box
+}
+
+function proposalDetailSkeleton() {
+  const taskBox = el("p", "proposal-task-full")
+  for (let index = 0; index < PROPOSAL_SKELETON_TASK_LINES; index += 1) taskBox.appendChild(skeletonLine())
+  const metaBox = el("div", "proposal-meta")
+  metaBox.appendChild(skeletonBox(PROPOSAL_SKELETON_META_ROWS))
+  return [taskBox, metaBox, proposalTestsSkeleton(), proposalDiffSkeleton(), el("span", "skeleton-label", PROPOSAL_LOADING_LABEL)]
+}
+
 function renderProposalBody(proposal) {
-  els.proposalBody.textContent = ""
+  els.proposalBody.replaceChildren()
   if (!proposal) {
-    const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : "加载中…"
+    const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : ""
     const line = el("p", "proposal-hint", note)
     if (state.proposalDetailError) line.setAttribute("role", "alert")
+    if (note === "") {
+      els.proposalBody.append(...proposalDetailSkeleton())
+      return
+    }
     els.proposalBody.appendChild(line)
     return
   }

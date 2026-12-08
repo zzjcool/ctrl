@@ -1,6 +1,7 @@
 import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
 import { HEALTH_API, PROPOSAL_HEALTH_MAX_TRIES, PROPOSAL_RESTART_MS, ROLLBACK_API, TIMELINE_API } from "./constants.js"
+import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime } from "./time-format.js"
 import { el } from "./web-utils.js"
@@ -64,13 +65,40 @@ function rollbackButton(entry, deps) {
   return button
 }
 
+const TIMELINE_SKELETON_CARDS = 4
+
+const TIMELINE_SKELETON_BARS = 3
+
+const TIMELINE_LOADING_LABEL = "正在读取时间线"
+
+function timelineSkeletonHead() {
+  const box = el("div", "timeline-head is-skeleton")
+  box.appendChild(skeletonBox(TIMELINE_SKELETON_BARS))
+  return box
+}
+
+function timelineSkeletonCard() {
+  const card = el("article", "timeline-card is-skeleton")
+  const subject = el("p", "timeline-subject")
+  subject.appendChild(skeletonLine())
+  card.append(subject, skeletonBox(TIMELINE_SKELETON_BARS))
+  return card
+}
+
+function timelineSkeleton() {
+  const nodes = [timelineSkeletonHead()]
+  for (let index = 0; index < TIMELINE_SKELETON_CARDS; index += 1) nodes.push(timelineSkeletonCard())
+  nodes.push(el("span", "skeleton-label", TIMELINE_LOADING_LABEL))
+  return nodes
+}
+
 function renderTimeline(deps) {
   if (!els.proposalTimeline) return
-  els.proposalTimeline.textContent = ""
+  els.proposalTimeline.replaceChildren()
   if (state.timeline) els.proposalTimeline.appendChild(timelineSummary(state.timeline))
   if (state.rollbackNote) els.proposalTimeline.appendChild(el("p", "timeline-note", state.rollbackNote))
   if (state.timelineBusy && !state.timeline) {
-    els.proposalTimeline.appendChild(el("p", "timeline-note", "加载中…"))
+    els.proposalTimeline.append(...timelineSkeleton())
     return
   }
   if (state.timelineError) {
