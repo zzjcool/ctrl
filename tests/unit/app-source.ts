@@ -39,3 +39,10 @@ export function moduleSlice(name: string, marker: string, until: string): string
 export function webModuleSource(name: string): string {
   return moduleText(name).replace(/^export /gm, "")
 }
+
+export function composerHintText(): string {
+  const html = readFileSync(path.join(webDir, "index.html"), "utf8")
+  const text = /<span class="composer-hint"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1]
+  if (text === undefined) throw new Error("index.html is missing .composer-hint")
+  return text
+}
