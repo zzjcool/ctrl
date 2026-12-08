@@ -11,12 +11,14 @@ import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createOverlay, escapeTaken } from "./overlay.js"
 import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
-import { StreamClient, STREAM_TOPICS } from "./stream.js"
+import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
+import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
-import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
+import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
+import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
@@ -41,7 +43,9 @@ import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
 
 connectAuthLock({ lockForAuth, unlockForAuth })
+wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
+wireTimeline({ appendEvents, prependEvents, updateLoadEarlier, updateHead })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
@@ -115,43 +119,6 @@ const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓�
 try {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
 } catch {}
-
-function mountBootSkeleton() {
-  const host = els.timeline ? els.timeline.parentElement : null
-  if (!host || host.querySelector(".boot-skeleton")) return
-  const box = el("div", "boot-skeleton")
-  const rows = el("div", "boot-skeleton-rows")
-  for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
-  box.appendChild(rows)
-  box.appendChild(el("span", "skeleton-label", "正在读取会话"))
-  host.insertBefore(box, els.timeline.nextSibling)
-  fillBootRows(rows, els.timeline.clientHeight)
-}
-
-function clearBootSkeleton() {
-  const host = els.timeline ? els.timeline.parentElement : null
-  const box = host ? host.querySelector(".boot-skeleton") : null
-  if (box) box.remove()
-}
-
-function lockForAuth() {
-  state.auth.required = true
-  state.auth.authenticated = false
-  if (state.auth.locked) {
-    renderAuth()
-    return
-  }
-  state.auth.locked = true
-  window.clearTimeout(pollTimer)
-  stopStream()
-  renderAuth()
-}
-
-function unlockForAuth() {
-  state.auth.locked = false
-  state.auth.authenticated = true
-  renderAuth()
-}
 
 function pickName(data) {
   if (typeof data?.agent === "string" && data.agent.trim()) return data.agent.trim()
@@ -1913,154 +1880,7 @@ async function stopWork() {
   }
 }
 
-async function loadTail({ scroll = true } = {}) {
-  try {
-    const data = await api(`/events?tail=${TAIL}&view=conversation`)
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    appendEvents(events)
-    if (scroll && state.stickToBottom) scrollToBottom()
-  } catch (error) {
-    toast(`历史加载失败：${messageOf(error)}`)
-  }
-  if (state.oldest === null) state.since = Math.max(state.since, state.eventCount)
-}
-
-async function loadEarlier() {
-  if (state.loadingEarlier || state.oldest === null || state.oldest <= 0) return
-  const before = state.oldest
-  state.loadingEarlier = true
-  updateLoadEarlier()
-  const offset = els.timeline.scrollHeight - els.timeline.scrollTop
-  try {
-    const data = await api(`/events?before=${before}&tail=${TAIL}&view=conversation`)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
-    if (!events.length) state.exhausted = true
-    else prependEvents(events)
-    if (state.oldest === null || state.oldest >= before) state.exhausted = true
-    els.timeline.scrollTop = els.timeline.scrollHeight - offset
-  } catch (error) {
-    toast(`加载更早失败：${messageOf(error)}`)
-  } finally {
-    state.loadingEarlier = false
-    updateLoadEarlier()
-    updateHead()
-  }
-}
-
 let pollTimer = 0
-
-let streamClient = null
-
-const STREAM_SAFETY_MS = 15_000
-
-function streamLive() {
-  return state.streamLive === true
-}
-
-function applyStreamDelta(data) {
-  if (!data || typeof data.text !== "string") return
-  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
-  const reset = data.reset === true
-  if (data.kind === "thinking") {
-    const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
-    state.turn = { ...base, running: true, thinking: prior + data.text }
-  } else {
-    const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
-    state.turn = { ...base, running: true, partial: prior + data.text }
-    if (reset && data.text === "") partialHold.hold()
-    else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
-  }
-  syncPartial()
-  syncThinking()
-  updateHead()
-  updateComposer()
-}
-
-function applyStreamTurn(data) {
-  const turn = data && typeof data.turn === "object" && data.turn ? data.turn : null
-  if (!turn) return
-  const wasRunning = Boolean(state.turn && state.turn.running)
-  applyTurn(turn)
-  if (wasRunning && !(state.turn && state.turn.running) && state.partialEl) partialHold.hold()
-  syncRunPanel()
-  updateHead()
-  updateComposer()
-  if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
-}
-
-function streamPayload(frame) {
-  const parsed = frame ? frame.data : null
-  if (!parsed || typeof parsed !== "object") return parsed
-  if (parsed.topic !== frame.topic) return parsed
-  return Object.prototype.hasOwnProperty.call(parsed, "data") ? parsed.data : parsed
-}
-
-function applyStreamFrame(frame) {
-  if (!frame || typeof frame.topic !== "string") return
-  if (!STREAM_TOPICS.includes(frame.topic)) return
-  const payload = streamPayload(frame)
-  if (frame.topic === "turn.delta") {
-    applyStreamDelta(payload)
-    return
-  }
-  if (frame.topic === "turn.state") {
-    const wasRunning = Boolean(state.turn && state.turn.running)
-    applyStreamTurn(payload)
-    if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
-    return
-  }
-  if (frame.topic === "preview.show") {
-    const file = payload && typeof payload.path === "string" ? payload.path : ""
-    if (file !== "") openPreview(file, null)
-    return
-  }
-  schedulePoll(POLL_CATCHUP_MS, true)
-}
-
-function setStreamLive(live) {
-  const next = live === true
-  const changed = streamLive() !== next
-  state.streamLive = next
-  if (!changed) return
-  setConnected(next || state.errors === 0)
-  schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
-}
-
-let streamTried = false
-
-function startStream() {
-  if (streamClient) return streamClient
-  if (streamTried) return null
-  streamTried = true
-  if (typeof window === "undefined" || typeof window.EventSource !== "function") {
-    state.streamLive = false
-    return null
-  }
-  streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
-  streamClient.open()
-  document.addEventListener("visibilitychange", syncStreamVisibility)
-  return streamClient
-}
-
-function stopStream() {
-  if (streamClient) streamClient.close()
-  streamClient = null
-  state.streamLive = false
-}
-
-function syncStreamVisibility() {
-  if (!streamClient) return
-  if (document.visibilityState === "hidden") {
-    streamClient.suspend()
-    return
-  }
-  streamClient.resume()
-  schedulePoll(POLL_CATCHUP_MS, true)
-}
 
 function trimTimeline(limit = TIMELINE_WINDOW) {
   const outcome = pruneTimeline(state, limit)
@@ -2482,6 +2302,8 @@ async function boot() {
 }
 
 void boot()
+
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll })
 
 function backToFocus() {
   const pill = document.getElementById("job-drawer-focus")

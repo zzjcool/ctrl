@@ -1,3 +1,5 @@
+import { POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS } from "./constants.js"
+
 export const STREAM_URL = "/api/stream"
 
 export const STREAM_RETRY_BASE_MS = 900
@@ -158,4 +160,145 @@ export class StreamClient {
       source.close()
     } catch {}
   }
+}
+
+let state = { streamLive: false, turn: null, errors: 0 }
+
+let partialHold = { hold: () => {}, release: () => true }
+
+let syncPartial = () => {}
+
+let syncThinking = () => {}
+
+let updateHead = () => {}
+
+let updateComposer = () => {}
+
+let applyTurn = () => {}
+
+let flushQueue = () => {}
+
+let clearPartial = () => {}
+
+let schedulePoll = () => {}
+
+let setConnected = () => {}
+
+let syncRunPanel = () => {}
+
+let openPreview = () => {}
+
+let streamClient = null
+
+const STREAM_SAFETY_MS = 15_000
+
+function streamLive() {
+  return state.streamLive === true
+}
+
+function applyStreamDelta(data) {
+  if (!data || typeof data.text !== "string") return
+  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+  const reset = data.reset === true
+  if (data.kind === "thinking") {
+    const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
+    state.turn = { ...base, running: true, thinking: prior + data.text }
+  } else {
+    const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
+    state.turn = { ...base, running: true, partial: prior + data.text }
+    if (reset && data.text === "") partialHold.hold()
+    else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
+  }
+  syncPartial()
+  syncThinking()
+  updateHead()
+  updateComposer()
+}
+
+function applyStreamTurn(data) {
+  const turn = data && typeof data.turn === "object" && data.turn ? data.turn : null
+  if (!turn) return
+  const wasRunning = Boolean(state.turn && state.turn.running)
+  applyTurn(turn)
+  if (wasRunning && !(state.turn && state.turn.running) && state.partialEl) partialHold.hold()
+  syncRunPanel()
+  updateHead()
+  updateComposer()
+  if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
+}
+
+function streamPayload(frame) {
+  const parsed = frame ? frame.data : null
+  if (!parsed || typeof parsed !== "object") return parsed
+  if (parsed.topic !== frame.topic) return parsed
+  return Object.prototype.hasOwnProperty.call(parsed, "data") ? parsed.data : parsed
+}
+
+function applyStreamFrame(frame) {
+  if (!frame || typeof frame.topic !== "string") return
+  if (!STREAM_TOPICS.includes(frame.topic)) return
+  const payload = streamPayload(frame)
+  if (frame.topic === "turn.delta") {
+    applyStreamDelta(payload)
+    return
+  }
+  if (frame.topic === "turn.state") {
+    const wasRunning = Boolean(state.turn && state.turn.running)
+    applyStreamTurn(payload)
+    if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
+    return
+  }
+  if (frame.topic === "preview.show") {
+    const file = payload && typeof payload.path === "string" ? payload.path : ""
+    if (file !== "") openPreview(file, null)
+    return
+  }
+  schedulePoll(POLL_CATCHUP_MS, true)
+}
+
+function setStreamLive(live) {
+  const next = live === true
+  const changed = streamLive() !== next
+  state.streamLive = next
+  if (!changed) return
+  setConnected(next || state.errors === 0)
+  schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
+}
+
+let streamTried = false
+
+function startStream() {
+  if (streamClient) return streamClient
+  if (streamTried) return null
+  streamTried = true
+  if (typeof window === "undefined" || typeof window.EventSource !== "function") {
+    state.streamLive = false
+    return null
+  }
+  streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
+  streamClient.open()
+  document.addEventListener("visibilitychange", syncStreamVisibility)
+  return streamClient
+}
+
+function stopStream() {
+  if (streamClient) streamClient.close()
+  streamClient = null
+  state.streamLive = false
+}
+
+function syncStreamVisibility() {
+  if (!streamClient) return
+  if (document.visibilityState === "hidden") {
+    streamClient.suspend()
+    return
+  }
+  streamClient.resume()
+  schedulePoll(POLL_CATCHUP_MS, true)
+}
+
+export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
+
+export function wireStream(deps) {
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll } = deps)
 }
