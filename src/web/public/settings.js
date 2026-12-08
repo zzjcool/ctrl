@@ -449,6 +449,76 @@ function settingsScrollRestore(anchors) {
   for (const anchor of anchors) anchor[0].scrollTop = anchor[1]
 }
 
+const SETTING_FOCUS_ROLES = [
+  ["setting-input", "control"],
+  ["btn-setting-save", "save"],
+  ["btn-setting-reset", "reset"],
+  ["setting-more", "help"],
+]
+
+function settingsFocusScope(node) {
+  let current = node
+  while (current && current !== document.body) {
+    if (current === els.settingsBody) return "body"
+    if (els.settingsTools && current === els.settingsTools) return "tools"
+    current = current.parentElement
+  }
+  return ""
+}
+
+function settingsFocusKey() {
+  const active = typeof document === "undefined" ? null : document.activeElement
+  if (!active || typeof active.closest !== "function") return null
+  const scope = settingsFocusScope(active)
+  if (scope === "tools") return active.closest(".settings-advanced") ? { scope: "tools" } : null
+  if (scope !== "body") return null
+  if (active.closest(".settings-group-fold")) {
+    const group = active.closest(".settings-group")
+    return group && group.dataset.block !== undefined ? { scope: "fold", key: group.dataset.block } : null
+  }
+  for (const entry of SETTING_FOCUS_ROLES) {
+    if (!active.closest(`.${entry[0]}`)) continue
+    const row = active.closest(".setting-row")
+    return row && row.dataset.key ? { scope: "row", key: row.dataset.key, role: entry[1] } : null
+  }
+  return null
+}
+
+function settingsFocusShown(node) {
+  let current = node
+  while (current && current !== els.settingsBody) {
+    if (current.hidden === true) return false
+    current = current.parentElement
+  }
+  return true
+}
+
+function settingsFocusNode(key) {
+  const body = els.settingsBody
+  if (!body) return null
+  if (key.scope === "tools") return (els.settingsTools ?? body).querySelector(".settings-advanced")
+  if (key.scope === "fold") {
+    for (const group of body.querySelectorAll(".settings-group")) {
+      if (group.dataset.block === key.key) return group.querySelector(".settings-group-fold")
+    }
+    return null
+  }
+  const role = SETTING_FOCUS_ROLES.find((entry) => entry[1] === key.role)
+  if (!role) return null
+  for (const row of body.querySelectorAll(".setting-row")) {
+    if (row.dataset.key !== key.key) continue
+    return row.querySelector(`.${role[0]}`)
+  }
+  return null
+}
+
+function settingsFocusRestore(key) {
+  if (!key) return
+  const node = settingsFocusNode(key)
+  if (!node || !settingsFocusShown(node)) return
+  node.focus()
+}
+
 const SETTING_SKELETON_GROUPS = 2
 
 const SETTING_SKELETON_ROWS = 4
@@ -494,6 +564,7 @@ function renderSettings() {
   const body = els.settingsBody
   if (!body) return
   const anchors = settingsScrollAnchors()
+  const focusKey = settingsFocusKey()
   const tools = els.settingsTools ?? body
   settingsHelpRows = []
   settingsHelpBind(body)
@@ -524,6 +595,7 @@ function renderSettings() {
   else if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
   settingsApplyTier()
   settingsScrollRestore(anchors)
+  settingsFocusRestore(focusKey)
 }
 
 async function loadSettings() {
