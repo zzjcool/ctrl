@@ -13,9 +13,9 @@ import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
-import { createProposalTimeline } from "./proposal-timeline.js"
+import { applyProposal, closeProposalDrawer, discardProposal, openProposalDrawer, openTimelineDrawer, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
+import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
@@ -28,7 +28,7 @@ import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./merma
 import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
-import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
+import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
@@ -906,255 +906,22 @@ function proposalTestEl(key, result) {
   return box
 }
 
-function renderProposalBody(proposal) {
-  els.proposalBody.textContent = ""
-  if (!proposal) {
-    const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : "加载中…"
-    const line = el("p", "proposal-hint", note)
-    if (state.proposalDetailError) line.setAttribute("role", "alert")
-    els.proposalBody.appendChild(line)
-    return
-  }
-
-  els.proposalBody.appendChild(el("p", "proposal-task-full", proposal.task || "（没写任务）"))
-
-  const meta = el("div", "proposal-meta")
-  meta.appendChild(proposalMetaRow("branch", proposal.branch || "—"))
-  meta.appendChild(proposalMetaRow("base", proposal.base || "—"))
-  meta.appendChild(proposalMetaRow("created", proposal.createdAt ? absoluteTime(proposal.createdAt) : "—"))
-  if (proposal.reason) meta.appendChild(proposalMetaRow("reason", proposalReasonText(proposal.reason) || proposal.reason))
-  if (proposal.reason === "manual") meta.appendChild(proposalMetaRow("next", PROPOSAL_MANUAL_NEXT))
-  if (proposal.endedAt) meta.appendChild(proposalMetaRow("ended", absoluteTime(proposal.endedAt)))
-  if (proposal.summary) meta.appendChild(proposalMetaRow("summary", proposal.summary))
-  els.proposalBody.appendChild(meta)
-
-  const tests = el("section", "proposal-tests")
-  tests.appendChild(el("h3", "proposal-sub", "tests"))
-  for (const key of PROPOSAL_TEST_KEYS) tests.appendChild(proposalTestEl(key, proposal.tests[key]))
-  els.proposalBody.appendChild(tests)
-
-  const diffBox = el("section", "proposal-diff-wrap")
-  diffBox.appendChild(el("h3", "proposal-sub", "diff"))
-  const clip = clipLines(state.proposalDiff, PROPOSAL_DIFF_MAX_LINES)
-  diffBox.appendChild(el("pre", "proposal-diff", clip.text.trim() ? clip.text : "（没有 diff）"))
-  if (clip.truncated > 0) {
-    diffBox.appendChild(
-      el("p", "proposal-cut", `diff 太长，只显示前 ${PROPOSAL_DIFF_MAX_LINES} 行（还有 ${clip.truncated} 行没显示）`),
-    )
-  }
-  els.proposalBody.appendChild(diffBox)
-}
-
-function syncProposalFoot() {
-  const proposal = currentProposal()
-  const restarting = state.proposalApplyState === "restarting"
-  const applied = state.proposalApplyState === "applied"
-  const busy = state.proposalBusy
-  const canApply = proposalCanApply(proposal)
-
-  els.proposalApply.disabled = !canApply || busy || restarting || applied
-  els.proposalApply.textContent = restarting ? "重启中…" : applied ? "已应用" : busy ? "应用中…" : "应用"
-  els.proposalApply.title = proposalApplyTitle(proposal)
-
-  const canDiscard = Boolean(proposal) && proposal.status === "open" && !busy && !restarting
-  els.proposalDiscard.disabled = !canDiscard
-  els.proposalDiscard.title = canDiscard ? "删掉这条提案的分支，代码不合进来" : "只有 open 的提案能丢弃"
-
-  els.proposalNote.textContent = state.proposalNote
-  els.proposalBadge.textContent = proposal ? proposal.status || "…" : "…"
-  els.proposalBadge.dataset.chip = chipToneOf(proposal && proposal.status ? proposal.status : "unknown")
-}
-
-function renderProposalDrawer() {
-  const proposal = currentProposal()
-  const timeline = state.proposalView === "timeline"
-  els.proposalTitle.textContent = timeline ? "进化时间线" : proposal ? `提案 ${proposal.id}` : "提案"
-  if (timeline) {
-    proposalTimeline.renderTimeline()
-    return
-  }
-  renderProposalBody(proposal)
-  syncProposalFoot()
-}
-
-async function loadProposalDetail(id) {
-  try {
-    const data = await request(`${PROPOSALS_API}/${encodeURIComponent(id)}`)
-    if (state.proposalDetailId !== id) return false
-    const detail = data && data.proposal ? readProposal(data.proposal) : null
-    state.proposalDetail = detail
-    state.proposalDiff = data && typeof data.diff === "string" ? data.diff : ""
-    state.proposalDetailError = ""
-  } catch (error) {
-    if (state.proposalDetailId !== id) return false
-    state.proposalDetailError = messageOf(error)
-  }
-  renderProposalDrawer()
-  return true
-}
-
-let proposalDrawerOverlay = null
-
-function proposalDrawer() {
-  if (proposalDrawerOverlay !== null) return proposalDrawerOverlay
-  proposalDrawerOverlay = createOverlay({ surface: () => els.proposalDrawer })
-  return proposalDrawerOverlay
-}
-
-function openProposalDrawer(id) {
-  if (!id) return
-  if (state.drawerOpen) closeDrawer()
-  state.proposalDrawerOpen = true
-  state.proposalDetailId = id
-  state.proposalDetail = null
-  state.proposalDiff = ""
-  state.proposalDetailError = ""
-  state.proposalApplyState = ""
-  state.proposalNote = ""
-  state.proposalView = "detail"
-  proposalViewSelected("detail")
-  proposalTimeline.stopHealthWatch()
-  proposalDrawer().open()
-  renderProposalDrawer()
-  void loadProposalDetail(id)
-}
-
-function openTimelineDrawer() {
-  if (state.drawerOpen) closeDrawer()
-  state.proposalDrawerOpen = true
-  state.proposalDetailId = ""
-  state.proposalDetail = null
-  state.proposalDiff = ""
-  state.proposalDetailError = ""
-  state.proposalApplyState = ""
-  state.proposalNote = ""
-  state.proposalView = "timeline"
-  state.rollbackArmed = ""
-  proposalViewSelected("timeline")
-  proposalTimeline.stopHealthWatch()
-  proposalDrawer().open()
-  renderProposalDrawer()
-  void proposalTimeline.loadTimeline()
-}
-
-function proposalViewSelected(view) {
-  const timeline = view === "timeline"
-  state.proposalView = timeline ? "timeline" : "detail"
-  if (els.proposalDrawer) els.proposalDrawer.classList.toggle("is-timeline", timeline)
-  if (els.proposalViewDetail) els.proposalViewDetail.setAttribute("aria-selected", timeline ? "false" : "true")
-  if (els.proposalViewTimeline) els.proposalViewTimeline.setAttribute("aria-selected", timeline ? "true" : "false")
-  if (els.proposalTimeline) els.proposalTimeline.hidden = !timeline
-  if (els.proposalBody) els.proposalBody.hidden = timeline
-}
-
-function setProposalView(view) {
-  proposalViewSelected(view)
-  if (view === "timeline") {
-    renderProposalDrawer()
-    void proposalTimeline.loadTimeline()
-    return
-  }
-  renderProposalDrawer()
-  if (state.proposalDetailId) void loadProposalDetail(state.proposalDetailId)
-}
-
-function closeProposalDrawer() {
-  state.proposalDrawerOpen = false
-  state.proposalDetailId = ""
-  state.proposalDetail = null
-  state.proposalDiff = ""
-  state.proposalDetailError = ""
-  state.proposalApplyState = ""
-  state.proposalNote = ""
-  state.proposalView = "detail"
-  state.rollbackArmed = ""
-  proposalViewSelected("detail")
-  proposalTimeline.stopHealthWatch()
-  proposalDrawer().close()
-}
-
-const proposalTimeline = createProposalTimeline({
-  proposalTestKeys: PROPOSAL_TEST_KEYS,
+wireProposalDrawer({
+  currentProposal,
+  proposalCanApply,
+  proposalApplyTitle,
+  proposalMetaRow,
+  proposalTestEl,
+  proposalReasonText,
+  readProposal,
   proposalTestState,
   proposalStateText,
-  syncProposalFoot,
+  clipLines,
   refreshProposals,
-  loadProposalDetail,
-  restartWait: () => readRestartWait(),
-  idleRestartWait: () => IDLE_RESTART_WAIT,
+  closeDrawer,
+  proposalTestKeys: PROPOSAL_TEST_KEYS,
+  proposalManualNext: PROPOSAL_MANUAL_NEXT,
 })
-
-const IDLE_RESTART_WAIT = { pending: false, note: "" }
-
-async function readRestartWait() {
-  try {
-    return restartWaitOf(await request(API))
-  } catch {
-    return IDLE_RESTART_WAIT
-  }
-}
-
-function restartWaitOf(data) {
-  if (!data || data.restartPending !== true) return IDLE_RESTART_WAIT
-  const deferred = data.restartDeferred
-  const count = numberOf(deferred && deferred.count)
-  const max = numberOf(deferred && deferred.max)
-  if (count === null || max === null) return { pending: true, note: "" }
-  return { pending: true, note: `重启推迟 ${count}/${max} · 等正在跑的任务结束` }
-}
-
-async function applyProposal(id) {
-  if (!id || state.proposalBusy) return
-  const proposal = currentProposal()
-  if (!proposalCanApply(proposal)) return
-  state.proposalBusy = true
-  state.proposalNote = "正在应用…"
-  syncProposalFoot()
-  try {
-    const data = await request(`${PROPOSALS_API}/${encodeURIComponent(id)}/apply`, { method: "POST", body: {}, timeoutMs: LONG_REQUEST_MS })
-    if (data && data.applied === false) throw new Error("后端没有应用成功")
-    state.proposalNote = "服务正在重启"
-    if (data && data.restarting === false) {
-      state.proposalApplyState = "applied"
-      state.proposalNote = "已应用"
-      void refreshProposals()
-    } else {
-      state.proposalApplyState = "restarting"
-      proposalTimeline.scheduleHealthWatch(1)
-    }
-  } catch (error) {
-    state.proposalApplyState = ""
-    state.proposalNote = ""
-    toast(`应用失败：${messageOf(error)}`)
-  } finally {
-    state.proposalBusy = false
-    syncProposalFoot()
-  }
-}
-
-async function discardProposal(id) {
-  if (!id || state.proposalBusy) return
-  const proposal = currentProposal()
-  if (!proposal || proposal.status !== "open") return
-  const preview = oneLine(proposal.task).slice(0, 80) || id
-  if (!window.confirm(`丢弃这条提案？\n\n${preview}\n\n它对应的分支会被删掉，代码不会合进来。`)) return
-  state.proposalBusy = true
-  syncProposalFoot()
-  try {
-    const data = await request(`${PROPOSALS_API}/${encodeURIComponent(id)}/discard`, { method: "POST", body: {} })
-    const updated = data && data.proposal ? readProposal(data.proposal) : null
-    if (updated && state.proposalDetailId === id) state.proposalDetail = updated
-    state.proposalNote = "已丢弃"
-    state.proposalApplyState = ""
-  } catch (error) {
-    toast(`丢弃失败：${messageOf(error)}`)
-  } finally {
-    state.proposalBusy = false
-    void refreshProposals()
-    if (state.proposalDetailId === id && state.proposalDrawerOpen) void loadProposalDetail(id)
-    syncProposalFoot()
-  }
-}
 
 let memoryDrawerOverlay = null
 

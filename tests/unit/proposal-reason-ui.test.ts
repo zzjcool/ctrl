@@ -139,7 +139,7 @@ test("the drawer grows a next-step row only when the reason is manual", () => {
   const metaBlock = sliceFrom('const meta = el("div", "proposal-meta")', "els.proposalBody.appendChild(meta)")
   const rowsFor = new Function(
     "proposal",
-    `${constants}\n${label}\nconst rows = []\nconst el = () => ({ appendChild: (row) => rows.push(row) })\nconst proposalMetaRow = (key, value) => ({ key, value })\nconst absoluteTime = () => "2026-01-01T00:00:00Z"\n${metaBlock}\nreturn rows`,
+    `${constants}\n${label}\nconst rows = []\nconst el = () => ({ appendChild: (row) => rows.push(row) })\nconst proposalMetaRow = (key, value) => ({ key, value })\nconst absoluteTime = () => "2026-01-01T00:00:00Z"\nconst proposalManualNext = PROPOSAL_MANUAL_NEXT\n${metaBlock}\nreturn rows`,
   ) as (proposal: Record<string, unknown>) => { key: string; value: string }[]
 
   const manual = rowsFor({ branch: "self/x", base: "main", createdAt: 1, reason: "manual" })

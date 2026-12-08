@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
-const app = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
+const proposalDrawer = readFileSync(path.join(repoRoot, "src/web/public/proposal-drawer.js"), "utf8")
 const proposalTimeline = readFileSync(path.join(repoRoot, "src/web/public/proposal-timeline.js"), "utf8")
 
 function tags(className: string): string[] {
@@ -33,7 +33,10 @@ test("the toast host stays the polite live region", () => {
 })
 
 test("the two lines a render builds per frame announce themselves too", () => {
-  const detail = app.slice(app.indexOf("function renderProposalBody"), app.indexOf("function renderProposalBody") + 600)
+  const detail = proposalDrawer.slice(
+    proposalDrawer.indexOf("function renderProposalBody"),
+    proposalDrawer.indexOf("function renderProposalBody") + 600,
+  )
   assert.match(detail, /state\.proposalDetailError\) line\.setAttribute\("role", "alert"\)/)
   const timeline = proposalTimeline.slice(
     proposalTimeline.indexOf("function renderTimeline"),
