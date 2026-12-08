@@ -173,7 +173,7 @@ than a red (§7).
    accent color, and only to mark the primary action or the one number that matters.
 2. One accent. There is no second accent, no semantic rainbow, no per-state hue (no red/green/blue
    trio). State is carried by weight, opacity and the accent — not by new hues. One scoped
-   exception, and this paragraph is the whole of it: the data series of a chart may carry
+   exception in data, and this paragraph is the whole of it: the data series of a chart may carry
    categorical hue (`--series-1` … `--series-6`, §7). Everything that is chrome — buttons, state
    marks, emphasis, borders, surfaces, the rail, badges — stays neutral plus the one accent, and
    the exception reaches no chrome rule. The reason it exists: a stacked bar whose three segments
@@ -189,6 +189,8 @@ than a red (§7).
    least 25 CIE76 ΔE apart; both bar levels are at least 3:1 against those two cards, at least 25 ΔE
    apart from each other, and at least 25 ΔE away from `--fg`. Six greys pass neither measurement,
    which is the point of writing the numbers down.
+   The brand mark is the one colour on the rail that is neither chrome nor data; §2.10 says what
+   it may keep and what it may not.
 3. No gradients (linear, radial, conic, text, mask). No neon. No saturated fills. Shadows are at
    most one soft ambient layer for real overlays; no layered card shadows.
 4. Depth without color: borders are neutral hairlines; surfaces differ by a few percent of
@@ -366,6 +368,21 @@ than a red (§7).
    this section here: a divider spliced into the data scale, a body ink spent on bars, and a single
    series fixed for its hue while the shape of the problem stayed.
 
+**The brand mark is an asset, not a layer.** The ctrl artwork — `icon.svg`, `logo.svg`,
+`logo-dark.svg` and the two PNG icons in `src/web/public/` — keeps the colours it was drawn with in
+every theme and every palette: the plate, the near-white ink of its face and its amber cursor.
+Those values live in the artwork, not in `styles.css` or `palettes.css`, and no palette repaints
+it: a mark the product's own theme editor can recolour is a theme, not a mark. §2.2's one accent
+is the rule this bends, and it buys exactly one exception, the mark itself — its cursor is the
+mark's own amber and not `--accent`, no other element may sample a colour out of an asset, and the
+mark's ink never becomes text, a border or a state, so the rail still speaks in neutral plus the
+accent everywhere the logo is not.
+
+`tests/unit/design-guard.test.ts` reads the stylesheets, so it cannot see these five files.
+`tests/unit/public-brand-assets.test.ts` holds the pair instead: both lockups exist and are one
+drawing that differs by the wordmark's ink alone, every asset on the list answers before login, and
+exactly one lockup paints per theme.
+
 ## 3. Type
 
 1. Geist everywhere (`--font-sans`). The Geist family's monospace member (`Geist Mono`) is allowed
@@ -466,6 +483,12 @@ toolbar is its own band under the field (§5), so typed text stops where the fie
 stops and the send control closes the band's right end with `margin-left: auto`. Under 620px the
 label leaves the button, which is what lets the control be the same 44x44 square as the image
 control beside it.
+
+The rail's head opens with the ctrl lockup (§2.10): `logo.svg` at 32px tall, `logo-dark.svg` when
+the theme is dark — an explicit `data-theme="dark"`, or, with no explicit choice, the reader's own
+dark preference. Two `<img>` elements rather than `<picture>`, because the manual toggle pins
+`data-theme` and a media attribute cannot read it. The connection line under it stays a 12px
+`--text-micro` line.
 
 Vertical rhythm of the sidebar rail: a navigation row is 44px tall (a 20px title line inside 8px
 padding, floored at 44px so the row is a real touch target — the same floor the settings drawer's
@@ -743,6 +766,10 @@ what it is called (§2.8) and the numbers it has to clear (§2.9). The values ar
 stylesheets by `tests/unit/chart-palette.test.ts` and `tests/unit/rail-surface.test.ts`, which is
 the only place a value needs to be checked. The names in the table above are the ones the
 stylesheets carry today; §2.8 is where they are headed.
+
+The one colour source outside this contract is the supplied brand artwork (§2.10): its colours are
+baked into the SVG and PNG files the designer owns, because a logo is an asset and not a palette,
+and no token could hold it.
 
 `--fail` is the strongest ink of its theme, not a second hue. §2.2 carries state on weight, so a
 failure reads as the darkest mark in the light palette and the brightest in the dark one, while the

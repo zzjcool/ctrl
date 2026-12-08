@@ -189,6 +189,11 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/pair",
   "/",
   "/index.html",
+  "/icon.svg",
+  "/favicon-32.png",
+  "/apple-touch-icon.png",
+  "/logo.svg",
+  "/logo-dark.svg",
   "/styles.css",
   "/palettes.css",
   "/ui.css",
@@ -217,7 +222,10 @@ function pairPage(): string {
   return (
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-    "<meta name=\"referrer\" content=\"no-referrer\"><title>ctrl 配对</title></head>" +
+    "<meta name=\"referrer\" content=\"no-referrer\">" +
+    "<link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">" +
+    "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">" +
+    "<title>ctrl 配对</title></head>" +
     "<body style=\"font:16px/1.6 system-ui;padding:24px;max-width:32rem;margin:0 auto\">" +
     "<h1 style=\"font-size:20px\">已配对</h1>" +
     "<p>这台设备已经拿到会话，可以继续使用 ctrl。</p>" +

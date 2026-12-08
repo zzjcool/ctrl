@@ -157,7 +157,7 @@ test("every line inside the phone drawer starts on the same 16px edge", () => {
     ["var(--space-4)", "var(--space-4)"],
     "the head and the scroll area are one column, so one 16px edge",
   )
-  for (const selector of [".side-brand", ".side-conn", ".side-word"]) {
+  for (const selector of [".side-brand", ".side-conn"]) {
     const own = declared(base, selector)
     assert.equal(sides(own.get("padding") ?? "0").left, "0", `${selector} may not add a second left inset inside the head`)
   }

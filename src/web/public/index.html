@@ -6,6 +6,9 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />
     <title>ctrl</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script src="/theme.js"></script>
     <script src="/rail.js"></script>
     <script src="/widths.js"></script>
@@ -22,7 +25,10 @@
     <div class="page">
       <aside class="aside sheet" id="aside" aria-label="导航和 focus">
         <div class="side-head">
-          <p class="side-brand"><span class="side-word">ctrl</span></p>
+          <p class="side-brand" role="img" aria-label="ctrl">
+            <img class="side-logo" src="/logo.svg" alt="" />
+            <img class="side-logo side-logo-night" src="/logo-dark.svg" alt="" />
+          </p>
           <p class="side-conn">
             <span class="dot" id="conn-dot" aria-hidden="true"></span>
             <span class="status-value" id="conn-text">连接中</span>

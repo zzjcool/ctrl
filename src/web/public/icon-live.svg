@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ctrl">
+  <style>
+.cursor{animation:blink 1.2s step-end infinite}
+.eye{transform-box:fill-box;transform-origin:50% 100%;animation:look 6s ease-in-out infinite}
+@keyframes blink{0%{opacity:1}50%{opacity:0}}
+@keyframes look{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.22)}}
+@media (prefers-reduced-motion:reduce){.cursor,.eye{animation:none}}
+</style>
+  <defs>
+    <linearGradient id="face-m" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A333A"/><stop offset="1" stop-color="#1B2227"/>
+    </linearGradient>
+    <filter id="bloom-m" x="-40%" y="-120%" width="180%" height="340%"><feGaussianBlur stdDeviation="10"/></filter>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#0A0D0F" stroke="#3B4750" stroke-width="3"/>
+  <rect x="50" y="50" width="412" height="404" rx="88" fill="url(#face-m)"/>
+  <path d="M138 51.5H374" stroke="#3A454E" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+  <g fill="none" stroke="#EAEEF1" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+    <path class="eye" d="M108 222L160 176L212 222"/>
+    <path class="eye" d="M300 222L352 176L404 222"/>
+  </g>
+  <rect x="170" y="290" width="172" height="56" rx="28" fill="#0F1418" stroke="#070A0C" stroke-width="3"/>
+  <path d="M190 293.5H322" stroke="#000" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>
+  <g class="cursor">
+    <rect x="190" y="304" width="132" height="32" rx="16" fill="#FFB52E" opacity=".55" filter="url(#bloom-m)"/>
+    <rect x="190" y="304" width="132" height="32" rx="16" fill="#FFB52E"/>
+  </g>
+</svg>
