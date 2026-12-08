@@ -397,3 +397,8 @@
   gap: 4px;
   min-width: 0;
 }
+
+button.is-busy:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
