@@ -235,9 +235,11 @@ test("the system prompt names the agent and states what it holds", () => {
     "the tool surface is the registry's, not a copy of it",
   )
   const tail = [
-    "Pick the cheapest path to an answer: one file is one read, several files or a filter-then-count answer is one " +
-      "codemode snippet whose read-only tool calls run back here and only the snippet's output comes back, " +
-      "and a shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
+    "Pick the cheapest path to an answer: a single file is one read, and three or more known lookups — files to read " +
+      "or searches to run — go into one codemode snippet that fetches them together with Promise.allSettled and text()s " +
+      "only the summary, so their output never crosses the model boundary; never one read per step or one grep per step, " +
+      "since every separate call is another round trip through the model. " +
+      "A shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
       "self_edit), then report what it did. " +
       "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put the " +
       "question on their focus list with ask_user and name the item that has to wait: that item stays blocked until they " +

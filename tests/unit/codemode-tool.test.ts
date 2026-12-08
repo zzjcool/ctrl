@@ -339,6 +339,12 @@ test("exposure decides what a snippet may call and what the model is told", () =
   assert.equal(codemode.description.includes("tools.find("), false, "a deferred tool stays out of the description")
   assert.equal(codemode.description.includes("ALL_TOOLS"), true)
   assert.equal(codemode.description.includes("tools.read("), false, "an opted-out tool is not advertised")
+  assert.equal(codemode.description.includes("Promise.allSettled"), true, "the description says to parallelise the lookups")
+  assert.equal(codemode.description.includes("instead of many separate calls"), true, "and says it replaces the serial calls")
+  assert.match(
+    codemode.description,
+    /Use codemode to batch independent tool calls \(Promise\.allSettled\), chain them, or filter large output, instead of many separate calls\./u,
+  )
 })
 
 test("a deferred tool is callable and shows up in ALL_TOOLS without being advertised", async () => {
