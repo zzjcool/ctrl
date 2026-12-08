@@ -19,7 +19,7 @@ import { createRecallTool } from "../memory/recall.ts"
 import { createApplyProposalTool, createReverifyProposalTool } from "../selfedit/apply.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createSelfEditTool } from "../selfedit/tool.ts"
-import { createCodemodeTool } from "./codemode.ts"
+import { applyCodemodeMode, createCodemodeTool, type CodemodeMode } from "./codemode.ts"
 import { createToolHelpTool } from "./help.ts"
 import { createPiReadOnlyTools } from "./pi-readonly.ts"
 import { withSummaries } from "./summary.ts"
@@ -43,6 +43,8 @@ export interface CreateToolsOptions {
   cwd?: string
 
   devMode?: boolean
+
+  codemodeMode?: CodemodeMode
 
   onFocusChange?: () => void
 
@@ -152,7 +154,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
     }),
     ...createPiReadOnlyTools(opts.cwd),
   ]
-  const registry = withSummaries([...base, createCodemodeTool({ tools: base })])
+  const registry = withSummaries(applyCodemodeMode([...base, createCodemodeTool({ tools: base })], opts.codemodeMode ?? "on"))
   registry.push(createToolHelpTool({ tools: registry }))
   return registry
 }

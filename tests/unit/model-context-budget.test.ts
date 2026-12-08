@@ -96,8 +96,8 @@ test("the engine reads the budget instead of hard-coded compaction numbers", () 
 })
 
 test("the settings surface keeps its 38 keys and the reserve default the policy declares", () => {
-  assert.equal(SETTING_SPECS.length, 38)
-  assert.equal(new Set(SETTING_KEYS).size, 38)
+  assert.equal(SETTING_SPECS.length, 39)
+  assert.equal(new Set(SETTING_KEYS).size, 39)
   for (const key of ["modelContextWindows", "compactionBudget", "contextWindow", "keepRecentTokens"]) {
     assert.equal(SETTING_SPECS.some((spec) => spec.key === key), false, `${key} is derived, not a new setting`)
   }

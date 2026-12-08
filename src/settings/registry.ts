@@ -674,6 +674,23 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "引擎交给 sdk 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 8192（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
   },
   {
+    key: "codemodeMode",
+    group: "advanced",
+    block: "model",
+    tier: "advanced",
+    kind: "enum",
+    options: ["on", "only"],
+    fallback: () => "on",
+    label: "codemode 模式",
+    notes:
+      "决定只读工具是直接声明给模型，还是只能通过 codemode 片段调用。" +
+      "on（默认）：read / grep / find / ls 照旧直接声明，只是描述里多一行「怎么从片段里调」；" +
+      "only：这些工具不再直接声明给模型，只能写在 codemode 片段里并发调用、只回片段自己的输出，" +
+      "写工具、派发与提案类工具仍然直接声明，不进片段。" +
+      "only 能把「一次请求只发一两条命令」的往返压成一次片段，代价是模型必须写对脚本；" +
+      "本项每轮组装工具时重新读，改完立刻生效、不用重启。",
+  },
+  {
     key: "theme",
     group: "advanced",
     block: "appearance",

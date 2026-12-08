@@ -799,7 +799,7 @@ function buildSdkTools(
         }
         return {
           content: [{ type: "text" as const, text: result.output }],
-          details: {},
+          details: result.nested === undefined ? {} : { nested: result.nested },
           ...(result.ok ? {} : { isError: true }),
         }
       },

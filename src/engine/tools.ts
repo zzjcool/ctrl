@@ -195,7 +195,12 @@ export async function executeTool(
     if (limited !== result.output) {
       warnings.push(`${spec.name} output was cut to ${maxOutputChars} chars (it was ${result.output.length})`)
     }
-    return { ok: result.ok, output: limited, ...(warnings.length === 0 ? {} : { warnings }) }
+    return {
+      ok: result.ok,
+      output: limited,
+      ...(warnings.length === 0 ? {} : { warnings }),
+      ...(result.nested === undefined ? {} : { nested: result.nested }),
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, output: truncate(message, maxOutputChars) }
