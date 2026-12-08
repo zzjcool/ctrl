@@ -5,6 +5,10 @@ import { getProposal } from "../memory/proposals.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
 
+const JSON_MEMBER = /"[\w.$-]+"\s*:/u
+
+const ESCAPED_LOG = /\\[nrt"\\]/u
+
 export const MERGED_COMMIT_CHARS = 12
 
 export const FOCUS_EVIDENCE_SUMMARY_CHARS = 40
@@ -71,8 +75,9 @@ export function syncFocusOnClosed(
   if (db === undefined) return
   const items = focusItemsFor(db, proposalId)
   if (items.length === 0) return
-  const note = closedNote(state, summary)
-  const why = closedWhy(state, proposalId, summary)
+  const reason = closedReason(state, summary)
+  const note = closedNote(state, reason)
+  const why = closedWhy(state, proposalId, reason)
   const refused: unknown[] = []
   for (const item of items) {
     if (keepsSettledFocus(state, item)) continue
@@ -128,19 +133,29 @@ function appliedNote(proposalId: string, mergedCommit: string | undefined): stri
   return `applied:${[...sha].slice(0, MERGED_COMMIT_CHARS).join("")}`
 }
 
-function closedWhy(state: "failed" | "discarded", proposalId: string, summary: string): string {
+function closedWhy(state: "failed" | "discarded", proposalId: string, reason: string): string {
   const id = proposalId.trim()
   if (state === "discarded") return `提案已丢弃: ${id}`
-  return `提案失败: ${oneLine(typeof summary === "string" ? summary : "") || id}`
+  return `提案失败: ${reason === "" ? id : reason}`
 }
 
 function oneLine(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
 }
 
-function closedNote(state: "failed" | "discarded", summary: string): string {
+function closedReason(state: "failed" | "discarded", summary: string): string {
+  if (state === "discarded") return ""
+  const text = oneLine(typeof summary === "string" ? summary : "")
+  return looksLikeLogTail(text) ? "" : text
+}
+
+function looksLikeLogTail(text: string): boolean {
+  return JSON_MEMBER.test(text) || ESCAPED_LOG.test(text)
+}
+
+function closedNote(state: "failed" | "discarded", reason: string): string {
   if (state === "discarded") return state
-  const text = clipSummary(typeof summary === "string" ? summary : "")
+  const text = clipSummary(reason)
   if (text === "") return state
   return `${state}:${text}`
 }
