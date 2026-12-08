@@ -1129,7 +1129,9 @@ function renderProposalBody(proposal) {
   els.proposalBody.textContent = ""
   if (!proposal) {
     const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : "加载中…"
-    els.proposalBody.appendChild(el("p", "proposal-hint", note))
+    const line = el("p", "proposal-hint", note)
+    if (state.proposalDetailError) line.setAttribute("role", "alert")
+    els.proposalBody.appendChild(line)
     return
   }
 
@@ -1349,7 +1351,9 @@ function renderTimeline() {
     return
   }
   if (state.timelineError) {
-    els.proposalTimeline.appendChild(el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`))
+    const line = el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`)
+    line.setAttribute("role", "alert")
+    els.proposalTimeline.appendChild(line)
     return
   }
   const timeline = state.timeline

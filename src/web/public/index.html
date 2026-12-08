@@ -126,7 +126,7 @@
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
-            <p class="panel-note is-fail" id="focus-error" hidden>focus 拉不到：后端可能还没接上。</p>
+            <p class="panel-note is-fail" id="focus-error" role="alert" hidden>focus 拉不到：后端可能还没接上。</p>
             <section class="focus-answered" id="focus-answered" hidden aria-label="已回答的问句">
               <button class="focus-answered-toggle" id="focus-answered-toggle" type="button" aria-expanded="false">已回答 0 条</button>
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
@@ -144,7 +144,7 @@
             <button class="proposal-timeline-open" id="proposal-timeline-open" type="button">进化时间线</button>
             <ul class="proposal-list" id="proposal-list"></ul>
             <p class="panel-empty" id="proposal-empty" hidden>没有提案</p>
-            <p class="panel-note is-fail" id="proposal-error" hidden>变更拉不到：后端可能还没接上。</p>
+            <p class="panel-note is-fail" id="proposal-error" role="alert" hidden>变更拉不到：后端可能还没接上。</p>
           </div>
         </section>
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>
@@ -275,7 +275,7 @@
                     <p class="ui-fold-line">合并审计：合并进 base 的提交里，有审计记录与没有记录的比例。</p>
                   </div>
                 </details>
-                <p class="panel-note is-fail" id="observe-queue-error" hidden></p>
+                <p class="panel-note is-fail" id="observe-queue-error" role="alert" hidden></p>
               </section>
 
               <section class="ui-card">
@@ -295,7 +295,7 @@
               </section>
 
               <p class="panel-empty" id="observe-empty" hidden>还没有观测数据</p>
-              <p class="panel-note is-fail" id="observe-error" hidden>观测拉不到：后端可能还没接上。</p>
+              <p class="panel-note is-fail" id="observe-error" role="alert" hidden>观测拉不到：后端可能还没接上。</p>
             </div>
           </div>
         </section>
@@ -585,7 +585,7 @@
           <section class="memory-proposals" id="memory-proposals" aria-label="待批的记忆提案" hidden></section>
           <ul class="memory-list" id="memory-list"></ul>
           <p class="panel-empty" id="memory-empty" hidden>没有记忆。</p>
-          <p class="panel-note is-fail" id="memory-error" hidden></p>
+          <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>
         </div>
       </div>
 
