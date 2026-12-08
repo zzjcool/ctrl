@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
+import { blockedExtension } from "./extensions.ts"
 
 export const MEDIA_DIR = "media"
 
@@ -22,7 +23,7 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   "image/webp": "webp",
 }
 
-const MEDIA_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{6}\.(png|jpg|jpeg|webp)$/
+const MEDIA_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{6}\.([a-z0-9]{1,8})$/
 
 const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
 
@@ -52,7 +53,7 @@ export function imageMarker(file: string): string {
   return `[image:${file}]`
 }
 
-function imageStamp(date: Date): string {
+export function mediaStamp(date: Date): string {
   const iso = date.toISOString()
   return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`
 }
@@ -70,14 +71,16 @@ export function saveImage(input: {
   const extension = EXTENSION_BY_TYPE[type] as string
   const directory = mediaDir(input.agentHome)
   mkdirSync(directory, { recursive: true })
-  const id = `${imageStamp(input.now ?? new Date())}-${randomBytes(3).toString("hex")}`
+  const id = `${mediaStamp(input.now ?? new Date())}-${randomBytes(3).toString("hex")}`
   const target = path.join(directory, `${id}.${extension}`)
   writeFileSync(target, input.bytes)
   return { id, path: target, bytes: input.bytes.byteLength }
 }
 
 export function mediaPath(agentHome: string, name: string): string | undefined {
-  if (!MEDIA_NAME.test(name)) return undefined
+  const match = MEDIA_NAME.exec(name)
+  if (match === null) return undefined
+  if (blockedExtension(match[1] ?? "")) return undefined
   const directory = path.resolve(mediaDir(agentHome))
   const target = path.resolve(directory, name)
   return path.dirname(target) === directory ? target : undefined

@@ -16,6 +16,7 @@ import { readJobMeta } from "../jobs/store.ts"
 import { JOB_TOOL_NAMES } from "../jobs/tools.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
+import { fileKindFor, fileMaxBytes, saveFile } from "../media/files.ts"
 import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { readAgentsMd } from "../memory/agents-md.ts"
@@ -38,7 +39,7 @@ import { readOnlyToolNames } from "../tools/pi-readonly.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
-import { HttpError, readBody, readJson, sendJson } from "./http.ts"
+import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
 import {
   conversationEvents,
   errorMessage,
@@ -193,6 +194,11 @@ export async function handleAgentRoutes(
     return
   }
 
+  if (action === "files") {
+    await acceptFile(request, response, ctx, method)
+    return
+  }
+
   if (action === "abort") {
     sendAbort(response, ctx, method)
     return
@@ -290,6 +296,31 @@ async function acceptImage(
   const bytes = await readBody(request, { maxBytes: MAX_IMAGE_BYTES })
   if (bytes.byteLength === 0) throw new HttpError(400, "image body is empty")
   const saved = saveImage({ agentHome: ctx.agentHome, contentType, bytes })
+  sendJson(response, 200, saved)
+}
+
+async function acceptFile(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const encoded = headerValue(request, "x-file-name") ?? ""
+  let name: string
+  try {
+    name = decodeURIComponent(encoded)
+  } catch {
+    throw new HttpError(400, "x-file-name must be percent-encoded")
+  }
+  const kind = fileKindFor(name)
+  if (kind === undefined) throw new HttpError(415, `unsupported file extension: ${name || "(none)"}`)
+  const bytes = await readBody(request, { maxBytes: fileMaxBytes(kind) })
+  if (bytes.byteLength === 0) throw new HttpError(400, "file body is empty")
+  const saved = saveFile({ agentHome: ctx.agentHome, name, bytes })
   sendJson(response, 200, saved)
 }
 

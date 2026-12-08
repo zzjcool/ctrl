@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { IMAGE_CACHE_CONTROL, imageMimeType, mediaPath } from "../media/images.ts"
+import { mediaContentType } from "../media/files.ts"
+import { IMAGE_CACHE_CONTROL, mediaPath } from "../media/images.ts"
 import { sendText } from "./http.ts"
 
 export const MEDIA_PREFIX = "/media/"
@@ -46,7 +47,7 @@ export async function serveMedia(
     return
   }
   response.writeHead(200, {
-    "content-type": imageMimeType(target) ?? "application/octet-stream",
+    "content-type": mediaContentType(target),
     "content-length": body.byteLength,
     "cache-control": IMAGE_CACHE_CONTROL,
   })
