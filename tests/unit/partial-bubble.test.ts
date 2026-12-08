@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { appSources, webDir, webModuleSource } from "./app-source.ts"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 
 const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
@@ -270,7 +271,7 @@ function harness(): Harness {
     "scheduleTaskMeasure",
     "scheduleStickToBottom",
     "invalidatePillAnchor",
-    "iconMarkup",
+    "iconMarkup", "createDisclosure",
     `${arrivalSource}\n${revealSource}\n${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll, partialHold }`,
   ) as (
     els: unknown,
@@ -287,7 +288,7 @@ function harness(): Harness {
     scheduleTaskMeasure: unknown,
     scheduleStickToBottom: unknown,
     invalidatePillAnchor: unknown,
-    iconMarkup: unknown,
+    iconMarkup: unknown, createDisclosure: unknown,
   ) => {
     syncRunPanel: () => void
     syncPartial: () => void
@@ -321,7 +322,7 @@ function harness(): Harness {
     () => {},
     () => {},
     (name: string, className?: string) =>
-      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`,
+      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options),
   )
 
   return {

@@ -3,6 +3,7 @@ import { state, els } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { timeLabel } from "./time-format.js"
 import { proseArrive } from "./arrival.js"
+import { createDisclosure } from "./disclosure.js"
 
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
@@ -15,7 +16,6 @@ function thinkingBlock(text, label) {
   const block = el("div", "thinking disclosure")
   const toggle = el("button", "thinking-title disclosure-head")
   toggle.type = "button"
-  toggle.setAttribute("aria-expanded", "false")
   toggle.innerHTML = iconMarkup("chevron-down", "thinking-mark")
   const name = el("span", "thinking-label", label)
   toggle.appendChild(name)
@@ -26,19 +26,14 @@ function thinkingBlock(text, label) {
   clip.appendChild(body)
   content.appendChild(clip)
   block.append(toggle, content)
-  toggle.addEventListener("click", () => {
-    const open = toggle.getAttribute("aria-expanded") !== "true"
-    toggle.setAttribute("aria-expanded", open ? "true" : "false")
-    block.setAttribute("data-disclosure-open", open ? "true" : "false")
-    if (open) {
-      block.setAttribute("data-reader-open", "true")
-      block.setAttribute("data-disclosure-uncapped", "true")
-    } else {
-      block.removeAttribute("data-reader-open")
-      block.removeAttribute("data-disclosure-uncapped")
-    }
+  const disclosure = createDisclosure({
+    mode: "track",
+    doc: typeof document === "undefined" ? null : document,
+    win: typeof window === "undefined" ? null : window,
+    nodes: { root: block, head: toggle, content, body },
+    userAttrs: { "data-reader-open": "true", "data-disclosure-uncapped": "true" },
   })
-  return { block, toggle, label: name, content, text: body }
+  return { block, toggle, label: name, content, text: body, disclosure }
 }
 
 function buildThinking() {
@@ -57,9 +52,9 @@ function buildThinking() {
     label: parts.label,
     content: parts.content,
     text: parts.text,
+    disclosure: parts.disclosure,
     manual: false,
     live: true,
-    opening: false,
     timer: 0,
     turnKey: "",
   }
@@ -71,12 +66,11 @@ function buildThinking() {
 }
 
 function setThinkingOpen(node, open) {
-  node.toggle.setAttribute("aria-expanded", open ? "true" : "false")
-  node.block.setAttribute("data-disclosure-open", open ? "true" : "false")
+  node.disclosure.setOpen(open)
 }
 
 function thinkingOpen(node) {
-  return node.toggle.getAttribute("aria-expanded") === "true"
+  return node.disclosure.isOpen()
 }
 
 function stopThinkingFold(node) {
@@ -86,14 +80,7 @@ function stopThinkingFold(node) {
 }
 
 function growThinking(node) {
-  if (node.opening) return
-  node.opening = true
-  window.requestAnimationFrame(() => {
-    node.opening = false
-    if (node.manual) return
-    node.content.getBoundingClientRect()
-    setThinkingOpen(node, true)
-  })
+  node.disclosure.grow(() => node.manual)
 }
 
 function foldThinkingSoon(node) {

@@ -1,4 +1,5 @@
 import { el } from "./web-utils.js"
+import { createDisclosure } from "./disclosure.js"
 
 function levelOf(level) {
   return level === "ok" || level === "warn" || level === "fail" ? level : "none"
@@ -113,12 +114,17 @@ function tileGrid(options) {
 }
 
 function fold(options) {
-  const box = el("details", options.className === undefined ? "ui-fold" : `ui-fold ${options.className}`)
-  box.append(el("summary", "ui-fold-label", options.label))
-  const body = el("div", "ui-fold-body")
-  for (const line of options.lines) body.append(el("p", "ui-fold-line", line === "" || line === null ? "—" : line))
-  box.append(body)
-  return box
+  const lines = []
+  for (const line of options.lines) lines.push(el("p", "ui-fold-line", line === "" || line === null ? "—" : line))
+  const disclosure = createDisclosure({
+    mode: "native",
+    className: options.className === undefined ? "ui-fold" : `ui-fold ${options.className}`,
+    headClassName: "ui-fold-label",
+    label: options.label,
+    bodyClassName: "ui-fold-body",
+    contents: lines,
+  })
+  return disclosure.root
 }
 
 function metricRow(options) {
