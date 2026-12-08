@@ -85,7 +85,6 @@ function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync): AppContex
     agent: "scout",
     agentHome: home,
     workspace: "/w",
-    maxSteps: 4,
     defaultModel: "fake-model",
     tools: [] as ToolSpec[],
     turns: new TurnRegistry(),

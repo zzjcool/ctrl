@@ -643,7 +643,6 @@ async function runTurnBody(
       tools,
       cwd,
       agentDir: ctx.agentHome,
-      maxSteps: ctx.maxSteps,
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
       onPhase: (phase, tool) => {

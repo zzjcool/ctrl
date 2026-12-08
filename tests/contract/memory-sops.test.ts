@@ -46,7 +46,6 @@ before(async () => {
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxSteps: 2,
     dream: false,
     createLlm: () => idleLlm(),
   })

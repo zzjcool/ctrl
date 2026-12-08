@@ -122,7 +122,6 @@ async function harness(): Promise<Harness> {
     agent: "scout",
     agentHome: home,
     workspace: "/w",
-    maxSteps: 4,
     defaultModel: "fake-model",
     tools: [],
     turns,

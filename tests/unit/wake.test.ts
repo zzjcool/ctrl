@@ -100,7 +100,6 @@ async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxSteps: 4,
     maxWorkers: 3,
     piBin,
     piProvider: "any-endpoint",

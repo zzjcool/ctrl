@@ -56,7 +56,6 @@ async function startCtrl(root: string, workspace: string, llm: ScriptedLlm): Pro
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxSteps: 4,
     dream: false,
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,

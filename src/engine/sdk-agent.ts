@@ -76,7 +76,6 @@ export interface AgentRunOptions {
   llm: LlmClient
   tools: ToolSpec[]
   cwd?: string
-  maxSteps?: number
   allowBash?: boolean
   onProgress?: (line: string) => void
 }
@@ -123,7 +122,6 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   signal?: AbortSignal
 }
 
-const DEFAULT_MAX_STEPS = 12
 export {
   COMPACTION_RESERVE_TOKENS,
   REPLAY_TOOL_CHARS,
@@ -147,8 +145,6 @@ const SDK_PROVIDER = "ctrl"
 const SDK_MODEL_ID = "ctrl"
 export const SDK_CONTEXT_WINDOW = 1_000_000
 
-const STEP_LIMIT_NOTE = "[Maximum steps reached; stopping the tool loop.]"
-
 export const MAX_EMPTY_ATTEMPTS = 3
 
 export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retries"
@@ -160,7 +156,6 @@ export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unk
 export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunResult> {
   const { session } = opts
   const cwd = opts.cwd ?? process.cwd()
-  const maxSteps = positiveInteger(opts.maxSteps ?? environmentMaxSteps() ?? DEFAULT_MAX_STEPS, DEFAULT_MAX_STEPS)
   const memoriesWritten: string[] = []
   const memoriesRecalled: string[] = []
   const seqByEntry = new Map<string, number>()
@@ -269,7 +264,7 @@ export async function runAgent(opts: DurableAgentRunOptions): Promise<AgentRunRe
     } else if (live !== undefined) {
       pushStreamTextEnd(stream, live)
     }
-    const answered = toAssistantMessage(response, steps >= maxSteps)
+    const answered = toAssistantMessage(response)
     if (!compacting) {
       lastText = answered.text
       if (live === undefined) {
@@ -706,10 +701,10 @@ function replayAnswer(stream: AssistantMessageEventStream, message: AssistantMes
   }
 }
 
-function toAssistantMessage(response: LlmResponse, limited: boolean): { text: string; calls: ToolCall[]; message: AssistantMessage } {
+function toAssistantMessage(response: LlmResponse): { text: string; calls: ToolCall[]; message: AssistantMessage } {
   const calls: ToolCall[] = response.toolCalls.map((call) => ({ callId: call.callId, name: call.name, args: call.args }))
-  const keepCalls = calls.length > 0 && !limited
-  const text = limited && calls.length > 0 ? `${response.text}${response.text ? "\n\n" : ""}${STEP_LIMIT_NOTE}` : response.text
+  const keepCalls = calls.length > 0
+  const text = response.text
   const content: AssistantMessage["content"] = []
   if (text !== "") content.push({ type: "text", text })
   if (keepCalls) {
@@ -1225,17 +1220,6 @@ function noteCompletedStep(meter: TurnMeter, usage: LlmUsage, sink: ((usage: Tur
 
 function zeroUsage(): LlmUsage {
   return { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
-}
-
-function positiveInteger(value: number, fallback: number): number {
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
-}
-
-function environmentMaxSteps(): number | undefined {
-  const raw = process.env.PI_DURABLE_MAX_STEPS
-  if (!raw) return undefined
-  const value = Number.parseInt(raw, 10)
-  return Number.isInteger(value) && value > 0 ? value : undefined
 }
 
 function errorMessage(error: unknown): string {

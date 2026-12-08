@@ -225,7 +225,6 @@ async function runRound(
       tools: ctx.tools ?? [],
       session,
       systemPrompt: COMPACTION_CONTRACT,
-      maxSteps: ctx.maxSteps,
       memory: undefined,
       promptTail: undefined,
       signal: ctx.signal,

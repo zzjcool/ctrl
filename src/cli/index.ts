@@ -27,7 +27,6 @@ import { isLoopbackHost } from "../server/auth.ts"
 import { renderQr } from "../server/qr.ts"
 import {
   DEFAULT_HOST,
-  DEFAULT_MAX_STEPS,
   DEFAULT_MODEL,
   DEFAULT_PORT,
   DEFAULT_REASONING_EFFORT,
@@ -61,7 +60,6 @@ export interface Flags {
   jobTimeoutMinutes?: number
 
   stallMinutes?: number
-  maxSteps: number
 
   heartbeatMinutes?: number
 
@@ -108,7 +106,6 @@ Serve options:
   --stall-minutes <m>
                      kill a worker that wrote nothing to its log for m minutes
                      (default ${DEFAULT_STALL_MINUTES}; 0 = off; settings win)
-  --max-steps <n>    tool-loop budget per turn (default ${DEFAULT_MAX_STEPS})
   --heartbeat <m>    wake on its own after m idle minutes to look at focus and
                      pending proposals (default ${DEFAULT_HEARTBEAT_IDLE_MINUTES}; 0 = off; settings win)
   --heartbeat-budget <tokens>
@@ -192,9 +189,6 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     "--stall-minutes": ({ take }) => {
       flags.stallMinutes = bounded(take(), "--stall-minutes", "stallMinutes")
     },
-    "--max-steps": ({ take }) => {
-      flags.maxSteps = integer(take(), "--max-steps", 1, 200)
-    },
     "--heartbeat": ({ take }) => {
       flags.heartbeatMinutes = bounded(take(), "--heartbeat", "heartbeatIdleMinutes")
     },
@@ -252,7 +246,6 @@ export function parseArgs(argv: string[]): Flags {
     agent: DEFAULT_AGENT,
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
-    maxSteps: DEFAULT_MAX_STEPS,
     json: false,
     purge: false,
     yes: false,
@@ -613,7 +606,6 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
     ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
     ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
     ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
-    maxSteps: flags.maxSteps,
     ...(flags.heartbeatMinutes !== undefined ? { heartbeatIdleMinutes: flags.heartbeatMinutes } : {}),
     ...(flags.heartbeatBudget !== undefined ? { heartbeatBudget: flags.heartbeatBudget } : {}),
     ...(flags.heartbeatMax !== undefined ? { heartbeatMaxPerDay: flags.heartbeatMax } : {}),

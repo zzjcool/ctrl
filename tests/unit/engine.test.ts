@@ -370,6 +370,35 @@ test("an assistant message that carries tool calls keeps them in the log", async
   assert.equal(session.events().filter((event) => event.type === "tool_result").length, 0)
 })
 
+test("a turn is not stopped by a step budget: only the model ends the tool loop", async () => {
+  const { session } = await newSession()
+  const steps = 20
+  const { llm } = scriptedLlm([
+    ...Array.from({ length: steps }, (_, index) => reply("", [{ callId: `c${index}`, name: "noop", args: {} }])),
+    reply("the model stopped on its own"),
+  ])
+  let executed = 0
+  const tools: ToolSpec[] = [
+    {
+      name: "noop",
+      description: "does nothing",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        executed += 1
+        return { ok: true, output: "ok" }
+      },
+    },
+  ]
+
+  const result = await runAgent({ sessionId: "main", input: "question", session, llm, tools, cwd: "/w" })
+
+  assert.equal(executed, steps, "every tool call the model made ran, with no budget cutting the loop")
+  assert.equal(result.toolCalls, steps)
+  assert.equal(result.steps, steps + 1)
+  assert.equal(result.reply, "the model stopped on its own")
+  assert.equal(result.reply.includes("Maximum steps"), false, "no step budget note reaches the reply")
+})
+
 const REMEMBERED: MemoryEntry = {
   id: "mem-1",
   seq: 0,

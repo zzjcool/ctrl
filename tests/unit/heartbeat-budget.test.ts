@@ -75,7 +75,6 @@ async function boot(opts: { heartbeatBudget?: number; heartbeatMaxPerDay?: numbe
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxSteps: 2,
     dream: false,
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: opts.heartbeatMaxPerDay ?? 10,
