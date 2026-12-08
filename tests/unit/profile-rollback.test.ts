@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
@@ -193,14 +193,24 @@ test("a profile write that fails after the commit leaves the database rolled bac
   const harness = toolHarness(fixture, seeded.ids)
   const keepId = seeded.ids[0] as string
   try {
+    writeProfile(fixture.home, SHORT)
     assert.equal((await runTool(harness, "memory_keep", { ids: [keepId] })).ok, true)
-    assert.equal((await promote(harness, { target: "profile", section: "系统现状", text: "- 一条", evidence: seeded.ids })).ok, true)
+    assert.equal((await promote(harness, { target: "profile", section: "系统现状", text: "- 又一条", evidence: seeded.ids })).ok, true)
     const promoted = readProfile(fixture.home)
+    assert.equal(promoted, "## 系统现状\n- 只有一行\n- 又一条\n")
     assert.equal(stateOf(fixture, keepId), "live")
 
-    chmodSync(fixture.home, 0o555)
-    const failed = rollbackCompactionOps(fixture.db, { runId: "run-test", agentHome: fixture.home })
-    chmodSync(fixture.home, 0o755)
+    const staged = path.join(fixture.home, `.profile.md.${process.pid}.424242.tmp`)
+    mkdirSync(staged)
+    const random = Math.random
+    Math.random = () => 0.424242
+    let failed
+    try {
+      failed = rollbackCompactionOps(fixture.db, { runId: "run-test", agentHome: fixture.home })
+    } finally {
+      Math.random = random
+      rmSync(staged, { recursive: true, force: true })
+    }
     assert.equal(failed.ok, false)
     assert.equal(failed.replayed, 1, "the row operations were replayed, the profile write was not")
     assert.equal(failed.conflicts.length, 1)
@@ -218,8 +228,8 @@ test("a profile write that fails after the commit leaves the database rolled bac
 
     const retry = rollbackCompactionOps(fixture.db, { runId: "run-test", agentHome: fixture.home })
     assert.equal(retry.ok, true, retry.reason ?? "")
-    assert.equal(retry.profilesRemoved.length, 1, "the retry removed the profile the promotion created")
-    assert.equal(existsSync(path.join(fixture.home, "profile.md")), false)
+    assert.deepEqual(retry.profiles, promoteOpIds(fixture), "the retry restored the text the promotion replaced")
+    assert.equal(readProfile(fixture.home)?.trim(), SHORT)
     assert.equal(rollbackRows(fixture).length, 2)
   } finally {
     harness.close()

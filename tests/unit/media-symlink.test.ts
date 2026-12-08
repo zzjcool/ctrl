@@ -28,6 +28,12 @@ function tempRoot(prefix: string): string {
   return dir
 }
 
+function outsideRoot(prefix: string): string {
+  const dir = mkdtempSync(path.join("/var/tmp", prefix))
+  dirs.push(dir)
+  return dir
+}
+
 test("a real image under /tmp stays viewable even though the temp root resolves elsewhere", () => {
   const home = scratch("ctrl-media-link-home-")
   const picture = path.join(tempRoot("ctrl-media-real-"), "shot.png")
@@ -49,7 +55,7 @@ test("a symlink that points out of the view roots is refused", () => {
   assert.ok("error" in refused, "a link to /etc/hosts must not pass")
   assert.match(refused.error, /must live under/, "the refusal names the containment rule")
 
-  const outside = path.join(scratch("ctrl-media-link-outside-"), "outside.png")
+  const outside = path.join(outsideRoot("ctrl-media-link-outside-"), "outside.png")
   writeFileSync(outside, PNG_1X1)
   const outward = path.join(root, "outward.png")
   symlinkSync(outside, outward)
