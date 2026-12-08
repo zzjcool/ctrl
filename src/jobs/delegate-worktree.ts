@@ -251,6 +251,7 @@ export interface DelegateIsolationInput {
 export interface DelegateIsolation {
   cwd: string
   task: string
+  preamble?: string
   mode: WorktreeMode
   root?: string
   worktree?: string
@@ -303,17 +304,23 @@ export async function delegateInWorktree(input: DelegateIsolationInput): Promise
         "unattended (fix the worktree or run the focus by hand)",
     }
   }
-  const isolation =
+  const preamble =
     plan.worktree === undefined || plan.branch === undefined || plan.root === undefined
-      ? ""
-      : `${delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)}\n\n`
+      ? undefined
+      : delegateWorktreeTaskLine(plan.worktree, plan.branch, plan.root)
   return {
     cwd: plan.cwd,
-    task: `${isolation}${input.task}`,
+    task: input.task,
+    ...(preamble === undefined ? {} : { preamble }),
     mode,
     ...(plan.root === undefined ? {} : { root: plan.root }),
     ...(plan.worktree === undefined ? {} : { worktree: plan.worktree }),
     ...(plan.branch === undefined ? {} : { branch: plan.branch }),
     warnings: plan.warnings,
   }
+}
+
+export function delegatePromptText(isolation: DelegateIsolation): string {
+  const preamble = isolation.preamble
+  return preamble === undefined || preamble === "" ? isolation.task : `${preamble}\n\n${isolation.task}`
 }

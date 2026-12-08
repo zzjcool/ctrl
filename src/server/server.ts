@@ -8,7 +8,7 @@ import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
-import { delegateInWorktree, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
+import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
@@ -482,7 +482,7 @@ export function createSchedulerDispatch(
         )
         return undefined
       }
-      const reply = wiring.runner.delegate({ task: isolation.task, cwd: isolation.cwd, focusId }, wiring.workspace)
+      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId }, wiring.workspace)
       if (!reply.ok || reply.id === undefined) {
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
