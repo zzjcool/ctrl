@@ -248,6 +248,26 @@ test("a failed proposal handed back by the job exit settles its focus", () => {
   }
 })
 
+test("a failed proposal with no error never pushes its log-tail summary into the focus", () => {
+  const db = fresh()
+  try {
+    seedFocus(db, "foc-job-notail", "doing", [`${PROPOSAL_ID} proposed`])
+    seedProposal(db, PROPOSAL_ID, "foc-job-notail")
+    updateProposal(db, PROPOSAL_ID, {
+      status: "failed",
+      summary: '56,"cacheRead":39808,"cacheWrite":0,"reasoning":41,"totalTokens":41618,"cost":{"total":0}',
+    })
+    syncFailedProposalFocus(db, getProposal(db, PROPOSAL_ID))
+    const item = read(db, "foc-job-notail")
+    assert.equal(item.state, "blocked")
+    assert.equal(item.why, `提案失败: ${PROPOSAL_ID}`, "proposal.summary is the worker log tail, not a reason")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "failed"], "the tail is not appended as evidence")
+    assert.equal(JSON.stringify(item).includes("cacheRead"), false, "no JSON fragment survives anywhere on the focus")
+  } finally {
+    db.close()
+  }
+})
+
 test("discarding a proposal parks its focus as blocked instead of queueing it again", async () => {
   const db = fresh()
   const seen: string[] = []
