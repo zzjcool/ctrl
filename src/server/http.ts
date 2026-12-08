@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
+import { containedInclusive } from "../util/path.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
 
@@ -304,7 +305,7 @@ export async function serveStatic(
   const base = path.resolve(root)
   const target = path.resolve(base, `.${relative}`)
 
-  if (target !== base && !target.startsWith(`${base}${path.sep}`)) {
+  if (!containedInclusive(base, target)) {
     sendText(response, 403, "forbidden")
     return true
   }

@@ -17,6 +17,7 @@ import {
   runCommand,
 } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
+import { containedStrict, sameDirectory } from "../util/path.ts"
 
 export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
@@ -189,11 +190,11 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("main")
       continue
     }
-    if (found !== undefined && isUnderPath(found, real)) {
+    if (found !== undefined && containedStrict(found, real)) {
       skip("inside-repo")
       continue
     }
-    if (!roots.some((root) => isUnderPath(root, real))) {
+    if (!roots.some((root) => containedStrict(root, real))) {
       skip("outside")
       continue
     }
@@ -298,7 +299,7 @@ function pathInCommands(real: string, recorded: string, listed: readonly string[
 
 function cwdInside(real: string): boolean {
   const cwd = realDirectory(process.cwd()) ?? process.cwd()
-  return cwd === real || isUnderPath(real, cwd)
+  return cwd === real || containedStrict(real, cwd)
 }
 
 function reportWorktreeGc(result: WorktreeGcSweep, warn: (message: string) => void): void {
@@ -320,24 +321,10 @@ function realDirectory(path: string): string | undefined {
   }
 }
 
-function isUnderPath(root: string, candidate: string): boolean {
-  if (!candidate.startsWith("/")) return false
-  if (candidate === root) return false
-  return candidate.startsWith(root.endsWith("/") ? root : `${root}/`)
-}
-
 function worktreePathAlias(path: string): string {
   if (path.startsWith("/private/tmp/")) return path.slice("/private".length)
   if (path.startsWith("/tmp/")) return `/private${path}`
   return path
-}
-
-function sameDirectory(a: string, b: string): boolean {
-  try {
-    return realpathSync(a) === realpathSync(b)
-  } catch {
-    return a === b
-  }
 }
 
 function clip(text: string, max = 500): string {
