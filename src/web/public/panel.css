@@ -1,0 +1,19 @@
+.panel-shell,
+.work,
+.work-page,
+.preview-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-head {
+  flex: 0 0 auto;
+}
+
+.panel-body,
+.preview-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}

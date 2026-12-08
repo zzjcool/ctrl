@@ -1,0 +1,40 @@
+(function (glob) {
+  glob.CTRL_SPLIT_TRACKS = [
+    {
+      id: "rail",
+      vars: ["--rail", "--rail-full"],
+      min: 240,
+      max: 420,
+      defaultPx: 260,
+      storageKey: "ctrl-rail-w",
+      host: "root",
+      moving: "page",
+      sign: 1,
+      prePaint: true,
+    },
+    {
+      id: "work",
+      vars: ["--work"],
+      min: 320,
+      max: 640,
+      defaultPx: 440,
+      storageKey: "ctrl-work-w",
+      host: "page",
+      moving: "page",
+      sign: 1,
+      prePaint: false,
+    },
+    {
+      id: "pane",
+      vars: ["--pane"],
+      min: 360,
+      max: 720,
+      defaultPx: 560,
+      storageKey: "ctrl-pane-w",
+      host: "root",
+      moving: "stage",
+      sign: -1,
+      prePaint: true,
+    },
+  ]
+})(typeof globalThis === "object" ? globalThis : this)

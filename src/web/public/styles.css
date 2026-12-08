@@ -2520,8 +2520,8 @@ body {
   background-color: var(--panel);
   max-height: var(--clamp-drawer);
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  grid-auto-rows: auto;
+  grid-template-rows: auto auto;
+  grid-auto-rows: minmax(0, 1fr);
   border: 1px solid var(--line-strong);
   background: var(--panel);
   overflow: hidden;

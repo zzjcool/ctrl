@@ -195,6 +195,7 @@ const PUBLIC_PATHS = new Set([
   "/logo.svg",
   "/logo-dark.svg",
   "/styles.css",
+  "/panel.css",
   "/palettes.css",
   "/ui.css",
   "/composer.css",
