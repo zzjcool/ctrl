@@ -47,7 +47,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/server/scheduler.ts::createScheduler", 808],
   ["src/server/server.ts::buildContext", 665],
   ["src/jobs/tools.ts::createJobTools", 358],
-  ["src/web/public/app.js::bind", 267],
+  ["src/web/public/app.js::bind", 19],
   ["src/engine/sdk-agent.ts::runAgent", 265],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
   ["src/memory/tools.ts::createFocusSetTool", 202],
@@ -98,7 +98,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 export const GRANDFATHERED_FILE_ENTRIES = 18
 export const GRANDFATHERED_FILE_TOTAL = 29248
 export const GRANDFATHERED_FUNCTION_ENTRIES = 49
-export const GRANDFATHERED_FUNCTION_TOTAL = 7602
+export const GRANDFATHERED_FUNCTION_TOTAL = 7354
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

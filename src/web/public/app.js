@@ -1823,7 +1823,17 @@ function bind() {
 
   renderAutonomy()
   renderAuth()
+  wireComposerEvents()
+  wireRailEvents()
+  wireFocusEvents()
+  wireMemoryEvents()
+  wireProposalEvents()
+  wireTimelineEvents()
+  wireShellEvents()
+  wirePromptButtons()
+}
 
+function wireComposerEvents() {
   els.composer.addEventListener("submit", submitComposer)
 
   els.stopButton.addEventListener("click", () => {
@@ -1875,11 +1885,9 @@ function bind() {
     void attachFiles(files)
   })
   els.input.addEventListener("keydown", composerKey)
+}
 
-  els.loadBtn.addEventListener("click", () => {
-    void loadEarlier()
-  })
-
+function wireRailEvents() {
   els.sideClose.addEventListener("click", () => {
     setPanelOpen(false)
   })
@@ -1893,7 +1901,9 @@ function bind() {
   els.panelBackdrop.addEventListener("click", () => {
     setPanelOpen(false)
   })
+}
 
+function wireFocusEvents() {
   els.focusForm.addEventListener("submit", submitFocusForm)
   els.focusInput.addEventListener("keydown", noteFocusComposition)
   els.focusInput.addEventListener("keyup", focusFieldKey)
@@ -1919,7 +1929,9 @@ function bind() {
     if (!row || !row.dataset.id) return
     void stopWorker(row.dataset.id)
   })
+}
 
+function wireMemoryEvents() {
   els.memoryBtn.addEventListener("click", () => {
     openDrawer()
   })
@@ -1954,7 +1966,9 @@ function bind() {
   })
 
   wireMemoryDrawer({ refreshMemories, refreshPanel })
+}
 
+function wireProposalEvents() {
   const openProposalFrom = (target) => {
     if (!(target instanceof Element)) return
     const row = target.closest("li.proposal-item")
@@ -1980,14 +1994,6 @@ function bind() {
     setProposalView("timeline")
   })
 
-  els.autonomyToggle?.addEventListener("click", () => {
-    void toggleAutonomy()
-  })
-
-  els.authForm?.addEventListener("submit", (event) => {
-    void submitAuth(event)
-  })
-
   els.proposalList.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return
     event.preventDefault()
@@ -2008,6 +2014,12 @@ function bind() {
 
   els.proposalDiscard.addEventListener("click", () => {
     void discardProposal(state.proposalDetailId)
+  })
+}
+
+function wireTimelineEvents() {
+  els.loadBtn.addEventListener("click", () => {
+    void loadEarlier()
   })
 
   document.addEventListener("keydown", (event) => {
@@ -2042,17 +2054,19 @@ function bind() {
     if (selection) return
     toggleJobTask(card, true)
   })
+}
+
+function wireShellEvents() {
+  els.autonomyToggle?.addEventListener("click", () => {
+    void toggleAutonomy()
+  })
+
+  els.authForm?.addEventListener("submit", (event) => {
+    void submitAuth(event)
+  })
 
   window.addEventListener("resize", onViewportResize, { passive: true })
   watchViewportSize()
-
-  for (const button of document.querySelectorAll(".prompt")) {
-    button.addEventListener("click", () => {
-      els.input.value = button.dataset.prompt || button.textContent || ""
-      autosize()
-      els.input.focus()
-    })
-  }
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) revealStop()
@@ -2067,6 +2081,16 @@ function bind() {
   els.updateInstall?.addEventListener("click", () => {
     void installUpdate()
   })
+}
+
+function wirePromptButtons() {
+  for (const button of document.querySelectorAll(".prompt")) {
+    button.addEventListener("click", () => {
+      els.input.value = button.dataset.prompt || button.textContent || ""
+      autosize()
+      els.input.focus()
+    })
+  }
 }
 
 function openSettingsPage() {
