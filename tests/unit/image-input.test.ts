@@ -99,6 +99,8 @@ test("the page accepts the same three types and the same 5 MB ceiling as the ser
 test("the composer wires paste, drop and a file button to the upload endpoint", () => {
   const html = read("index.html")
   assert.match(html, /id="attach"/)
+  assert.match(html, /id="attach"[^>]*>\s*<span class="icon" data-icon="file"/, "the attach button names the attachment, not a picture")
+  assert.match(read("icons.js"), /^\s{2}"file":/m, "the attach button names the file glyph, so icons.js must vendor it")
   assert.match(html, /id="file"/)
   assert.match(html, /accept="image\/png,image\/jpeg,image\/webp"/)
   assert.match(html, /id="file"[^>]*multiple/s)
