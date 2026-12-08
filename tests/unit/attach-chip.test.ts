@@ -1,0 +1,211 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import {
+  ATTACHMENT_ACCEPT,
+  attachmentBytes,
+  attachmentKind,
+  bareExtension,
+  fileKind,
+  rememberAttachment,
+  splitImageMarkers,
+} from "../../src/web/public/images.js"
+import { byteText, percentText, progressText } from "../../src/web/public/upload.js"
+import { appSources, moduleText } from "./app-source.ts"
+
+interface FakeNode {
+  tagName: string
+  className: string
+  textContent: string
+  title: string
+  href: string
+  children: FakeNode[]
+  appendChild: (child: FakeNode) => FakeNode
+  getAttribute: (name: string) => string | null
+  setAttribute: (name: string, value: string) => void
+}
+
+function fake(tag: string): FakeNode {
+  const attributes = new Map<string, string>()
+  const node: FakeNode = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    title: "",
+    href: "",
+    children: [],
+    appendChild(child) {
+      node.children.push(child)
+      return child
+    },
+    getAttribute: (name) => attributes.get(name) ?? null,
+    setAttribute: (name, value) => {
+      attributes.set(name, value)
+    },
+  }
+  return node
+}
+
+function el(tag: string, className?: string, text?: string): FakeNode {
+  const node = fake(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = String(text)
+  return node
+}
+
+interface Chips {
+  fileLabel: (file: unknown) => string
+  fileChip: (file: unknown, bytes?: number) => FakeNode
+  invalidAttachmentChip: (raw: unknown) => FakeNode
+  imageThumb: (file: unknown, bytes?: number) => FakeNode
+}
+
+function chips(): Chips {
+  const source = moduleText("cards.js")
+  const start = source.indexOf("function fileLabel(file)")
+  const end = source.indexOf("export {", start)
+  assert.ok(start >= 0 && end > start, "cards.js keeps its chip builders above the export list")
+  const build = new Function("el", "mediaName", "mediaUrl", "document", `${source.slice(start, end)}\nreturn { fileLabel, fileChip, invalidAttachmentChip, imageThumb }`) as (
+    el: unknown,
+    mediaName: unknown,
+    mediaUrl: unknown,
+    document: unknown,
+  ) => Chips
+  return build(el, mediaNameOf, mediaUrlOf, { createElement: (tag: string) => fake(tag) })
+}
+
+function mediaNameOf(file: unknown): string {
+  const name = String(file ?? "").split("/").pop() || ""
+  return /^\d{8}T\d{6}Z-[0-9a-f]{6}\.(png|jpg|jpeg|webp)$/.test(name) ? name : ""
+}
+
+function mediaUrlOf(file: unknown): string {
+  const name = mediaNameOf(file)
+  return name ? `/media/${encodeURIComponent(name)}` : ""
+}
+
+test("a file name is classified as image, text or binary from its extension", () => {
+  assert.equal(fileKind({ name: "shot.png", type: "image/png" }), "image")
+  assert.equal(fileKind({ name: "shot.webp" }), "image")
+  assert.equal(fileKind({ name: "notes.md", type: "text/markdown" }), "text")
+  assert.equal(fileKind({ name: "data.CSV" }), "text")
+  assert.equal(fileKind({ name: "bundle.zip", type: "application/zip" }), "binary")
+  assert.equal(fileKind({ name: "no-extension", type: "image/png" }), "image", "a pasted picture may arrive without a name")
+  assert.equal(fileKind({ name: "page.html", type: "text/html" }), "binary")
+  assert.equal(fileKind({ name: "run.php" }), "binary")
+  assert.equal(fileKind(null), "binary")
+  assert.equal(attachmentKind(bareExtension("notes.md")), "text")
+  assert.equal(bareExtension("page.html"), "", "a page name is never a stored extension")
+  assert.equal(ATTACHMENT_ACCEPT.startsWith("image/png,image/jpeg,image/webp"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes(".md"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes(".html"), false, "the picker never offers a page")
+  assert.equal(ATTACHMENT_ACCEPT.includes(".svg"), false)
+})
+
+test("a file marker leaves the prose and renders the chip with its basename and size", () => {
+  const ui = chips()
+  const parsed = splitImageMarkers("看 [file:/root/.ctrl/agents/main/media/notes.md] 这份")
+  assert.deepEqual(parsed.images, ["/root/.ctrl/agents/main/media/notes.md"])
+  assert.equal(parsed.text, "看 这份", "the marker is lifted out of the words")
+
+  const chip = ui.fileChip(parsed.images[0], 12 * 1024)
+  assert.equal(chip.className, "user-file")
+  assert.equal(chip.textContent, "notes.md · 12 KB")
+  assert.equal(chip.title, "/root/.ctrl/agents/main/media/notes.md")
+  assert.equal(ui.fileChip("/a/b/tiny.txt", 12).textContent, "tiny.txt · 12 B")
+  assert.equal(ui.fileChip("/a/b/big.zip", 3 * 1024 * 1024).textContent, "big.zip · 3 MB")
+  assert.equal(ui.fileChip("/a/b/no-size.md").textContent, "no-size.md", "a size the page does not know is not invented")
+  assert.equal(ui.imageThumb("/root/.ctrl/agents/main/media/notes.md").className, "user-file", "a stored text file is a chip")
+  assert.equal(ui.imageThumb("/root/.ctrl/agents/main/media/notes.md").textContent, "notes.md")
+})
+
+test("a marker whose payload is empty or only dots paints the error chip instead of a chip named after it", () => {
+  const ui = chips()
+  for (const text of ["[file:...]", "[image:…]", "[file: . ]", "[file:]"]) {
+    const parsed = splitImageMarkers(text)
+    assert.equal(parsed.text, "", `${text} leaves no characters behind`)
+    assert.equal(parsed.images.length, 1, `${text} is one broken marker`)
+    const chip = ui.imageThumb(parsed.images[0])
+    assert.equal(chip.className, "user-file is-invalid")
+    assert.equal(chip.textContent, "附件标记无效")
+    assert.equal(chip.title, text, "the marker the page could not read stays in title")
+  }
+  assert.deepEqual(splitImageMarkers("[image:]"), { text: "[image:]", images: [] }, "an empty image marker is still plain text")
+})
+
+test("the page keeps the size it was told so the settled chip can name it", () => {
+  assert.equal(attachmentBytes("/m/aaaa.md"), undefined)
+  rememberAttachment("/m/aaaa.md", 4096)
+  assert.equal(attachmentBytes("/m/aaaa.md"), 4096)
+  rememberAttachment("/m/aaaa.md", 0)
+  assert.equal(attachmentBytes("/m/aaaa.md"), 4096, "a meaningless size never overwrites a real one")
+})
+
+test("the uploader reports the bytes it has sent, through xhr because fetch has no upload event", () => {
+  assert.equal(percentText(1, 4), "25%")
+  assert.equal(percentText(9, 4), "100%", "a browser may overshoot the total by a rounding step")
+  assert.equal(percentText(0, 0), "0%")
+  assert.equal(byteText(512), "512 B")
+  assert.equal(byteText(12 * 1024), "12 KB")
+  assert.equal(byteText(1536 * 1024), "1.5 MB")
+  assert.equal(progressText(512, 2048), "25% · 512 B / 2 KB")
+
+  const upload = moduleText("upload.js")
+  assert.match(upload, /new XMLHttpRequest\(\)/)
+  assert.match(upload, /request\.upload\.addEventListener\("progress"/)
+  assert.match(upload, /setRequestHeader\("x-file-name"/)
+  assert.match(upload, /encodeURIComponent\(String\(file\.name/)
+  assert.equal(/fetch\(/.test(upload), false, "an upload reads its progress from xhr, not from fetch")
+
+  const app = appSources()
+  assert.match(app, /"\/api\/agent\/files"/, "the page posts attachments to the file endpoint")
+  assert.match(app, /uploadAttachment\(file, progress\.feed\)/)
+  assert.match(app, /\[file:\$\{saved\.path\}\]/)
+})
+
+test("the progress band sits above the field and is released when the last upload ends", () => {
+  const html = moduleText("index.html")
+  const band = html.indexOf('id="composer-progress"')
+  const field = html.indexOf('class="composer-line"')
+  const box = html.indexOf('id="composer-box"')
+  assert.ok(box >= 0 && band > box && field > band, "the band is inside the box and above the field")
+  assert.match(html.slice(band - 400, band), /hidden/, "it starts hidden")
+
+  const css = moduleText("attach.css")
+  assert.match(css, /\.composer-progress\s*\{[^}]*display: flex/)
+  assert.match(css, /\.composer-progress-bar\s*\{[^}]*height: 4px/)
+  assert.match(css, /\.user-file\.is-invalid\s*\{[^}]*color: var\(--fail\)/)
+  assert.equal(html.indexOf('href="/attach.css"') > html.indexOf('href="/composer.css"'), true, "the sheet loads after the composer rules")
+
+  const app = moduleText("app.js")
+  const attach = app.slice(app.indexOf("async function attachFiles(list) {"), app.indexOf("function pastedImages"))
+  assert.match(attach, /progress\.begin\(/)
+  assert.match(attach, /progress\.end\(\)/)
+  assert.match(attach, /超过/)
+  assert.match(attach, /上传失败/)
+  assert.match(attach, /attachmentMaxBytes\(fileKind\(file\)\)/)
+})
+
+test("a pasted or dropped file of any kind reaches the same attach path", () => {
+  const app = moduleText("app.js")
+  const paste = app.slice(app.indexOf("addEventListener(\"paste\""), app.indexOf("els.attach.addEventListener"))
+  assert.equal(paste.includes("isImageType"), false, "the paste path no longer filters on an image type")
+  assert.match(paste, /void attachFiles\(files\)/)
+  const drop = app.slice(app.indexOf("addEventListener(\"drop\""), app.indexOf("els.input.addEventListener(\"keydown\""))
+  assert.equal(drop.includes("isImageType"), false, "a dropped file of any kind is offered to the uploader")
+  assert.match(drop, /void attachFiles\(files\)/)
+})
+
+test("a written text file is the one thing the endpoint accepts as a text part", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ctrl-files-web-"))
+  try {
+    const file = path.join(dir, "notes.md")
+    writeFileSync(file, "# hi\n")
+    assert.equal(bareExtension(file), "md")
+    assert.equal(splitImageMarkers(`[file:${file}]`).images[0], file)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
