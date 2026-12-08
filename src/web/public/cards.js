@@ -338,15 +338,33 @@ function fileLabel(file) {
   return String(file).split("/").pop() || String(file)
 }
 
-function fileChip(file) {
-  const chip = el("span", "user-file", fileLabel(file))
+function fileChip(file, bytes) {
+  const label = fileLabel(file)
+  const size = Number(bytes)
+  const share =
+    Number.isFinite(size) && size > 0
+      ? size >= 1048576
+        ? `${Math.round(size / 1048576)} MB`
+        : size >= 1024
+          ? `${Math.round(size / 1024)} KB`
+          : `${Math.round(size)} B`
+      : ""
+  const chip = el("span", "user-file", share === "" ? label : `${label} · ${share}`)
   chip.title = String(file)
   return chip
 }
 
-function imageThumb(file) {
+function invalidAttachmentChip(raw) {
+  const chip = el("span", "user-file is-invalid", "附件标记无效")
+  chip.title = String(raw ?? "")
+  return chip
+}
+
+function imageThumb(file, bytes) {
+  const raw = String(file ?? "")
+  if (raw.startsWith("[image:") || raw.startsWith("[file:")) return invalidAttachmentChip(raw)
   const name = mediaName(file)
-  if (!name) return fileChip(file)
+  if (!name) return fileChip(file, bytes)
   const link = el("a", "user-image")
   link.href = mediaUrl(file)
   link.target = "_blank"
@@ -362,7 +380,7 @@ function imageThumb(file) {
   return link
 }
 
-export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fillArgs, createCard, cardOf, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, imageThumb }
+export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fillArgs, createCard, cardOf, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
 
 export function wireCards(deps) {
   ({ invalidatePillAnchor, badgeText, scheduleJobRefresh } = deps)

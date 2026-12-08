@@ -78,7 +78,7 @@ function revealImages(node, files) {
 }
 
 function revealProse(node, source) {
-  if (!source.includes("[image:")) {
+  if (!source.includes("[image:") && !source.includes("[file:")) {
     renderProse(node.body, source)
     if (node.imageStrip !== undefined) revealImages(node, [])
     return
