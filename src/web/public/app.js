@@ -6,6 +6,7 @@ import { htmlPaint } from "./html.js"
 import { ATTACHMENT_ACCEPT, attachmentBytes, attachmentMaxBytes, fileKind, rememberAttachment, splitImageMarkers } from "./images.js"
 import { createProgress, uploadAttachment } from "./upload.js"
 import { iconMarkup } from "./icons.js"
+import { createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
@@ -1316,8 +1317,7 @@ function timelineCard(entry) {
     const tests = el("div", "timeline-tests")
     for (const key of PROPOSAL_TEST_KEYS) {
       const stateName = proposalTestState(entry.tests[key])
-      const chip = el("span", "timeline-test", `${key} ${proposalStateText(stateName)}`)
-      chip.dataset.ok = stateName === "ok" ? "true" : "false"
+      const chip = createChip({ label: `${key} ${proposalStateText(stateName)}`, state: stateName, className: "timeline-test" })
       tests.appendChild(chip)
     }
     card.appendChild(tests)

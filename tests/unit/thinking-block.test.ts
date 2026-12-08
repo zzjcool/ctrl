@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { splitImageMarkers } from "../../src/web/public/images.js"
 import { appSources, webModuleSource } from "./app-source.ts"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -357,7 +358,7 @@ function harness(): Harness {
     "recordOf",
     "separator",
     "noteCursors",
-    "updateJumpPill",
+    "updateJumpPill", "createDisclosure",
     `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
   ) as (
     state: unknown,
@@ -376,7 +377,7 @@ function harness(): Harness {
     recordOf: (event: unknown) => unknown,
     separator: (date: string, day: string | null) => unknown,
     noteCursors: (events: unknown[]) => void,
-    updateJumpPill: () => void,
+    updateJumpPill: () => void, createDisclosure: (options?: any) => any,
   ) => {
     syncThinking: () => void
     appendEvents: (events: unknown[]) => void
@@ -403,7 +404,7 @@ function harness(): Harness {
       return separatorRow
     },
     () => {},
-    () => {},
+    () => {}, createDisclosure,
   )
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
   return {
@@ -796,7 +797,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     "userLine",
     "splitImageMarkers",
     "appendTextWithJobLinks",
-    "imageThumb",
+    "imageThumb", "createDisclosure",
     `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
@@ -812,7 +813,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     userLine: (body: FakeNode, prose: string) => void,
     splitImageMarkers: (text: unknown) => { text: string; images: string[] },
     appendTextWithJobLinks: (line: FakeNode, text: string) => void,
-    imageThumb: (file: unknown) => FakeNode,
+    imageThumb: (file: unknown) => FakeNode, createDisclosure: (options?: any) => any,
   ) => { recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null }
   const api = factory(
     state,
@@ -838,7 +839,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     (line, text) => {
       line.textContent = text
     },
-    () => new FakeNode("img"),
+    () => new FakeNode("img"), createDisclosure,
   )
   const rows: FakeNode[] = []
   for (const event of events) {

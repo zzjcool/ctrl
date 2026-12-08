@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
 import { proseArrive } from "../../src/web/public/arrival.js"
 import { splitImageMarkers } from "../../src/web/public/images.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { appSources, webDir } from "./app-source.ts"
@@ -219,7 +220,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     "createCardFor",
     "callInto",
     "resultInto",
-    "proseArrive",
+    "proseArrive", "createDisclosure",
     source,
   ) as (
     state: unknown,
@@ -240,7 +241,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     createCardFor: (name: string) => unknown,
     callInto: () => void,
     resultInto: () => void,
-    proseArrive: (nodes: readonly unknown[]) => void,
+    proseArrive: (nodes: readonly unknown[]) => void, createDisclosure: (options?: any) => any,
   ) => Runtime
 
   return run(
@@ -266,7 +267,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => null,
     () => {},
     () => {},
-    proseArrive,
+    proseArrive, createDisclosure,
   )
 }
 

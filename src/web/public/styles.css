@@ -4692,7 +4692,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   color: var(--fg-dim);
 }
 
-.timeline-test[data-ok="false"] {
+.timeline-test[data-chip="fail"] {
   color: var(--fail);
 }
 
