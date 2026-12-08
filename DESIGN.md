@@ -1123,6 +1123,25 @@ system dark block, and registers no query of its own.
       apart without stacking a wall over the transcript the reader is reading; with three slots
       turning over together, eight entries bound the worst wait to two dwell windows (7.2s), which
       is the longest a message can sit unseen and still describe what the reader just did.
+    - The queue stands in the composer's own flow, never in an overlay. Its host is the form's last
+      child (`index.html:540`), a static block below `#composer-hint` (`styles.css:2489`) whose
+      entries are plain blocks (`composer.css:1`), so a message opens downward inside the composer
+      box and the transcript keeps every row it had. Three rows is the whole of what that costs,
+      and three rows is not the wall this rule forbids: nothing is covered, nothing is dismissed
+      before it has been read, and the message shares the frame with the act it reports. An overlay
+      would paint over rows the reader is still reading — the exact covering this rule exists to
+      prevent — so a toast host that takes `position: fixed` or `position: absolute` is a defect,
+      not a variant.
+    - That height is the accepted price, written here so it is not rediscovered as a bug: while
+      entries are visible the composer stands up to three rows taller than it rests, one row per
+      visible entry at the copy the client sends today (`--text-micro`, one line each), and the
+      timeline gives up that same height until the entries leave. Known and accepted; the dwell
+      above bounds how long it is paid.
+    - This decision is re-opened by a number, not by a mood. If the visible count (three), the rows
+      an entry takes, or the length of the text a caller passes grows until the queue visibly eats
+      the timeline it stands above — an entry that wraps onto a second line is the first sign —
+      then the queue moves into an overlay, and this bullet is rewritten in the commit that changes
+      that number. Until one of those numbers changes, a floating toast is a defect.
     - A ninth arrival drops the oldest waiting entry. An entry already on screen is never dropped to
       make room: that is a message the reader has begun reading. With three slots and an
       eight-entry cap there is always a waiting entry when the cap is reached, so the rule never
