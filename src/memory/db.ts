@@ -293,6 +293,8 @@ export const META_DEV_MODE = "dev_mode"
 
 export const META_AUTONOMY_PAUSED = "autonomy_paused"
 
+export const META_MERGE_AUDIT_EPOCH = "merge_audit_epoch"
+
 export function readDevMode(db: DatabaseSync | undefined): boolean {
   if (db === undefined) return false
   try {
@@ -350,6 +352,7 @@ export function migrate(db: DatabaseSync, file?: string): void {
   ensureUsageTable(db)
   migrateUsageColumns(db)
   ensureMergeAuditTable(db)
+  stampMergeAuditEpoch(db)
   ensureKnownGoodCheckpointsTable(db)
   migrateProposalReviewColumn(db)
   ensureJobsTable(db)
@@ -644,6 +647,22 @@ CREATE INDEX IF NOT EXISTS known_good_recorded ON known_good_checkpoints(recorde
 
 export function ensureKnownGoodCheckpointsTable(db: DatabaseSync): void {
   db.exec(KNOWN_GOOD_DDL)
+}
+
+export function readMergeAuditEpoch(db: DatabaseSync): number | undefined {
+  const stored = readMeta(db, META_MERGE_AUDIT_EPOCH)
+  const seconds = stored === undefined ? Number.NaN : Number.parseInt(stored, 10)
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+}
+
+export function stampMergeAuditEpoch(db: DatabaseSync, now: Date = new Date()): number {
+  const stored = readMergeAuditEpoch(db)
+  if (stored !== undefined) return stored
+  const row = db.prepare("SELECT MIN(merged_at) AS at FROM self_merge_audit").get() as { at?: unknown } | undefined
+  const earliest = typeof row?.at === "string" ? Date.parse(row.at) : Number.NaN
+  const epoch = Number.isFinite(earliest) ? Math.floor(earliest / 1000) : Math.floor(now.getTime() / 1000)
+  writeMeta(db, META_MERGE_AUDIT_EPOCH, String(epoch))
+  return epoch
 }
 
 export function migrateProposalReviewColumn(db: DatabaseSync): void {

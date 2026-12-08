@@ -20,7 +20,7 @@ import {
 } from "../../src/server/diagnostics-checkup.ts"
 import { collectDiagnostics, isInfraWorktree } from "../../src/server/diagnostics.ts"
 import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
-import { git, gitWorktreeList } from "../../src/selfedit/git.ts"
+import { git, gitWorktreeList, hardenedGitArgs, runCommand } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
@@ -414,6 +414,55 @@ test("the merge audit alarm watches the self-edit window and ignores the legacy 
   } finally {
     rmSync(home, { recursive: true, force: true })
     db.close()
+  }
+})
+
+test("a fresh agent home does not inherit the repository's pre-ledger merges", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-fresh-home-"))
+  const repo = join(home, "repo")
+  const backdated = "2026-01-01T00:00:00.000Z"
+  const gitAt = async (args: string[]): Promise<string> => {
+    const result = await runCommand("git", hardenedGitArgs(args), {
+      cwd: repo,
+      env: { ...process.env, GIT_AUTHOR_DATE: backdated, GIT_COMMITTER_DATE: backdated },
+    })
+    assert.equal(result.ok, true, result.stderr)
+    return result.stdout
+  }
+  mkdirSync(repo)
+  await gitAt(["init", "-q", "-b", "main"])
+  await gitAt(["config", "user.email", "diagnostics@example.com"])
+  await gitAt(["config", "user.name", "diagnostics"])
+  writeFileSync(join(repo, "a.txt"), "a\n")
+  await gitAt(["add", "a.txt"])
+  await gitAt(["commit", "-qm", "init"])
+  for (const index of [1, 2, 3]) {
+    const branch = `self/h${index}`
+    await gitAt(["checkout", "-q", "-b", branch, "main"])
+    writeFileSync(join(repo, `h${index}.txt`), `${index}\n`)
+    await gitAt(["add", "-A"])
+    await gitAt(["commit", "-qm", `work ${index}`])
+    await gitAt(["checkout", "-q", "main"])
+    await gitAt(["merge", "--no-ff", branch, "-qm", `self-edit: merge ${branch}`])
+  }
+  const db = openMemoryDb(":memory:")
+  try {
+    seedAll(db)
+    const snapshot = await collectDiagnostics({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+    assert.equal(snapshot.mergeAudit.ok, true)
+    assert.equal(snapshot.mergeAudit.selfEditMerges, 3)
+    assert.equal(snapshot.mergeAudit.selfEditUnaudited, 3)
+    assert.deepEqual(snapshot.mergeAudit.selfEditWindow, { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 })
+    assert.deepEqual(snapshot.mergeAudit.recentWindow, { n: 0, audited: 0, coverageRatio: 0 })
+    const report = evaluateDiagnosticsThresholds(snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
+    assert.deepEqual(
+      report.breaches.filter((breach) => breach.metric.startsWith("mergeAudit.")),
+      [],
+      "merges made before this ledger existed can never be audited by it",
+    )
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
   }
 })
 
