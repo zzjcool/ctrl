@@ -3,9 +3,12 @@ import { chipToneOf } from "./chip.js"
 import { createOverlay } from "./overlay.js"
 import { logSkeleton } from "./skeleton.js"
 import { queueWaitLabel } from "./time-format.js"
-import { el } from "./web-utils.js"
+import { el, retryButton } from "./web-utils.js"
 
 const JOB_DRAWER_API = "/api/jobs/"
+const JOB_DRAWER_POLL_MS = 2000
+const JOB_DRAWER_RETRY_MS = 10000
+const JOB_DRAWER_LOG_ERROR = "读不到这个 job 的日志"
 
 let drawerJobId = ""
 let drawerTimer = 0
@@ -92,22 +95,38 @@ function fillJobDrawer(els, detail) {
   els.hint.textContent = detail.truncated ? "只显示末尾，完整日志在 job 目录" : ""
   const log = String(detail.log || "")
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
+  els.log.replaceChildren()
   els.log.textContent = log === "" ? "(还没有输出)" : log
   if (stick) els.log.scrollTop = els.log.scrollHeight
 }
 
+function armJobDrawerPoll(delay) {
+  window.clearTimeout(drawerTimer)
+  drawerTimer = drawerJobId !== "" && delay > 0 ? window.setTimeout(() => void refreshJobDrawer(), delay) : 0
+}
+
+function showJobDrawerLogError(els) {
+  if (els.log.querySelector(".ui-retry") !== null) return
+  els.log.replaceChildren(el("span", null, JOB_DRAWER_LOG_ERROR), retryButton(() => void refreshJobDrawer()))
+}
+
 async function refreshJobDrawer() {
   if (drawerJobId === "") return
+  const jobId = drawerJobId
   const els = drawerEls()
+  let delay = 0
   try {
-    const detail = await request(JOB_DRAWER_API + encodeURIComponent(drawerJobId))
-    if (drawerJobId === "") return
+    const detail = await request(JOB_DRAWER_API + encodeURIComponent(jobId))
+    if (drawerJobId !== jobId) return
     fillJobDrawer(els, detail)
     const state = detail.job && detail.job.state
-    window.clearTimeout(drawerTimer)
-    drawerTimer = state === "running" ? window.setTimeout(() => void refreshJobDrawer(), 2000) : 0
+    delay = state === "running" ? JOB_DRAWER_POLL_MS : 0
   } catch {
-    els.log.textContent = "读不到这个 job 的日志"
+    if (drawerJobId !== jobId) return
+    showJobDrawerLogError(els)
+    delay = JOB_DRAWER_RETRY_MS
+  } finally {
+    if (drawerJobId === jobId) armJobDrawerPoll(delay)
   }
 }
 
@@ -120,6 +139,8 @@ export function openJobDrawer(id, returnTo) {
   if (!els.root) return
   els.log.replaceChildren(logSkeleton("读取中…"))
   showDrawerFocus(els, drawerReturn)
+  window.clearTimeout(drawerTimer)
+  drawerTimer = 0
   jobDrawerOverlay().open()
   void refreshJobDrawer()
 }
