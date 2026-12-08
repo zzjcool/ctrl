@@ -24,6 +24,7 @@ import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "
 import { objectOf, readObserve } from "./observe-read.js"
 import { renderMemory, sayLine } from "./observe-memory.js"
 
+const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
@@ -103,7 +104,7 @@ function statOf(name, bucket, today) {
 function timezoneTag() {
   const setting = state.settings.find((entry) => entry.key === "timezone")
   const zone = setting === undefined || typeof setting.value !== "string" ? "" : setting.value.trim()
-  if (zone === "") return ""
+  if (zone === "" || OFFSET_ZONE.test(zone)) return ""
   try {
     const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date())
     const name = parts.find((part) => part.type === "timeZoneName")

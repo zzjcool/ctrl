@@ -37,7 +37,13 @@ test("dateKey falls back to the machine zone when the zone name is unknown", () 
   const at = new Date("2026-01-20T16:00:00Z")
   assert.equal(dateKey(at, "Invalid/Zone"), legacyLocalDate(at))
   assert.equal(dateKey(at, "Asia/Nowhere"), legacyLocalDate(at))
-  assert.equal(dateKey(at, "+08:00"), legacyLocalDate(at))
+})
+
+test("dateKey refuses offset zone names and falls back to the machine zone", () => {
+  const at = new Date("2026-01-20T16:00:00Z")
+  for (const zone of ["+08:00", "+0800", "+08", "-05:00", "-0500", "+08:00:30"]) {
+    assert.equal(dateKey(at, zone), legacyLocalDate(at), `${zone} is not an IANA zone name`)
+  }
 })
 
 test("the UTC evening lands on the next calendar day east of Greenwich", () => {
@@ -85,6 +91,16 @@ test("dateKeyRange ends on today in the requested zone", () => {
   assert.deepEqual(dateKeyRange(now, 3), dateKeyRange(now, 3, ""))
   const machine = dateKeyRange(now, 2)
   assert.equal(machine[0], shiftDateKey(machine[1] as string, -1))
+})
+
+test("dayStartInstant and dateKeyRange treat an offset zone as the machine zone", () => {
+  const at = new Date("2026-01-20T16:30:00Z")
+  for (const zone of ["+08:00", "+0800", "+08"]) {
+    assert.equal(dayStartInstant("2026-01-20", zone).getTime(), new Date(2026, 0, 20).getTime(), `${zone} keeps the machine midnight`)
+    assert.equal(dayStartInstant("2026-01-20", zone).getTime(), dayStartInstant("2026-01-20").getTime())
+    assert.deepEqual(dateKeyRange(at, 3, zone), dateKeyRange(at, 3, ""))
+    assert.deepEqual(dateKeyRange(at, 3, zone), dateKeyRange(at, 3))
+  }
 })
 
 test("dayStartInstant resolves local midnight to the matching instant", () => {
