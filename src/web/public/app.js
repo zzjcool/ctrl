@@ -16,9 +16,9 @@ import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
 import { applyProposal, closeProposalDrawer, discardProposal, openProposalDrawer, openTimelineDrawer, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
-import { el, sleep, oneLine, setBusy } from "./web-utils.js"
+import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
-import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
+import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { buildPartial, claimOptimisticUser, clearPartial, dropOptimisticUser, enqueueMessage, flushQueue, insertOptimisticUser, optimisticUserRows, partialHold, partialText, renderQueue, requeueMessage, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
@@ -57,7 +57,7 @@ wireComposerQueue({
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
-wireTimeline({ appendEvents, prependEvents, updateLoadEarlier, updateHead })
+wireTimeline({ appendEvents, prependEvents, updateLoadEarlier, updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
@@ -1485,8 +1485,7 @@ const BOOT_REVEAL_FALLBACK_MS = 3000
 
 function revealTimeline() {
   if (!els.timeline) return
-  clearBootSkeleton()
-  els.timeline.classList.remove("is-booting")
+  revealTimelineStatus()
 }
 
 async function boot() {
@@ -1531,7 +1530,7 @@ async function boot() {
     const ok = await tryLoadAgent()
     if (ok) break
     if (attempt === 1) toast("连不上 ctrl，正在重试…")
-    await sleep(Math.min(1200 * attempt, 8000))
+    await bootPause(Math.min(1200 * attempt, 8000))
   }
 
   setBooting(false)
