@@ -32,7 +32,6 @@ export const COMPACTION_DEFAULT_BATCH = 20
 export const COMPACTION_MAX_BATCH = 100
 export const COMPACTION_ROUND_CAP = 12
 export const COMPACTION_TOKEN_BUDGET = 400_000
-export const COMPACTION_MAX_STEPS = 8
 export const COMPACTION_SESSION_PREFIX = "compaction-"
 export const COMPACTION_USAGE_KIND = "compaction"
 export const COMPACTION_EVENTS_FILE = join("sessions", "main", "events.jsonl")
@@ -78,7 +77,6 @@ export interface CompactionRunOptions {
   batchLimit?: number
   roundCap?: number
   tokenBudget?: number
-  maxSteps?: number
   timeoutMs?: number
   signal?: AbortSignal
   now?: () => Date
@@ -121,7 +119,6 @@ interface RunContext {
   rounds: number
   roundCap: number
   tokenBudget: number
-  maxSteps: number
   tokensIn: number
   tokensOut: number
   stopped: CompactionStop
@@ -156,7 +153,6 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     rounds: 0,
     roundCap: clampCount(opts.roundCap, COMPACTION_ROUND_CAP, 1),
     tokenBudget: clampCount(opts.tokenBudget, COMPACTION_TOKEN_BUDGET, 1),
-    maxSteps: clampCount(opts.maxSteps, COMPACTION_MAX_STEPS, 1),
     tokensIn: 0,
     tokensOut: 0,
     stopped: "failed",
