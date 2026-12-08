@@ -7,6 +7,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import {
   delegateInWorktree,
+  delegatePromptText,
   delegateWorktreeRoot,
   isDelegateRefusal,
   planDelegateWorktree,
@@ -342,6 +343,7 @@ test('off keeps the live checkout even when the caller demands isolation', async
   assert.equal(real(isolation.cwd), real(repo))
   assert.equal(isolation.worktree, undefined)
   assert.equal(isolation.task, "只读 stay put", "no boundary line is added without a worktree")
+  assert.equal(isolation.preamble, undefined, "and nothing is left to prepend either")
   assert.equal(existsSync(path.join(home, "worktrees")), false)
 })
 
@@ -401,15 +403,17 @@ test("the shared path opens the task with the boundary and records the worktree 
   const runner = makeRunner(home)
   const isolation = await delegateInWorktree({ cwd: repo, task: "只读 where am i", agentHome: home })
   if (isDelegateRefusal(isolation)) assert.fail(isolation.refused)
-  assert.match(isolation.task, /^\[工作目录\] 你已在 /u)
+  assert.match(isolation.preamble ?? "", /^\[工作目录\] 你已在 /u)
+  assert.equal(isolation.task, "只读 where am i", "the task field carries the task, not the note")
   assert.notEqual(real(isolation.cwd), real(repo))
-  const reply = runner.delegate({ task: isolation.task, cwd: isolation.cwd }, repo)
+  const prompt = delegatePromptText(isolation)
+  const reply = runner.delegate({ task: prompt, cwd: isolation.cwd }, repo)
   assert.equal(reply.ok, true, reply.output)
   assert.equal(typeof reply.id, "string")
   running.push({ runner, id: reply.id as string })
   assert.deepEqual(recordDelegateWorktree(home, reply.id as string, isolation.worktree), [])
   const { meta } = await collect(runner, home)
-  assert.equal(meta.task, isolation.task)
+  assert.equal(meta.task, prompt, "the worker is handed the note in front of the task")
   assert.equal(meta.worktree, isolation.worktree)
   assert.equal(meta.worktree, meta.cwd)
 })

@@ -15,7 +15,7 @@ import { clipTicketTitle } from "../memory/focus-title.ts"
 import type { FocusItem } from "../memory/focus.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
-import { delegateInWorktree, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
+import { delegateInWorktree, delegatePromptText, discardDelegateWorktree, isDelegateRefusal } from "./delegate-worktree.ts"
 import type { DelegateIsolation, WorktreeOptions, WorktreePlan } from "./delegate-worktree.ts"
 import { DEFAULT_DIFF_MAX_BYTES, isDirectory, jobCleanupReport, jobDiffReport } from "./git-inspect.ts"
 import { WORKER_ROLES, isReadOnlyRole, workerRole, type WorkerRole } from "./roles.ts"
@@ -375,7 +375,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ...(opts.planWorktree === undefined ? {} : { planner: opts.planWorktree }),
           })
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
-          const workerTaskText = appendSopsToTask(isolation.task, relevantSops(db, task))
+          const workerTaskText = appendSopsToTask(delegatePromptText(isolation), relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
           const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task, askedTitle(args.title))
           if (opened.refused !== undefined) return { ok: false, output: opened.refused }
