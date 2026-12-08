@@ -13,8 +13,9 @@ import { createOverlay, escapeTaken } from "./overlay.js"
 import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
+import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
@@ -44,6 +45,7 @@ import { applySettingsTheme } from "./theme-mode.js"
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
+wireTimeline({ appendEvents, prependEvents, updateLoadEarlier, updateHead })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
@@ -1875,44 +1877,6 @@ async function stopWork() {
   } finally {
     state.aborting = false
     updateComposer()
-  }
-}
-
-async function loadTail({ scroll = true } = {}) {
-  try {
-    const data = await api(`/events?tail=${TAIL}&view=conversation`)
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    appendEvents(events)
-    if (scroll && state.stickToBottom) scrollToBottom()
-  } catch (error) {
-    toast(`历史加载失败：${messageOf(error)}`)
-  }
-  if (state.oldest === null) state.since = Math.max(state.since, state.eventCount)
-}
-
-async function loadEarlier() {
-  if (state.loadingEarlier || state.oldest === null || state.oldest <= 0) return
-  const before = state.oldest
-  state.loadingEarlier = true
-  updateLoadEarlier()
-  const offset = els.timeline.scrollHeight - els.timeline.scrollTop
-  try {
-    const data = await api(`/events?before=${before}&tail=${TAIL}&view=conversation`)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
-    if (!events.length) state.exhausted = true
-    else prependEvents(events)
-    if (state.oldest === null || state.oldest >= before) state.exhausted = true
-    els.timeline.scrollTop = els.timeline.scrollHeight - offset
-  } catch (error) {
-    toast(`加载更早失败：${messageOf(error)}`)
-  } finally {
-    state.loadingEarlier = false
-    updateLoadEarlier()
-    updateHead()
   }
 }
 
