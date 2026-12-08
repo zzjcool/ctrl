@@ -71,6 +71,7 @@ test("a shut gate refuses before it claims anything", async () => {
     assert.equal(refused.ok, false)
     if (refused.ok) return
     assert.equal(refused.kind, "not-due")
+    assert.equal(refused.gateReason, "waiting")
     assert.match(refused.reason, /agent is still active/u)
     assert.equal(runRows(fixture), 0, "a refused pass writes no run row")
     assert.equal(readCompactionClaim(fixture.db), undefined, "a refused pass leaves no claim behind")
@@ -183,6 +184,7 @@ test("a failing model backs off, five failures raise needs_attention, and a pass
     assert.equal(blocked.ok, false)
     if (!blocked.ok) {
       assert.equal(blocked.kind, "not-due")
+      assert.equal(blocked.gateReason, "backoff")
       assert.match(blocked.reason, /force runs it now/u)
       assert.ok(blocked.retryAt !== undefined)
     }
@@ -296,6 +298,7 @@ test("automatic compaction stays off when the idle setting is zero, and a manual
     assert.equal(refused.ok, false)
     if (!refused.ok) {
       assert.equal(refused.kind, "not-due")
+      assert.equal(refused.gateReason, "auto-off")
       assert.match(refused.reason, /dreamIdleMinutes = 0/u)
     }
     assert.equal(runRows(fixture), 0)
@@ -344,6 +347,7 @@ test("automatic runs wait out the cooldown after a pass, and force is not held b
     assert.equal(cooling.ok, false)
     if (!cooling.ok) {
       assert.equal(cooling.kind, "not-due")
+      assert.equal(cooling.gateReason, "cooldown")
       assert.match(cooling.reason, /a compaction run just finished/u)
       assert.ok(cooling.retryAt !== undefined)
       assert.ok(Date.parse(cooling.retryAt) - Date.now() > 14 * 60_000)
@@ -397,6 +401,7 @@ test("raw memories that all wait on pending proposals are not due, and add no ru
     assert.equal(refused.ok, false)
     if (!refused.ok) {
       assert.equal(refused.kind, "not-due")
+      assert.equal(refused.gateReason, "all-pending")
       assert.match(refused.reason, /human proposal decision/u)
     }
     assert.equal(runRows(fixture), 0, "a batch that a human has to decide writes no empty run row")
@@ -580,7 +585,10 @@ test("the loop tick compacts a stale backlog, stays quiet while the gate is shut
     })
     await shut.tick()
     assert.equal(runRows(fixture), 1, "a tick inside the cooldown starts nothing")
-    assert.equal(lines.length, 0, "a gate that stays shut is silent: no line per tick")
+    assert.equal(lines.length, 1, "the first shut tick names the reason it refused")
+    assert.match(lines[0] ?? "", /compaction did not start \(cooldown\)/u)
+    await shut.tick()
+    assert.equal(lines.length, 1, "a gate that keeps the same reason stays silent on later ticks")
 
     for (let attempt = 0; attempt < 4; attempt += 1) recordCompactionFailure(fixture.db, new Date())
     fixture.db
@@ -633,7 +641,7 @@ test("a tick while a pass is in flight does nothing and says nothing", async () 
   }
 })
 
-test("a fresh backlog with no last run is left for the idle window, so a boot tick writes nothing", async () => {
+test("a fresh backlog with no last run waits for the idle window and names why", async () => {
   const fixture = newFixture("ctrl-compaction-loop-")
   try {
     const id = addMemory(fixture.db, { text: TEXTS[0] as string }).memory.id
@@ -647,9 +655,43 @@ test("a fresh backlog with no last run is left for the idle window, so a boot ti
     })
     await loop.tick()
     assert.equal(runRows(fixture), 0)
-    assert.deepEqual(lines, [], "the not-due branch is silent")
+    assert.equal(lines.length, 1, "the first not-due tick names the reason it refused")
+    assert.match(lines[0] ?? "", /compaction did not start \(waiting\)/u)
     assert.equal(scripted.calls(), 0)
     assert.equal(fixture.db.prepare("SELECT state FROM memories WHERE id = ?").get(id)?.state, "raw")
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("the loop names each new gate reason once while the gate keeps refusing", async () => {
+  const fixture = newFixture("ctrl-compaction-loop-")
+  try {
+    addMemory(fixture.db, { text: TEXTS[0] as string })
+    const lines: string[] = []
+    const scripted = scriptedLlm([reply("nothing worth changing")])
+    let idleMinutes = 10
+    const loop = createCompactionLoop({
+      db: () => fixture.db,
+      home: fixture.home,
+      llm: () => scripted.llm,
+      idleMinutes: () => idleMinutes,
+      log: (line) => lines.push(line),
+    })
+    await loop.tick()
+    await loop.tick()
+    assert.equal(lines.length, 1, "a reason that keeps holding is logged once, not once per tick")
+    assert.match(lines[0] ?? "", /compaction did not start \(waiting\)/u)
+    assert.match(lines[0] ?? "", /agent is still active/u)
+
+    idleMinutes = 0
+    await loop.tick()
+    await loop.tick()
+    assert.equal(lines.length, 2, "a changed refusal reason is logged on the tick that sees it")
+    assert.match(lines[1] ?? "", /compaction did not start \(auto-off\)/u)
+    assert.match(lines[1] ?? "", /dreamIdleMinutes = 0/u)
+    assert.equal(runRows(fixture), 0)
+    assert.equal(scripted.calls(), 0)
   } finally {
     closeFixture(fixture)
   }

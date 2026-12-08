@@ -60,7 +60,7 @@ import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
-import { beginSlow } from "./slow-op.ts"
+import { beginSlow } from "../shared/slow-op.ts"
 
 const processStartedAt = Date.now()
 
@@ -765,6 +765,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "or searches to run — go into one codemode snippet that fetches them together with Promise.allSettled and text()s " +
     "only the summary, so their output never crosses the model boundary; never one read per step or one grep per step, " +
     "since every separate call is another round trip through the model. " +
+    "Work that splits into independent concerns — split by concern, each slice standing on its own evidence rather than " +
+    "carved off a file list — goes to several delegate workers at once, running side by side instead of queued one after another. " +
+    "Independent workers finish in the time of the slowest one, each returning its own verdict. " +
     "A shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
     "self_edit), then report what it did. " +
     "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put the " +

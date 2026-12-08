@@ -17,6 +17,7 @@ import {
   runCommand,
 } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
+import { containedStrict, sameDirectory } from "../util/path.ts"
 
 export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
@@ -126,6 +127,11 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     const jobs = readJobs(input.agentHome, now, warn)
     if (jobs === undefined) return idle("in-flight")
     if (!worktreeGcDue(input.db, now)) return idle("throttled")
+    const proposalBranches = openProposalBranches(input.db, warn)
+    if (proposalBranches === undefined) {
+      warn("worktree gc skipped this round: the open proposal branches could not be read, so a branch could be deleted blind")
+      return idle("failed")
+    }
     writeMeta(input.db, WORKTREE_GC_LAST_AT, now.toISOString())
     const busyDirs = new Set<string>()
     for (const job of jobs) {
@@ -133,7 +139,7 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
       if (job.cwd !== undefined) busyDirs.add(job.cwd)
     }
-    const protectedBranches = new Set<string>(openProposalBranches(input.db, warn))
+    const protectedBranches = new Set<string>(proposalBranches)
     for (const row of listPendingEdits(input.db)) {
       protectedBranches.add(row.branch)
       if (row.worktree !== undefined) busyDirs.add(row.worktree)
@@ -189,11 +195,11 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("main")
       continue
     }
-    if (found !== undefined && isUnderPath(found, real)) {
+    if (found !== undefined && containedStrict(found, real)) {
       skip("inside-repo")
       continue
     }
-    if (!roots.some((root) => isUnderPath(root, real))) {
+    if (!roots.some((root) => containedStrict(root, real))) {
       skip("outside")
       continue
     }
@@ -253,7 +259,7 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
   return result
 }
 
-function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] {
+function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] | undefined {
   try {
     const rows = db
       .prepare("SELECT branch FROM proposals WHERE status IN ('open', 'failed')")
@@ -265,7 +271,7 @@ function openProposalBranches(db: DatabaseSync, warn: (message: string) => void)
     return branches
   } catch (error) {
     warn(`worktree gc could not read the open proposals: ${errorMessage(error)}`)
-    return []
+    return undefined
   }
 }
 
@@ -298,7 +304,7 @@ function pathInCommands(real: string, recorded: string, listed: readonly string[
 
 function cwdInside(real: string): boolean {
   const cwd = realDirectory(process.cwd()) ?? process.cwd()
-  return cwd === real || isUnderPath(real, cwd)
+  return cwd === real || containedStrict(real, cwd)
 }
 
 function reportWorktreeGc(result: WorktreeGcSweep, warn: (message: string) => void): void {
@@ -320,24 +326,10 @@ function realDirectory(path: string): string | undefined {
   }
 }
 
-function isUnderPath(root: string, candidate: string): boolean {
-  if (!candidate.startsWith("/")) return false
-  if (candidate === root) return false
-  return candidate.startsWith(root.endsWith("/") ? root : `${root}/`)
-}
-
 function worktreePathAlias(path: string): string {
   if (path.startsWith("/private/tmp/")) return path.slice("/private".length)
   if (path.startsWith("/tmp/")) return `/private${path}`
   return path
-}
-
-function sameDirectory(a: string, b: string): boolean {
-  try {
-    return realpathSync(a) === realpathSync(b)
-  } catch {
-    return a === b
-  }
 }
 
 function clip(text: string, max = 500): string {

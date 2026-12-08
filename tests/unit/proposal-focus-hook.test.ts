@@ -142,6 +142,21 @@ test("a failed proposal parks its focus as blocked with the failure summary", ()
   }
 })
 
+test("a failed proposal keeps a worker log tail out of the focus why and evidence", () => {
+  const db = fresh()
+  try {
+    seed(db, "foc-failed-tail", [`${PROPOSAL_ID} under verification`])
+    const logTail = '6,"cacheRead":32000,"cacheWrite":0,"reasoning":128,"totalTokens":33460,"cost":{"total":0}'
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", logTail)
+    const item = read(db, "foc-failed-tail")
+    assert.equal(item.state, "blocked")
+    assert.equal(item.why, `提案失败: ${PROPOSAL_ID}`, "a log tail is never a failure reason")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} under verification`, "failed"], "the tail never lands in evidence")
+  } finally {
+    db.close()
+  }
+})
+
 test("discarding a proposal parks its focus as blocked so the scheduler leaves it alone", () => {
   const db = fresh()
   try {
@@ -151,6 +166,36 @@ test("discarding a proposal parks its focus as blocked so the scheduler leaves i
     assert.equal(item.state, "blocked")
     assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "discarded"])
     assert.equal(item.why, `提案已丢弃: ${PROPOSAL_ID}`)
+  } finally {
+    db.close()
+  }
+})
+
+test("discarding a proposal never walks a done focus back to blocked", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-shipped", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    const logTail = '6,"cacheRead":32000,"cacheWrite":0,"reasoning":128,"totalTokens":33460'
+    syncFocusOnClosed(db, PROPOSAL_ID, "discarded", logTail)
+    const item = read(db, "foc-shipped")
+    assert.equal(item.state, "done", "a discard is not a retraction of work the focus already finished")
+    assert.equal(item.why, undefined, "the caller's log tail never becomes the park text")
+    assert.equal(item.blockedBy, undefined, "a done focus is not parked on the user either")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0"], "no log tail is appended as evidence")
+  } finally {
+    db.close()
+  }
+})
+
+test("a discard keeps the summary out of an unfinished focus's why and evidence", () => {
+  const db = fresh()
+  try {
+    seed(db, "foc-proposed", [`${PROPOSAL_ID} proposed`])
+    syncFocusOnClosed(db, PROPOSAL_ID, "discarded", 'cacheRead":149248,"cacheWrite":0,"totalTokens":152234')
+    const item = read(db, "foc-proposed")
+    assert.equal(item.state, "blocked")
+    assert.equal(item.why, `提案已丢弃: ${PROPOSAL_ID}`, "a log tail is never a reason")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "discarded"])
   } finally {
     db.close()
   }

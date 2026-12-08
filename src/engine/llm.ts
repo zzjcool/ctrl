@@ -14,7 +14,7 @@ import type {
   LlmToolSpec,
   LlmUsage,
 } from "./types.ts"
-import { beginSlow, timed, type SlowSpan } from "../server/slow-op.ts"
+import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
 
 export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"

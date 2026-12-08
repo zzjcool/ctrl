@@ -26,7 +26,7 @@ import { HttpError, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { OBSERVE_PATH, handleObserveRoute } from "./observe-route.ts"
-import { PREVIEW_PATH, handlePreviewRoute } from "./preview-routes.ts"
+import { PREVIEW_PATH, handlePreviewRoute, previewRoot } from "./preview-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
 import {
   errorMessage,
@@ -70,6 +70,8 @@ export { jobSummary } from "./job-routes.ts"
 export function assembleTools(ctx: AppContext): ToolSpec[] {
   return createTools({
     agentHome: ctx.agentHome,
+    previewDir: previewRoot(ctx),
+    onPreview: (file) => ctx.eventBus?.publish("preview.show", { path: file }),
     runner: ctx.jobs,
     memory: ctx.memory,
     selfEdit: ctx.selfEdit,

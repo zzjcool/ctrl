@@ -7,6 +7,7 @@ import { ATTACHMENT_ACCEPT, attachmentBytes, attachmentMaxBytes, fileKind, remem
 import { createProgress, uploadAttachment } from "./upload.js"
 import { iconMarkup } from "./icons.js"
 import { renderMarkdown } from "./markdown.js"
+import { openPreview } from "./preview.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
@@ -1966,6 +1967,11 @@ function applyStreamFrame(frame) {
     const wasRunning = Boolean(state.turn && state.turn.running)
     applyStreamTurn(payload)
     if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
+    return
+  }
+  if (frame.topic === "preview.show") {
+    const file = payload && typeof payload.path === "string" ? payload.path : ""
+    if (file !== "") openPreview(file, null)
     return
   }
   schedulePoll(POLL_CATCHUP_MS, true)

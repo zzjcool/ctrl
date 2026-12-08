@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
+import { containedInclusive, realOrResolvedSync } from "../util/path.ts"
 import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
+import { utcStamp } from "../shared/strings.ts"
 
 export const MEDIA_DIR = "media"
 
@@ -59,8 +61,7 @@ export function imageMarker(file: string): string {
 }
 
 export function mediaStamp(date: Date): string {
-  const iso = date.toISOString()
-  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`
+  return utcStamp(date)
 }
 
 export function writeMedia(agentHome: string, extension: string, bytes: Buffer, now: Date | undefined): SavedImage {
@@ -168,40 +169,25 @@ export function createImageLlm(base: LlmClient): LlmClient {
   }
 }
 
-function within(target: string, root: string): boolean {
-  const base = path.resolve(root)
-  return target === base || target.startsWith(`${base}${path.sep}`)
-}
-
-function realOrResolved(root: string): string {
-  try {
-    return realpathSync(root)
-  } catch {
-    return path.resolve(root)
-  }
-}
-
 export type ViewableImage = { path: string } | { error: string }
 
 export function viewableImage(raw: string, agentHome: string): ViewableImage {
   if (raw === "") return { error: "view_image requires path" }
   if (!path.isAbsolute(raw)) return { error: `view_image needs an absolute path: ${raw}` }
   const target = path.resolve(raw)
-  const allowed = within(target, agentHome) || VIEW_ROOTS.some((root) => within(target, root))
-  if (!allowed) {
-    return { error: `view_image refuses ${target}: it must live under ${path.resolve(agentHome)} or /tmp` }
-  }
-  let real: string
+  let real: string | undefined
   try {
     real = realpathSync(target)
   } catch {
-    return { error: `view_image cannot read ${target}: no such file` }
+    real = undefined
   }
-  const realAllowed =
-    within(real, realOrResolved(agentHome)) || VIEW_ROOTS.some((root) => within(real, realOrResolved(root)))
-  if (!realAllowed) {
+  const probe = real ?? target
+  const roots = [agentHome, ...VIEW_ROOTS]
+  const allowed = roots.some((root) => containedInclusive(realOrResolvedSync(root), probe))
+  if (!allowed) {
     return { error: `view_image refuses ${target}: it must live under ${path.resolve(agentHome)} or /tmp` }
   }
+  if (real === undefined) return { error: `view_image cannot read ${target}: no such file` }
   const mimeType = imageMimeType(target)
   if (mimeType === undefined) return { error: `view_image refuses ${target}: only PNG, JPEG and WebP are supported` }
   let size: number

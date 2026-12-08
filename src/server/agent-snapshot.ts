@@ -6,7 +6,7 @@ import type { ResumePoint, SessionEvent } from "../engine/durable.ts"
 import { sessionChars } from "../memory/events.ts"
 import type { LogEvent } from "../memory/events.ts"
 import { windowInfo } from "../memory/window.ts"
-import { timed } from "./slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 
 export const RESUME_TAIL = 50
 

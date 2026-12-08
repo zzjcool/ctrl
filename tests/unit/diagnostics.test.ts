@@ -24,7 +24,7 @@ import { git, gitWorktreeList, hardenedGitArgs, runCommand } from "../../src/sel
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
-import { __resetSlowOpForTests, recordSlow, setSlowOpEnabled, slowOpSnapshot } from "../../src/server/slow-op.ts"
+import { __resetSlowOpForTests, recordSlow, setSlowOpEnabled, slowOpSnapshot } from "../../src/shared/slow-op.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
 
 const NOW = new Date("2026-05-04T12:00:00.000Z")

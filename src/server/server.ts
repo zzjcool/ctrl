@@ -348,7 +348,7 @@ export function syncPostBootFocus(
 
 export function syncFailedProposalFocus(db: DatabaseSync | undefined, proposal: Proposal | undefined): void {
   if (db === undefined || proposal === undefined || proposal.status !== "failed") return
-  const detail = proposal.error ?? proposal.summary ?? ""
+  const detail = typeof proposal.error === "string" ? proposal.error : ""
   syncFocusOnClosed(db, proposal.id, "failed", detail)
   selfHealFailedProposal(db, proposal.id, detail, (line) => process.stderr.write(`${line}\n`))
 }

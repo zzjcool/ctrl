@@ -21,9 +21,10 @@ import {
   updateFocusRow,
 } from "./focus-row.ts"
 import type { FocusRowInput } from "./focus-row.ts"
+import { listJobRecords } from "../jobs/records.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
-import { timed } from "../server/slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
 import { isRecord } from "./events.ts"
@@ -527,10 +528,7 @@ export function ticketOutcome(input: TicketExit): TicketOutcome | undefined {
   }
 }
 
-export function closeTicketUnstarted(
-  db: DatabaseSync,
-  input: { focusId: string; why?: string; now?: Date },
-): FocusItem | undefined {
+export function closeTicketUnstarted(db: DatabaseSync, input: { focusId: string; why?: string; now?: Date }): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
@@ -549,13 +547,17 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
   if (item.state !== "doing") return undefined
   const outcome = ticketOutcome(input)
   if (outcome === undefined || (outcome.state === "blocked" && hasAppliedEvidence(item))) return undefined
+  let siblingRunning = false
+  try {
+    siblingRunning = listJobRecords(db, { state: "running", focusId: item.id }).some((job) => job.id !== input.jobId)
+  } catch {}
+  if (outcome.state === "done" && siblingRunning) return undefined
   const evidence = mergeTicketEvidence(item.evidence, [
     { kind: "job", id: input.jobId },
     ...(outcome.detail === "" ? [] : [outcome.detail]),
     ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
   ])
-  const why =
-    outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
+  const why = outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
   return transitionFocus(db, {
     id: item.id,
     state: outcome.state,
@@ -567,10 +569,7 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
   })
 }
 
-export function settleTicketIfExited(
-  db: DatabaseSync,
-  input: { agentHome: string; focusId: string; jobId: string; now?: Date },
-): FocusItem | undefined {
+export function settleTicketIfExited(db: DatabaseSync, input: { agentHome: string; focusId: string; jobId: string; now?: Date }): FocusItem | undefined {
   const meta = readJobMeta(input.agentHome, input.jobId)
   if (meta === undefined) return undefined
   if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") return undefined

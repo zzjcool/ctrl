@@ -84,6 +84,32 @@ function fakeApplyTool(result: ToolResult): ToolSpec {
   }
 }
 
+test("the discard route leaves a done focus alone instead of parking it with the log tail", async () => {
+  const db = fresh()
+  try {
+    seedFocus(db, "foc-done", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    seedProposal(db, PROPOSAL_ID, "foc-done")
+    updateProposal(db, PROPOSAL_ID, {
+      summary: '6,"cacheRead":32000,"cacheWrite":0,"reasoning":128,"totalTokens":33460,"cost":{"total":0}',
+    })
+    const stored = getProposal(db, PROPOSAL_ID)
+    assert.ok(stored !== undefined)
+    const { response, statuses } = fakeResponse()
+    const ctx = stubContext(
+      { discard: async () => ({ ...stored, status: "discarded" }), scheduleRestart: () => {} },
+      () => db,
+    )
+    await handleProposalRoutes(response, ctx, "POST", ["", "proposals", PROPOSAL_ID, "discard"])
+    assert.deepEqual(statuses, [200])
+    const item = read(db, "foc-done")
+    assert.equal(item.state, "done", "discarding the proposal does not reopen the finished work")
+    assert.equal(item.why, undefined, "proposal.summary is a log tail and never becomes the park text")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0"], "the tail is not appended as evidence")
+  } finally {
+    db.close()
+  }
+})
+
 test("a proposal linked only by focus_id reaches its focus and wakes the listener", () => {
   const db = fresh()
   const seen: string[] = []
@@ -217,6 +243,26 @@ test("a failed proposal handed back by the job exit settles its focus", () => {
     updateProposal(db, PROPOSAL_ID, { status: "applied" })
     syncFailedProposalFocus(db, getProposal(db, PROPOSAL_ID))
     assert.equal(read(db, "foc-job").state, "blocked", "an applied proposal is not touched by the failed sync")
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed proposal with no error never pushes its log-tail summary into the focus", () => {
+  const db = fresh()
+  try {
+    seedFocus(db, "foc-job-notail", "doing", [`${PROPOSAL_ID} proposed`])
+    seedProposal(db, PROPOSAL_ID, "foc-job-notail")
+    updateProposal(db, PROPOSAL_ID, {
+      status: "failed",
+      summary: '56,"cacheRead":39808,"cacheWrite":0,"reasoning":41,"totalTokens":41618,"cost":{"total":0}',
+    })
+    syncFailedProposalFocus(db, getProposal(db, PROPOSAL_ID))
+    const item = read(db, "foc-job-notail")
+    assert.equal(item.state, "blocked")
+    assert.equal(item.why, `提案失败: ${PROPOSAL_ID}`, "proposal.summary is the worker log tail, not a reason")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} proposed`, "failed"], "the tail is not appended as evidence")
+    assert.equal(JSON.stringify(item).includes("cacheRead"), false, "no JSON fragment survives anywhere on the focus")
   } finally {
     db.close()
   }

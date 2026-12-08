@@ -1,8 +1,9 @@
-import { readFile, stat } from "node:fs/promises"
+import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
+import { containedInclusive } from "../util/path.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
 
@@ -262,6 +263,26 @@ export async function readJson(
   return parsed as Record<string, unknown>
 }
 
+type StaticVerdict = "ok" | "missing" | "forbidden"
+
+async function staticVerdict(base: string, target: string): Promise<StaticVerdict> {
+  let baseReal: string
+  try {
+    baseReal = await realpath(base)
+  } catch {
+    return "missing"
+  }
+  let targetReal: string
+  try {
+    targetReal = await realpath(target)
+  } catch {
+    return "missing"
+  }
+  const relative = path.relative(baseReal, targetReal)
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return "forbidden"
+  return "ok"
+}
+
 export async function serveStatic(
   request: IncomingMessage,
   response: ServerResponse,
@@ -284,8 +305,17 @@ export async function serveStatic(
   const base = path.resolve(root)
   const target = path.resolve(base, `.${relative}`)
 
-  if (target !== base && !target.startsWith(`${base}${path.sep}`)) {
+  if (!containedInclusive(base, target)) {
     sendText(response, 403, "forbidden")
+    return true
+  }
+  const verdict = await staticVerdict(base, target)
+  if (verdict === "forbidden") {
+    sendText(response, 403, "forbidden")
+    return true
+  }
+  if (verdict === "missing") {
+    sendText(response, 404, "not found")
     return true
   }
   let info

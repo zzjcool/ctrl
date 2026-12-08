@@ -20,7 +20,7 @@ import type {
   ObserveSlowOps,
 } from "./observe-types.ts"
 import type { Scheduler, SchedulerActivity, SchedulerBudgetState, SchedulerPumpState } from "./scheduler.ts"
-import { slowOpSnapshot } from "./slow-op.ts"
+import { slowOpSnapshot } from "../shared/slow-op.ts"
 
 function idlePump(): ObserveSchedulerSection["pump"] {
   return {
