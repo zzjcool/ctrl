@@ -1879,7 +1879,7 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   font: inherit;
-  font-size: var(--text-micro);
+  font-size: var(--text-body);
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
