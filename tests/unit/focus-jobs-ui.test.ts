@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { createOverlay } from "../../src/web/public/overlay.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -262,25 +263,29 @@ function drawerSandbox(): {
     'let drawerJobId = ""',
     "let drawerTimer = 0",
     "let drawerReturn = null",
+    "let drawerOverlay = null",
     functionSource("el"),
     functionSource("skeletonLine"),
     functionSource("logSkeleton"),
     functionSource("drawerEls"),
+    functionSource("jobDrawerOverlay"),
     functionSource("showDrawerFocus"),
     functionSource("closeJobDrawer"),
     functionSource("openJobDrawer"),
     functionSource("backToFocus"),
     "return { openJobDrawer, backToFocus }",
   ].join("\n\n")
-  const build = new Function("document", "window", "els", "refreshJobDrawer", "refreshFocus", "setPanelOpen", source) as (
+  const names = ["document", "window", "els", "refreshJobDrawer", "refreshFocus", "setPanelOpen", "createOverlay"]
+  const build = new Function(...names, source) as (
     document: unknown,
     window: unknown,
     els: unknown,
     refreshJobDrawer: () => void,
     refreshFocus: () => void,
     setPanelOpen: (open: boolean) => void,
+    createOverlay: unknown,
   ) => { openJobDrawer: (id: string, returnTo?: { kind: string; id: string }) => void; backToFocus: () => void }
-  const built = build(
+  const args = [
     document,
     { clearTimeout() {}, setTimeout() {} },
     els,
@@ -291,7 +296,9 @@ function drawerSandbox(): {
     (open: boolean) => {
       calls.panels.push(open)
     },
-  )
+    createOverlay,
+  ]
+  const built = build(...(args as [never, never, never, never, never, never, never]))
   return { ...built, els: { ...els, byId, focusRow }, calls }
 }
 

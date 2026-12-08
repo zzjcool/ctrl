@@ -4087,7 +4087,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .job-drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--fg) 32%, transparent);
+  background: var(--scrim);
 }
 
 .job-drawer-panel {
