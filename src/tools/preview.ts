@@ -61,7 +61,11 @@ function checkUrl(url: string): { href: string } | { reason: string } {
     return { reason: "it is not a well-formed absolute URL, so its markdown text is shown instead" }
   }
   if (!HOST_SHAPE.test(parsed.hostname)) {
-    return { reason: "its host name is malformed, so its markdown text is shown instead" }
+    return {
+      reason:
+        `its host name ${JSON.stringify(parsed.hostname)} cannot exist, so its markdown text is shown instead: ` +
+        "write a plain or internationalised host name",
+    }
   }
   return { href: candidate }
 }

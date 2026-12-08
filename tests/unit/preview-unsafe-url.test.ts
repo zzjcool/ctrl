@@ -78,12 +78,27 @@ test("an absolute address that is malformed falls back to text and says so in th
 })
 
 test("an absolute address with a malformed host name falls back to text", async () => {
-  const { cwd, tool } = setup()
+  const { previewDir, cwd, tool } = setup()
   const result = await tool.execute({ content: '[q](<https://">)', name: "bad-host" }, context(cwd))
   assert.equal(result.ok, true)
   assert.deepEqual(result.warnings, [
-    'unsafe link dropped: "https://\\"" (its host name is malformed, so its markdown text is shown instead)',
+    'unsafe link dropped: "https://\\"" (its host name "\\"" cannot exist, so its markdown text is shown instead: write a plain or internationalised host name)',
   ])
+  assert.equal(page(previewDir, "bad-host").includes("<a href"), false)
+})
+
+test("an international host name is a legal address and stays quiet", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute(
+    { content: "[jp](https://例え.jp/) [cn](https://中文域名.cn/) [ru](https://пример.рф/)", name: "idn" },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.equal("warnings" in result, false)
+  const html = page(previewDir, "idn")
+  assert.equal(html.includes('<a href="https://例え.jp/"'), true)
+  assert.equal(html.includes('<a href="https://中文域名.cn/"'), true)
+  assert.equal(html.includes('<a href="https://пример.рф/"'), true)
 })
 
 test("legal links and images produce no warnings at all", async () => {
