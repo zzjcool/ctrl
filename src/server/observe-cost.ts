@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { usageSummaryByKind } from "../memory/usage.ts"
 import type { UsageDay, UsageTotals } from "../memory/usage.ts"
 import { clampHitRate, count, localDate } from "./observe-math.ts"
+import { shiftDateKey } from "../shared/dates.ts"
 import type { ObserveCost, ObserveCostDay, ObserveCostKind, ObserveUsageBucket } from "./observe-types.ts"
 
 export const COST_AVG_DAYS = 7
@@ -26,10 +27,8 @@ function dayOf(day: UsageDay): ObserveCostDay {
   }
 }
 
-export function yesterdayOf(days: UsageDay[], now: Date): UsageDay | undefined {
-  const at = new Date(now.getTime())
-  at.setDate(at.getDate() - 1)
-  const wanted = localDate(at)
+export function yesterdayOf(days: UsageDay[], now: Date, timeZone?: string): UsageDay | undefined {
+  const wanted = shiftDateKey(localDate(now, timeZone), -1)
   return days.find((day) => day.date === wanted)
 }
 
@@ -79,9 +78,9 @@ export function costNotes(): string[] {
   ]
 }
 
-export function buildCost(db: DatabaseSync, days: number, now: Date): ObserveCost {
-  const summary = usageSummaryByKind(db, { days, now })
-  const yesterday = yesterdayOf(summary.days, now)
+export function buildCost(db: DatabaseSync, days: number, now: Date, timeZone?: string): ObserveCost {
+  const summary = usageSummaryByKind(db, { days, now, timeZone })
+  const yesterday = yesterdayOf(summary.days, now, timeZone)
   return {
     today: bucketOf(summary.today),
     yesterday: yesterday === undefined ? null : bucketOf(yesterday),

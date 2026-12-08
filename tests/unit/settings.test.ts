@@ -73,11 +73,12 @@ const EXPECTED_KEYS = [
   "codemodeMode",
   "theme",
   "palette",
+  "timezone",
 ]
 
 const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
 
-const STRING_KEYS = new Set(["modelsUri"])
+const STRING_KEYS = new Set(["modelsUri", "timezone"])
 
 function assertStringSetting(entry: Record<string, unknown>, key: string): void {
   assert.equal(entry.kind, "string", `${key} must stay a string setting`)

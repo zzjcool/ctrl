@@ -1,5 +1,7 @@
 import { formatDuration } from "../util/duration.ts"
 
+export { dateKey as localDate } from "../shared/dates.ts"
+
 export const HIT_RATE_CEILING = 1
 
 export function count(value: unknown): number {
@@ -25,12 +27,6 @@ export function ratioOrNull(part: number, total: number, digits = 4): number | n
 export function clampHitRate(raw: number): number {
   if (!Number.isFinite(raw) || raw <= 0) return 0
   return roundTo(Math.min(raw, HIT_RATE_CEILING), 4)
-}
-
-export function localDate(at: Date): string {
-  const month = String(at.getMonth() + 1).padStart(2, "0")
-  const day = String(at.getDate()).padStart(2, "0")
-  return `${at.getFullYear()}-${month}-${day}`
 }
 
 export function isoOrNull(value: unknown): string | null {

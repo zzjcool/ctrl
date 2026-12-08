@@ -59,6 +59,7 @@ import { isValidSchedule } from "../memory/schedule.ts"
 import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
+import { usageTimeZone } from "./usage-zone.ts"
 import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -584,13 +585,14 @@ function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method
   }
   const raw = (url.searchParams.get("days") ?? "").trim()
   const days = raw === "" ? undefined : usageDays(raw)
+  const timeZone = usageTimeZone()
   if (url.searchParams.get("byKind") === "1") {
     const db = requireMemoryDb(ctx)
-    sendJson(response, 200, usageSummaryByKind(db, days !== undefined ? { days } : {}))
+    sendJson(response, 200, usageSummaryByKind(db, { days, timeZone }))
     return
   }
   const db = requireMemoryDb(ctx)
-  sendJson(response, 200, usageSummary(db, days !== undefined ? { days } : {}))
+  sendJson(response, 200, usageSummary(db, { days, timeZone }))
 }
 
 function usageDays(raw: string): number {

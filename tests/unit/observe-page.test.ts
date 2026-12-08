@@ -1149,3 +1149,21 @@ test("a chart that cannot load leaves a sentence, never an empty box", async () 
     "a missing chart gives its two hundred pixels back, so the sentence is not pushed below an empty frame",
   )
 })
+
+test("the today and yesterday cards name the configured zone, and stay bare without one", async () => {
+  const storeModule = "../../src/web/public/store.js"
+  const store = (await import(storeModule)) as { state: { settings: Array<Record<string, unknown>> } }
+  try {
+    store.state.settings = [{ key: "timezone", value: "Asia/Shanghai" }]
+    await paint()
+    assert.match(textOf("observe-cost"), /^今天调用（\+08:00） 12 昨天调用（\+08:00） — 近 7 天日均 9/, "a configured zone is named on the two day cards")
+    store.state.settings = [{ key: "timezone", value: "Not/AZone" }]
+    await paint()
+    assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "a zone Intl cannot resolve falls back to the bare labels the server also uses")
+    store.state.settings = [{ key: "timezone", value: "" }]
+    await paint()
+    assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "the empty default keeps the machine zone and the label clean")
+  } finally {
+    store.state.settings = []
+  }
+})
