@@ -404,7 +404,7 @@ button.is-busy:disabled {
 }
 
 .ui-retry {
-  margin-left: var(--space-2);
+  margin: 0 0 0 var(--space-2);
   padding: 0;
   border: 0;
   background: none;
@@ -412,6 +412,7 @@ button.is-busy:disabled {
   font-family: inherit;
   font-size: var(--text-micro);
   line-height: 1;
+  text-decoration: underline;
   cursor: pointer;
 }
 
@@ -419,3 +420,7 @@ button.is-busy:disabled {
   color: var(--accent);
 }
 
+.ui-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

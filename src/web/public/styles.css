@@ -1932,6 +1932,12 @@ body {
   outline-offset: -2px;
 }
 
+.focus-item.is-skeleton {
+  cursor: default;
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
 .focus-dot {
   width: 6px;
   height: 6px;
