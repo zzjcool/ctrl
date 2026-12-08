@@ -1,5 +1,6 @@
 import { API, API_ROOT, AUTH_STATUS_API, AUTH_LOGIN_API } from "./constants.js"
 import { state, els } from "./store.js"
+import { setBusy } from "./web-utils.js"
 
 const authSignals = { lockForAuth: () => {}, unlockForAuth: () => {} }
 
@@ -104,7 +105,7 @@ function renderAuth() {
   if (!els.authDrawer) return
   const locked = state.auth.locked && state.auth.required
   els.authDrawer.hidden = !locked
-  if (els.authSubmit) els.authSubmit.disabled = state.auth.busy === true && locked
+  setBusy(els.authSubmit, state.auth.busy === true && locked)
 }
 
 async function refreshAuth() {

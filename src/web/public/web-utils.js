@@ -9,6 +9,14 @@ function sleep(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+function setBusy(button, busy) {
+  if (!button) return
+  const on = busy === true
+  button.disabled = on
+  button.classList.toggle("is-busy", on)
+  button.setAttribute("aria-busy", on ? "true" : "false")
+}
+
 function oneLine(text) {
   return String(text ?? "").replace(/\s+/g, " ").trim()
 }
@@ -18,4 +26,4 @@ function fill(node, rows) {
   node.replaceChildren(...rows)
 }
 
-export { el, sleep, oneLine, fill }
+export { el, sleep, oneLine, fill, setBusy }

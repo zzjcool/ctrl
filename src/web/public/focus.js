@@ -1,6 +1,6 @@
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, setBusy } from "./web-utils.js"
 import { numberOf, toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
@@ -322,7 +322,7 @@ function focusDraftInput(node, id) {
 async function answerQuestion(id, text, button) {
   if (questionBusy.has(id)) return
   questionBusy.add(id)
-  button.disabled = true
+  setBusy(button, true)
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
     focusDrafts.delete(id)
@@ -331,14 +331,14 @@ async function answerQuestion(id, text, button) {
     toast(`回答没送出去：${messageOf(error)}`)
   } finally {
     questionBusy.delete(id)
-    button.disabled = false
+    setBusy(button, false)
   }
 }
 
 async function withdrawQuestion(id, button) {
   if (questionBusy.has(id)) return
   questionBusy.add(id)
-  button.disabled = true
+  setBusy(button, true)
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
     focusDrafts.delete(id)
@@ -347,7 +347,7 @@ async function withdrawQuestion(id, button) {
     toast(`关不掉这一问：${messageOf(error)}`)
   } finally {
     questionBusy.delete(id)
-    button.disabled = false
+    setBusy(button, false)
   }
 }
 
