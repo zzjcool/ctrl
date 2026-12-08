@@ -4,6 +4,8 @@ import { el, oneLine } from "./web-utils.js"
 import { numberOf, toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
+import { createChip } from "./chip.js"
+import { createDisclosure } from "./disclosure.js"
 
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
@@ -13,6 +15,8 @@ const FOCUS_OPEN_STATES = "open,doing,blocked,review"
 const FOCUS_FINISHED_STATES = "done,dropped"
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
 const FOCUS_TITLE_CHARS = 60
+
+let answeredFold = null
 
 function focusTitleFor(text) {
   const line = String(text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
@@ -151,12 +155,9 @@ function focusJobsEl(item) {
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
   if (jobs.length === 0) return wrap
   const key = item.id === undefined || item.id === null ? "" : String(item.id)
-  const open = expandedFocusJobs.has(key)
   const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
   toggle.type = "button"
-  toggle.setAttribute("aria-expanded", open ? "true" : "false")
   const list = el("ul", "focus-job-list")
-  list.hidden = !open
   for (const job of jobs) {
     const row = el("li", "focus-job-row")
     row.dataset.jobId = job.id
@@ -165,16 +166,18 @@ function focusJobsEl(item) {
     row.append(idEl, el("span", "focus-job-state", job.state), el("span", "focus-job-task", shortTask(job.task)))
     list.appendChild(row)
   }
-  toggle.addEventListener("click", (event) => {
-    event.stopPropagation()
-    const next = list.hidden
-    list.hidden = !next
-    toggle.setAttribute("aria-expanded", next ? "true" : "false")
-    if (key === "") return
-    if (next) expandedFocusJobs.add(key)
-    else expandedFocusJobs.delete(key)
-  })
   wrap.append(toggle, list)
+  createDisclosure({
+    mode: "hidden",
+    nodes: { root: wrap, head: toggle, content: list },
+    open: expandedFocusJobs.has(key),
+    stopPropagation: true,
+    onToggle: (open) => {
+      if (key === "") return
+      if (open) expandedFocusJobs.add(key)
+      else expandedFocusJobs.delete(key)
+    },
+  })
   return wrap
 }
 
@@ -200,8 +203,8 @@ function focusItemEl(item, depth) {
   if (name !== null) body.append(name)
   body.append(text)
   const running = item.state === "doing"
-  const stateEl = el("span", running ? "focus-state is-running" : "focus-state", running ? "在跑" : item.state)
-  stateEl.title = running ? "doing · 在跑" : item.state
+  const doc = typeof document === "undefined" ? null : document
+  const stateEl = createChip({ label: running ? "在跑" : item.state, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : item.state, doc })
   row.append(dot, body, stateEl)
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length > 0) {
@@ -377,31 +380,33 @@ function answeredRowEl(item) {
 }
 
 function toggleAnswered() {
+  const fold = answeredDisclosure()
+  if (fold !== null) fold.toggle()
+}
+
+function answeredDisclosure() {
+  if (answeredFold !== null) return answeredFold
+  const box = els.focusAnswered
+  const toggle = els.focusAnsweredToggle
   const list = els.focusAnsweredList
-  if (!list) return
-  const open = list.hidden
-  list.hidden = !open
-  if (els.focusAnsweredToggle) els.focusAnsweredToggle.setAttribute("aria-expanded", open ? "true" : "false")
+  if (!box || !toggle || !list) return null
+  answeredFold = createDisclosure({ mode: "hidden", nodes: { root: box, head: toggle, content: list } })
+  return answeredFold
 }
 
 function renderAnswered(items) {
   const box = els.focusAnswered
   if (!box) return
-  const list = els.focusAnsweredList
+  const fold = answeredDisclosure()
   const toggle = els.focusAnsweredToggle
+  const list = els.focusAnsweredList
   const rows = Array.isArray(items) ? items : []
   box.hidden = rows.length === 0
-  if (list) {
-    list.textContent = ""
-    if (rows.length === 0) list.hidden = true
-  }
-  if (toggle) {
-    toggle.textContent = `已回答 ${rows.length} 条`
-    toggle.setAttribute("aria-expanded", list && list.hidden === false ? "true" : "false")
-    if (toggle.dataset && toggle.dataset.answeredWired !== "true") {
-      toggle.dataset.answeredWired = "true"
-      toggle.addEventListener("click", toggleAnswered)
-    }
+  if (list) list.textContent = ""
+  if (toggle) toggle.textContent = `已回答 ${rows.length} 条`
+  if (fold !== null) {
+    if (rows.length === 0) fold.setOpen(false)
+    else fold.sync()
   }
   if (!list || rows.length === 0) return
   for (const item of rows) list.appendChild(answeredRowEl(item))
@@ -477,7 +482,7 @@ function focusWaitEl(item, refs) {
   const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
   if (name !== null) body.append(name)
   body.append(text)
-  row.append(dot, body, el("span", "focus-state", item.state))
+  row.append(dot, body, createChip({ label: item.state, state: item.state, className: "focus-state", doc: typeof document === "undefined" ? null : document }))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row
 }

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -148,6 +150,7 @@ function sandboxSource(): string {
     "readAnswered",
     "answeredRowEl",
     "toggleAnswered",
+    "answeredDisclosure",
     "renderAnswered",
     "refreshAnswered",
     "focusAnswerEl",
@@ -168,6 +171,7 @@ function sandboxSource(): string {
     "const FOCUS_FINISHED_STATES",
     "const FOCUS_FINISHED",
     "const expandedFocusJobs",
+    "let answeredFold",
     "const questionBusy",
     "const focusDrafts",
     "let focusBusy",
@@ -214,6 +218,8 @@ function panel(): Panel {
     "messageOf",
     "FOCUS_API",
     "QUESTIONS_API",
+    "createChip",
+    "createDisclosure",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -224,6 +230,8 @@ function panel(): Panel {
     messageOf: (error: unknown) => string,
     focusApi: string,
     questionsApi: string,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => Omit<Panel, "state" | "els" | "sent" | "serve" | "breakAnswered">
   const api = build(
     fakeDocument,
@@ -234,6 +242,8 @@ function panel(): Panel {
     (error: unknown) => String(error),
     "/api/focus",
     "/api/questions",
+    createChip,
+    createDisclosure,
   )
   return {
     ...api,

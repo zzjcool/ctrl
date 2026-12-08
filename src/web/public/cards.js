@@ -1,6 +1,8 @@
 import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
+import { chipToneOf, createChip } from "./chip.js"
+import { createDisclosure } from "./disclosure.js"
 import { toDate, formatDuration } from "./time-format.js"
 import { imageName, mediaUrl } from "./images.js"
 
@@ -72,7 +74,7 @@ function createCard(name) {
   head.appendChild(nameEl)
 
   const durEl = el("span", "tool-dur", "")
-  const stateEl = el("span", "tool-state", "…")
+  const stateEl = createChip({ label: "…", state: "running", className: "tool-state" })
   head.append(durEl, stateEl)
 
   const argsEl = el("div", "tool-args")
@@ -85,6 +87,7 @@ function createCard(name) {
   summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
   summary.append("输出")
   const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
+  createDisclosure({ mode: "native", nodes: { root: details, head: summary, content: pre } })
   details.append(summary, pre)
 
   root.append(head, argsEl, details)
@@ -155,6 +158,7 @@ function createJobCard(name) {
   truncatedEl.hidden = true
   summary.append("输出", truncatedEl)
   const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
+  createDisclosure({ mode: "native", nodes: { root: details, head: summary, content: pre } })
   details.append(summary, pre)
 
   root.append(head, body, details)
@@ -322,6 +326,7 @@ function finishCard(card, data, ts) {
   const ok = !data || data.ok !== false
   card.root.dataset.state = ok ? "ok" : "fail"
   card.stateEl.textContent = ok ? "ok" : "fail"
+  card.stateEl.dataset.chip = chipToneOf(ok ? "ok" : "fail")
 
   const end = toDate(ts)
   if (end) {

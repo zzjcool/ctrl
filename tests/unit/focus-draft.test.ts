@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -208,6 +210,8 @@ function panel(): Panel {
     "messageOf",
     "FOCUS_API",
     "QUESTIONS_API",
+    "createChip",
+    "createDisclosure",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -218,9 +222,11 @@ function panel(): Panel {
     messageOf: (error: unknown) => string,
     focusApi: string,
     questionsApi: string,
+    createChip: unknown,
+    createDisclosure: unknown,
   ) => Panel
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, () => undefined, messageOf, "/api/focus", "/api/questions")
+  const api = build(fakeDocument, state, els, request, () => undefined, messageOf, "/api/focus", "/api/questions", createChip, createDisclosure)
   return { ...api, state, els, sent }
 }
 

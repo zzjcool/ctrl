@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { createChip } from "../../src/web/public/chip.js"
+import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -240,12 +242,22 @@ function panel(reply: unknown = null): Panel {
     "els",
     "request",
     "FOCUS_API",
+    "createChip",
+    "createDisclosure",
     sandboxSource,
-  ) as (document: unknown, state: unknown, els: unknown, request: unknown, focusApi: string) => Omit<
+  ) as (
+    document: unknown,
+    state: unknown,
+    els: unknown,
+    request: unknown,
+    focusApi: string,
+    createChip: unknown,
+    createDisclosure: unknown,
+  ) => Omit<
     Panel,
     "state" | "els" | "calls"
   >
-  const api = build(fakeDocument, state, els, request, "/api/focus")
+  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure)
   return { ...api, state, els, calls }
 }
 
