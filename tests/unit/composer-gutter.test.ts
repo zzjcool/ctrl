@@ -195,7 +195,12 @@ test("below 1720px a preview takes the work column out of the grid, hairline and
     "a zero-width column still paints its border-right, so the collapsed state has to leave the grid and take the 1px hairline with it",
   )
   const work = declarationsFor(".work", sheet)
-  assert.equal(declarationValue(work, "display"), "flex", "while it owns a track the column still paints")
+  const skeleton = parseStyles(read("src/web/public/panel.css"))
+  assert.equal(
+    declarationValue(declarationsFor(".work", skeleton), "display"),
+    "flex",
+    "while it owns a track the column still paints, from the skeleton it shares with the other panels",
+  )
   assert.equal(
     declarationValue(work, "border-right"),
     "1px solid var(--line)",
