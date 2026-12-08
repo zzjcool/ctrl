@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
 ```
 ~/.ctrl/agents/builder/
   agent.json                  名字、模型、出生时间
-  memory/index.jsonl          它自己的记忆
+  memory.db                   它自己的记忆与事件索引（SQLite + FTS5）
   sessions/main/events.jsonl  它的一生
   jobs/<id>/                  每次派出去的活：task、输出、worker 自己的 pi 会话
 ```
@@ -58,13 +58,22 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
 
 **v4**：会说话、会派活、会记事。
 
-- **记忆**：全部事件增量镜像进 `<agent>/memory.db`（SQLite + FTS5）；
-  对话窗口只留最近约 4 万字符，更早的压成摘要，原文靠 `search_context` 翻。
-- **做梦**：空闲 10 分钟或手动 `POST /api/dream`，抽事实、去重、矛盾 supersede、
-  整理 focus、必要时重写 `profile.md`；每次都有 `dream_runs` 记录。
-- **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker、上次做梦时间；
-  「记忆」抽屉可搜索、可删除。
-- **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `focus_set` / `remember` / `recall`
+- **记忆**：全部事件增量镜像进 `<agent>/memory.db`（SQLite + FTS5），记忆自己也是一张表；
+  每条记忆有 `state`（raw/live/merged/superseded/retired/deleted），同一句话只留一条。
+  对话窗口只留最近约 4 万字符，更早的压成摘要；翻原文用 `search_context`（事件），
+  翻记忆用 `recall`（`ls` 列目录 / `grep` 找字 / `read` 读全文），不再每轮自动往 prompt 里塞记忆。
+  **压缩**：agent 空闲满 `dreamIdleMinutes` 时后台自动压一轮；raw 积压超过 max(3 小时, 2 × 空闲窗口) 时跳过空闲闸，
+  每轮跑完自动路径冷却 15 分钟才会再起（`dreamIdleMinutes=0` 只关自动，手动入口照旧）——raw 变 live、
+  重复的合并、淘汰要证据；`ctrl compaction [--force] [--json]` 与 `POST /api/compaction` 手动触发，
+  压错了用 `memory_rollback`（按 runId 或 opId）逆序回滚（人工批准的 op 它撤销不了），
+  连续失败按 5m/30m/2h 退避并在观测面板告警。
+  **分层**：压缩器直接写 `profile.md`（≤ 8192 字节，注入上限同一口径；超预算时追加被拒、缩小的 replace 放行，
+  一步至少要缩 256 字节或 1% 才作数，staged 原子替换 + 保留 30 份
+  `profile.history` + 缩水守卫，promote op 可回滚，审计行只留最近 500 条），`AGENTS.md` 永远只写提案（由人自己粘贴），
+  SOP 只从 `kind=lesson` 且 `state=live`、importance ≥ 0.85 的记忆派生（`memory_keep` 之后才够格，源 lesson 全 retire 后下次派生即删除）。
+- **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker；
+  「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）；观测面板显示上一轮压缩的结果、连续失败数与 raw 积压。
+- **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `recall` / `focus_set` / `remember` / `memory_pin` / `memory_rollback`
 - **worker**：`pi -p`，每个 job 独立会话目录，输出落盘，最多 3 个并行
 - **模型**：默认 `workbuddy/deepseek-v4.1-flash`（reasoning `max`）
 
@@ -151,10 +160,15 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 | --- | --- |
 | `GET /api/health` | `{"status":"ok","agent":"scout"}` |
 | `GET /api/agent` | `{agent, session{…}, resumePoint{…}, turn{…}, memory{…}, context{…}}` |
-| `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,confidence,createdAt,updatedAt,sourceFrom,sourceTo}],"count":N}` |
+| `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,state,pinned,createdAt,updatedAt,intoId?,reason?,sourceFrom?,sourceTo?}],"count":N}` |
+| `PATCH /api/memories/:id` | `{"memory":{…同上}}` 或 400 `{"error":"pinned must be a boolean"}` |
 | `GET /api/focus` | `{"items":[{id,text,state,updatedAt,seq,accept,…}]}` |
 | `GET /` | HTML，时间线是 `<main class="timeline" id="timeline">` |
 | `scripts/experience.mjs` | 首行 `experience <url> — N widths, M failing` |
+
+`PATCH /api/memories/:id` **只**改 `pinned`：body 必须是 `{"pinned": true}` 或 `{"pinned": false}`。
+带 `text` / `tags` / `importance` / `kind` 的 body 直接 400 `pinned must be a boolean`，
+不是静默丢掉这些字段——要改正文就 `DELETE` 后重新 `remember`。
 
 两个坑：`turn` 是对象不是数字——`{running,startedAt?,partial?,thinking?}`
 （`src/server/turns.ts` 的 `TurnRegistry.state()`）；`memories` 挂在 `memories` 字段里，

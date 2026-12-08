@@ -2,20 +2,15 @@
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { createChatCompletionsClient } from "../engine/durable.ts"
-import { runDream } from "../memory/dream.ts"
-import { createMemoryIndex } from "../memory/index.ts"
 import {
   DEFAULT_AGENT,
   AgentError,
   agentHome,
-  ensureAgent,
   isAgentName,
   listAgents,
   LOG_ID,
   logPath,
   newAgent,
-  openAgentLog,
   removeAgent,
   resolveRoot,
 } from "../server/agents.ts"
@@ -26,6 +21,7 @@ import {
 } from "../server/heartbeat.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
+import { runCompactionCommand } from "./compaction.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
 import { renderQr } from "../server/qr.ts"
@@ -44,7 +40,7 @@ import { applyUpdate, checkForUpdate } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 
-export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "dream" | "update" | "help" | "version"
+export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "compaction" | "help" | "version"
 
 export interface Flags {
   mode: Mode
@@ -80,21 +76,21 @@ export interface Flags {
 
   purge: boolean
 
-  yes: boolean
-
   force: boolean
+
+  yes: boolean
 }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
 
-const USAGE = `ctrl — one named agent, one log, one workspace.
+export const USAGE = `ctrl — one named agent, one log, one workspace.
 
 Usage:
   ctrl [serve] [options]
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
-  ctrl dream [--agent <name>] [--root <dir>] [--json] [--force]
+  ctrl compaction [--force] [--json] [--agent <name>] [--root <dir>]
   ctrl update [--yes] [--json]
 
 Serve options:
@@ -131,20 +127,123 @@ Serve options:
   --help             show this message
   --version          show the version
 
-Dream:
-  ctrl dream         run one consolidation pass now (MEMORY.md §7): read the new
-                     events, write memories/focus, rewrite profile.md if needed
-  --force            skip the retry backoff a failed batch left behind: the
-                     manual escape hatch, same as POST /api/dream {force:true}
-
 Agent commands:
   list               every agent under <root>/agents
   new <name>         create <root>/agents/<name>/ and its empty log
   rm <name>          move the directory to <root>/trash/<name>-<stamp>/
                      (--purge deletes it for real)
+
+Compaction command:
+  compaction         run one memory compaction pass now, in this process, against
+                     the agent's memory database — the same pass the server's
+                     background loop runs once the library holds raw memories and
+                     the agent has been idle. --force skips the idle gate and the
+                     failure backoff; --json prints the run summary as JSON.
 `
 
 export class UsageError extends Error {}
+
+interface ParsedOption {
+  name: string
+  inline: string | undefined
+}
+
+interface OptionContext extends ParsedOption {
+  flags: Flags
+  take: () => string
+}
+
+const MODE_OPTIONS: Readonly<Record<string, Mode>> = {
+  "--help": "help",
+  "-h": "help",
+  "--version": "version",
+  "-v": "version",
+}
+
+function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void> {
+  return {
+    "--port": ({ take }) => {
+      flags.port = integer(take(), "--port", 0, 65_535)
+    },
+    "--host": ({ take }) => {
+      flags.host = take()
+    },
+    "--workspace": ({ take }) => {
+      flags.workspace = take()
+    },
+    "--root": ({ take }) => {
+      flags.root = take()
+    },
+    "--agent": ({ take }) => {
+      flags.agent = agentNameFlag("--agent", take())
+    },
+    "--pi-bin": ({ take }) => {
+      flags.piBin = word(take(), "--pi-bin")
+    },
+    "--pi-provider": ({ take, inline }) => {
+      flags.piProvider = inline !== undefined ? inline.trim() : take().trim()
+    },
+    "--max-workers": ({ take }) => {
+      flags.maxWorkers = bounded(take(), "--max-workers", "maxWorkers")
+    },
+    "--job-timeout": ({ take }) => {
+      flags.jobTimeoutMinutes = bounded(take(), "--job-timeout", "jobTimeoutMinutes")
+    },
+    "--stall-minutes": ({ take }) => {
+      flags.stallMinutes = bounded(take(), "--stall-minutes", "stallMinutes")
+    },
+    "--max-steps": ({ take }) => {
+      flags.maxSteps = integer(take(), "--max-steps", 1, 200)
+    },
+    "--heartbeat": ({ take }) => {
+      flags.heartbeatMinutes = bounded(take(), "--heartbeat", "heartbeatIdleMinutes")
+    },
+    "--heartbeat-budget": ({ take }) => {
+      flags.heartbeatBudget = bounded(take(), "--heartbeat-budget", "heartbeatTokenBudget")
+    },
+    "--heartbeat-max": ({ take }) => {
+      flags.heartbeatMax = bounded(take(), "--heartbeat-max", "heartbeatMaxPerDay")
+    },
+    "--model": ({ take }) => {
+      flags.model = word(take(), "--model")
+    },
+    "--reasoning-effort": ({ take }) => {
+      flags.reasoningEffort = effort(take())
+    },
+  }
+}
+
+function flagOptions(flags: Flags): Record<string, () => void> {
+  return {
+    "--json": () => {
+      flags.json = true
+    },
+    "--purge": () => {
+      flags.purge = true
+    },
+    "--force": () => {
+      flags.force = true
+    },
+    "--yes": () => {
+      flags.yes = true
+    },
+    "-y": () => {
+      flags.yes = true
+    },
+  }
+}
+
+function splitOption(raw: string): ParsedOption {
+  const at = raw.indexOf("=")
+  return at < 0 ? { name: raw, inline: undefined } : { name: raw.slice(0, at), inline: raw.slice(at + 1) }
+}
+
+function takeValue(rest: readonly string[], index: number, name: string, inline: string | undefined): { value: string; used: number } {
+  if (inline !== undefined) return { value: inline, used: index }
+  const next = rest[index + 1]
+  if (next === undefined || next.startsWith("-")) throw new UsageError(`${name} requires a value`)
+  return { value: next, used: index + 1 }
+}
 
 export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
@@ -165,121 +264,56 @@ export function parseArgs(argv: string[]): Flags {
   if (first === "agent") {
     rest.shift()
     const sub = rest.shift()
-    if (sub === undefined) {
-      throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
-    }
-    if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) {
-      throw new UsageError(`unknown agent subcommand: ${sub}`)
-    }
+    if (sub === undefined) throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
+    if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown agent subcommand: ${sub}`)
     flags.mode = `agent-${sub}` as Mode
-  } else if (first === "dream") {
+  } else if (first === "update" || first === "compaction") {
     rest.shift()
-    flags.mode = "dream"
-  } else if (first === "update") {
-    rest.shift()
-    flags.mode = "update"
+    flags.mode = first
   } else if (first !== undefined && !first.startsWith("-")) {
-
     if (first !== "serve") throw new UsageError(`unknown command: ${first}`)
     rest.shift()
   }
+  const read = readOptions(rest, flags)
+  if (read.mode !== undefined) return { ...flags, mode: read.mode }
+  checkArguments(flags, read.positional)
+  return flags
+}
 
+interface ReadOptions {
+  positional: string[]
+  mode?: Mode
+}
+
+function readOptions(rest: readonly string[], flags: Flags): ReadOptions {
   const positional: string[] = []
+  const values = valueOptions(flags)
+  const switches = flagOptions(flags)
   for (let index = 0; index < rest.length; index += 1) {
     const raw = rest[index] ?? ""
     if (!raw.startsWith("-")) {
       positional.push(raw)
       continue
     }
-    const [name, inline] = raw.includes("=") ? [raw.slice(0, raw.indexOf("=")), raw.slice(raw.indexOf("=") + 1)] : [raw, undefined]
-    const value = (): string => {
-      if (inline !== undefined) return inline
-      const next = rest[index + 1]
-      if (next === undefined || next.startsWith("-")) throw new UsageError(`${name} requires a value`)
-      index += 1
-      return next
+    const option = splitOption(raw)
+    const mode = MODE_OPTIONS[option.name]
+    if (mode !== undefined) return { positional, mode }
+    const apply = values[option.name]
+    if (apply !== undefined) {
+      const taken = takeValue(rest, index, option.name, option.inline)
+      index = taken.used
+      apply({ ...option, flags, take: () => taken.value })
+      continue
     }
-    switch (name) {
-      case "--help":
-      case "-h":
-        flags.mode = "help"
-        return flags
-      case "--version":
-      case "-v":
-        flags.mode = "version"
-        return flags
-      case "--port":
-        flags.port = integer(value(), "--port", 0, 65_535)
-        break
-      case "--host":
-        flags.host = value()
-        break
-      case "--workspace":
-        flags.workspace = value()
-        break
-      case "--root":
-        flags.root = value()
-        break
-      case "--agent":
-        flags.agent = agentNameFlag("--agent", value())
-        break
-      case "--pi-bin":
-        flags.piBin = word(value(), "--pi-bin")
-        break
-      case "--pi-provider":
-
-        flags.piProvider = inline !== undefined ? inline.trim() : value().trim()
-        break
-      case "--max-workers":
-        flags.maxWorkers = bounded(value(), "--max-workers", "maxWorkers")
-        break
-      case "--job-timeout":
-
-        flags.jobTimeoutMinutes = bounded(value(), "--job-timeout", "jobTimeoutMinutes")
-        break
-      case "--stall-minutes":
-        flags.stallMinutes = bounded(value(), "--stall-minutes", "stallMinutes")
-        break
-      case "--max-steps":
-        flags.maxSteps = integer(value(), "--max-steps", 1, 200)
-        break
-      case "--heartbeat":
-        flags.heartbeatMinutes = bounded(value(), "--heartbeat", "heartbeatIdleMinutes")
-        break
-      case "--heartbeat-budget":
-        flags.heartbeatBudget = bounded(value(), "--heartbeat-budget", "heartbeatTokenBudget")
-        break
-      case "--heartbeat-max":
-        flags.heartbeatMax = bounded(value(), "--heartbeat-max", "heartbeatMaxPerDay")
-        break
-      case "--model":
-        flags.model = word(value(), "--model")
-        break
-      case "--reasoning-effort":
-        flags.reasoningEffort = effort(value())
-        break
-      case "--json":
-        noValue(name, inline)
-        flags.json = true
-        break
-      case "--purge":
-        noValue(name, inline)
-        flags.purge = true
-        break
-      case "--yes":
-      case "-y":
-        noValue(name, inline)
-        flags.yes = true
-        break
-      case "--force":
-        noValue(name, inline)
-        flags.force = true
-        break
-      default:
-        throw new UsageError(`unknown option: ${raw}`)
-    }
+    const toggle = switches[option.name]
+    if (toggle === undefined) throw new UsageError(`unknown option: ${raw}`)
+    noValue(option.name, option.inline)
+    toggle()
   }
+  return { positional }
+}
 
+function checkArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.mode === "agent-list" || flags.mode === "agent-new" || flags.mode === "agent-rm") {
     if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
     const name = positional[0]
@@ -291,14 +325,12 @@ export function parseArgs(argv: string[]): Flags {
     }
     if (flags.json && flags.mode === "agent-rm") throw new UsageError("--json is not a thing for agent rm")
     if (flags.purge && flags.mode !== "agent-rm") throw new UsageError("--purge is only for agent rm")
-    if (flags.force) throw new UsageError("--force is only for dream")
-  } else {
-    if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
-    if (flags.purge) throw new UsageError("--purge is only for agent rm")
-    if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
-    if (flags.force && flags.mode !== "dream") throw new UsageError("--force is only for dream")
+    return
   }
-  return flags
+  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+  if (flags.purge) throw new UsageError("--purge is only for agent rm")
+  if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
+  if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
 }
 
 function agentNameFlag(label: string, raw: string): string {
@@ -376,10 +408,10 @@ async function main(argv: string[]): Promise<number> {
       return newCommand(flags)
     case "agent-rm":
       return removeCommand(flags)
-    case "dream":
-      return await dreamCommand(flags)
     case "update":
       return await updateCommand(flags)
+    case "compaction":
+      return await runCompactionCommand({ root: flags.root, agent: flags.agent, force: flags.force, json: flags.json })
     case "serve":
       return serveCommand(flags)
   }
@@ -506,81 +538,6 @@ function report(error: unknown): number {
   return 1
 }
 
-async function dreamCommand(flags: Flags): Promise<number> {
-  let ensured
-  try {
-    const root = rootOf(flags)
-    ensured = ensureAgent({
-      root,
-      name: flags.agent,
-      cwd: flags.workspace ?? process.cwd(),
-      model: resolveModel(flags),
-    })
-  } catch (error) {
-    return report(error)
-  }
-
-  const memory = createMemoryIndex({ agentHome: ensured.home, eventsFile: logPath(ensured.home) })
-  try {
-    const db = memory.handle()
-    if (db === undefined) {
-      process.stderr.write(`ctrl: memory database unavailable: ${memory.error ?? "not open"}\n`)
-      return 1
-    }
-
-    memory.importEvents()
-
-    const log = openAgentLog(ensured.home)
-    const model = log.meta().model !== "" ? log.meta().model : resolveModel(flags)
-    const llm = {
-      complete: async (request: Parameters<ReturnType<typeof createChatCompletionsClient>["complete"]>[0]) => {
-        const client = createChatCompletionsClient({
-          model,
-          env: process.env,
-          identity: { agent: flags.agent, task: "dream" },
-          ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
-        })
-        return await client.complete(request)
-      },
-    }
-
-    const result = await runDream({
-      db,
-      agentHome: ensured.home,
-      events: log.events(),
-      llm,
-      ...(flags.reasoningEffort !== undefined ? { reasoningEffort: flags.reasoningEffort } : {}),
-      ...(flags.force ? { force: true } : {}),
-    })
-    if (flags.json) {
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-    } else if (result.error !== undefined) {
-      process.stderr.write(`ctrl: dream failed: ${result.error}\n`)
-    } else if (result.skipped === true) {
-      const failures = result.failures ?? 0
-      if (failures > 0 || result.retryAfter !== undefined) {
-        const until = result.retryAfter === undefined ? "its next retry" : result.retryAfter
-        process.stdout.write(
-          `a failed dream batch is waiting out its backoff (${failures} consecutive failure(s), retry after ${until}) ` +
-            `— ctrl dream --force runs it now\n`,
-        )
-      } else {
-        process.stdout.write(`nothing new since seq ${result.fromSeq} — no dream needed\n`)
-      }
-    } else {
-      process.stdout.write(
-        `dream ${result.id}\n` +
-          `  events: ${result.batchEvents} (seq ${result.fromSeq}..${result.toSeq})\n` +
-          `  memories: +${result.added} added, ${result.merged} merged, ${result.superseded} superseded\n` +
-          `  profile: ${result.profileRewritten ? "rewritten (old version in profile.history/)" : "unchanged"}\n`,
-      )
-    }
-    return result.error === undefined ? 0 : 1
-  } finally {
-    memory.close()
-  }
-}
-
 export const DEFAULT_RESTART_TIMEOUT_MS = 10_000
 
 export interface RestartOptions {
@@ -697,7 +654,9 @@ async function serveCommand(flags: Flags): Promise<number> {
 
   restartClose.close = () => running.close()
 
-  if (process.env.CTRL_LOOP_LAG === "1") startLoopLagMonitor({ tasks: () => describeRunningTasks(running.ctx, LOG_ID) })
+  if (process.env.CTRL_LOOP_LAG === "1") {
+    startLoopLagMonitor({ tasks: () => describeRunningTasks({ turns: running.ctx.turns }, LOG_ID) })
+  }
 
   const summary = listAgents(root).find((agent) => agent.name === running.ctx.agent)
   const model = running.ctx.defaultModel

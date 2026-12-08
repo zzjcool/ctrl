@@ -10,7 +10,7 @@ const jobColumnDbs = new WeakSet<DatabaseSync>()
 
 export const USAGE_MAX_DAYS = 90
 
-export type UsageKind = "turn" | "dream" | "wake" | "heartbeat" | "scheduler" | "worker"
+export type UsageKind = "turn" | "dream" | "wake" | "heartbeat" | "scheduler" | "worker" | "compaction"
 
 export interface UsageEntry {
   kind: string

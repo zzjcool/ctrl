@@ -3,7 +3,6 @@ import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
-import { dreamFailureState } from "../memory/dream.ts"
 import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
 import type { MergeAuditCounts } from "../memory/merge-audit.ts"
 import { listPendingEdits } from "../memory/pending-edits.ts"
@@ -66,15 +65,6 @@ export interface WorkerStats {
   timeoutRate: number
 }
 
-export interface DreamStats {
-  totalRuns: number
-  failedRuns: number
-  failureRate: number
-  consecutiveFailures: number
-  retryAfter: string | null
-  batchScale: number
-}
-
 export type DiagnosticsMergeAudit = ({ ok: true } & MergeAuditCounts) | { ok: false; error: string }
 
 export interface GitHygieneStats {
@@ -93,7 +83,6 @@ export interface DiagnosticsSnapshot {
   promptCache: PromptCacheStats
   flakes: FlakeStats
   workers: WorkerStats
-  dreams: DreamStats
   mergeAudit: DiagnosticsMergeAudit
   git: GitHygieneStats
 }
@@ -129,7 +118,6 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
     promptCache: readPromptCache(input.db, windowStart),
     flakes: readFlakes(input.db, windowStart),
     workers: readWorkers(input.db, input.agentHome),
-    dreams: readDreams(input.db, windowStart),
     mergeAudit,
     git: gitStats,
   }
@@ -243,28 +231,6 @@ function timedOutJobIds(db: DatabaseSync): Set<string> {
   return ids
 }
 
-export function readDreams(db: DatabaseSync, windowStart: string): DreamStats {
-  const rows = safeAll(db, "SELECT started_at, error FROM dream_runs WHERE started_at >= ?", windowStart) ?? []
-  let failedRuns = 0
-  for (const row of rows) {
-    if (typeof row.error === "string" && row.error.trim() !== "") failedRuns += 1
-  }
-  let failure = { count: 0, scale: 1, retryAfter: undefined as string | undefined }
-  try {
-    const state = dreamFailureState(db)
-    failure = { count: state.count, scale: state.scale, retryAfter: state.retryAfter }
-  } catch {
-
-  }
-  return {
-    totalRuns: rows.length,
-    failedRuns,
-    failureRate: rate(failedRuns, rows.length),
-    consecutiveFailures: failure.count,
-    retryAfter: failure.retryAfter ?? null,
-    batchScale: failure.scale,
-  }
-}
 
 export async function readMergeAudit(
   db: DatabaseSync,

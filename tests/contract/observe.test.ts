@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -8,32 +7,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 
-interface Reply {
-  status: number
-  text: string
-  json: any
-}
-
-function request(port: number, method: string, requestPath: string): Promise<Reply> {
-  return new Promise<Reply>((resolve, reject) => {
-    const req = httpRequest({ host: "127.0.0.1", port, method, path: requestPath }, (response) => {
-      const chunks: Buffer[] = []
-      response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-      response.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8")
-        let json: unknown
-        try {
-          json = JSON.parse(text)
-        } catch {
-          json = undefined
-        }
-        resolve({ status: response.statusCode ?? 0, text, json })
-      })
-    })
-    req.on("error", reject)
-    req.end()
-  })
-}
+import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
 
 const AGENT = "observe"
 
@@ -84,8 +58,8 @@ function seed(work: (db: ReturnType<typeof openMemoryDb>) => void): void {
   }
 }
 
-function observe(query = ""): Promise<Reply> {
-  return request(running.port, "GET", `/api/observe${query}`)
+function observe(query = ""): Promise<GatewayReply> {
+  return apiRequest(running.port, "GET", `/api/observe${query}`)
 }
 
 before(async () => {
@@ -153,7 +127,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "worktreesBytes",
   ])
 
-  assert.equal(reply.json.verdict.items.length, 7)
+  assert.equal(reply.json.verdict.items.length, 5)
   assert.equal(["ok", "warn", "fail"].includes(reply.json.verdict.level), true)
   const worktrees = reply.json.verdict.items.find((item: any) => item.metric === "git.worktrees")
   assert.equal(worktrees.value, null, "a pending source has no number")
@@ -164,7 +138,18 @@ test("the first reply carries all nine sections and does not wait on the expensi
   assert.equal(reply.json.scheduler.heartbeat.lastTickAt, null)
   assert.equal(typeof reply.json.latency.eventReads.uptimeMs, "number")
   assert.equal(reply.json.memory.memories, 0)
-  assert.equal(reply.json.memory.dreams.totalRuns, 0)
+  assert.equal(reply.json.memory.raw, 0)
+  assert.deepEqual(Object.keys(reply.json.memory.compaction).sort(), [
+    "claim",
+    "failures",
+    "last",
+    "needsAttention",
+    "pendingProposals",
+    "retryAfter",
+    "running",
+  ])
+  assert.equal(reply.json.memory.compaction.last, null, "a library that never compacted says so instead of inventing a run")
+  assert.equal(reply.json.memory.compaction.needsAttention, false)
 })
 
 test("a fresh request pays for the expensive part once and the next call reuses it", async () => {
@@ -199,7 +184,7 @@ test("days stays inside 1..90 and only GET is taken", async () => {
     assert.equal(reply.status, 400, `days=${bad} must be refused`)
     assert.match(String(reply.json.error), /days must be an integer between 1 and 90/u)
   }
-  const refused = await request(running.port, "POST", "/api/observe")
+  const refused = await apiRequest(running.port, "POST", "/api/observe")
   assert.equal(refused.status, 405, refused.text)
   assert.match(String(refused.json.error), /method POST not allowed/u)
 })
@@ -248,8 +233,6 @@ test("the anomaly board counts the log prefixes and never the loop-lag noise", a
   assert.equal(byKey.get("turn.retried").count, 1)
   assert.equal(byKey.get("verifyBoot.pass").count, 1)
   assert.equal(byKey.get("knownGood.switched").count, 1)
-  assert.equal(byKey.get("dream.ignoredEdge").count, 0)
-  assert.equal(byKey.get("dream.ignoredEdge").lastAt, null, "a zero count has no time")
   const counted = anomalies.counts.reduce((total: number, entry: any) => total + entry.count, 0)
   assert.equal(counted, 6, "the three loop-lag lines are skipped")
   assert.equal(byKey.get("llm.retry").lastAt, "2026-12-04T06:30:00.000Z", "a bare line borrows the nearest timestamp")
@@ -333,20 +316,73 @@ const SECTION_SHAPES: Shape[] = [
   { path: "latency.eventReads.hit", keys: ["ms", "reads", "rows", "sqlMs"] },
   {
     path: "memory",
+    keys: ["compaction", "edges", "memories", "metrics", "raw", "summaries"],
+  },
+  {
+    path: "memory.compaction",
+    keys: ["claim", "failures", "last", "needsAttention", "pendingProposals", "retryAfter", "running"],
+  },
+  { path: "memory.metrics", keys: ["live", "ratio", "raw", "rejected", "rollbacks", "runs", "window"] },
+  { path: "memory.metrics.raw", keys: ["chars", "count", "oldestAgeMs", "oldestAt"] },
+  { path: "memory.metrics.live", keys: ["chars", "count"] },
+  { path: "memory.metrics.ratio", keys: ["definition", "denominator", "numerator", "value"] },
+  {
+    path: "memory.metrics.rejected",
+    keys: ["anchors", "evidence", "invented", "inventedIds", "other", "protected", "visibility"],
+  },
+  { path: "memory.metrics.rollbacks", keys: ["agent", "human", "other", "total"] },
+  { path: "memory.metrics.runs", keys: ["count", "recent", "totals"] },
+  { path: "memory.metrics.window", keys: ["compactionRuns", "memoryOps", "opsTrimmed"] },
+  {
+    path: "memory.metrics.runs.totals",
     keys: [
-      "dreams",
-      "edges",
-      "embeddings",
-      "lastDreamAt",
-      "memories",
-      "neverRecalled",
-      "neverRecalledRatio",
-      "summaries",
+      "charsIn",
+      "charsOut",
+      "digested",
+      "hallucinated",
+      "opsAccepted",
+      "opsRejected",
+      "rounds",
+      "runs",
+      "tokensIn",
+      "tokensOut",
     ],
   },
   {
-    path: "memory.dreams",
-    keys: ["batchScale", "consecutiveFailures", "failedRuns", "failureRate", "recent", "retryAfter", "totalRuns"],
+    path: "memory.metrics.runs.recent.0",
+    keys: [
+      "charsIn",
+      "charsOut",
+      "digested",
+      "endedAt",
+      "hallucinated",
+      "opsAccepted",
+      "opsRejected",
+      "rounds",
+      "runId",
+      "startedAt",
+      "stopped",
+      "tokensIn",
+      "tokensOut",
+    ],
+  },
+  { path: "memory.compaction.claim", keys: ["pid", "startedAt"] },
+  {
+    path: "memory.compaction.last",
+    keys: [
+      "digested",
+      "endedAt",
+      "error",
+      "opsAccepted",
+      "opsRejected",
+      "pendingAtStart",
+      "rounds",
+      "runId",
+      "startedAt",
+      "stopped",
+      "tokensIn",
+      "tokensOut",
+    ],
   },
   {
     path: "queue",
@@ -425,10 +461,34 @@ function expectKeys(value: any, label: string, expected: string[]): void {
   assert.deepEqual(Object.keys(value).sort(), [...expected].sort(), `${label} changed shape`)
 }
 
+function seedCompaction(id: string): void {
+  seed((db) => {
+    db.prepare(
+      "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
+        "chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) VALUES (?, ?, ?, '[]', 1, 0, 0, 0, 10, 8, 20, 4, 0, 'batch-empty', NULL)",
+    ).run(id, "2026-05-01T06:00:00.000Z", "2026-05-01T06:00:05.000Z")
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_claim', ?)").run(
+      JSON.stringify({ token: "claim-contract", pid: 4321, startedAt: new Date().toISOString() }),
+    )
+  })
+}
+
 test("every level of the reply keeps the frozen key set", async () => {
+  seedCompaction("run-shape")
   const reply = await observe("?fresh=1")
   assert.equal(reply.status, 200, reply.text)
   for (const shape of SECTION_SHAPES) expectKeys(pick(reply.json, shape.path), shape.path, shape.keys)
+  assert.equal(reply.json.memory.compaction.running, true, "a live claim shows up as running")
+  assert.equal(reply.json.memory.compaction.claim.pid, 4321)
+  assert.equal(reply.json.memory.compaction.last.runId, "run-shape")
+  assert.equal(reply.json.memory.metrics.runs.count, 1)
+  assert.equal(reply.json.memory.metrics.runs.recent[0].runId, "run-shape")
+  assert.equal(reply.json.memory.metrics.runs.totals.rounds, 1)
+  assert.equal(reply.json.memory.metrics.raw.count, reply.json.memory.raw, "the metric backlog agrees with the section's own raw count")
+  assert.equal(reply.json.memory.metrics.ratio.definition, "liveChars / (rawChars + liveChars)")
+  assert.equal(reply.json.memory.metrics.window.memoryOps, 500, "the window marker names how many ops the counts cover")
+  assert.equal(reply.json.memory.metrics.window.compactionRuns, 200)
+  assert.equal(reply.json.memory.metrics.window.opsTrimmed, 0)
   for (const item of reply.json.verdict.items) expectKeys(item, `verdict.items[${item.metric}]`, VERDICT_ITEM_KEYS)
   for (const kind of reply.json.cost.byKind) expectKeys(kind, `cost.byKind[${kind.kind}]`, COST_KIND_KEYS)
   expectKeys(reply.json.cost.days[0], "cost.days[0]", COST_DAY_KEYS)

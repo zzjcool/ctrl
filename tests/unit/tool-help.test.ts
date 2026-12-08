@@ -60,7 +60,7 @@ function helpOf(tools: ToolSpec[]): ToolSpec {
 test("every advertised tool carries the one-line summary the persona prints", async () => {
   const { tools, close } = await registry(true)
   try {
-    assert.equal(tools.length, 22, "nineteen shared tools plus three dev-mode ones once the gate is on")
+    assert.equal(tools.length, 24, "twenty-one shared tools plus three dev-mode ones once the gate is on")
     for (const tool of tools) {
       assert.ok(tool.summary !== undefined, `${tool.name} has no summary`)
       assert.equal(tool.summary, TOOL_SUMMARY[tool.name as keyof typeof TOOL_SUMMARY], `${tool.name}'s summary comes from the table`)

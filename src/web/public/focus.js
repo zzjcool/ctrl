@@ -592,7 +592,7 @@ function renderFocus() {
 
   const rest = restRows.length - shown.length
   els.focusMore.hidden = rest <= 0
-  if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条，做梦会收拾）`
+  if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
 
   els.focusEmpty.hidden = shown.length + waitRows.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError

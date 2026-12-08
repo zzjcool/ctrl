@@ -54,7 +54,6 @@ export function attachmentSink(
       return result
     },
     appendMemoryWrite: (input) => base.appendMemoryWrite(input),
-    appendMemoryRecall: (input) => base.appendMemoryRecall(input),
     appendCompaction: (input) => base.appendCompaction(input),
     appendError: (input) => base.appendError(input),
   }

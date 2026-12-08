@@ -4,7 +4,6 @@ import type { LiveJobsHandle } from "../jobs/attach.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import type { JobView } from "../jobs/store.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
-import type { DreamController } from "../memory/dream.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
@@ -52,7 +51,6 @@ export interface AppContext {
   scheduler?: Scheduler
   turns: TurnRegistry
   memory: MemoryIndex
-  dreams: DreamController
   agentMemory: AgentMemory
   selfEdit: SelfEditGate
   attachments: ImageAttachments
@@ -168,7 +166,8 @@ export function errorStatus(error: unknown): number {
   return errorMessage(error).startsWith("Session not found:") ? 404 : 500
 }
 
-export function methodNotAllowed(response: ServerResponse, method: string): void {
+export function methodNotAllowed(response: ServerResponse, method: string, allow?: readonly string[]): void {
+  if (allow !== undefined && allow.length > 0) response.setHeader("allow", allow.join(", "))
   sendJson(response, 405, { error: `method ${method} not allowed` })
 }
 

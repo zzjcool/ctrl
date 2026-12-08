@@ -17,7 +17,7 @@ const MOVE_NAMES = ["pollOnce", "refreshPanel", "refreshMemories"]
 const BASELINE = new Map<string, number>([
   ["pollOnce", 2],
   ["refreshPanel", 3],
-  ["refreshMemories", 6],
+  ["refreshMemories", 7],
   ["memoriesBusy", 4],
 ])
 
@@ -117,6 +117,26 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
+interface MemoryRowRead {
+  id: string
+  text: string
+  kind: string
+  createdAt: string
+  importance: number | null
+  state: string
+  pinned: boolean
+  intoId?: string
+  reason?: Record<string, unknown>
+}
+
+function readMemoriesHarness(): (payload: unknown) => MemoryRowRead[] | null {
+  const source = functionBody(polling, "function readMemories(data)")
+  const factory = new Function("numberOf", `${source}\nreturn readMemories`) as (
+    numberOf: (value: unknown) => number | null,
+  ) => (payload: unknown) => MemoryRowRead[] | null
+  return factory((value) => (typeof value === "number" && Number.isFinite(value) ? value : null))
+}
+
 test("polling.js is the module that owns the poll group", () => {
   assert.ok(existsSync(pollingPath), "src/web/public/polling.js exists")
   assert.match(polling, /import \{ state \} from "\.\/store\.js"/, "polling.js takes the shared state from the store instead of copying it")
@@ -187,6 +207,51 @@ test("an idle memories refresh asks once", async () => {
   assert.equal(await first, true)
   await settle()
   assert.equal(requests.calls, 1)
+})
+
+test("a memory row arrives with its state and its pin, and a terse reply gets the defaults", () => {
+  const read = readMemoriesHarness()
+  const rows = read({
+    memories: [
+      { id: "mem-1", text: " 钉住的约束 ", kind: "decision", importance: 0.9, state: "live", pinned: true, createdAt: "2026-05-01T00:00:00.000Z" },
+      { id: "mem-2", text: "普通一条" },
+      { id: "mem-3", text: "已合并的一条", state: "merged", pinned: "yes" },
+      { id: "", text: "没有 id 的行" },
+    ],
+  })
+  assert.deepEqual(rows?.map((row) => row.id), ["mem-1", "mem-2", "mem-3"], "a row with no id can be neither pinned nor deleted, so it never reaches the list")
+  assert.deepEqual(rows?.map((row) => row.state), ["live", "raw", "merged"], "a row the reply did not label is raw, which is what a fresh memory is")
+  assert.deepEqual(rows?.map((row) => row.pinned), [true, false, false], "only the boolean true is a pin")
+  assert.equal(rows?.[0].text, "钉住的约束", "the text arrives trimmed")
+  assert.equal(rows?.[1].kind, "note", "a row with no kind still gets one")
+  assert.equal(rows?.[1].importance, null, "a missing importance is not a number the row can print")
+})
+
+test("a memory row keeps its destination and its reason, and drops the shapes the drawer cannot print", () => {
+  const read = readMemoriesHarness()
+  const rows = read({
+    memories: [
+      { id: "mem-1", text: "已合并的一条", state: "merged", intoId: "mem-new", reason: { op: "merge", evidence: ["a"], note: "folded" } },
+      { id: "mem-2", text: "空白去向", intoId: "   ", reason: null },
+      { id: "mem-3", text: "脏形状", intoId: 42, reason: "supersede" },
+      { id: "mem-4", text: "数组不是理由", intoId: { id: "mem-new" }, reason: ["op", "merge"] },
+    ],
+  })
+  assert.deepEqual(rows?.[0].intoId, "mem-new", "a merged row says where it went")
+  assert.deepEqual(rows?.[0].reason, { op: "merge", evidence: ["a"], note: "folded" }, "and keeps the reason object whole")
+  assert.equal(rows?.[1].intoId, undefined, "a blank destination is no destination")
+  assert.equal(rows?.[1].reason, undefined, "a null reason is no reason")
+  assert.equal(rows?.[2].intoId, undefined, "a number is not an id")
+  assert.equal(rows?.[2].reason, undefined, "a string is not a reason object")
+  assert.equal(rows?.[3].intoId, undefined)
+  assert.equal(rows?.[3].reason, undefined, "an array is not a reason object")
+})
+
+test("a reply that carries no memories list is not an empty drawer", () => {
+  const read = readMemoriesHarness()
+  assert.equal(read({}), null, "a reply without the key is a failed read")
+  assert.equal(read(null), null)
+  assert.deepEqual(read({ memories: [] }), [], "but a reply that says the list is empty is an empty drawer")
 })
 
 test("every reference the poll group had survives the move", () => {

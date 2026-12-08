@@ -1,15 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { eventsReadStats } from "../engine/log.ts"
 import type { EventsReadStats } from "../engine/log.ts"
-import { dreamFailureState, lastDreamAt, listDreamRuns } from "../memory/dream.ts"
-import type { DreamRunRow } from "../memory/dream.ts"
+import { emptyCompactionStatus, readCompactionStatus } from "../memory/compaction-status.ts"
+import type { CompactionStatusView } from "../memory/compaction-status.ts"
+import { readCompactionMetrics } from "../memory/compaction-metrics.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import type { Heartbeat, HeartbeatStatus } from "./heartbeat.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
-import { count, isoOrNull, ratioOrNull } from "./observe-math.ts"
+import { count } from "./observe-math.ts"
 import type {
-  ObserveDreamRun,
-  ObserveDreams,
   ObserveEventReads,
   ObserveHeartbeat,
   ObserveLatency,
@@ -20,7 +19,6 @@ import type {
   ObserveSlowOp,
   ObserveSlowOps,
 } from "./observe-types.ts"
-import { OBSERVE_DREAM_RUN_LIMIT, OBSERVE_RECENT_DREAMS } from "./observe-types.ts"
 import type { Scheduler, SchedulerActivity, SchedulerBudgetState, SchedulerPumpState } from "./scheduler.ts"
 import { slowOpSnapshot } from "./slow-op.ts"
 
@@ -189,73 +187,30 @@ function tableCount(db: DatabaseSync, sql: string): number {
   }
 }
 
-function dreamRunView(run: DreamRunRow): ObserveDreamRun {
-  const startedAt = Date.parse(run.startedAt)
-  const endedAt = run.endedAt === undefined ? Number.NaN : Date.parse(run.endedAt)
-  const ms =
-    Number.isFinite(startedAt) && Number.isFinite(endedAt) ? Math.max(0, endedAt - startedAt) : null
+export function buildMemorySection(db: DatabaseSync, now: Date = new Date()): ObserveMemorySection {
+  const metrics = compactionMetrics(db, now)
   return {
-    id: run.id,
-    startedAt: run.startedAt,
-    endedAt: run.endedAt ?? null,
-    ms,
-    added: count(run.added),
-    merged: count(run.merged),
-    superseded: count(run.superseded),
-    lessons: count(run.lessons),
-    error: run.error === undefined || run.error === "" ? null : run.error,
+    memories: metrics === null ? null : metrics.raw.count + metrics.live.count,
+    raw: metrics === null ? null : metrics.raw.count,
+    edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
+    summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
+    compaction: compactionStatus(db),
+    metrics,
   }
 }
 
-function buildDreams(db: DatabaseSync): ObserveDreams {
-  let runs: DreamRunRow[] = []
+function compactionMetrics(db: DatabaseSync, now: Date): ObserveMemorySection["metrics"] {
   try {
-    runs = listDreamRuns(db, { limit: OBSERVE_DREAM_RUN_LIMIT })
-  } catch {
-    runs = []
-  }
-  const failedRuns = runs.filter((run) => run.error !== undefined && run.error.trim() !== "").length
-  let consecutiveFailures = 0
-  let retryAfter: string | null = null
-  let batchScale: number | null = null
-  try {
-    const failure = dreamFailureState(db)
-    consecutiveFailures = count(failure.count)
-    retryAfter = failure.retryAfter ?? null
-    batchScale = typeof failure.scale === "number" ? failure.scale : null
-  } catch {
-    consecutiveFailures = 0
-  }
-  return {
-    totalRuns: runs.length,
-    failedRuns,
-    failureRate: ratioOrNull(failedRuns, runs.length),
-    consecutiveFailures,
-    retryAfter,
-    batchScale,
-    recent: runs.slice(0, OBSERVE_RECENT_DREAMS).map(dreamRunView),
-  }
-}
-
-function readLastDreamAt(db: DatabaseSync): string | null {
-  try {
-    return isoOrNull(lastDreamAt(db))
+    return readCompactionMetrics(db, now)
   } catch {
     return null
   }
 }
 
-export function buildMemorySection(db: DatabaseSync): ObserveMemorySection {
-  const memories = tableCount(db, "SELECT count(*) AS n FROM memories")
-  const neverRecalled = tableCount(db, "SELECT count(*) AS n FROM memories WHERE last_recalled_at IS NULL")
-  return {
-    memories,
-    neverRecalled,
-    neverRecalledRatio: ratioOrNull(neverRecalled, memories),
-    edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
-    embeddings: tableCount(db, "SELECT count(*) AS n FROM memory_embeddings"),
-    summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
-    lastDreamAt: readLastDreamAt(db),
-    dreams: buildDreams(db),
+function compactionStatus(db: DatabaseSync): CompactionStatusView {
+  try {
+    return readCompactionStatus(db)
+  } catch {
+    return emptyCompactionStatus()
   }
 }

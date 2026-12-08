@@ -93,12 +93,6 @@ test("a 390px plot drops labels until two of them stop touching, and never drops
   assert.equal(shown[13], "12/06", "the newest day keeps its label on a phone too")
   const gap = (300 - 40) / 13
   assert.ok(gap * Math.ceil(14 / 5) >= 32 + 12, "the step leaves at least the label width plus the gap between two dates")
-
-  const runs = Array.from({ length: 10 }, (_value, index) => ({ startedAt: `2026-12-05T17:${String(42 - index).padStart(2, "0")}:00.000Z`, ms: 10000, added: 1, merged: 0, superseded: 0, lessons: 0, error: null }))
-  const dream = charts.dreamSpec(runs, 300)
-  const stamps = dream.data.labels.map((label: string, index: number) => dream.options.scales.x.ticks.callback(label, index)).filter((text: string) => text !== "")
-  assert.equal(stamps.length, 3, "three day-and-clock stamps fit a 390px plot; four would touch")
-  assert.equal(stamps[stamps.length - 1], dream.data.labels[9], "and the newest run is one of them")
 })
 
 test("a daily bar answers a hover with the date, the calls and the token split", () => {
@@ -112,11 +106,11 @@ test("a daily bar answers a hover with the date, the calls and the token split",
 test("the kind split is a bar chart in one colour, because six readable fills do not exist", () => {
   const spec = charts.kindsSpec([
     { kind: "wake", calls: 4484, cacheHitRate: 0.8378 },
-    { kind: "dream", calls: 2255, cacheHitRate: null },
+    { kind: "turn", calls: 2255, cacheHitRate: null },
   ])
   assert.equal(spec.type, "bar", "a doughnut needs six distinguishable fills and one series has one, so length carries the count instead")
   assert.equal(spec.options.indexAxis, "y", "the kind names read down the side of a horizontal bar")
-  assert.deepEqual(spec.data.labels, ["唤醒 wake", "做梦 dream"], "the axis names each kind in Chinese and keeps the term a reader can grep for")
+  assert.deepEqual(spec.data.labels, ["唤醒 wake", "回合 turn"], "the axis names each kind in Chinese and keeps the term a reader can grep for")
   assert.deepEqual(spec.data.datasets[0].data, [4484, 2255])
   const fill = spec.data.datasets[0].backgroundColor
   assert.equal(fill({ dataIndex: 0 }), "#4d86d0", "one colour for every bar: the length is the encoding, not the colour")
@@ -124,7 +118,7 @@ test("the kind split is a bar chart in one colour, because six readable fills do
   assert.equal(spec.options.cutout, undefined, "no doughnut, so no cutout")
   assert.deepEqual(
     spec.legend.map((item: any) => `${item.name} ${item.value}`),
-    ["唤醒 wake 4,484 次 · 66.5% · 命中 83.8%", "做梦 dream 2,255 次 · 33.5% · 命中 —"],
+    ["唤醒 wake 4,484 次 · 66.5% · 命中 83.8%", "回合 turn 2,255 次 · 33.5% · 命中 —"],
     "the legend carries the share the length encodes and the hit rate the bar cannot show",
   )
   assert.equal(spec.legend.every((item: any) => item.color === "#4d86d0"), true, "and every swatch is the same colour, because there is one series")
@@ -143,7 +137,7 @@ test("hovering a legend row quiets every other kind and leaves the pointed one a
   const spec = charts.kindsSpec(
     [
       { kind: "wake", calls: 4484, cacheHitRate: 0.8378 },
-      { kind: "dream", calls: 2255, cacheHitRate: null },
+      { kind: "turn", calls: 2255, cacheHitRate: null },
     ],
     state,
   )
@@ -158,7 +152,7 @@ test("hovering a legend row quiets every other kind and leaves the pointed one a
 
 test("a legend row answers a pointer with the index it stands for, and letting go answers -1", () => {
   const seen: number[] = []
-  const legend = charts.legendOf([{ name: "wake", value: "1 次" }, { name: "dream", value: "2 次" }], { emphasis: (index: number) => seen.push(index) })
+  const legend = charts.legendOf([{ name: "wake", value: "1 次" }, { name: "turn", value: "2 次" }], { emphasis: (index: number) => seen.push(index) })
   const rows = legend.children as any[]
   rows[1].handlers.get("mouseenter")[0]()
   rows[1].handlers.get("mouseleave")[0]()
@@ -182,16 +176,6 @@ test("a chart block hands its legend the state the chart itself reads", () => {
   assert.equal(shared.index, 0, "and pointing at it moves the state the next repaint reads")
   row.handlers.get("mouseleave")[0]()
   assert.equal(shared.index, -1, "letting go moves it back")
-})
-
-test("the never-recalled doughnut states the share in the middle and both counts in the legend", () => {
-  const spec = charts.neverSpec({ memories: 8330, neverRecalled: 7922, neverRecalledRatio: 0.951 })
-  assert.deepEqual(spec.data.datasets[0].data, [7922, 408], "the slice that matters is the one the panel is named for")
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#0072B2", "#C65100"], "two series, two hues: the strong one is the memory that never arrived")
-  assert.equal(spec.center.value, "95.1%")
-  assert.equal(spec.center.label, "7,922 / 8,330")
-  assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["从未进入上下文 7,922 条", "进入过上下文 408 条"])
-  assert.equal(spec.options.cutout, "72%")
 })
 
 test("the latency bars stand on a log axis, because p50 and p99 are thirty four times apart", () => {
@@ -265,25 +249,6 @@ test("the axis bounds stay in milliseconds even when the ceiling is a full secon
   assert.doesNotMatch(spec.label, /\d\.\ds/, "no clause of the axis sentence switches unit halfway")
 })
 
-test("the dream chart counts seconds, marks a failed run in the second series colour and names both in its legend", () => {
-  const runs = [
-    { startedAt: "2026-12-05T17:42:53.100Z", ms: 6410, added: 2, merged: 0, superseded: 0, lessons: 0, error: null },
-    { startedAt: "2026-12-04T17:41:53.098Z", ms: 10516, added: 3, merged: 0, superseded: 1, lessons: 2, error: "llm 429" },
-  ]
-  const spec = charts.dreamSpec(runs)
-  assert.deepEqual(spec.data.datasets[0].data, [6.4, 10.5], "milliseconds become seconds a reader can weigh")
-  assert.deepEqual(spec.data.datasets[0].backgroundColor, ["#0072B2", "#C65100"], "a run that failed is the second series colour, not the accent a control wears")
-  assert.deepEqual(spec.legend.map((item: any) => item.color), ["#0072B2", "#C65100"], "and the legend swatches are the same two colours the bars are")
-  assert.deepEqual(spec.data.labels, ["12/05 17:42", "12/04 17:41"], "a run is named by its day and its clock, because ten runs can cross midnight")
-  assert.deepEqual(spec.legend.map((item: any) => `${item.name} ${item.value}`), ["正常 1 次", "失败 1 次"])
-  assert.equal(spec.options.scales.y.title, undefined, "seconds ride the tick labels, not an axis title")
-  assert.equal(spec.options.scales.y.ticks.callback(9), "9s")
-  assert.equal(spec.title, "最近 2 次做梦耗时 · 左新右旧", "the axis title that said the runs run right to oldest now lives in the chart title")
-  assert.equal(spec.options.scales.x.ticks.callback(spec.data.labels[1], 1), "12/04 17:41", "the newest run keeps its label")
-  assert.equal(spec.options.plugins.tooltip.callbacks.label({ parsed: { y: 10.5 } }), "10.5 秒")
-  assert.deepEqual(spec.options.plugins.tooltip.callbacks.afterLabel({ dataIndex: 1 }), ["新增 3 · 合并 0 · 替代 1 · 教训 2", "llm 429"])
-})
-
 test("a chart block is one canvas with a spoken label, its own title and a legend that carries the numbers", () => {
   const block = charts.chartBlock(() => charts.lagSpec({ p50Ms: 2, p95Ms: 31, p99Ms: 73, maxMs: 91 }, 500))
   assert.equal(block.dataset.size, "mid")
@@ -296,14 +261,6 @@ test("a chart block is one canvas with a spoken label, its own title and a legen
   const legend = block.children[2]
   assert.equal(legend.className, "observe-legend")
   assert.equal(legend.children.length, 5, "every percentile and the threshold")
-})
-
-test("the number in the middle of a ring is decoration, so a screen reader reads it once", () => {
-  const block = charts.chartBlock(() => charts.neverSpec({ memories: 8330, neverRecalled: 7922, neverRecalledRatio: 0.951 }))
-  const center = block.children[1].children[1]
-  assert.equal(center.className, "observe-chart-center")
-  assert.equal(center.getAttribute("aria-hidden"), "true", "the canvas label and the legend already carry these digits")
-  assert.equal(block.dataset.shape, "doughnut")
 })
 
 test("a chart that never loaded says so instead of leaving an empty box", async () => {

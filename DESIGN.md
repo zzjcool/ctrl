@@ -536,7 +536,10 @@ preview panel (§11) and a memory list of any length share that one `min(80dvh, 
 opening a view never moves the sheet's top edge and a short view is left with air below it rather
 than a smaller sheet. `.is-max` grows a sheet to the viewport less its 44px top line by overriding
 `max-height` and the corners and nothing else. Everything above 919px is untouched — the rail is
-still the left column and the memory drawer is still its 720px centred box.
+still the left column and the memory drawer is still its 720px centred box. A memory row carries its
+two actions at the right edge — 标记 (an importance hint for the compactor, never a promise of
+enforcement) and 删除 — as mono chips on the row's own 1px line, and the mark is a state the row
+reads back (`已标记` / `标记`) instead of a hover-only affordance (§6.3).
 
 The same breakpoint removes the header. Its job on a phone is carried by one 30px line under the
 composer: connection dot and agent name on the left, the panel control centred, `workers N/M` on the
@@ -1260,6 +1263,14 @@ is checked by `tests/unit/focus-visible.test.ts` and `tests/unit/agents.test.ts`
    therefore names it as the answer to one question — "is this work already open?" — instead of a
    step to take before every write. A `focus_set` that repeats the same key answers that question
    for free; a `focus_list` before each write would pay that cost twice.
+3. `recall` pays that same standing cost and is held to a budget: its description stays at or under
+   600 characters and its whole parameter schema at or under 900 — about 1480 together, against the
+   2076 (875 + 1201) its first draft cost and the 1026 `focus_list` costs. The tool is worth more
+   than a line of prose because it is the only way back into the library, and less than a wall of
+   it because the persona already says when to reach for it.
+   `tests/unit/recall.test.ts` fails when either budget is crossed, so the price of the tool is
+   visible in review rather than only in a bill. The three modes and their parameters are the
+   contract in §3 of the memory plan; what may never creep back is prose explaining them twice.
 
 ## 13. Charts
 
@@ -1279,10 +1290,9 @@ data layer alone (§2.2, §2.9). Four rules, and the first decides the other thr
    stands over the bars: that is a second label for a fact the ticks already say, and it costs the
    plot a band of height at 390px, where the labels are already being thinned. A property of the
    scale is not a unit, so it stays in the title, in words — the latency chart's title is
-   `事件循环卡顿分位 vs 阈值 · 对数刻度`,
-   the dream chart's is `最近 N 次做梦耗时 · 左新右旧`. Neither is a unit, and neither can be read
-   off a number: a reader who sees `p99 1.2s` cannot tell that the axis is logarithmic, and a row of
-   bars cannot say which end is now.
+   `事件循环卡顿分位 vs 阈值 · 对数刻度`. That is not a unit, and it cannot be read off a number:
+   a reader who sees `p99 1.2s` cannot tell that the axis is logarithmic, and a row of bars cannot
+   say which end is now.
 3. **The legend carries the values and sits under the plot.** Each row is a swatch, a name and the
    number that row stands for — a count, a duration, a share — and the legend belongs under the
    canvas it explains instead of in a corner of the page: a legend the eye has to travel to is a
@@ -1319,9 +1329,10 @@ every number at once. Five rules hold both ends.
 3. **Nothing is hover-only.** A touch screen has no hover, so a `title` attribute may never be the
    only way to reach a value; where a pointer does exist a hint may only repeat what is already
    readable, in the one `@media (hover: hover) and (pointer: fine)` block §6.2 allows.
-4. **A term keeps its name, and the Chinese name comes first.** 唤醒 wake, 做梦 dream, 回合 turn,
-   子任务 worker: the Chinese word is what a reader scans, the English one is what the code, the API
-   and the log call it, so both are printed and the difference is explained in the fold. `Token` is
+4. **A term keeps its name, and the Chinese name comes first.** 唤醒 wake, 回合 turn, 子任务 worker:
+   the Chinese word is what a reader scans, the English one is what the code, the API and the log
+   call it, so both are printed and the difference is explained in the fold. 做梦 dream stays on the
+   usage chart because historical rows still carry that kind, and the fold says so. `Token` is
    deliberately untranslated — it is the word this field uses, and a translation makes it unfindable
    in a provider's own documentation and in the numbers this page prints.
 5. **A real identifier is not translated.** `memory.db`, `events.jsonl` and `store.sqlite` are the

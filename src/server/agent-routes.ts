@@ -20,11 +20,12 @@ import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { readAgentsMd } from "../memory/agents-md.ts"
 import { ASK_USER_TOOL_NAME } from "../memory/ask.ts"
-import { lastDreamAt, readProfile } from "../memory/dream.ts"
+import { readProfile } from "../memory/profile.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
+import { memoryCatalogueLine } from "../memory/recall.ts"
 import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
 import { lastTurnProseQuestions } from "../memory/prose-question.ts"
 import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
@@ -317,9 +318,8 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
     resumePoint: state.resumePoint,
     turn: ctx.turns.state(LOG_ID),
     memory: {
-      memories: db === undefined ? 0 : safeCount(() => liveMemoryCount(db)),
+      memories: db === undefined ? null : safeCountOrNull(() => liveMemoryCount(db)),
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
-      lastDreamAt: db === undefined ? null : (safeMeta(() => lastDreamAt(db)) ?? null),
     },
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
@@ -456,18 +456,19 @@ function safeCount(read: () => number): number {
   }
 }
 
+function safeCountOrNull(read: () => number): number | null {
+  try {
+    const value = read()
+    return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
+  } catch {
+    return null
+  }
+}
+
 function describeSnapshot(ctx: AppContext): AgentSnapshot | undefined {
   const pool = ctx.snapshots
   if (pool === undefined) return readAgentSnapshotAt(ctx.agentHome, LOG_ID)
   return readAgentSnapshotWith(pool, ctx.agentHome, LOG_ID)
-}
-
-function safeMeta(read: () => string | undefined): string | undefined {
-  try {
-    return read()
-  } catch {
-    return undefined
-  }
 }
 
 export async function runTurn(
@@ -563,7 +564,6 @@ export function turnSession(log: Session, origin: UsageKind): SessionSink {
     appendToolCall: (input) => log.appendToolCall(input),
     appendToolResult: (input) => log.appendToolResult(input),
     appendMemoryWrite: (input) => log.appendMemoryWrite(input),
-    appendMemoryRecall: (input) => log.appendMemoryRecall(input),
     appendCompaction: (input) => log.appendCompaction(input),
     appendError: (input) => log.appendError(input),
   }
@@ -632,12 +632,7 @@ async function runTurnBody(
   try {
     const memoryDb = ctx.memory.handle()
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
-    const tail = composePromptTail([
-      renderProfilePromptBlock(readProfile(ctx.agentHome) ?? ""),
-      focus.block,
-      renderAgentsMdPromptBlock(readAgentsMd(ctx.agentHome) ?? ""),
-      askGateBlock(log.events(), before),
-    ])
+    const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
     await runAgent({
       sessionId: LOG_ID,
       input: text,
@@ -693,6 +688,22 @@ export function askGateBlock(events: readonly SessionEvent[], before?: number): 
   return renderProseQuestionPromptBlock(lastTurnProseQuestions(events, before))
 }
 
+export function turnPromptTail(
+  agentHome: string,
+  memoryDb: DatabaseSync | undefined,
+  focusBlock: string,
+  log: Session,
+  before: number,
+): string {
+  return composePromptTail([
+    renderProfilePromptBlock(readProfile(agentHome) ?? ""),
+    focusBlock,
+    renderAgentsMdPromptBlock(readAgentsMd(agentHome) ?? ""),
+    askGateBlock(log.events(), before),
+    memoryCatalogueLine(memoryDb),
+  ])
+}
+
 export function toolNamesForPrompt(): string[] {
   return [
     ...readOnlyToolNames(),
@@ -734,6 +745,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "so a focus_set repeating the same key is what answers it otherwise. " +
     "The log is your memory; every turn replays the recent window of it. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
+    "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
+    "and per-kind counts, grep finds memories by their words, and read returns one row in full. " +
     `Your workspace is ${opts.cwd}.` +
     " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be."

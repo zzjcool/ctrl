@@ -13,9 +13,9 @@ import {
   parseProfileSections,
   readProfile,
   renderProfileSections,
+  trimProfileHistory,
   writeProfile,
-} from "../../src/memory/dream.ts"
-import { trimProfileHistory } from "../../src/memory/gc.ts"
+} from "../../src/memory/profile.ts"
 
 const dirs: string[] = []
 

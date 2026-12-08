@@ -1,8 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { createServer, request as httpRequest } from "node:http"
-import type { IncomingMessage, ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
+import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -16,167 +14,7 @@ import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-
-interface FakeToolCall {
-  name: string
-  arguments: Record<string, unknown>
-}
-
-interface FakeReply {
-  content?: string
-  reasoning?: string
-  toolCalls?: FakeToolCall[]
-  delayMs?: number
-  stream?: boolean
-}
-
-interface FakeRequestBody {
-  messages: Array<{ role: string; content: string }>
-  tools?: Array<{ type: string; function: { name: string } }>
-  stream?: boolean
-}
-
-interface FakeLlm {
-  url: string
-  bodies: FakeRequestBody[]
-  push(reply: FakeReply): void
-  reset(): void
-  close(): Promise<void>
-}
-
-async function startFakeLlm(): Promise<FakeLlm> {
-  const queue: FakeReply[] = []
-  const timers = new Set<ReturnType<typeof setTimeout>>()
-  const bodies: FakeRequestBody[] = []
-  let requests = 0
-
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
-      response.writeHead(404).end()
-      return
-    }
-    const chunks: Buffer[] = []
-    request.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-    request.on("end", () => {
-      requests += 1
-      try {
-        bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as FakeRequestBody)
-      } catch {
-
-      }
-      const reply = queue.shift() ?? { content: "(no further script)" }
-      const toolCalls = reply.toolCalls?.map((call, index) => ({
-        id: `call-${requests}-${index}`,
-        type: "function",
-        function: { name: call.name, arguments: JSON.stringify(call.arguments) },
-      }))
-      const sendStream = () => {
-        if (response.destroyed || response.writableEnded) return
-        const content = reply.content ?? ""
-        const pieces = content.match(/[^ ]+ */g) ?? []
-        const reasoning = reply.reasoning ?? ""
-        const thoughts = reasoning.match(/[^ ]+ */g) ?? []
-        const frame = (delta: Record<string, unknown>, finish?: string) =>
-          `data: ${JSON.stringify({
-            id: `chatcmpl-${requests}`,
-            object: "chat.completion.chunk",
-            model: "fake-model",
-            choices: [
-              { index: 0, delta, ...(finish === undefined ? {} : { finish_reason: finish }) },
-            ],
-          })}\n\n`
-        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
-        response.write(frame({ role: "assistant", content: "" }))
-        let index = 0
-        let thought = 0
-        const step = () => {
-          if (response.destroyed || response.writableEnded) return
-          if (thought < thoughts.length) {
-            response.write(frame({ reasoning_content: thoughts[thought] }))
-            thought += 1
-            const timer = setTimeout(() => {
-              timers.delete(timer)
-              step()
-            }, 70)
-            timers.add(timer)
-            return
-          }
-          if (index < pieces.length) {
-            response.write(frame({ content: pieces[index] }))
-            index += 1
-            const timer = setTimeout(() => {
-              timers.delete(timer)
-              step()
-            }, 120)
-            timers.add(timer)
-            return
-          }
-          response.write(frame({}, toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop"))
-          response.write(
-            `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`,
-          )
-          response.write("data: [DONE]\n\n")
-          response.end()
-        }
-        step()
-      }
-      const sendReply = () => {
-        if (response.destroyed || response.writableEnded) return
-        const payload = {
-          id: `chatcmpl-${requests}`,
-          object: "chat.completion",
-          created: 1_700_000_000,
-          model: "fake-model",
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: reply.content ?? "",
-                ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-              },
-              finish_reason: toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
-            },
-          ],
-          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-        }
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify(payload))
-      }
-      if (reply.stream === true) {
-        sendStream()
-      } else if (reply.delayMs && reply.delayMs > 0) {
-        const timer = setTimeout(() => {
-          timers.delete(timer)
-          sendReply()
-        }, reply.delayMs)
-        timers.add(timer)
-      } else {
-        sendReply()
-      }
-    })
-  })
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const port = (server.address() as AddressInfo).port
-  return {
-    url: `http://127.0.0.1:${port}/v1`,
-    bodies,
-    push: (reply) => {
-      queue.push(reply)
-    },
-    reset: () => {
-      queue.length = 0
-      bodies.length = 0
-    },
-    close: async () => {
-      for (const timer of timers) clearTimeout(timer)
-      timers.clear()
-      server.closeAllConnections()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    },
-  }
-}
+import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 
 interface Reply {
   status: number
@@ -363,13 +201,11 @@ after(async () => {
   await rm(fixture.repo, { recursive: true, force: true })
 })
 
-function api(method: string, requestPath: string, body?: unknown): Promise<Reply> {
-  return request(fixture.running.port, method, requestPath, body)
-}
+const api = (method: string, requestPath: string, body?: unknown): Promise<Reply> =>
+  request(fixture.running.port, method, requestPath, body)
 
-function apiAs(method: string, requestPath: string, body: unknown, contentType: string): Promise<Reply> {
-  return request(fixture.running.port, method, requestPath, body, contentType)
-}
+const apiAs = (method: string, requestPath: string, body: unknown, contentType: string): Promise<Reply> =>
+  request(fixture.running.port, method, requestPath, body, contentType)
 
 const SETTING_KINDS = ["int", "enum", "string"]
 
@@ -528,8 +364,8 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
   assert.ok(reply.json.session.uptimeSeconds >= 0, "uptimeSeconds is never negative")
   assert.deepEqual(reply.json.resumePoint, { kind: "clean" })
   assert.deepEqual(reply.json.turn, { running: false })
-  assert.deepEqual(Object.keys(reply.json.memory).sort(), ["focusOpen", "lastDreamAt", "memories"])
-  assert.deepEqual(reply.json.memory, { memories: 0, focusOpen: 0, lastDreamAt: null })
+  assert.deepEqual(Object.keys(reply.json.memory).sort(), ["focusOpen", "memories"])
+  assert.deepEqual(reply.json.memory, { memories: 0, focusOpen: 0 })
   assert.deepEqual(reply.json.selfEdit, { busy: false, jobId: null, branch: null, proposalId: null })
   assert.deepEqual(reply.json.proposals, { open: 0 })
   assert.deepEqual(Object.keys(reply.json.jobs).sort(), ["max", "running"])
@@ -638,8 +474,7 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
   )
 })
 
-
-test("focus, memories and dreams answer with an empty shape instead of 404", async () => {
+test("focus and memories answer with an empty shape instead of 404", async () => {
   const focus = await api("GET", "/api/focus")
   assert.equal(focus.status, 200, focus.text)
   assert.deepEqual(focus.json, { items: [] })
@@ -647,10 +482,17 @@ test("focus, memories and dreams answer with an empty shape instead of 404", asy
   const memories = await api("GET", "/api/memories")
   assert.equal(memories.status, 200, memories.text)
   assert.deepEqual(memories.json, { memories: [], count: 0 })
+})
 
-  const dreams = await api("GET", "/api/dreams")
-  assert.equal(dreams.status, 200, dreams.text)
-  assert.deepEqual(dreams.json, { runs: [] })
+test("the dreaming routes are gone", async () => {
+  for (const [method, path] of [
+    ["GET", "/api/dreams"],
+    ["POST", "/api/dream"],
+  ] as const) {
+    const reply = await api(method, path)
+    assert.equal(reply.status, 404, `${method} ${path} must not answer any more`)
+    assert.deepEqual(reply.json, { error: "not found" })
+  }
 })
 
 test("memories can be filtered by kind, and only by a kind that exists", async () => {
@@ -703,7 +545,9 @@ test("GET /api/usage only adds the byKind split when the query asks for it", asy
   const split = await api("GET", "/api/usage?days=2&byKind=1")
   assert.equal(split.status, 200, split.text)
   assert.deepEqual(Object.keys(split.json).sort(), ["byKind", "days", "today", "total"])
-  assert.deepEqual(split.json.byKind, { worker: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 } })
+  const { compaction, ...lanes } = split.json.byKind as Record<string, Record<string, number>>
+  assert.equal(compaction === undefined || compaction.calls >= 0, true, "a compaction pass may bill its own lane")
+  assert.deepEqual(lanes, { worker: { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0 } })
   assert.deepEqual(split.json.today, plain.json.today)
   assert.deepEqual(split.json.total, plain.json.total)
   assert.deepEqual(split.json.days, plain.json.days)
@@ -876,7 +720,7 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered nineteen tools with dev mode off and twenty-two once it is on", async () => {
+test("the model is offered twenty-one tools with dev mode off and twenty-four once it is on", async () => {
   const shared = [
     "delegate",
     "focus_set",
@@ -887,9 +731,11 @@ test("the model is offered nineteen tools with dev mode off and twenty-two once 
     "job_continue",
     "job_diff",
     "job_cleanup",
-    "recall",
+    "memory_pin",
+    "memory_rollback",
     "remember",
     "search_context",
+    "recall",
     "view_image",
     "read",
     "grep",
@@ -909,7 +755,7 @@ test("the model is offered nineteen tools with dev mode off and twenty-two once 
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 19)
+  assert.equal(offNames.length, 21)
   assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
@@ -922,7 +768,7 @@ test("the model is offered nineteen tools with dev mode off and twenty-two once 
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 22)
+  assert.equal(names.length, 24)
   assert.deepEqual(names.slice().sort(), [...shared, "apply_proposal", "reverify_proposal", "self_edit"].sort())
 
   const reset = await api("POST", "/api/dev-mode", { devMode: false })
@@ -1268,10 +1114,10 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
       assert.equal(model.options.includes(choice), true, `${key} must offer the code default ${choice}`)
     }
   }
-  assert.equal(byKey.get("maxRecall")?.kind, "int")
-  assert.equal(byKey.get("maxRecall")?.group, "tuning")
-  assert.equal(byKey.get("maxRecall")?.block, "memory")
-  assert.equal(byKey.get("maxRecall")?.tier, "basic")
+  assert.equal(byKey.get("maxSearchChars")?.kind, "int")
+  assert.equal(byKey.get("maxSearchChars")?.group, "tuning")
+  assert.equal(byKey.get("maxSearchChars")?.block, "memory")
+  assert.equal(byKey.get("maxSearchChars")?.tier, "basic")
   assert.equal(byKey.get("schedulerTickMs")?.block, "automation")
   assert.equal(byKey.get("schedulerTickMs")?.tier, "advanced")
   assert.equal(byKey.get("turnModel")?.block, "model")
@@ -1320,13 +1166,13 @@ test("the settings endpoint refuses an unknown key with 400 and a non json body 
   assert.equal(unknown.status, 400, unknown.text)
   assert.equal(typeof unknown.json.error, "string")
 
-  const plain = await apiAs("POST", "/api/settings", { values: { maxRecall: 3 } }, "text/plain")
+  const plain = await apiAs("POST", "/api/settings", { values: { maxSearchChars: 3_000 } }, "text/plain")
   assert.equal(plain.status, 415, plain.text)
   assert.deepEqual(plain.json, { error: "content-type must be application/json" })
 
   const after = await api("GET", "/api/settings")
-  const maxRecall = (after.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "maxRecall")
-  assert.equal(maxRecall?.overridden, false, "a refused write must not land")
+  const untouched = (after.json.settings as Array<Record<string, any>>).find((entry) => entry.key === "maxSearchChars")
+  assert.equal(untouched?.overridden, false, "a refused write must not land")
 })
 
 test("GET /api/proposals answers an empty shape and unknown ids 404", async () => {

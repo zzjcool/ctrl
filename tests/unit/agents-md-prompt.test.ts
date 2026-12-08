@@ -9,7 +9,8 @@ import { createSession, type Session } from "../../src/engine/durable.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { AGENTS_MD_FILE, agentsMdPath, readAgentsMd } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { readProfile, writeProfile } from "../../src/memory/dream.ts"
+import { memoryCatalogueLine } from "../../src/memory/recall.ts"
+import { writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlockWithIds, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING } from "../../src/memory/focus-prompt.ts"
 import {
@@ -22,7 +23,7 @@ import {
   renderProfilePromptBlock,
   stripPromptTail,
 } from "../../src/memory/prompt-tail.ts"
-import { runTurn } from "../../src/server/agent-routes.ts"
+import { runTurn, turnPromptTail } from "../../src/server/agent-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
 
@@ -94,7 +95,6 @@ function fakeContext(home: string, llm: LlmClient, db?: DatabaseSync): AppContex
     turns: new TurnRegistry(),
     agentMemory: {
       remember: (input: { kind: string; text: string }) => ({ id: "m1", seq: 0, ts: "", ...input, tags: [], salience: 1 }),
-      recall: () => [],
     },
     attachments: new ImageAttachments(),
     memory: { handle: () => db, importEvents: () => undefined },
@@ -108,12 +108,8 @@ function userEvents(session: Session): Extract<SessionEvent, { type: "user_messa
     .filter((event): event is Extract<SessionEvent, { type: "user_message" }> => event.type === "user_message")
 }
 
-function expectedTail(home: string, db?: DatabaseSync): string {
-  return composePromptTail([
-    renderProfilePromptBlock(readProfile(home) ?? ""),
-    db === undefined ? "" : focusPromptBlockWithIds(db).block,
-    renderAgentsMdPromptBlock(readAgentsMd(home) ?? ""),
-  ])
+function expectedTail(home: string, db: DatabaseSync | undefined, session: Session, before: number): string {
+  return turnPromptTail(home, db, db === undefined ? "" : focusPromptBlockWithIds(db).block, session, before)
 }
 
 test("AGENTS.md is read from the agent home, and an absent or empty file renders nothing", async () => {
@@ -136,11 +132,13 @@ test("a turn injects AGENTS.md after the profile and the focus list, byte for by
   try {
     upsertFocus(db, { text: "让 agent 看见自己的能力", state: "doing", evidence: ["unit"] })
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const before = session.lastSeq()
     const captured = capture()
     await runTurn(fakeContext(home, captured.llm, db), session, "现在呢", new AbortController().signal)
 
     const injected = lastUserOf(captured.requests[0])
-    const tail = expectedTail(home, db)
+    const tail = expectedTail(home, db, session, before)
+    assert.equal(tail.split("\n").at(-1), memoryCatalogueLine(db), "the catalogue line closes the tail")
     assert.equal(injected, `现在呢\n\n${tail}`)
     assert.ok(tail.includes(PROFILE_PROMPT_HEADING))
     assert.ok(tail.includes(PROMPT_TAIL_AGENTS_MD_HEADING))
@@ -168,11 +166,12 @@ test("a home without AGENTS.md injects no AGENTS.md block at all", async () => {
   const home = await newHome()
   writeProfile(home, PROFILE)
   const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+  const before = session.lastSeq()
   const captured = capture()
   await runTurn(fakeContext(home, captured.llm), session, "没有说明文件", new AbortController().signal)
 
   const injected = lastUserOf(captured.requests[0])
-  assert.equal(injected, `没有说明文件\n\n${expectedTail(home)}`)
+  assert.equal(injected, `没有说明文件\n\n${expectedTail(home, undefined, session, before)}`)
   assert.equal(injected.includes(PROMPT_TAIL_AGENTS_MD_HEADING), false)
 })
 

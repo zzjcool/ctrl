@@ -1,3 +1,6 @@
+import type { CompactionMetricsView } from "../memory/compaction-metrics.ts"
+import type { CompactionStatusView } from "../memory/compaction-status.ts"
+
 export const OBSERVE_PATH = "/api/observe"
 
 export const OBSERVE_DEFAULT_DAYS = 14
@@ -5,10 +8,6 @@ export const OBSERVE_DEFAULT_DAYS = 14
 export const OBSERVE_MAX_DAYS = 90
 
 export const OBSERVE_QUEUE_TTL_MS = 5 * 60 * 1000
-
-export const OBSERVE_RECENT_DREAMS = 10
-
-export const OBSERVE_DREAM_RUN_LIMIT = 200
 
 export type ObserveVerdictLevel = "ok" | "warn" | "fail"
 
@@ -151,37 +150,13 @@ export interface ObserveLatency {
   eventReads: ObserveEventReads
 }
 
-export interface ObserveDreamRun {
-  id: string
-  startedAt: string
-  endedAt: string | null
-  ms: number | null
-  added: number
-  merged: number
-  superseded: number
-  lessons: number
-  error: string | null
-}
-
-export interface ObserveDreams {
-  totalRuns: number
-  failedRuns: number
-  failureRate: number | null
-  consecutiveFailures: number
-  retryAfter: string | null
-  batchScale: number | null
-  recent: ObserveDreamRun[]
-}
-
 export interface ObserveMemorySection {
-  memories: number
-  neverRecalled: number
-  neverRecalledRatio: number | null
+  memories: number | null
+  raw: number | null
   edges: number
-  embeddings: number
   summaries: number
-  lastDreamAt: string | null
-  dreams: ObserveDreams
+  compaction: CompactionStatusView
+  metrics: CompactionMetricsView | null
 }
 
 export interface ObserveQueueWorkers {

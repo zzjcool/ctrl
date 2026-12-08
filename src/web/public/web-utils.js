@@ -13,4 +13,9 @@ function oneLine(text) {
   return String(text ?? "").replace(/\s+/g, " ").trim()
 }
 
-export { el, sleep, oneLine }
+function fill(node, rows) {
+  if (!node) return
+  node.replaceChildren(...rows)
+}
+
+export { el, sleep, oneLine, fill }

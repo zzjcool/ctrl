@@ -20,9 +20,6 @@ export interface DiagnosticsThresholds {
   minPromptTokensForCache: number
   minCacheHitRate: number
   maxWorkerTimeoutRate: number
-  maxDreamFailureRate: number
-  minDreamRunsForRate: number
-  maxDreamConsecutiveFailures: number
   maxRecentUnauditedMerges: number
   maxWorktrees: number
   maxLoopLagP99Ms: number
@@ -32,9 +29,6 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
   minPromptTokensForCache: 20_000,
   minCacheHitRate: 0.2,
   maxWorkerTimeoutRate: 0.25,
-  maxDreamFailureRate: 0.5,
-  minDreamRunsForRate: 3,
-  maxDreamConsecutiveFailures: 3,
   maxRecentUnauditedMerges: 0,
   maxWorktrees: 6,
   maxLoopLagP99Ms: 500,
@@ -43,8 +37,6 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
 export type DiagnosticsMetric =
   | "promptCache.hitRate"
   | "workers.timeoutRate"
-  | "dreams.failureRate"
-  | "dreams.consecutiveFailures"
   | "mergeAudit.recentUnaudited"
   | "git.worktrees"
   | "loopLag.p99Ms"
@@ -103,23 +95,6 @@ export function evaluateDiagnosticsThresholds(
       observed: workers.timeoutRate,
       threshold: thresholds.maxWorkerTimeoutRate,
       detail: `worker 超时率 ${pct(workers.timeoutRate)}，阈值 ${pct(thresholds.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`,
-    })
-  }
-  const dreams = snapshot.dreams
-  if (dreams.consecutiveFailures >= thresholds.maxDreamConsecutiveFailures) {
-    breaches.push({
-      metric: "dreams.consecutiveFailures",
-      observed: dreams.consecutiveFailures,
-      threshold: thresholds.maxDreamConsecutiveFailures,
-      detail: `dream 连续失败 ${dreams.consecutiveFailures} 次，阈值 ${thresholds.maxDreamConsecutiveFailures} 次（批大小 ${dreams.batchScale}%，下次重试 ${dreams.retryAfter ?? "无"}）`,
-    })
-  }
-  if (dreams.totalRuns >= thresholds.minDreamRunsForRate && dreams.failureRate > thresholds.maxDreamFailureRate) {
-    breaches.push({
-      metric: "dreams.failureRate",
-      observed: dreams.failureRate,
-      threshold: thresholds.maxDreamFailureRate,
-      detail: `dream 失败率 ${pct(dreams.failureRate)}，阈值 ${pct(thresholds.maxDreamFailureRate)}（失败 ${dreams.failedRuns} / 共 ${dreams.totalRuns}）`,
     })
   }
   const audit = snapshot.mergeAudit

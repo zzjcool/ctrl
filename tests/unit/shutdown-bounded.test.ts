@@ -7,23 +7,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createGracefulRestart, createSignalShutdown, parseArgs, serveServerConfig } from "../../src/cli/index.ts"
 import { closeStepWithin, startServer } from "../../src/server/server.ts"
-import type { DreamController } from "../../src/memory/dream.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-
-async function captureStderr<T>(body: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
-  const original = process.stderr.write.bind(process.stderr) as typeof process.stderr.write
-  const lines: string[] = []
-  process.stderr.write = ((chunk: unknown) => {
-    lines.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    return { result: await body(), lines }
-  } finally {
-    process.stderr.write = original
-  }
-}
 
 async function bootServer(closeTimeoutMs: number) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ctrl-close-root-"))
@@ -32,7 +17,6 @@ async function bootServer(closeTimeoutMs: number) {
     ...serveServerConfig(parseArgs([]), root, workspace, () => {}),
     port: 0,
     model: "test-model",
-    dream: false,
     closeTimeoutMs,
     env: { ...process.env },
   })
@@ -46,44 +30,35 @@ async function bootServer(closeTimeoutMs: number) {
   }
 }
 
-function stubDreams(settle: () => Promise<void>): DreamController {
-  return {
-    startTimer: () => {},
-    stopTimer: () => {},
-    tick: () => false,
-    settle,
-  } as unknown as DreamController
-}
-
 test("a close step that never settles is abandoned once its budget expires", async () => {
   const warnings: string[] = []
   const started = Date.now()
-  await closeStepWithin({ label: "dream settle", run: () => new Promise<void>(() => {}) }, 30, (message) =>
+  await closeStepWithin({ label: "http server close", run: () => new Promise<void>(() => {}) }, 30, (message) =>
     warnings.push(message),
   )
   const elapsed = Date.now() - started
   assert.ok(elapsed >= 25, `the watchdog must actually wait for the timeout, waited ${elapsed}ms`)
   assert.ok(elapsed < 2_000, `the watchdog must not wait for the step itself, waited ${elapsed}ms`)
-  assert.deepEqual(warnings, ["dream settle did not finish within 30ms — closing anyway"])
+  assert.deepEqual(warnings, ["http server close did not finish within 30ms — closing anyway"])
 })
 
 test("a close step that fails is reported and does not stop the shutdown", async () => {
   const warnings: string[] = []
   const started = Date.now()
   await closeStepWithin(
-    { label: "dream settle", run: () => Promise.reject(new Error("settle exploded")) },
+    { label: "http server close", run: () => Promise.reject(new Error("settle exploded")) },
     5_000,
     (message) => warnings.push(message),
   )
   assert.ok(Date.now() - started < 1_000, "a failing step must not burn the whole budget")
-  assert.deepEqual(warnings, ["dream settle failed: settle exploded — closing anyway"])
+  assert.deepEqual(warnings, ["http server close failed: settle exploded — closing anyway"])
 })
 
 test("a close step that throws synchronously is reported like any other failure", async () => {
   const warnings: string[] = []
   await closeStepWithin(
     {
-      label: "dream settle",
+      label: "http server close",
       run: () => {
         throw new Error("sync boom")
       },
@@ -91,7 +66,7 @@ test("a close step that throws synchronously is reported like any other failure"
     5_000,
     (message) => warnings.push(message),
   )
-  assert.deepEqual(warnings, ["dream settle failed: sync boom — closing anyway"])
+  assert.deepEqual(warnings, ["http server close failed: sync boom — closing anyway"])
 })
 
 test("a close step that finishes in time says nothing and is awaited", async () => {
@@ -99,7 +74,7 @@ test("a close step that finishes in time says nothing and is awaited", async () 
   const events: string[] = []
   await closeStepWithin(
     {
-      label: "dream settle",
+      label: "http server close",
       run: async () => {
         await new Promise((resolve) => setTimeout(resolve, 20))
         events.push("settled")
@@ -110,40 +85,6 @@ test("a close step that finishes in time says nothing and is awaited", async () 
   )
   assert.deepEqual(events, ["settled"], "the step must be awaited before the watchdog returns")
   assert.deepEqual(warnings, [])
-})
-
-test("close returns when dreams.settle never settles", async () => {
-  const rig = await bootServer(25)
-  rig.running.ctx.dreams = stubDreams(() => new Promise<void>(() => {}))
-  try {
-    const began = Date.now()
-    const { lines } = await captureStderr(() => rig.running.close())
-    const elapsed = Date.now() - began
-    assert.ok(elapsed >= 20, `close must wait out the short budget, waited ${elapsed}ms`)
-    assert.ok(elapsed < 3_000, `close must abandon a stuck dream settle, waited ${elapsed}ms`)
-    assert.ok(
-      lines.some((line) => line.includes("dream settle did not finish within 25ms — closing anyway")),
-      `the abandoned step must be reported, got ${JSON.stringify(lines)}`,
-    )
-    assert.equal(rig.running.server.listening, false, "close must still shut the socket down")
-  } finally {
-    await rig.cleanup()
-  }
-})
-
-test("close returns when dreams.settle rejects", async () => {
-  const rig = await bootServer(25)
-  rig.running.ctx.dreams = stubDreams(() => Promise.reject(new Error("settle exploded")))
-  try {
-    const { lines } = await captureStderr(() => rig.running.close())
-    assert.ok(
-      lines.some((line) => line.includes("dream settle failed: settle exploded — closing anyway")),
-      `the failing step must be reported, got ${JSON.stringify(lines)}`,
-    )
-    assert.equal(rig.running.server.listening, false, "a failing dream settle must not keep the socket open")
-  } finally {
-    await rig.cleanup()
-  }
 })
 
 function signalRig(behavior: () => Promise<void>) {
@@ -202,12 +143,12 @@ test("the cli signal path cannot strand the process on a rejected close", () => 
   )
 })
 
-test("the server bounds the dream settle and the socket close as well as the turns", () => {
+test("the server bounds the turn shutdown and the socket close", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   assert.match(
     source,
-    /await closeStepWithin\(\{ label: "dream settle", run: \(\) => ctx\.dreams\.settle\(\) \}, closeTimeoutMs, warn\)/,
-    "close must route the dream settle through the watchdog",
+    /await shutdownTurnsWithin\(ctx\.turns, closeTimeoutMs, warn\)/,
+    "close must route the turn shutdown through the watchdog",
   )
   assert.match(source, /label: "http server close"/, "close must bound the socket close as well")
   assert.match(

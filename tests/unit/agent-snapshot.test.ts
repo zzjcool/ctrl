@@ -7,6 +7,7 @@ import { after, test } from "node:test"
 import { createSession, detectResumePoint, resolvePaths, storeFile } from "../../src/engine/durable.ts"
 import type { Session, SessionEvent } from "../../src/engine/durable.ts"
 import { closeStore } from "../../src/engine/log.ts"
+import type { EventDraft } from "../../src/engine/log.ts"
 import { charLength, sessionChars } from "../../src/memory/events.ts"
 import { windowInfo, windowStart } from "../../src/memory/window.ts"
 import { openSnapshotDb, readAgentSnapshot, readAgentSnapshotAt, readAgentSnapshotFromLog } from "../../src/server/agent-snapshot.ts"
@@ -35,7 +36,12 @@ function seedMultiByteTurn(session: Session): void {
   session.appendToolCall({ callId: "call-一", name: "delegate", args: { task: "跑 🏃 一次", 次数: 3 } })
   session.appendToolResult({ callId: "call-一", name: "delegate", ok: true, output: "完成 ✅ 输出 🎉" })
   session.appendMemoryWrite({ memoryId: "mem-一", kind: "fact", text: "喜欢 🔥 辣" })
-  session.appendMemoryRecall({ memoryIds: ["mem-一"], query: "查询 ❓ 辣" })
+  session.append({
+    id: "evt-memory-recall",
+    ts: new Date().toISOString(),
+    type: "memory_recall",
+    data: { memoryIds: ["mem-一"], query: "查询 ❓ 辣" },
+  } as EventDraft<"memory_recall">)
   session.appendError({ message: "失败 ❌ 了一次", fatal: false })
   session.appendAssistantPending({ model: "fake-model", step: 1 })
   session.appendAssistantMessage({ text: "收尾 ✨ 完成" })

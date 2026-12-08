@@ -1,7 +1,3 @@
-export const DEFAULT_MAX_RECALL = 8
-
-export const RECALL_BLOCK_MAX_CHARS = 1_000
-
 export const COMPACTION_RESERVE_TOKENS = 600_000
 
 export const SDK_MAX_TOKENS = 8_192

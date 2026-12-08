@@ -19,23 +19,18 @@ const CHART_PAD = 8
 const CHART_RADIUS = 8
 const CHART_FONT_FLOOR = 12
 const CHART_LABEL_MAX = 7
-const CHART_LABEL_MAX_DREAM = 4
 const CHART_LABEL_GAP = 12
 const CHART_LABEL_DATE = 32
-const CHART_LABEL_STAMP = 68
 const CHART_AXIS_GUTTER = 40
 const CHART_BAR_MAX = 22
-const CHART_CUTOUT_RING = "72%"
 const CHART_CALLS = "次"
-const CHART_SECONDS = "耗时"
 const CHART_LAG_NAMES = ["p50", "p95", "p99", "最大"]
 const CHART_LAG_FIELDS = ["p50Ms", "p95Ms", "p99Ms", "maxMs"]
 const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
-const CHART_DREAM_DIRECTION = "左新右旧"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
-const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度" }
+const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", compaction: "压缩" }
 
 let chartLoad = null
 let chartWatched = false
@@ -210,11 +205,6 @@ function shortDay(date) {
   return text.length >= 10 ? text.slice(5).replace("-", "/") : text
 }
 
-function dayClockOf(stamp) {
-  const text = String(stamp ?? "")
-  return text.length >= 16 ? `${text.slice(5, 7)}/${text.slice(8, 10)} ${text.slice(11, 16)}` : DASH
-}
-
 function sparseTicks(count, most, text) {
   const step = Math.max(1, Math.ceil(count / most))
   const last = count - 1
@@ -324,40 +314,6 @@ function kindsSpec(kinds, marker) {
   }
 }
 
-function neverSpec(memory) {
-  const p = palette()
-  const never = numberOf(memory.neverRecalled) ?? 0
-  const total = numberOf(memory.memories) ?? 0
-  const seen = Math.max(0, total - never)
-  return {
-    type: "doughnut",
-    size: "ring",
-    title: "从未进入上下文的记忆",
-    label: `环形图：记忆共 ${countText(total)} 条，从未进入上下文 ${countText(never)} 条，进入过 ${countText(seen)} 条`,
-    center: { value: ratioText(memory.neverRecalledRatio), label: `${countText(never)} / ${countText(total)}` },
-    legend: [
-      { name: "从未进入上下文", value: `${countText(never)} 条`, color: seriesOf(p, 0) },
-      { name: "进入过上下文", value: `${countText(seen)} 条`, color: seriesOf(p, 1) },
-    ],
-    data: {
-      labels: ["从未进入上下文", "进入过上下文"],
-      datasets: [
-        {
-          label: "记忆",
-          data: [never, seen],
-          backgroundColor: [seriesOf(p, 0), seriesOf(p, 1)],
-          borderColor: p.surface,
-          borderWidth: 2,
-        },
-      ],
-    },
-    options: {
-      ...baseOptions(p, { label: (item) => `${countText(item.parsed)} 条 · ${sharePercent(item.parsed, total)}%` }),
-      cutout: CHART_CUTOUT_RING,
-    },
-  }
-}
-
 function lagCeiling(peak) {
   if (!(peak > CHART_LAG_FLOOR)) return 1
   return 10 ** Math.ceil(Math.log10(peak))
@@ -436,57 +392,6 @@ function lagSpec(lag, limit) {
           afterBuildTicks: decadeOnly,
         },
         y: nameAxis(p),
-      },
-    },
-  }
-}
-
-function runLines(run) {
-  const lines = [`新增 ${countText(run.added)} · 合并 ${countText(run.merged)} · 替代 ${countText(run.superseded)} · 教训 ${countText(run.lessons)}`]
-  if (run.error !== null) lines.push(run.error)
-  return lines
-}
-
-function dreamSpec(runs, width) {
-  const p = palette()
-  const failed = runs.map((run) => run.error !== null)
-  const seconds = runs.map((run) => Math.round((numberOf(run.ms) ?? 0) / 100) / 10)
-  const longest = seconds.reduce((most, value) => (value > most ? value : most), 0)
-  const failures = failed.filter((isFailed) => isFailed).length
-  return {
-    type: "bar",
-    size: "mid",
-    title: `最近 ${runs.length} 次做梦耗时 · ${CHART_DREAM_DIRECTION}`,
-    label: `柱状图：最近 ${runs.length} 次做梦耗时，最长 ${longest} 秒，失败 ${failures} 次`,
-    legend: [
-      { name: "正常", value: `${runs.length - failures} 次`, color: seriesOf(p, 0) },
-      { name: "失败", value: `${failures} 次`, color: seriesOf(p, 1) },
-    ],
-    data: {
-      labels: runs.map((run) => dayClockOf(run.startedAt)),
-      datasets: [
-        {
-          label: CHART_SECONDS,
-          data: seconds,
-          backgroundColor: failed.map((isFailed) => (isFailed ? seriesOf(p, 1) : seriesOf(p, 0))),
-          borderRadius: CHART_RADIUS,
-          maxBarThickness: CHART_BAR_MAX,
-        },
-      ],
-    },
-    options: {
-      ...baseOptions(p, {
-        title: (items) => (items.length === 0 ? "" : String(runs[items[0].dataIndex]?.startedAt ?? "")),
-        label: (item) => `${item.parsed.y} 秒`,
-        afterLabel: (item) => runLines(runs[item.dataIndex]),
-      }),
-      scales: {
-        x: {
-          grid: { display: false },
-          border: { color: p.grid },
-          ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(runs.length, tickBudget(width, CHART_LABEL_MAX_DREAM, CHART_LABEL_STAMP), (at) => dayClockOf(runs[at]?.startedAt)) },
-        },
-        y: valueAxis(p, (value) => `${value}s`),
       },
     },
   }
@@ -625,7 +530,5 @@ export {
   retint,
   daySpec,
   kindsSpec,
-  neverSpec,
   lagSpec,
-  dreamSpec,
 }

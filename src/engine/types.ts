@@ -1,3 +1,5 @@
+import type { MemoryState } from "../memory/memories.ts"
+
 export type LlmRole = "system" | "user" | "assistant" | "tool"
 
 export type LlmContentPart =
@@ -96,17 +98,6 @@ export function zeroPromptTailNote(): PromptTailNote {
   return { bytes: 0, lines: 0, focus: 0, ids: [] }
 }
 
-export const RECALL_QUERY_PREVIEW_CHARS = 200
-
-export const RECALL_QUERY_TRUNCATION_MARK = "…(query truncated)"
-
-export function recallQueryPreview(query: string): string {
-  const points = Array.from(query)
-  if (points.length <= RECALL_QUERY_PREVIEW_CHARS) return query
-  const room = RECALL_QUERY_PREVIEW_CHARS - Array.from(RECALL_QUERY_TRUNCATION_MARK).length
-  return `${points.slice(0, Math.max(0, room)).join("")}${RECALL_QUERY_TRUNCATION_MARK}`
-}
-
 export type SessionEventType =
   | "session_created"
   | "user_message"
@@ -157,6 +148,28 @@ export interface SessionMeta {
 
 export type MemoryKind = "fact" | "preference" | "decision" | "event" | "skill" | "lesson"
 
+export interface RememberInput {
+  kind: MemoryKind
+
+  text: string
+
+  tags?: string[]
+
+  salience?: number
+
+  sourceSeqs?: number[]
+}
+
+export interface AgentMemory {
+  remember(input: RememberInput): MemoryEntry
+
+  setSources(id: string, sourceFrom: number, sourceTo: number): MemoryEntry | undefined
+}
+
+export interface MemoryWriteEventSink {
+  appendMemoryWrite(input: { memoryId: string; kind: string; text: string }): SessionEvent
+}
+
 export interface MemoryEntry {
   id: string
   seq: number
@@ -167,36 +180,7 @@ export interface MemoryEntry {
 
   salience: number
 
-  supersededBy?: string
-
-  supersededIds?: string[]
-}
-
-export interface MemoryQuery {
-  text: string
-  limit?: number
-  kinds?: MemoryKind[]
-
-  includeSuperseded?: boolean
-}
-
-export interface MemoryHit {
-  entry: MemoryEntry
-  score: number
-
-  source?: "memory" | "event"
-
-  sourceSeq?: number
-
-  origin?: MemoryOrigin
-}
-
-export interface MemoryOrigin {
-  createdAt?: string
-  updatedAt?: string
-  confidence?: number
-  sourceFrom?: number
-  sourceTo?: number
+  state?: MemoryState
 }
 
 export interface ToolResult {
@@ -214,9 +198,7 @@ export interface ToolContext {
 
   maxOutputChars: number
 
-  remember?: (input: { kind: MemoryKind; text: string; tags?: string[]; salience?: number }) => MemoryEntry
-
-  recall?: (query: MemoryQuery) => MemoryHit[]
+  remember?: (input: RememberInput) => MemoryEntry
 
   setCleanup?: (fn: () => void) => void
 }

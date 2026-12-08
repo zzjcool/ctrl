@@ -1,5 +1,5 @@
 import { els } from "./store.js"
-import { el } from "./web-utils.js"
+import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import {
@@ -20,14 +20,14 @@ import {
   metricPairText,
 } from "./format.js"
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
-import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, neverSpec, lagSpec, dreamSpec } from "./charts.js"
+import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
+import { renderMemory, sayLine } from "./observe-memory.js"
 
 const OBSERVE_API = "/api/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_SLOW_LIMIT = 8
-const OBSERVE_DREAM_LIMIT = 10
 const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
 const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
@@ -57,7 +57,7 @@ const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", ov
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
 const OP_NAMES = {
   "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
-  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "召回检索", "recall.scan": "召回扫描", "recall.hydrate": "召回补全",
+  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全",
   "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表",
   "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入",
 }
@@ -74,24 +74,8 @@ const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "sto
 
 const observeView = { data: null, loaded: false, error: false }
 
-function fill(node, rows) {
-  if (!node) return
-  node.replaceChildren(...rows)
-}
-
 function metricCell(name, value) {
   return statCard({ label: name, value, inline: true })
-}
-
-function sayLine(pairs) {
-  const line = el("p", "observe-say")
-  for (const [index, pair] of pairs.entries()) {
-    const item = el("span")
-    if (index > 0) item.append(el("i", null, "·"))
-    item.append(el("span", null, pair.label), el("b", null, pair.value))
-    line.append(item)
-  }
-  return line
 }
 
 function reasonOf(value) {
@@ -523,43 +507,6 @@ function renderLatency(latency, verdict) {
   fill(els.observeReads, latency === null ? [] : readParts(latency.eventReads))
 }
 
-function memoryParts(memory) {
-  if (memory === null) return []
-  const side = el("div", "observe-part")
-  side.append(
-    sayLine([
-      { label: "关联边", value: countText(memory.edges) },
-      { label: "向量", value: countText(memory.embeddings) },
-      { label: "摘要", value: countText(memory.summaries) },
-    ]),
-    sayLine([{ label: "上次整理", value: stampText(memory.lastDreamAt) }]),
-  )
-  const sideBox = el("div", "observe-memory-side")
-  sideBox.append(side)
-  const row = el("div", "observe-memory-row")
-  row.append(chartBlock(() => neverSpec(memory)), sideBox)
-  return [row]
-}
-
-function dreamParts(dreams) {
-  if (dreams === null) return []
-  const recent = dreams.recent.slice(0, OBSERVE_DREAM_LIMIT)
-  const stats = sayLine([
-    { label: "做梦", value: `${countText(dreams.totalRuns)} 次` },
-    { label: "失败率", value: ratioText(dreams.failureRate) },
-    { label: "连续失败", value: countText(dreams.consecutiveFailures) },
-    { label: "批大小", value: dreams.batchScale === null ? DASH : `${countText(dreams.batchScale)}%` },
-  ])
-  const retry = sayLine([{ label: "下次重试", value: stampText(dreams.retryAfter) }])
-  const chart = recent.length === 0 ? [] : [chartBlock((width) => dreamSpec(recent, width))]
-  return [stats, retry, ...chart]
-}
-
-function renderMemory(memory) {
-  fill(els.observeRing, memory === null ? [] : memoryParts(memory))
-  fill(els.observeDreams, memory === null ? [] : dreamParts(memory.dreams))
-}
-
 function jobDirParts(dirs) {
   if (dirs === null) return []
   const total = numberOf(dirs.totalBytes)
@@ -786,7 +733,6 @@ export {
   OBSERVE_FRESH_QUERY,
   OBSERVE_POLL_MS,
   OBSERVE_SLOW_LIMIT,
-  OBSERVE_DREAM_LIMIT,
   OBSERVE_LEVELS,
   OBSERVE_KNOWN_BAD,
   observeView,

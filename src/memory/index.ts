@@ -10,6 +10,7 @@ import {
 } from "./db.ts"
 import { memoryArchiveWatermark } from "./events-archive.ts"
 import { timed } from "../server/slow-op.ts"
+import { asInteger, asNumber, asString } from "./values.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8
 
@@ -826,25 +827,6 @@ function parseEventsText(text: string, startSlot: number): ParsedEvents {
 }
 
 type SQLValue = null | number | bigint | string | Uint8Array | undefined
-
-function asNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (typeof value === "bigint") return Number(value)
-  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) return Number(value)
-  return undefined
-}
-
-function asInteger(value: unknown): number | undefined {
-  const parsed = asNumber(value)
-  return parsed === undefined ? undefined : Math.trunc(parsed)
-}
-
-function asString(value: unknown): string | undefined {
-  if (typeof value === "string") return value
-  if (value === null || value === undefined) return undefined
-  if (typeof value === "number" || typeof value === "bigint") return String(value)
-  return undefined
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)

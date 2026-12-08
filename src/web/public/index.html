@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
     <link rel="stylesheet" href="/sheet.css" />
+    <link rel="stylesheet" href="/memory.css" />
   </head>
   <body>
     <div class="page">
@@ -151,7 +152,6 @@
                 <span>记忆列表</span>
               </span>
             </button>
-            <p class="panel-note" id="dream-line"></p>
           </div>
         </section>
         <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
@@ -184,7 +184,7 @@
                 <details class="ui-fold">
                   <summary class="ui-fold-label">数据说明</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-line">按类别 kind：wake 唤醒 / dream 做梦 / turn 回合 / worker 子任务 / heartbeat 心跳 / scheduler 调度。</p>
+                    <p class="ui-fold-line">按类别 kind：wake 唤醒 / turn 回合 / worker 子任务 / heartbeat 心跳 / scheduler 调度。</p>
                   </div>
                   <ul class="observe-notes" id="observe-notes"></ul>
                 </details>
@@ -239,14 +239,11 @@
                   <h2 class="ui-card-title">记忆</h2>
                 </header>
                 <div class="observe-part" id="observe-ring"></div>
-                <div class="observe-part" id="observe-dreams"></div>
                 <details class="ui-fold">
                   <summary class="ui-fold-label">说明</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-line">从未进入上下文：写进来的记忆一次都没被检索到。</p>
-                    <p class="ui-fold-line">edges 关联边：记忆之间的连线数；embeddings 向量：算好的语义向量数；summaries 摘要：压缩过的记忆段数。</p>
-                    <p class="ui-fold-line">dream 做梦：后台整理记忆、连线、压缩的定时任务；失败率 / 连续失败 / 批大小（占满额的比例）/ 下次重试。</p>
-                    <p class="ui-fold-line">上次整理：最近一次做梦结束的时间。</p>
+                    <p class="ui-fold-line">未整理 raw：新写进来、还没被压缩的记忆条数；记忆只算 raw 与 live。</p>
+                    <p class="ui-fold-line">edges 关联边：记忆之间的连线数；summaries 摘要：压缩过的记忆段数。</p>
                   </div>
                 </details>
               </section>
@@ -365,7 +362,7 @@
                     hidden
                     aria-label="冻结自治"
                     aria-pressed="false"
-                    title="冻结自治：暂停自动派单、自动合入、心跳和 dream"
+                    title="冻结自治：暂停自动派单、自动合入和心跳"
                   >
                     <span class="autonomy-label" id="autonomy-label">冻结自治</span>
                     <span class="autonomy-mark" aria-hidden="true"></span>
@@ -575,9 +572,10 @@
             />
             <label class="drawer-all">
               <input type="checkbox" id="drawer-all" checked />
-              <span>含已合并</span>
+              <span>含非活跃</span>
             </label>
           </form>
+          <section class="memory-proposals" id="memory-proposals" aria-label="待批的记忆提案" hidden></section>
           <ul class="memory-list" id="memory-list"></ul>
           <p class="panel-empty" id="memory-empty" hidden>没有记忆。</p>
           <p class="panel-note is-fail" id="memory-error" hidden></p>

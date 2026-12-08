@@ -26,9 +26,8 @@ import {
 } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
-import { lastIndexedSeq, readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
+import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
-import { DREAM_IDLE_MS, DREAM_TICK_MS, DreamController, lastDreamAt, lastDreamSeq } from "../memory/dream.ts"
 import {
   attachTicketJob,
   backfillDispatchTickets,
@@ -63,7 +62,9 @@ import { createProposalReviewer } from "../selfedit/reviewer.ts"
 import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
-import { startBackgroundLoops } from "./background-loops.ts"
+import { startBackgroundLoops, type BackgroundLoops } from "./background-loops.ts"
+import { startCompactionLoop } from "./compaction-loop.ts"
+import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
@@ -110,7 +111,7 @@ import { TurnQueue } from "./turn-queue.ts"
 
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
-import { assembleTools, dreamOnce, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
+import { assembleTools, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
 import { resetAgentSessionCache } from "./agent-routes.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
@@ -654,10 +655,17 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const maxSteps = Number.isFinite(config.maxSteps) && (config.maxSteps ?? 0) > 0
     ? Math.floor(config.maxSteps as number)
     : DEFAULT_MAX_STEPS
-
   const root = resolveRoot(config.root, env)
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
+  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName }
+  const settingsLlm = createSettingLlmFactory({
+    ...llmOptions,
+    wrap: (client, kind) =>
+      kind === "compaction"
+        ? createImageLlm(client)
+        : createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
+  })
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
 
@@ -729,7 +737,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       warn: (message) => process.stderr.write(`${message}\n`),
     }),
 
-    dreams: undefined as unknown as DreamController,
     selfEdit: undefined as unknown as SelfEditGate,
     attachments: new ImageAttachments(),
     tools: [],
@@ -740,16 +747,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     jobSummaries,
     snapshots,
     env,
-    createLlm:
-      config.createLlm ??
-      createSettingLlmFactory({
-        baseModel: model,
-        baseEffort: reasoningEffort,
-        env,
-        maxTokens,
-        agent: agentName,
-        wrap: (client, kind) => createRecordingLlm(createImageLlm(client), { db: () => memory.handle(), kind }),
-      }),
+    createLlm: config.createLlm ?? settingsLlm,
   }
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
@@ -932,30 +930,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
-
-  const dreamIdleBase =
-    Number.isFinite(config.dreamIdleMs) && (config.dreamIdleMs ?? 0) >= 0
-      ? Math.floor(config.dreamIdleMs as number)
-      : DREAM_IDLE_MS
-  const dreamIntervalBase =
-    Number.isFinite(config.dreamIntervalMs) && (config.dreamIntervalMs ?? 0) > 0
-      ? Math.floor(config.dreamIntervalMs as number)
-      : DREAM_TICK_MS
-
-  ctx.dreams = new DreamController({
-    run: (trigger) => dreamOnce(ctx, trigger),
-    hasWork: () => withDb(memory, false, (db) => lastIndexedSeq(db) > lastDreamSeq(db)),
-    busy: () => ctx.turns.isRunning(LOG_ID),
-    lastActivity: () => lastActivityMs(ctx.agentHome),
-    lastDreamAt: () => withDb<string | undefined>(memory, undefined, lastDreamAt),
-    idleMs: () => {
-      const minutes = settingOverride("dreamIdleMinutes")
-      return minutes === undefined ? dreamIdleBase : minutes * 60_000
-    },
-    intervalMs: settingOverride("dreamTickMs") ?? dreamIntervalBase,
-    warn: (message) => process.stderr.write(`${message}\n`),
-    paused: autonomyPaused,
-  })
 
   ctx.wake = createWaker(ctx)
   for (const job of pendingWakeJobs(ensured.home)) {
@@ -1368,17 +1342,6 @@ function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) =>
   }
 }
 
-function lastActivityMs(agentHome: string): number | undefined {
-  try {
-    const meta = openSession(LOG_ID, { home: agentHome }).meta()
-    if (meta.eventCount === 0) return undefined
-    const at = Date.parse(meta.updatedAt)
-    return Number.isFinite(at) ? at : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export function defaultPublicDir(): string {
   return fileURLToPath(new URL("../web/public", import.meta.url))
 }
@@ -1417,10 +1380,22 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
 
 const WAKE_AUDIT_SHOW = 5
 
-const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker"]
+const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker", "compaction"]
 
 function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"
+}
+
+function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: number): BackgroundLoops {
+  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
+  const idleMs = config.dreamIdleMs
+  const intervalMs = config.dreamIntervalMs
+  const compaction = startCompactionLoop(ctx, {
+    enabled: config.dream !== false,
+    ...(idleMs === undefined ? {} : { idleMinutes: idleMs / 60_000 }),
+    ...(intervalMs === undefined ? {} : { intervalMs }),
+  })
+  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction)
 }
 
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
@@ -1452,17 +1427,11 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
   })
 
-  if (config.dream !== false) {
-    ctx.dreams.startTimer()
-    ctx.dreams.tick()
-  }
-
   const sweepIntervalMs =
     Number.isFinite(config.sweepIntervalMs) && (config.sweepIntervalMs ?? 0) > 0
       ? Math.floor(config.sweepIntervalMs as number)
       : DEFAULT_SWEEP_INTERVAL_MS
-  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
-  const loops = startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri)
+  const loops = startLoops(ctx, config, sweepIntervalMs)
   return {
     server,
     ctx,
@@ -1489,10 +1458,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       resetAgentSessionCache(ctx.agentHome)
       ctx.eventBus?.clear()
 
-      ctx.dreams.stopTimer()
       try {
-        await closeStepWithin({ label: "dream settle", run: () => ctx.dreams.settle() }, closeTimeoutMs, warn)
-
         await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)
       } finally {
         try {

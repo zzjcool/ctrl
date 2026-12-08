@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import type { SessionEvent, LlmCompleteRequest, LlmResponse, MemoryHit, ToolSpec } from "../../src/engine/durable.ts"
+import type { SessionEvent, LlmCompleteRequest, LlmResponse, MemoryEntry, ToolSpec } from "../../src/engine/durable.ts"
 import { createSession, executeTool, openSession, runAgent, type Session } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { recordCompactionSummary } from "../../src/memory/window.ts"
@@ -89,13 +89,13 @@ async function walk(dir: string): Promise<string[]> {
 test("a turn mirrors the loop into the log: pending, message, tool call, tool result", async () => {
   const { session } = await newSession()
   const { llm } = scriptedLlm([
-    reply("", [{ callId: "c1", name: "recall", args: { text: "hello" } }]),
+    reply("", [{ callId: "c1", name: "search_context", args: { text: "hello" } }]),
     reply("the answer"),
   ])
   const seen: Array<{ timeoutMs: number; maxOutputChars: number; args: Record<string, unknown> }> = []
   const tools: ToolSpec[] = [
     {
-      name: "recall",
+      name: "search_context",
       description: "search memory",
       parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
       async execute(args, ctx) {
@@ -129,14 +129,14 @@ test("a turn mirrors the loop into the log: pending, message, tool call, tool re
     "assistant_message",
   ])
   const call = session.events().find((event) => event.type === "tool_call")
-  assert.deepEqual(call?.data, { callId: "c1", name: "recall", args: { text: "hello" } })
+  assert.deepEqual(call?.data, { callId: "c1", name: "search_context", args: { text: "hello" } })
   const result_event = session.events().find((event) => event.type === "tool_result")
-  assert.deepEqual(result_event?.data, { callId: "c1", name: "recall", ok: true, output: "hit hello" })
+  assert.deepEqual(result_event?.data, { callId: "c1", name: "search_context", ok: true, output: "hit hello" })
 
   assert.deepEqual(seen, [{ timeoutMs: 10_000, maxOutputChars: 8_000, args: { text: "hello" } }])
   const first = session.events()[3]
   assert.deepEqual(first?.type === "assistant_message" ? first.data.toolCalls : undefined, [
-    { callId: "c1", name: "recall", args: { text: "hello" } },
+    { callId: "c1", name: "search_context", args: { text: "hello" } },
   ])
 })
 
@@ -370,241 +370,68 @@ test("an assistant message that carries tool calls keeps them in the log", async
   assert.equal(session.events().filter((event) => event.type === "tool_result").length, 0)
 })
 
-test("a turn never recalls the message it is answering", async () => {
+const REMEMBERED: MemoryEntry = {
+  id: "mem-1",
+  seq: 0,
+  ts: "2026-11-25T00:00:00.000Z",
+  kind: "fact",
+  text: "用户住在杭州",
+  tags: [],
+  salience: 0.8,
+}
+
+test("a turn fills the prompt with the words and the tail, recalls nothing, and a remember call still writes one memory", async () => {
   const { session } = await newSession()
-  const { llm, requests } = scriptedLlm([reply("answered")])
-  const stamped = "这是什么图？[image:/tmp/shot.png]"
-  const hits = (): MemoryHit[] => [
+  const { llm, requests } = scriptedLlm([
+    reply("", [{ callId: "c1", name: "remember", args: { text: "用户住在杭州" } }]),
+    reply("记住了"),
+  ])
+  const handed: Array<MemoryEntry | undefined> = []
+  const tools: ToolSpec[] = [
     {
-      entry: {
-        id: "event:0",
-        seq: 0,
-        ts: "2026-11-26T00:00:00.000Z",
-        kind: "event",
-        text: "昨天问过同一件事",
-        tags: [],
-        salience: 0,
+      name: "remember",
+      description: "store one memory",
+      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+      async execute(args, ctx) {
+        const entry = ctx.remember?.({ kind: "fact", text: String(args.text) })
+        handed.push(entry)
+        return { ok: true, output: `stored ${entry?.id ?? "nothing"}` }
       },
-      score: 8,
-      source: "event",
-    },
-    {
-      entry: {
-        id: "event:1",
-        seq: 1,
-        ts: "2026-11-27T00:00:00.000Z",
-        kind: "event",
-        text: stamped,
-        tags: [],
-        salience: 0,
-      },
-      score: 9,
-      source: "event",
-    },
-    {
-      entry: {
-        id: "mem-1",
-        seq: 0,
-        ts: "2026-11-25T00:00:00.000Z",
-        kind: "fact",
-        text: "用户住在杭州",
-        tags: [],
-        salience: 0,
-      },
-      score: 4,
-      source: "memory",
     },
   ]
+  const tail = "---\n当前 focus\n- [doing] foc-1 收尾\n---"
 
-  await runAgent({
+  const result = await runAgent({
     sessionId: "main",
-    input: stamped,
+    input: "记住我住在杭州",
     session,
     llm,
-    tools: [],
+    tools,
     cwd: "/w",
-    memory: {
-      remember: () => {
-        throw new Error("this turn writes no memory")
-      },
-      recall: () => hits(),
-    },
+    promptTail: tail,
+    memory: { remember: () => REMEMBERED, setSources: () => REMEMBERED },
   })
 
-  const prompt = requests[0]?.messages.filter((message) => message.role === "user").at(-1)
-  const text = typeof prompt?.content === "string" ? prompt.content : JSON.stringify(prompt?.content)
-  assert.doesNotMatch(text, /event:1/, "the turn must not quote the message it is answering")
-  assert.match(text, /昨天问过同一件事/, "an earlier event still rides along")
-  assert.match(text, /用户住在杭州/, "a stored memory still rides along")
-  assert.equal(
-    session.events().find((event) => event.type === "user_message")?.seq,
-    1,
-    "the recalled event really is this turn's own message",
-  )
-  const recall = session.events().find((event) => event.type === "memory_recall")
-  assert.deepEqual(recall?.data.memoryIds, ["event:0", "mem-1"])
-})
-
-test("a turn reinforces exactly the memories that reached the block, not the ones the budget withheld", async () => {
-  const { session } = await newSession()
-  const { llm } = scriptedLlm([reply("answered")])
-  const fat = (index: number): MemoryHit => ({
-    entry: {
-      id: `mem-fat-${index}`,
-      seq: 0,
-      ts: "2026-11-25T00:00:00.000Z",
-      kind: "lesson",
-      text: `第${index}条`.repeat(120),
-      tags: [],
-      salience: 0.8,
-    },
-    score: 9 - index,
-    source: "memory",
-  })
-  const reinforced: string[][] = []
-
-  await runAgent({
-    sessionId: "main",
-    input: "q",
-    session,
-    llm,
-    tools: [],
-    cwd: "/w",
-    maxRecall: 8,
-    memory: {
-      remember: () => {
-        throw new Error("this turn writes no memory")
-      },
-      recall: () => Array.from({ length: 8 }, (_, index) => fat(index)),
-      reinforce: (ids) => reinforced.push([...ids]),
-    },
-  })
-
-  const record = session.events().find((event) => event.type === "memory_recall")
-  const rendered = (record?.data.memoryIds ?? []) as string[]
-  assert.ok(rendered.length > 0, "something has to reach the prompt")
-  assert.ok(rendered.length < 8, `the budget withheld part of the eight: ${rendered.length}`)
-  assert.deepEqual(reinforced, [rendered], "a withheld memory was never recalled, so it must not be reinforced")
-})
-
-test("a recall event keeps the ids and a short preview instead of a second copy of the prompt", async () => {
-  const { session } = await newSession()
-  const { llm } = scriptedLlm([reply("answered"), reply("answered again")])
-  const hit: MemoryHit = {
-    entry: {
-      id: "mem-1",
-      seq: 0,
-      ts: "2026-11-25T00:00:00.000Z",
-      kind: "fact",
-      text: "用户住在杭州",
-      tags: [],
-      salience: 0.8,
-    },
-    score: 4,
-    source: "memory",
-  }
-  const question = `提问 ${`很长的内容`.repeat(120)} 结束`
-
-  await runAgent({
-    sessionId: "main",
-    input: question,
-    session,
-    llm,
-    tools: [],
-    cwd: "/w",
-    maxRecall: 4,
-    memory: {
-      remember: () => {
-        throw new Error("this turn writes no memory")
-      },
-      recall: () => [hit],
-    },
-  })
+  const asked = requests[0]?.messages.filter((message) => message.role === "user").at(-1)
+  const askedText = typeof asked?.content === "string" ? asked.content : JSON.stringify(asked?.content)
+  assert.equal(askedText, `记住我住在杭州\n\n${tail}`, "the words come first and the tail closes the message")
+  const whole = requests
+    .flatMap((request) => request.messages.map((message) => (typeof message.content === "string" ? message.content : "")))
+    .join("\n")
+  assert.doesNotMatch(whole, /Recalled memory:/, "no recall block rides into any request of the turn")
 
   const events = session.events()
-  const asked = events.find((event) => event.type === "user_message")
-  const recall = events.find((event) => event.type === "memory_recall")
-  assert.equal(asked?.data.text, question, "the whole question is stored once, on the message")
-  assert.ok(recall, "the turn still records that it recalled")
-  assert.deepEqual(recall?.data.memoryIds, ["mem-1"], "the recalled ids stay on the event")
-  const preview = typeof recall?.data.query === "string" ? recall.data.query : ""
-  assert.equal(Array.from(preview).length, 200, `the stored query is capped at a preview, got ${preview.length}`)
-  assert.ok(preview.endsWith("…(query truncated)"), `the preview says it was cut: ${preview.slice(-40)}`)
-  assert.ok(question.startsWith(preview.slice(0, -"…(query truncated)".length)), "the preview begins with what was asked")
-  assert.ok(!preview.includes("结束"), "the tail of the prompt never rides on the event")
-
-  await runAgent({
-    sessionId: "main",
-    input: "还问一句",
-    session,
-    llm,
-    tools: [],
-    cwd: "/w",
-    maxRecall: 4,
-    memory: {
-      remember: () => {
-        throw new Error("this turn writes no memory")
-      },
-      recall: () => [hit],
-    },
-  })
-
-  const last = session
-    .events()
-    .filter((event) => event.type === "memory_recall")
-    .at(-1)
-  assert.equal(last?.data.query, "还问一句", "a short question is kept as it was asked")
-})
-
-test("a turn that recalls the same memory on several steps reinforces it once", async () => {
-  const { session } = await newSession()
-  const hit = (): MemoryHit => ({
-    entry: {
-      id: "mem-turn",
-      seq: 0,
-      ts: "2026-11-25T00:00:00.000Z",
-      kind: "lesson",
-      text: "缓存要查实例生命周期",
-      tags: [],
-      salience: 0.8,
-    },
-    score: 5,
-    source: "memory",
-  })
-  const { llm } = scriptedLlm([
-    reply("", [{ callId: "c1", name: "recall", args: { text: "缓存" } }]),
-    reply("", [{ callId: "c2", name: "recall", args: { text: "缓存" } }]),
-    reply("answered"),
-  ])
-  const recallTool: ToolSpec = {
-    name: "recall",
-    description: "recall memory",
-    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-    execute: async (args, ctx) => ({ ok: true, output: JSON.stringify(ctx.recall?.({ text: String(args.text) }) ?? []) }),
-  }
-  const reinforced: string[][] = []
-
-  await runAgent({
-    sessionId: "main",
-    input: "缓存怎么查",
-    session,
-    llm,
-    tools: [recallTool],
-    cwd: "/w",
-    memory: {
-      remember: () => {
-        throw new Error("this turn writes no memory")
-      },
-      recall: () => [hit()],
-      reinforce: (ids) => reinforced.push([...ids]),
-    },
-  })
-
-  assert.deepEqual(
-    reinforced.flat(),
-    ["mem-turn"],
-    "three recalls inside one turn are one recalled turn for the counter, not three",
+  assert.equal(
+    events.filter((event) => event.type === "memory_recall").length,
+    0,
+    "a turn appends no memory_recall event",
   )
+  const writes = events.filter((event) => event.type === "memory_write")
+  assert.equal(writes.length, 1, "one remember call is one memory_write event, not one per step")
+  assert.deepEqual(writes[0]?.data, { memoryId: "mem-1", kind: "fact", text: "用户住在杭州" })
+  assert.deepEqual(handed, [REMEMBERED], "ctx.remember hands the tool the entry the store wrote")
+  assert.deepEqual(result.memoriesWritten, ["mem-1"])
+  assert.deepEqual(result.memoriesRecalled, [])
 })
 
 test("a turn stores the reasoning it answered with on that message", async () => {
@@ -653,12 +480,12 @@ test("a turn that reasoned nothing writes no thinking key", async () => {
 test("the reasoning never travels back to the model", async () => {
   const { session } = await newSession()
   const { llm, requests } = scriptedLlm([
-    { ...reply("", [{ callId: "c1", name: "recall", args: { text: "x" } }]), thinking: "先想一步" },
+    { ...reply("", [{ callId: "c1", name: "search_context", args: { text: "x" } }]), thinking: "先想一步" },
     { ...reply("答案"), thinking: "再想一步" },
   ])
   const tools: ToolSpec[] = [
     {
-      name: "recall",
+      name: "search_context",
       description: "search memory",
       parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
       async execute() {

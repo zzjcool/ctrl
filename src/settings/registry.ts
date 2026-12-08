@@ -6,7 +6,6 @@ import {
   DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-  DEFAULT_MAX_RECALL,
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
@@ -18,7 +17,6 @@ import {
   MAX_SEARCH_CHARS,
   MAX_SEARCH_QUERIES,
   PENDING_RETRY_MS,
-  RECALL_BLOCK_MAX_CHARS,
   REPLAY_TOOL_CHARS,
   SDK_MAX_TOKENS,
   WAKE_TAIL_LINES,
@@ -183,7 +181,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "没变就直接用上一次的结果，改了才重读，改完配置不用重启。" +
       "换成具体 model 后下一次 LLM 调用就会按新 model 重建 client 并立刻生效，不用重启；model 没变时 client 复用，没有额外开销。" +
       "白名单以外的名字写入会被直接拒绝（400），既不写库也不影响正在跑的轮次，错字写不进来；库里已经存着的旧名字仍然会显示出来，" +
-      "只是标成当前已不可用，实际调用回落到 inherit。dream 和 scheduler 各有一项，跟这里互不影响。",
+      "只是标成当前已不可用，实际调用回落到 inherit。压缩（dreamModel）和 scheduler 各有一项，跟这里互不影响。",
   },
   {
     key: "dreamModel",
@@ -194,16 +192,16 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     optionsOf: () => knownModels(),
     allowUnknownValue: true,
     fallback: () => MODEL_INHERIT,
-    label: "dream 模型",
+    label: "压缩模型",
     notes:
-      "dream（离线整理记忆）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
+      "压缩（离线把 raw 记忆整理成 live）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
       "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
       "后台每 5 分钟刷新一次；拉取失败时保留上一次成功的结果、并回落到上面这些静态来源，名单不会因此变短。" +
       "inherit 永远可选，每次读取先比 config.json 的 mtime 和大小、没变就用上一次的结果，改了才重读。" +
-      "换成具体 model 后下一次 dream 就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
-      "dream 比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字写不进来（400），" +
+      "换成具体 model 后下一次压缩就会用新 model，立刻生效、不用重启；model 没变时 client 复用。" +
+      "压缩比对话便宜，想省钱可以把这里单独调到一个轻的 model，而不影响对话用的 turnModel。白名单以外的名字写不进来（400），" +
       "库里已存的旧名字照样显示但标成当前已不可用，实际调用回落到 inherit。",
   },
   {
@@ -250,12 +248,12 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     kind: "enum",
     options: REASONING_EFFORT_VALUES,
     fallback: () => DEFAULT_DREAM_REASONING_EFFORT,
-    label: "dream reasoning effort",
+    label: "压缩 reasoning effort",
     notes:
-      "dream 的 reasoning effort，默认 off（代码默认，config.json 里的 dreamReasoningEffort 也能设）。" +
-      "可选 off / low / medium / high / max：调高会让 dream 想得更细、整理出的记忆更准，但更慢更贵；调低更省。" +
+      "压缩的 reasoning effort，默认 off（代码默认，config.json 里的 dreamReasoningEffort 也能设）。" +
+      "可选 off / low / medium / high / max：调高会让压缩想得更细、整理出的记忆更准，但更慢更贵；调低更省。" +
       "优先级：设置页/API 显式改过的值 > config.json 的 dreamReasoningEffort > 代码默认 off；" +
-      "显式改过的值下一次 dream 就生效，连 client 都不用重建、不用重启。没显式改过时这里显示代码默认 off。",
+      "显式改过的值下一次压缩就生效，连 client 都不用重建、不用重启。没显式改过时这里显示代码默认 off。",
   },
   {
     key: "schedulerEffort",
@@ -410,13 +408,16 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     min: 0,
     max: 1440,
     fallback: () => DREAM_IDLE_MS / 60_000,
-    label: "dream 空闲分钟数",
+    label: "压缩空闲分钟数",
     unit: "分钟",
     notes:
-      "主 agent 空闲多久以后才自动 dream 一次，单位分钟，默认 10。" +
-      "调大：更少在活跃期打断，dream 更集中在长时间没人说话之后；调小：只要有新事件、稍一空下来就整理。" +
-      "0 表示关闭自动 dream（手动触发和 API 触发的 dream 不受影响）。它每次 tick 判断时重新读，改完立刻生效、不用重启；" +
-      "dream 多久醒一次是另一项 dreamTickMs，那个要重启。",
+      "主 agent 空闲多久以后才自动压缩一次记忆（把 raw 记忆整理成 live），单位分钟，默认 10。" +
+      "调大：更少在活跃期打断，压缩更集中在长时间没人说话之后；调小：只要有新 raw 记忆、稍一空下来就整理。" +
+      "空闲闸只看最后一次事件；raw 积压超过 3 小时（或 2 倍空闲窗口，取更长的）还会走 stale 兜底，不让 raw 永远排不上。" +
+      "0 表示关闭自动压缩（手动 POST /api/compaction 与 ctrl compaction 不受影响，force 也不受）。" +
+      "每轮跑完自动路径要冷却 15 分钟才会再起，raw 全是待批提案目标时不开 run 也不记账；" +
+      "它每次 tick 判断时重新读，改完立刻生效、不用重启；" +
+      "压缩多久醒一次是另一项 dreamTickMs，那个要重启。",
   },
   {
     key: "dreamTickMs",
@@ -427,11 +428,11 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     min: 1_000,
     max: 3_600_000,
     fallback: () => DREAM_TICK_MS,
-    label: "dream 巡检周期",
+    label: "压缩巡检周期",
     unit: "毫秒",
     notes:
-      "dream 多久醒一次看该不该自动整理记忆，单位毫秒，默认 60000（1 分钟）。" +
-      "调大：更少醒、更省，但空闲满足条件后可能要等更久才开工；调小：开工更及时，代价是更频繁地查新事件和空闲时间。" +
+      "压缩循环多久醒一次看该不该自动整理记忆，单位毫秒，默认 60000（1 分钟）。" +
+      "调大：更少醒、更省，但空闲满足条件后可能要等更久才开工；调小：开工更及时，代价是更频繁地查 raw 计数和空闲时间。" +
       "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
       "0 不生效（最小值 1000）；只想改「空闲多久才整理」用 dreamIdleMinutes，那个是立刻生效的。",
     restartRequired: true,
@@ -532,38 +533,10 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "job_status 显式传了 wait 时的硬上限，单位毫秒，默认 120000（2 分钟）。调大：模型可以一次阻塞好几分钟，长任务少一次查询，但整轮响应更慢、更容易撞上工具超时；调小：强制模型分批查询、频繁返回。传更大的 wait 会被压到这个值，不报错。0 不生效（最小值 1000），真不想等就调 jobStatusWaitMs。",
   },
   {
-    key: "maxRecall",
-    group: "tuning",
-    block: "memory",
-    tier: "basic",
-    kind: "int",
-    min: 0,
-    max: 50,
-    fallback: () => DEFAULT_MAX_RECALL,
-    label: "每轮自动召回条数",
-    unit: "条",
-    notes:
-      "每轮对话开始时自动召回多少条记忆（条数，不是字符数），默认 8。调大：模型记得更多旧事，但注入块更长、更费上下文，也更容易被 recallBlockMaxChars 截断；调小：只带最相关的几条，prompt 更省。0 表示完全不注入记忆，召回块为空，模型只能自己用 search_context 去查。",
-  },
-  {
-    key: "recallBlockMaxChars",
-    group: "tuning",
-    block: "memory",
-    tier: "advanced",
-    kind: "int",
-    min: 400,
-    max: 8_000,
-    fallback: () => RECALL_BLOCK_MAX_CHARS,
-    label: "召回块字符预算",
-    unit: "字符",
-    notes:
-      "召回块（带 Recalled memory: 标题的那一段）的总字符预算，包含标题和“…还有 N 条未展示”的尾巴，默认 1000 字符。调大：一次能塞进更多记忆原文，但每轮 prompt 更长、更费 token；调小：记忆被截断得更早，长条目会被裁成“…(entry truncated)”。结构地板算式：标题 16 + 换行 1 + 尾巴 53（“…(NN more withheld; use search_context for the rest)”里 N 有两位时最长）+ 一条截断条目 139（room ≥ 120 的截断门槛 + 18 的截断记号 + 1 的分隔）= 209 字符，所以最小值定在 400，留出装下标题、尾巴和至少一条截断条目的余量。0 或低于 400 都不生效（最小值 400），因为再小就一条也装不下，等于把这项设置调到保证坏掉的值。",
-  },
-  {
     key: "maxSearchChars",
     group: "tuning",
     block: "memory",
-    tier: "advanced",
+    tier: "basic",
     kind: "int",
     min: 200,
     max: 20_000,

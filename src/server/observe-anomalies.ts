@@ -26,8 +26,6 @@ export const ANOMALY_SPECS: readonly AnomalySpec[] = [
   { key: "proposal.linkFailed", label: "提案关联失败（静默失败）", prefixes: ["ctrl: could not link proposal"] },
   { key: "gate.directCommit", label: "门禁绕过（main 直提交）", prefixes: ["WARNING direct commit on main"] },
   { key: "llm.retry", label: "LLM 重试", prefixes: ["ctrl: llm.retry"] },
-  { key: "dream.ignoredEdge", label: "幻觉边丢弃", prefixes: ["ctrl: dream: ignored edge"] },
-  { key: "dream.ignoredSupersedes", label: "幻觉覆盖丢弃", prefixes: ["ctrl: dream: ignored supersedes"] },
   { key: "turn.interrupted", label: "重启打断轮次", prefixes: ["ctrl: turn interrupted by shutdown"] },
   { key: "turn.retried", label: "轮次重试", prefixes: ["ctrl: retrying a failed turn"] },
   { key: "focus.reconcileFailed", label: "focus 对账失败", prefixes: ["ctrl: could not reconcile"] },

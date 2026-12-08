@@ -56,7 +56,6 @@ const state = {
   focusCollapsed: new Set(),
 
   memoryCount: null,
-  lastDreamAt: "",
 
   selfEdit: null,
   proposalOpen: null,
@@ -226,7 +225,6 @@ const els = {
   observeSlow: document.getElementById("observe-slow"),
   observeReads: document.getElementById("observe-reads"),
   observeRing: document.getElementById("observe-ring"),
-  observeDreams: document.getElementById("observe-dreams"),
   observeCache: document.getElementById("observe-cache"),
   observeRecalc: document.getElementById("observe-recalc"),
   observeQueue: document.getElementById("observe-queue"),
@@ -239,7 +237,6 @@ const els = {
   observeAnomalies: document.getElementById("observe-anomalies"),
   observeEmpty: document.getElementById("observe-empty"),
   observeError: document.getElementById("observe-error"),
-  dreamLine: document.getElementById("dream-line"),
   memoryBtn: document.getElementById("open-memory"),
   memoryBtnCount: document.getElementById("memory-btn-count"),
   drawer: document.getElementById("drawer"),
@@ -249,6 +246,7 @@ const els = {
   drawerQuery: document.getElementById("drawer-query"),
   drawerAll: document.getElementById("drawer-all"),
   memoryList: document.getElementById("memory-list"),
+  memoryProposals: document.getElementById("memory-proposals"),
   memoryEmpty: document.getElementById("memory-empty"),
   memoryError: document.getElementById("memory-error"),
   proposalCount: document.getElementById("proposal-count"),

@@ -135,7 +135,6 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
       timeoutMs: Math.min(ctx.timeoutMs, timeoutMs),
       maxOutputChars: ctx.maxOutputChars,
       ...(ctx.remember === undefined ? {} : { remember: ctx.remember }),
-      ...(ctx.recall === undefined ? {} : { recall: ctx.recall }),
     }
     let seq = 0
     let overflow = false

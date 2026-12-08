@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { ensureSopsTable } from "./db.ts"
 import { mapRow } from "./memories.ts"
 import type { MemoryRow } from "./memories.ts"
+import { asNumber, asString, nonEmptyString } from "./values.ts"
 
 export const MIN_SOP_IMPORTANCE = 0.85
 
@@ -65,6 +66,7 @@ export interface DistillSopsResult {
   created: number
   updated: number
   unchanged: number
+  removed: number
   sops: SopRow[]
 }
 
@@ -80,15 +82,6 @@ export interface ListSopsOptions {
   limit?: number
 }
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined
-}
-
-function asNumber(value: unknown): number | undefined {
-  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
 function parseList(value: unknown): string[] {
   if (typeof value !== "string" || value.trim() === "") return []
   try {
@@ -102,12 +95,12 @@ function parseList(value: unknown): string[] {
 
 function mapSop(raw: unknown): SopRow {
   const row = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>
-  const scope = asString(row.scope) ?? GLOBAL_SCOPE
+  const scope = nonEmptyString(row.scope) ?? GLOBAL_SCOPE
   return {
-    id: asString(row.id) ?? sopId(scope),
+    id: nonEmptyString(row.id) ?? sopId(scope),
     scope,
     pathGlobs: parseList(row.path_globs),
-    title: asString(row.title) ?? sopTitle(scope),
+    title: nonEmptyString(row.title) ?? sopTitle(scope),
     body: typeof row.body === "string" ? row.body : "",
     sourceLessonIds: parseList(row.source_lesson_ids),
     importance: asNumber(row.importance) ?? 0,
@@ -213,79 +206,90 @@ export function distillSopsFromLessons(db: DatabaseSync, opts: DistillSopsOption
   const lessons = (
     db
       .prepare(
-        "SELECT * FROM memories WHERE kind = ? AND superseded_by IS NULL AND importance >= ? " +
+        "SELECT * FROM memories WHERE kind = ? AND state = 'live' AND importance >= ? " +
           "ORDER BY importance DESC, updated_at DESC, id ASC LIMIT ?",
       )
       .all(LESSON_MEMORY_KIND, minImportance, limit) as unknown[]
   ).map(mapRow)
 
   const groups = new Map<string, MemoryRow[]>()
+  const scopes = new Map<string, string>()
   for (const lesson of lessons) {
+    if (oneLine(lesson.text) === "") continue
     const scope = sopScopeForText(lesson.text, lesson.tags)
+    scopes.set(lesson.id, scope)
     const bucket = groups.get(scope)
     if (bucket === undefined) groups.set(scope, [lesson])
     else bucket.push(lesson)
   }
 
-  const result: DistillSopsResult = { created: 0, updated: 0, unchanged: 0, sops: [] }
-  const scopes = [...groups.keys()].sort((a, b) => a.localeCompare(b))
-  for (const scope of scopes) {
-    const group = groups.get(scope) ?? []
-    const lines = lessonLines(group)
-    if (lines.length === 0) continue
-    const id = sopId(scope)
-    const body = clip(lines.join("\n"), MAX_SOP_BODY_CHARS)
-    const ids = group.map((lesson) => lesson.id)
-    const importance = Math.max(...group.map((lesson) => lesson.importance))
-    const existing = getSop(db, id)
-    if (existing === undefined) {
-      db.prepare(
-        "INSERT INTO sops(id, scope, path_globs, title, body, source_lesson_ids, importance, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(id, scope, JSON.stringify(sopGlobs(scope)), sopTitle(scope), body, JSON.stringify(ids), importance, now)
-      result.created += 1
-      result.sops.push({
-        id,
-        scope,
-        pathGlobs: sopGlobs(scope),
-        title: sopTitle(scope),
-        body,
-        sourceLessonIds: ids,
-        importance,
-        updatedAt: now,
-      })
-      continue
-    }
-    if (
-      existing.body === body &&
-      existing.importance === importance &&
-      existing.sourceLessonIds.join("\n") === ids.join("\n")
-    ) {
-      result.unchanged += 1
-      result.sops.push(existing)
-      continue
-    }
-    db.prepare(
-      "UPDATE sops SET scope = ?, path_globs = ?, title = ?, body = ?, source_lesson_ids = ?, importance = ?, " +
-        "updated_at = ? WHERE id = ?",
-    ).run(scope, JSON.stringify(sopGlobs(scope)), sopTitle(scope), body, JSON.stringify(ids), importance, now, id)
-    result.updated += 1
-    result.sops.push({
-      id,
-      scope,
-      pathGlobs: sopGlobs(scope),
-      title: sopTitle(scope),
-      body,
-      sourceLessonIds: ids,
-      importance,
-      updatedAt: now,
-    })
+  const result: DistillSopsResult = { created: 0, updated: 0, unchanged: 0, removed: 0, sops: [] }
+  const ordered = [...groups.keys()].sort((a, b) => a.localeCompare(b))
+  for (const scope of ordered) {
+    const outcome = upsertSop(db, scope, groups.get(scope) ?? [], now)
+    result[outcome.status] += 1
+    result.sops.push(outcome.sop)
   }
+  result.removed = removeStaleSops(db, scopes)
 
   if (opts.exportDir !== undefined && opts.exportDir.trim() !== "") {
     for (const sop of result.sops) exportSop(opts.exportDir, sop)
   }
   return result
+}
+
+interface SopUpsert {
+  status: "created" | "updated" | "unchanged"
+  sop: SopRow
+}
+
+function upsertSop(db: DatabaseSync, scope: string, group: readonly MemoryRow[], now: string): SopUpsert {
+  const lines = lessonLines(group)
+  const id = sopId(scope)
+  const body = clip(lines.join("\n"), MAX_SOP_BODY_CHARS)
+  const ids = group.map((lesson) => lesson.id)
+  const importance = Math.max(...group.map((lesson) => lesson.importance))
+  const sop: SopRow = {
+    id,
+    scope,
+    pathGlobs: sopGlobs(scope),
+    title: sopTitle(scope),
+    body,
+    sourceLessonIds: ids,
+    importance,
+    updatedAt: now,
+  }
+  const existing = getSop(db, id)
+  if (existing === undefined) {
+    db.prepare(
+      "INSERT INTO sops(id, scope, path_globs, title, body, source_lesson_ids, importance, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, scope, JSON.stringify(sop.pathGlobs), sop.title, body, JSON.stringify(ids), importance, now)
+    return { status: "created", sop }
+  }
+  if (
+    existing.body === body &&
+    existing.importance === importance &&
+    existing.sourceLessonIds.join("\n") === ids.join("\n")
+  ) {
+    return { status: "unchanged", sop: existing }
+  }
+  db.prepare(
+    "UPDATE sops SET scope = ?, path_globs = ?, title = ?, body = ?, source_lesson_ids = ?, importance = ?, " +
+      "updated_at = ? WHERE id = ?",
+  ).run(scope, JSON.stringify(sop.pathGlobs), sop.title, body, JSON.stringify(ids), importance, now, id)
+  return { status: "updated", sop }
+}
+
+function removeStaleSops(db: DatabaseSync, liveScopes: ReadonlyMap<string, string>): number {
+  let removed = 0
+  for (const sop of listSops(db)) {
+    if (sop.sourceLessonIds.length === 0) continue
+    if (sop.sourceLessonIds.some((id) => liveScopes.get(id) === sop.scope)) continue
+    db.prepare("DELETE FROM sops WHERE id = ?").run(sop.id)
+    removed += 1
+  }
+  return removed
 }
 
 function countOccurrences(haystack: string, needle: string): number {

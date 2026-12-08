@@ -188,30 +188,122 @@ function readLatency(value) {
   return { loopLag: readLoopLag(raw.loopLag), slowOps: readSlowOps(raw.slowOps), eventReads: readEventReads(raw.eventReads) }
 }
 
-function readDreamRun(value) {
-  const numbers = readNumbers(value, ["ms", "added", "merged", "superseded", "lessons"])
+const COMPACTION_RUN_NUMBERS = ["rounds", "opsAccepted", "opsRejected", "digested", "pendingAtStart", "tokensIn", "tokensOut"]
+
+function readCompactionRun(value) {
   const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { id: String(raw.id ?? ""), startedAt: stringOrNull(raw.startedAt), error: stringOrNull(raw.error), ...numbers }
+  if (raw === null) return null
+  const numbers = readNumbers(raw, COMPACTION_RUN_NUMBERS)
+  if (numbers === null) return null
+  return {
+    runId: String(raw.runId ?? ""),
+    startedAt: stringOrNull(raw.startedAt),
+    endedAt: stringOrNull(raw.endedAt),
+    stopped: String(raw.stopped ?? ""),
+    error: stringOrNull(raw.error),
+    ...numbers,
+  }
 }
 
-function readDreams(value) {
-  const numbers = readNumbers(value, ["totalRuns", "failedRuns", "failureRate", "consecutiveFailures", "batchScale"])
+function readCompaction(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const claim = objectOf(raw.claim)
+  return {
+    running: raw.running === true,
+    claim: claim === null ? null : { pid: numberOf(claim.pid), startedAt: stringOrNull(claim.startedAt) },
+    failures: numberOf(raw.failures),
+    needsAttention: raw.needsAttention === true,
+    pendingProposals: numberOf(raw.pendingProposals),
+    retryAfter: stringOrNull(raw.retryAfter),
+    last: readCompactionRun(raw.last),
+  }
+}
+
+const METRIC_RUN_NUMBERS = ["rounds", "opsAccepted", "opsRejected", "digested", "hallucinated", "charsIn", "charsOut", "tokensIn", "tokensOut"]
+
+const METRIC_TOTAL_NUMBERS = ["runs", ...METRIC_RUN_NUMBERS]
+
+function readMemoryChars(value) {
+  return readNumbers(value, ["count", "chars"])
+}
+
+function readRawBacklog(value) {
+  const numbers = readNumbers(value, ["count", "chars", "oldestAgeMs"])
+  const raw = objectOf(value)
+  if (numbers === null) return null
+  return { ...numbers, oldestAt: stringOrNull(raw.oldestAt) }
+}
+
+function readCompactionRatio(value) {
+  const numbers = readNumbers(value, ["value", "numerator", "denominator"])
   const raw = objectOf(value)
   if (numbers === null || raw === null) return null
+  return { ...numbers, definition: String(raw.definition ?? "") }
+}
+
+function readRejected(value) {
+  return readNumbers(value, ["visibility", "anchors", "evidence", "protected", "other", "invented", "inventedIds"])
+}
+
+function readRollbacks(value) {
+  return readNumbers(value, ["total", "human", "agent", "other"])
+}
+
+function readMetricsWindow(value) {
+  return readNumbers(value, ["memoryOps", "compactionRuns", "opsTrimmed"])
+}
+
+function readCompactionRunMetric(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const numbers = readNumbers(raw, METRIC_RUN_NUMBERS)
+  if (numbers === null) return null
+  return {
+    runId: String(raw.runId ?? ""),
+    startedAt: stringOrNull(raw.startedAt),
+    endedAt: stringOrNull(raw.endedAt),
+    stopped: String(raw.stopped ?? ""),
+    ...numbers,
+  }
+}
+
+function readCompactionRuns(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
   const recent = []
   for (const entry of Array.isArray(raw.recent) ? raw.recent : []) {
-    const run = readDreamRun(entry)
+    const run = readCompactionRunMetric(entry)
     if (run !== null) recent.push(run)
   }
-  return { retryAfter: stringOrNull(raw.retryAfter), recent, ...numbers }
+  return {
+    count: numberOf(raw.count),
+    recent,
+    totals: readNumbers(raw.totals, METRIC_TOTAL_NUMBERS),
+  }
+}
+
+function readMemoryMetrics(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const rawBacklog = readRawBacklog(raw.raw)
+  const live = readMemoryChars(raw.live)
+  const ratio = readCompactionRatio(raw.ratio)
+  const rejected = readRejected(raw.rejected)
+  const rollbacks = readRollbacks(raw.rollbacks)
+  const runs = readCompactionRuns(raw.runs)
+  const window = readMetricsWindow(raw.window)
+  if (rawBacklog === null || live === null || ratio === null) return null
+  if (rejected === null || rollbacks === null || runs === null || runs.totals === null) return null
+  if (window === null || window.memoryOps === null || window.compactionRuns === null || window.opsTrimmed === null) return null
+  return { raw: rawBacklog, live, ratio, rejected, rollbacks, runs, window }
 }
 
 function readMemory(value) {
-  const numbers = readNumbers(value, ["memories", "neverRecalled", "neverRecalledRatio", "edges", "embeddings", "summaries"])
   const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { lastDreamAt: stringOrNull(raw.lastDreamAt), dreams: readDreams(raw.dreams), ...numbers }
+  const numbers = readNumbers(raw, ["memories", "raw", "edges", "summaries"])
+  if (raw === null || numbers === null) return null
+  return { ...numbers, compaction: readCompaction(raw.compaction), metrics: readMemoryMetrics(raw.metrics) }
 }
 
 function readAudit(value) {
@@ -308,9 +400,9 @@ export {
   readReadBucket,
   readEventReads,
   readLatency,
-  readDreamRun,
-  readDreams,
   readMemory,
+  readMemoryMetrics,
+  readCompaction,
   readAudit,
   readQueue,
   readAnomalyCounts,

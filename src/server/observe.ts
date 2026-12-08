@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { eventsReadStats } from "../engine/log.ts"
-import { DIAGNOSTICS_DAY_MS, readDreams, readFlakes, readPromptCache } from "./diagnostics.ts"
+import { DIAGNOSTICS_DAY_MS, readFlakes, readPromptCache } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { HttpError } from "./http.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
@@ -40,14 +40,12 @@ const ZERO_GIT = { pendingEdits: 0, worktrees: 0, selfBranches: 0, workerBranche
 interface CheapParts {
   promptCache: DiagnosticsSnapshot["promptCache"]
   flakes: DiagnosticsSnapshot["flakes"]
-  dreams: DiagnosticsSnapshot["dreams"]
 }
 
 function cheapParts(db: DatabaseSync, windowStart: string): CheapParts {
   return {
     promptCache: readPromptCache(db, windowStart),
     flakes: readFlakes(db, windowStart),
-    dreams: readDreams(db, windowStart),
   }
 }
 
@@ -66,7 +64,6 @@ function verdictSnapshot(
     promptCache: parts.promptCache,
     flakes: parts.flakes,
     workers: expensive?.workers ?? ZERO_WORKERS,
-    dreams: parts.dreams,
     mergeAudit: expensive?.mergeAudit ?? { ok: false, error: "合并审计算不出来" },
     git: expensive?.git ?? ZERO_GIT,
   }
@@ -109,7 +106,7 @@ export async function collectObserve(input: CollectObserveInput): Promise<Observ
     cost: buildCost(db, input.days, now),
     scheduler: buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat),
     latency: buildLatencySection(),
-    memory: buildMemorySection(db),
+    memory: buildMemorySection(db, now),
     queue: observeQueueSection(expensive, now.getTime()),
     anomalies: readAnomalies(resolveObserveLogPath(input.ctx.env), now),
   }

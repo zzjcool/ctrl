@@ -9,7 +9,7 @@ import { renderMarkdown } from "./markdown.js"
 import { StreamClient, STREAM_TOPICS } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, MEMORIES_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_LIMIT, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, TAIL, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
 import { el, sleep, oneLine } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -17,7 +17,7 @@ import { mountComposerShape } from "./composer-shape.js"
 import { createPartialHold } from "./partial-hold.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
-import { shortJobId, shortTask, renderWorkers, renderDream } from "./workers.js"
+import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
 import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
@@ -29,6 +29,7 @@ import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardF
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
+import { __resetMemoryDrawerForTests, applyPinnedMemory, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
@@ -221,9 +222,7 @@ function applyMemoryMeta(data) {
   const memory = data && typeof data.memory === "object" && data.memory ? data.memory : null
   if (!memory) return
   const count = numberOf(memory.memories)
-  if (count !== null) state.memoryCount = Math.max(0, count)
-  if (typeof memory.lastDreamAt === "string") state.lastDreamAt = memory.lastDreamAt
-  else if (memory.lastDreamAt === null) state.lastDreamAt = ""
+  state.memoryCount = count === null ? null : Math.max(0, count)
 }
 
 function applyQueueMeta(data) {
@@ -364,7 +363,7 @@ function updateHead() {
   els.memoryItem.hidden = memories === null
   els.memoryValue.textContent = memories === null ? "" : String(memories)
   els.memoryBtn.title =
-    memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 删）`
+    memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 钉 / 删）`
 
   const chars = state.windowChars
   els.windowItem.hidden = chars === null
@@ -393,8 +392,8 @@ function renderAutonomy() {
   els.autonomyToggle.disabled = state.autonomyBusy === true
   if (els.autonomyLabel) els.autonomyLabel.textContent = paused ? "已冻结" : "冻结自治"
   els.autonomyToggle.title = paused
-    ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了，点一下恢复"
-    : "冻结自治：暂停自动派单、自动合入、心跳和 dream"
+    ? "自治已冻结：自动派单、自动合入和心跳都停了，点一下恢复"
+    : "冻结自治：暂停自动派单、自动合入和心跳"
 }
 
 async function toggleAutonomy() {
@@ -403,7 +402,7 @@ async function toggleAutonomy() {
   renderAutonomy()
   try {
     applyAutonomy(await request(AUTONOMY_API, { method: "POST", body: { paused: !state.autonomyPaused } }))
-    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入、心跳和 dream 都停了" : "自治已恢复")
+    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入和心跳都停了" : "自治已恢复")
   } catch (error) {
     toast(`自治开关没切动：${messageOf(error)}`)
   } finally {
@@ -852,62 +851,6 @@ function syncPartial() {
 }
 
 let lastAgentSnapshot = 0
-
-function memoryItemEl(memory) {
-  const row = el("li", "memory-item")
-  row.dataset.id = memory.id
-  const superseded = memory.superseded
-  row.dataset.superseded = superseded ? "true" : "false"
-
-  const head = el("div", "memory-head")
-  head.appendChild(el("span", "memory-kind", memory.kind))
-  if (superseded) head.appendChild(el("span", "memory-flag", "已合并"))
-  const when = memory.createdAt
-  const time = el("span", "memory-time", when ? timeAgo(when) : "")
-  if (when) time.title = absoluteTime(when)
-  head.appendChild(time)
-  if (memory.importance !== null) head.appendChild(el("span", "memory-imp", memory.importance.toFixed(2)))
-
-  const del = el("button", "memory-del", "删除")
-  del.type = "button"
-  del.setAttribute("aria-label", `删除这条记忆：${oneLine(memory.text).slice(0, 40)}`)
-  head.appendChild(del)
-
-  row.append(head, el("p", "memory-text", memory.text))
-  return row
-}
-
-function renderMemories() {
-  const list = state.memories
-  els.memoryList.textContent = ""
-  for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
-
-  const live = list.filter((memory) => !memory.superseded).length
-  const parts = []
-  if (state.memoriesLoaded) {
-    parts.push(list.length === live ? `${live} 条` : `${live} 条 · ${list.length - live} 条已合并`)
-    if (list.length >= MEMORY_LIMIT) parts.push(`一次最多 ${MEMORY_LIMIT} 条，搜一下能找更多`)
-  }
-  els.drawerSum.textContent = parts.join(" · ")
-  els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
-  els.memoryError.hidden = !state.memoriesError
-  if (state.memoriesError) els.memoryError.textContent = `拉不到记忆：${state.memoriesError}`
-}
-
-async function deleteMemory(id) {
-  const memory = state.memories.find((entry) => entry.id === id)
-  const preview = oneLine(memory ? memory.text : "").slice(0, 80) || id
-  if (!window.confirm(`删掉这条记忆？\n\n${preview}\n\n（不是物理删除：它会被标成已删除，不再被召回）`)) return
-  try {
-    await request(`${MEMORIES_API}/${encodeURIComponent(id)}`, { method: "DELETE" })
-    state.memories = state.memories.filter((entry) => entry.id !== id)
-    renderMemories()
-    void refreshMemories()
-    refreshPanel(true)
-  } catch (error) {
-    toast(`删除失败：${messageOf(error)}`)
-  }
-}
 
 function normalizeProposalStatus(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
@@ -1584,6 +1527,7 @@ function openDrawer() {
   els.drawer.hidden = false
   els.drawerQuery.value = state.drawerQuery
   void refreshMemories()
+  void refreshMemoryProposals()
   els.drawerQuery.focus()
 }
 
@@ -2117,7 +2061,6 @@ async function refreshHead() {
     applyAgent(data)
     lastAgentSnapshot = Date.now()
     setConnected(true)
-    renderDream()
     updateHead()
     updateEmpty()
     updateComposer()
@@ -2138,7 +2081,6 @@ async function tryLoadAgent() {
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()
-    renderDream()
     updateHead()
     updateEmpty()
     updateLoadEarlier()
@@ -2320,14 +2262,7 @@ function bind() {
     }, MEMORY_SEARCH_MS)
   })
 
-  els.memoryList.addEventListener("click", (event) => {
-    const target = event.target instanceof Element ? event.target : null
-    if (!target) return
-    if (!target.closest("button.memory-del")) return
-    const row = target.closest("li.memory-item")
-    if (!row || !row.dataset.id) return
-    void deleteMemory(row.dataset.id)
-  })
+  wireMemoryDrawer({ refreshMemories, refreshPanel })
 
   const openProposalFrom = (target) => {
     if (!(target instanceof Element)) return
@@ -2484,7 +2419,6 @@ async function boot() {
   renderFocus()
   renderWorkers([])
   renderProposals()
-  renderDream()
   renderAutonomy()
   updateHead()
   updateEmpty()
@@ -2730,6 +2664,19 @@ export const __testOnly = {
   prependEvents,
   updateHead,
   renderCounts: (payload) => renderCounts(els, payload),
+  applyMemoryMeta,
+  memoryStateText,
+  memoryItemEl,
+  renderMemories,
+  toggleMemoryOps,
+  rollbackMemoryOp,
+  decideProposal,
+  refreshMemoryProposals,
+  renderMemoryProposals,
+  __resetMemoryDrawerForTests,
+  refreshMemories,
+  toggleMemoryPin,
+  applyPinnedMemory,
   refreshFocus,
   refreshCounts: () => countsRail.refreshCounts(),
   updateEmpty,

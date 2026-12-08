@@ -1,0 +1,127 @@
+.memory-note {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+  word-break: break-word;
+}
+
+.memory-head .memory-history {
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.7;
+  cursor: pointer;
+}
+
+.memory-history:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.memory-ops {
+  margin: 8px 0 0;
+  padding: 0 0 0 12px;
+  list-style: none;
+  border-left: 1px solid var(--line);
+}
+
+.memory-op {
+  padding: 4px 0;
+}
+
+.memory-op-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.memory-op[data-accepted="false"] .memory-kind {
+  color: var(--warn);
+}
+
+.memory-head .memory-op-rollback {
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.7;
+  cursor: pointer;
+}
+
+.memory-op-rollback:hover {
+  border-color: var(--fail-line);
+  color: var(--fail);
+}
+
+.memory-proposals {
+  padding: 0 16px 8px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.memory-proposal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-proposal {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.memory-proposal:last-child {
+  border-bottom: 0;
+}
+
+.memory-paste {
+  margin: 8px 0 0;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.memory-paste-text {
+  margin: 4px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-body);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.memory-proposal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.memory-proposal .memory-approve,
+.memory-proposal .memory-reject {
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-body);
+  font-size: var(--text-small);
+  line-height: 1.7;
+  cursor: pointer;
+}
+
+.memory-approve:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.memory-reject:hover {
+  border-color: var(--fail-line);
+  color: var(--fail);
+}

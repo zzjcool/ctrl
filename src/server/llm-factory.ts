@@ -12,6 +12,7 @@ export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   dream: "dreamModel",
   scheduler: "schedulerModel",
   worker: "turnModel",
+  compaction: "dreamModel",
 }
 
 export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
@@ -21,6 +22,7 @@ export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   dream: "dreamEffort",
   scheduler: "schedulerEffort",
   worker: "turnEffort",
+  compaction: "dreamEffort",
 }
 
 export function resolveModelSetting(kind: UsageKind, requested: string): string {
@@ -33,6 +35,15 @@ export function resolveModelSetting(kind: UsageKind, requested: string): string 
 export function resolveEffortSetting(kind: UsageKind, base: string | undefined): string | undefined {
   const key = EFFORT_SETTING_BY_KIND[kind]
   return isOverridden(key) ? String(getSetting(key)) : base
+}
+
+export interface CompactionLlmSource {
+  createLlm: (requested: string, kind?: UsageKind) => LlmClient
+  defaultModel: string
+}
+
+export function compactingLlm(source: CompactionLlmSource): LlmClient {
+  return source.createLlm(source.defaultModel, "compaction")
 }
 
 export const MAX_CACHED_CLIENTS = 8

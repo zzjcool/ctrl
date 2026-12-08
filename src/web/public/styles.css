@@ -2619,9 +2619,13 @@ body {
   border-bottom: 0;
 }
 
-.memory-item[data-superseded="true"] .memory-text,
-.memory-item[data-superseded="true"] .memory-kind {
+.memory-item[data-active="false"] .memory-text,
+.memory-item[data-active="false"] .memory-kind {
   color: var(--fg-muted);
+}
+
+.memory-item[data-pinned="true"] {
+  box-shadow: inset --space-1 0 0 var(--accent);
 }
 
 .memory-head {
@@ -2663,8 +2667,8 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.memory-del {
-  margin-left: auto;
+.memory-head .memory-pin,
+.memory-head .memory-del {
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -2674,6 +2678,20 @@ body {
   font-size: var(--text-micro);
   line-height: 1.7;
   cursor: pointer;
+}
+
+.memory-pin {
+  margin-left: auto;
+}
+
+.memory-pin:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.memory-item[data-pinned="true"] .memory-pin {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .memory-del:hover {

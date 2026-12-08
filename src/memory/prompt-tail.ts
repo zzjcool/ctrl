@@ -2,6 +2,7 @@ import type { PromptTailNote } from "../engine/types.ts"
 import { zeroPromptTailNote } from "../engine/types.ts"
 import { clipChars } from "./events.ts"
 import { stripFocusPromptBlock } from "./focus-prompt.ts"
+import { PROFILE_MAX_BYTES } from "./profile.ts"
 
 export const PROMPT_TAIL_DELIMITER = "---"
 
@@ -15,7 +16,7 @@ export const PROMPT_TAIL_LOG_EVERY = 10
 
 export const DEFAULT_PROMPT_TAIL_MAX_CHARS = 16_000
 
-export const PROMPT_TAIL_PROFILE_MAX_CHARS = 3_500
+export const PROMPT_TAIL_PROFILE_MAX_BYTES = PROFILE_MAX_BYTES
 
 export const PROMPT_TAIL_PROFILE_TRUNCATION_MARK = "…(profile truncated)"
 
@@ -38,6 +39,17 @@ export const PROSE_QUESTION_PROMPT_MAX_CHARS = 400
 export const PROSE_QUESTION_PROMPT_TRUNCATION_MARK = "…(omitted)"
 
 export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
+
+export const MEMORY_CATALOGUE_PREFIX = "记忆库："
+
+export const MEMORY_CATALOGUE_MARKER = "需要过去的经验时"
+
+export function stripMemoryCatalogueLine(text: string): string {
+  const lines = text.split("\n")
+  const last = lines.at(-1) ?? ""
+  if (!last.startsWith(MEMORY_CATALOGUE_PREFIX) || !last.includes(MEMORY_CATALOGUE_MARKER)) return text
+  return lines.slice(0, -1).join("\n").replace(/\n+$/u, "")
+}
 
 export const FOCUS_OMISSION_MAX_IDS = 5
 
@@ -144,15 +156,19 @@ export function composePromptTail(blocks: readonly string[], maxChars?: number):
       ? Math.max(0, Math.floor(maxChars))
       : DEFAULT_PROMPT_TAIL_MAX_CHARS
   const trimmed = blocks.map((block) => block.trim()).filter((block) => block !== "")
+  if (trimmed.length === 0) return ""
+  const closing = fitPromptTailBlock(trimmed[trimmed.length - 1] as string, budget)
+  const reserved = closing === "" ? 0 : closing.length + PROMPT_TAIL_BLOCK_SEPARATOR.length
   const fitted: string[] = []
   let used = 0
-  for (const block of trimmed) {
-    const room = Math.max(0, budget - used - (fitted.length === 0 ? 0 : PROMPT_TAIL_BLOCK_SEPARATOR.length))
+  for (const block of trimmed.slice(0, -1)) {
+    const room = Math.max(0, budget - used - (fitted.length === 0 ? 0 : PROMPT_TAIL_BLOCK_SEPARATOR.length) - reserved)
     const kept = fitPromptTailBlock(block, room)
     if (kept === "") continue
     fitted.push(kept)
     used += kept.length + (fitted.length === 1 ? 0 : PROMPT_TAIL_BLOCK_SEPARATOR.length)
   }
+  if (closing !== "") fitted.push(closing)
   return fitted.join(PROMPT_TAIL_BLOCK_SEPARATOR)
 }
 
@@ -160,21 +176,37 @@ export function fitPromptTailBlock(block: string, room: number): string {
   const isProfile = block.startsWith(PROFILE_PROMPT_OPEN)
   const isAgentsMd = block.startsWith(AGENTS_MD_PROMPT_OPEN)
   const isProseQuestion = block.startsWith(PROSE_QUESTION_PROMPT_OPEN)
-  const limit = isProfile
-    ? Math.min(room, PROMPT_TAIL_PROFILE_MAX_CHARS)
-    : isAgentsMd
-      ? Math.min(room, PROMPT_TAIL_AGENTS_MD_MAX_CHARS)
-      : isProseQuestion
-        ? Math.min(room, PROSE_QUESTION_PROMPT_MAX_CHARS)
-        : Math.min(room, PROMPT_TAIL_FOCUS_MAX_CHARS)
-  if (limit <= 0) return ""
+  if (room <= 0) return ""
+  if (isProfile) return fitProfileBlock(block, room)
+  const limit = isAgentsMd
+    ? Math.min(room, PROMPT_TAIL_AGENTS_MD_MAX_CHARS)
+    : isProseQuestion
+      ? Math.min(room, PROSE_QUESTION_PROMPT_MAX_CHARS)
+      : Math.min(room, PROMPT_TAIL_FOCUS_MAX_CHARS)
   if (block.length <= limit) return block
-  if (isProfile) return clipDelimitedBlock(block, PROFILE_PROMPT_OPEN, PROFILE_PROMPT_CLOSE, PROMPT_TAIL_PROFILE_TRUNCATION_MARK, limit)
   if (isAgentsMd) return clipDelimitedBlock(block, AGENTS_MD_PROMPT_OPEN, AGENTS_MD_PROMPT_CLOSE, PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK, limit)
   if (isProseQuestion) {
     return clipDelimitedBlock(block, PROSE_QUESTION_PROMPT_OPEN, PROSE_QUESTION_PROMPT_CLOSE, PROSE_QUESTION_PROMPT_TRUNCATION_MARK, limit)
   }
   return clipFocusBlock(block, limit)
+}
+
+function fitProfileBlock(block: string, room: number): string {
+  const head = PROFILE_PROMPT_OPEN
+  const close = PROFILE_PROMPT_CLOSE
+  const mark = PROMPT_TAIL_PROFILE_TRUNCATION_MARK
+  const body = block.slice(head.length, Math.max(head.length, block.length - close.length))
+  const fitsBytes = Buffer.byteLength(body, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES
+  if (fitsBytes && block.length <= room) return block
+  const minWithMark = head.length + mark.length + close.length
+  if (room < minWithMark) return ""
+  const kept = clipLinesToBoth(
+    body,
+    room - minWithMark - 1,
+    PROMPT_TAIL_PROFILE_MAX_BYTES - Buffer.byteLength(`\n${mark}`, "utf8"),
+  )
+  if (kept === "") return `${head}${mark}${close}`
+  return `${head}${kept}\n${mark}${close}`
 }
 
 function clipDelimitedBlock(block: string, open: string, close: string, mark: string, room: number): string {
@@ -217,22 +249,61 @@ function droppedIds(lines: readonly string[]): string[] {
 
 function clipLinesFromTail(body: string, room: number): string {
   if (room <= 0) return ""
-  const lines = body.split("\n")
   const kept: string[] = []
   let used = 0
-  for (const line of lines) {
-    const cost = kept.length === 0 ? line.length : line.length + 1
-    if (used + cost > room) break
-    kept.push(line)
-    used += cost
+  for (const line of body.split("\n")) {
+    const gap = kept.length === 0 ? 0 : 1
+    if (used + gap + line.length <= room) {
+      kept.push(line)
+      used += gap + line.length
+      continue
+    }
+    const tail = clipChars(line, room - used - gap).trimEnd()
+    if (tail !== "") kept.push(tail)
+    break
   }
-  if (kept.length === 0) return clipChars(lines[0] ?? "", room).trimEnd()
   return kept.join("\n").replace(/\n+$/u, "")
+}
+
+function clipLinesToBoth(body: string, roomChars: number, roomBytes: number): string {
+  if (roomChars <= 0 || roomBytes <= 0) return ""
+  const kept: string[] = []
+  let chars = 0
+  let bytes = 0
+  for (const line of body.split("\n")) {
+    const gap = kept.length === 0 ? 0 : 1
+    const lineBytes = Buffer.byteLength(line, "utf8")
+    if (chars + gap + line.length <= roomChars && bytes + gap + lineBytes <= roomBytes) {
+      kept.push(line)
+      chars += gap + line.length
+      bytes += gap + lineBytes
+      continue
+    }
+    const tail = clipChars(line, roomChars - chars - gap)
+    const fitted = clipToBytes(tail, roomBytes - bytes - gap).trimEnd()
+    if (fitted !== "") kept.push(fitted)
+    break
+  }
+  return kept.join("\n").replace(/\n+$/u, "")
+}
+
+function clipToBytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ""
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  let out = ""
+  let used = 0
+  for (const point of text) {
+    const size = Buffer.byteLength(point, "utf8")
+    if (used + size > maxBytes) break
+    out += point
+    used += size
+  }
+  return out
 }
 
 export function stripPromptTail(text: string): string {
   return stripProfilePromptBlock(
-    stripFocusPromptBlock(stripAgentsMdPromptBlock(stripProseQuestionPromptBlock(text))),
+    stripFocusPromptBlock(stripAgentsMdPromptBlock(stripProseQuestionPromptBlock(stripMemoryCatalogueLine(text)))),
   )
 }
 
