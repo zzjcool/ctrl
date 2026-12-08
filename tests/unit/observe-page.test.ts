@@ -1160,6 +1160,13 @@ test("the today and yesterday cards name the configured zone, and stay bare with
     store.state.settings = [{ key: "timezone", value: "Not/AZone" }]
     await paint()
     assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "a zone Intl cannot resolve falls back to the bare labels the server also uses")
+    store.state.settings = [{ key: "timezone", value: "+08:00" }]
+    await paint()
+    assert.match(
+      textOf("observe-cost"),
+      /^今天调用 12 昨天调用 — 近 7 天日均 9/,
+      "an offset zone is refused, so the page does not name a date the server did not bucket by",
+    )
     store.state.settings = [{ key: "timezone", value: "" }]
     await paint()
     assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "the empty default keeps the machine zone and the label clean")

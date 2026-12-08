@@ -2,8 +2,12 @@ const zoneDayFormatters = new Map<string, Intl.DateTimeFormat | null>()
 
 const zonePartsFormatters = new Map<string, Intl.DateTimeFormat | null>()
 
+const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
+
 function zoneName(timeZone: string | undefined): string {
-  return typeof timeZone === "string" ? timeZone.trim() : ""
+  if (typeof timeZone !== "string") return ""
+  const zone = timeZone.trim()
+  return OFFSET_ZONE.test(zone) ? "" : zone
 }
 
 function dayFormatter(timeZone: string): Intl.DateTimeFormat | undefined {
