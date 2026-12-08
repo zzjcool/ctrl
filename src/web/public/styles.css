@@ -92,7 +92,6 @@
   --clamp-tool: 340px;
   --clamp-thought: 260px;
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
-  --clamp-focus: min(240px, 36vh);
   --clamp-drawer: min(80vh, 760px);
   --clamp-drawer-mobile: 80dvh;
   --clamp-rail-sheet: min(80dvh, 680px);
@@ -1812,8 +1811,7 @@ body {
   list-style: none;
   display: grid;
   gap: 4px;
-  max-height: var(--clamp-focus);
-  overflow-y: auto;
+  max-height: none;
 }
 
 .worker-list {
@@ -2173,7 +2171,7 @@ body {
 
 .worker-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: baseline;
   gap: 8px;
   padding: 4px 8px;

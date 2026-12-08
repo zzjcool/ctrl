@@ -33,12 +33,14 @@ function readJobs(data) {
     const id = typeof item.id === "string" ? item.id.trim() : ""
     if (!id) continue
     const startedAt = typeof item.startedAt === "string" ? item.startedAt : ""
+    const focusId = typeof item.focusId === "string" ? item.focusId.trim() : ""
     const elapsedMs = numberOf(item.elapsedMs)
     const started = startedAt ? toDate(startedAt) : null
     jobs.push({
       id,
       state: normalizeJobState(item.state, numberOf(item.code)),
       task: typeof item.task === "string" ? item.task : "",
+      focusId: focusId === "" ? null : focusId,
       startedAt,
       elapsedMs,
       elapsedDrift: started && elapsedMs !== null ? Date.now() - started.getTime() - elapsedMs : null,

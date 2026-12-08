@@ -2,6 +2,7 @@ import { refreshFocus } from "./focus.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { closePreview } from "./preview.js"
 import { settingsRailBind, settingsRailSelect, settingsRailToggle } from "./settings.js"
+import { wireWorkers } from "./workers.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
@@ -139,9 +140,26 @@ export function closeWork() {
   return true
 }
 
+export function openFocusRow(id) {
+  const focusId = String(id ?? "").trim()
+  if (focusId === "" || !openWork("focus")) return
+  const selector = `li.focus-item[data-id="${focusId}"]`
+  const reveal = () => {
+    const lists = [byId("focus-list"), byId("focus-wait")]
+    const row = lists.map((list) => (list === null ? null : list.querySelector(selector))).find((found) => found !== null) ?? null
+    if (row === null) return
+    row.scrollIntoView({ block: "nearest" })
+    row.focus()
+  }
+  reveal()
+  void refreshFocus().then(reveal)
+}
+
 export function releaseRailWork() {
   const aside = byId(ASIDE_ID)
   const parked = Boolean(aside && aside.dataset.view === ASIDE_VIEW)
   if (parked) closeWork()
   return parked
 }
+
+wireWorkers({ openFocus: openFocusRow })

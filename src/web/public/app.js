@@ -2223,7 +2223,7 @@ function bind() {
   els.workerList.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null
     if (!target) return
-    if (!target.closest("button.worker-stop")) return
+    if (target.closest("button.worker-focus") || !target.closest("button.worker-stop")) return
     const row = target.closest("li.worker-item")
     if (!row || !row.dataset.id) return
     void stopWorker(row.dataset.id)

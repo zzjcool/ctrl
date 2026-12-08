@@ -132,8 +132,9 @@ in the commit message — do not quietly break it.
    blocker is a person — a `user` ref that carries a question — is listed in that area once, above
    the list, and leaves the list below for as long as it waits: one row, one place, never both. A
    row that moves up takes its child rows with it, flat, so a child is never left indented under
-   nothing; the area is never capped, so a question shows whole and the page scrolls for it, while
-   the list below keeps its own cap and its own scroll. The row shows the whole question
+   nothing; the area is never capped, so a question shows whole and the page scrolls for it, and
+   neither it nor the list below carries a cap or a scroll of its own: the one scroll the page owns
+   is `.work-body`. The row shows the whole question
    in a single paragraph (the full sentence, never a prefix of it), one `button` per option where
    the question offered options, one field with 回答 for a typed answer, and 不答，停掉 for a
    question the human decides not to answer. Those controls act on the question, not on the row: an
@@ -807,7 +808,6 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-tool` | `340px` | tool output |
 | `--clamp-thought` | `260px` | the thinking body |
 | `--clamp-composer` | `2 × 1.65 × 16px + 12px` | the composer field: two lines and their padding (§8.5) |
-| `--clamp-focus` | `min(240px, 36vh)` | the focus list |
 | `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
 | `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
 | `--clamp-rail-sheet` | `min(80dvh, 680px)` | every bottom sheet on a phone (§1.6) |
