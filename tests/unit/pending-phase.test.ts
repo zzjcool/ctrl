@@ -437,6 +437,40 @@ test("a completed step's tokens over its own generating window reads as a real r
   assert.equal(ui.panelHidden(), false, "one row carries the duration and the rate together")
 })
 
+test("a reading no model could produce is shown as a dash instead of a number", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "thinking",
+    usage: { outputTokens: 149_380, generatingMs: 1000, steps: 1, live: true },
+  }
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· —", "149380 tok/s is past the ceiling, so the line says it cannot read this one")
+  assert.equal(ui.ratePresent(), true, "a reading it refuses to print still holds its place in the row")
+})
+
+test("a believable rate still prints the reading", () => {
+  const ui = harness()
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "thinking",
+    usage: { outputTokens: 45, generatingMs: 1000, steps: 1 },
+  }
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 45 tok/s")
+
+  ui.state.turn = {
+    running: true,
+    startedAt: "2026-11-30T12:00:00.000Z",
+    phase: "thinking",
+    usage: { outputTokens: 2000, generatingMs: 1000, steps: 1 },
+  }
+  ui.syncPanel()
+  assert.equal(ui.rate(), "· 2000 tok/s", "the ceiling itself is still a rate")
+})
+
 test("no generating window means no rate segment in the row at all", () => {
   const ui = harness()
   ui.state.turn = {

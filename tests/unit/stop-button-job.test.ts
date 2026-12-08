@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources } from "./app-source.ts"
+import { appSources, composerHintText } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -63,6 +63,7 @@ function composerSandbox(): {
   ) => { updateComposer: () => void }
   const state: ComposerState = { turn: { running: false }, runningJobId: null, aborting: false, sending: false }
   const els = { send: new FakeEl(), input: new FakeEl(), hint: new FakeEl() }
+  els.hint.textContent = composerHintText()
   const built = build(state, els, { matches: false })
   return { updateComposer: built.updateComposer, state, els }
 }
@@ -232,6 +233,11 @@ test("a running worker leaves the composer in send shape", () => {
   assert.doesNotMatch(sandbox.els.hint.textContent, /worker/, "the hint must not talk about the background worker")
   assert.doesNotMatch(sandbox.els.hint.textContent, /杀掉/)
   assert.match(sandbox.els.hint.textContent, /Enter 发送/)
+  assert.equal(
+    sandbox.els.hint.textContent,
+    composerHintText(),
+    "updateComposer leaves the footnote where index.html wrote it",
+  )
 })
 
 test("a running turn keeps the send button a send button and makes it the queue", () => {
@@ -244,6 +250,11 @@ test("a running turn keeps the send button a send button and makes it the queue"
   assert.equal(sandbox.els.send.disabled, false, "queueing stays one click away for the whole turn")
   assert.doesNotMatch(sandbox.els.hint.textContent, /停止会中断/, "the footer stops explaining the stop button — the run panel's own 停止 says it")
   assert.match(sandbox.els.hint.textContent, /Enter 发送/, "a running turn leaves the footer on the keyboard chords")
+  assert.equal(
+    sandbox.els.hint.textContent,
+    composerHintText(),
+    "a running turn leaves the footnote where index.html wrote it",
+  )
 })
 
 test("updateComposer reads no job state at all", () => {

@@ -171,6 +171,22 @@ export function createImageLlm(base: LlmClient): LlmClient {
 
 export type ViewableImage = { path: string } | { error: string }
 
+function resolvedThroughExisting(target: string): string {
+  let current = target
+  const missing: string[] = []
+  for (;;) {
+    try {
+      const real = realpathSync(current)
+      return missing.length === 0 ? real : path.join(real, ...missing)
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return path.resolve(target)
+      missing.unshift(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 export function viewableImage(raw: string, agentHome: string): ViewableImage {
   if (raw === "") return { error: "view_image requires path" }
   if (!path.isAbsolute(raw)) return { error: `view_image needs an absolute path: ${raw}` }
@@ -181,7 +197,7 @@ export function viewableImage(raw: string, agentHome: string): ViewableImage {
   } catch {
     real = undefined
   }
-  const probe = real ?? target
+  const probe = real ?? resolvedThroughExisting(target)
   const roots = [agentHome, ...VIEW_ROOTS]
   const allowed = roots.some((root) => containedInclusive(realOrResolvedSync(root), probe))
   if (!allowed) {

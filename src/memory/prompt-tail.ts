@@ -2,7 +2,7 @@ import type { PromptTailNote } from "../engine/types.ts"
 import { zeroPromptTailNote } from "../engine/types.ts"
 import { clipChars } from "./events.ts"
 import { stripFocusPromptBlock } from "./focus-prompt.ts"
-import { PROFILE_MAX_BYTES } from "./profile.ts"
+import { PROFILE_MAX_BYTES, profileContentText } from "./profile.ts"
 
 export const PROMPT_TAIL_DELIMITER = "---"
 
@@ -123,7 +123,7 @@ function stripDelimitedTail(text: string, at: number, open: string, close: strin
 }
 
 export function renderProfilePromptBlock(profile: string): string {
-  const body = profile.trim()
+  const body = profileContentText(profile)
   if (body === "") return ""
   return `${PROFILE_PROMPT_OPEN}${body}${PROFILE_PROMPT_CLOSE}`
 }

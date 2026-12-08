@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { appSources } from "./app-source.ts"
+import { appSources, composerHintText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -127,26 +127,48 @@ test("Shift+Enter is not mistaken for the send chord", () => {
   assert.deepEqual(sandbox.sent, ["send"], "only the bare Enter sends")
 })
 
-test("the composer wires the key handler and both hint lines name the chord", () => {
+test("the composer wires the key handler and the hint names the chord", () => {
   assert.match(
     appJs,
     /els\.input\.addEventListener\("keydown", composerKey\)/,
     "the textarea's key handler must be the tested one",
   )
-  assert.match(appJs, /Enter 发送/, "app.js must tell the user the send chord")
+  assert.match(html, /Enter 发送/, "index.html must tell the user the send chord")
   assert.equal(
-    appJs.includes("Shift+Enter 发送 · Enter 换行"),
+    html.includes("Shift+Enter 发送 · Enter 换行"),
     false,
     "the old ordering still claims the shifted chord sends",
   )
   assert.equal(
-    appJs.includes("Enter 发送 · Shift+Enter 换行"),
+    html.includes("Enter 发送 · Shift+Enter 换行"),
     true,
-    "app.js must name Enter as the send chord and Shift+Enter as the newline",
+    "index.html must name Enter as the send chord and Shift+Enter as the newline",
   )
   assert.match(
     html,
     /composer-hint[^>]*>Enter 发送 · Shift\+Enter 换行/,
     "the static hint in index.html must match",
   )
+})
+
+test("index.html is the footnote's only source, so the runtime cannot shadow it", () => {
+  assert.doesNotMatch(
+    functionSource("updateComposer"),
+    /els\.hint/,
+    "updateComposer must leave the footnote text to index.html",
+  )
+  const hint = composerHintText()
+  assert.equal(
+    `${appJs}\n${html}`.split(hint).length - 1,
+    1,
+    `the footnote text lives in index.html alone, a module repeats it: ${hint}`,
+  )
+})
+
+test("the footnote names the files the composer takes, not the old images-only chant", () => {
+  const hint = composerHintText()
+  assert.match(hint, /图片/, `the footnote must name images: ${hint}`)
+  assert.match(hint, /文件/, `the composer takes files too, the footnote must say so: ${hint}`)
+  assert.doesNotMatch(hint, /粘图|拖图|选图/, `the footnote still chants the images-only gestures: ${hint}`)
+  assert.ok(hint.length <= 48, `the footnote is one nowrap line under the box, keep it short: ${hint}`)
 })
