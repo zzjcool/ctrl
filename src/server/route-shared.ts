@@ -56,6 +56,7 @@ export interface AppContext {
   attachments: ImageAttachments
   tools: ToolSpec[]
   toolsForTurn?: () => ToolSpec[]
+  codemodeStore?: Map<string, unknown>
   allowedHosts?: readonly string[]
   auth?: AuthManager
   stopSettingsPump?: () => void

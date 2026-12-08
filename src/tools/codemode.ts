@@ -1,11 +1,13 @@
 import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode"
 import type {
+  CodemodeDeclaredGlobal,
   CodemodeDeclaredTool,
   CodemodeHostCall,
   CodemodeOutcome,
   CodemodeOutputItem,
   CodemodeResult,
   CodemodeRun,
+  CodemodeStoreWrites,
   CodemodeWasmModule,
 } from "@earendil-works/pi-codemode"
 import { DEFAULT_SCRIPT_CALLABLE_TOOLS, executeTool, isScriptCallable, toolExposure } from "../engine/tools.ts"
@@ -24,6 +26,19 @@ export const CODEMODE_MAX_TOOL_CALLS = 200
 export const CODEMODE_MAX_CONCURRENT_CALLS = 8
 
 export const CODEMODE_MAX_REPORTED_FAILURES = 6
+
+export const CODEMODE_MAX_OUTPUT_CHARS = 1_048_576
+
+export const CODEMODE_MAX_OUTPUT_ITEMS = 10_000
+
+export const CODEMODE_MIN_SCRIPT_TIMEOUT_MS = 1_000
+
+export const CODEMODE_SEARCH_LIMIT = 8
+
+const CODEMODE_GLOBALS: CodemodeDeclaredGlobal[] = [
+  { name: "searchTools", spread: true },
+  { name: "describeTool", spread: true },
+]
 
 export const CODEMODE_ERROR_CHARS = 200
 
@@ -50,7 +65,10 @@ const DESCRIPTION_HEAD =
   "Inside the snippet: tools.<name>(args) runs a read-only tool and resolves to its text output; " +
   "text(value) adds a line to the answer, console.* comes back too, and a returned value comes back when nothing was printed. " +
   "The snippet's inputs are the read-only tools listed below, plus text(), console.* and a top-level return. " +
-  "Intermediate tool results never reach you; only the snippet's own output does."
+  "Intermediate tool results never reach you; only the snippet's own output does." +
+  " ALL_TOOLS lists every callable tool; await searchTools(query, { limit }) ranks them and await describeTool(name) returns one tool's schema." +
+  " store(key, value) and load(key) carry small JSON between the snippets of this agent." +
+  " An optional first line // @options: {\"max_output_tokens\": N, \"timeout_ms\": N} bounds the answer and the deadline."
 
 let wasmCache: Promise<CodemodeWasmModule> | undefined
 
@@ -79,11 +97,13 @@ export function applyCodemodeMode(tools: ToolSpec[], mode: CodemodeMode): ToolSp
 export interface CreateCodemodeToolOptions {
   tools: ToolSpec[]
   timeoutMs?: number
+  store?: Map<string, unknown>
 }
 
 export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
   const callable = scriptCallableTools(opts.tools)
   const timeoutMs = positiveInteger(opts.timeoutMs, CODEMODE_SCRIPT_TIMEOUT_MS)
+  const store = opts.store ?? new Map<string, unknown>()
   return {
     name: CODEMODE_TOOL_NAME,
     timeoutMs: timeoutMs + TIMEOUT_GRACE_MS,
@@ -96,7 +116,8 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
           type: "string",
           description:
             "Async JavaScript function body. Read-only tools are on tools.<name>(args); text() adds to the answer; " +
-            "top-level await works; the snippet's inputs are the tools listed below.",
+            "top-level await works; the snippet's inputs are the tools listed below, plus ALL_TOOLS, searchTools, describeTool, store and load. " +
+            "An optional first line // @options: {\"max_output_tokens\": N, \"timeout_ms\": N} bounds the answer and the deadline.",
         },
       },
       required: ["code"],
@@ -105,7 +126,13 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
     async execute(args, ctx) {
       const code = typeof args.code === "string" ? args.code : ""
       if (code.trim() === "") return { ok: false, output: "codemode requires a code string" }
-      return runSnippet({ code, callable, ctx, timeoutMs })
+      let options: SnippetOptions
+      try {
+        options = parseSnippetOptions(code, timeoutMs, ctx.maxOutputChars)
+      } catch (error) {
+        return { ok: false, output: error instanceof Error ? error.message : String(error) }
+      }
+      return runSnippet({ ...options, callable, ctx, store })
     },
   }
 }
@@ -134,15 +161,52 @@ function summarize(description: string): string {
   return `${oneLine.slice(0, TOOL_SUMMARY_CHARS).trimEnd()}...`
 }
 
-interface RunSnippetOptions {
+interface SnippetOptions {
   code: string
+  timeoutMs: number
+  maxOutputChars: number
+}
+
+interface RunSnippetOptions extends SnippetOptions {
   callable: ToolSpec[]
   ctx: ToolContext
-  timeoutMs: number
+  store: Map<string, unknown>
+}
+
+function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: number): SnippetOptions {
+  const marker = "// @options:"
+  const first = code.split("\n", 1)[0] ?? ""
+  if (!first.includes(marker)) {
+    if (code.includes(marker)) throw new Error(`the ${marker} line must be the first line of the snippet`)
+    return { code, timeoutMs, maxOutputChars }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(first.slice(first.indexOf(marker) + marker.length))
+  } catch {
+    throw new Error(`the ${marker} line must hold one JSON object`)
+  }
+  const record = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
+  const requestedTimeout = numberOf(record.timeout_ms)
+  const requestedTokens = numberOf(record.max_output_tokens)
+  const ceiling = Math.min(maxOutputChars, CODEMODE_MAX_OUTPUT_CHARS)
+  return {
+    code,
+    timeoutMs: requestedTimeout === undefined ? timeoutMs : clamp(requestedTimeout, CODEMODE_MIN_SCRIPT_TIMEOUT_MS, timeoutMs),
+    maxOutputChars: requestedTokens === undefined ? ceiling : clamp(requestedTokens * 4, 1_000, ceiling),
+  }
+}
+
+function numberOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(Math.floor(value), min), max)
 }
 
 async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
-  const { callable, ctx, timeoutMs } = opts
+  const { callable, ctx, timeoutMs, store } = opts
   const abort = new AbortController()
   ctx.setCleanup?.(() => abort.abort())
   let sandbox: InlineCodemodeSandbox | undefined
@@ -168,6 +232,8 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
       startedAt: Date.now(),
       seed: 1,
       tools: callable.map(declareTool),
+      globals: CODEMODE_GLOBALS,
+      store: Object.fromEntries(store),
       timeoutMs,
       signal: abort.signal,
       onCall(call: CodemodeHostCall) {
@@ -177,7 +243,11 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
           abort.abort()
           return
         }
-        const work = limit(() => answer(run, seq, call, callable, nestedContext, warnings, records))
+        const work = limit(() =>
+          call.target === "global"
+            ? answerGlobal(run, seq, call, callable)
+            : answer(run, seq, call, callable, nestedContext, warnings, records),
+        )
         const tracked: Promise<void> = work.then(
           () => {
             pending.delete(tracked)
@@ -191,7 +261,8 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
     })
     const result = await run.result
     await Promise.allSettled([...pending])
-    return renderResult(result, overflow, warnings, records)
+    if (result.ok) applyStoreWrites(store, result.storeWrites)
+    return renderResult(result, overflow, warnings, records, opts.maxOutputChars)
   } finally {
     await sandbox?.close().catch(() => {})
   }
@@ -239,6 +310,54 @@ async function answer(
   }
 }
 
+function applyStoreWrites(store: Map<string, unknown>, writes: CodemodeStoreWrites): void {
+  for (const [key, value] of Object.entries(writes.set)) store.set(key, value)
+  for (const key of writes.delete) store.delete(key)
+}
+
+async function answerGlobal(run: CodemodeRun, seq: number, call: CodemodeHostCall, callable: ToolSpec[]): Promise<void> {
+  const outcome = globalOutcome(call, callable)
+  try {
+    run.deliver(seq, Date.now(), call.id, outcome)
+  } catch {
+    return
+  }
+}
+
+function globalOutcome(call: CodemodeHostCall, callable: ToolSpec[]): CodemodeOutcome {
+  const args = Array.isArray(call.args) ? call.args : [call.args]
+  if (call.name === "searchTools") {
+    const query = typeof args[0] === "string" ? args[0] : ""
+    const options = args[1] !== null && typeof args[1] === "object" ? (args[1] as Record<string, unknown>) : {}
+    return { ok: true, value: searchCallable(callable, query, numberOf(options.limit) ?? CODEMODE_SEARCH_LIMIT) }
+  }
+  if (call.name === "describeTool") {
+    const name = typeof args[0] === "string" ? args[0] : ""
+    const tool = callable.find((candidate) => candidate.name === name)
+    return { ok: true, value: tool === undefined ? null : { name: tool.name, description: tool.description, parameters: tool.parameters } }
+  }
+  return { ok: false, message: `${call.name} is not a codemode global` }
+}
+
+function searchCallable(callable: ToolSpec[], query: string, limit: number): Array<{ name: string; description: string }> {
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token !== "")
+  return callable
+    .map((tool) => {
+      const name = tool.name.toLowerCase()
+      const body = `${name} ${tool.description.toLowerCase()}`
+      let score = 0
+      for (const token of tokens) {
+        if (name.includes(token)) score += 3
+        else if (body.includes(token)) score += 1
+      }
+      return { tool, score }
+    })
+    .filter((entry) => entry.score > 0 || tokens.length === 0)
+    .sort((left, right) => right.score - left.score || left.tool.name.localeCompare(right.tool.name))
+    .slice(0, Math.max(1, Math.floor(limit)))
+    .map((entry) => ({ name: entry.tool.name, description: entry.tool.description }))
+}
+
 async function callOutcome(
   call: CodemodeHostCall,
   callable: ToolSpec[],
@@ -268,11 +387,18 @@ function renderResult(
   overflow: boolean,
   warnings: string[] = [],
   records: NestedCallRecord[] = [],
+  maxOutputChars: number = CODEMODE_MAX_OUTPUT_CHARS,
 ): ToolResult {
+  if (result.output.length > CODEMODE_MAX_OUTPUT_ITEMS) {
+    return {
+      ok: false,
+      output: `the snippet produced ${result.output.length} output items, over the ${CODEMODE_MAX_OUTPUT_ITEMS} cap; print less`,
+    }
+  }
   const printed = renderOutput(result.output)
   const trailer = [callsTrailer(records), warningsTrailer(warnings)].filter((part) => part !== "").join("\n\n")
   if (result.ok) {
-    const body = printed !== "" ? printed : renderValue(result.value)
+    const body = shapeOutput(printed !== "" ? printed : renderValue(result.value), maxOutputChars)
     return {
       ok: true,
       output: trailer === "" ? body : `${body}\n\n${trailer}`,
@@ -282,7 +408,7 @@ function renderResult(
   const reason = overflow
     ? `the snippet was stopped after more than ${CODEMODE_MAX_TOOL_CALLS} tool calls`
     : `the snippet ${failureLabel(result)}: ${result.error.message}`
-  const body = printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}`
+  const body = shapeOutput(printed === "" ? reason : `${reason}\noutput before it stopped:\n${printed}`, maxOutputChars)
   return {
     ok: false,
     output: trailer === "" ? body : `${body}\n\n${trailer}`,
@@ -315,6 +441,13 @@ function warningsTrailer(warnings: string[]): string {
     `[codemode] ${warnings.length} tool result${warnings.length === 1 ? " was" : "s were"} truncated, so anything above may rest on partial data:\n` +
     lines.join("\n")
   )
+}
+
+function shapeOutput(text: string, max: number): string {
+  if (text.length <= max) return text
+  const head = Math.ceil(max / 2)
+  const tail = max - head
+  return `${text.slice(0, head)}\n…(${text.length - max} chars omitted; print less or keep it in store())\n${text.slice(text.length - tail)}`
 }
 
 function failureLabel(result: CodemodeResult): string {
