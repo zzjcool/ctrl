@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { viewableImage } from "../../src/media/images.ts"
@@ -28,6 +28,50 @@ function tempRoot(prefix: string): string {
   return dir
 }
 
+function within(target: string, root: string): boolean {
+  const base = path.resolve(root)
+  return target === base || target.startsWith(`${base}${path.sep}`)
+}
+
+function realOrResolved(root: string): string {
+  try {
+    return realpathSync(root)
+  } catch {
+    return path.resolve(root)
+  }
+}
+
+function outsideRoot(prefix: string, agentHome: string): string {
+  const forbidden = [realOrResolved("/tmp"), realOrResolved(agentHome)]
+  const candidates = ["/var/tmp", homedir(), "/dev/shm", path.dirname(process.cwd())]
+  const rejected: string[] = []
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) continue
+    const root = realOrResolved(candidate)
+    if (forbidden.some((blocked) => within(root, blocked))) {
+      rejected.push(`${root} (sits inside a view root)`)
+      continue
+    }
+    let dir: string
+    try {
+      dir = mkdtempSync(path.join(root, prefix))
+    } catch {
+      rejected.push(`${root} (cannot create a directory there)`)
+      continue
+    }
+    if (forbidden.some((blocked) => within(realOrResolved(dir), blocked))) {
+      rmSync(dir, { recursive: true, force: true })
+      rejected.push(`${root} (resolves into a view root)`)
+      continue
+    }
+    dirs.push(dir)
+    return dir
+  }
+  throw new Error(
+    `no usable directory outside ${forbidden.join(" and ")}: tried ${rejected.join(", ")} - this image containment test cannot be skipped`,
+  )
+}
+
 test("a real image under /tmp stays viewable even though the temp root resolves elsewhere", () => {
   const home = scratch("ctrl-media-link-home-")
   const picture = path.join(tempRoot("ctrl-media-real-"), "shot.png")
@@ -49,7 +93,7 @@ test("a symlink that points out of the view roots is refused", () => {
   assert.ok("error" in refused, "a link to /etc/hosts must not pass")
   assert.match(refused.error, /must live under/, "the refusal names the containment rule")
 
-  const outside = path.join(scratch("ctrl-media-link-outside-"), "outside.png")
+  const outside = path.join(outsideRoot("ctrl-media-link-outside-", home), "outside.png")
   writeFileSync(outside, PNG_1X1)
   const outward = path.join(root, "outward.png")
   symlinkSync(outside, outward)
