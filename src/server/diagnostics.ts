@@ -13,8 +13,8 @@ import { git, gitWorktreeList } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
 import type { LoopLagSnapshot } from "./loop-lag.ts"
-import { slowOpSnapshot } from "./slow-op.ts"
-import type { SlowOpSnapshot } from "./slow-op.ts"
+import { slowOpSnapshot } from "../shared/slow-op.ts"
+import type { SlowOpSnapshot } from "../shared/slow-op.ts"
 
 export const DIAGNOSTICS_DEFAULT_DAYS = 7
 

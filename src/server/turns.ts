@@ -1,6 +1,6 @@
 import { registerTask } from "./task-registry.ts"
-import { isTurnPhase, TURN_PHASES } from "./turn-phase.ts"
-import type { TurnPhase } from "./turn-phase.ts"
+import { isTurnPhase, TURN_PHASES } from "../shared/turn-phase.ts"
+import type { TurnPhase } from "../shared/turn-phase.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 import type { TurnUsage } from "../engine/turn-usage.ts"
 

@@ -9,7 +9,7 @@ import {
   writeMeta,
 } from "./db.ts"
 import { memoryArchiveWatermark } from "./events-archive.ts"
-import { timed } from "../server/slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 import { asInteger, asNumber, asString } from "./values.ts"
 
 export const DEFAULT_SEARCH_LIMIT = 8

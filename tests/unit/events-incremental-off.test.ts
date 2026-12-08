@@ -19,7 +19,7 @@ const {
   flushSlowOps,
   setSlowOpEnabled,
   setSlowOpSink,
-} = await import("../../src/server/slow-op.ts")
+} = await import("../../src/shared/slow-op.ts")
 import type { Session } from "../../src/engine/log.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
 

@@ -30,7 +30,7 @@ import type {
 import { zeroPromptTailNote } from "./types.ts"
 import { EventBodies, archivedAway, isLazyEvent, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
 import type { EventMetaRow } from "./event-rows.ts"
-import { timed } from "../server/slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 

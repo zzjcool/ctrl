@@ -14,7 +14,7 @@ import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS } from "./observe-types.ts"
 
 import { buildVerdict, checkupSinceByMetric } from "./observe-verdict.ts"
 import type { AppContext } from "./route-shared.ts"
-import { slowOpSnapshot } from "./slow-op.ts"
+import { slowOpSnapshot } from "../shared/slow-op.ts"
 
 export interface CollectObserveInput {
   ctx: AppContext

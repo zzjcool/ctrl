@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { timed } from "../server/slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 
 export const DEFAULT_PROPOSAL_LIMIT = 20
 
