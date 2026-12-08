@@ -3,8 +3,7 @@ import { closeWork, openWork, releaseRailWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
-import { ATTACHMENT_ACCEPT, attachmentBytes, attachmentMaxBytes, fileKind, rememberAttachment, splitImageMarkers } from "./images.js"
-import { createProgress, uploadAttachment } from "./upload.js"
+import { ATTACHMENT_ACCEPT, attachmentBytes, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
@@ -16,18 +15,19 @@ import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
 import { createProposalTimeline } from "./proposal-timeline.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
+import { buildPartial, claimOptimisticUser, clearPartial, dropOptimisticUser, enqueueMessage, flushQueue, insertOptimisticUser, optimisticUserRows, partialHold, partialText, renderQueue, requeueMessage, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
-import { createPartialHold } from "./partial-hold.js"
+import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, updateComposer, wireComposer } from "./composer.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
 import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
-import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
+import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
@@ -42,6 +42,17 @@ import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, on
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
+
+wireComposerQueue({
+  state,
+  els,
+  buildRow,
+  separator,
+  updateComposer,
+  autosize,
+  sendMessage,
+  stopWork,
+})
 
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
@@ -586,32 +597,6 @@ function appendEvents(events, options) {
   scheduleStickToBottom()
 }
 
-function claimOptimisticUser(event, record) {
-  const queue = Array.isArray(state.optimisticRows) ? state.optimisticRows : []
-  if (!queue.length) return false
-  const node = record && record.el
-  if (!node || !node.classList || !node.classList.contains("row-user")) return false
-  const data = event.data && typeof event.data === "object" ? event.data : {}
-  const entry = queue[0]
-  if (!entry || entry.text !== String(data.text ?? "")) return false
-  queue.shift()
-  if (entry.timer) window.clearTimeout(entry.timer)
-  const at = state.rows.indexOf(entry.record)
-  if (at >= 0) state.rows.splice(at, 1)
-  if (entry.record.el.parentNode !== els.rows) {
-    const sep = entry.sep
-    if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
-    return false
-  }
-  if (at >= 0) state.rows.splice(at, 0, record)
-  else state.rows.push(record)
-  els.rows.insertBefore(node, entry.record.el)
-  entry.record.el.remove()
-  invalidatePillAnchor()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return true
-}
 
 function prependEvents(events) {
   const records = []
@@ -648,181 +633,6 @@ function updateLoadEarlier() {
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }
 
-function queuedMessages() {
-  if (!Array.isArray(state.queued)) state.queued = []
-  return state.queued
-}
-
-function queueRow(text) {
-  const row = el("div", "queue-item")
-  row.appendChild(el("span", "queue-item-text", text))
-  const drop = el("button", "queue-item-drop")
-  drop.type = "button"
-  drop.title = "移出队列"
-  drop.setAttribute("aria-label", `移出队列：${text}`)
-  drop.innerHTML = iconMarkup("x")
-  drop.addEventListener("click", () => {
-    dequeueMessage(text)
-  })
-  row.appendChild(drop)
-  return row
-}
-
-let queueRenderSignature = ""
-
-function renderQueue() {
-  const items = queuedMessages()
-  if (els.queueBar) els.queueBar.hidden = items.length === 0
-  if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
-  const signature = items.join("\u0000")
-  if (!els.queueText || signature === queueRenderSignature) return
-  queueRenderSignature = signature
-  els.queueText.replaceChildren(...items.map(queueRow))
-}
-
-function enqueueMessage(text) {
-  if (!text) return
-  queuedMessages().push(text)
-  renderQueue()
-  updateComposer()
-}
-
-function requeueMessage(text) {
-  if (!text) return
-  queuedMessages().unshift(text)
-  renderQueue()
-  updateComposer()
-}
-
-function dequeueMessage(text) {
-  const items = queuedMessages()
-  const at = items.indexOf(text)
-  if (at < 0) return false
-  items.splice(at, 1)
-  renderQueue()
-  updateComposer()
-  return true
-}
-
-function clearQueue() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  items.splice(0, items.length)
-  renderQueue()
-  updateComposer()
-  return true
-}
-
-function restoreQueued() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  const text = items.join("\n")
-  clearQueue()
-  const draft = els.input.value
-  els.input.value = draft === "" ? text : `${draft}\n${text}`
-  autosize()
-  els.input.focus()
-  updateComposer()
-  return true
-}
-
-function flushQueue() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  if (state.turn && state.turn.running) return false
-  if (state.sending) return false
-  const text = items.shift()
-  renderQueue()
-  void sendMessage(text)
-  return true
-}
-
-function stopFromComposer() {
-  restoreQueued()
-  void stopWork()
-}
-
-function optimisticUserRows() {
-  if (!Array.isArray(state.optimisticRows)) state.optimisticRows = []
-  return state.optimisticRows
-}
-
-function insertOptimisticUser(text) {
-  if (!text || text.startsWith("[ctrl]")) return null
-  const record = buildRow({ type: "user_message", data: { text }, ts: new Date().toISOString() })
-  if (!record || !record.el) return null
-  record.el.classList.add("row-optimistic")
-  const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
-  const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)
-  if (sep) els.rows.appendChild(sep)
-  els.rows.appendChild(record.el)
-  state.rows.push(record)
-  const entry = { text, record, sep, timer: 0 }
-  optimisticUserRows().push(entry)
-  entry.timer = window.setTimeout(() => dropOptimisticUser(entry), OPTIMISTIC_USER_TTL_MS)
-  invalidatePillAnchor()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return entry
-}
-
-function dropOptimisticUser(entry) {
-  if (!entry) return false
-  const queue = optimisticUserRows()
-  const at = queue.indexOf(entry)
-  if (at < 0) return false
-  queue.splice(at, 1)
-  if (entry.timer) window.clearTimeout(entry.timer)
-  const rowAt = state.rows.indexOf(entry.record)
-  if (rowAt >= 0) state.rows.splice(rowAt, 1)
-  if (entry.record.el.parentNode === els.rows) entry.record.el.remove()
-  const sep = entry.sep
-  if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
-  invalidatePillAnchor()
-  updateJumpPill()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return true
-}
-
-function buildPartial() {
-  const row = el("div", "row row-agent row-partial")
-  const body = el("div", "row-body")
-  row.appendChild(body)
-  return { row, body }
-}
-
-function clearPartial(force) {
-  if (partialHold.text() !== "" && force !== true) return
-  partialHold.release()
-  revealReset()
-  if (!state.partialEl) return
-  state.partialEl.row.remove()
-  state.partialEl = null
-  invalidatePillAnchor()
-}
-
-function partialText() {
-  if (partialHold.text() !== "") return partialHold.text()
-  return streamingText()
-}
-
-const partialHold = createPartialHold({ text: () => partialText() || revealText, showAll: revealShowAll, key: () => (state.turn && state.turn.startedAt) || "" })
-
-function syncPartial() {
-  const text = partialText()
-  if (!text) {
-    clearPartial()
-    return
-  }
-  if (!state.partialEl) {
-    state.partialEl = buildPartial()
-    invalidatePillAnchor()
-  }
-  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
-  revealPush(text)
-  scheduleStickToBottom()
-}
 
 let lastAgentSnapshot = 0
 
@@ -1503,22 +1313,6 @@ document.addEventListener("keydown", (event) => {
 
 syncRailToggle()
 
-function inputMaxHeight(input) {
-  if (typeof getComputedStyle !== "function") return MAX_INPUT_HEIGHT
-  const cap = Number.parseFloat(getComputedStyle(input).maxHeight)
-  return Number.isFinite(cap) && cap > 0 ? cap : MAX_INPUT_HEIGHT
-}
-
-function autosize() {
-  const input = els.input
-  input.style.height = "auto"
-  const cap = inputMaxHeight(input)
-  const next = Math.min(input.scrollHeight || 0, cap)
-  input.style.height = `${next}px`
-  input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
-  composerShape.sync()
-}
-
 const narrowViewport = window.matchMedia("(max-width: 620px)")
 
 const composerShape = mountComposerShape(els, revealReducedMotion, { onToggle: scheduleStickToBottom })
@@ -1527,197 +1321,20 @@ narrowViewport.addEventListener("change", () => {
   updateComposer()
 })
 
-function updateComposer() {
-  const running = Boolean(state.turn && state.turn.running)
-  const label = running ? "排队" : "发送"
-  if (els.sendLabel) els.sendLabel.textContent = label
-  else els.send.textContent = label
-  setBusy(els.send, state.sending)
-  els.send.title = running ? "排队，这一轮结束就发出" : "发送（Enter）"
-  els.input.placeholder = running ? "说一句，排在这轮之后…" : "输入消息…"
-  if (els.queueBar) renderQueue()
-}
-
-function insertSnippet(snippet) {
-  const input = els.input
-  const start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length
-  const end = typeof input.selectionEnd === "number" ? input.selectionEnd : start
-  const head = input.value.slice(0, start)
-  const tail = input.value.slice(end)
-  const lead = head === "" || /[ \t\n]$/.test(head) ? "" : " "
-  const trail = tail === "" || /^[ \t\n]/.test(tail) ? "" : " "
-  input.value = `${head}${lead}${snippet}${trail}${tail}`
-  const caret = head.length + lead.length + snippet.length
-  if (typeof input.setSelectionRange === "function") input.setSelectionRange(caret, caret)
-  autosize()
-  input.focus()
-}
-
-function attachProgress() {
-  return createProgress({ box: els.composerProgress, bar: els.composerProgressBar, text: els.composerProgressText })
-}
-
-async function attachFiles(list) {
-  const files = Array.from(list || []).filter((file) => file && typeof file === "object")
-  if (files.length === 0) return
-  els.composer.classList.add("is-attaching")
-  const progress = attachProgress()
-  for (const file of files) {
-    const limit = attachmentMaxBytes(fileKind(file))
-    if (Number(file.size) > limit) {
-      toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，没有上传`)
-      continue
-    }
-    progress.begin(file.name)
-    try {
-      const saved = await uploadAttachment(file, progress.feed)
-      rememberAttachment(saved.path, saved.bytes)
-      insertSnippet(saved.kind === "image" ? `[image:${saved.path}]` : `[file:${saved.path}]`)
-    } catch (error) {
-      toast(`上传失败：${messageOf(error)}`)
-    } finally {
-      progress.end()
-    }
-  }
-  els.composer.classList.remove("is-attaching")
-}
-
-function pastedImages(data) {
-  const files = []
-  if (!data) return files
-  if (data.files && data.files.length) {
-    for (const file of data.files) files.push(file)
-    return files
-  }
-  if (data.items) {
-    for (const item of data.items) {
-      if (item && item.kind === "file") {
-        const file = item.getAsFile ? item.getAsFile() : null
-        if (file) files.push(file)
-      }
-    }
-  }
-  return files
-}
-
-function droppedImages(event) {
-  const data = event.dataTransfer
-  const files = []
-  if (!data || !data.files) return files
-  for (const file of data.files) {
-    if (file) files.push(file)
-  }
-  return files
-}
-
-async function sendMessage(queued) {
-  const fromInput = typeof queued !== "string"
-  const text = fromInput ? els.input.value.trim() : queued.trim()
-  if (!text || state.sending) return
-  if (state.turn && state.turn.running) {
-    if (!fromInput) {
-      requeueMessage(text)
-      return
-    }
-    enqueueMessage(text)
-    els.input.value = ""
-    autosize()
-    updateComposer()
-    return
-  }
-  state.sending = true
-  updateComposer()
-  state.stickToBottom = true
-  const optimistic = insertOptimisticUser(text)
-  try {
-    if (fromInput && els.input.value.trim() === text) {
-      els.input.value = ""
-      autosize()
-      updateComposer()
-    }
-    await api("/messages", { method: "POST", body: { text } })
-    state.turn = { running: true, startedAt: new Date().toISOString() }
-    state.optimisticUntil = Date.now() + 1500
-    state.stickToBottom = true
-    scheduleStickToBottom()
-    syncRunPanel()
-    updateComposer()
-    updateHead()
-    schedulePoll(0)
-  } catch (error) {
-    dropOptimisticUser(optimistic)
-    if (error && error.status === 409) {
-      enqueueMessage(text)
-      if (fromInput && els.input.value.trim() === text) {
-        els.input.value = ""
-        autosize()
-      }
-      state.turn = normalizeTurn({ ...(state.turn || {}), running: true })
-      state.optimisticUntil = Date.now() + 1500
-      syncRunPanel()
-      updateComposer()
-      schedulePoll(POLL_RUNNING_MS)
-    } else {
-      els.input.value = text
-      autosize()
-      updateComposer()
-      els.input.focus()
-      els.input.setSelectionRange(text.length, text.length)
-      toast(`发送失败：${messageOf(error)}`)
-    }
-  } finally {
-    state.sending = false
-    updateComposer()
-    flushQueue()
-  }
-}
-
-async function abortTurn() {
-  const data = await api("/abort", { method: "POST", body: {} })
-  return Boolean(data && data.aborted)
-}
-
-function jobStopPath(id) {
-  return `/jobs/${encodeURIComponent(id)}/stop`
-}
-
-async function stopRunningJob(id) {
-  if (!id) return false
-  const data = await apiRoot(jobStopPath(id), { method: "POST", body: {} })
-  if (data && data.stopped) toast(`已停掉 worker ${id}`)
-  return Boolean(data && data.stopped)
-}
-
-async function stopWorker(id) {
-  if (!id) return
-  try {
-    await stopRunningJob(id)
-    schedulePoll(0)
-  } catch (error) {
-    toast(`停止失败：${messageOf(error)}`)
-  }
-}
-
-async function stopWork() {
-  if (state.aborting) return
-  if (!(state.turn && state.turn.running)) {
-    toast("现在没有正在跑的一轮")
-    return
-  }
-  state.aborting = true
-  updateComposer()
-  try {
-    const stoppedTurn = await abortTurn()
-    if (!stoppedTurn) toast("现在没有正在跑的一轮")
-    schedulePoll(0)
-  } catch (error) {
-    toast(`停止失败：${messageOf(error)}`)
-    schedulePoll(POLL_RUNNING_MS)
-  } finally {
-    state.aborting = false
-    updateComposer()
-  }
-}
+wireComposer({
+  composerShape,
+  renderQueue,
+  requeueMessage,
+  enqueueMessage,
+  insertOptimisticUser,
+  dropOptimisticUser,
+  normalizeTurn,
+  schedulePoll,
+  scheduleStickToBottom,
+  syncRunPanel,
+  updateHead,
+  flushQueue,
+})
 
 let pollTimer = 0
 
@@ -1790,13 +1407,6 @@ function submitComposer(event) {
   void sendMessage()
 }
 
-function composerKey(event) {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
-  if (event.metaKey || event.ctrlKey || event.altKey) return
-  event.preventDefault()
-  void sendMessage()
-}
-
 function wireFocusLists(activateFocus) {
   for (const list of [els.focusList, els.focusWait]) {
     if (!list) continue
@@ -1823,7 +1433,17 @@ function bind() {
 
   renderAutonomy()
   renderAuth()
+  wireComposerEvents()
+  wireRailEvents()
+  wireFocusEvents()
+  wireMemoryEvents()
+  wireProposalEvents()
+  wireTimelineEvents()
+  wireShellEvents()
+  wirePromptButtons()
+}
 
+function wireComposerEvents() {
   els.composer.addEventListener("submit", submitComposer)
 
   els.stopButton.addEventListener("click", () => {
@@ -1875,11 +1495,9 @@ function bind() {
     void attachFiles(files)
   })
   els.input.addEventListener("keydown", composerKey)
+}
 
-  els.loadBtn.addEventListener("click", () => {
-    void loadEarlier()
-  })
-
+function wireRailEvents() {
   els.sideClose.addEventListener("click", () => {
     setPanelOpen(false)
   })
@@ -1893,7 +1511,9 @@ function bind() {
   els.panelBackdrop.addEventListener("click", () => {
     setPanelOpen(false)
   })
+}
 
+function wireFocusEvents() {
   els.focusForm.addEventListener("submit", submitFocusForm)
   els.focusInput.addEventListener("keydown", noteFocusComposition)
   els.focusInput.addEventListener("keyup", focusFieldKey)
@@ -1919,7 +1539,9 @@ function bind() {
     if (!row || !row.dataset.id) return
     void stopWorker(row.dataset.id)
   })
+}
 
+function wireMemoryEvents() {
   els.memoryBtn.addEventListener("click", () => {
     openDrawer()
   })
@@ -1954,7 +1576,9 @@ function bind() {
   })
 
   wireMemoryDrawer({ refreshMemories, refreshPanel })
+}
 
+function wireProposalEvents() {
   const openProposalFrom = (target) => {
     if (!(target instanceof Element)) return
     const row = target.closest("li.proposal-item")
@@ -1980,14 +1604,6 @@ function bind() {
     setProposalView("timeline")
   })
 
-  els.autonomyToggle?.addEventListener("click", () => {
-    void toggleAutonomy()
-  })
-
-  els.authForm?.addEventListener("submit", (event) => {
-    void submitAuth(event)
-  })
-
   els.proposalList.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return
     event.preventDefault()
@@ -2008,6 +1624,12 @@ function bind() {
 
   els.proposalDiscard.addEventListener("click", () => {
     void discardProposal(state.proposalDetailId)
+  })
+}
+
+function wireTimelineEvents() {
+  els.loadBtn.addEventListener("click", () => {
+    void loadEarlier()
   })
 
   document.addEventListener("keydown", (event) => {
@@ -2042,17 +1664,19 @@ function bind() {
     if (selection) return
     toggleJobTask(card, true)
   })
+}
+
+function wireShellEvents() {
+  els.autonomyToggle?.addEventListener("click", () => {
+    void toggleAutonomy()
+  })
+
+  els.authForm?.addEventListener("submit", (event) => {
+    void submitAuth(event)
+  })
 
   window.addEventListener("resize", onViewportResize, { passive: true })
   watchViewportSize()
-
-  for (const button of document.querySelectorAll(".prompt")) {
-    button.addEventListener("click", () => {
-      els.input.value = button.dataset.prompt || button.textContent || ""
-      autosize()
-      els.input.focus()
-    })
-  }
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) revealStop()
@@ -2067,6 +1691,16 @@ function bind() {
   els.updateInstall?.addEventListener("click", () => {
     void installUpdate()
   })
+}
+
+function wirePromptButtons() {
+  for (const button of document.querySelectorAll(".prompt")) {
+    button.addEventListener("click", () => {
+      els.input.value = button.dataset.prompt || button.textContent || ""
+      autosize()
+      els.input.focus()
+    })
+  }
 }
 
 function openSettingsPage() {

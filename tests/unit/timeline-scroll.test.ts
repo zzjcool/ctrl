@@ -20,7 +20,7 @@ function constantOf(name: string): string {
 
 const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
 const setBootingSource = moduleSlice("scroll.js", "function setBooting", "\nexport function wireScroll")
-const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const appendSource = `${sliceFrom("function appendEvents", "function prependEvents")}\n${sliceFrom("function claimOptimisticUser(", "function buildPartial()")}`
 const tailSource = sliceFrom("async function loadTail", "async function loadEarlier")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")

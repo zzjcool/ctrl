@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { proseArrive } from "../../src/web/public/arrival.js"
-import { webDir, webModuleSource } from "./app-source.ts"
+import { appSources, webDir } from "./app-source.ts"
 
-const appJs = webModuleSource("app.js")
+const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
@@ -25,7 +25,7 @@ function sliceModule(source: string, marker: string, until: string): string {
 }
 
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
-const syncPartialSource = sliceFrom("function syncPartial()", "let lastAgentSnapshot = 0")
+const syncPartialSource = sliceFrom("function syncPartial()", "\nexport {")
 const clearPartialSource = sliceFrom("function clearPartial(", "function partialText")
 const visibilitySource = sliceFrom('document.addEventListener("visibilitychange"', 'window.addEventListener("focus"')
 
