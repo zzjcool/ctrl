@@ -30,32 +30,99 @@ type PreviewRendererHost = {
   }
 }
 
+type DroppedUrl = {
+  kind: "link" | "image"
+  url: string
+  reason: string
+}
+
 const NAME_SUFFIX = /\.(?:html?|md|markdown)$/i
 
 const NAME_BODY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 
-const markdownParser = new Marked({
-  gfm: true,
-  breaks: true,
-  renderer: {
-    html(this: PreviewRendererHost, token: PreviewToken): string {
-      const text = escapeHtml(String(token.text ?? ""))
-      if (token.block !== true) return text
-      return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+const SAFE_URL_PREFIXES = ["http://", "https://"] as const
+
+const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$/
+
+const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
+
+function checkUrl(url: string): { href: string } | { reason: string } {
+  const candidate = url.trim()
+  const lower = candidate.toLowerCase()
+  if (!SAFE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return { reason: "only http and https are opened, so its markdown text is shown instead" }
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
+    return { reason: "it is not a well-formed absolute URL, so its markdown text is shown instead" }
+  }
+  if (!HOST_SHAPE.test(parsed.hostname)) {
+    return { reason: "its host name is malformed, so its markdown text is shown instead" }
+  }
+  return { href: candidate }
+}
+
+function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
+  const dropped: DroppedUrl[] = []
+  const parser = new Marked({
+    gfm: true,
+    breaks: true,
+    renderer: {
+      html(this: PreviewRendererHost, token: PreviewToken): string {
+        const text = escapeHtml(String(token.text ?? ""))
+        if (token.block !== true) return text
+        return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+      },
+      link(this: PreviewRendererHost, token: PreviewToken): string {
+        const href = String(token.href ?? "")
+        const checked = checkUrl(href)
+        if ("reason" in checked) {
+          dropped.push({ kind: "link", url: href, reason: checked.reason })
+          return escapeHtml(String(token.raw ?? ""))
+        }
+        const label = this.parser.parseInline(token.tokens ?? [])
+        return `<a href="${escapeHtml(checked.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      },
+      image(this: PreviewRendererHost, token: PreviewToken): string {
+        const src = String(token.href ?? "")
+        const checked = checkUrl(src)
+        if ("reason" in checked) {
+          dropped.push({ kind: "image", url: src, reason: checked.reason })
+          return escapeHtml(String(token.raw ?? ""))
+        }
+        return `<img src="${escapeHtml(checked.href)}" alt="${escapeHtml(String(token.text ?? ""))}">`
+      },
     },
-    link(this: PreviewRendererHost, token: PreviewToken): string {
-      const href = String(token.href ?? "")
-      if (!isSafeUrl(href)) return escapeHtml(String(token.raw ?? ""))
-      const label = this.parser.parseInline(token.tokens ?? [])
-      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    },
-    image(this: PreviewRendererHost, token: PreviewToken): string {
-      const src = String(token.href ?? "")
-      if (!isSafeUrl(src)) return escapeHtml(String(token.raw ?? ""))
-      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(String(token.text ?? ""))}">`
-    },
-  },
-})
+  })
+  return { html: String(parser.parse(text)).trim(), dropped }
+}
+
+function warningsOf(dropped: DroppedUrl[]): string[] {
+  return dropped.map((entry) => `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`)
+}
+
+function relativeHtmlRefs(html: string): string[] {
+  const found: string[] = []
+  for (const match of html.matchAll(HTML_REF)) {
+    const value = (match[1] ?? match[2] ?? "").trim()
+    if (value === "" || ABSOLUTE_REF.test(value)) continue
+    found.push(value)
+  }
+  return found
+}
+
+function unresolvedRef(ref: string): string {
+  return `relative html reference ${JSON.stringify(ref)} will not resolve: the page stands alone in the preview directory`
+}
+
+function withWarnings(result: ToolResult, warnings: string[]): ToolResult {
+  if (warnings.length === 0) return result
+  return { ...result, warnings }
+}
 
 const MARKDOWN_STYLE = [
   ":root{color-scheme:light dark}",
@@ -113,11 +180,6 @@ export interface PreviewToolOptions {
 
 export function previewDirOf(agentHome: string): string {
   return path.resolve(agentHome, "..", "..", PREVIEW_TOOL_DIR)
-}
-
-function isSafeUrl(url: string): boolean {
-  const candidate = url.toLowerCase()
-  return candidate.startsWith("http://") || candidate.startsWith("https://")
 }
 
 function escapeHtml(text: string): string {
@@ -264,7 +326,9 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
         baseName = `preview-${stampOf((opts.now ?? (() => new Date()))())}`
       }
       const name = `${baseName}.html`
-      const body = format === "md" ? markdownPage(baseName, String(markdownParser.parse(text)).trim()) : text
+      const rendered = format === "md" ? renderMarkdown(text) : null
+      const body = rendered === null ? text : markdownPage(baseName, rendered.html)
+      const warnings = rendered === null ? relativeHtmlRefs(text).map(unresolvedRef) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
         return refused(`the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit`)
@@ -276,10 +340,13 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
         try {
           opts.onShow(`/${name}`)
         } catch {
-          return { ok: true, output }
+          return withWarnings(
+            { ok: true, output: `${output} but the interface did not take the open request` },
+            [...warnings, `the interface did not take the open request for /${name}`],
+          )
         }
       }
-      return { ok: true, output }
+      return withWarnings({ ok: true, output }, warnings)
     },
   }
 }
