@@ -128,3 +128,12 @@ test("a symlink that stays inside the temp root still works, and a dangling targ
   assert.ok("error" in missing, "a dangling link is not an image")
   assert.match(missing.error, /no such file/)
 })
+
+test("a missing path below a linked temp root resolves through its deepest existing ancestor", () => {
+  const home = scratch("ctrl-media-link-home-")
+  const root = tempRoot("ctrl-media-link-deep-")
+  const deep = path.join(root, "no-such-dir", "deeper.png")
+  const missing = viewableImage(deep, home)
+  assert.ok("error" in missing, "a path below a directory that does not exist is not an image")
+  assert.match(missing.error, /no such file/, "it is inside the view root, so it is missing rather than refused")
+})
