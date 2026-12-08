@@ -9,7 +9,7 @@ const webDir = path.join(repoRoot, "src/web/public")
 const read = (name: string): string =>
   readFileSync(path.join(webDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
 
-const SHEETS = ["ui.css", "work.css", "styles.css"] as const
+const SHEETS = ["ui.css", "work.css", "styles.css", "memory.css"] as const
 
 type Site = { sheet: string; selector: string; value: string; line: number }
 
@@ -218,18 +218,32 @@ const REGISTRY: Row[] = [
   },
   {
     sheet: "styles.css",
-    selector: '@media (hover: hover) .memory-del, .worker-stop, .focus-jobs-count',
+    selector: '@media (hover: hover) .worker-stop, .focus-jobs-count',
     value: "0",
     kind: "hidden",
     why: "a secondary action waits for a real pointer and is also revealed by focus, never by text",
   },
   {
+    sheet: "memory.css",
+    selector: '@media (hover: hover) .memory-del',
+    value: "0",
+    kind: "hidden",
+    why: "the delete action on a memory row waits for a real pointer and is also revealed by focus, never by text",
+  },
+  {
     sheet: "styles.css",
     selector:
-      '@media (hover: hover) .memory-item:hover .memory-del, .memory-item:focus-within .memory-del, .worker-item:hover .worker-stop, .worker-item:focus-within .worker-stop, .focus-item:hover .focus-jobs-count, .focus-item:focus-within .focus-jobs-count, .focus-jobs-count.is-empty',
+      '@media (hover: hover) .worker-item:hover .worker-stop, .worker-item:focus-within .worker-stop, .focus-item:hover .focus-jobs-count, .focus-item:focus-within .focus-jobs-count, .focus-jobs-count.is-empty',
     value: "1",
     kind: "hidden",
     why: "the revealed half of those actions, which is the state a button is read and pressed in",
+  },
+  {
+    sheet: "memory.css",
+    selector: '@media (hover: hover) .memory-item:hover .memory-del, .memory-item:focus-within .memory-del',
+    value: "1",
+    kind: "hidden",
+    why: "the revealed half of the memory row delete, which is the state that button is read and pressed in",
   },
   {
     sheet: "styles.css",
