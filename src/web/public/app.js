@@ -1214,6 +1214,14 @@ async function loadProposalDetail(id) {
   return true
 }
 
+let proposalDrawerOverlay = null
+
+function proposalDrawer() {
+  if (proposalDrawerOverlay !== null) return proposalDrawerOverlay
+  proposalDrawerOverlay = createOverlay({ surface: () => els.proposalDrawer })
+  return proposalDrawerOverlay
+}
+
 function openProposalDrawer(id) {
   if (!id) return
   if (state.drawerOpen) closeDrawer()
@@ -1227,7 +1235,7 @@ function openProposalDrawer(id) {
   state.proposalView = "detail"
   proposalViewSelected("detail")
   stopHealthWatch()
-  els.proposalDrawer.hidden = false
+  proposalDrawer().open()
   renderProposalDrawer()
   void loadProposalDetail(id)
 }
@@ -1245,7 +1253,7 @@ function openTimelineDrawer() {
   state.rollbackArmed = ""
   proposalViewSelected("timeline")
   stopHealthWatch()
-  els.proposalDrawer.hidden = false
+  proposalDrawer().open()
   renderProposalDrawer()
   void loadTimeline()
 }
@@ -1406,7 +1414,7 @@ function closeProposalDrawer() {
   state.rollbackArmed = ""
   proposalViewSelected("detail")
   stopHealthWatch()
-  els.proposalDrawer.hidden = true
+  proposalDrawer().close()
 }
 
 let healthTimer = 0
@@ -1531,9 +1539,24 @@ async function discardProposal(id) {
   }
 }
 
+let memoryDrawerOverlay = null
+
+function memoryDrawer() {
+  if (memoryDrawerOverlay !== null) return memoryDrawerOverlay
+  memoryDrawerOverlay = createOverlay({
+    surface: () => els.drawer,
+    returnFocusTo: () => els.memoryBtn,
+    onClose: () => {
+      state.drawerOpen = false
+    },
+  })
+  return memoryDrawerOverlay
+}
+
 function openDrawer() {
-  state.drawerOpen = true
-  els.drawer.hidden = false
+  const overlay = memoryDrawer()
+  overlay.open()
+  state.drawerOpen = overlay.isOpen()
   els.drawerQuery.value = state.drawerQuery
   void refreshMemories()
   void refreshMemoryProposals()
@@ -1541,8 +1564,8 @@ function openDrawer() {
 }
 
 function closeDrawer() {
+  memoryDrawer().close()
   state.drawerOpen = false
-  els.drawer.hidden = true
 }
 
 let panelRailOverlay = null
@@ -2586,6 +2609,10 @@ export const __testOnly = {
   fillJobCall,
   setPanelOpen,
   closeInnermostLayer,
+  openDrawer,
+  closeDrawer,
+  openProposalDrawer,
+  closeProposalDrawer,
   renderAuth,
   authState: state.auth,
   railHidden,
