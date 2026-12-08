@@ -399,6 +399,14 @@ exactly one lockup paints per theme.
    `font-variant-numeric: tabular-nums` so counts do not jitter.
 4. Titles are heavier and darker than body. Body is lighter in weight and in color. Never the
    reverse.
+5. A text control is `--text-body` (16px) at every width — `input`, `textarea`, `select`,
+   `[contenteditable]`, whatever class it carries. iOS Safari zooms the whole viewport when a
+   focused control's `font-size` is under 16px, so a 14px field is not a smaller field on a phone:
+   it is a page that has to be dragged sideways to see what the user is typing into. That is
+   platform behaviour, not a taste, so no palette, breakpoint or tighter fit buys it back. The
+   floor is declared once for the bare element; a class may only move away from it upward, and
+   never inline — an inline `font-size` outranks the floor and hides from
+   `tests/unit/mobile-input-zoom.test.ts`, which fails the build on either.
 
 ## 4. Radius
 
