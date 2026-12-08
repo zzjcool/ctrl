@@ -7,6 +7,7 @@ export const BUS_TOPICS = [
   "focus.update",
   "proposal.update",
   "events.append",
+  "preview.show",
 ] as const
 
 export type BusTopic = (typeof BUS_TOPICS)[number]

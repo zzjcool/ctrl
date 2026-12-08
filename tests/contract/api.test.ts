@@ -719,7 +719,7 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered twenty-one tools with dev mode off and twenty-four once it is on", async () => {
+test("the model is offered twenty-two tools with dev mode off and twenty-five once it is on", async () => {
   const shared = [
     "delegate",
     "focus_set",
@@ -736,6 +736,7 @@ test("the model is offered twenty-one tools with dev mode off and twenty-four on
     "search_context",
     "recall",
     "view_image",
+    "preview",
     "read",
     "grep",
     "find",
@@ -754,7 +755,7 @@ test("the model is offered twenty-one tools with dev mode off and twenty-four on
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 21)
+  assert.equal(offNames.length, 22)
   assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
@@ -767,7 +768,7 @@ test("the model is offered twenty-one tools with dev mode off and twenty-four on
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 24)
+  assert.equal(names.length, 25)
   assert.deepEqual(names.slice().sort(), [...shared, "apply_proposal", "reverify_proposal", "self_edit"].sort())
 
   const reset = await api("POST", "/api/dev-mode", { devMode: false })
