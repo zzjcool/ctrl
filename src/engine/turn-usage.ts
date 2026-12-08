@@ -12,6 +12,8 @@ export interface TurnMeter {
 
 const LIVE_EMIT_MS = 250
 
+const MIN_GENERATING_SPAN_MS = 50
+
 const DEFAULT_CHARS_PER_TOKEN = 3
 
 const MIN_CHARS_PER_TOKEN = 1
@@ -53,7 +55,7 @@ export function createTurnMeter(clock: () => number = monotonicNow): TurnMeter {
       stepChars = 0
       if (start === undefined) return snapshot()
       const span = clock() - start
-      if (!Number.isFinite(span) || span <= 0) return snapshot()
+      if (!Number.isFinite(span) || span < MIN_GENERATING_SPAN_MS) return snapshot()
       const tokens = Math.max(0, Math.round(tokensOf(usage)))
       outputTokens += tokens
       generatingMs += span
