@@ -44,6 +44,10 @@ const SAFE_URL_PREFIXES = ["http://", "https://"] as const
 
 const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$/
 
+const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
+
 function checkUrl(url: string): { href: string } | { reason: string } {
   const candidate = url.trim()
   const lower = candidate.toLowerCase()
@@ -99,6 +103,20 @@ function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
 
 function warningsOf(dropped: DroppedUrl[]): string[] {
   return dropped.map((entry) => `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`)
+}
+
+function relativeHtmlRefs(html: string): string[] {
+  const found: string[] = []
+  for (const match of html.matchAll(HTML_REF)) {
+    const value = (match[1] ?? match[2] ?? "").trim()
+    if (value === "" || ABSOLUTE_REF.test(value)) continue
+    found.push(value)
+  }
+  return found
+}
+
+function unresolvedRef(ref: string): string {
+  return `relative html reference ${JSON.stringify(ref)} will not resolve: the page stands alone in the preview directory`
 }
 
 function withWarnings(result: ToolResult, warnings: string[]): ToolResult {
@@ -310,7 +328,7 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       const name = `${baseName}.html`
       const rendered = format === "md" ? renderMarkdown(text) : null
       const body = rendered === null ? text : markdownPage(baseName, rendered.html)
-      const warnings = rendered === null ? [] : warningsOf(rendered.dropped)
+      const warnings = rendered === null ? relativeHtmlRefs(text).map(unresolvedRef) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
         return refused(`the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit`)

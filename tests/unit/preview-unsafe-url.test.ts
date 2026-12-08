@@ -104,10 +104,49 @@ test("legal links and images produce no warnings at all", async () => {
   assert.equal(html.includes('<img src="https://example.com/c.png"'), true)
 })
 
-test("an html body is written as-is and produces no warnings", async () => {
+test("an html body is written as-is and keeps absolute references quiet", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute(
+    {
+      content: '<p><img src="data:image/png;base64,AAA" data-src="./x.png"><a href="https://example.com">x</a></p>',
+      format: "html",
+      name: "raw",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.equal("warnings" in result, false)
+  assert.equal(page(previewDir, "raw").includes('data-src="./x.png"'), true)
+})
+
+test("a relative html reference is reported and the page is still written", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute(
+    {
+      content: '<img src="./shot.png"><a href="appendix.md">a</a><script src="./app.js"></script>',
+      format: "html",
+      name: "rels",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.warnings, [
+    'relative html reference "./shot.png" will not resolve: the page stands alone in the preview directory',
+    'relative html reference "appendix.md" will not resolve: the page stands alone in the preview directory',
+    'relative html reference "./app.js" will not resolve: the page stands alone in the preview directory',
+  ])
+  assert.equal(existsSync(path.join(previewDir, "rels.html")), true)
+})
+
+test("html refs that resolve elsewhere stay quiet", async () => {
   const { cwd, tool } = setup()
   const result = await tool.execute(
-    { content: '<p><a href="./x.md">x</a></p>', format: "html", name: "raw" },
+    {
+      content:
+        '<img src="blob:https://x/y"><img src="data:image/gif;base64,R0"><a href="/api/preview?path=a.html">a</a><a href="#top">t</a><a href="//cdn.example.com/x.js">c</a>',
+      format: "html",
+      name: "quiet-refs",
+    },
     context(cwd),
   )
   assert.equal(result.ok, true)
