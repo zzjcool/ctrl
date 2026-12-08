@@ -21,13 +21,13 @@ import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
+import { buildPartial, claimOptimisticUser, clearPartial, dropOptimisticUser, enqueueMessage, flushQueue, insertOptimisticUser, optimisticUserRows, partialHold, partialText, renderQueue, requeueMessage, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
-import { createPartialHold } from "./partial-hold.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
 import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
-import { REVEAL_RATE_WINDOW_MS, revealText, revealSealBoot, revealReducedMotion, revealStop, revealReset, revealShowAll, revealFlush, revealResume, revealPush } from "./reveal.js"
+import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, LONG_REQUEST_MS, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
@@ -42,6 +42,17 @@ import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, on
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
+
+wireComposerQueue({
+  state,
+  els,
+  buildRow,
+  separator,
+  updateComposer,
+  autosize,
+  sendMessage,
+  stopWork,
+})
 
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
@@ -586,32 +597,6 @@ function appendEvents(events, options) {
   scheduleStickToBottom()
 }
 
-function claimOptimisticUser(event, record) {
-  const queue = Array.isArray(state.optimisticRows) ? state.optimisticRows : []
-  if (!queue.length) return false
-  const node = record && record.el
-  if (!node || !node.classList || !node.classList.contains("row-user")) return false
-  const data = event.data && typeof event.data === "object" ? event.data : {}
-  const entry = queue[0]
-  if (!entry || entry.text !== String(data.text ?? "")) return false
-  queue.shift()
-  if (entry.timer) window.clearTimeout(entry.timer)
-  const at = state.rows.indexOf(entry.record)
-  if (at >= 0) state.rows.splice(at, 1)
-  if (entry.record.el.parentNode !== els.rows) {
-    const sep = entry.sep
-    if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
-    return false
-  }
-  if (at >= 0) state.rows.splice(at, 0, record)
-  else state.rows.push(record)
-  els.rows.insertBefore(node, entry.record.el)
-  entry.record.el.remove()
-  invalidatePillAnchor()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return true
-}
 
 function prependEvents(events) {
   const records = []
@@ -648,181 +633,6 @@ function updateLoadEarlier() {
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }
 
-function queuedMessages() {
-  if (!Array.isArray(state.queued)) state.queued = []
-  return state.queued
-}
-
-function queueRow(text) {
-  const row = el("div", "queue-item")
-  row.appendChild(el("span", "queue-item-text", text))
-  const drop = el("button", "queue-item-drop")
-  drop.type = "button"
-  drop.title = "移出队列"
-  drop.setAttribute("aria-label", `移出队列：${text}`)
-  drop.innerHTML = iconMarkup("x")
-  drop.addEventListener("click", () => {
-    dequeueMessage(text)
-  })
-  row.appendChild(drop)
-  return row
-}
-
-let queueRenderSignature = ""
-
-function renderQueue() {
-  const items = queuedMessages()
-  if (els.queueBar) els.queueBar.hidden = items.length === 0
-  if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
-  const signature = items.join("\u0000")
-  if (!els.queueText || signature === queueRenderSignature) return
-  queueRenderSignature = signature
-  els.queueText.replaceChildren(...items.map(queueRow))
-}
-
-function enqueueMessage(text) {
-  if (!text) return
-  queuedMessages().push(text)
-  renderQueue()
-  updateComposer()
-}
-
-function requeueMessage(text) {
-  if (!text) return
-  queuedMessages().unshift(text)
-  renderQueue()
-  updateComposer()
-}
-
-function dequeueMessage(text) {
-  const items = queuedMessages()
-  const at = items.indexOf(text)
-  if (at < 0) return false
-  items.splice(at, 1)
-  renderQueue()
-  updateComposer()
-  return true
-}
-
-function clearQueue() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  items.splice(0, items.length)
-  renderQueue()
-  updateComposer()
-  return true
-}
-
-function restoreQueued() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  const text = items.join("\n")
-  clearQueue()
-  const draft = els.input.value
-  els.input.value = draft === "" ? text : `${draft}\n${text}`
-  autosize()
-  els.input.focus()
-  updateComposer()
-  return true
-}
-
-function flushQueue() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  if (state.turn && state.turn.running) return false
-  if (state.sending) return false
-  const text = items.shift()
-  renderQueue()
-  void sendMessage(text)
-  return true
-}
-
-function stopFromComposer() {
-  restoreQueued()
-  void stopWork()
-}
-
-function optimisticUserRows() {
-  if (!Array.isArray(state.optimisticRows)) state.optimisticRows = []
-  return state.optimisticRows
-}
-
-function insertOptimisticUser(text) {
-  if (!text || text.startsWith("[ctrl]")) return null
-  const record = buildRow({ type: "user_message", data: { text }, ts: new Date().toISOString() })
-  if (!record || !record.el) return null
-  record.el.classList.add("row-optimistic")
-  const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
-  const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)
-  if (sep) els.rows.appendChild(sep)
-  els.rows.appendChild(record.el)
-  state.rows.push(record)
-  const entry = { text, record, sep, timer: 0 }
-  optimisticUserRows().push(entry)
-  entry.timer = window.setTimeout(() => dropOptimisticUser(entry), OPTIMISTIC_USER_TTL_MS)
-  invalidatePillAnchor()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return entry
-}
-
-function dropOptimisticUser(entry) {
-  if (!entry) return false
-  const queue = optimisticUserRows()
-  const at = queue.indexOf(entry)
-  if (at < 0) return false
-  queue.splice(at, 1)
-  if (entry.timer) window.clearTimeout(entry.timer)
-  const rowAt = state.rows.indexOf(entry.record)
-  if (rowAt >= 0) state.rows.splice(rowAt, 1)
-  if (entry.record.el.parentNode === els.rows) entry.record.el.remove()
-  const sep = entry.sep
-  if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
-  invalidatePillAnchor()
-  updateJumpPill()
-  scheduleTaskMeasure()
-  scheduleStickToBottom()
-  return true
-}
-
-function buildPartial() {
-  const row = el("div", "row row-agent row-partial")
-  const body = el("div", "row-body")
-  row.appendChild(body)
-  return { row, body }
-}
-
-function clearPartial(force) {
-  if (partialHold.text() !== "" && force !== true) return
-  partialHold.release()
-  revealReset()
-  if (!state.partialEl) return
-  state.partialEl.row.remove()
-  state.partialEl = null
-  invalidatePillAnchor()
-}
-
-function partialText() {
-  if (partialHold.text() !== "") return partialHold.text()
-  return streamingText()
-}
-
-const partialHold = createPartialHold({ text: () => partialText() || revealText, showAll: revealShowAll, key: () => (state.turn && state.turn.startedAt) || "" })
-
-function syncPartial() {
-  const text = partialText()
-  if (!text) {
-    clearPartial()
-    return
-  }
-  if (!state.partialEl) {
-    state.partialEl = buildPartial()
-    invalidatePillAnchor()
-  }
-  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
-  revealPush(text)
-  scheduleStickToBottom()
-}
 
 let lastAgentSnapshot = 0
 
