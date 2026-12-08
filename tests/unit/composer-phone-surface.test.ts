@@ -134,12 +134,16 @@ test("the phone composer is one flat surface, stated in one rule", () => {
     ["box-shadow", "none"],
     ["backdrop-filter", "none"],
     ["-webkit-backdrop-filter", "none"],
-    ["transition", "none"],
   ]
   for (const [property, expected] of flat) {
     const value = declarationValue(phoneBox, property)
     assert.equal(value, expected, `phone .composer-box must declare ${property}: ${expected} — a field with no elevation keeps no elevated affordance, got: ${phoneBox.join(" | ")}`)
   }
+  assert.equal(
+    declarationValue(phoneBox, "transition"),
+    undefined,
+    `a flat surface is not a still one: the phone box keeps the base transition and may not switch every transition off, got: ${phoneBox.join(" | ")}`,
+  )
 })
 
 test("the phone composer's corner drops with the card instead of outliving it", () => {
@@ -181,5 +185,6 @@ test("nothing inside the 900px block hands the composer its card back", () => {
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {
   assert.match(design, /The composer is 24 \(`--radius-lg`\) above 900px, not 40\./)
   assert.match(design, /Below 900px the composer is 16 \(`--radius-md`\) instead\./)
-  assert.match(design, /The same rule drops the card\nwith the corner: no `box-shadow`, no `backdrop-filter`, and no `transition` either/)
+  assert.match(design, /The same rule drops the card\nwith the corner: no `box-shadow` and no `backdrop-filter`, because the two properties the box's/)
+  assert.match(design, /the unfold is not a transition at all but the box's own measured flight \(§8\.5\),\nso a flat fill is a reason not to float, never a reason to arrive in one step\./)
 })
