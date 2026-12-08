@@ -99,7 +99,7 @@ export async function handleProposalRoutes(
   if (action === "discard") {
     const proposal = await guard(() => ctx.selfEdit.discard(id))
     try {
-      syncFocusOnClosed(ctx.memory.handle(), proposal.id, "discarded", proposal.summary ?? proposal.error ?? "")
+      syncFocusOnClosed(ctx.memory.handle(), proposal.id, "discarded", "")
     } catch (error) {
       console.error(`could not sync focus for discarded proposal ${proposal.id}: ${errorMessage(error)}`)
     }
