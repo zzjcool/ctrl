@@ -23,7 +23,7 @@ import {
 import type { FocusRowInput } from "./focus-row.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
-import { timed } from "../server/slow-op.ts"
+import { timed } from "../shared/slow-op.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
 import { isRecord } from "./events.ts"

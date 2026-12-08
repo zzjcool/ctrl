@@ -60,7 +60,7 @@ import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
-import { beginSlow } from "./slow-op.ts"
+import { beginSlow } from "../shared/slow-op.ts"
 
 const processStartedAt = Date.now()
 

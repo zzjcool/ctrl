@@ -18,7 +18,7 @@ import {
   flushSlowOps,
   setSlowOpEnabled,
   setSlowOpSink,
-} from "../../src/server/slow-op.ts"
+} from "../../src/shared/slow-op.ts"
 
 const dirs: string[] = []
 

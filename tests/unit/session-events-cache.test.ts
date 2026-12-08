@@ -35,7 +35,7 @@ import {
   flushSlowOps,
   setSlowOpEnabled,
   setSlowOpSink,
-} from "../../src/server/slow-op.ts"
+} from "../../src/shared/slow-op.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
 
 const LOG_ID = "main"

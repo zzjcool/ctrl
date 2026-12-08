@@ -12,7 +12,7 @@ import {
   setSlowOpEnabled,
   setSlowOpSink,
   timed,
-} from "../../src/server/slow-op.ts"
+} from "../../src/shared/slow-op.ts"
 
 let lines: string[] = []
 
