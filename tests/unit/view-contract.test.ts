@@ -7,6 +7,7 @@ import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { closeStore, createSession, makeUserMessage } from "../../src/engine/log.ts"
 import { __resetAgentSessionCacheForTests, agentEvents } from "../../src/server/agent-routes.ts"
+import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const LOG_ID = "main"
@@ -22,7 +23,7 @@ function source(relative: string): string {
 }
 
 function clientViews(): string[] {
-  return [...source("src/web/public/app.js").matchAll(/[?&]view=([a-z]+)/g)].map((match) => match[1] ?? "")
+  return [...appSources().matchAll(/[?&]view=([a-z]+)/g)].map((match) => match[1] ?? "")
 }
 
 function serverView(): string | undefined {
