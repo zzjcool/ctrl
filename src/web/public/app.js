@@ -14,8 +14,9 @@ import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
+import { createProposalTimeline } from "./proposal-timeline.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, HEALTH_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, TIMELINE_API, ROLLBACK_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES, PROPOSAL_RESTART_MS, PROPOSAL_HEALTH_MAX_TRIES } from "./constants.js"
+import { API_ROOT, API, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, MAX_INPUT_HEIGHT, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { el, sleep, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton } from "./boot-skeleton.js"
@@ -1159,7 +1160,7 @@ function renderProposalDrawer() {
   const timeline = state.proposalView === "timeline"
   els.proposalTitle.textContent = timeline ? "进化时间线" : proposal ? `提案 ${proposal.id}` : "提案"
   if (timeline) {
-    renderTimeline()
+    proposalTimeline.renderTimeline()
     return
   }
   renderProposalBody(proposal)
@@ -1202,7 +1203,7 @@ function openProposalDrawer(id) {
   state.proposalNote = ""
   state.proposalView = "detail"
   proposalViewSelected("detail")
-  stopHealthWatch()
+  proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
   renderProposalDrawer()
   void loadProposalDetail(id)
@@ -1220,10 +1221,10 @@ function openTimelineDrawer() {
   state.proposalView = "timeline"
   state.rollbackArmed = ""
   proposalViewSelected("timeline")
-  stopHealthWatch()
+  proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
   renderProposalDrawer()
-  void loadTimeline()
+  void proposalTimeline.loadTimeline()
 }
 
 function proposalViewSelected(view) {
@@ -1240,134 +1241,11 @@ function setProposalView(view) {
   proposalViewSelected(view)
   if (view === "timeline") {
     renderProposalDrawer()
-    void loadTimeline()
+    void proposalTimeline.loadTimeline()
     return
   }
   renderProposalDrawer()
   if (state.proposalDetailId) void loadProposalDetail(state.proposalDetailId)
-}
-
-async function loadTimeline() {
-  if (state.timelineBusy) return
-  state.timelineBusy = true
-  state.timelineError = ""
-  renderTimeline()
-  try {
-    state.timeline = await request(TIMELINE_API)
-    state.timelineLoaded = true
-  } catch (error) {
-    state.timelineError = messageOf(error)
-  } finally {
-    state.timelineBusy = false
-    renderTimeline()
-  }
-}
-
-function timelineSummary() {
-  const timeline = state.timeline
-  const box = el("div", "timeline-head")
-  const line = (key, value) => {
-    const row = el("div")
-    row.append(el("span", "timeline-key", key), el("span", "timeline-value", value))
-    return row
-  }
-  box.append(
-    line("head", String((timeline && timeline.head) || "—").slice(0, 12)),
-    line("known-good", String((timeline && timeline.knownGood) || "—").slice(0, 12)),
-    line("known-good-prev", String((timeline && timeline.knownGoodPrev) || "—").slice(0, 12)),
-  )
-  return box
-}
-
-function timelineCard(entry) {
-  const card = el("article", "timeline-card")
-  card.dataset.known = entry.checkpoint === true ? "true" : "false"
-  const reverted = Boolean(entry.audit && entry.audit.revertedAt)
-  const head = el("div", "timeline-card-head")
-  head.append(el("span", "timeline-sha", String(entry.sha || "").slice(0, 12)))
-  head.append(el("span", "timeline-badge", reverted ? "已回退" : entry.checkpoint === true ? "known-good" : "升级"))
-  card.appendChild(head)
-  card.appendChild(el("p", "timeline-subject", entry.subject || "（没有说明）"))
-  const meta = el("div", "timeline-meta")
-  if (entry.at) meta.appendChild(el("span", "", absoluteTime(entry.at)))
-  if (entry.proposalId) meta.appendChild(el("span", "", `提案 ${entry.proposalId}`))
-  if (entry.branch) meta.appendChild(el("span", "", entry.branch))
-  if (meta.childElementCount > 0) card.appendChild(meta)
-  if (entry.diffstat) card.appendChild(el("pre", "timeline-diffstat", String(entry.diffstat).trim()))
-  if (entry.tests) {
-    const tests = el("div", "timeline-tests")
-    for (const key of PROPOSAL_TEST_KEYS) {
-      const stateName = proposalTestState(entry.tests[key])
-      const chip = createChip({ label: `${key} ${proposalStateText(stateName)}`, state: stateName, className: "timeline-test" })
-      tests.appendChild(chip)
-    }
-    card.appendChild(tests)
-  }
-  if (entry.reviewResult) card.appendChild(el("p", "timeline-note", `reviewer: ${entry.reviewResult}`))
-  if (entry.checkpoint === true && !reverted) {
-    const armed = state.rollbackArmed === entry.sha
-    const button = el("button", "timeline-rollback", armed ? "确认回退" : "回退到此检查点")
-    button.type = "button"
-    button.dataset.armed = armed ? "true" : "false"
-    button.disabled = state.rollbackBusy
-    button.title = armed ? `再点一次，把服务回退到 ${String(entry.sha).slice(0, 12)} 并重启` : `把服务回退到 ${String(entry.sha).slice(0, 12)}`
-    button.addEventListener("click", () => {
-      void rollbackToCheckpoint(entry.sha)
-    })
-    card.appendChild(button)
-  }
-  return card
-}
-
-function renderTimeline() {
-  if (!els.proposalTimeline) return
-  els.proposalTimeline.textContent = ""
-  if (state.timeline) els.proposalTimeline.appendChild(timelineSummary())
-  if (state.rollbackNote) els.proposalTimeline.appendChild(el("p", "timeline-note", state.rollbackNote))
-  if (state.timelineBusy && !state.timeline) {
-    els.proposalTimeline.appendChild(el("p", "timeline-note", "加载中…"))
-    return
-  }
-  if (state.timelineError) {
-    const line = el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`)
-    line.setAttribute("role", "alert")
-    els.proposalTimeline.appendChild(line)
-    return
-  }
-  const timeline = state.timeline
-  if (!timeline || !Array.isArray(timeline.entries)) return
-  if (timeline.entries.length === 0) {
-    els.proposalTimeline.appendChild(el("p", "timeline-note", "还没有已知的升级记录"))
-    return
-  }
-  for (const entry of timeline.entries) els.proposalTimeline.appendChild(timelineCard(entry))
-}
-
-async function rollbackToCheckpoint(sha) {
-  const target = typeof sha === "string" ? sha : ""
-  if (target === "" || state.rollbackBusy) return
-  if (state.rollbackArmed !== target) {
-    state.rollbackArmed = target
-    state.rollbackNote = `再点一次确认回退到 ${target.slice(0, 12)}；会丢掉之后的合入`
-    renderTimeline()
-    return
-  }
-  state.rollbackBusy = true
-  state.rollbackNote = "正在回退…"
-  renderTimeline()
-  try {
-    const result = await request(ROLLBACK_API, { method: "POST", body: { sha: target } })
-    const landed = result && typeof result.sha === "string" ? result.sha : target
-    state.rollbackArmed = ""
-    state.rollbackNote = `已回退到 ${landed.slice(0, 12)}，服务正在重启`
-    toast("已回退，服务正在重启")
-  } catch (error) {
-    state.rollbackNote = `回退失败：${messageOf(error)}`
-  } finally {
-    state.rollbackBusy = false
-    state.timelineLoaded = false
-    renderTimeline()
-  }
 }
 
 function closeProposalDrawer() {
@@ -1381,59 +1259,20 @@ function closeProposalDrawer() {
   state.proposalView = "detail"
   state.rollbackArmed = ""
   proposalViewSelected("detail")
-  stopHealthWatch()
+  proposalTimeline.stopHealthWatch()
   proposalDrawer().close()
 }
 
-let healthTimer = 0
-
-function stopHealthWatch() {
-  window.clearTimeout(healthTimer)
-  healthTimer = 0
-}
-
-function scheduleHealthWatch(attempt) {
-  stopHealthWatch()
-  healthTimer = window.setTimeout(() => {
-    healthTimer = 0
-    void checkHealth(attempt)
-  }, PROPOSAL_RESTART_MS)
-}
-
-async function checkHealth(attempt) {
-  const id = state.proposalDetailId
-  let reachable = false
-  try {
-    const data = await request(HEALTH_API)
-    reachable = Boolean(data) && data.status !== "down"
-  } catch {
-    reachable = false
-  }
-  const wait = reachable ? await readRestartWait() : IDLE_RESTART_WAIT
-  if (!id || state.proposalApplyState !== "restarting") return
-  const tries = wait.pending ? 1 : attempt
-  if (wait.note) {
-    state.proposalNote = wait.note
-    syncProposalFoot()
-  }
-  if (reachable && tries > 1) {
-    state.proposalApplyState = "applied"
-    state.proposalNote = "已应用"
-    stopHealthWatch()
-    syncProposalFoot()
-    void refreshProposals()
-    if (state.proposalDrawerOpen && state.proposalDetailId === id) void loadProposalDetail(id)
-    return
-  }
-  if (tries >= PROPOSAL_HEALTH_MAX_TRIES) {
-    state.proposalApplyState = ""
-    state.proposalNote = "重启后一直没等到健康检查，刷新页面试试"
-    stopHealthWatch()
-    syncProposalFoot()
-    return
-  }
-  scheduleHealthWatch(tries + 1)
-}
+const proposalTimeline = createProposalTimeline({
+  proposalTestKeys: PROPOSAL_TEST_KEYS,
+  proposalTestState,
+  proposalStateText,
+  syncProposalFoot,
+  refreshProposals,
+  loadProposalDetail,
+  restartWait: () => readRestartWait(),
+  idleRestartWait: () => IDLE_RESTART_WAIT,
+})
 
 const IDLE_RESTART_WAIT = { pending: false, note: "" }
 
@@ -1471,7 +1310,7 @@ async function applyProposal(id) {
       void refreshProposals()
     } else {
       state.proposalApplyState = "restarting"
-      scheduleHealthWatch(1)
+      proposalTimeline.scheduleHealthWatch(1)
     }
   } catch (error) {
     state.proposalApplyState = ""
