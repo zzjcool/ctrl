@@ -12,6 +12,7 @@ export const MEMORY_TABLES: readonly string[] = [
   "dream_runs",
   "compaction_runs",
   "memory_ops",
+  "memory_proposals",
 ]
 
 export const PRESERVED_TABLES: readonly string[] = [
