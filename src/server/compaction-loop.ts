@@ -32,6 +32,7 @@ export interface CompactionLoopConfig {
 
 export function createCompactionLoop(options: CompactionLoopOptions): CompactionLoop {
   const log = options.log ?? ((line: string) => process.stderr.write(`ctrl: ${line}\n`))
+  let lastNotDue: string | undefined
   const tick = async (): Promise<void> => {
     if (options.enabled === false) return
     if (compactionInFlight()) return
@@ -51,9 +52,19 @@ export function createCompactionLoop(options: CompactionLoopOptions): Compaction
         ...(options.now === undefined ? {} : { now: options.now }),
       })
       if (!started.ok) {
-        if (started.kind !== "not-due") log(`compaction did not start: ${started.reason}`)
+        if (started.kind !== "not-due") {
+          lastNotDue = undefined
+          log(`compaction did not start: ${started.reason}`)
+          return
+        }
+        const notDue = `${started.gateReason}|${started.retryAt ?? ""}`
+        if (notDue !== lastNotDue) {
+          lastNotDue = notDue
+          log(`compaction did not start (${started.gateReason}): ${started.reason}`)
+        }
         return
       }
+      lastNotDue = undefined
       if (started.summary.stopped === "failed") {
         log(`compaction run ${started.summary.runId} failed: ${started.summary.error ?? "no reason recorded"}`)
       }

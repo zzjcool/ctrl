@@ -4,7 +4,7 @@ export const COMPACTION_COOLDOWN_MS = 15 * 60_000
 
 type CompactionTrigger = "auto" | "manual"
 
-type CompactionGateReason =
+export type CompactionGateReason =
   | "idle"
   | "stale"
   | "no-raw"
