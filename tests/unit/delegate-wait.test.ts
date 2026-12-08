@@ -105,7 +105,7 @@ test("wait: 0 still returns immediately with the started job id", async () => {
   assert.ok(wait < 400, `wait: 0 must return at once, waited ${wait}ms`)
 })
 
-test("a non-zero wait still awaits the job", async () => {
+test("a non-zero wait returns at once because the delegate budget is zero", async () => {
   const runner = makeRunner()
   const delegate = delegateTool(runner)
   let output = ""
@@ -114,11 +114,10 @@ test("a non-zero wait still awaits the job", async () => {
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
-  assert.ok(wait >= 800, `wait: 1200 must still block, waited ${wait}ms`)
-  assert.ok(wait < 5_000, `wait: 1200 must not outlive its own budget, waited ${wait}ms`)
+  assert.ok(wait < 400, `wait: 1200 must not block under the zero budget, waited ${wait}ms`)
 })
 
-test("a large explicit wait is clamped to the delegate budget instead of ignored", async () => {
+test("a large explicit wait is clamped to the zero delegate budget instead of ignored", async () => {
   seedSettings({ jobStatusMaxWaitMs: 1_500 })
   const runner = makeRunner()
   const delegate = delegateTool(runner)
@@ -128,8 +127,20 @@ test("a large explicit wait is clamped to the delegate budget instead of ignored
   })
   liveJobs.push({ runner, id: jobIdOf(output) })
   assert.match(output, /started job /)
-  assert.ok(wait >= 1_100, `a large wait must still block up to the cap, waited ${wait}ms`)
-  assert.ok(wait < 6_000, `a large wait must stop at the cap, waited ${wait}ms`)
+  assert.ok(wait < 400, `a large wait must stop at the zero cap, waited ${wait}ms`)
+})
+
+test("an explicit wait of 15000 returns at once instead of blocking", async () => {
+  seedSettings({ jobStatusMaxWaitMs: 30_000 })
+  const runner = makeRunner()
+  const delegate = delegateTool(runner)
+  let output = ""
+  const wait = await timed(async () => {
+    output = (await delegate.execute({ task: "只读 sleepy", wait: 15_000 }, toolContext())).output
+  })
+  liveJobs.push({ runner, id: jobIdOf(output) })
+  assert.match(output, /started job /)
+  assert.ok(wait < 400, `wait: 15000 must be clamped to 0, waited ${wait}ms`)
 })
 
 test("the delegate description tracks the configured maxWorkers", () => {

@@ -34,7 +34,7 @@ import { beginSlow, timed } from "../server/slow-op.ts"
 import type { TurnPhase } from "../server/turn-phase.ts"
 import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { executeTool, toLlmTools } from "./tools.ts"
+import { executeTool, isDeclaredToModel, toLlmTools } from "./tools.ts"
 import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
@@ -762,7 +762,7 @@ function buildSdkTools(
   hooks: { onCall: () => void; note: (write: PendingLogWrite) => void; steer: (text: string) => void },
 ): ToolDefinition[] {
   return opts.tools
-    .filter((tool) => !tool.hidden)
+    .filter(isDeclaredToModel)
     .map((tool) => ({
       name: tool.name,
       label: tool.name,

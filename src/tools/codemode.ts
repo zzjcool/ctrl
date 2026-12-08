@@ -8,10 +8,10 @@ import type {
   CodemodeRun,
   CodemodeWasmModule,
 } from "@earendil-works/pi-codemode"
-import { executeTool } from "../engine/tools.ts"
+import { DEFAULT_SCRIPT_CALLABLE_TOOLS, executeTool, isScriptCallable, toolExposure } from "../engine/tools.ts"
 import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
 
-export const CODEMODE_TOOL_NAMES = ["read", "grep", "find", "ls", "read_file", "list_dir"]
+export const CODEMODE_TOOL_NAMES = DEFAULT_SCRIPT_CALLABLE_TOOLS
 
 export const CODEMODE_TOOL_NAME = "codemode"
 
@@ -20,6 +20,8 @@ export const CODEMODE_SCRIPT_TIMEOUT_MS = 60_000
 export const CODEMODE_MAX_WARNINGS = 6
 
 export const CODEMODE_MAX_TOOL_CALLS = 200
+
+export const CODEMODE_MAX_CONCURRENT_CALLS = 8
 
 export const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
 
@@ -54,7 +56,7 @@ export function codemodeWasm(): Promise<CodemodeWasmModule> {
 }
 
 export function scriptCallableTools(tools: ToolSpec[]): ToolSpec[] {
-  return tools.filter((tool) => CODEMODE_TOOL_NAMES.includes(tool.name))
+  return tools.filter(isScriptCallable)
 }
 
 export interface CreateCodemodeToolOptions {
@@ -92,11 +94,14 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
 }
 
 function renderCodemodeDescription(callable: ToolSpec[]): string {
-  if (callable.length === 0) {
-    return `${DESCRIPTION_HEAD} No read-only tool is wired into this turn right now, so only text() and console output come back.`
+  const listed = callable.filter((tool) => toolExposure(tool) !== "deferred")
+  const deferred = callable.length - listed.length
+  const tail = deferred === 0 ? "" : `\n${deferred} more tool(s) are callable but unlisted: read ALL_TOOLS for their names.`
+  if (listed.length === 0) {
+    return `${DESCRIPTION_HEAD} No read-only tool is wired into this turn right now, so only text() and console output come back.${tail}`
   }
-  const lines = callable.map((tool) => `- tools.${tool.name}(${argumentNames(tool)}): ${summarize(tool.description)}`)
-  return `${DESCRIPTION_HEAD}\nRead-only tools available to the snippet:\n${lines.join("\n")}`
+  const lines = listed.map((tool) => `- tools.${tool.name}(${argumentNames(tool)}): ${summarize(tool.description)}`)
+  return `${DESCRIPTION_HEAD}\nRead-only tools available to the snippet:\n${lines.join("\n")}${tail}`
 }
 
 function argumentNames(tool: ToolSpec): string {
@@ -139,7 +144,8 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
     let seq = 0
     let overflow = false
     const warnings: string[] = []
-    let chain: Promise<void> = Promise.resolve()
+    const pending = new Set<Promise<void>>()
+    const limit = createLimiter(CODEMODE_MAX_CONCURRENT_CALLS)
     const run: CodemodeRun = sandbox.start(opts.code, {
       startedAt: Date.now(),
       seed: 1,
@@ -153,13 +159,42 @@ async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
           abort.abort()
           return
         }
-        chain = chain.then(() => answer(run, seq, call, callable, nestedContext, warnings))
+        const work = limit(() => answer(run, seq, call, callable, nestedContext, warnings))
+        const tracked: Promise<void> = work.then(
+          () => {
+            pending.delete(tracked)
+          },
+          () => {
+            pending.delete(tracked)
+          },
+        )
+        pending.add(tracked)
       },
     })
     const result = await run.result
+    await Promise.allSettled([...pending])
     return renderResult(result, overflow, warnings)
   } finally {
     await sandbox?.close().catch(() => {})
+  }
+}
+
+function createLimiter(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let active = 0
+  const waiting: Array<() => void> = []
+  const release = (): void => {
+    active -= 1
+    const resume = waiting.shift()
+    if (resume !== undefined) resume()
+  }
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve))
+    active += 1
+    try {
+      return await work()
+    } finally {
+      release()
+    }
   }
 }
 

@@ -13,6 +13,7 @@ import {
   readJobLogRaw,
   readJobMeta,
   resolveJobSession,
+  waitForJob,
   writeJobMeta,
 } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
@@ -52,6 +53,14 @@ function nextId(): string {
 
 function toolContext(cwd: string): ToolContext {
   return { cwd, allowBash: false, timeoutMs: 30_000, maxOutputChars: 8_000 }
+}
+
+async function until(check: () => boolean, why: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!check() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.ok(check(), why)
 }
 
 async function writeMeta(home: string, id: string, patch: Partial<Parameters<typeof writeJobMeta>[1]> = {}): Promise<void> {
@@ -159,11 +168,13 @@ test("job_continue resumes the newest session of the original job and accounts i
 
   const reply = await tool.execute({ id: parentId, message: "继续修那个 bug", wait: 10_000 }, toolContext(home))
   assert.equal(reply.ok, true, reply.output)
-  assert.match(reply.output, /state: exited/)
+  assert.match(reply.output, /continued .* in the background/)
   assert.match(reply.output, new RegExp(`session: ${newest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
 
   const childId = listJobIds(home).find((id) => id !== parentId)
   assert.ok(childId, "the continuation must create its own job")
+  const settled = await waitForJob(home, childId, 10_000)
+  assert.equal(settled?.state, "exited", "the continuation exits on its own although job_continue no longer blocks")
   const child = readJobMeta(home, childId)
   assert.ok(child)
   assert.equal(child.continuedFrom, parentId)
@@ -187,8 +198,8 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.match(log, /--model parent-model/)
   assert.match(log, /--thinking high/)
   assert.doesNotMatch(log, /message_update/, "the continuation still runs through the log filter")
-  assert.ok(
-    exited.some((job) => job.id === childId && job.state === "exited"),
+  await until(
+    () => exited.some((job) => job.id === childId && job.state === "exited"),
     `the continuation still wakes onExit: ${JSON.stringify(exited.map((job) => job.id))}`,
   )
 
@@ -252,8 +263,8 @@ test("a chained continuation follows continuedFrom back to the session that exis
   assert.equal(reply.ok, true, reply.output)
   const childId = listJobIds(home).find((id) => readJobMeta(home, id)?.continuedFrom === middleId)
   assert.ok(childId)
-  const log = readJobLogRaw(home, childId)
-  assert.match(log, new RegExp(`--session ${rootSession.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  const sessionLine = new RegExp(`--session ${rootSession.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)
+  await until(() => sessionLine.test(readJobLogRaw(home, childId)), "the continuation must log the inherited session")
 })
 
 test("a continuation waits in the queue when every worker slot is busy", async () => {
