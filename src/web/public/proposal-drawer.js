@@ -106,6 +106,26 @@ function proposalLongText(className, text, emptyText) {
   return [el("pre", className, shown), fold.root]
 }
 
+const CLAMP_HINT_TEXT = "内容较长，可上下滚动"
+
+const CLAMP_HINT_CLASS = "proposal-cut clamp-hint"
+
+function addClampHint(node) {
+  if (!node || node.scrollHeight <= node.clientHeight + 1) return 0
+  if (!node.parentElement) return 0
+  node.parentElement.appendChild(el("p", CLAMP_HINT_CLASS, CLAMP_HINT_TEXT))
+  return 1
+}
+
+function markClampHints(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return 0
+  for (const node of root.querySelectorAll(".clamp-hint")) node.remove()
+  let added = 0
+  for (const node of root.querySelectorAll(".proposal-pre")) added += addClampHint(node)
+  for (const node of root.querySelectorAll(".proposal-diff")) added += addClampHint(node)
+  return added
+}
+
 function renderProposalBody(proposal) {
   els.proposalBody.replaceChildren()
   if (!proposal) {
@@ -141,6 +161,7 @@ function renderProposalBody(proposal) {
   diffBox.appendChild(el("h3", "proposal-sub", "diff"))
   diffBox.append(...proposalLongText("proposal-diff", state.proposalDiff, "（没有 diff）"))
   els.proposalBody.appendChild(diffBox)
+  markClampHints(els.proposalBody)
 }
 
 function syncProposalFoot() {
@@ -361,6 +382,7 @@ async function discardProposal(id) {
 
 export {
   proposalLongText,
+  markClampHints,
   syncProposalFoot,
   openProposalDrawer,
   openTimelineDrawer,
