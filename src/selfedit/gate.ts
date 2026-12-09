@@ -270,6 +270,7 @@ const NO_WAIT: GateWait = { waitedMs: 0, waitedForJobs: 0 }
 
 export interface SelfEditStartOptions {
   focusId?: string
+  sessionPath?: string
 }
 
 export interface SelfEditStart {
@@ -674,7 +675,6 @@ export class SelfEditGate {
     if (attribution.error !== undefined) return { ok: false, output: attribution.error }
     if (attribution.note !== undefined) this.warn(attribution.note)
     const focusId = attribution.focusId
-
     const timestamp = this.now()
     const allocated = await this.allocateProposalId(timestamp)
     if (allocated === undefined) {
@@ -690,10 +690,7 @@ export class SelfEditGate {
     let workerCwd: string = worktree ?? this.repoRoot
     if (!created.ok) {
       if (this.useWorktree && this.activeDevSlots().length > 0) {
-        return {
-          ok: false,
-          output: `could not create worktree for ${branch}: ${clip(created.stderr ?? "")} — refusing to fall back to the live repo while other self-edit slots are active`,
-        }
+        return { ok: false, output: `could not create worktree for ${branch}: ${clip(created.stderr ?? "")} — refusing to fall back to the live repo while other self-edit slots are active` }
       }
       const fallback = await gitCreateBranch(this.repoRoot, branch)
       if (!fallback.ok) return { ok: false, output: `could not create ${branch}: ${clip(fallback.stderr)}` }
@@ -725,6 +722,7 @@ export class SelfEditGate {
           cwd: workerCwd,
           role: "builder",
           ...(focusId === undefined ? {} : { focusId }),
+          ...(opts.sessionPath === undefined ? {} : { sessionPath: opts.sessionPath }),
         },
         workerCwd,
       )

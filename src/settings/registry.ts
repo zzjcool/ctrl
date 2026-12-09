@@ -725,6 +725,22 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "留空或写错（+08:00 这种偏移写法、或者系统里不存在的名字）都不会报错，会静默回落成机器时区，日桶照旧算出来，所以改完看一眼「今天」的日期对不对。" +
       "它不改动已写入 usage 表的历史行，只影响按自然日归桶和「今日」的起点；改完下一次读取就生效，不用重启。",
   },
+  {
+    key: "workerReworkContinue",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "enum",
+    options: ["on", "off"],
+    fallback: () => "on",
+    label: "返工续用原会话",
+    notes:
+      "scheduler 给同一条 focus 返工时，默认 on：接着上一个 worker 的 pi 会话继续做，不换上下文。" +
+      "on 的效果：这条 focus 上一个已经退出（成功、失败或被杀）的 worker 如果留下了会话，下一次派单会续用它——delegate 路径直接续做同一个 job 会话，self_edit 路径在新分支/新 worktree 上打开旧会话，于是模型还记着上一轮读过哪些文件、跑到哪一步、卡在哪里，返工不会从零重来；" +
+      "tier 1 review 打回后的返工也走同一条路：在同一个 branch 上续做，改完重新验证，不新开提案。" +
+      "找不到可续的会话（没写过 pi 日志、任务被归档、会话正被另一个 job 续做）时会退回今天的行为：全新 worktree、全新会话，原因写进 stderr。" +
+      "off 就是完全回到以前：每次派单都是全新会话，上下文清零。它每次派单时重新读，改完下一次 scheduler 派单就生效，不用重启。",
+  },
 ]
 
 const BY_KEY = new Map<string, SettingSpec>(SETTING_SPECS.map((spec) => [spec.key, spec]))

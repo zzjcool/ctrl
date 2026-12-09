@@ -12,6 +12,7 @@ import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jo
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
+import { continueSchedulerWorker, schedulerReworkSession } from "../jobs/rework.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
   countRunning,
@@ -404,13 +405,12 @@ export function createSchedulerDispatch(
     const gate = wiring.selfEdit
     if (gate === undefined) {
       warn(
-        `scheduler refused ${focusId}: the focus changes code and no self-edit gate is wired — ` +
-          "no worker is started, falling back to agent wake",
+        `scheduler refused ${focusId}: the focus changes code and no self-edit gate is wired — no worker is started, ` +
+          "falling back to agent wake",
       )
       return undefined
     }
-    const workspaceRepo = await repoRootOf(wiring.workspace)
-    const guardedRepo = await repoRootOf(gate.repoRoot)
+    const [workspaceRepo, guardedRepo] = [await repoRootOf(wiring.workspace), await repoRootOf(gate.repoRoot)]
     if (workspaceRepo === undefined || guardedRepo === undefined || workspaceRepo !== guardedRepo) {
       warn(
         `scheduler did not dispatch ${focusId} through self_edit: the workspace is ` +
@@ -420,24 +420,22 @@ export function createSchedulerDispatch(
       )
       return undefined
     }
-    const started = await gate.start(task, { focusId })
+    const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
+    const started = await gate.start(task, { focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) })
     if (!started.ok || started.jobId === undefined) {
       warn(`scheduler could not start a self-edit for ${focusId}: ${started.output}`)
       return undefined
     }
     const tag = jobFocusTag(wiring.agentHome, started.jobId)
-    const settlement =
-      "problem" in tag ? tag.problem : tag.focusId === focusId ? undefined : `it carries ${tag.focusId} instead`
+    const settlement = "problem" in tag ? tag.problem : tag.focusId === focusId ? undefined : `it carries ${tag.focusId} instead`
     if (settlement !== undefined) {
-      warn(
-        `scheduler self-edit ${started.jobId} does not carry ${focusId} in its job meta (${settlement}) — ` +
-          `this job will not settle that focus: ${focusId} stays in its current state`,
-      )
+      warn(`scheduler self-edit ${started.jobId} does not carry ${focusId} in its job meta (${settlement}) — this job will not settle that focus: ${focusId} stays in its current state`)
     }
     warn(
       `scheduler self-edit ${started.jobId} on ${focusId} runs in ${started.worktree ?? gate.repoRoot}` +
         (started.branch === undefined ? "" : ` (branch ${started.branch})`) +
-        " and lands as a proposal, never straight on main",
+        " and lands as a proposal, never straight on main" +
+        (rework === undefined ? "" : ` — it continues job ${rework.jobId} for ${focusId} on the same pi session`),
     )
     return started.jobId
   }
@@ -469,6 +467,8 @@ export function createSchedulerDispatch(
       }
     }
     try {
+      const continued = continueSchedulerWorker({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, task, runner: wiring.runner, warn })
+      if (continued !== undefined) return continued
       const isolation = await delegateInWorktree({
         agentHome: wiring.agentHome,
         cwd: wiring.workspace,
@@ -478,10 +478,7 @@ export function createSchedulerDispatch(
         ...(wiring.planWorktree === undefined ? {} : { planner: wiring.planWorktree }),
       })
       if (isDelegateRefusal(isolation)) {
-        warn(
-          `scheduler did not dispatch ${focusId}: ${isolation.refused} — ` +
-            "cwd is not isolated, falling back to agent wake",
-        )
+        warn(`scheduler did not dispatch ${focusId}: ${isolation.refused} — cwd is not isolated, falling back to agent wake`)
         return undefined
       }
       const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId }, wiring.workspace)
@@ -489,11 +486,7 @@ export function createSchedulerDispatch(
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
       }
-      for (const warning of recordDelegateRefs(wiring.agentHome, reply.id, {
-        worktree: isolation.worktree,
-        branch: isolation.branch,
-        repoRoot: isolation.root,
-      })) {
+      for (const warning of recordDelegateRefs(wiring.agentHome, reply.id, { worktree: isolation.worktree, branch: isolation.branch, repoRoot: isolation.root })) {
         warn(`scheduler ${warning}`)
       }
       warn(
