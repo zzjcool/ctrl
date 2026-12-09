@@ -451,7 +451,15 @@ still travelling reads as one shape smearing into another instead of a control t
 named itself. Above 900px that is 70ms of growth, 128ms of travel and 122ms of naming, 320ms in all.
 Folding back runs the same score in reverse: the label clears first (122ms), the controls travel home
 while the room they need is already there (128ms), and the box closes last (70ms), so the line never
-sits in a box that shrank out from under it.
+sits in a box that shrank out from under it. The band the field sits in wears that same frame, read
+the other way: it is pinned to its unfolded height for the whole wait, so the 40px it gives up cannot be
+spent at the top of a box that is still open. `align-content: end` puts the box's slack above the run
+panel, and a band that collapsed on its own would hand it exactly that slack — the panel and the field
+would drop 40px under a blank strip and then sit still while the box's top edge crawled down after
+them. Held on the box's own segment, the wait moves nothing inside the box, the folded band keeps its
+field and its toolbar on its own bottom edge so nothing drifts within it, and the 40px come back on the
+same 70ms the box closes on. Growing needs no such hold: it takes the box's first segment with no delay
+on it.
 
 The phone plays the same score with the segments it has: 56ms of growth and 102ms of travel, 158ms
 in all. At 620px and below the send control is its arrow alone (`styles.css`), so there is no label

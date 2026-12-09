@@ -212,7 +212,7 @@ test("the run panel is the composer box's first child, inside the box and in the
   const box = composerBox()
   const panel = box.indexOf('<div class="run-panel" id="run-panel" hidden>')
   assert.ok(panel > 0, "index.html ships the panel statically, so its DOM order is stable")
-  const line = box.indexOf('<div class="composer-line">')
+  const line = box.indexOf('class="composer-line"')
   assert.ok(line > panel, "the panel sits above the input row inside the same box")
   assert.equal(box.slice(0, panel).includes('class="run-panel"'), false, "the panel is the box's first child")
 

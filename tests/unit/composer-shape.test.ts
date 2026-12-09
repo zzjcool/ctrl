@@ -85,10 +85,12 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   const input = { value: "" }
   const expanded = () => form.classes.has("is-expanded")
   const box = node()
+  const line = node()
   const attach = node()
   const send = node()
-  for (const target of [box, attach, send]) target.expanded = expanded
+  for (const target of [box, line, attach, send]) target.expanded = expanded
   box.heightOf = (open) => (open ? 98 : 64)
+  line.heightOf = (open) => (open ? 84 : 50)
   attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 12 })
   send.boxOf = (open) => (open ? { left: 492, top: 50 } : { left: 508, top: 12 })
   let watcher: (() => void) | null = null
@@ -96,6 +98,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   const shape = createComposerShape({
     form,
     box,
+    line,
     attach,
     send,
     input,
@@ -112,7 +115,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     },
     onToggle: (next) => toggles.push(next),
   })
-  return { form, input, box, attach, send, shape, toggles, watcher: () => watcher }
+  return { form, input, box, line, attach, send, shape, toggles, watcher: () => watcher }
 }
 
 test("the composer is expanded by text, by an image dragged over it or being uploaded into it, and by nothing else", () => {
@@ -201,6 +204,87 @@ test("folding back sends the controls home first and closes the box last", () =>
   assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" }, "the line's own room is already there, so the controls move at once")
   assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" })
   assert.deepEqual(ui.box.flights[1]?.options, { duration: 70, easing: "ease", delay: 250, fill: "backwards" }, "the label clears first: 128 of travel plus 122 of naming before the box closes")
+})
+
+test("folding back closes the field band on the box's own segment, so the panel above it has no slack", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  ui.input.value = ""
+  ui.shape.sync()
+  const band = ui.line.flights[0]?.options
+  assert.ok(band !== undefined, "the band flies back with the box")
+  assert.equal(band.delay, MORPH.desk.travel + MORPH.desk.name, "the band waits out the same 128 of travel and 122 of naming the box waits out")
+  assert.equal(band.duration, MORPH.desk.box, "and closes on the box's own 70ms, not before it and not after it")
+  assert.deepEqual(band, ui.box.flights[1]?.options, "the two are one segment: a band on its own clock would be a second shape inside the first")
+})
+
+test("the band gives up exactly the height the box gives up, and only on the way back", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  assert.equal(ui.line.flights.length, 0, "growing is the box's first segment: the band is not pinned on the way out")
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.deepEqual(ui.line.flights[0]?.keyframes, [{ height: "84px" }, { height: "50px" }], "folding back starts from the height the band was resting at and gives back the pixels the box gives back")
+})
+
+test("the rows above the band keep their height, so pinning the band pins the box's own content", () => {
+  const ui = harness()
+  ui.shape.sync()
+  const folded = ui.shape.snapshot()
+  ui.input.value = "你"
+  ui.shape.sync()
+  const open = ui.shape.snapshot()
+  assert.notEqual(open.line, folded.line, "the band is what changes height, so pinning it is the whole job")
+  assert.equal(open.height - open.line, folded.height - folded.line, "the quiet rows above it are constant, which is why the band's flight and the box's flight are the same difference")
+})
+
+test("the band holds its first frame while it waits, like the box it sits in", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.equal(ui.line.flights[0]?.options.fill, "backwards", "folding back keeps the unfolded band for the whole 250ms wait, so align-content: end has no free space to stack above the panel")
+})
+
+test("the phone closes the band on its own 56ms, after its 102 of travel", () => {
+  const ui = harness({ desktop: false })
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  ui.input.value = ""
+  ui.shape.sync()
+  const band = ui.line.flights[0]?.options
+  assert.ok(band !== undefined)
+  assert.equal(band.delay, MORPH.phone.travel, "the phone has no label segment, so the band waits out the 102 of travel and no more")
+  assert.equal(band.duration, MORPH.phone.box, "and closes on the phone's 56, with the box")
+  assert.deepEqual(band, ui.box.flights[1]?.options)
+})
+
+test("a reader who asked for less motion gets the band in one step as well", () => {
+  const ui = harness({ reduced: true })
+  ui.shape.sync()
+  ui.input.value = "你"
+  ui.shape.sync()
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.deepEqual(ui.line.flights, [])
+})
+
+test("the band the shape measures is the one the page draws and the store hands over", () => {
+  const html = read("src/web/public/index.html")
+  const store = read("src/web/public/store.js")
+  const shape = read("src/web/public/composer-shape.js")
+  assert.match(html, /<div class="composer-line" id="composer-line">/, "index.html puts the id on the field band itself, not on a wrapper")
+  assert.match(store, /composerLine: document\.getElementById\("composer-line"\)/, "store.js resolves that band")
+  assert.match(shape, /line: els\.composerLine,/, "and the mount hands it to the shape")
+  assert.match(shape, /const line = deps\.line\.offsetHeight/, "which measures it beside the box it sits in")
+  assert.match(shape, /if \(!expandedNow\) fly\(deps\.line, heights\(before\.line, after\.line\), boxFlight\)/, "and pins it for the fold's wait only, on the segment the box closes on")
 })
 
 test("the box holds the frame it flies from while it waits out the segments ahead of it", () => {
@@ -347,7 +431,7 @@ test("a motion token that cannot be read falls back to a plain duration", () => 
   const form = { classes: new Set<string>(), classList: { contains: () => false, toggle: () => {} } }
   const box = node()
   const input = { value: "" }
-  const shape = createComposerShape({ form, box, attach: node(), send: node(), input, desktop: () => true, reducedMotion: () => false })
+  const shape = createComposerShape({ form, box, line: node(), attach: node(), send: node(), input, desktop: () => true, reducedMotion: () => false })
   shape.sync()
   input.value = "你"
   shape.sync()
@@ -412,7 +496,7 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
       return { finished: Promise.resolve(), cancel: () => {} }
     },
   })
-  const els = { composer: form, composerBox: fake(64), attach: fake(40), send: fake(40), input }
+  const els = { composer: form, composerBox: fake(64), composerLine: fake(40), attach: fake(40), send: fake(40), input }
   const globe = globalThis as { window?: unknown; getComputedStyle?: unknown; MutationObserver?: unknown }
   const before = { window: globe.window, getComputedStyle: globe.getComputedStyle, MutationObserver: globe.MutationObserver }
   globe.window = { matchMedia: () => ({ matches: true }) }
@@ -446,6 +530,9 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     input.value = ""
     shape.sync()
     assert.equal(classes.has("is-expanded"), false, "with nothing held and nothing dragged the mount folds it again")
+    assert.equal(flights.length, 7, "folding back adds the box, the two travel segments and the band")
+    assert.deepEqual(flights[6]?.keyframes, [{ height: "40px" }, { height: "40px" }], "the mount measures the band it was handed, not a second box")
+    assert.deepEqual(flights[6]?.options, flights[3]?.options, "and the band rides the box's segment, so the two close together")
     assert.deepEqual(calls, [false, true, false], "every toggle is reported")
     shape.release()
   } finally {

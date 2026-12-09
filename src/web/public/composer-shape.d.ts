@@ -16,6 +16,7 @@ export interface ShapeRect {
 
 export interface ShapeRest {
   height: number
+  line: number
   attach: ShapeRect
   send: ShapeRect
 }
@@ -35,6 +36,7 @@ export interface ShapeNode {
 export interface ComposerShapeDeps {
   form: { classList: { contains: (name: string) => boolean; toggle: (name: string, force: boolean) => void } }
   box: ShapeNode
+  line: ShapeNode
   attach: ShapeNode
   send: ShapeNode
   input: { value: string }
@@ -51,6 +53,7 @@ export function composerExpanded(input: { value: string }, dragging: boolean, at
 export interface ShapeEls {
   composer: ComposerShapeDeps["form"] & Record<string, unknown>
   composerBox: ShapeNode
+  composerLine: ShapeNode
   attach: ShapeNode
   send: ShapeNode
   input: { value: string }

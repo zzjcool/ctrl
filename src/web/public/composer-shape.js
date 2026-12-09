@@ -42,7 +42,9 @@ export function createComposerShape(deps) {
   }
 
   function measure() {
-    return { height: deps.box.offsetHeight, attach: rect(deps.attach), send: rect(deps.send) }
+    const height = deps.box.offsetHeight
+    const line = deps.line.offsetHeight
+    return { height, line, attach: rect(deps.attach), send: rect(deps.send) }
   }
 
   function play(before, expandedNow) {
@@ -53,21 +55,13 @@ export function createComposerShape(deps) {
     const nameMs = morphMs("name")
     const boxDelay = expandedNow ? 0 : travelMs + nameMs
     const travelDelay = expandedNow ? boxMs : 0
-    fly(
-      deps.box,
-      [{ height: `${before.height}px` }, { height: `${after.height}px` }],
-      { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay, fill: "backwards" },
-    )
-    fly(
-      deps.attach,
-      [{ transform: shift(before.attach, after.attach) }, { transform: "none" }],
-      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" },
-    )
-    fly(
-      deps.send,
-      [{ transform: shift(before.send, after.send) }, { transform: "none" }],
-      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" },
-    )
+    const boxFlight = { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay, fill: "backwards" }
+    const travelFlight = { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" }
+    fly(deps.box, heights(before.height, after.height), boxFlight)
+    for (const [node, from, to] of [[deps.attach, before.attach, after.attach], [deps.send, before.send, after.send]]) {
+      fly(node, [{ transform: shift(from, to) }, { transform: "none" }], travelFlight)
+    }
+    if (!expandedNow) fly(deps.line, heights(before.line, after.line), boxFlight)
   }
 
   function fly(node, keyframes, options) {
@@ -108,6 +102,7 @@ export function mountComposerShape(els, reducedMotion, hooks = {}) {
   const shape = createComposerShape({
     form: els.composer,
     box: els.composerBox,
+    line: els.composerLine,
     attach: els.attach,
     send: els.send,
     input: els.input,
@@ -142,6 +137,10 @@ function rect(node) {
 
 function shift(before, after) {
   return `translate(${Math.round(before.left - after.left)}px, ${Math.round(before.top - after.top)}px)`
+}
+
+function heights(from, to) {
+  return [{ height: `${from}px` }, { height: `${to}px` }]
 }
 
 function defaultTimers() {
