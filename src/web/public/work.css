@@ -1263,3 +1263,70 @@
   font-size: var(--text-micro);
   color: var(--fg-faint);
 }
+
+.job-drawer-continue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.job-drawer-continue[hidden] {
+  display: none;
+}
+
+.job-drawer-continue-label {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+.job-drawer-continue-input {
+  width: 100%;
+  min-height: 64px;
+  max-height: var(--clamp-lines-3);
+  padding: 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  resize: none;
+}
+
+.job-drawer-continue-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.job-drawer-continue-note {
+  margin: 0;
+  font-size: var(--text-micro);
+  line-height: 1.6;
+  color: var(--fail);
+}
+
+.job-drawer-continue-note[hidden] {
+  display: none;
+}
+
+.job-drawer-continue-send {
+  align-self: flex-end;
+  padding: 8px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.job-drawer-continue-send:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+.job-drawer-continue-send:disabled {
+  color: var(--fg-faint);
+  cursor: default;
+}
