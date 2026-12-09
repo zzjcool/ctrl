@@ -18,6 +18,10 @@ export interface BusFrame {
   data: unknown
 }
 
+export interface StreamStats {
+  active: number
+}
+
 export type BusListener = (frame: BusFrame) => void
 
 export type Unsubscribe = () => void
@@ -104,6 +108,10 @@ export class StreamHub {
 
   size(): number {
     return this.connections.size
+  }
+
+  stats(): StreamStats {
+    return { active: this.connections.size }
   }
 
   open(

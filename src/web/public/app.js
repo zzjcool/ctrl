@@ -179,8 +179,6 @@ function applyAgent(data) {
   if (session) {
     const count = numberOf(session.eventCount)
     if (count !== null) state.eventCount = Math.max(state.eventCount, count)
-    const lastSeq = numberOf(session.lastSeq)
-    if (lastSeq !== null) state.since = Math.max(state.since, lastSeq + 1)
     if (typeof session.updatedAt === "string" && session.updatedAt) {
       const incoming = toDate(session.updatedAt)
       const current = toDate(state.lastActivity)
@@ -1149,10 +1147,10 @@ async function tryLoadAgent() {
     applyAgent(data)
     lastAgentSnapshot = Date.now()
     setConnected(true)
-    state.loaded = true
     updateHead()
     void countsRail.refreshCounts()
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
+    state.loaded = true
     if (state.stickToBottom) scrollToBottom()
     await refreshProposals()
     void refreshFocus()

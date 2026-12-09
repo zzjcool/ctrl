@@ -4,6 +4,7 @@ import { eventsReadStats } from "../engine/log.ts"
 import { DIAGNOSTICS_DAY_MS, readFlakes, readPromptCache } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { HttpError } from "./http.ts"
+import type { StreamStats } from "./event-bus.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
 import { readAnomalies, resolveObserveLogPath } from "./observe-anomalies.ts"
 import { buildCost } from "./observe-cost.ts"
@@ -56,10 +57,12 @@ function verdictSnapshot(
   expensive: ObserveExpensive | undefined,
   days: number,
   now: Date,
+  streams: StreamStats | null,
 ): DiagnosticsSnapshot {
   return {
     generatedAt: now.toISOString(),
     days,
+    streams,
     loopLag: loopLagSnapshot(),
     slowOps: slowOpSnapshot(),
     eventReads: eventsReadStats(),
@@ -102,7 +105,7 @@ export async function collectObserve(input: CollectObserveInput): Promise<Observ
     generatedAt: now.toISOString(),
     days: input.days,
     verdict: buildVerdict({
-      snapshot: verdictSnapshot(parts, expensive, input.days, now),
+      snapshot: verdictSnapshot(parts, expensive, input.days, now, input.ctx.streams?.stats() ?? null),
       sinceByMetric: checkupSinceByMetric(db),
       unavailable: unavailableMetrics(expensive),
     }),

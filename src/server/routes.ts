@@ -262,6 +262,7 @@ async function handleDiagnosticsRoute(
     repoRoot: ctx.repoRoot ?? process.cwd(),
     baseBranch: ctx.baseBranch ?? "main",
     days,
+    streams: ctx.streams?.stats() ?? null,
   })
   sendJson(response, 200, snapshot)
 }

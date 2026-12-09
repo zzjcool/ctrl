@@ -112,6 +112,7 @@ async function callDiagnostics(
   db: DatabaseSync,
   url: string,
   method = "GET",
+  streams?: { stats: () => { active: number } },
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   let status = 0
   let payload = ""
@@ -132,6 +133,7 @@ async function callDiagnostics(
     agentHome: "/nonexistent-diagnostics-home",
     repoRoot: "/nonexistent-diagnostics-repo",
     baseBranch: "main",
+    ...(streams !== undefined ? { streams } : {}),
   } as unknown as AppContext
   await handleApiRequest(fakeRequest(method, url), raw as unknown as ServerResponse, ctx)
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
@@ -228,6 +230,7 @@ test("collectDiagnostics aggregates every health section", async () => {
       "mergeAudit",
       "promptCache",
       "slowOps",
+      "streams",
       "workers",
     ])
     assert.equal(snapshot.promptCache.promptTokens, 200)
@@ -616,6 +619,42 @@ test("the diagnostics route validates days and methods and returns the snapshot"
     }
   } finally {
     rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("collectDiagnostics carries the stream snapshot when the route hands one over", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-streams-"))
+  try {
+    seedAll(db)
+    const withStreams = await collectDiagnostics({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: NOW,
+      streams: { active: 2 },
+    })
+    assert.deepEqual(withStreams.streams, { active: 2 })
+    const without = await collectDiagnostics({ db, agentHome: home, repoRoot: home, baseBranch: "main", now: NOW })
+    assert.equal(without.streams, null, "a server with no stream hub reports null instead of guessing")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    db.close()
+  }
+})
+
+test("the diagnostics route reports live stream connections", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    seedAll(db)
+    const reply = await callDiagnostics(db, "/api/diagnostics?days=1", "GET", { stats: () => ({ active: 3 }) })
+    assert.equal(reply.status, 200)
+    assert.deepEqual(reply.json.streams, { active: 3 })
+    const bare = await callDiagnostics(db, "/api/diagnostics?days=1")
+    assert.equal(bare.json.streams, null, "no hub on the context reads as null, not as zero clients")
+  } finally {
     db.close()
   }
 })

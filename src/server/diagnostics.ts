@@ -15,6 +15,7 @@ import { git, gitWorktreeList } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { loopLagSnapshot } from "./loop-lag.ts"
 import type { LoopLagSnapshot } from "./loop-lag.ts"
+import type { StreamStats } from "./event-bus.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import type { SlowOpSnapshot } from "../shared/slow-op.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -80,6 +81,7 @@ export interface GitHygieneStats {
 export interface DiagnosticsSnapshot {
   generatedAt: string
   days: number
+  streams: StreamStats | null
   loopLag: LoopLagSnapshot
   slowOps: SlowOpSnapshot
   eventReads: EventsReadStats
@@ -98,6 +100,7 @@ export interface DiagnosticsInput {
   baseBranch: string
   days?: number
   now?: Date
+  streams?: StreamStats | null
 }
 
 export function clampDiagnosticsDays(value: number | undefined): number {
@@ -116,6 +119,7 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
   return {
     generatedAt: now.toISOString(),
     days,
+    streams: input.streams ?? null,
     loopLag: loopLagSnapshot(),
     slowOps: slowOpSnapshot(),
     eventReads: eventsReadStats(),

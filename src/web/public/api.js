@@ -56,14 +56,15 @@ async function request(fullPath, options) {
     }, timeoutMs)
   })
   let response
+  let raw
   try {
     response = await Promise.race([fetch(fullPath, init), deadline])
+    raw = await Promise.race([response.text(), deadline])
   } catch (error) {
     throw expired ? timeoutError(timeoutMs) : error
   } finally {
     clearTimeout(timer)
   }
-  const raw = await response.text()
   let data = null
   if (raw) {
     try {
