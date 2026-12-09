@@ -34,7 +34,7 @@ import { beginSlow, timed } from "../shared/slow-op.ts"
 import type { TurnPhase } from "../shared/turn-phase.ts"
 import { compactionBudgetFor, contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { executeTool, isDeclaredToModel, toLlmTools } from "./tools.ts"
+import { executeTool, isDeclaredToModel, toolTextForModel, toLlmTools } from "./tools.ts"
 import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
@@ -782,7 +782,8 @@ function buildSdkTools(
         } finally {
           span.end({ tool: tool.name })
         }
-        const loggedResult = session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: result.output })
+        const text = toolTextForModel(result)
+        const loggedResult = session.appendToolResult({ callId: toolCallId, name: tool.name, ok: result.ok, output: text })
         opts.onPhase?.("waiting")
         opts.onLogAppend?.()
         hooks.note({ seq: loggedResult.seq, role: "toolResult", callId: toolCallId })
@@ -793,7 +794,7 @@ function buildSdkTools(
           }
         }
         return {
-          content: [{ type: "text" as const, text: result.output }],
+          content: [{ type: "text" as const, text }],
           details: result.nested === undefined ? {} : { nested: result.nested },
           ...(result.ok ? {} : { isError: true }),
         }
