@@ -283,7 +283,7 @@ export function listFocusResumeEvents(db: DatabaseSync, focusId: string, since =
     ensureFocusEventsTable(db)
     const rows = db
       .prepare(
-        "SELECT id, at, focus_id FROM focus_events WHERE focus_id = ? AND type = ? AND at >= ? ORDER BY at DESC, id DESC",
+        "SELECT id, at, focus_id FROM focus_events WHERE focus_id = ? AND type = ? AND at >= ? ORDER BY at DESC, rowid DESC",
       )
       .all(focusId, FOCUS_RESUME_EVENT, from) as unknown[]
     return rows.map((raw) => {
@@ -356,7 +356,7 @@ export function listFocusStageEvents(db: DatabaseSync, focusId: string, limit = 
   const rows = db
     .prepare(
       "SELECT id, at, focus_id, from_stage, to_stage, stage_index, stage_total FROM focus_events " +
-        "WHERE focus_id = ? AND (type IS NULL OR type <> 'resume') ORDER BY at DESC, id DESC LIMIT ?",
+        "WHERE focus_id = ? AND (type IS NULL OR type <> 'resume') ORDER BY at DESC, rowid DESC LIMIT ?",
     )
     .all(focusId, Math.max(1, Math.trunc(limit))) as unknown[]
   return rows.map((raw) => {

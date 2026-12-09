@@ -98,7 +98,7 @@ export function listJobRecords(db: DatabaseSync, opts: ListJobRecordsOptions = {
   const where = clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`
   const limit = typeof opts.limit === "number" && Number.isFinite(opts.limit) ? Math.max(0, Math.floor(opts.limit)) : 0
   const offset = typeof opts.offset === "number" && Number.isFinite(opts.offset) ? Math.max(0, Math.floor(opts.offset)) : 0
-  const tail = ` ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`
+  const tail = ` ORDER BY started_at DESC, rowid DESC LIMIT ? OFFSET ?`
   const rows = db.prepare(`SELECT * FROM jobs${where}${tail}`).all(...params, limit > 0 ? limit : -1, offset) as unknown[]
   return rows.map(mapJobRecord)
 }

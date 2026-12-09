@@ -153,7 +153,7 @@ export function sweepFocusArchive(db: DatabaseSync | undefined): number {
 export function listArchivedFocus(db: DatabaseSync, limit = 50): FocusItem[] {
   ensureFocusArchiveTable(db)
   const rows = db
-    .prepare(`SELECT * FROM ${FOCUS_ARCHIVE_TABLE} ORDER BY archived_at DESC, id DESC LIMIT ?`)
+    .prepare(`SELECT * FROM ${FOCUS_ARCHIVE_TABLE} ORDER BY archived_at DESC, rowid DESC LIMIT ?`)
     .all(Math.max(1, Math.trunc(limit))) as unknown[]
   return rows.map((row) => focusFromRow(row))
 }
