@@ -84,7 +84,7 @@ test("struck text, a bare url, a setext underline and an indented block all pars
   assert.equal(renderMarkdown("Title\n==="), "<h1>Title</h1>")
   assert.equal(
     renderMarkdown("    code line"),
-    '<div class="fence"><pre><code class="fence-code">code line</code></pre></div>',
+    '<div class="fence fence-plain"><pre><code class="fence-code">code line</code></pre></div>',
   )
   assert.equal(
     renderMarkdown("[ref text][r]\n\n[r]: https://a.dev"),

@@ -3926,6 +3926,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .composer-hint {
     display: none;
   }
+
+  .fence-plain pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
 @media (prefers-reduced-motion: reduce) {

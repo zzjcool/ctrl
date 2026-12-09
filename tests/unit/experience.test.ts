@@ -122,6 +122,58 @@ test("the summary prints one line per width and then the failure items", () => {
   assert.equal(formatSummary(report([clean])).split("\n")[0], "experience http://127.0.0.1:7333/ — 1 widths, 0 failing")
 })
 
+test("the measurement counts a fence pre that overflows itself but not other scrollable pres", () => {
+  interface FakeStyle {
+    overflowX: string
+    visibility: string
+  }
+  interface FakeNode {
+    tagName: string
+    className: string
+    parentElement: FakeNode | null
+    scrollWidth: number
+    clientWidth: number
+    style: FakeStyle
+    getBoundingClientRect: () => { width: number; height: number; left: number; right: number }
+  }
+  const bodyNode: FakeNode = {
+    tagName: "BODY",
+    className: "",
+    parentElement: null,
+    scrollWidth: 390,
+    clientWidth: 390,
+    style: { overflowX: "visible", visibility: "visible" },
+    getBoundingClientRect: () => ({ width: 390, height: 900, left: 0, right: 390 }),
+  }
+  const box = (tagName: string, className: string, parentElement: FakeNode | null, scrollWidth: number): FakeNode => ({
+    tagName,
+    className,
+    parentElement,
+    scrollWidth,
+    clientWidth: 300,
+    style: { overflowX: "auto", visibility: "visible" },
+    getBoundingClientRect: () => ({ width: 300, height: 20, left: 16, right: 316 }),
+  })
+  const fence = box("DIV", "fence fence-plain", bodyNode, 300)
+  const fencePre = box("PRE", "", fence, 600)
+  const tool = box("DIV", "tool", bodyNode, 300)
+  const toolPre = box("PRE", "tool-pre", tool, 600)
+  const all = [fence, fencePre, tool, toolPre]
+  const fakeDocument = {
+    documentElement: { clientWidth: 390, scrollWidth: 390 },
+    body: { querySelectorAll: () => all },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }
+  const fakeStyle = (node: FakeNode): FakeStyle => node.style
+  const build = new Function("document", "getComputedStyle", `return (${measureExpression()})`) as (
+    doc: typeof fakeDocument,
+    style: typeof fakeStyle,
+  ) => { wide: Box[] }
+  const measured = build(fakeDocument, fakeStyle)
+  assert.deepEqual(measured.wide, [{ tag: "pre", cls: "", left: 16, right: 616 }])
+})
+
 test("the measurement expression is a valid expression that reads the timeline and the composer", () => {
   const source = measureExpression()
   assert.equal(typeof new Function(`return (${source})`), "function")

@@ -345,7 +345,7 @@ function fenceHtml(lang, body, closed, tail = "") {
   if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
   if (kind === HTML_KIND && closed) return htmlFenceHtml(unescapeHtml(body), label, code)
   if (kind === PREVIEW_KIND && closed) return previewFenceHtml(unescapeHtml(tail === "" ? body : `${tail}\n${body}`), code)
-  if (!closed || kind !== "mermaid") return `<div class="fence">${label}${code}</div>`
+  if (!closed || kind !== "mermaid") return `<div class="${lang ? "fence" : "fence fence-plain"}">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`
 }

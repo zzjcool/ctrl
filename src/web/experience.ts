@@ -213,8 +213,27 @@ export function measureExpression(): string {
     if (wide.length >= ${MAX_WIDE_BOXES}) break
     const box = node.getBoundingClientRect()
     if (box.width === 0 && box.height === 0) continue
+    const style = getComputedStyle(node)
+    if (style.visibility === "hidden") continue
+    if (String(node.tagName).toUpperCase() === "PRE" && node.scrollWidth > node.clientWidth + 1 && style.overflowX === "auto") {
+      let ancestor = node.parentElement
+      let inFence = false
+      while (ancestor !== null) {
+        const cls = typeof ancestor.className === "string" ? ancestor.className : ""
+        if (cls.split(/\\s+/).includes("fence")) { inFence = true; break }
+        ancestor = ancestor.parentElement
+      }
+      if (inFence) {
+        wide.push({
+          tag: node.tagName.toLowerCase(),
+          cls: typeof node.className === "string" ? node.className : "",
+          left: Math.round(box.left),
+          right: Math.round(box.left + node.scrollWidth),
+        })
+        continue
+      }
+    }
     if (box.right <= clientWidth && box.left >= 0) continue
-    if (getComputedStyle(node).visibility === "hidden") continue
     if (clipped(node)) continue
     wide.push({
       tag: node.tagName.toLowerCase(),

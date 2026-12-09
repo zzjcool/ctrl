@@ -721,8 +721,8 @@ test("every other language renders the exact bytes it rendered before mermaid wa
   const unchanged: Array<[string, string]> = [
     ["```js\nconst a = 1 < 2 && 3 > 2\n```", '<div class="fence"><div class="fence-lang">js</div><pre><code class="fence-code">const a = 1 &lt; 2 &amp;&amp; 3 &gt; 2</code></pre></div>'],
     ["```ts\nconst x: number = 1\n```", '<div class="fence"><div class="fence-lang">ts</div><pre><code class="fence-code">const x: number = 1</code></pre></div>'],
-    ["```\nplain body\n```", '<div class="fence"><pre><code class="fence-code">plain body</code></pre></div>'],
-    ["``` \nspace body\n```", '<div class="fence"><pre><code class="fence-code">space body</code></pre></div>'],
+    ["```\nplain body\n```", '<div class="fence fence-plain"><pre><code class="fence-code">plain body</code></pre></div>'],
+    ["``` \nspace body\n```", '<div class="fence fence-plain"><pre><code class="fence-code">space body</code></pre></div>'],
     ["```python\nprint('a')\n```", '<div class="fence"><div class="fence-lang">python</div><pre><code class="fence-code">print(&#39;a&#39;)</code></pre></div>'],
     ['```js\nA["x"] --> B & C\n```', '<div class="fence"><div class="fence-lang">js</div><pre><code class="fence-code">A[&quot;x&quot;] --&gt; B &amp; C</code></pre></div>'],
     ["```mermaid-free\ntext\n```", '<div class="fence"><div class="fence-lang">mermaid-free</div><pre><code class="fence-code">text</code></pre></div>'],
