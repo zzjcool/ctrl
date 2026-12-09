@@ -648,7 +648,7 @@ test("the worker task book carries the focus context and the check-first order",
     assert.match(task, /job 20261127T154414Z/u, "typed evidence keeps its kind")
     assert.match(task, /动手前先核实这件事是不是已经做完了/u, "the worker checks the现状 first")
     assert.match(task, /如果已经做完，直接报告「已完成」并给出证据/u, "finished work is reported, not redone")
-    assert.match(task, /不要为了显得有产出而重做或加码/u)
+    assert.match(task, /不要照着笔记重做或加码/u)
     assert.deepEqual([/该推进的直接推进/u.test(task), /停下来把岔路和你的建议写进输出/u.test(task), /ask_user/u.test(task), /不要问人|不要等批准/u.test(task)], [true, true, false, false], "a worker has no ask_user, so a fork only the human can settle stops and is written up instead")
   } finally {
     scheduler.stop()
@@ -753,7 +753,7 @@ test("the pump message names the free slots and carries the same task book", () 
   const chosen = item("f1", { accept: "面板能看到" })
   const text = schedulerPumpMessage(chosen, { running: 2, max: 3 })
   assert.match(text, /^\[ctrl\] 槽位空了：空闲 worker 槽位 1\/3/u)
-  assert.match(text, /要做什么：条目 f1/u)
+  assert.match(text, /背景（[^\n]*）：\n条目 f1/u)
   assert.match(text, /^要做什么：面板能看到$/mu)
 })
 
