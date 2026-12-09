@@ -4,8 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, test } from "node:test"
 import type { JobRunner } from "../../src/jobs/runner.ts"
-import { readJobMeta } from "../../src/jobs/store.ts"
+import { readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { jobRecordFromView, syncJobRecord } from "../../src/jobs/records.ts"
+import { upsertFocus } from "../../src/memory/focus.ts"
 import { createSchedulerDispatch } from "../../src/server/server.ts"
 import { git } from "../../src/selfedit/git.ts"
 import type { SelfEditGate, SelfEditStart, SelfEditStartOptions } from "../../src/selfedit/gate.ts"
@@ -156,6 +158,33 @@ test("turning workerReworkContinue off dispatches a brand new worker again", asy
     assert.equal(calls.continues.length, 0, "no session is continued while the switch is off")
     assert.equal(calls.delegates.length, 1)
     assert.match(warnings.join("\n"), /scheduler worker fresh-1 on foc-rework runs in/u)
+  } finally {
+    db.close()
+  }
+})
+
+test("a recurring focus starts each run in a new session", async () => {
+  const home = await scratchDir("ctrl-scheduler-rework-home-")
+  const repo = await makeRepo()
+  const prior = await makeJob(home, { focusId: "foc-cron", cwd: repo })
+  const db = openMemoryDb(":memory:")
+  try {
+    const view = readJob(home, prior)
+    assert.ok(view !== undefined)
+    syncJobRecord(db, jobRecordFromView(view))
+    upsertFocus(db, { id: "foc-cron", text: "每小时巡检一次", state: "open", schedule: "every 1h" })
+    const calls: RunnerCalls = { continues: [], delegates: [] }
+    const dispatch = createSchedulerDispatch({
+      runner: fakeRunner(calls),
+      agentHome: home,
+      workspace: repo,
+      db,
+      warn: () => {},
+    })
+    const jobId = await dispatch("foc-cron", "自动派单：focus foc-cron\n\n任务：巡检", "delegate")
+    assert.equal(jobId, "fresh-1", "a recurring run is a new occurrence, not a rework")
+    assert.equal(calls.continues.length, 0, "the previous occurrence is never resumed")
+    assert.equal(calls.delegates.length, 1)
   } finally {
     db.close()
   }

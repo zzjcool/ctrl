@@ -1,6 +1,7 @@
 import { statSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { getFocus } from "../memory/focus.ts"
+import type { FocusItem } from "../memory/focus.ts"
 import { focusPlanLines } from "../memory/focus-progress.ts"
 import type { FocusProgress } from "../memory/focus-types.ts"
 import { getSetting } from "../settings/settings.ts"
@@ -179,6 +180,8 @@ export function schedulerReworkSession(input: SchedulerSessionInput): SchedulerR
 
 function schedulerCandidate(input: SchedulerSessionInput): ReworkCandidate | undefined {
   if (!reworkContinueEnabled()) return undefined
+  const focus = focusProgress(input.db, input.focusId)
+  if (focus !== undefined && nonEmpty(focus.schedule) !== undefined) return undefined
   try {
     return reworkCandidate({
       agentHome: input.agentHome,
@@ -209,7 +212,7 @@ function candidateIds(input: ReworkCandidateInput): string[] {
     .map((job) => job.id)
 }
 
-function focusProgress(db: DatabaseSync | undefined, focusId: string): FocusProgress | undefined {
+function focusProgress(db: DatabaseSync | undefined, focusId: string): FocusItem | undefined {
   if (db === undefined) return undefined
   try {
     return getFocus(db, focusId)
