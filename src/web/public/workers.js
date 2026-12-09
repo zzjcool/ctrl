@@ -1,5 +1,5 @@
 import { state, els } from "./store.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, retryButton } from "./web-utils.js"
 import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
 import { toDate, formatDuration } from "./time-format.js"
 
@@ -58,6 +58,10 @@ function startedAtOf(job) {
 const WORKER_TICK_MS = 1000
 
 let openFocus = () => {}
+
+let retryJobs = () => {}
+
+let workerRetryControl = null
 
 let workerTicker = 0
 
@@ -124,10 +128,16 @@ function workerItemEl(job) {
 
 function renderWorkers(jobs) {
   const list = jobs || []
+  const failed = state.jobsError === true
   state.workerJobs = list
   els.workerList.textContent = ""
   for (const job of list) els.workerList.appendChild(workerItemEl(job))
-  els.workerEmpty.hidden = list.length > 0
+  els.workerEmpty.hidden = list.length > 0 || failed
+  els.workerError.hidden = !failed
+  if (failed) {
+    workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())
+    if (workerRetryControl.parentElement !== els.workerError) els.workerError.append(workerRetryControl)
+  }
   syncWorkerTicker()
 }
 
@@ -135,4 +145,8 @@ export { shortJobId, shortTask, focusItemOf, focusChipText, focusFullText, focus
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)
+}
+
+export function wireJobsRetry(hook) {
+  retryJobs = hook
 }
