@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { runGit } from "../jobs/repo-ledger.ts"
-import { FOCUS_OUTCOME_MARKER } from "./scheduler.ts"
+import { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export const FOCUS_OUTCOME_VALUES = ["done", "partial", "dropped"] as const

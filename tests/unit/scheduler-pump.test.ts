@@ -730,9 +730,9 @@ test("a read-only focus still goes out while a self-edit is running", () => {
 
 test("a worker task book drops the empty context sections instead of leaving blank labels", () => {
   const text = schedulerWorkerTask(item("f1"))
-  assert.match(text, /任务：条目 f1/u)
+  assert.match(text, /^要做什么：条目 f1$/mu)
   assert.doesNotMatch(text, /^为什么现在做：/mu)
-  assert.doesNotMatch(text, /^验收标准：/mu)
+  assert.doesNotMatch(text, /^任务：/mu)
   assert.doesNotMatch(text, /^已有证据：/mu)
   assert.doesNotMatch(text, /^做完能解锁：/mu)
   assert.match(text, /动手前先核实/u)
@@ -740,7 +740,7 @@ test("a worker task book drops the empty context sections instead of leaving bla
 
 test("a multi line focus text reaches the worker whole instead of being flattened", () => {
   const text = schedulerWorkerTask(item("f1", { text: "第一步：读 scheduler.ts\n第二步：改成派 worker" }))
-  assert.match(text, /任务：第一步：读 scheduler\.ts\n第二步：改成派 worker/u)
+  assert.match(text, /）：\n第一步：读 scheduler\.ts\n第二步：改成派 worker/u)
 })
 
 test("the worker task book names what finishing the focus unlocks", () => {
@@ -753,8 +753,8 @@ test("the pump message names the free slots and carries the same task book", () 
   const chosen = item("f1", { accept: "面板能看到" })
   const text = schedulerPumpMessage(chosen, { running: 2, max: 3 })
   assert.match(text, /^\[ctrl\] 槽位空了：空闲 worker 槽位 1\/3/u)
-  assert.match(text, /任务：条目 f1/u)
-  assert.match(text, /验收标准：面板能看到/u)
+  assert.match(text, /要做什么：条目 f1/u)
+  assert.match(text, /^要做什么：面板能看到$/mu)
 })
 
 test("the attempt count resets at local midnight instead of a rolling window", () => {
