@@ -458,28 +458,33 @@
 
           <section class="empty" id="empty" hidden aria-label="空状态">
             <p class="empty-line" id="empty-line"></p>
-            <div class="prompts" aria-label="示例">
-              <button
-                class="prompt"
-                type="button"
-                data-prompt="先看看当前工作目录里有什么，然后告诉我这个项目是干什么的"
-              >先看看当前工作目录里有什么，然后告诉我这个项目是干什么的</button>
-              <button
-                class="prompt"
-                type="button"
-                data-prompt="把测试跑一遍，失败的地方逐个说清楚"
-              >把测试跑一遍，失败的地方逐个说清楚</button>
-              <button
-                class="prompt"
-                type="button"
-                data-prompt="让 pi worker 统计一下这个仓库里有多少个 .ts 文件"
-              >让 pi worker 统计一下这个仓库里有多少个 .ts 文件</button>
-              <button
-                class="prompt"
-                type="button"
-                data-prompt="记住：这个项目的测试用 node:test，不要引入别的测试框架"
-              >记住：这个项目的测试用 node:test，不要引入别的测试框架</button>
-            </div>
+            <details class="ui-fold">
+              <summary class="ui-fold-label">试试这些</summary>
+              <div class="ui-fold-body">
+                <div class="prompts" aria-label="示例">
+                  <button
+                    class="prompt"
+                    type="button"
+                    data-prompt="先看看当前工作目录里有什么，然后告诉我这个项目是干什么的"
+                  >先看看当前工作目录里有什么，然后告诉我这个项目是干什么的</button>
+                  <button
+                    class="prompt"
+                    type="button"
+                    data-prompt="把测试跑一遍，失败的地方逐个说清楚"
+                  >把测试跑一遍，失败的地方逐个说清楚</button>
+                  <button
+                    class="prompt"
+                    type="button"
+                    data-prompt="让 pi worker 统计一下这个仓库里有多少个 .ts 文件"
+                  >让 pi worker 统计一下这个仓库里有多少个 .ts 文件</button>
+                  <button
+                    class="prompt"
+                    type="button"
+                    data-prompt="记住：这个项目的测试用 node:test，不要引入别的测试框架"
+                  >记住：这个项目的测试用 node:test，不要引入别的测试框架</button>
+                </div>
+              </div>
+            </details>
           </section>
 
           <div class="rows" id="rows"></div>
