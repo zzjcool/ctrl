@@ -29,8 +29,7 @@ import { shortJobId, shortTask, renderWorkers } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
-import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
-import { openFocusDrawer } from "./focus-drawer.js"
+import { renderFocus, refreshFocus, cycleFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, streamingText, syncThinking, wireThinking } from "./thinking.js"
@@ -1039,7 +1038,7 @@ function wireFocusEvents() {
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
     if (selection) return
-    void openFocusDrawer(row.dataset.id)
+    void cycleFocus(row.dataset.id)
   }
 
   wireFocusLists(activateFocus)

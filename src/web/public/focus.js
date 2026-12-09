@@ -109,15 +109,6 @@ function readFocusBlocked(value) {
   return refs
 }
 
-function readFocusTexts(entry) {
-  const out = {}
-  for (const key of ["accept", "why", "reason", "checkpoint", "repo"]) {
-    const value = typeof entry[key] === "string" ? entry[key].trim() : ""
-    if (value !== "") out[key] = value
-  }
-  return out
-}
-
 function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -148,8 +139,6 @@ function readFocus(data) {
       schedule,
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }),
-      ...readFocusTexts(entry),
-      ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),
       ...(progress === null
         ? {}
         : {
@@ -207,7 +196,10 @@ function focusItemEl(item, depth) {
   row.dataset.id = item.id
   row.dataset.state = item.state
   row.dataset.chainDepth = String(level)
-  row.title = finished ? `${FOCUS_FINISHED[item.state]} · 点开看详情` : "点开看详情"
+  row.tabIndex = 0
+  row.setAttribute("role", "button")
+  const hint = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
+  row.title = finished ? `${FOCUS_FINISHED[item.state]} · ${hint}` : hint
   if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
@@ -486,7 +478,9 @@ function focusWaitEl(item, refs) {
   const row = el("li", "focus-item is-waiting")
   row.dataset.id = item.id
   row.dataset.state = item.state
-  row.title = "点开看详情"
+  row.tabIndex = 0
+  row.setAttribute("role", "button")
+  row.title = `点一下：${item.state} → ${FOCUS_NEXT[item.state] || "doing"}`
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
   const text = el("span", "focus-text", item.text)
@@ -676,6 +670,26 @@ async function refreshFocus() {
   }
 }
 
+async function cycleFocus(id) {
+  const item = state.focus.find((entry) => entry.id === id)
+  if (!item) return
+  const previous = item.state
+  const next = FOCUS_NEXT[previous] || "doing"
+  item.state = next
+  item.updatedAt = new Date().toISOString()
+  state.focus.sort(compareFocus)
+  renderFocus()
+  try {
+    await request(FOCUS_API, { method: "POST", body: { id, state: next } })
+    void refreshFocus()
+  } catch (error) {
+    item.state = previous
+    state.focus.sort(compareFocus)
+    renderFocus()
+    toast(`focus 没存上：${messageOf(error)}`)
+  }
+}
+
 function parseFocusInput(raw, now) {
   const stamp = (date) => {
     const two = (value) => String(value).padStart(2, "0")
@@ -783,4 +797,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, cycleFocus, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
