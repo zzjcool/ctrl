@@ -168,6 +168,7 @@ function sandboxSource(): string {
     "readFocusIds",
     "readFocusBlocked",
     "readFocus",
+    "readFocusTexts",
     "shortJobId",
     "shortTask",
     "focusJobsEl",
@@ -478,29 +479,29 @@ function activateSource(): string {
   return blockAfter(appModule, at + marker.length)
 }
 
-function activateHarness(): { activate: (target: unknown) => void; cycled: string[] } {
-  const cycled: string[] = []
-  const build = new Function("cycleFocus", "window", `return (${activateSource()})`) as (
-    cycle: (id: string) => void,
+function activateHarness(): { activate: (target: unknown) => void; opened: string[] } {
+  const opened: string[] = []
+  const build = new Function("openFocusDrawer", "window", `return (${activateSource()})`) as (
+    open: (id: string) => void,
     win: { getSelection: () => null },
   ) => (target: unknown) => void
-  const activate = build((id: string) => cycled.push(id), { getSelection: () => null })
-  return { activate, cycled }
+  const activate = build((id: string) => opened.push(id), { getSelection: () => null })
+  return { activate, opened }
 }
 
 function clickable(map: Record<string, unknown>): { closest: (selector: string) => unknown } {
   return { closest: (selector: string) => map[selector] ?? null }
 }
 
-test("the answer block never cycles the focus it belongs to", () => {
+test("the answer block never opens the drawer of the focus it belongs to", () => {
   assert.match(appModule, /if \(target\.closest\("\.focus-answer"\)\) return/, "activateFocus carries the guard")
   assert.match(appModule, /if \(event\.target\.closest\("\.focus-answer"\)\) return/, "the keydown path bails before it swallows Enter")
   assert.match(appModule, /for \(const list of \[els\.focusList, els\.focusWait\]\)/, "both lists delegate the same click and key handling")
-  const { activate, cycled } = activateHarness()
+  const { activate, opened } = activateHarness()
   activate(clickable({ ".focus-answer": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
-  assert.deepEqual(cycled, [], "a click on an option, the field or 关闭 is not a click on the row")
+  assert.deepEqual(opened, [], "a click on an option, the field or 关闭 is not a click on the row")
   activate(clickable({ "[data-job-id]": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
-  assert.deepEqual(cycled, [], "the job row guard still holds")
+  assert.deepEqual(opened, [], "the job row guard still holds")
   activate(clickable({ "li.focus-item": { dataset: { id: "foc-q" } } }))
-  assert.deepEqual(cycled, ["foc-q"], "a click on the row itself still cycles it")
+  assert.deepEqual(opened, ["foc-q"], "a click on the row itself opens its detail drawer")
 })

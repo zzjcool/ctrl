@@ -163,6 +163,7 @@ function sandbox() {
     functionSource("readFocusIds"),
     functionSource("readFocusBlocked"),
     functionSource("readFocus"),
+    functionSource("readFocusTexts"),
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),
@@ -184,6 +185,17 @@ function sandbox() {
 
 function textOf(node: FakeEl): string {
   return [node.textContent, ...node.children.map(textOf)].join(" ")
+}
+
+function collectedTextAndAttrs(node: FakeEl): string[] {
+  return [
+    textOf(node),
+    node.title,
+    node.className,
+    ...Object.values(node.attributes),
+    ...Object.values(node.dataset),
+    ...node.children.flatMap(collectedTextAndAttrs),
+  ]
 }
 
 const LONG_TEXT = `${"很长的 focus 正文，".repeat(40)}结尾`
@@ -220,17 +232,23 @@ test("the focus card keeps the whole text and hands it to the browser, not to a 
   assert.equal(text.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
 })
 
-test("evidence never reaches the panel, because it is the agent's context and not progress", () => {
+test("evidence stays out of the focus card and only the drawer reads it", () => {
   const built = sandbox()
-  const items = built.readFocus({ items: [focusItem()] })
-  assert.ok(items !== null)
-  const item = items[0]
-  assert.ok(item !== undefined)
-  assert.equal("evidence" in item, false, "readFocus must drop evidence before it reaches the renderer")
-  assert.equal("accept" in item, false)
-  assert.equal("why" in item, false)
-  const card = built.focusItemEl(item)
-  assert.equal(textOf(card).includes(EVIDENCE_LINE), false, "no evidence string may be rendered inside a focus card")
+  for (const state of ["open", "done"]) {
+    const items = built.readFocus({ items: [focusItem({ state, accept: "验收标准在", why: "等前置" })] })
+    assert.ok(items !== null)
+    const item = items[0]
+    assert.ok(item !== undefined)
+    assert.deepEqual(item.evidence, [EVIDENCE_LINE, EVIDENCE_LINE], `readFocus hands the raw evidence list to the drawer (${state})`)
+    assert.equal(item.accept, "验收标准在")
+    assert.equal(item.why, "等前置")
+    const card = built.focusItemEl(item)
+    assert.deepEqual(
+      collectedTextAndAttrs(card).filter((value) => [EVIDENCE_LINE, "验收标准在", "等前置"].some((text) => value.includes(text))),
+      [],
+      `a ${state} focus card carries neither evidence nor accept nor why, in text or in an attribute`,
+    )
+  }
 })
 
 test("the focus text clamps to two lines in css", () => {
