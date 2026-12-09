@@ -1,6 +1,6 @@
 import { state, els } from "./store.js"
 import { el, oneLine, retryButton } from "./web-utils.js"
-import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
+import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS, WORKER_RAIL_OUT_CHARS } from "./constants.js"
 import { toDate, formatDuration } from "./time-format.js"
 
 function shortJobId(id) {
@@ -146,6 +146,16 @@ function workerItemEl(job) {
   return row
 }
 
+function renderWorkerRail(list) {
+  const out = els.workerRailOut
+  if (!out) return
+  const ordered = list.slice().sort((left, right) => String(right.startedAt ?? "").localeCompare(String(left.startedAt ?? "")))
+  const line = lastOutputLine(ordered[0]?.output)
+  out.textContent = line === "" ? "" : clipLine(line, WORKER_RAIL_OUT_CHARS)
+  out.title = line
+  out.hidden = line === ""
+}
+
 function renderWorkers(jobs) {
   const list = jobs || []
   const failed = state.jobsError === true
@@ -158,6 +168,7 @@ function renderWorkers(jobs) {
     workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())
     if (workerRetryControl.parentElement !== els.workerError) els.workerError.append(workerRetryControl)
   }
+  renderWorkerRail(list)
   syncWorkerTicker()
 }
 
