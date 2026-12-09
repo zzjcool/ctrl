@@ -1,4 +1,4 @@
-import { request } from "./api.js"
+import { messageOf, request } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { createOverlay } from "./overlay.js"
 import { logSkeleton } from "./skeleton.js"
@@ -149,6 +149,14 @@ function isContinuableState(state) {
   return state !== "" && !JOB_CONTINUE_BUSY_STATES.includes(state)
 }
 
+function continueReasonOf(error) {
+  const body = error && typeof error.data === "object" && error.data !== null ? error.data : {}
+  const said = [body.error, body.reason].find((value) => typeof value === "string" && value.trim() !== "")
+  if (said !== undefined) return said.trim()
+  const message = messageOf(error).trim()
+  return message === "" ? JOB_CONTINUE_FAILED : JOB_CONTINUE_FAILED + "：" + message
+}
+
 function paintJobContinueNote(note, text) {
   if (!note) return
   note.hidden = text === ""
@@ -184,7 +192,7 @@ async function submitJobContinue() {
   } catch (error) {
     setBusy(els.continueSend, false)
     if (drawerJobId !== jobId) return
-    paintJobContinueNote(els.continueNote, JOB_CONTINUE_FAILED)
+    paintJobContinueNote(els.continueNote, continueReasonOf(error))
     return
   }
   setBusy(els.continueSend, false)

@@ -135,6 +135,49 @@ test("an empty message is refused in the drawer, so no empty POST leaves it", as
   assert.equal(note().textContent, "先写要它接着做什么")
 })
 
+test("a 409 shows the server's reason where the user is typing", async () => {
+  await openOn("exited")
+  const reason = `job ${JOB_ID} has no pi session to continue (delegate a fresh job instead)`
+  respondWith(() => reply({ error: reason }, 409))
+  field().value = "接着做"
+  click()
+  await settled()
+  assert.equal(note().hidden, false, "the refusal is on the page, not only in a toast")
+  assert.equal(note().textContent, reason, "the server's own words reach the reader")
+  assert.equal(box().hidden, false, "a refusal keeps the area open so the message can be fixed")
+  assert.equal(field().value, "接着做", "the typed message survives the refusal")
+  assert.equal(send().disabled, false, "the button is not left busy after a failure")
+})
+
+test("a 400 shows its reason the same way, so a rejected body is not a mystery", async () => {
+  await openOn("exited")
+  const reason = "continue requires a non-empty message"
+  respondWith(() => reply({ error: reason }, 400))
+  field().value = "x"
+  click()
+  await settled()
+  assert.equal(note().textContent, reason, "the 400 reason is shown verbatim too")
+})
+
+test("a reason carried under `reason` is shown as well as one under `error`", async () => {
+  await openOn("exited")
+  respondWith(() => reply({ reason: "runner refused: no session left" }, 409))
+  field().value = "x"
+  click()
+  await settled()
+  assert.equal(note().textContent, "runner refused: no session left")
+})
+
+test("a failure with no reason still says 继续失败 instead of showing nothing", async () => {
+  await openOn("exited")
+  respondWith(() => reply({}, 500))
+  field().value = "x"
+  click()
+  await settled()
+  assert.match(note().textContent, /^继续失败/)
+  assert.equal(note().hidden, false)
+})
+
 test("a good continue moves the drawer onto the job it started", async () => {
   await openOn("exited")
   respondWith((call) => {
@@ -153,6 +196,19 @@ test("a good continue moves the drawer onto the job it started", async () => {
   assert.equal(node("job-drawer-title").textContent, NEXT_ID, "the reader is watching the continuation, not the parent")
   assert.equal(box().hidden, true, "the new job is running, so there is nothing to continue")
   assert.equal(field().value, "", "the sent message left the box")
+})
+
+test("opening another job clears a refusal left by the one before it", async () => {
+  await openOn("exited")
+  respondWith(() => reply({ error: "job is still running" }, 409))
+  field().value = "x"
+  click()
+  await settled()
+  assert.equal(note().textContent, "job is still running")
+  await openOn("failed")
+  assert.equal(note().hidden, true, "the previous job's refusal does not follow the reader")
+  assert.equal(note().textContent, "")
+  assert.equal(field().value, "", "and neither does its half-typed message")
 })
 
 test("a job that starts running takes the area away on the next poll", async () => {
