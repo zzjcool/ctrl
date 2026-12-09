@@ -148,8 +148,8 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
     )
     const text = userMessages(settled).find((candidate) => candidate.startsWith(SCHEDULER_PUMP_PREFIX)) as string
     assert.ok(text.startsWith(`${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 3/3，worker 起不来`), text)
-    assert.match(text, /任务：把 scheduler 接上/u)
-    assert.match(text, /验收标准：回合真的发出来了/u)
+    assert.match(text, /要做什么：回合真的发出来了/u)
+    assert.match(text, /背景（[^\n]*）：\n把 scheduler 接上/u)
     assert.equal(text.includes("做完能解锁"), false, "nothing depends on it yet")
 
     const stats = fixture.running.ctx.scheduler?.stats()
