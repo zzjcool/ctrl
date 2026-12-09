@@ -6,6 +6,7 @@ import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
+import { installFocusMore } from "./focus-more.js"
 import { focusStageEl, readStages } from "./focus-stage.js"
 import { skeletonRows } from "./skeleton.js"
 
@@ -571,6 +572,8 @@ function focusRetryAsk() {
   void refreshFocus()
 }
 
+installFocusMore(els.focusMore, (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)))
+
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
@@ -616,9 +619,9 @@ function renderFocus() {
     els.focusList.append(...skeletonRows("li", "focus-item is-skeleton", "focus-body", FOCUS_SKELETON_ROWS, FOCUS_LOADING_LABEL))
   }
 
-  const rest = restRows.length - shown.length
-  els.focusMore.hidden = rest <= 0
-  if (rest > 0) els.focusMore.textContent = `还有 ${rest} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
+  els.focusMore.hidden = restRows.length <= shown.length
+  if (restRows.length > shown.length) els.focusMore.textContent = `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
+  els.focusMore?.syncMore?.(restRows, shown.length)
 
   els.focusEmpty.hidden = shown.length + waitRows.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
