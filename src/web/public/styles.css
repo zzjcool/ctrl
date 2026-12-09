@@ -2182,7 +2182,7 @@ body {
 
 .worker-item {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
   align-items: baseline;
   gap: 8px;
   padding: 4px 8px;

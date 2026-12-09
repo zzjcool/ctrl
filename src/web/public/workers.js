@@ -17,6 +17,19 @@ function shortTask(text) {
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 
+function lastOutputLine(output) {
+  const lines = String(output ?? "").replace(/\r\n?/g, "\n").split("\n")
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = oneLine(lines[index])
+    if (line !== "") return line
+  }
+  return ""
+}
+
+function clipLine(line, max) {
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
 function focusItemOf(focusId) {
   const pool = Array.isArray(state.focus) ? state.focus : []
   return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === focusId) ?? null
@@ -56,6 +69,8 @@ function startedAtOf(job) {
 }
 
 const WORKER_TICK_MS = 1000
+
+const WORKER_OUTPUT_CHARS = 60
 
 let openFocus = () => {}
 
@@ -109,9 +124,13 @@ function workerItemEl(job) {
   const stop = el("button", "worker-stop", "停止")
   stop.type = "button"
   stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
+  const outLine = lastOutputLine(job.output)
+  const outEl = outLine === "" ? null : el("span", "worker-out", clipLine(outLine, WORKER_OUTPUT_CHARS))
+  if (outEl !== null) outEl.title = outLine
+  const durEl = el("span", "worker-dur", jobElapsed(job))
   const focusId = typeof job.focusId === "string" ? job.focusId.trim() : ""
   if (focusId === "") {
-    row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+    row.append(...[idEl, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
     return row
   }
   const chip = el("button", "worker-focus", focusChipLabel(focusId))
@@ -123,7 +142,7 @@ function workerItemEl(job) {
     event.stopPropagation()
     openFocus(focusId)
   })
-  row.append(idEl, chip, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+  row.append(...[idEl, chip, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
   return row
 }
 
@@ -142,7 +161,7 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
+export { shortJobId, shortTask, lastOutputLine, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)

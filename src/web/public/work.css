@@ -1100,9 +1100,19 @@
   border-color: var(--accent);
 }
 
+.worker-out {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+}
+
 @media (max-width: 919px) {
   .worker-item {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
   }
 
   .worker-focus {
@@ -1117,4 +1127,46 @@
   .focus-answered-list {
     padding-right: var(--space-4);
   }
+}
+
+.job-drawer-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  max-height: var(--clamp-tool);
+  overflow: auto;
+  font-size: var(--text-micro);
+}
+
+.job-drawer-tools[hidden] {
+  display: none;
+}
+
+.job-drawer-tool {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+
+.job-drawer-tool-name {
+  flex: none;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.job-drawer-tool-args {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-drawer-tool-more {
+  margin: 0;
+  color: var(--fg-faint);
 }

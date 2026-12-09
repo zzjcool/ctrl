@@ -9,6 +9,9 @@ const JOB_DRAWER_API = "/api/jobs/"
 const JOB_DRAWER_POLL_MS = 2000
 const JOB_DRAWER_RETRY_MS = 10000
 const JOB_DRAWER_LOG_ERROR = "读不到这个 job 的日志"
+const TOOL_LIST_MAX = 20
+const TOOL_ARGS_CHARS = 64
+const TOOL_LINE = /^→ (.+)$/gm
 
 let drawerJobId = ""
 let drawerTimer = 0
@@ -24,6 +27,7 @@ function drawerEls() {
     badge: document.getElementById("job-drawer-badge"),
     task: document.getElementById("job-drawer-task"),
     meta: document.getElementById("job-drawer-meta"),
+    tools: document.getElementById("job-drawer-tools"),
     lines: document.getElementById("job-drawer-lines"),
     hint: document.getElementById("job-drawer-hint"),
     focus: document.getElementById("job-drawer-focus"),
@@ -69,6 +73,44 @@ function showDrawerFocus(els, returnTo) {
   els.focus.textContent = `属于 focus ${returnTo.id}`
 }
 
+function toolCallsOf(log) {
+  const text = String(log ?? "").replace(/\r\n?/g, "\n")
+  const calls = []
+  for (const match of text.matchAll(TOOL_LINE)) {
+    const body = match[1].trim()
+    const split = body.indexOf(": ")
+    const name = split < 0 ? body : body.slice(0, split).trim()
+    if (name === "") continue
+    calls.push({ name, args: split < 0 ? "" : body.slice(split + 2).trim() })
+  }
+  return calls
+}
+
+function toolRowEl(call) {
+  const row = el("div", "job-drawer-tool")
+  const args = call.args.length > TOOL_ARGS_CHARS ? `${call.args.slice(0, TOOL_ARGS_CHARS)}…` : call.args
+  row.append(el("span", "job-drawer-tool-name", call.name), el("span", "job-drawer-tool-args", args))
+  if (call.args !== "") row.title = call.args
+  return row
+}
+
+function fillJobDrawerTools(els, log) {
+  const box = els.tools
+  if (!box) return
+  const calls = toolCallsOf(log).reverse()
+  if (calls.length === 0) {
+    box.replaceChildren()
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  const shown = calls.slice(0, TOOL_LIST_MAX)
+  const nodes = shown.map(toolRowEl)
+  const more = calls.length - shown.length
+  if (more > 0) nodes.push(el("p", "job-drawer-tool-more", `还有 ${more} 次调用`))
+  box.replaceChildren(...nodes)
+}
+
 function fillJobDrawer(els, detail) {
   const job = detail.job || {}
   els.title.textContent = job.id || drawerJobId
@@ -94,6 +136,7 @@ function fillJobDrawer(els, detail) {
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
   els.hint.textContent = detail.truncated ? "只显示末尾，完整日志在 job 目录" : ""
   const log = String(detail.log || "")
+  fillJobDrawerTools(els, log)
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
   els.log.replaceChildren()
   els.log.textContent = log === "" ? "(还没有输出)" : log
