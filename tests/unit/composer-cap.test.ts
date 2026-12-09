@@ -4,6 +4,12 @@ import path from "node:path"
 import { test } from "node:test"
 import { appSources, moduleText, webDir } from "./app-source.ts"
 
+interface ShapeRest {
+  height: number
+  attach: { left: number; top: number }
+  send: { left: number; top: number }
+}
+
 const appJs = appSources()
 const styles = readFileSync(path.join(webDir, "styles.css"), "utf8")
 const constants = moduleText("constants.js")
@@ -181,13 +187,14 @@ function autosized(field: Field, cap: number): number {
   const build = new Function("els", "inputMaxHeight", "composerShape", source) as (
     els: { input: Field },
     inputMaxHeight: (input: Field) => number,
-    composerShape: { sync: () => void },
+    composerShape: { sync: () => void; snapshot: () => ShapeRest },
   ) => () => void
   let syncs = 0
   const run = build({ input: field }, () => cap, {
     sync: () => {
       syncs += 1
     },
+    snapshot: () => ({ height: 0, attach: { left: 0, top: 0 }, send: { left: 0, top: 0 } }),
   })
   run()
   return syncs
@@ -302,5 +309,6 @@ test("the field grows line by line, then caps and scrolls its third line", () =>
   }
   assert.equal(box(2), cap, "two rows must land exactly on the cap, so the second line does not scroll")
   assert.match(appJs, /const cap = inputMaxHeight\(input\)/, "autosize must cap on the stylesheet's ceiling")
-  assert.match(appJs, /composerShape\.sync\(\)/, "autosize must still feed the shape")
+  assert.match(appJs, /composerShape\.sync\(resting\)/, "autosize must still feed the shape, from the rectangle it held before resizing the field")
+  assert.match(appJs, /const resting = composerShape\.snapshot\(\)/, "and it must hold that rectangle before the height changes")
 })

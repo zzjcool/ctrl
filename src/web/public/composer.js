@@ -37,12 +37,13 @@ function inputMaxHeight(input) {
 
 function autosize() {
   const input = els.input
+  const resting = composerShape.snapshot()
   input.style.height = "auto"
   const cap = inputMaxHeight(input)
   const next = Math.min(input.scrollHeight || 0, cap)
   input.style.height = `${next}px`
   input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
-  composerShape.sync()
+  composerShape.sync(resting)
 }
 
 function updateComposer() {
