@@ -85,6 +85,36 @@ test("the output cell keeps the whole line as its title", () => {
   assert.equal(out.title, line, "hovering the cell reads the line the job ended on")
 })
 
+test("a worker row prefers what the assistant said over the tool traffic around it", () => {
+  const row = rowOf({
+    id: JOB_ID,
+    task: "修登录",
+    state: "running",
+    output: "→ bash: ls\n← ok\nassistant: 改好了",
+  })
+  const out = cellNamed(row, "worker-out")
+  assert.ok(out !== undefined, "a job with an assistant line carries an output cell")
+  assert.equal(out.textContent, "改好了", "the assistant line outranks the tool line after it")
+  assert.equal(out.title, "改好了", "the title drops the prefix too")
+})
+
+test("a worker row falls back to the tool line when the job has not spoken", () => {
+  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: "→ bash: ls\n← ok" })
+  assert.equal(cellNamed(row, "worker-out")?.textContent, "← ok", "without an assistant line the last line still shows")
+  const call = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: "→ bash: ls" })
+  assert.equal(cellNamed(call, "worker-out")?.textContent, "→ bash: ls", "a lone tool call is still worth a cell")
+})
+
+test("a worker row shows the newest assistant line once the job has spoken twice", () => {
+  const row = rowOf({
+    id: JOB_ID,
+    task: "修登录",
+    state: "running",
+    output: "assistant: 先看代码\n→ read: /tmp/a.js\nassistant: 改好了",
+  })
+  assert.equal(cellNamed(row, "worker-out")?.textContent, "改好了", "the newest assistant line wins")
+})
+
 test("the drawer lists every tool call the log recorded, newest first", async () => {
   const box = await openWithLog(["→ bash: ls -la", "note", "→ read: /tmp/a.js", "→ edit: /tmp/b.js"].join("\r\n"))
   assert.equal(box.hidden, false, "a log with calls opens the tool section")

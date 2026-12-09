@@ -211,7 +211,6 @@ const els = {
   workerList: document.getElementById("worker-list"),
   workerEmpty: document.getElementById("worker-empty"),
   workerError: document.getElementById("worker-error"),
-  workerRailOut: document.getElementById("worker-rail-out"),
   observeStamp: document.getElementById("observe-stamp"),
   observeVerdict: document.getElementById("observe-verdict"),
   observeChecks: document.getElementById("observe-checks"),

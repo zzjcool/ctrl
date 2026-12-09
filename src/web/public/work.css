@@ -1253,17 +1253,6 @@
   color: var(--fg-faint);
 }
 
-.side-hint {
-  margin: 0;
-  padding: 0 var(--space-2);
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--text-micro);
-  color: var(--fg-faint);
-}
-
 .job-drawer-continue {
   display: flex;
   flex-direction: column;

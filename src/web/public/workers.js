@@ -1,6 +1,6 @@
 import { state, els } from "./store.js"
 import { el, oneLine, retryButton } from "./web-utils.js"
-import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS, WORKER_RAIL_OUT_CHARS } from "./constants.js"
+import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
 import { toDate, formatDuration } from "./time-format.js"
 
 function shortJobId(id) {
@@ -19,9 +19,16 @@ function shortTask(text) {
 
 function lastOutputLine(output) {
   const lines = String(output ?? "").replace(/\r\n?/g, "\n").split("\n")
+  const prefix = "assistant:"
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const line = oneLine(lines[index])
-    if (line !== "") return line
+    if (!line.startsWith(prefix)) continue
+    const said = line.slice(prefix.length).trim()
+    if (said !== "") return said
+  }
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = oneLine(lines[index])
+    if (line !== "" && line !== prefix) return line
   }
   return ""
 }
@@ -146,16 +153,6 @@ function workerItemEl(job) {
   return row
 }
 
-function renderWorkerRail(list) {
-  const out = els.workerRailOut
-  if (!out) return
-  const ordered = list.slice().sort((left, right) => String(right.startedAt ?? "").localeCompare(String(left.startedAt ?? "")))
-  const line = lastOutputLine(ordered[0]?.output)
-  out.textContent = line === "" ? "" : clipLine(line, WORKER_RAIL_OUT_CHARS)
-  out.title = line
-  out.hidden = line === ""
-}
-
 function renderWorkers(jobs) {
   const list = jobs || []
   const failed = state.jobsError === true
@@ -168,7 +165,6 @@ function renderWorkers(jobs) {
     workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())
     if (workerRetryControl.parentElement !== els.workerError) els.workerError.append(workerRetryControl)
   }
-  renderWorkerRail(list)
   syncWorkerTicker()
 }
 
