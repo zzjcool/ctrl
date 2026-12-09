@@ -1571,6 +1571,7 @@ onSettingsApplied(applySettingsTheme)
 document.addEventListener("click", (event) => {
   const target = event.target
   if (!(target instanceof Element)) return
+  if (target.closest("button.worker-stop")) return
   const holder = target.closest("[data-job-id]")
   if (!holder) return
   const id = holder.getAttribute("data-job-id")
