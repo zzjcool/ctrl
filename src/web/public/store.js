@@ -174,6 +174,7 @@ const els = {
   loadBtn: document.getElementById("load-earlier"),
   composer: document.getElementById("composer"),
   composerBox: document.getElementById("composer-box"),
+  composerLine: document.getElementById("composer-line"),
   composerProgress: document.getElementById("composer-progress"),
   composerProgressBar: document.getElementById("composer-progress-bar"),
   composerProgressText: document.getElementById("composer-progress-text"),

@@ -194,7 +194,7 @@ function autosized(field: Field, cap: number): number {
     sync: () => {
       syncs += 1
     },
-    snapshot: () => ({ height: 0, attach: { left: 0, top: 0 }, send: { left: 0, top: 0 } }),
+    snapshot: () => ({ height: 0, line: 0, attach: { left: 0, top: 0 }, send: { left: 0, top: 0 } }),
   })
   run()
   return syncs
