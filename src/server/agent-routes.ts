@@ -365,7 +365,8 @@ function restartStatus(ctx: AppContext): Record<string, unknown> {
   let restart: RestartState
   try {
     restart = ctx.selfEdit.restartState()
-  } catch {
+  } catch (error) {
+    noteSwallowed("restart state", error)
     return {}
   }
   if (!restart.pending) return {}
@@ -574,11 +575,15 @@ function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: Usa
   process.stderr.write(`ctrl: turn failed (${origin}) — queued for retry: ${message}\n`)
 }
 
+function noteSwallowed(what: string, error: unknown): void {
+  process.stderr.write(`ctrl: ${what} unavailable: ${errorMessage(error)}\n`)
+}
+
 function importAfterTurn(ctx: AppContext): void {
   try {
     ctx.memory.importEvents()
-  } catch {
-
+  } catch (error) {
+    noteSwallowed("memory import", error)
   }
 }
 
