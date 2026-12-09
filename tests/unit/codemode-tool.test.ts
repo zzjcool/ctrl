@@ -171,7 +171,8 @@ test("the whitelist keeps the tools that can write, dispatch or apply out of eve
   for (const name of SENSITIVE_TOOLS) {
     const attempt = await codemode.execute({ code: `await tools.${name}({})` }, toolContext())
     assert.equal(attempt.ok, false, `${name} must not be callable from a snippet`)
-    assert.match(attempt.output, new RegExp(`${name} does not exist`))
+    assert.match(attempt.output, new RegExp(`${name} is not available to codemode`))
+    assert.match(attempt.output, /read-only tools: read/, "the refusal must say what a snippet may call")
   }
   assert.deepEqual(seen, [], "no forbidden tool ever ran")
   assert.ok(CODEMODE_TOOL_NAMES.includes("read"), "the whitelist must name the read tool of the next job")
