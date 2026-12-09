@@ -13,9 +13,9 @@ import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { loadEarlier, loadTail, wireTimeline } from "./timeline.js"
-import { applyProposal, closeProposalDrawer, discardProposal, openProposalDrawer, openTimelineDrawer, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
+import { applyProposal, closeProposalDrawer, discardProposal, openProposalDrawer, openTimelineDrawer, proposalLongText, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
+import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
@@ -870,12 +870,6 @@ function proposalApplyTitle(proposal) {
   return "合并这条分支并重启服务"
 }
 
-function clipLines(text, max) {
-  const lines = String(text ?? "").split("\n")
-  if (lines.length <= max) return { text: lines.join("\n"), truncated: 0 }
-  return { text: lines.slice(0, max).join("\n"), truncated: lines.length - max }
-}
-
 function proposalMetaRow(key, value) {
   const row = el("div", "proposal-meta-row")
   row.append(el("span", "proposal-meta-key", key), el("span", "proposal-meta-value", value))
@@ -898,9 +892,8 @@ function proposalTestEl(key, result) {
     details.className = "proposal-out"
     const summary = document.createElement("summary")
     summary.textContent = result.ok ? "输出" : "失败输出"
-    const clip = clipLines(result.output, PROPOSAL_DIFF_MAX_LINES)
-    details.append(summary, el("pre", "proposal-pre", clip.text.trim() ? clip.text : "（空）"))
-    if (clip.truncated > 0) details.appendChild(el("p", "proposal-cut", `还有 ${clip.truncated} 行没显示`))
+    const nodes = proposalLongText("proposal-pre", result.output, "（空）")
+    details.append(summary, ...nodes)
     box.appendChild(details)
   }
   return box
@@ -916,7 +909,6 @@ wireProposalDrawer({
   readProposal,
   proposalTestState,
   proposalStateText,
-  clipLines,
   refreshProposals,
   closeDrawer,
   proposalTestKeys: PROPOSAL_TEST_KEYS,

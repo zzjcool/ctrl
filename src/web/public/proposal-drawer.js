@@ -1,6 +1,7 @@
 import { request, toast, messageOf, LONG_REQUEST_MS } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { API, PROPOSALS_API, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
+import { createDisclosure } from "./disclosure.js"
 import { createOverlay } from "./overlay.js"
 import { createProposalTimeline } from "./proposal-timeline.js"
 import { skeletonBox, skeletonLine } from "./skeleton.js"
@@ -17,7 +18,6 @@ let proposalReasonText = () => ""
 let readProposal = () => null
 let proposalTestState = () => "unknown"
 let proposalStateText = () => ""
-let clipLines = () => ({ text: "", truncated: 0 })
 let refreshProposals = () => false
 let closeDrawer = () => false
 let proposalTestKeys = []
@@ -35,7 +35,6 @@ export function wireProposalDrawer(deps) {
     readProposal,
     proposalTestState,
     proposalStateText,
-    clipLines,
     refreshProposals,
     closeDrawer,
     proposalTestKeys,
@@ -89,6 +88,24 @@ function proposalDetailSkeleton() {
   return [taskBox, metaBox, proposalTestsSkeleton(), proposalDiffSkeleton(), el("span", "skeleton-label", PROPOSAL_LOADING_LABEL)]
 }
 
+function proposalLongText(className, text, emptyText) {
+  const body = String(text ?? "")
+  const lines = body.split("\n")
+  if (body.trim() === "") return [el("pre", className, emptyText)]
+  if (lines.length <= PROPOSAL_DIFF_MAX_LINES) return [el("pre", className, body)]
+  const shown = lines.slice(0, PROPOSAL_DIFF_MAX_LINES).join("\n")
+  const rest = lines.slice(PROPOSAL_DIFF_MAX_LINES)
+  const fold = createDisclosure({
+    mode: "native",
+    className: "proposal-out",
+    headClassName: "proposal-cut",
+    label: `还有 ${rest.length} 行`,
+    bodyClassName: "proposal-pre",
+    contents: [document.createTextNode(rest.join("\n"))],
+  })
+  return [el("pre", className, shown), fold.root]
+}
+
 function renderProposalBody(proposal) {
   els.proposalBody.replaceChildren()
   if (!proposal) {
@@ -122,13 +139,7 @@ function renderProposalBody(proposal) {
 
   const diffBox = el("section", "proposal-diff-wrap")
   diffBox.appendChild(el("h3", "proposal-sub", "diff"))
-  const clip = clipLines(state.proposalDiff, PROPOSAL_DIFF_MAX_LINES)
-  diffBox.appendChild(el("pre", "proposal-diff", clip.text.trim() ? clip.text : "（没有 diff）"))
-  if (clip.truncated > 0) {
-    diffBox.appendChild(
-      el("p", "proposal-cut", `diff 太长，只显示前 ${PROPOSAL_DIFF_MAX_LINES} 行（还有 ${clip.truncated} 行没显示）`),
-    )
-  }
+  diffBox.append(...proposalLongText("proposal-diff", state.proposalDiff, "（没有 diff）"))
   els.proposalBody.appendChild(diffBox)
 }
 
@@ -349,6 +360,7 @@ async function discardProposal(id) {
 }
 
 export {
+  proposalLongText,
   syncProposalFoot,
   openProposalDrawer,
   openTimelineDrawer,
