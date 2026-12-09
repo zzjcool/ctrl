@@ -1,4 +1,4 @@
-export const SHAPE_EASING = "ease"
+export const SHAPE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)"
 
 export const COMPOSER_SHAPE_FALLBACK_MS = 200
 

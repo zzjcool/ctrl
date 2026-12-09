@@ -783,6 +783,7 @@ reference and the declaration move in the same commit, or the guard is red.
 | `--motion-pulse` | `1.5s` |
 | `--motion-spin` | `900ms` | the run panel's ring, one turn per second of a turn |
 | `--ease-out` | `cubic-bezier(0.2, 0.7, 0.3, 1)` |
+| `--ease-soft` | `cubic-bezier(0.33, 1, 0.68, 1)`, the curve every segment of the composer's shape wears: the box's height, the controls' travel, the send control's width and padding, and the field's own height (§8.5) |
 | `--font-sans` | `Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` |
 | `--font-mono` | `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace` |
 | `--chart-bar` / `--chart-bar-strong` | the two levels of the one hue a single-series chart wears: every ordinary bar, and the bar that matters |
@@ -978,9 +979,10 @@ system dark block, and registers no query of its own.
    disclosure growing its row track. `--motion-slow` (240ms) is a block arriving in the transcript —
    the paragraph a reply starts writing, the list it grows into, the card a fence becomes. A block is
    a large thing landing on a page that was still, so it takes its full 240ms and it wears
-   `--ease-out`, the curve that decelerates into its resting place; the other three keep
-   the plain `ease` they had. A panel that arrives in 120ms reads as a glitch and a hover
-   fade that takes 170ms reads as lag, so choosing the wrong register is a defect, not a taste.
+   `--ease-out`, the curve that decelerates into its resting place; `--motion-fast` and
+   `--motion-base` keep the plain `ease` they had. A panel that arrives in 120ms reads as a
+   glitch and a hover fade that takes 170ms reads as lag, so choosing the wrong register is a
+   defect, not a taste.
    The fourth register is the composer's morph, `--composer-morph-*`, and it is the only one that is
    a sequence rather than a single curve: 320ms above 900px in three ordered segments, 158ms below in
    the two the phone has. It exists because the unfold is three different things that have to happen
@@ -988,7 +990,11 @@ system dark block, and registers no query of its own.
    itself — and running them together hides all three: a control that widens while it travels reads
    as one shape smearing into another, and a control that flies into a box that has not grown yet
    leaves the frame mid-flight. So each segment has its own token, the delays are those durations
-   summed rather than written out, and the widths run the same score backwards. 320 is not
+   summed rather than written out, and the widths run the same score backwards. Every segment of
+   that score wears `--ease-soft`, not the native `ease`: `ease` spends a slow start built for a
+   longer paragraph, so across 70ms or 128ms its first 20ms barely move and the box reads as
+   hesitating before it starts, while `cubic-bezier(0.33, 1, 0.68, 1)` leaves at once and eases
+   into its resting place — answer immediately, come to rest gently, at that length. 320 is not
    `--motion-base` stretched: three ordered segments inside 170ms leaves about 57ms each, which is
    past the point where an order is visible at all, so the register is a fourth number instead of a
    reuse. It governs one move, so a second surface reaching for `--composer-morph-*` is a defect.
@@ -1052,8 +1058,10 @@ system dark block, and registers no query of its own.
    with its content to two, and then scrolls: `--clamp-composer` is those two lines plus the field's
    own padding, written once in `:root` and read by the same rule at every width, so the phone never
    opens on a taller field than the desktop and neither end caps at a different number. That height
-   is a structural move (§8.5), so it interpolates at `--motion-base` and settles on `--ease-out`;
-   the reduced-motion block turns that transition off with the rest of them. The box the field sits in
+   is a structural move (§8.5), so it interpolates at `--motion-base` and settles on
+   `--ease-soft`, the curve the box's own morph wears, so the field and the box it sits in keep one
+   feel while they run on different registers; the reduced-motion block turns that transition off
+   with the rest of them. The box the field sits in
    folds on the morph register instead, and the only thing the width changes there is how long each
    segment runs: three of them above 900px, two on the phone, the same order at both.
    The band above the composer now belongs to the jump pill alone: the panel is inside the box, so
