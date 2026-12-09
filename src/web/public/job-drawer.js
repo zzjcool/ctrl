@@ -14,6 +14,10 @@ let drawerJobId = ""
 let drawerTimer = 0
 let drawerReturn = null
 let drawerOverlay = null
+let drawerTail = ""
+let drawerLoadedChars = 0
+let drawerOlder = false
+let drawerEarlierButton = null
 
 function drawerEls() {
   return {
@@ -69,6 +73,28 @@ function showDrawerFocus(els, returnTo) {
   els.focus.textContent = `属于 focus ${returnTo.id}`
 }
 
+function earlierButton() {
+  if (drawerEarlierButton !== null) return drawerEarlierButton
+  drawerEarlierButton = el("button", "ui-retry", "加载更早")
+  drawerEarlierButton.type = "button"
+  drawerEarlierButton.addEventListener("click", () => void loadEarlierJobLog())
+  return drawerEarlierButton
+}
+
+function paintLogHint(els, hasMore, note) {
+  els.hint.replaceChildren()
+  els.hint.textContent = note ? note : hasMore ? "只显示末尾" : ""
+  if (hasMore) els.hint.append(earlierButton())
+}
+
+function paintJobLog(els, log) {
+  drawerTail = log
+  drawerLoadedChars = log.length
+  drawerOlder = false
+  els.log.replaceChildren()
+  els.log.textContent = log === "" ? "(还没有输出)" : log
+}
+
 function fillJobDrawer(els, detail) {
   const job = detail.job || {}
   els.title.textContent = job.id || drawerJobId
@@ -92,12 +118,44 @@ function fillJobDrawer(els, detail) {
     els.meta.append(dt, dd)
   }
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
-  els.hint.textContent = detail.truncated ? "只显示末尾，完整日志在 job 目录" : ""
   const log = String(detail.log || "")
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
-  els.log.replaceChildren()
-  els.log.textContent = log === "" ? "(还没有输出)" : log
+  const changed = drawerOlder && log !== drawerTail
+  if (drawerOlder && !changed && !stick) return
+  paintLogHint(els, detail.truncated === true, changed && !stick ? "日志有更新，已回到末尾" : "")
+  paintJobLog(els, log)
   if (stick) els.log.scrollTop = els.log.scrollHeight
+}
+
+async function loadEarlierJobLog() {
+  const jobId = drawerJobId
+  if (jobId === "") return
+  const els = drawerEls()
+  let tail
+  let older
+  try {
+    tail = await request(JOB_DRAWER_API + encodeURIComponent(jobId))
+    if (drawerJobId !== jobId) return
+    if (String(tail.log || "") !== drawerTail) {
+      fillJobDrawer(els, tail)
+      return
+    }
+    older = await request(JOB_DRAWER_API + encodeURIComponent(jobId) + "?offset=" + drawerLoadedChars)
+  } catch {
+    if (drawerJobId === jobId) showJobDrawerLogError(els)
+    return
+  }
+  if (drawerJobId !== jobId) return
+  const chunk = String(older.log || "")
+  paintLogHint(els, older.hasMore === true)
+  if (chunk === "") return
+  const height = els.log.scrollHeight
+  const top = els.log.scrollTop
+  const joined = chunk + String(els.log.textContent)
+  drawerLoadedChars = joined.length
+  drawerOlder = true
+  els.log.textContent = joined
+  els.log.scrollTop = els.log.scrollHeight - height + top
 }
 
 function armJobDrawerPoll(delay) {
@@ -107,6 +165,9 @@ function armJobDrawerPoll(delay) {
 
 function showJobDrawerLogError(els) {
   if (els.log.querySelector(".ui-retry") !== null) return
+  drawerTail = ""
+  drawerLoadedChars = 0
+  drawerOlder = false
   els.log.replaceChildren(el("span", null, JOB_DRAWER_LOG_ERROR), retryButton(() => void refreshJobDrawer()))
 }
 
@@ -139,6 +200,9 @@ export function openJobDrawer(id, returnTo) {
   if (!els.root) return
   els.log.replaceChildren(logSkeleton("读取中…"))
   showDrawerFocus(els, drawerReturn)
+  drawerTail = ""
+  drawerLoadedChars = 0
+  drawerOlder = false
   window.clearTimeout(drawerTimer)
   drawerTimer = 0
   jobDrawerOverlay().open()
