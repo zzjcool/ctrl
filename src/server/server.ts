@@ -12,6 +12,7 @@ import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jo
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
+import { schedulerReworkSession } from "../jobs/rework.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
   countRunning,
@@ -60,6 +61,7 @@ import { git } from "../selfedit/git.ts"
 import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
 import { createProposalReviewer } from "../selfedit/reviewer.ts"
+import { createReviewReworker } from "../selfedit/rework.ts"
 import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
@@ -102,6 +104,7 @@ import {
   schedulerExhaustedWhy,
   schedulerFailureKey,
 } from "./scheduler.ts"
+import { focusResumeWiring } from "./focus-resume.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
@@ -403,13 +406,12 @@ export function createSchedulerDispatch(
     const gate = wiring.selfEdit
     if (gate === undefined) {
       warn(
-        `scheduler refused ${focusId}: the focus changes code and no self-edit gate is wired — ` +
-          "no worker is started, falling back to agent wake",
+        `scheduler refused ${focusId}: the focus changes code and no self-edit gate is wired — no worker is started, ` +
+          "falling back to agent wake",
       )
       return undefined
     }
-    const workspaceRepo = await repoRootOf(wiring.workspace)
-    const guardedRepo = await repoRootOf(gate.repoRoot)
+    const [workspaceRepo, guardedRepo] = [await repoRootOf(wiring.workspace), await repoRootOf(gate.repoRoot)]
     if (workspaceRepo === undefined || guardedRepo === undefined || workspaceRepo !== guardedRepo) {
       warn(
         `scheduler did not dispatch ${focusId} through self_edit: the workspace is ` +
@@ -419,24 +421,22 @@ export function createSchedulerDispatch(
       )
       return undefined
     }
-    const started = await gate.start(task, { focusId })
+    const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
+    const started = await gate.start(task, { focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) })
     if (!started.ok || started.jobId === undefined) {
       warn(`scheduler could not start a self-edit for ${focusId}: ${started.output}`)
       return undefined
     }
     const tag = jobFocusTag(wiring.agentHome, started.jobId)
-    const settlement =
-      "problem" in tag ? tag.problem : tag.focusId === focusId ? undefined : `it carries ${tag.focusId} instead`
+    const settlement = "problem" in tag ? tag.problem : tag.focusId === focusId ? undefined : `it carries ${tag.focusId} instead`
     if (settlement !== undefined) {
-      warn(
-        `scheduler self-edit ${started.jobId} does not carry ${focusId} in its job meta (${settlement}) — ` +
-          `this job will not settle that focus: ${focusId} stays in its current state`,
-      )
+      warn(`scheduler self-edit ${started.jobId} does not carry ${focusId} in its job meta (${settlement}) — this job will not settle that focus: ${focusId} stays in its current state`)
     }
     warn(
       `scheduler self-edit ${started.jobId} on ${focusId} runs in ${started.worktree ?? gate.repoRoot}` +
         (started.branch === undefined ? "" : ` (branch ${started.branch})`) +
-        " and lands as a proposal, never straight on main",
+        " and lands as a proposal, never straight on main" +
+        (rework === undefined ? "" : ` — it continues job ${rework.jobId} for ${focusId} on the same pi session`),
     )
     return started.jobId
   }
@@ -468,6 +468,7 @@ export function createSchedulerDispatch(
       }
     }
     try {
+      const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
       const isolation = await delegateInWorktree({
         agentHome: wiring.agentHome,
         cwd: wiring.workspace,
@@ -477,27 +478,21 @@ export function createSchedulerDispatch(
         ...(wiring.planWorktree === undefined ? {} : { planner: wiring.planWorktree }),
       })
       if (isDelegateRefusal(isolation)) {
-        warn(
-          `scheduler did not dispatch ${focusId}: ${isolation.refused} — ` +
-            "cwd is not isolated, falling back to agent wake",
-        )
+        warn(`scheduler did not dispatch ${focusId}: ${isolation.refused} — cwd is not isolated, falling back to agent wake`)
         return undefined
       }
-      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId }, wiring.workspace)
+      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) }, wiring.workspace)
       if (!reply.ok || reply.id === undefined) {
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
       }
-      for (const warning of recordDelegateRefs(wiring.agentHome, reply.id, {
-        worktree: isolation.worktree,
-        branch: isolation.branch,
-        repoRoot: isolation.root,
-      })) {
+      for (const warning of recordDelegateRefs(wiring.agentHome, reply.id, { worktree: isolation.worktree, branch: isolation.branch, repoRoot: isolation.root })) {
         warn(`scheduler ${warning}`)
       }
       warn(
         `scheduler worker ${reply.id} on ${focusId} runs in ${isolation.cwd}` +
-          (isolation.worktree === undefined ? " (no worktree)" : ""),
+          (isolation.worktree === undefined ? " (no worktree)" : "") +
+          (rework === undefined ? "" : ` — it continues job ${rework.jobId} on the same pi session`),
       )
       return reply.id
     } catch (error) {
@@ -817,6 +812,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.maxReviewReworkRounds === undefined
       ? {}
       : { maxReviewReworkRounds: config.selfEdit.maxReviewReworkRounds }),
+    rework: createReviewReworker({
+      agentHome: ensured.home,
+      runner,
+      selfEdit: { repoRoot },
+      db: memory.handle(),
+      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+    }),
     autonomyPaused,
     ...(config.selfEdit?.verifyCommands !== undefined ? { verifyCommands: config.selfEdit.verifyCommands } : {}),
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
@@ -1068,11 +1070,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
         turnRunning: () => ctx.turns.isRunning(LOG_ID),
         jobRunning: () => {
-          try {
-            return countRunning(ensured.home) > 0
-          } catch {
-            return false
-          }
+          try { return countRunning(ensured.home) > 0 } catch { return false }
         },
         budget: () => {
           const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
@@ -1177,6 +1175,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           selfEdit: ctx.selfEdit,
           ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
         }),
+        resume: focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
         probeConditions: () => probeFocusConditions(memory, ensured.home),
         settleDependencies: () => {
           settleDeadFocusDependencies({

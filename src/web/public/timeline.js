@@ -12,6 +12,10 @@ let updateLoadEarlier = () => {}
 
 let updateHead = () => {}
 
+let showProblem = () => {}
+
+let clearProblem = () => {}
+
 async function loadTail({ scroll = true } = {}) {
   try {
     const data = await api(`/events?tail=${TAIL}&view=conversation`)
@@ -19,9 +23,10 @@ async function loadTail({ scroll = true } = {}) {
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
     appendEvents(events)
+    clearProblem()
     if (scroll && state.stickToBottom) scrollToBottom()
   } catch (error) {
-    toast(`历史加载失败：${messageOf(error)}`)
+    showProblem(`拉不到会话：${messageOf(error)}`)
   }
   if (state.oldest === null) state.since = Math.max(state.since, state.eventCount)
 }
@@ -53,5 +58,5 @@ async function loadEarlier() {
 export { loadTail, loadEarlier }
 
 export function wireTimeline(deps) {
-  ({ appendEvents, prependEvents, updateLoadEarlier, updateHead } = deps)
+  ({ appendEvents, prependEvents, updateLoadEarlier, updateHead, showProblem, clearProblem } = deps)
 }

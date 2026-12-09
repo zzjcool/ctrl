@@ -49,14 +49,40 @@ function queueRow(text) {
 
 let queueRenderSignature = ""
 
+function queueFocusKey() {
+  const active = typeof document === "undefined" ? null : document.activeElement
+  if (!active || !els.queueText || typeof active.closest !== "function") return null
+  const drop = active.closest(".queue-item-drop")
+  if (!drop) return null
+  let node = drop
+  while (node && node !== els.queueText) node = node.parentElement
+  if (node !== els.queueText) return null
+  const row = drop.closest(".queue-item")
+  const text = row ? row.querySelector(".queue-item-text") : null
+  return text ? String(text.textContent) : null
+}
+
+function queueFocusRestore(text) {
+  if (text === null) return
+  for (const row of els.queueText.querySelectorAll(".queue-item")) {
+    const label = row.querySelector(".queue-item-text")
+    if (!label || String(label.textContent) !== text) continue
+    const drop = row.querySelector(".queue-item-drop")
+    if (drop) drop.focus()
+    return
+  }
+}
+
 function renderQueue() {
   const items = queuedMessages()
   if (els.queueBar) els.queueBar.hidden = items.length === 0
   if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
   const signature = items.join("\u0000")
   if (!els.queueText || signature === queueRenderSignature) return
+  const focusText = queueFocusKey()
   queueRenderSignature = signature
   els.queueText.replaceChildren(...items.map(queueRow))
+  queueFocusRestore(focusText)
 }
 
 function enqueueMessage(text) {

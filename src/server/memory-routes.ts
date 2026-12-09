@@ -502,7 +502,7 @@ async function handleMemories(
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
     const row = deleteMemory(db, id)
     if (row === undefined) throw new HttpError(404, "memory not found")
-    sendJson(response, 200, { deleted: id, state: row.state })
+    sendJson(response, 200, { deleted: id, removed: true })
     return
   }
   if (method === "PATCH") {
@@ -641,6 +641,9 @@ function focusView(
     ...(item.kind !== undefined ? { kind: item.kind } : {}),
     ...(item.title !== undefined ? { title: item.title } : {}),
     ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
+    ...(item.plan !== undefined ? { plan: item.plan } : {}),
+    ...(item.stage !== undefined ? { stage: item.stage } : {}),
+    ...(item.checkpoint !== undefined ? { checkpoint: item.checkpoint } : {}),
     ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),

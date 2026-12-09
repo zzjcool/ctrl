@@ -1881,7 +1881,7 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   font: inherit;
-  font-size: var(--text-micro);
+  font-size: var(--text-body);
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
@@ -1902,14 +1902,18 @@ body {
 }
 
 .focus-option:hover,
+.focus-reply-send:hover,
+.focus-close:hover {
+  border-color: var(--accent);
+}
+
 .focus-option:focus-visible,
 .focus-reply-input:focus-visible,
-.focus-reply-send:hover,
 .focus-reply-send:focus-visible,
-.focus-close:hover,
 .focus-close:focus-visible {
   border-color: var(--accent);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .focus-item {
@@ -1930,6 +1934,12 @@ body {
 .focus-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+.focus-item.is-skeleton {
+  cursor: default;
+  font-size: var(--text-small);
+  line-height: 1.5;
 }
 
 .focus-dot {
@@ -2172,7 +2182,7 @@ body {
 
 .worker-item {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
   align-items: baseline;
   gap: 8px;
   padding: 4px 8px;
@@ -2486,20 +2496,6 @@ body {
 .btn-send:disabled {
   opacity: 0.28;
   cursor: default;
-}
-
-.toast {
-  max-width: var(--content-max);
-  margin: 12px auto 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--warn);
-  opacity: 0;
-  transition: opacity var(--motion-fast) ease;
-}
-
-.toast.show {
-  opacity: 1;
 }
 
 .panel-backdrop {
@@ -4710,7 +4706,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   cursor: pointer;
 }
 
-.timeline-rollback[data-armed="true"] {
+.timeline-rollback[data-armed="true"],
+.btn-discard[data-armed="true"] {
   border-color: var(--fail);
   color: var(--fail);
 }
@@ -4764,7 +4761,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-radius: var(--radius-xs);
   background: var(--bg-soft);
   color: var(--fg);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   line-height: 1.5;
   outline: none;
 }

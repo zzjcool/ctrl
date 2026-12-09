@@ -34,10 +34,17 @@ import { renderFocusPromptBlock } from "./focus-prompt.ts"
 import { getProposal } from "./proposals.ts"
 import { nextScheduleAt } from "./schedule.ts"
 
-export { BLOCKED_REF_KINDS, FOCUS_STATES } from "./focus-types.ts"
-export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusEvidence, FocusState, FocusWriteOutcome } from "./focus-types.ts"
-import { FOCUS_STATES } from "./focus-types.ts"
-import type { BlockedRef, FocusEvidence, FocusState, FocusWriteOutcome } from "./focus-types.ts"
+export { BLOCKED_REF_KINDS, FOCUS_STATES, FocusError } from "./focus-types.ts"
+export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusErrorCode, FocusEvidence, FocusProgress, FocusStage, FocusState, FocusWriteOutcome } from "./focus-types.ts"
+import { FOCUS_STATES, FocusError } from "./focus-types.ts"
+import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
+import {
+  focusProgressChanges,
+  focusProgressFields,
+  focusProgressSuffix,
+  recordFocusStage,
+  resolveFocusProgress,
+} from "./focus-progress.ts"
 
 export const DEFAULT_FOCUS_STATE: FocusState = "open"
 
@@ -148,20 +155,6 @@ export const FOCUS_REQUIREMENTS: Record<FocusState, FocusRequiredField[]> = {
   review: [],
   done: ["evidence"],
   dropped: ["reason"],
-}
-
-export type FocusErrorCode = "missing-field" | "illegal-transition" | "cycle" | "unknown-parent" | "duplicate-key"
-
-export class FocusError extends Error {
-  readonly code: FocusErrorCode
-  readonly field: string | undefined
-
-  constructor(code: FocusErrorCode, message: string, field?: string) {
-    super(message)
-    this.name = "FocusError"
-    this.code = code
-    this.field = field
-  }
 }
 
 export interface ResolvedRef {
@@ -280,7 +273,7 @@ export const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
 
 export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
 
-export interface FocusItem {
+export interface FocusItem extends FocusProgress {
   id: string
   text: string
   title?: string
@@ -323,7 +316,7 @@ export interface ListFocusForPromptOptions {
   now?: Date
 }
 
-export interface UpsertFocusInput {
+export interface UpsertFocusInput extends FocusProgressInput {
   id?: string
   text?: string
   title?: string
@@ -1266,6 +1259,7 @@ interface OpenFocusRowArgs {
   why: string | undefined
   reason: string | undefined
   blockedBy: BlockedRef[]
+  progress: FocusProgressRow
   key: string | null
   input: UpsertFocusInput
   now: Date
@@ -1304,6 +1298,7 @@ function openFocusRow(db: DatabaseSync, args: OpenFocusRowArgs): FocusItem {
     parentProposalId: cleanFocusField(args.input.parentProposalId) ?? null,
     kind: inputKind(args.input),
     schedule: scheduleText(args.input.schedule, args.input.clearSchedule === true),
+    progress: args.progress,
   })
   return getFocus(db, args.id) as FocusItem
 }
@@ -1389,6 +1384,7 @@ interface ExistingFocusWrite {
   why: string | undefined
   reason: string | undefined
   blockedBy: BlockedRef[] | undefined
+  progress: FocusProgressRow
   clearBlockedBy: boolean
   clearWhy: boolean
   now: Date
@@ -1441,6 +1437,7 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
     kind: inputKind(input),
     schedule: scheduleValue(input),
+    progress: args.progress,
   })
   return getFocus(db, target.id) as FocusItem
 }
@@ -1454,9 +1451,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   if (id === undefined && (text === undefined || text === "")) throw new Error("focus needs text or an id")
   const parent = cleanFocusField(input.parent)
   const accept = cleanFocusField(input.accept)
-  if (input.accept !== undefined && accept === undefined) {
-    throw new FocusError("missing-field", "accept must be a non-empty string", "accept")
-  }
+  if (input.accept !== undefined && accept === undefined) throw new FocusError("missing-field", "accept must be a non-empty string", "accept")
   const key = focusKeyOf(input.key)
   const plan = planFocusWrite(db, { id, text, parent, key })
   const existing = plan.target
@@ -1475,11 +1470,8 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
   if ((clearBlockedBy || clearWhy) && (evidence === undefined || evidence.length === 0)) {
     throw new FocusError("missing-field", "clear_blocked_by and clear_why require evidence", "evidence")
   }
-  const blockedBy = clearBlockedBy
-    ? []
-    : input.blockedBy === undefined
-      ? undefined
-      : normalizeBlockedRefs(input.blockedBy)
+  const blockedBy = clearBlockedBy ? [] : input.blockedBy === undefined ? undefined : normalizeBlockedRefs(input.blockedBy)
+  const progress = resolveFocusProgress({ existing, asked: input, state, requireCheckpointOnHandoff: input.requireCheckpointOnHandoff === true })
   assertFocusLanding(db, input, plan, state, blockedBy ?? existing?.blockedBy ?? [])
   try {
     const item =
@@ -1496,6 +1488,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
             why,
             reason,
             blockedBy: blockedBy ?? [],
+            progress,
             key,
             input,
             now,
@@ -1515,10 +1508,12 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
             why,
             reason,
             blockedBy,
+            progress,
             clearBlockedBy,
             clearWhy,
             now,
           })
+    recordFocusStage(db, existing, item, now)
     return { item, outcome: plan.outcome, changed: existing === undefined ? [] : focusFieldDiff(existing, item) }
   } catch (error) {
     if (!isDuplicateFocusKey(error)) throw error
@@ -1542,6 +1537,7 @@ function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
   if (before.schedule !== after.schedule) changed.push("schedule")
   if (evidenceJson(before.evidence ?? []) !== evidenceJson(after.evidence ?? [])) changed.push("evidence")
   if (blockedByJson(before.blockedBy ?? []) !== blockedByJson(after.blockedBy ?? [])) changed.push("blocked_by")
+  changed.push(...focusProgressChanges(before, after))
   return changed
 }
 
@@ -1680,7 +1676,7 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
     item.evidence === undefined || item.evidence.length === 0
       ? "no evidence"
       : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}`
+  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}${focusProgressSuffix(item)}`
 }
 
 function focusKeyNote(item: FocusItem): string {
@@ -1884,6 +1880,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(kind !== undefined ? { kind } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(repo !== undefined ? { repo } : {}),
+    ...focusProgressFields(row),
   }
 }
 

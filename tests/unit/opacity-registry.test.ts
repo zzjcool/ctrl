@@ -9,7 +9,7 @@ const webDir = path.join(repoRoot, "src/web/public")
 const read = (name: string): string =>
   readFileSync(path.join(webDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
 
-const SHEETS = ["ui.css", "work.css", "styles.css", "memory.css"] as const
+const SHEETS = ["ui.css", "work.css", "styles.css", "memory.css", "composer.css"] as const
 
 type Site = { sheet: string; selector: string; value: string; line: number }
 
@@ -98,6 +98,13 @@ const REGISTRY: Row[] = [
     why: "an absent level is a neutral disc at full weight, and its word is the dash",
   },
   {
+    sheet: "ui.css",
+    selector: "button.is-busy:disabled",
+    value: "0.5",
+    kind: "disabled",
+    why: "a control waiting on its own request refuses a second click, and half weight plus the progress cursor is the whole of what it can say without resizing",
+  },
+  {
     sheet: "styles.css",
     selector: ".fence-html .html-frame",
     value: "0",
@@ -161,18 +168,32 @@ const REGISTRY: Row[] = [
     why: "an unusable control's arrow: nothing can be clicked, and the arrow is the whole glyph",
   },
   {
-    sheet: "styles.css",
+    sheet: "composer.css",
     selector: ".toast",
     value: "0",
     kind: "hidden",
     why: "a toast is absent until it carries a line, so the fade is how it arrives",
   },
   {
-    sheet: "styles.css",
+    sheet: "composer.css",
     selector: ".toast.show",
     value: "1",
     kind: "hidden",
     why: "the shown half of that arrival, so the two rules are one appearance",
+  },
+  {
+    sheet: "composer.css",
+    selector: ".toast-entry",
+    value: "0",
+    kind: "hidden",
+    why: "an entry holds nothing until it carries a message, so the fade is how each chip arrives",
+  },
+  {
+    sheet: "composer.css",
+    selector: ".toast-entry.show",
+    value: "1",
+    kind: "hidden",
+    why: "the shown half of that same arrival, so a chip is read at full weight and never mid-fade",
   },
   {
     sheet: "styles.css",

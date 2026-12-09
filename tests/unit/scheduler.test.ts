@@ -19,8 +19,25 @@ import {
   type FocusItem,
   type ResolvedRef,
   type SchedulerDeps,
+  type SchedulerDispatch,
   type SchedulerSource,
 } from "../../src/server/scheduler.ts"
+import {
+  FOCUS_RESUME_COOLDOWN_MS,
+  FOCUS_RESUME_MAX_PER_WINDOW,
+  FOCUS_RESUME_WINDOW_MS,
+  SCHEDULER_RESUME_PREFIX,
+  schedulerResumeMessage,
+  type SchedulerResumeDeps,
+} from "../../src/server/focus-resume.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import {
+  appendFocusResumeEvent,
+  countFocusResumes,
+  lastFocusResumeAt,
+  listFocusResumeEvents,
+} from "../../src/memory/focus-progress.ts"
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
@@ -777,4 +794,317 @@ test("the scheduler spends its own usage kind so unrelated wakes cannot starve i
   assert.match(server, /runTurn\(ctx, log, text, signal, "scheduler"\)/, "a scheduler turn must be recorded under the scheduler kind")
   const usage = readFileSync(path.join(repoRoot, "src/memory/usage.ts"), "utf8")
   assert.match(usage, /"scheduler"/, "UsageKind must expose the scheduler kind")
+})
+
+interface ResumeHarness {
+  deps: SchedulerDeps
+  clock: { now: number; turn: boolean }
+  starts: Array<{ text: string; settle?: (ok: boolean) => void }>
+  resumes: Array<{ id: string; at: number }>
+  jobFocus: Set<string>
+  knob: { minutes: number }
+  logs: string[]
+}
+
+function resumeHarness(
+  items: FocusItem[],
+  opts: { minutes?: number; startOk?: boolean } = {},
+): ResumeHarness {
+  const clock = { now: NOW, turn: false }
+  const starts: Array<{ text: string; settle?: (ok: boolean) => void }> = []
+  const resumes: Array<{ id: string; at: number }> = []
+  const jobFocus = new Set<string>()
+  const knob = { minutes: opts.minutes ?? 30 }
+  const logs: string[] = []
+  const resume: SchedulerResumeDeps = {
+    minutes: () => knob.minutes,
+    focusJobRunning: (focusId) => jobFocus.has(focusId),
+    lastResumeAt: (focusId) => {
+      const hits = resumes.filter((entry) => entry.id === focusId)
+      return hits.length === 0 ? null : Math.max(...hits.map((entry) => entry.at))
+    },
+    countResumes: (focusId, since) =>
+      resumes.filter((entry) => entry.id === focusId && entry.at >= since).length,
+    recordResume: (focusId, at) => {
+      resumes.push({ id: focusId, at })
+    },
+  }
+  const deps: SchedulerDeps = {
+    now: () => clock.now,
+    listFocus: () => items,
+    resolveRef: resolver(),
+    turnRunning: () => clock.turn,
+    jobRunning: () => false,
+    budget: () => schedulerBudgetState(0, 0, BUDGET),
+    start: (text, settled) => {
+      starts.push({ text, settle: settled })
+      return opts.startOk ?? true
+    },
+    log: (line) => {
+      logs.push(line)
+    },
+    readAttempts: () => 0,
+    writeAttempts: () => {},
+    markExhausted: () => {},
+    resume,
+  }
+  return { deps, clock, starts, resumes, jobFocus, knob, logs }
+}
+
+function resumeStarts(seen: { starts: Array<{ text: string }> }): string[] {
+  return seen.starts.filter((entry) => entry.text.startsWith(SCHEDULER_RESUME_PREFIX)).map((entry) => entry.text)
+}
+
+function idleDoing(id: string, minutes: number, overrides: Partial<FocusItem> = {}): FocusItem {
+  return item(id, { state: "doing", updatedAt: new Date(NOW - minutes * MINUTE).toISOString(), ...overrides })
+}
+
+test("an idle doing focus wakes the agent to resume instead of sitting there", () => {
+  const h = resumeHarness([
+    idleDoing("foc-idle", 31, {
+      text: "把 scheduler 的 doing 唤醒补上",
+      plan: [
+        { id: "read", title: "读现有 tick" },
+        { id: "write", title: "写候选判定" },
+      ],
+      stage: "write",
+      checkpoint: "跑 scheduler 的用例",
+    }),
+  ])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    assert.equal(scheduler.tick(), true, "an idle doing focus turns into a wake")
+    const [text] = resumeStarts(h)
+    assert.ok(text !== undefined, JSON.stringify(h.starts))
+    assert.match(
+      text,
+      /^\[ctrl\] 继续 focus foc-idle（doing 已闲置 31 分钟）：把 scheduler 的 doing 唤醒补上$/mu,
+      "the wake names the focus, says how long it has been idle and repeats its text",
+    )
+    assert.equal(h.starts.length, 1, "one tick wakes at most one focus")
+    assert.deepEqual(h.resumes, [], "the resume event waits for the wake to land")
+    h.starts[0]?.settle?.(true)
+    assert.deepEqual(h.resumes, [{ id: "foc-idle", at: NOW }], "a landed wake is journalled")
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a worker already running on another focus does not hold the doing resume back", () => {
+  const h = resumeHarness([item("foc-open"), idleDoing("foc-idle", 31)])
+  let release: ((jobId: string | undefined) => void) | undefined
+  const dispatch: SchedulerDispatch = () =>
+    new Promise<string | undefined>((resolve) => {
+      release = resolve
+    })
+  const scheduler = createScheduler(
+    { ...h.deps, dispatch, slots: () => ({ running: 0, max: 3 }) },
+    { debounceMs: 0 },
+  )
+  try {
+    assert.equal(scheduler.tick(), true, "the first tick pumps the open item into a worker")
+    assert.deepEqual(resumeStarts(h), [], "the pump had no doing item to resume")
+    assert.equal(scheduler.tick(), true, "the second tick still resumes the idle doing item")
+    assert.match(
+      resumeStarts(h)[0] ?? "",
+      /^\[ctrl\] 继续 focus foc-idle/u,
+      "a worker on another focus does not starve the resume wake",
+    )
+    release?.(undefined)
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("a doing focus is only wakeable when nothing holds it", () => {
+  const heldByJob = resumeHarness([idleDoing("foc-job", 31)])
+  heldByJob.jobFocus.add("foc-job")
+  const jobScheduler = createScheduler(heldByJob.deps, { debounceMs: 0 })
+  try {
+    jobScheduler.tick()
+    assert.deepEqual(resumeStarts(heldByJob), [], "a running job on this focus keeps the wake back")
+    assert.deepEqual(heldByJob.resumes, [])
+  } finally {
+    jobScheduler.stop()
+  }
+
+  const heldByTurn = resumeHarness([idleDoing("foc-turn", 31)])
+  heldByTurn.clock.turn = true
+  const turnScheduler = createScheduler(heldByTurn.deps, { debounceMs: 0 })
+  try {
+    turnScheduler.tick()
+    assert.deepEqual(resumeStarts(heldByTurn), [], "a running turn keeps the wake back")
+  } finally {
+    turnScheduler.stop()
+  }
+
+  const tooFresh = resumeHarness([idleDoing("foc-fresh", 5)])
+  const freshScheduler = createScheduler(tooFresh.deps, { debounceMs: 0 })
+  try {
+    freshScheduler.tick()
+    assert.deepEqual(resumeStarts(tooFresh), [], "five minutes idle is under the default thirty")
+  } finally {
+    freshScheduler.stop()
+  }
+
+  const settled = resumeHarness([
+    idleDoing("foc-done", 31, { state: "done" }),
+    idleDoing("foc-dropped", 31, { state: "dropped" }),
+  ])
+  const settledScheduler = createScheduler(settled.deps, { debounceMs: 0 })
+  try {
+    settledScheduler.tick()
+    assert.deepEqual(resumeStarts(settled), [], "done and dropped are not resumable")
+    assert.deepEqual(settled.starts, [])
+  } finally {
+    settledScheduler.stop()
+  }
+
+  const due = resumeHarness([idleDoing("foc-due", 30)])
+  const dueScheduler = createScheduler(due.deps, { debounceMs: 0 })
+  try {
+    assert.equal(dueScheduler.tick(), true, "exactly at the threshold is late enough")
+    assert.equal(resumeStarts(due).length, 1)
+  } finally {
+    dueScheduler.stop()
+  }
+})
+
+test("focusResumeMinutes=0 turns the doing wake off completely", () => {
+  const h = resumeHarness([idleDoing("foc-off", 24 * 60)], { minutes: 0 })
+  const scheduler = createScheduler(h.deps, { debounceMs: 0 })
+  try {
+    scheduler.tick()
+    assert.deepEqual(resumeStarts(h), [], "zero means no resume wake, however long it has been idle")
+    assert.deepEqual(h.resumes, [])
+  } finally {
+    scheduler.stop()
+  }
+})
+
+test("the resume wake keeps a cooldown and a daily cap per focus", () => {
+  const cooling = resumeHarness([idleDoing("foc-cool", 31)])
+  cooling.resumes.push({ id: "foc-cool", at: NOW - 29 * MINUTE })
+  const coolScheduler = createScheduler(cooling.deps, { debounceMs: 0 })
+  try {
+    coolScheduler.tick()
+    assert.deepEqual(resumeStarts(cooling), [], "29 minutes after the last wake is still inside the cooldown")
+    cooling.resumes.length = 0
+    cooling.resumes.push({ id: "foc-cool", at: NOW - 31 * MINUTE })
+    assert.equal(coolScheduler.tick(), true, "past the cooldown the wake is allowed again")
+    assert.equal(resumeStarts(cooling).length, 1)
+  } finally {
+    coolScheduler.stop()
+  }
+
+  const capped = resumeHarness([idleDoing("foc-cap", 31)])
+  for (let index = 0; index < FOCUS_RESUME_MAX_PER_WINDOW; index += 1) {
+    capped.resumes.push({ id: "foc-cap", at: NOW - FOCUS_RESUME_COOLDOWN_MS - (index + 1) * MINUTE })
+  }
+  const capScheduler = createScheduler(capped.deps, { debounceMs: 0 })
+  try {
+    capScheduler.tick()
+    assert.deepEqual(resumeStarts(capped), [], "three wakes in the window is the cap")
+  } finally {
+    capScheduler.stop()
+  }
+
+  const stale = resumeHarness([idleDoing("foc-stale-count", 31)])
+  for (let index = 0; index < FOCUS_RESUME_MAX_PER_WINDOW; index += 1) {
+    stale.resumes.push({ id: "foc-stale-count", at: NOW - FOCUS_RESUME_WINDOW_MS - (index + 1) * MINUTE })
+  }
+  const staleScheduler = createScheduler(stale.deps, { debounceMs: 0 })
+  try {
+    assert.equal(staleScheduler.tick(), true, "wakes older than the window do not count against the cap")
+    assert.equal(resumeStarts(stale).length, 1)
+  } finally {
+    staleScheduler.stop()
+  }
+})
+
+test("the resume text carries the plan, the stage, the checkpoint and three exits", () => {
+  const text = schedulerResumeMessage(
+    item("foc-plan", {
+      state: "doing",
+      text: "续上这条 focus",
+      plan: [
+        { id: "read", title: "读现状" },
+        { id: "fix", title: "改代码" },
+      ],
+      stage: "fix",
+      checkpoint: "跑 typecheck",
+    }),
+    42,
+  )
+  assert.match(text, /^\[ctrl\] 继续 focus foc-plan（doing 已闲置 42 分钟）：续上这条 focus$/mu)
+  assert.match(text, /^计划：1\. 读现状 → 2\. 改代码$/mu)
+  assert.match(text, /^当前阶段：2\/2 改代码$/mu)
+  assert.match(text, /^断点：跑 typecheck$/mu)
+  assert.match(text, /接着做这一条/u, "the exit starts by telling it to just carry on")
+  assert.match(text, /open（交回队列）/, "the queue exit is spelled out")
+  assert.match(text, /blocked（等谁）：把在等的人或信号写进 why/, "blocked names the why")
+  assert.match(text, /dropped（不做了）：把不做的理由写进 reason/, "dropped names the reason")
+})
+
+test("a resume event is written only after the wake lands in the log", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const created = upsertFocus(db, {
+      text: "doing 悬着的这条",
+      state: "doing",
+      now: new Date(NOW - 31 * MINUTE),
+    })
+    const wiring = (
+      startOk: boolean,
+    ): { scheduler: ReturnType<typeof createScheduler>; starts: Array<{ text: string; settle?: (ok: boolean) => void }> } => {
+      const h = resumeHarness([], { startOk })
+      const resume: SchedulerResumeDeps = {
+        minutes: () => 30,
+        focusJobRunning: () => false,
+        lastResumeAt: (focusId) => lastFocusResumeAt(db, focusId),
+        countResumes: (focusId, since) => countFocusResumes(db, focusId, since),
+        recordResume: (focusId, at) => {
+          appendFocusResumeEvent(db, { focusId, now: new Date(at) })
+        },
+      }
+      const deps: SchedulerDeps = { ...h.deps, listFocus: () => [getFocus(db, created.id) as FocusItem], resume }
+      return { scheduler: createScheduler(deps, { debounceMs: 0 }), starts: h.starts }
+    }
+
+    const refused = wiring(false)
+    try {
+      assert.equal(refused.scheduler.tick(), false, "a refused wake is not a wake")
+      assert.equal(resumeStarts(refused).length, 1, "the wake text was handed to the turn starter")
+      assert.deepEqual(listFocusResumeEvents(db, created.id, 0), [], "a wake that never started writes nothing")
+      assert.equal(lastFocusResumeAt(db, created.id), null)
+    } finally {
+      refused.scheduler.stop()
+    }
+
+    const failed = wiring(true)
+    try {
+      assert.equal(failed.scheduler.tick(), true)
+      failed.starts[0]?.settle?.(false)
+      assert.deepEqual(listFocusResumeEvents(db, created.id, 0), [], "a turn that failed did not deliver the wake")
+    } finally {
+      failed.scheduler.stop()
+    }
+
+    const delivered = wiring(true)
+    try {
+      assert.equal(delivered.scheduler.tick(), true)
+      assert.deepEqual(listFocusResumeEvents(db, created.id, 0), [], "the wake is only journalled once it settles")
+      delivered.starts[0]?.settle?.(true)
+      const events = listFocusResumeEvents(db, created.id, 0)
+      assert.equal(events.length, 1, "a delivered wake is journalled exactly once")
+      assert.equal(events[0]?.focusId, created.id)
+      assert.equal(lastFocusResumeAt(db, created.id), NOW, "the journal carries the moment the wake landed")
+      delivered.starts[0]?.settle?.(true)
+      assert.equal(countFocusResumes(db, created.id, 0), 1, "settling twice cannot double count")
+    } finally {
+      delivered.scheduler.stop()
+    }
+  } finally {
+    db.close()
+  }
 })

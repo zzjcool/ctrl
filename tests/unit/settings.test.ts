@@ -59,6 +59,7 @@ const EXPECTED_KEYS = [
   "schedulerCooldownMs",
   "schedulerDebounceMs",
   "schedulerMaxAttemptsPerDay",
+  "focusResumeMinutes",
   "schedulerTickMs",
   "maxSearchChars",
   "maxSearchQueries",
@@ -74,9 +75,10 @@ const EXPECTED_KEYS = [
   "theme",
   "palette",
   "timezone",
+  "workerReworkContinue",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerReworkContinue"])
 
 const STRING_KEYS = new Set(["modelsUri", "timezone"])
 

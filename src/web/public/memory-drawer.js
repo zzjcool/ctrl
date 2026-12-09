@@ -3,6 +3,7 @@ import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { el, oneLine } from "./web-utils.js"
+import { skeletonLine } from "./skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
 
@@ -26,6 +27,8 @@ const proposalView = { list: [], error: "", pending: 0 }
 const pasteNote = { section: "", text: "" }
 
 let wiring = null
+
+let armedDelete = ""
 
 const refreshers = { refreshMemories: () => false, refreshPanel: () => false }
 
@@ -138,7 +141,7 @@ export function memoryItemEl(memory) {
   history.setAttribute("aria-label", `看这条记忆的操作历史：${oneLine(memory.text).slice(0, 40)}`)
   head.appendChild(history)
 
-  const del = el("button", "memory-del", "删除")
+  const del = el("button", "memory-del", armedDelete === memory.id ? "确认删除" : "删除")
   del.type = "button"
   del.setAttribute("aria-label", `删除这条记忆：${oneLine(memory.text).slice(0, 40)}`)
   head.appendChild(del)
@@ -168,10 +171,57 @@ export async function toggleMemoryPin(memory) {
   renderMemories()
 }
 
+const MEMORY_SKELETON_ROWS = [
+  { pinned: true, lines: 2 },
+  { pinned: false, lines: 1 },
+  { pinned: false, lines: 2 },
+  { pinned: false, lines: 1 },
+]
+
+function memorySkeletonRow(spec) {
+  const row = el("li", "memory-item memory-skeleton")
+  row.dataset.pinned = spec.pinned ? "true" : "false"
+  const head = el("div", "memory-head")
+  const kind = el("span", "memory-kind")
+  kind.appendChild(skeletonLine())
+  const time = el("span", "memory-time")
+  time.appendChild(skeletonLine())
+  head.append(kind, time)
+  row.appendChild(head)
+  for (let index = 0; index < spec.lines; index += 1) {
+    const line = el("p", "memory-text")
+    line.appendChild(skeletonLine())
+    row.appendChild(line)
+  }
+  return row
+}
+
+function memorySkeleton() {
+  const rows = MEMORY_SKELETON_ROWS.map(memorySkeletonRow)
+  rows[0].appendChild(el("span", "skeleton-label", "正在读记忆"))
+  return rows
+}
+
+function retryMemories() {
+  state.memoriesError = ""
+  renderMemories()
+  void refreshers.refreshMemories()
+}
+
+function memoryRetryButton() {
+  const retry = el("button", "ui-retry", "重试")
+  retry.type = "button"
+  retry.title = "再读一次记忆列表"
+  retry.addEventListener("click", retryMemories)
+  return retry
+}
+
 export function renderMemories() {
   const list = state.memories
   els.memoryList.replaceChildren()
-  for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
+  const loading = !state.memoriesLoaded && state.memoriesError === ""
+  if (loading) els.memoryList.append(...memorySkeleton())
+  else for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
 
   const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
   const parts = []
@@ -182,13 +232,19 @@ export function renderMemories() {
   els.drawerSum.textContent = parts.join(" · ")
   els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
-  if (state.memoriesError) els.memoryError.textContent = state.memoriesError
+  if (state.memoriesError) els.memoryError.replaceChildren(el("span", null, state.memoriesError), memoryRetryButton())
 }
 
 async function deleteMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id)
   const preview = oneLine(memory ? memory.text : "").slice(0, 80) || id
-  if (!window.confirm(`删掉这条记忆？\n\n${preview}\n\n（不是物理删除：它会被标成已删除，不再被召回）`)) return
+  if (armedDelete !== id) {
+    armedDelete = id
+    renderMemories()
+    toast(`再点一次删除「${preview}」：永久删除，不能恢复`)
+    return
+  }
+  armedDelete = ""
   try {
     await request(`${MEMORIES_API}/${encodeURIComponent(id)}`, { method: "DELETE" })
     state.memories = state.memories.filter((entry) => entry.id !== id)
@@ -409,6 +465,7 @@ export function __resetMemoryDrawerForTests() {
   proposalView.pending = 0
   pasteNote.text = ""
   pasteNote.section = ""
+  armedDelete = ""
   if (wiring !== null) {
     els.memoryList.removeEventListener("click", wiring.rows)
     if (els.memoryProposals) els.memoryProposals.removeEventListener("click", wiring.proposals)

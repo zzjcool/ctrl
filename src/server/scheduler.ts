@@ -10,6 +10,7 @@ import {
   isTerminalFocusState,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import { focusPlanLines } from "../memory/focus-progress.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
@@ -17,6 +18,7 @@ import {
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
+import { createFocusResumer, type SchedulerResumeDeps } from "./focus-resume.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export {
@@ -96,6 +98,7 @@ export interface SchedulerDeps {
   budget: () => SchedulerBudgetState
   start: (text: string, settled: (ok: boolean) => void) => boolean
   dispatch?: SchedulerDispatch
+  resume?: SchedulerResumeDeps
   selfEditBusy?: () => boolean
   jobAlive?: (jobId: string) => boolean
   log: (line: string) => void
@@ -283,7 +286,7 @@ export function focusOutcomeTaskLines(): string[] {
 }
 
 export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [], parent?: FocusItem): string {
-  const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`]
+  const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`, ...focusPlanLines(item)]
   const goal = parent === undefined ? "" : oneLine(parent.text)
   if (goal !== "") lines.push(`所属目标：${goal}`)
   const why = item.why === undefined ? "" : item.why.trim()
@@ -557,6 +560,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
+  const resumeOnce = createFocusResumer(deps, (at) => {
+    dispatched += 1
+    lastDispatchAt = at
+  })
 
   function fire(): void {
     timer = undefined
@@ -633,11 +640,12 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         armSignalWake()
         return true
       }
-      if (awaitingWorker > 0) {
+      const resumed = resumeOnce({ listFocus: deps.listFocus, turnRunning: deps.turnRunning, now, source })
+      if (!resumed && awaitingWorker > 0) {
         armSignalWake()
         return false
       }
-      const dispatched = dispatchOnce(now, source)
+      const dispatched = resumed || dispatchOnce(now, source)
       armSignalWake()
       return dispatched
     } catch (error) {
@@ -664,7 +672,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const items = deps.listFocus()
     const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay, backoff)
     if (next === undefined) {
-      idle(items, attemptsOf, maxAttemptsPerDay, backoff)
+      logIdle(deps, logGate, items, attemptsOf, maxAttemptsPerDay, backoff)
       return false
     }
     if (deps.budget().paused) {
@@ -1224,31 +1232,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     deps.log(paused ? SCHEDULER_PAUSE_LINE : SCHEDULER_RESUME_LINE)
   }
 
-  function idle(
-    items: FocusItem[],
-    attemptsOf: (id: string) => number,
-    maxAttemptsPerDay: number,
-    blocked?: (id: string) => boolean,
-  ): void {
-    const readiness = schedulerReadiness(items, deps.resolveRef)
-    const counts = new Map<string, number>()
-    for (const item of readiness.waiting) {
-      for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
-        if (ref.met) continue
-        counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
-      }
-    }
-    const dispatchable = dispatchableToday(readiness.ready, attemptsOf, maxAttemptsPerDay, blocked)
-    const line = schedulerIdleLine(
-      readiness.ready.length,
-      readiness.waiting.length,
-      topKind(counts),
-      dispatchable,
-    )
-    if (!logStateChange(logGate, SCHEDULER_LOG_IDLE, line)) return
-    deps.log(line)
-  }
-
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
   let ticker: ReturnType<typeof setInterval> | undefined
   if (tickMs > 0) {
@@ -1325,6 +1308,28 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
 function isReady(item: FocusItem, resolve: (ref: BlockedRef) => ResolvedRef): boolean {
   const refs = (item.blockedBy ?? []).map((ref) => resolve(ref))
   return evaluateBlocked(item, refs).ready
+}
+
+function logIdle(
+  deps: SchedulerDeps,
+  gate: SchedulerLogGate,
+  items: FocusItem[],
+  attemptsOf: (id: string) => number,
+  maxAttemptsPerDay: number,
+  blocked?: (id: string) => boolean,
+): void {
+  const readiness = schedulerReadiness(items, deps.resolveRef)
+  const counts = new Map<string, number>()
+  for (const item of readiness.waiting) {
+    for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
+      if (ref.met) continue
+      counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
+    }
+  }
+  const dispatchable = dispatchableToday(readiness.ready, attemptsOf, maxAttemptsPerDay, blocked)
+  const line = schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts), dispatchable)
+  if (!logStateChange(gate, SCHEDULER_LOG_IDLE, line)) return
+  deps.log(line)
 }
 
 function idleCount(value: number): number {

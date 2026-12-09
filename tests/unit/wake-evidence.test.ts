@@ -166,3 +166,23 @@ test("a task card with an acceptance line still names the evidence requirement n
   assert.ok(accept >= 0)
   assert.ok(text.indexOf(EVIDENCE_TASK_LINE) > accept, "the requirement follows the acceptance line")
 })
+
+test("a dispatched task opens with the plan, the stage it is on and where to pick up", () => {
+  const text = schedulerWorkerTask(
+    focusItem({
+      plan: [
+        { id: "read", title: "读现状" },
+        { id: "collect", title: "收集证据" },
+        { id: "fix", title: "改代码" },
+      ],
+      stage: "collect",
+      checkpoint: "先跑 npm test",
+    }),
+  )
+  const lines = text.split("\n")
+  assert.equal(lines[2], "任务：核一下端口规则有几条")
+  assert.equal(lines[3], "计划：1. 读现状 → 2. 收集证据 → 3. 改代码")
+  assert.equal(lines[4], "当前阶段：2/3 收集证据")
+  assert.equal(lines[5], "断点：先跑 npm test")
+  assert.equal(schedulerWorkerTask(focusItem()).includes("计划："), false, "a focus with no plan says nothing about stages")
+})

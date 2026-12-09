@@ -1,5 +1,5 @@
 import { state, els } from "./store.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, retryButton } from "./web-utils.js"
 import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
 import { toDate, formatDuration } from "./time-format.js"
 
@@ -15,6 +15,19 @@ function shortTask(text) {
   const line = oneLine(text)
   if (!line) return "（没写任务）"
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
+}
+
+function lastOutputLine(output) {
+  const lines = String(output ?? "").replace(/\r\n?/g, "\n").split("\n")
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = oneLine(lines[index])
+    if (line !== "") return line
+  }
+  return ""
+}
+
+function clipLine(line, max) {
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
 function focusItemOf(focusId) {
@@ -57,7 +70,13 @@ function startedAtOf(job) {
 
 const WORKER_TICK_MS = 1000
 
+const WORKER_OUTPUT_CHARS = 60
+
 let openFocus = () => {}
+
+let retryJobs = () => {}
+
+let workerRetryControl = null
 
 let workerTicker = 0
 
@@ -97,6 +116,7 @@ function syncWorkerTicker() {
 function workerItemEl(job) {
   const row = el("li", "worker-item")
   row.dataset.id = job.id
+  row.dataset.jobId = job.id
   const idEl = el("span", "worker-id", shortJobId(job.id))
   idEl.title = job.id
   const taskEl = el("span", "worker-task", shortTask(job.task))
@@ -104,9 +124,13 @@ function workerItemEl(job) {
   const stop = el("button", "worker-stop", "停止")
   stop.type = "button"
   stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
+  const outLine = lastOutputLine(job.output)
+  const outEl = outLine === "" ? null : el("span", "worker-out", clipLine(outLine, WORKER_OUTPUT_CHARS))
+  if (outEl !== null) outEl.title = outLine
+  const durEl = el("span", "worker-dur", jobElapsed(job))
   const focusId = typeof job.focusId === "string" ? job.focusId.trim() : ""
   if (focusId === "") {
-    row.append(idEl, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+    row.append(...[idEl, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
     return row
   }
   const chip = el("button", "worker-focus", focusChipLabel(focusId))
@@ -118,21 +142,31 @@ function workerItemEl(job) {
     event.stopPropagation()
     openFocus(focusId)
   })
-  row.append(idEl, chip, taskEl, el("span", "worker-dur", jobElapsed(job)), stop)
+  row.append(...[idEl, chip, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
   return row
 }
 
 function renderWorkers(jobs) {
   const list = jobs || []
+  const failed = state.jobsError === true
   state.workerJobs = list
   els.workerList.textContent = ""
   for (const job of list) els.workerList.appendChild(workerItemEl(job))
-  els.workerEmpty.hidden = list.length > 0
+  els.workerEmpty.hidden = list.length > 0 || failed
+  els.workerError.hidden = !failed
+  if (failed) {
+    workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())
+    if (workerRetryControl.parentElement !== els.workerError) els.workerError.append(workerRetryControl)
+  }
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
+export { shortJobId, shortTask, lastOutputLine, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)
+}
+
+export function wireJobsRetry(hook) {
+  retryJobs = hook
 }

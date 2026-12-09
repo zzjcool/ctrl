@@ -232,6 +232,14 @@
   word-break: break-word;
 }
 
+.memory-skeleton .memory-kind > .skeleton-line {
+  width: var(--space-6);
+}
+
+.memory-skeleton .memory-time > .skeleton-line {
+  width: var(--space-8);
+}
+
 @media (hover: hover) {
   .memory-del {
     opacity: 0;

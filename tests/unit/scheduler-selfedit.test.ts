@@ -265,6 +265,14 @@ test("the focus_set description tells the model how to declare how an item lands
   assert.match(tool.description, /declares neither is a code change/u)
 })
 
+test("the focus_set description says when a plan and a checkpoint are needed, not only what they are", () => {
+  const tool = createFocusSetTool({ db: undefined })
+  assert.match(tool.description, /When the work will run past this turn/u, "the multi-turn moment is named")
+  assert.match(tool.description, /open it with `plan` \(its stages\) and `stage` \(the one you are on\)/u)
+  assert.match(tool.description, /write `checkpoint` before you stop or hand it off/u)
+  assert.match(tool.description, /A one-turn item needs none of them/u, "and the one-turn case is ruled out")
+})
+
 test("a read-only focus never reaches the self-edit gate", async () => {
   const home = await scratchDir("ctrl-scheduler-selfedit-home-")
   const workspace = await scratchDir("ctrl-scheduler-selfedit-ws-")

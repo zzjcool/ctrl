@@ -10,6 +10,7 @@ import type {
   CodemodeStoreWrites,
   CodemodeWasmModule,
 } from "@earendil-works/pi-codemode"
+import { ARG_CHECK_PREFIX } from "../engine/arg-check.ts"
 import { DEFAULT_SCRIPT_CALLABLE_TOOLS, executeTool, isScriptCallable, toolExposure } from "../engine/tools.ts"
 import type { JsonSchema, NestedCallRecord, ToolContext, ToolResult, ToolSpec } from "../engine/types.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -435,12 +436,30 @@ function clip(text: string, max: number): string {
 }
 
 function warningsTrailer(warnings: string[]): string {
+  const argumentChecks = warnings.filter((warning) => warning.startsWith(ARG_CHECK_PREFIX))
+  const truncated = warnings.filter((warning) => !warning.startsWith(ARG_CHECK_PREFIX))
+  const blocks = [truncationTrailer(truncated), argumentTrailer(argumentChecks)].filter((block) => block !== "")
+  return blocks.join("\n\n")
+}
+
+function truncationTrailer(warnings: string[]): string {
   if (warnings.length === 0) return ""
   const lines = warnings.slice(0, CODEMODE_MAX_WARNINGS).map((warning) => `- ${warning}`)
   const hidden = warnings.length - lines.length
   if (hidden > 0) lines.push(`- and ${hidden} more`)
   return (
     `[codemode] ${warnings.length} tool result${warnings.length === 1 ? " was" : "s were"} truncated, so anything above may rest on partial data:\n` +
+    lines.join("\n")
+  )
+}
+
+function argumentTrailer(warnings: string[]): string {
+  if (warnings.length === 0) return ""
+  const lines = warnings.slice(0, CODEMODE_MAX_WARNINGS).map((warning) => `- ${warning}`)
+  const hidden = warnings.length - lines.length
+  if (hidden > 0) lines.push(`- and ${hidden} more`)
+  return (
+    `[codemode] ${warnings.length} argument problem${warnings.length === 1 ? "" : "s"} in nested tool calls:\n` +
     lines.join("\n")
   )
 }

@@ -1,12 +1,17 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const publicDir = path.join(repoRoot, "src/web/public")
 const stylesPath = "src/web/public/styles.css"
-const styles = readFileSync(path.join(repoRoot, stylesPath), "utf8")
+const stylesheets = readdirSync(publicDir)
+  .filter((name) => name.endsWith(".css"))
+  .sort()
+  .map((name) => ({ file: `src/web/public/${name}`, source: readFileSync(path.join(publicDir, name), "utf8") }))
+const styles = stylesheets.map((sheet) => sheet.source).join("\n")
 
 const MIN_FONT_PX = 16
 
@@ -14,6 +19,8 @@ const TEXT_CONTROL_CLASSES = [
   ".composer-input",
   ".drawer-input",
   ".focus-input",
+  ".focus-reply-input",
+  ".auth-input",
   ".setting-input",
   ".setting-select",
 ]
@@ -40,6 +47,7 @@ interface Declaration {
 }
 
 interface Rule {
+  file: string
   selector: string
   line: number
   media: string | null
@@ -47,6 +55,7 @@ interface Rule {
 }
 
 interface Finding {
+  file: string
   selector: string
   rule: string
   line: number
@@ -77,10 +86,9 @@ function lineIndex(source: string): (offset: number) => number {
   }
 }
 
-function parseStyles(source: string): Rule[] {
+function parseStyles(file: string, source: string): Rule[] {
   const lineAt = lineIndex(source)
   const rules: Rule[] = []
-
   const skipBlanks = (from: number, stop: number): number => {
     let cursor = from
     while (cursor < stop) {
@@ -169,6 +177,7 @@ function parseStyles(source: string): Rule[] {
         continue
       }
       rules.push({
+        file,
         selector: prelude,
         line: lineAt(index),
         media,
@@ -284,6 +293,7 @@ function isTextControl(selector: string): boolean {
   if (typed !== null && NON_TEXT_INPUT_TYPES.includes(String(typed[1]).toLowerCase())) return false
   if (positive.includes("contenteditable")) return true
   if (/(?:^|[^\w-])(?:input|textarea|select)(?![\w-])/.test(positive)) return true
+  if (/(?:^|[^\w-])[a-z0-9_-]*[-_](?:input|textarea)(?![\w-])/.test(positive)) return true
   return TEXT_CONTROL_CLASSES.some((name) => positive.includes(name))
 }
 
@@ -323,6 +333,7 @@ function fontSizeFindings(rules: Rule[]): Finding[] {
       for (const selector of splitTopLevel(rule.selector, ",")) {
         if (!isTextControl(selector)) continue
         findings.push({
+          file: rule.file,
           selector,
           rule: rule.selector.replace(/\s+/g, " "),
           line: declaration.line,
@@ -338,13 +349,13 @@ function fontSizeFindings(rules: Rule[]): Finding[] {
 
 function describe(finding: Finding): string {
   const where = finding.media === null ? "top level" : `inside ${finding.media}`
-  return `  ${finding.selector} -> font-size: ${finding.value} at ${stylesPath}:${finding.line} (${where}, rule "${finding.rule}")`
+  return `  ${finding.selector} -> font-size: ${finding.value} at ${finding.file}:${finding.line} (${where}, rule "${finding.rule}")`
 }
 
-const rules = parseStyles(styles)
+const rules = stylesheets.flatMap((sheet) => parseStyles(sheet.file, sheet.source))
 const findings = fontSizeFindings(rules)
 
-test("styles.css gives every text input at least 16px at every width", () => {
+test("the stylesheets give every text input at least 16px at every width", () => {
   assert.ok(findings.length > 0, `${stylesPath} declares no font-size for any text input`)
   const small = findings.filter((finding) => finding.px === null || finding.px < MIN_FONT_PX)
   assert.equal(
@@ -398,5 +409,86 @@ test("the viewport meta keeps the literal default that trusts device-width", () 
     String(metas[0]),
     /content="width=device-width, initial-scale=1"/,
     `the viewport meta must stay width=device-width, initial-scale=1, got: ${String(metas[0])}`,
+  )
+})
+
+const scriptNames = readdirSync(publicDir)
+  .filter((name) => name.endsWith(".js"))
+  .sort()
+
+const INLINE_FONT_PATTERNS = [
+  /\.style\.fontSize\s*=/g,
+  /\.style\.fontSize\s*\+=/g,
+  /\.style\s*\[\s*["']font-size["']\s*\]\s*=/g,
+  /\.setProperty\(\s*["']font-size["'][^)]*\)/g,
+  /style\s*=\s*["'][^"']*font-size/g,
+  /style\s*=\s*`[^`]*font-size/g,
+]
+
+test("no script sets an inline font-size, which would stand outside the gate", () => {
+  const offenders: string[] = []
+  for (const name of scriptNames) {
+    const source = readFileSync(path.join(publicDir, name), "utf8")
+    const lineAt = lineIndex(source)
+    for (const pattern of INLINE_FONT_PATTERNS) {
+      for (const match of source.matchAll(pattern)) {
+        offenders.push(`  src/web/public/${name}:${lineAt(Number(match.index))}: ${String(match[0]).trim()}`)
+      }
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    "an inline font-size on a control beats every stylesheet rule, so the 16px floor cannot see it; " +
+      "set the size from a class instead:",
+  )
+})
+
+test("every control a script creates carries a class that owns a 16px rule", () => {
+  const created: { where: string; className: string }[] = []
+  for (const name of scriptNames) {
+    const source = readFileSync(path.join(publicDir, name), "utf8")
+    const lineAt = lineIndex(source)
+    for (const match of source.matchAll(/createElement\(\s*["'](?:input|textarea)["']\s*\)/g)) {
+      const rest = source.slice(Number(match.index), Number(match.index) + 240)
+      const className = /\.className\s*=\s*["'`]([^"'`]+)["'`]/.exec(rest)?.[1]
+      const where = `src/web/public/${name}:${lineAt(Number(match.index))}`
+      assert.ok(
+        className !== undefined,
+        `${where} builds a control with no class in the next 240 characters; without one the stylesheets cannot name it and the 16px floor is only the browser default`,
+      )
+      created.push({ where, className: String(className) })
+    }
+    for (const match of source.matchAll(/\bel\(\s*["'](?:input|textarea)["']\s*,\s*["'`]([^"'`]+)["'`]/g)) {
+      created.push({ where: `src/web/public/${name}:${lineAt(Number(match.index))}`, className: String(match[1]) })
+    }
+  }
+  assert.ok(created.length > 0, "no script creates a text control, so the class check has nothing to watch")
+  const unowned: string[] = []
+  for (const { where, className } of created) {
+    const tokens = className.split(/\s+/).filter((part) => part !== "")
+    const owned = tokens.some((token) =>
+      findings.some(
+        (finding) => finding.selector === `.${token}` && finding.media === null && finding.px !== null && finding.px >= MIN_FONT_PX,
+      ),
+    )
+    if (!owned) unowned.push(`  ${where}: no class in "${className}" has a top-level ${MIN_FONT_PX}px font-size rule`)
+  }
+  assert.deepEqual(
+    unowned,
+    [],
+    `a control built by a script must land on a rule that keeps iOS Safari from zooming:\n`,
+  )
+})
+
+test("no markup hands a control an inline style that outranks the gate", () => {
+  const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
+  const tags = html.match(/<(?:input|textarea|select)\b[^>]*>/gi) ?? []
+  assert.ok(tags.length > 0, "index.html declares no control, so the inline style check has nothing to watch")
+  const styled = tags.filter((tag) => /\sstyle\s*=/i.test(tag))
+  assert.deepEqual(
+    styled,
+    [],
+    "an inline style on a control outranks every rule, including the 16px floor; style the control from a class:",
   )
 })

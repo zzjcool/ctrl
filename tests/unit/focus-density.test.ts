@@ -94,6 +94,7 @@ class FakeEl {
   hidden = false
   tabIndex = -1
   textContent = ""
+  readonly style: Record<string, string> = {}
   readonly children: FakeEl[] = []
   readonly dataset: Record<string, string> = {}
   readonly attributes: Record<string, string> = {}
@@ -165,6 +166,8 @@ function sandbox() {
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),
+    functionSource("focusStageEl"),
+    functionSource("readStages"),
     functionSource("focusItemEl"),
     "return { readFocus, focusItemEl }",
   ].join("\n\n")
@@ -295,5 +298,47 @@ test("the waiting question is never capped and never scrolls inside itself", () 
   assert.ok(
     declarations.some((declaration) => hasDeclaration([declaration], "display", "grid")),
     `the questions must stay a grid, got: ${declarations.join(" | ")}`,
+  )
+})
+
+test("a staged card carries the stage chip, a thin bar and the plan behind the fold", () => {
+  const built = sandbox()
+  const items = built.readFocus({
+    items: [
+      focusItem({
+        plan: [
+          { id: "read", title: "读现状" },
+          { id: "collect", title: "收集证据" },
+          { id: "fix", title: "改代码" },
+        ],
+        stage: "collect",
+      }),
+    ],
+  })
+  assert.ok(items !== null)
+  const item = items[0]
+  assert.ok(item !== undefined)
+  const card = built.focusItemEl(item)
+  const chip = card.find((node) => node.className === "focus-stage-chip")
+  assert.ok(chip !== undefined, "the card names the stage it is on")
+  assert.equal(chip.textContent, "2/3 收集证据")
+  const fill = card.find((node) => node.className === "focus-stage-fill")
+  assert.ok(fill !== undefined, "the card draws a bar instead of a stepper")
+  assert.equal(fill.style.width, "67%")
+  const rows = card.find((node) => node.className === "focus-stage-list")
+  assert.ok(rows !== undefined, "the plan is listed behind the fold")
+  assert.deepEqual(
+    rows.children.map((row) => row.textContent),
+    ["读现状", "收集证据", "改代码"],
+  )
+  assert.deepEqual(
+    rows.children.map((row) => row.className),
+    ["focus-stage-row", "focus-stage-row is-now", "focus-stage-row"],
+  )
+  const plain = built.focusItemEl(built.readFocus({ items: [focusItem()] })?.[0])
+  assert.equal(
+    plain.find((node) => node.className === "focus-stage-chip"),
+    undefined,
+    "a card with no plan draws no chip",
   )
 })

@@ -256,6 +256,25 @@ test("clicking the history button on a row loads that row's ops, and the drawer 
   assert.equal(flat(within(ops[0], ".memory-kind")[0]), "keep")
 })
 
+test("the delete button arms on the first click and only the second one sends the DELETE", async () => {
+  reset([memory({ id: "mem-history-1" })])
+  respondWith(() => reply({ deleted: "mem-history-1", removed: true }))
+  const armed = within(rows()[0] as FakeElement, ".memory-del")[0]
+  assert.ok(armed !== undefined, "every row carries a delete button")
+  clickOn(armed)
+  await settle()
+  assert.equal(requests.length, 0, "the first click only arms: nothing is deleted yet")
+  assert.equal(flat(within(rows()[0] as FakeElement, ".memory-del")[0]), "确认删除")
+  assert.match(toastText(), /永久删除，不能恢复/u)
+
+  clickOn(within(rows()[0] as FakeElement, ".memory-del")[0] as FakeElement)
+  await settle()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0]?.path, "/api/memories/mem-history-1")
+  assert.equal(requests[0]?.init.method, "DELETE")
+  assert.deepEqual(rows(), [], "the row left the list")
+})
+
 test("clicking rollback on an op posts to the human endpoint and the toast says what was replayed", async () => {
   reset([memory({ id: "mem-history-1", state: "live" })])
   respondWith(() =>

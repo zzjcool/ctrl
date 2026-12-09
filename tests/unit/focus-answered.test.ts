@@ -140,6 +140,8 @@ function sandboxSource(): string {
     "shortJobId",
     "shortTask",
     "focusJobsEl",
+    "focusStageEl",
+    "readStages",
     "focusItemEl",
     "keepFocusDraft",
     "restoreFocusDraft",

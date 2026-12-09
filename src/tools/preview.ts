@@ -30,32 +30,129 @@ type PreviewRendererHost = {
   }
 }
 
+type DroppedUrl = {
+  kind: "link" | "image"
+  url: string
+  reason: string
+}
+
 const NAME_SUFFIX = /\.(?:html?|md|markdown)$/i
 
 const NAME_BODY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 
-const markdownParser = new Marked({
-  gfm: true,
-  breaks: true,
-  renderer: {
-    html(this: PreviewRendererHost, token: PreviewToken): string {
-      const text = escapeHtml(String(token.text ?? ""))
-      if (token.block !== true) return text
-      return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+const SAFE_URL_PREFIXES = ["http://", "https://"] as const
+
+const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$/
+
+const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
+
+const QUIET_REF = /^(?:data|blob|mailto|tel):/i
+
+const HTTP_REF = /^https?:/i
+
+type UrlRefusalCode = "scheme" | "syntax" | "host"
+
+type UrlRefusal = { code: UrlRefusalCode; reason: string }
+
+function checkUrl(url: string): { href: string } | UrlRefusal {
+  const candidate = url.trim()
+  const lower = candidate.toLowerCase()
+  if (!SAFE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return { code: "scheme", reason: "only http and https are opened, so its markdown text is shown instead" }
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
+    return { code: "syntax", reason: "it is not a well-formed absolute URL, so its markdown text is shown instead" }
+  }
+  if (!HOST_SHAPE.test(parsed.hostname)) {
+    return {
+      code: "host",
+      reason:
+        `its host name ${JSON.stringify(parsed.hostname)} cannot exist, so its markdown text is shown instead: ` +
+        "write a plain or internationalised host name",
+    }
+  }
+  return { href: candidate }
+}
+
+function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
+  const dropped: DroppedUrl[] = []
+  const parser = new Marked({
+    gfm: true,
+    breaks: true,
+    renderer: {
+      html(this: PreviewRendererHost, token: PreviewToken): string {
+        const text = escapeHtml(String(token.text ?? ""))
+        if (token.block !== true) return text
+        return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+      },
+      link(this: PreviewRendererHost, token: PreviewToken): string {
+        const href = String(token.href ?? "")
+        const checked = checkUrl(href)
+        if ("reason" in checked) {
+          dropped.push({ kind: "link", url: href, reason: checked.reason })
+          return escapeHtml(String(token.raw ?? ""))
+        }
+        const label = this.parser.parseInline(token.tokens ?? [])
+        return `<a href="${escapeHtml(checked.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      },
+      image(this: PreviewRendererHost, token: PreviewToken): string {
+        const src = String(token.href ?? "")
+        const checked = checkUrl(src)
+        if ("reason" in checked) {
+          dropped.push({ kind: "image", url: src, reason: checked.reason })
+          return escapeHtml(String(token.raw ?? ""))
+        }
+        return `<img src="${escapeHtml(checked.href)}" alt="${escapeHtml(String(token.text ?? ""))}">`
+      },
     },
-    link(this: PreviewRendererHost, token: PreviewToken): string {
-      const href = String(token.href ?? "")
-      if (!isSafeUrl(href)) return escapeHtml(String(token.raw ?? ""))
-      const label = this.parser.parseInline(token.tokens ?? [])
-      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    },
-    image(this: PreviewRendererHost, token: PreviewToken): string {
-      const src = String(token.href ?? "")
-      if (!isSafeUrl(src)) return escapeHtml(String(token.raw ?? ""))
-      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(String(token.text ?? ""))}">`
-    },
-  },
-})
+  })
+  return { html: String(parser.parse(text)).trim(), dropped }
+}
+
+function warningsOf(dropped: DroppedUrl[]): string[] {
+  return dropped.map((entry) => `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`)
+}
+
+const HTML_REF_FAULT: Record<UrlRefusalCode, string> = {
+  scheme: "it does not have the http:// or https:// form",
+  syntax: "it is not a well-formed absolute URL",
+  host: "no browser can resolve its host name",
+}
+
+function htmlRefWarnings(html: string): string[] {
+  const found: string[] = []
+  for (const match of html.matchAll(HTML_REF)) {
+    const value = (match[1] ?? match[2] ?? "").trim()
+    if (value === "" || QUIET_REF.test(value)) continue
+    if (!ABSOLUTE_REF.test(value)) {
+      found.push(unresolvedRef(value))
+      continue
+    }
+    if (!HTTP_REF.test(value)) continue
+    const checked = checkUrl(value)
+    if ("code" in checked) {
+      found.push(
+        `absolute html reference ${JSON.stringify(value)} will not load: ${HTML_REF_FAULT[checked.code]}, ` +
+          "so fix the address or drop the reference",
+      )
+    }
+  }
+  return found
+}
+
+function unresolvedRef(ref: string): string {
+  return `relative html reference ${JSON.stringify(ref)} will not resolve: the page stands alone in the preview directory`
+}
+
+function withWarnings(result: ToolResult, warnings: string[]): ToolResult {
+  if (warnings.length === 0) return result
+  return { ...result, warnings }
+}
 
 const MARKDOWN_STYLE = [
   ":root{color-scheme:light dark}",
@@ -113,11 +210,6 @@ export interface PreviewToolOptions {
 
 export function previewDirOf(agentHome: string): string {
   return path.resolve(agentHome, "..", "..", PREVIEW_TOOL_DIR)
-}
-
-function isSafeUrl(url: string): boolean {
-  const candidate = url.toLowerCase()
-  return candidate.startsWith("http://") || candidate.startsWith("https://")
 }
 
 function escapeHtml(text: string): string {
@@ -180,10 +272,18 @@ function markdownPage(title: string, body: string): string {
 
 async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: string } | { error: string }> {
   if (raw === "" || path.isAbsolute(raw) || raw.startsWith("~")) {
-    return { error: `file must be a path inside the workspace, not ${JSON.stringify(raw)}` }
+    return {
+      error:
+        `file must be a path inside the workspace, not ${JSON.stringify(raw)}: ` +
+        `pass it relative to ${cwd}, for example reports/q3.html`,
+    }
   }
   if (raw.split(/[\\/]/).includes("..")) {
-    return { error: `file must stay inside the workspace, not ${JSON.stringify(raw)}` }
+    return {
+      error:
+        `file ${JSON.stringify(raw)} must stay inside the workspace: a .. segment resolves to ` +
+        `${path.resolve(cwd, raw)}, so give the path relative to ${cwd} instead`,
+    }
   }
   let rootReal: string
   let targetReal: string
@@ -194,14 +294,84 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
     return { error: `no such file: ${raw}` }
   }
   if (!containedStrict(rootReal, targetReal)) {
-    return { error: `file must stay inside the workspace, not ${JSON.stringify(raw)}` }
+    return {
+      error:
+        `file ${JSON.stringify(raw)} must stay inside the workspace: it resolves to ${targetReal}, ` +
+        `outside ${rootReal}, so name a file under that root instead`,
+    }
   }
   const info = await stat(targetReal).catch(() => null)
   if (info === null || !info.isFile()) return { error: `not a file: ${raw}` }
   if (info.size > PREVIEW_TOOL_MAX_BYTES) {
-    return { error: `the file is larger than the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit` }
+    return {
+      error:
+        `the file ${JSON.stringify(raw)} is ${info.size} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
+        "preview one section at a time, or pass content with just the part worth showing",
+    }
   }
   return { text: await readFile(targetReal, "utf8") }
+}
+
+type PreparedBody = { text: string; format: PreviewToolFormat }
+
+async function prepareBody(args: Record<string, unknown>, cwd: string): Promise<PreparedBody | { error: string }> {
+  const content = typeof args.content === "string" ? args.content : undefined
+  const file = typeof args.file === "string" ? args.file.trim() : undefined
+  if ((content === undefined) === (file === undefined)) {
+    return { error: "give exactly one of content or file" }
+  }
+  const explicitFormat = typeof args.format === "string" && args.format.trim() !== "" ? args.format : undefined
+  const askedFormat = explicitFormat === undefined ? null : formatOf(explicitFormat)
+  if (explicitFormat !== undefined && askedFormat === null) {
+    return { error: `format ${JSON.stringify(explicitFormat)} is not one of md, html` }
+  }
+  let text: string
+  let format: PreviewToolFormat
+  if (content !== undefined) {
+    format = askedFormat ?? "md"
+    text = content
+  } else {
+    const fromFile = formatOfFile(file ?? "")
+    if (askedFormat === null && fromFile === null) {
+      return { error: `cannot tell how to render ${JSON.stringify(file)}; pass format md or html` }
+    }
+    format = askedFormat ?? fromFile ?? "md"
+    const read = await readWorkspaceFile(cwd, file ?? "")
+    if ("error" in read) return { error: read.error }
+    text = read.text
+  }
+  if (text.trim() === "") {
+    return {
+      error:
+        content !== undefined
+          ? "content is empty: pass the markdown or html to show, or pass file to preview a workspace file"
+          : `the file ${JSON.stringify(file)} is empty: write the text into it, or pass content instead`,
+    }
+  }
+  const sourceBytes = Buffer.byteLength(text)
+  if (sourceBytes > PREVIEW_TOOL_MAX_BYTES) {
+    return {
+      error:
+        content !== undefined
+          ? `content is ${sourceBytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
+            "split it into a few smaller previews, or write it to a workspace file and pass file"
+          : `the file ${JSON.stringify(file)} is ${sourceBytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte ` +
+            "preview limit: preview one section at a time, or cut it down to the part worth showing",
+    }
+  }
+  return { text, format }
+}
+
+function nameOf(args: Record<string, unknown>, now: () => Date): { baseName: string } | { error: string } {
+  const requestedName = typeof args.name === "string" && args.name.trim() !== "" ? args.name : undefined
+  if (requestedName === undefined) return { baseName: `preview-${stampOf(now())}` }
+  const checked = baseNameOf(requestedName)
+  if (checked === null) {
+    return {
+      error: `name ${JSON.stringify(requestedName)} must be one file name with no directory, dots-only or empty stem`,
+    }
+  }
+  return { baseName: checked }
 }
 
 function refused(reason: string): ToolResult {
@@ -221,53 +391,21 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       "user should see a report, a table, a chart or a mock page rather than read it in the chat.",
     parameters: PREVIEW_PARAMETERS,
     async execute(args, ctx): Promise<ToolResult> {
-      const content = typeof args.content === "string" ? args.content : undefined
-      const file = typeof args.file === "string" ? args.file.trim() : undefined
-      if ((content === undefined) === (file === undefined)) {
-        return refused("give exactly one of content or file")
-      }
-      const explicitFormat = typeof args.format === "string" && args.format.trim() !== "" ? args.format : undefined
-      const askedFormat = explicitFormat === undefined ? null : formatOf(explicitFormat)
-      if (explicitFormat !== undefined && askedFormat === null) {
-        return refused(`format ${JSON.stringify(explicitFormat)} is not one of md, html`)
-      }
-      let text: string
-      let format: PreviewToolFormat
-      if (content !== undefined) {
-        format = askedFormat ?? "md"
-        text = content
-      } else {
-        const fromFile = formatOfFile(file ?? "")
-        if (askedFormat === null && fromFile === null) {
-          return refused(`cannot tell how to render ${JSON.stringify(file)}; pass format md or html`)
-        }
-        format = askedFormat ?? fromFile ?? "md"
-        const read = await readWorkspaceFile(ctx.cwd, file ?? "")
-        if ("error" in read) return refused(read.error)
-        text = read.text
-      }
-      if (text.trim() === "") return refused("the body is empty")
-      if (Buffer.byteLength(text) > PREVIEW_TOOL_MAX_BYTES) {
-        return refused(`the body is larger than the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit`)
-      }
-      const requestedName = typeof args.name === "string" && args.name.trim() !== "" ? args.name : undefined
-      let baseName: string
-      if (requestedName !== undefined) {
-        const checked = baseNameOf(requestedName)
-        if (checked === null) {
-          return refused(
-            `name ${JSON.stringify(requestedName)} must be one file name with no directory, dots-only or empty stem`,
-          )
-        }
-        baseName = checked
-      } else {
-        baseName = `preview-${stampOf((opts.now ?? (() => new Date()))())}`
-      }
-      const name = `${baseName}.html`
-      const body = format === "md" ? markdownPage(baseName, String(markdownParser.parse(text)).trim()) : text
+      const prepared = await prepareBody(args, ctx.cwd)
+      if ("error" in prepared) return refused(prepared.error)
+      const named = nameOf(args, opts.now ?? (() => new Date()))
+      if ("error" in named) return refused(named.error)
+      const { text, format } = prepared
+      const name = `${named.baseName}.html`
+      const rendered = format === "md" ? renderMarkdown(text) : null
+      const body = rendered === null ? text : markdownPage(named.baseName, rendered.html)
+      const warnings = rendered === null ? htmlRefWarnings(text) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
-        return refused(`the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit`)
+        return refused(
+          `the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
+            "shorten the body, or split it into a few smaller previews",
+        )
       }
       await mkdir(opts.previewDir, { recursive: true })
       await writeFile(path.join(opts.previewDir, name), body)
@@ -276,10 +414,13 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
         try {
           opts.onShow(`/${name}`)
         } catch {
-          return { ok: true, output }
+          return withWarnings(
+            { ok: true, output: `${output} but the interface did not take the open request` },
+            [...warnings, `the interface did not take the open request for /${name}`],
+          )
         }
       }
-      return { ok: true, output }
+      return withWarnings({ ok: true, output }, warnings)
     },
   }
 }

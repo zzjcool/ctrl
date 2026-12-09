@@ -1,10 +1,11 @@
 import { statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { jobPaths, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
+import { isDirectory } from "../jobs/git-inspect.ts"
+import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { sendJson } from "./http.ts"
+import { readJson, sendJson } from "./http.ts"
 import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
@@ -16,6 +17,8 @@ const TRUNCATION_MARK = "…"
 export const DETAIL_MAX_CHARS = 60_000
 
 export const DETAIL_TAIL_CHARS = 400
+
+export const DETAIL_RAW_FACTOR = 4
 
 export const JOB_SUMMARY_CACHE_MAX = 512
 
@@ -75,6 +78,11 @@ export function clampListOffset(raw: string | null): number {
   return parsed === undefined || parsed <= 0 ? 0 : parsed
 }
 
+export function clampDetailOffset(raw: string | null): number {
+  const parsed = intParam(raw)
+  return parsed === undefined || parsed <= 0 ? 0 : parsed
+}
+
 export function isStoppableState(state: JobState): boolean {
   return state === "running" || state === "queued"
 }
@@ -93,7 +101,7 @@ export async function handleJobsRoute(
     return
   }
   if (id !== "" && action !== "") {
-    await handleJobAction(response, ctx, method, id, action)
+    await handleJobAction(response, ctx, method, id, action, request)
     return
   }
   if (method !== "GET") {
@@ -101,7 +109,7 @@ export async function handleJobsRoute(
     return
   }
   if (id !== "") {
-    handleJobDetail(response, ctx, id)
+    handleJobDetail(response, ctx, id, url)
     return
   }
   const limit = clampListLimit(url?.searchParams.get("limit") ?? null)
@@ -111,20 +119,27 @@ export async function handleJobsRoute(
   })
 }
 
+export const JOB_ACTIONS: readonly string[] = ["stop", "continue"]
+
 async function handleJobAction(
   response: ServerResponse,
   ctx: AppContext,
   method: string,
   id: string,
   action: string,
+  request?: IncomingMessage,
 ): Promise<void> {
-  if (action !== "stop") {
+  if (!JOB_ACTIONS.includes(action)) {
     sendJson(response, 404, { error: `no such job action: ${action}` })
     return
   }
   const job = readJob(ctx.agentHome, id)
   if (job === undefined) {
     sendJson(response, 404, { error: `no such job: ${id}` })
+    return
+  }
+  if (action === "continue") {
+    await continueJob(response, ctx, method, job, request)
     return
   }
   if (method === "GET") {
@@ -136,6 +151,45 @@ async function handleJobAction(
     return
   }
   await stopJob(response, ctx, id)
+}
+
+async function continueJob(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  job: JobView,
+  request?: IncomingMessage,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method, ["POST"])
+    return
+  }
+  const body = request === undefined ? {} : await readJson(request)
+  const message = typeof body.message === "string" ? body.message.trim() : ""
+  if (message === "") {
+    sendJson(response, 400, { error: "continue requires a non-empty message" })
+    return
+  }
+  if (isStoppableState(job.state)) {
+    sendJson(response, 409, {
+      error: `job ${job.id} is still ${job.state} — wait for it to exit or stop it, then continue it`,
+    })
+    return
+  }
+  const sessionPath = resolveJobSession(ctx.agentHome, job.id)
+  if (sessionPath === undefined) {
+    sendJson(response, 409, {
+      error: `job ${job.id} has no pi session to continue (delegate a fresh job instead)`,
+    })
+    return
+  }
+  const cwd = typeof job.worktree === "string" && isDirectory(job.worktree) ? job.worktree : job.cwd
+  const reply = ctx.jobs.continueJob({ parent: job, message, sessionPath, cwd })
+  if (!reply.ok) {
+    sendJson(response, 409, { error: reply.output })
+    return
+  }
+  sendJson(response, 200, { id: reply.id, state: reply.state })
 }
 
 async function stopJob(response: ServerResponse, ctx: AppContext, id: string): Promise<void> {
@@ -154,24 +208,34 @@ async function stopJob(response: ServerResponse, ctx: AppContext, id: string): P
   sendJson(response, 409, { stopped: false, id, state, error: reply.output })
 }
 
-function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string): void {
+function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string, url?: URL): void {
   const job = readJob(ctx.agentHome, id)
   if (job === undefined) {
     sendJson(response, 404, { error: `no such job: ${id}` })
     return
   }
-  const raw = readJobLogRaw(ctx.agentHome, id, DETAIL_MAX_CHARS * 4)
-  const full = renderStream(raw, { maxLines: 0 }).trimEnd()
+  const offset = clampDetailOffset(url?.searchParams.get("offset") ?? null)
+  const full = renderStream(readJobLogRaw(ctx.agentHome, id, DETAIL_MAX_CHARS * DETAIL_RAW_FACTOR), { maxLines: 0 }).trimEnd()
   const lines = full === "" ? [] : full.split("\n")
-  const clipped = full.length > DETAIL_MAX_CHARS ? full.slice(full.length - DETAIL_MAX_CHARS) : full
-  const truncated = clipped.length < full.length
+  const page = offset === 0 ? full : detailPage(ctx.agentHome, id, offset)
+  const end = Math.max(0, page.length - offset)
+  const start = Math.max(0, end - DETAIL_MAX_CHARS)
+  const clipped = end === 0 ? "" : page.slice(start, end)
+  const hasMore = start > 0
   sendJson(response, 200, {
     job: jobSummary(job, ctx.agentHome),
     log: clipped,
     lines: lines.length,
-    truncated,
+    truncated: hasMore,
     tail: lines.slice(-DETAIL_TAIL_CHARS).join("\n"),
+    offset,
+    hasMore,
   })
+}
+
+function detailPage(agentHome: string, id: string, offset: number): string {
+  const raw = readJobLogRaw(agentHome, id, (DETAIL_MAX_CHARS + offset) * DETAIL_RAW_FACTOR)
+  return renderStream(raw, { maxLines: 0 }).trimEnd()
 }
 
 export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache): Record<string, unknown> {

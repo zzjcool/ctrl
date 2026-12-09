@@ -3,6 +3,7 @@ import { chipToneOf } from "./chip.js"
 import { API, PROPOSALS_API, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { createOverlay } from "./overlay.js"
 import { createProposalTimeline } from "./proposal-timeline.js"
+import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime, numberOf } from "./time-format.js"
 import { el, oneLine } from "./web-utils.js"
@@ -52,12 +53,52 @@ export function wireProposalDrawer(deps) {
   })
 }
 
+const PROPOSAL_SKELETON_TASK_LINES = 2
+
+const PROPOSAL_SKELETON_META_ROWS = 5
+
+const PROPOSAL_SKELETON_DIFF_LINES = 6
+
+const PROPOSAL_LOADING_LABEL = "正在读提案"
+
+function proposalTestsSkeleton() {
+  const box = el("section", "proposal-tests")
+  box.appendChild(el("h3", "proposal-sub", "tests"))
+  for (const key of proposalTestKeys) {
+    const row = el("div", "proposal-test")
+    row.appendChild(skeletonBox(1))
+    box.appendChild(row)
+  }
+  return box
+}
+
+function proposalDiffSkeleton() {
+  const box = el("section", "proposal-diff-wrap")
+  box.appendChild(el("h3", "proposal-sub", "diff"))
+  const pre = el("pre", "proposal-diff")
+  pre.appendChild(skeletonBox(PROPOSAL_SKELETON_DIFF_LINES))
+  box.appendChild(pre)
+  return box
+}
+
+function proposalDetailSkeleton() {
+  const taskBox = el("p", "proposal-task-full")
+  for (let index = 0; index < PROPOSAL_SKELETON_TASK_LINES; index += 1) taskBox.appendChild(skeletonLine())
+  const metaBox = el("div", "proposal-meta")
+  metaBox.appendChild(skeletonBox(PROPOSAL_SKELETON_META_ROWS))
+  return [taskBox, metaBox, proposalTestsSkeleton(), proposalDiffSkeleton(), el("span", "skeleton-label", PROPOSAL_LOADING_LABEL)]
+}
+
 function renderProposalBody(proposal) {
-  els.proposalBody.textContent = ""
+  els.proposalBody.replaceChildren()
   if (!proposal) {
-    const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : "加载中…"
+    const note = state.proposalDetailError ? `拉不到提案：${state.proposalDetailError}` : ""
     const line = el("p", "proposal-hint", note)
     if (state.proposalDetailError) line.setAttribute("role", "alert")
+    if (note === "") {
+      els.proposalBody.append(...proposalDetailSkeleton())
+      return
+    }
     els.proposalBody.appendChild(line)
     return
   }
@@ -103,8 +144,16 @@ function syncProposalFoot() {
   els.proposalApply.title = proposalApplyTitle(proposal)
 
   const canDiscard = Boolean(proposal) && proposal.status === "open" && !busy && !restarting
+  const discardArmed = Boolean(proposal) && state.proposalDiscardArmed === proposal.id
+  const preview = proposal ? oneLine(proposal.task).slice(0, 80) || proposal.id : ""
   els.proposalDiscard.disabled = !canDiscard
-  els.proposalDiscard.title = canDiscard ? "删掉这条提案的分支，代码不合进来" : "只有 open 的提案能丢弃"
+  els.proposalDiscard.textContent = discardArmed ? "确认丢弃" : "丢弃"
+  els.proposalDiscard.dataset.armed = discardArmed ? "true" : "false"
+  els.proposalDiscard.title = !canDiscard
+    ? "只有 open 的提案能丢弃"
+    : discardArmed
+      ? `再点一次，丢弃「${preview}」，分支会删掉`
+      : "删掉这条提案的分支，代码不合进来"
 
   els.proposalNote.textContent = state.proposalNote
   els.proposalBadge.textContent = proposal ? proposal.status || "…" : "…"
@@ -158,6 +207,7 @@ function openProposalDrawer(id) {
   state.proposalApplyState = ""
   state.proposalNote = ""
   state.proposalView = "detail"
+  state.proposalDiscardArmed = ""
   proposalViewSelected("detail")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
@@ -176,6 +226,7 @@ function openTimelineDrawer() {
   state.proposalNote = ""
   state.proposalView = "timeline"
   state.rollbackArmed = ""
+  state.proposalDiscardArmed = ""
   proposalViewSelected("timeline")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
@@ -214,6 +265,7 @@ function closeProposalDrawer() {
   state.proposalNote = ""
   state.proposalView = "detail"
   state.rollbackArmed = ""
+  state.proposalDiscardArmed = ""
   proposalViewSelected("detail")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().close()
@@ -271,8 +323,12 @@ async function discardProposal(id) {
   if (!id || state.proposalBusy) return
   const proposal = currentProposal()
   if (!proposal || proposal.status !== "open") return
-  const preview = oneLine(proposal.task).slice(0, 80) || id
-  if (!window.confirm(`丢弃这条提案？\n\n${preview}\n\n它对应的分支会被删掉，代码不会合进来。`)) return
+  if (state.proposalDiscardArmed !== id) {
+    state.proposalDiscardArmed = id
+    syncProposalFoot()
+    return
+  }
+  state.proposalDiscardArmed = ""
   state.proposalBusy = true
   syncProposalFoot()
   try {
@@ -284,6 +340,7 @@ async function discardProposal(id) {
   } catch (error) {
     toast(`丢弃失败：${messageOf(error)}`)
   } finally {
+    state.proposalDiscardArmed = ""
     state.proposalBusy = false
     void refreshProposals()
     if (state.proposalDetailId === id && state.proposalDrawerOpen) void loadProposalDetail(id)

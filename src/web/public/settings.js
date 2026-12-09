@@ -1,5 +1,5 @@
 import { SETTINGS_API } from "./constants.js"
-import { el } from "./web-utils.js"
+import { el, retryButton } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
@@ -99,10 +99,27 @@ function settingsClampText(clamp) {
   return `${name} 超出范围，已调整为 ${clamp.applied}`
 }
 
+let settingsErrorText = null
+
+let settingsRetryControl = null
+
+function settingsRetryAsk() {
+  state.settingsError = ""
+  renderSettings()
+  void loadSettings()
+}
+
+function settingsRetryEl() {
+  if (settingsRetryControl === null) settingsRetryControl = retryButton(settingsRetryAsk)
+  return settingsRetryControl
+}
+
 function renderSettingsFeedback() {
   if (!els.settingsError || !els.settingsClamped) return
+  if (settingsErrorText === null) settingsErrorText = el("span", "settings-error-text")
+  settingsErrorText.textContent = state.settingsError
+  els.settingsError.replaceChildren(settingsErrorText, settingsRetryEl())
   els.settingsError.hidden = state.settingsError === ""
-  els.settingsError.textContent = state.settingsError
   els.settingsClamped.hidden = state.settingsClamped.length === 0
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
@@ -432,11 +449,122 @@ function settingsScrollRestore(anchors) {
   for (const anchor of anchors) anchor[0].scrollTop = anchor[1]
 }
 
+const SETTING_FOCUS_ROLES = [
+  ["setting-input", "control"],
+  ["btn-setting-save", "save"],
+  ["btn-setting-reset", "reset"],
+  ["setting-more", "help"],
+]
+
+function settingsFocusScope(node) {
+  let current = node
+  while (current && current !== document.body) {
+    if (current === els.settingsBody) return "body"
+    if (els.settingsTools && current === els.settingsTools) return "tools"
+    current = current.parentElement
+  }
+  return ""
+}
+
+function settingsFocusKey() {
+  const active = typeof document === "undefined" ? null : document.activeElement
+  if (!active || typeof active.closest !== "function") return null
+  const scope = settingsFocusScope(active)
+  if (scope === "tools") return active.closest(".settings-advanced") ? { scope: "tools" } : null
+  if (scope !== "body") return null
+  if (active.closest(".settings-group-fold")) {
+    const group = active.closest(".settings-group")
+    return group && group.dataset.block !== undefined ? { scope: "fold", key: group.dataset.block } : null
+  }
+  for (const entry of SETTING_FOCUS_ROLES) {
+    if (!active.closest(`.${entry[0]}`)) continue
+    const row = active.closest(".setting-row")
+    return row && row.dataset.key ? { scope: "row", key: row.dataset.key, role: entry[1] } : null
+  }
+  return null
+}
+
+function settingsFocusShown(node) {
+  let current = node
+  while (current && current !== els.settingsBody) {
+    if (current.hidden === true) return false
+    current = current.parentElement
+  }
+  return true
+}
+
+function settingsFocusNode(key) {
+  const body = els.settingsBody
+  if (!body) return null
+  if (key.scope === "tools") return (els.settingsTools ?? body).querySelector(".settings-advanced")
+  if (key.scope === "fold") {
+    for (const group of body.querySelectorAll(".settings-group")) {
+      if (group.dataset.block === key.key) return group.querySelector(".settings-group-fold")
+    }
+    return null
+  }
+  const role = SETTING_FOCUS_ROLES.find((entry) => entry[1] === key.role)
+  if (!role) return null
+  for (const row of body.querySelectorAll(".setting-row")) {
+    if (row.dataset.key !== key.key) continue
+    return row.querySelector(`.${role[0]}`)
+  }
+  return null
+}
+
+function settingsFocusRestore(key) {
+  if (!key) return
+  const node = settingsFocusNode(key)
+  if (!node || !settingsFocusShown(node)) return
+  node.focus()
+}
+
+const SETTING_SKELETON_GROUPS = 2
+
+const SETTING_SKELETON_ROWS = 4
+
+const SETTINGS_LOADING_LABEL = "正在读取设置"
+
+function settingSkeletonRow() {
+  const row = el("div", "setting-row is-skeleton")
+  const main = el("div", "setting-main")
+  const head = el("div", "setting-head")
+  const label = el("span", "setting-label")
+  label.append(el("span", "skeleton-line"))
+  head.append(label)
+  const control = el("div", "setting-control")
+  const input = el("div", "setting-input")
+  input.append(el("span", "skeleton-line"))
+  control.append(input)
+  main.append(head, control)
+  row.append(main, el("div", "setting-bar"))
+  return row
+}
+
+function settingSkeletonGroup() {
+  const section = el("section", "settings-group is-skeleton")
+  const title = el("h3", "settings-group-title")
+  const name = el("span", "settings-group-name")
+  name.append(el("span", "skeleton-line"))
+  title.append(name)
+  section.append(title)
+  for (let index = 0; index < SETTING_SKELETON_ROWS; index += 1) section.append(settingSkeletonRow())
+  return section
+}
+
+function settingsSkeleton() {
+  const nodes = []
+  for (let index = 0; index < SETTING_SKELETON_GROUPS; index += 1) nodes.push(settingSkeletonGroup())
+  nodes.push(el("span", "skeleton-label", SETTINGS_LOADING_LABEL))
+  return nodes
+}
+
 function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
   if (!body) return
   const anchors = settingsScrollAnchors()
+  const focusKey = settingsFocusKey()
   const tools = els.settingsTools ?? body
   settingsHelpRows = []
   settingsHelpBind(body)
@@ -463,9 +591,11 @@ function renderSettings() {
     for (const setting of items) section.append(settingRowEl(setting))
     body.append(section)
   }
-  if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
+  if (!state.settingsLoaded && state.settingsError === "") body.append(...settingsSkeleton())
+  else if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
   settingsApplyTier()
   settingsScrollRestore(anchors)
+  settingsFocusRestore(focusKey)
 }
 
 async function loadSettings() {

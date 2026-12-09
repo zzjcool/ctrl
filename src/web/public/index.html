@@ -137,6 +137,7 @@
           <div class="work-body side-menu-panel" id="worker-panel">
             <ul class="worker-list" id="worker-list"></ul>
             <p class="panel-empty" id="worker-empty" hidden>没有 worker</p>
+            <p class="panel-note is-fail" id="worker-error" role="alert" hidden>worker 列表读不出来：下面是上次读到的。</p>
           </div>
         </section>
         <section class="work-page" data-work-page="changes" aria-label="变更" hidden>
@@ -535,9 +536,9 @@
               <div class="queue-text" id="queue-text"></div>
               <button class="queue-cancel" id="queue-cancel" type="button">取消排队</button>
             </div>
+            <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
           </div>
           <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片/文件</span>
-          <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
         </form>
 
         <div class="preview-panel sheet" id="preview-panel" role="dialog" aria-modal="false" aria-labelledby="preview-panel-name" aria-hidden="true" hidden>
@@ -700,6 +701,7 @@
         <p class="job-drawer-task" id="job-drawer-task"></p>
         <button class="job-drawer-focus" id="job-drawer-focus" type="button" hidden></button>
         <dl class="job-drawer-meta" id="job-drawer-meta"></dl>
+        <div class="job-drawer-tools" id="job-drawer-tools" hidden></div>
         <div class="job-drawer-loghead">
           <span id="job-drawer-lines">日志</span>
           <span class="job-drawer-hint" id="job-drawer-hint"></span>

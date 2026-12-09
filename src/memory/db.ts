@@ -7,6 +7,7 @@ import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./pro
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -556,22 +557,14 @@ export function migrateSummariesColumns(db: DatabaseSync): void {
 }
 
 export function migrateFocusColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) return
-  const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  if (!existing.has("evidence")) db.exec("ALTER TABLE focus ADD COLUMN evidence TEXT")
-  if (!existing.has("accept")) db.exec("ALTER TABLE focus ADD COLUMN accept TEXT")
-  if (!existing.has("why")) db.exec("ALTER TABLE focus ADD COLUMN why TEXT")
-  if (!existing.has("reason")) db.exec("ALTER TABLE focus ADD COLUMN reason TEXT")
-  if (!existing.has("blocked_by")) db.exec("ALTER TABLE focus ADD COLUMN blocked_by TEXT")
-  if (!existing.has("parent")) db.exec("ALTER TABLE focus ADD COLUMN parent TEXT")
-  if (!existing.has("dispatch_kind")) db.exec("ALTER TABLE focus ADD COLUMN dispatch_kind TEXT")
-  if (!existing.has("repo")) db.exec("ALTER TABLE focus ADD COLUMN repo TEXT")
-  if (!existing.has("kind")) db.exec("ALTER TABLE focus ADD COLUMN kind TEXT")
-  if (!existing.has("schedule")) db.exec("ALTER TABLE focus ADD COLUMN schedule TEXT")
-  if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE focus ADD COLUMN parent_proposal_id TEXT")
-  if (!existing.has("key")) db.exec("ALTER TABLE focus ADD COLUMN key TEXT")
-  if (!existing.has("title")) db.exec("ALTER TABLE focus ADD COLUMN title TEXT")
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const name of FOCUS_ADDED_COLUMNS) {
+      if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT`)
+    }
+  }
 }
 
 export function dropColumnIfPresent(db: DatabaseSync, table: string, column: string): boolean {

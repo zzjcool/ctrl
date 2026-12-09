@@ -11,6 +11,8 @@ import type {
 } from "./types.ts"
 import { hasAssertionEvidence, isCountClaim } from "../memory/claims.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { ARG_CHECK_PREFIX, checkArgs } from "./arg-check.ts"
+import { recordArgCheck } from "./arg-check-stats.ts"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
@@ -179,6 +181,9 @@ export async function executeTool(
   const fallbackTimeoutMs = positiveInteger(ctx.timeoutMs, DEFAULT_TIMEOUT_MS)
   const timeoutMs = positiveInteger(spec.timeoutMs, fallbackTimeoutMs)
   const maxOutputChars = positiveInteger(spec.maxOutputChars ?? ctx.maxOutputChars, DEFAULT_MAX_OUTPUT_CHARS)
+  const argIssues = checkArgs(spec.parameters, args)
+  recordArgCheck(spec.name, argIssues)
+  const argWarnings = argIssues.map((issue) => `${ARG_CHECK_PREFIX}${issue.message}`)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let cleanup: (() => void) | undefined
@@ -192,7 +197,7 @@ export async function executeTool(
     })
     const result = await Promise.race([spec.execute(args, { ...ctx, ...registration }), timeout])
     const limited = truncate(result.output, maxOutputChars, spec.truncateMode)
-    const warnings = [...(result.warnings ?? [])]
+    const warnings = [...argWarnings, ...(result.warnings ?? [])]
     if (limited !== result.output) {
       warnings.push(`${spec.name} output was cut to ${maxOutputChars} chars (it was ${result.output.length})`)
     }
@@ -204,7 +209,11 @@ export async function executeTool(
     }
   } catch (error) {
     const message = errorMessage(error)
-    return { ok: false, output: truncate(message, maxOutputChars) }
+    return {
+      ok: false,
+      output: truncate(message, maxOutputChars),
+      ...(argWarnings.length === 0 ? {} : { warnings: argWarnings }),
+    }
   } finally {
     if (timer) clearTimeout(timer)
     cleanup?.()

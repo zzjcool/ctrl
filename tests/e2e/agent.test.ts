@@ -761,11 +761,11 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
 
   const deleted = await api("DELETE", `/api/memories/${memoryId}`)
   assert.equal(deleted.status, 200, deleted.text)
-  assert.equal(deleted.json.deleted, memoryId)
-  assert.equal(deleted.json.state, "deleted")
+  assert.deepEqual(deleted.json, { deleted: memoryId, removed: true }, "a delete removes the row rather than marking it, and the reply carries no state")
   assert.ok(!(await api("GET", "/api/memories")).json.memories.some((row: { id: string }) => row.id === memoryId))
-  const deletedRows = (await api("GET", "/api/memories?state=deleted")).json.memories as Array<Record<string, any>>
-  assert.equal(deletedRows.find((row) => row.id === memoryId)?.state, "deleted", "a tombstone in place")
+  const tombstones = (await api("GET", "/api/memories?state=deleted")).json.memories as Array<Record<string, any>>
+  assert.equal(tombstones.some((row) => row.id === memoryId), false, "the row is gone, not tombstoned")
+  assert.equal((await api("DELETE", `/api/memories/${memoryId}`)).status, 404, "a second delete finds nothing")
   assert.equal((await api("GET", "/api/memories?state=nonsense")).status, 400)
   assert.equal((await api("DELETE", "/api/memories/nope")).status, 404)
 

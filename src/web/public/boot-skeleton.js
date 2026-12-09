@@ -1,11 +1,20 @@
-import { el } from "./web-utils.js"
+import { el, retryButton } from "./web-utils.js"
 import { state, els } from "./store.js"
 import { BOOT_ROW_MIN, bootRow, fillBootRows } from "./skeleton.js"
 import { renderAuth } from "./api.js"
+import { loadTail } from "./timeline.js"
+
+const UNREACHABLE_NOTE = "会话还没读出来：ctrl 没有回应。"
 
 let stopStream = () => {}
 
 let clearPoll = () => {}
+
+let problem = ""
+
+let wake = () => {}
+
+let noteText = null
 
 function mountBootSkeleton() {
   const host = els.timeline ? els.timeline.parentElement : null
@@ -23,6 +32,73 @@ function clearBootSkeleton() {
   const host = els.timeline ? els.timeline.parentElement : null
   const box = host ? host.querySelector(".boot-skeleton") : null
   if (box) box.remove()
+}
+
+function bootNote() {
+  return els.timeline ? els.timeline.querySelector(".boot-note") : null
+}
+
+function clearBootNote() {
+  noteText = null
+  const note = bootNote()
+  if (note) note.remove()
+}
+
+function showBootNote() {
+  if (!els.timeline) return
+  const text = problem || UNREACHABLE_NOTE
+  const found = bootNote()
+  if (found) {
+    if (noteText) noteText.textContent = text
+    return
+  }
+  const line = el("p", "panel-note is-fail boot-note")
+  line.setAttribute("role", "alert")
+  noteText = document.createTextNode(text)
+  line.appendChild(noteText)
+  line.appendChild(retryButton(retryTimeline))
+  els.timeline.insertBefore(line, els.timeline.firstElementChild)
+}
+
+function retryTimeline() {
+  if (!state.loaded) {
+    wake()
+    return
+  }
+  void loadTail({ scroll: false })
+}
+
+function showTimelineProblem(text) {
+  problem = String(text || UNREACHABLE_NOTE)
+  showBootNote()
+}
+
+function clearTimelineProblem() {
+  if (!problem) return
+  problem = ""
+  clearBootNote()
+}
+
+function revealTimelineStatus() {
+  clearBootSkeleton()
+  if (!els.timeline) return
+  els.timeline.classList.remove("is-booting")
+  if (problem || !state.loaded) {
+    showBootNote()
+    return
+  }
+  clearBootNote()
+}
+
+function bootPause(ms) {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, ms)
+    wake = () => {
+      wake = () => {}
+      window.clearTimeout(timer)
+      resolve()
+    }
+  })
 }
 
 function lockForAuth() {
@@ -44,7 +120,7 @@ function unlockForAuth() {
   renderAuth()
 }
 
-export { mountBootSkeleton, clearBootSkeleton, lockForAuth, unlockForAuth }
+export { mountBootSkeleton, clearBootSkeleton, lockForAuth, unlockForAuth, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem }
 
 export function wireBootSkeleton(deps) {
   ({ stopStream, clearPoll } = deps)

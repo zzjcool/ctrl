@@ -53,6 +53,14 @@ function snapshot(overrides: Partial<DiagnosticsSnapshot> = {}): DiagnosticsSnap
       incr: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
       window: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
     },
+    argChecks: {
+      uptimeMs: 1000,
+      calls: 0,
+      warned: 0,
+      warnRate: 0,
+      issues: { "unknown-key": 0, "missing-required": 0, type: 0, enum: 0 },
+      tools: {},
+    },
     promptCache: { promptTokens: 40_000, cachedTokens: 20_000, hitRate: 0.5, byKind: {}, errorCalls: 0, totalCalls: 10 },
     flakes: { totalProposals: 0, flakyProposals: 0, flakySlots: 0, bySlot: {} },
     workers: {
@@ -412,7 +420,7 @@ test("scheduler and memory sections keep epoch millis and ISO apart", () => {
     assert.deepEqual(Object.keys(memory).sort(), ["compaction", "edges", "memories", "metrics", "raw", "summaries"])
     assert.equal(memory.memories, 1, "a deleted row is not an active memory")
     assert.equal(memory.raw, 1)
-    assert.equal(memory.edges, 1)
+    assert.equal(memory.edges, 0, "the edge left with the row it pointed at")
     assert.equal(memory.summaries, 0)
   } finally {
     db.close()

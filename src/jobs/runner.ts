@@ -9,11 +9,14 @@ import { logFilterArgv } from "./log-filter.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
+import { prepareSession } from "./session-resume.ts"
 import {
+  PI_DIRNAME,
   countRunning,
   createJobPaths,
   isFinalizing,
   isJobId,
+  jobsDir,
   isProcessGroupAlive,
   jobPaths,
   listJobs,
@@ -268,12 +271,16 @@ export class JobRunner {
       return { ok: false, output: `unknown worker role: ${String(input.role)}` }
     }
     const focusId = nonEmpty(input.focusId)
+    const sessionPath = nonEmpty(input.sessionPath)
+    const continuedFrom = nonEmpty(input.continuedFrom) ?? sessionOwnerId(this.agentHome, sessionPath)
+    const lineage = {
+      ...(focusId === undefined ? {} : { focusId }),
+      ...(continuedFrom === undefined ? {} : { continuedFrom }),
+      ...(sessionPath === undefined ? {} : { sessionPath }),
+    }
     const running = this.runningCount()
     if (running >= this.maxWorkers) {
-      return this.enqueueJob(
-        { task, cwd, model, thinking, ...(role === undefined ? {} : { role }), ...(focusId === undefined ? {} : { focusId }) },
-        running,
-      )
+      return this.enqueueJob({ task, cwd, model, thinking, ...(role === undefined ? {} : { role }), ...lineage }, running)
     }
 
     let paths: ReturnType<typeof createJobPaths>
@@ -283,6 +290,9 @@ export class JobRunner {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
     }
 
+    const resumed =
+      sessionPath === undefined ? undefined : prepareSession({ sessionPath, cwd, targetDir: jobPaths(this.agentHome, paths.id).piDir })
+
     return this.startJob({
       id: paths.id,
       task,
@@ -290,7 +300,8 @@ export class JobRunner {
       model,
       thinking,
       ...(role === undefined ? {} : { role }),
-      ...(focusId === undefined ? {} : { focusId }),
+      ...lineage,
+      ...(resumed === undefined ? {} : { sessionPath: resumed }),
       startedAt: new Date().toISOString(),
     })
   }
@@ -389,6 +400,10 @@ export class JobRunner {
       paths = createJobPaths(this.agentHome)
     } catch (error) {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
+    }
+
+    if (input.sessionPath !== undefined) {
+      prepareSession({ sessionPath: input.sessionPath, cwd: input.cwd, targetDir: paths.piDir })
     }
 
     const queuedAt = Math.max(Date.now(), (queued[queued.length - 1]?.queuedAt ?? 0) + 1)
@@ -707,6 +722,16 @@ function isExecutableFile(file: string): boolean {
   } catch {
     return false
   }
+}
+
+function sessionOwnerId(agentHome: string, sessionPath: string | undefined): string | undefined {
+  if (sessionPath === undefined) return undefined
+  const dir = path.dirname(path.resolve(sessionPath))
+  if (path.basename(dir) !== PI_DIRNAME) return undefined
+  const jobDir = path.dirname(dir)
+  if (path.dirname(jobDir) !== path.resolve(jobsDir(agentHome))) return undefined
+  const id = path.basename(jobDir)
+  return isJobId(id) ? id : undefined
 }
 
 function resolveCwd(requested: string | undefined, fallback: string): string | undefined {

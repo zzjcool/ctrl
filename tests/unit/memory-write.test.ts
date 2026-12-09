@@ -131,31 +131,49 @@ test("a new row is found by the default active filter and by an explicit raw fil
   }
 })
 
-test("deleteMemory tombstones the row instead of dropping it", () => {
+test("deleteMemory drops the row, its index entry and both sides of its edges", () => {
   const db = fresh()
   try {
     const written = addMemory(db, { text: "delete me later" })
+    const keeper = addMemory(db, { text: "the row that stays" })
+    db.prepare("INSERT INTO memory_edges(from_id, to_id, kind) VALUES (?, ?, ?)").run(written.memory.id, keeper.memory.id, "related")
+    db.prepare("INSERT INTO memory_edges(from_id, to_id, kind) VALUES (?, ?, ?)").run(keeper.memory.id, written.memory.id, "refines")
     assert.deepEqual(ftsHits(db, "later"), [rowid(db, written.memory.id)])
-    const deleted = deleteMemory(db, written.memory.id)
-    assert.equal(deleted?.state, "deleted")
-    assert.equal(deleted?.reason?.op, "delete")
-    assert.deepEqual(deleted?.reason?.evidence, [])
-    assert.deepEqual(ftsHits(db, "later"), [], "a deleted memory leaves the index as well")
-    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 0)
 
-    assert.equal(getMemory(db, written.memory.id)?.state, "deleted", "the row is still on disk")
-    assert.deepEqual(listMemories(db).map((row) => row.id), [], "a deleted memory is not active")
-    assert.deepEqual(listMemories(db, { states: ["deleted"] }).map((row) => row.id), [written.memory.id])
-    assert.deepEqual(listMemories(db, { states: [] }).map((row) => row.id), [written.memory.id], "states: [] means no filter")
-    assert.equal(countMemories(db), 0)
-    assert.equal(countMemories(db, ["deleted"]), 1)
-    assert.equal(deleteMemory(db, written.memory.id), undefined, "a second delete is a no-op")
+    const deleted = deleteMemory(db, written.memory.id)
+    assert.equal(deleted?.id, written.memory.id)
+    assert.equal(getMemory(db, written.memory.id), undefined, "the row is gone, not merely marked")
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories WHERE id = ?").get(written.memory.id)?.n), 0)
+    assert.deepEqual(ftsHits(db, "later"), [], "the index entry went with the row")
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n), 1, "only the keeper row stays indexed")
+    assert.equal(
+      Number(db.prepare("SELECT count(*) AS n FROM memory_edges WHERE from_id = ? OR to_id = ?").get(written.memory.id, written.memory.id)?.n),
+      0,
+      "both sides of the edge are gone",
+    )
+    assert.equal(getMemory(db, keeper.memory.id)?.id, keeper.memory.id, "the other end of the edge survives")
+    assert.equal(countMemories(db, ["deleted"]), 0, "nothing is left tombstoned")
+
+    const ops = db.prepare("SELECT op, actor, targets, before, after FROM memory_ops").all() as Array<Record<string, unknown>>
+    assert.equal(ops.length, 1, "the delete itself leaves one audit row")
+    assert.equal(ops[0]?.op, "delete")
+    assert.equal(ops[0]?.actor, "human")
+    assert.deepEqual(JSON.parse(String(ops[0]?.targets)), [written.memory.id])
+    const before = JSON.parse(String(ops[0]?.before)) as Array<Record<string, unknown>>
+    assert.equal(before.length, 1)
+    assert.equal(before[0]?.text, "delete me later", "the audit row keeps what was deleted")
+    assert.equal(before[0]?.snapshot, "memory")
+    assert.deepEqual(JSON.parse(String(ops[0]?.after)), [], "nothing was written after the delete")
+
+    assert.equal(deleteMemory(db, written.memory.id), undefined, "a second delete of the same id is a no-op")
+    assert.equal(deleteMemory(db, "mem-unknown"), undefined, "an unknown id is not an error")
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memory_ops").get()?.n), 1, "a refused delete writes no audit row")
   } finally {
     db.close()
   }
 })
 
-test("deleting a merged row keeps the merge reason as the audit trail", () => {
+test("deleting a merged row keeps its merge trail in the op history instead of on the row", () => {
   const db = fresh()
   try {
     const written = addMemory(db, { text: "a memory that was merged away" })
@@ -164,13 +182,16 @@ test("deleting a merged row keeps the merge reason as the audit trail", () => {
       reason: { op: "merge", evidence: ["mem-a", "mem-b"], note: "folded into the keeper", runId: "run-7" },
     })
     const deleted = deleteMemory(db, written.memory.id)
-    assert.equal(deleted?.state, "deleted")
-    assert.equal(deleted?.intoId, "mem-keeper", "the keeper link survives the delete")
-    assert.equal(deleted?.reason?.op, "merge", "the delete appends to the merge trail instead of overwriting it")
-    assert.deepEqual(deleted?.reason?.evidence, ["mem-a", "mem-b"])
-    assert.equal(deleted?.reason?.runId, "run-7")
-    assert.match(String(deleted?.reason?.note), /folded into the keeper/u)
-    assert.match(String(deleted?.reason?.note), /human delete/u)
+    assert.equal(deleted?.state, "merged", "the caller sees the row as it was")
+    assert.equal(deleted?.intoId, "mem-keeper")
+    assert.equal(getMemory(db, written.memory.id), undefined, "the merged row goes too")
+    const before = JSON.parse(String(db.prepare("SELECT before FROM memory_ops WHERE op = 'delete'").get()?.before)) as Array<
+      Record<string, unknown>
+    >
+    const trail = before[0] ?? {}
+    assert.equal(trail.state, "merged", "the history remembers the state the row held")
+    assert.equal(trail.into_id, "mem-keeper", "the keeper link survives the delete in the audit row")
+    assert.equal(trail.text, "a memory that was merged away")
   } finally {
     db.close()
   }

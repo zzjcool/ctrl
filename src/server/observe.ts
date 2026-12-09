@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { argCheckStats } from "../engine/arg-check-stats.ts"
 import { eventsReadStats } from "../engine/log.ts"
 import { DIAGNOSTICS_DAY_MS, readFlakes, readPromptCache } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
@@ -62,6 +63,7 @@ function verdictSnapshot(
     loopLag: loopLagSnapshot(),
     slowOps: slowOpSnapshot(),
     eventReads: eventsReadStats(),
+    argChecks: argCheckStats(),
     promptCache: parts.promptCache,
     flakes: parts.flakes,
     workers: expensive?.workers ?? ZERO_WORKERS,
