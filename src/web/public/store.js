@@ -113,6 +113,8 @@ const state = {
 
   rollbackArmed: "",
 
+  proposalDiscardArmed: "",
+
   rollbackBusy: false,
 
   rollbackNote: "",
