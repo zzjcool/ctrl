@@ -25,44 +25,61 @@ const tool: Record<string, unknown> = {
   additionalProperties: false,
 }
 
+function messages(parameters: Record<string, unknown>, args: Record<string, unknown>): string[] {
+  return checkArgs(parameters, args).map((issue) => issue.message)
+}
+
 function context(cwd: string): ToolContext {
   return { cwd, allowBash: false, timeoutMs: 60_000, maxOutputChars: 8_000 }
 }
 
 test("an unknown key is reported with the keys the schema allows", () => {
-  const warnings = checkArgs(tool, { path: "a.txt", colour: "red" })
+  const warnings = messages(tool, { path: "a.txt", colour: "red" })
   assert.deepEqual(warnings, ['unknown key "colour" (allowed: path, limit, mode, deep)'])
 })
 
 test("a missing required key is reported", () => {
-  const warnings = checkArgs(tool, { limit: 3 })
+  const warnings = messages(tool, { limit: 3 })
   assert.deepEqual(warnings, ['missing required "path"'])
 })
 
 test("a value of the wrong type is reported with what was expected and what arrived", () => {
-  const warnings = checkArgs(tool, { path: 7 })
+  const warnings = messages(tool, { path: 7 })
   assert.deepEqual(warnings, ['"path" should be a string, got a number'])
 })
 
 test("a value outside its enum is reported with the allowed values and the actual one", () => {
-  const warnings = checkArgs(tool, { path: "a.txt", mode: "medium" })
+  const warnings = messages(tool, { path: "a.txt", mode: "medium" })
   assert.deepEqual(warnings, ['"mode" must be one of: fast, slow (got "medium")'])
 })
 
+test("each violation carries the kind the observation period counts it under", () => {
+  assert.deepEqual(checkArgs(tool, { path: "a.txt", colour: "red" }).map((issue) => issue.kind), ["unknown-key"])
+  assert.deepEqual(checkArgs(tool, { limit: 3 }).map((issue) => issue.kind), ["missing-required"])
+  assert.deepEqual(checkArgs(tool, { path: 7 }).map((issue) => issue.kind), ["type"])
+  assert.deepEqual(checkArgs(tool, { path: "a.txt", mode: "medium" }).map((issue) => issue.kind), ["enum"])
+})
+
+test("the kind stays paired with the message that reports it", () => {
+  assert.deepEqual(checkArgs(tool, { path: 7 }), [
+    { kind: "type", message: '"path" should be a string, got a number' },
+  ])
+})
+
 test("a legal argument object produces no warning at all", () => {
-  assert.deepEqual(checkArgs(tool, { path: "a.txt", limit: 2, mode: "fast", deep: { inner: "x" } }), [])
+  assert.deepEqual(messages(tool, { path: "a.txt", limit: 2, mode: "fast", deep: { inner: "x" } }), [])
 })
 
 test("an empty or unrecognised parameters shape is silent instead of throwing", () => {
-  assert.deepEqual(checkArgs({}, { anything: 1 }), [])
-  assert.deepEqual(checkArgs({ properties: "nope", required: 5 }, { anything: 1 }), [])
-  assert.deepEqual(checkArgs({ properties: {} }, {}), [])
-  assert.deepEqual(checkArgs({ properties: {} }, { anything: 1 }), [], "a schema that describes nothing cannot call a key unknown")
-  assert.deepEqual(checkArgs(null as unknown as Record<string, unknown>, { a: 1 }), [])
+  assert.deepEqual(messages({}, { anything: 1 }), [])
+  assert.deepEqual(messages({ properties: "nope", required: 5 }, { anything: 1 }), [])
+  assert.deepEqual(messages({ properties: {} }, {}), [])
+  assert.deepEqual(messages({ properties: {} }, { anything: 1 }), [], "a schema that describes nothing cannot call a key unknown")
+  assert.deepEqual(messages(null as unknown as Record<string, unknown>, { a: 1 }), [])
 })
 
 test("only the top level is inspected: a bad nested value stays silent", () => {
-  assert.deepEqual(checkArgs(tool, { path: "a.txt", deep: { inner: 7 } }), [])
+  assert.deepEqual(messages(tool, { path: "a.txt", deep: { inner: 7 } }), [])
 })
 
 test("an integer schema rejects a fraction while a number schema accepts it", () => {
@@ -71,7 +88,7 @@ test("an integer schema rejects a fraction while a number schema accepts it", ()
     properties: { seq: { type: "integer" }, ratio: { type: "number" } },
     required: [],
   }
-  assert.deepEqual(checkArgs(parameters, { seq: 1.5, ratio: 1.5 }), ['"seq" should be an integer, got a number'])
+  assert.deepEqual(messages(parameters, { seq: 1.5, ratio: 1.5 }), ['"seq" should be an integer, got a number'])
 })
 
 test("executeTool turns argument violations into warnings and still runs the tool", async () => {
@@ -181,7 +198,7 @@ test("every registered tool accepts a legal argument object without a warning", 
     assert.ok(tools.length > 20, `the registry is the real one: ${tools.length} tools`)
     for (const spec of tools) {
       const args = validArgs(spec.parameters)
-      assert.deepEqual(checkArgs(spec.parameters, args), [], `${spec.name} warned on its own required fields`)
+      assert.deepEqual(messages(spec.parameters, args), [], `${spec.name} warned on its own required fields`)
     }
   } finally {
     close()
