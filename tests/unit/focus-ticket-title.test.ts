@@ -9,7 +9,7 @@ import type { JobRunner } from "../../src/jobs/runner.ts"
 import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
+import { getFocus, listFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
 import { TICKET_TITLE_MAX } from "../../src/memory/focus-title.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 
@@ -154,8 +154,9 @@ test("delegate declares a title the calling model fills in, and the ticket lands
     const declared = propertiesOf(delegate).title
     assert.ok(declared, "delegate must declare a title property")
     assert.match(declared.description ?? "", /You decide/u, "the description says the model chooses the title")
-    assert.match(declared.description ?? "", /Omit it and the title falls back/u, "and what happens when it says nothing")
+    assert.match(declared.description ?? "", /Omit it and the ticket keeps/u, "and what happens when it says nothing")
 
+    const ticket = upsertFocus(db, { id: "foc-titled", text: READ_ONLY_TASK, title: READ_ONLY_TASK, state: "doing" })
     const reply = await delegate.execute(
       { task: READ_ONLY_TASK, title: "修复上传图标", wait: 0 },
       { ...CONTEXT, cwd: work },
@@ -164,15 +165,18 @@ test("delegate declares a title the calling model fills in, and the ticket lands
     assert.equal(runner.calls.length, 1, "the worker was handed the job")
     assert.equal(runner.calls[0]?.task.startsWith(NOTE), true, "a worktree dispatch still opens with the note")
     assert.equal(runner.calls[0]?.task, `${NOTE}\n\n${READ_ONLY_TASK}`, "the note is composed in front of the caller's own task")
-    const focusId = runner.calls[0]?.focusId
-    assert.ok(focusId, "the dispatch opened a ticket")
-    assert.equal(getFocus(db, focusId)?.title, "修复上传图标", "the LLM's title is the ticket title")
+    assert.equal(runner.calls[0]?.focusId, ticket.id, "the job carries the ticket it was attributed to")
+    assert.equal(getFocus(db, ticket.id)?.title, "修复上传图标", "the LLM's title is the ticket title")
 
     const second = await delegate.execute({ task: READ_ONLY_TASK, wait: 0 }, { ...CONTEXT, cwd: work })
     assert.equal(second.ok, true, second.output)
-    const inherited = runner.calls[1]?.focusId
-    assert.ok(inherited, "a dispatch with no title still opens a ticket")
-    assert.equal(getFocus(db, inherited)?.title, READ_ONLY_TASK, "and that one is named after the task, never the note")
+    assert.equal(runner.calls[1]?.focusId, ticket.id, "a dispatch with no title rides the same ticket")
+    assert.equal(
+      getFocus(db, ticket.id)?.title,
+      "修复上传图标",
+      "and leaves the title the ticket already carries, never one derived from the note",
+    )
+    assert.equal(listFocus(db, { includeDone: true }).length, 1, "no ticket is invented beside the open one")
   } finally {
     db.close()
   }

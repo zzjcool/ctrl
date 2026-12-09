@@ -14,6 +14,7 @@ import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 
 interface Reply {
@@ -165,17 +166,6 @@ function localDay(at: Date): string {
   const month = String(at.getMonth() + 1).padStart(2, "0")
   const day = String(at.getDate()).padStart(2, "0")
   return `${at.getFullYear()}-${month}-${day}`
-}
-
-async function seedUsage(promptTokens: number, completionTokens: number): Promise<void> {
-  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
-  try {
-    db.prepare(
-      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
-    ).run("contract-seed", new Date().toISOString(), "dream", "fake-model", promptTokens, completionTokens, 5)
-  } finally {
-    db.close()
-  }
 }
 
 before(async () => {
@@ -776,6 +766,7 @@ test("the model is offered twenty-two tools with dev mode off and twenty-five on
 })
 
 test("a delegated turn logs only the durable pi event types", async () => {
+  seedDoingFocus(fixture.running.ctx.agentHome, "只读 say hello")
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 say hello" } }] })
   fixture.fake.push({ content: "the worker said hello" })
@@ -813,7 +804,7 @@ test("GET /api/jobs reports exactly the documented job keys with a null code and
     "state",
     "task",
   ])
-  assert.equal(typeof job.focusId, "string", "a job dispatched from the chat names the ticket it opened")
+  assert.equal(typeof job.focusId, "string", "a job dispatched from the chat names the ticket it rides")
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
   assert.equal(job.task, "只读 say hello")
@@ -1328,7 +1319,7 @@ test("a failed proposal keeps the old detail keys, gains a job id and cannot be 
 })
 
 test("the usage ledger counts every model call and buckets it by local day", async () => {
-  await seedUsage(1000, 2000)
+  seedUsage(fixture.running.ctx.agentHome, 1000, 2000)
 
   const reply = await api("GET", "/api/usage?days=2")
   assert.equal(reply.status, 200, reply.text)

@@ -1,18 +1,8 @@
 import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import {
-  DISPATCH_TICKET_SOURCES,
-  MAX_FOCUS_LIMIT,
-  attachTicketJob,
-  closeTicketUnstarted,
-  getFocus,
-  listFocus,
-  openDispatchTicket,
-  upsertFocus,
-} from "../memory/focus.ts"
+import { DISPATCH_TICKET_SOURCES, MAX_FOCUS_LIMIT, getFocus, listFocus, upsertFocus } from "../memory/focus.ts"
 import { clipTicketTitle } from "../memory/focus-title.ts"
-import type { FocusItem } from "../memory/focus.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { formatDuration } from "../util/duration.ts"
@@ -126,7 +116,14 @@ export function resolveDelegateFocus(
   const doing = listFocus(db, { limit: MAX_FOCUS_LIMIT }).filter(
     (item) => item.state === "doing" && !isAutoDispatchTicketSource(item.source),
   )
-  if (doing.length === 0) return {}
+  if (doing.length === 0) {
+    if (opts.refuseAmbiguous !== true) return {}
+    return {
+      error:
+        "delegate needs a focus: no item is doing right now — open a ticket and set it to doing, then " +
+        "dispatch again; or pass focus to name the one this work belongs to",
+    }
+  }
   if (doing.length > 1) {
     if (opts.refuseAmbiguous !== true) return {}
     const listed = doing.map((item) => `${item.id} (${oneLine(item.title ?? item.text, 60)})`).join(", ")
@@ -141,29 +138,22 @@ export function resolveDelegateFocus(
   return { focusId: only.id, note: `按唯一 doing 项归因到 ${only.id}` }
 }
 
-async function abandonDelegate(
-  db: DatabaseSync | undefined,
-  ticketId: string | undefined,
-  isolation: DelegateIsolation,
-): Promise<string> {
+async function abandonDelegate(isolation: DelegateIsolation): Promise<string> {
   const notes: string[] = []
-  if (ticketId !== undefined && db !== undefined) {
-    const closed = closeTicketUnstarted(db, { focusId: ticketId })
-    if (closed !== undefined) notes.push(`the unstarted ticket ${closed.id} was closed again`)
-  }
   if (isolation.worktree !== undefined && isolation.root !== undefined) {
     notes.push(...(await discardDelegateWorktree({ root: isolation.root, worktree: isolation.worktree })))
   }
   return notes.length === 0 ? "" : `\n${notes.join("\n")}`
 }
 
-interface OpenedTicket {
-  ticket?: FocusItem
-  refused?: string
-}
-
 function askedTitle(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function retitleFocus(db: DatabaseSync | undefined, focusId: string | undefined, title: string | undefined): void {
+  if (db === undefined || focusId === undefined || title === undefined) return
+  const item = getFocus(db, focusId)
+  if (item !== undefined) upsertFocus(db, { id: item.id, title: clipTicketTitle(title) })
 }
 
 function retitleInheritedTicket(
@@ -173,25 +163,7 @@ function retitleInheritedTicket(
   title: string | undefined,
 ): void {
   if (db === undefined || title === undefined) return
-  const focusId = readJobMeta(agentHome, jobId)?.focusId
-  const item = focusId === undefined ? undefined : getFocus(db, focusId)
-  if (item !== undefined) upsertFocus(db, { id: item.id, title: clipTicketTitle(title) })
-}
-
-async function openTicketOrAbandon(
-  db: DatabaseSync | undefined,
-  attribution: FocusAttribution,
-  isolation: DelegateIsolation,
-  task: string,
-  title: string | undefined,
-): Promise<OpenedTicket> {
-  if (db === undefined || attribution.focusId !== undefined) return {}
-  try {
-    return { ticket: openDispatchTicket(db, { task, title, source: "chat" }) }
-  } catch (error) {
-    const rollback = await abandonDelegate(db, undefined, isolation)
-    return { refused: `the ticket for this dispatch could not be opened: ${errorMessage(error)}${rollback}` }
-  }
+  retitleFocus(db, readJobMeta(agentHome, jobId)?.focusId, title)
 }
 
 function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
@@ -301,7 +273,7 @@ const DELEGATE_TITLE_PARAMETER = {
   description:
     "The ticket title: one short line naming this job for a human. You decide it when you hand the work out — " +
     "say what the job does, never where it runs: no path, no worktree, no environment note. " +
-    "Omit it and the title falls back to the task's first line.",
+    "Omit it and the ticket keeps the title it already carries.",
 }
 
 const CONTINUE_TITLE_PARAMETER = {
@@ -394,10 +366,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (isDelegateRefusal(isolation)) return { ok: false, output: isolation.refused }
           const workerTaskText = appendSopsToTask(delegatePromptText(isolation), relevantSops(db, task))
           const knownBefore = new Set(listJobIds(agentHome))
-          const opened = await openTicketOrAbandon(db, attribution, isolation, isolation.task, askedTitle(args.title))
-          if (opened.refused !== undefined) return { ok: false, output: opened.refused }
-          const ticket = opened.ticket
-          const ticketFocusId = attribution.focusId ?? ticket?.id
+          const ticketFocusId = attribution.focusId
           const reply = runner.delegate(
             {
               task: workerTaskText,
@@ -410,14 +379,14 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) {
-            const rollback = await abandonDelegate(db, ticket?.id, isolation)
+            const rollback = await abandonDelegate(isolation)
             return { ok: false, output: `${reply.output}${rollback}` }
           }
           if (knownBefore.has(reply.id)) {
-            const rollback = await abandonDelegate(db, ticket?.id, isolation)
+            const rollback = await abandonDelegate(isolation)
             return { ok: true, output: `${reply.output}${rollback}` }
           }
-          if (ticket !== undefined && db !== undefined) attachTicketJob(db, { focusId: ticket.id, jobId: reply.id })
+          retitleFocus(db, ticketFocusId, askedTitle(args.title))
           const existingMeta = readJobMeta(agentHome, reply.id)
           if (existingMeta?.worktree !== undefined && existingMeta.worktree !== isolation.worktree) {
             isolation.warnings.push(
