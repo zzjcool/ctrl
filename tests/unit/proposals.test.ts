@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { SCHEMA_VERSION, memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { upsertFocus } from "../../src/memory/focus.ts"
 import {
   NO_CHANGES_ERROR,
   createProposal,
@@ -338,7 +339,9 @@ test("detail returns the branch diff capped at 200000 characters", async () => {
 
 test("the self_edit tool starts a job and reports the branch", async () => {
   const repo = await makeRepo()
-  const gate = makeGate({ repo, db: await makeDb() })
+  const db = await makeDb()
+  upsertFocus(db, { id: "foc-tool", text: "add the answer file", state: "doing" })
+  const gate = makeGate({ repo, db })
   const [tool] = createSelfEditTool({ gate })
   assert.ok(tool)
   assert.equal(tool.name, "self_edit")
@@ -347,7 +350,7 @@ test("the self_edit tool starts a job and reports the branch", async () => {
   assert.equal(refused.ok, false)
   assert.match(refused.output, /non-empty task/)
 
-  const started = await tool.execute({ task: "add the answer file" }, toolContext(repo))
+  const started = await tool.execute({ task: "add the answer file", focus: "foc-tool" }, toolContext(repo))
   assert.equal(started.ok, true, started.output)
   assert.match(started.output, /^started self-edit job .+ on branch self\/20261120-174930 — the proposal appears when it exits$/)
 })

@@ -95,20 +95,52 @@ export interface FocusAttribution {
   error?: string
 }
 
+export type FocusTool = "delegate" | "self_edit"
+
+interface FocusWords {
+  unknown: (id: string) => string
+  noDoing: string
+  manyDoing: (count: number, listed: string) => string
+}
+
+const FOCUS_WORDS: Record<FocusTool, FocusWords> = {
+  delegate: {
+    unknown: (id) => `delegate focus does not exist: ${id} — check the focus ids on the focus panel`,
+    noDoing:
+      "delegate needs a focus: no item is doing right now — open a ticket and set it to doing, then " +
+      "dispatch again; or pass focus to name the one this work belongs to",
+    manyDoing: (count, listed) =>
+      `delegate needs an explicit focus: ${count} items are doing (${listed}) — ` +
+      "pass focus to say which one this work belongs to",
+  },
+  self_edit: {
+    unknown: (id) => `self_edit focus does not exist: ${id} — check the focus ids on the focus panel`,
+    noDoing:
+      "self_edit needs a focus: no item is doing right now — open a ticket for this change and set it to " +
+      "doing first, then call self_edit again; or pass focus to say which piece of work this edit belongs to",
+    manyDoing: (count, listed) =>
+      `self_edit needs an explicit focus: ${count} items are doing (${listed}) — ` +
+      "pass focus to say which piece of work this edit belongs to",
+  },
+}
+
 export function isAutoDispatchTicketSource(source: string | undefined): boolean {
   if (source === undefined) return false
   return (DISPATCH_TICKET_SOURCES as readonly string[]).includes(source)
 }
 
+export const SELF_EDIT_FOCUS_REFUSAL = { refuseAmbiguous: true, tool: "self_edit" } as const
+
 export function resolveDelegateFocus(
   db: DatabaseSync | undefined,
   requested: string,
-  opts: { refuseAmbiguous?: boolean } = {},
+  opts: { refuseAmbiguous?: boolean; tool?: FocusTool } = {},
 ): FocusAttribution {
+  const words = FOCUS_WORDS[opts.tool ?? "delegate"]
   if (requested !== "") {
     if (db === undefined) return { error: `cannot check focus ${requested}: the memory database is unavailable` }
     if (getFocus(db, requested) === undefined) {
-      return { error: `delegate focus does not exist: ${requested} — check the focus ids on the focus panel` }
+      return { error: words.unknown(requested) }
     }
     return { focusId: requested }
   }
@@ -118,20 +150,12 @@ export function resolveDelegateFocus(
   )
   if (doing.length === 0) {
     if (opts.refuseAmbiguous !== true) return {}
-    return {
-      error:
-        "delegate needs a focus: no item is doing right now — open a ticket and set it to doing, then " +
-        "dispatch again; or pass focus to name the one this work belongs to",
-    }
+    return { error: words.noDoing }
   }
   if (doing.length > 1) {
     if (opts.refuseAmbiguous !== true) return {}
     const listed = doing.map((item) => `${item.id} (${oneLine(item.title ?? item.text, 60)})`).join(", ")
-    return {
-      error:
-        `delegate needs an explicit focus: ${doing.length} items are doing (${listed}) — ` +
-        "pass focus to say which one this work belongs to",
-    }
+    return { error: words.manyDoing(doing.length, listed) }
   }
   const only = doing[0]
   if (only === undefined) return {}
