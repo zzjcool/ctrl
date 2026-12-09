@@ -26,12 +26,23 @@ export function createSelfEditTool(opts: SelfEditToolOptions): ToolSpec[] {
             type: "string",
             description: "What to change, in full sentences. The worker sees only this text, so name files, commands and expected results.",
           },
+          focus: {
+            type: "string",
+            description:
+              "Focus id this edit belongs to. Default: the focus in doing, when exactly one is doing. " +
+              "No doing item, or several doing items and no focus, is refused, and the refusal lists their ids. " +
+              "An unknown id is refused.",
+          },
         },
         ["task"],
       ),
       async execute(args): Promise<ToolResult> {
         try {
-          const result = await gate.start(typeof args.task === "string" ? args.task : "")
+          const focusId = typeof args.focus === "string" ? args.focus.trim() : ""
+          const result = await gate.start(typeof args.task === "string" ? args.task : "", {
+            ...(focusId === "" ? {} : { focusId }),
+            refuseAmbiguous: true,
+          })
           return result.ok ? { ok: true, output: result.output } : { ok: false, output: result.output }
         } catch (error) {
           return { ok: false, output: errorMessage(error) }

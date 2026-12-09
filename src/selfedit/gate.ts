@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import type { WorkerRole } from "../jobs/roles.ts"
-import { resolveDelegateFocus } from "../jobs/tools.ts"
+import { SELF_EDIT_FOCUS_REFUSAL, resolveDelegateFocus } from "../jobs/tools.ts"
 import { META_PENDING_WAKE, listProposalReviewResults, writeMeta, writeProposalReviewResult } from "../memory/db.ts"
 import { getFocus } from "../memory/focus.ts"
 import {
@@ -268,9 +268,7 @@ export interface GateWait {
 
 const NO_WAIT: GateWait = { waitedMs: 0, waitedForJobs: 0 }
 
-export interface SelfEditStartOptions {
-  focusId?: string
-}
+export type SelfEditStartOptions = { focusId?: string; refuseAmbiguous?: boolean }
 
 export interface SelfEditStart {
   ok: boolean
@@ -670,7 +668,7 @@ export class SelfEditGate {
       }
     }
 
-    const attribution = resolveDelegateFocus(this.db, opts.focusId?.trim() ?? "")
+    const attribution = resolveDelegateFocus(this.db, opts.focusId?.trim() ?? "", opts.refuseAmbiguous === true ? SELF_EDIT_FOCUS_REFUSAL : {})
     if (attribution.error !== undefined) return { ok: false, output: attribution.error }
     if (attribution.note !== undefined) this.warn(attribution.note)
     const focusId = attribution.focusId
