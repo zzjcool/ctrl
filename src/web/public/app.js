@@ -13,7 +13,7 @@ import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { appendEvents, buildRow, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
-import { applyProposal, closeProposalDrawer, discardProposal, openProposalDrawer, openTimelineDrawer, proposalLongText, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
+import { applyProposal, closeProposalDrawer, discardProposal, markClampHints, openProposalDrawer, openTimelineDrawer, proposalLongText, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
@@ -1379,6 +1379,7 @@ export const __testOnly = {
   closeDrawer,
   openProposalDrawer,
   closeProposalDrawer,
+  markClampHints,
   renderAuth,
   authState: state.auth,
   railHidden,
