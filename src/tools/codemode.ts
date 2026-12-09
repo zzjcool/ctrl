@@ -135,7 +135,7 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
       } catch (error) {
         return { ok: false, output: errorMessage(error) }
       }
-      const refused = refusedToolNames(options.code, callable, opts.tools)
+      const refused = refusedToolNames(options.code, callable)
       if (refused.length > 0) {
         return { ok: false, output: refusedToolOutput(refused, callable.map((tool) => tool.name)) }
       }
@@ -300,10 +300,9 @@ function namedToolCalls(code: string): string[] {
   return [...names]
 }
 
-function refusedToolNames(code: string, callable: ToolSpec[], tools: ToolSpec[]): string[] {
+function refusedToolNames(code: string, callable: ToolSpec[]): string[] {
   const allowed = new Set(callable.map((tool) => tool.name))
-  const known = new Set(tools.map((tool) => tool.name))
-  return namedToolCalls(code).filter((name) => known.has(name) && !allowed.has(name))
+  return namedToolCalls(code).filter((name) => !allowed.has(name))
 }
 
 function refusedToolOutput(names: string[], allowed: string[]): string {

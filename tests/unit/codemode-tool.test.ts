@@ -77,14 +77,26 @@ test("one snippet calls two read-only tools and only its own text comes back", a
   assert.equal(result.output.includes("HIT-1"), false, "the intermediate tool output must not leak into the answer")
 })
 
-test("a snippet that names a tool which is not there reports it instead of throwing", async () => {
+test("a snippet that names an unknown tool is refused before the sandbox starts", async () => {
   const seen: string[] = []
   const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)] })
   const result = await codemode.execute({ code: 'await tools.nothere({ path: "x" })' }, toolContext())
   assert.equal(result.ok, false)
-  assert.match(result.output, /nothere does not exist/)
-  assert.match(result.output, /read/)
-  assert.deepEqual(seen, [])
+  assert.match(result.output, /nothere is not available to codemode/)
+  assert.match(result.output, /so the snippet was not started/)
+  assert.match(result.output, /read-only tools: read/)
+  assert.deepEqual(seen, [], "the snippet was refused before the sandbox started")
+})
+
+test("a typo of a real tool name is refused before the sandbox starts", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)] })
+  const result = await codemode.execute({ code: 'await tools.rea({ path: "x" })' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /rea is not available to codemode/)
+  assert.match(result.output, /so the snippet was not started/)
+  assert.match(result.output, /read-only tools: read/)
+  assert.deepEqual(seen, [], "the sandbox never ran, so no tool was called")
 })
 
 test("a snippet that names a tool codemode may not run is refused before the sandbox starts", async () => {
