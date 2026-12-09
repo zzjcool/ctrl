@@ -84,6 +84,7 @@ class FakeEl {
   hidden = false
   focused = false
   isConnected = true
+  parentElement: FakeEl | null = null
   srcdoc = ""
   private markup = ""
 
@@ -154,7 +155,10 @@ class FakeEl {
 
   appendChild(node: FakeEl | FakeText): FakeEl | FakeText {
     node.parent = this
-    if (node.nodeType === 1) (node as FakeEl).ownerDocument = this.ownerDocument
+    if (node.nodeType === 1) {
+      (node as FakeEl).ownerDocument = this.ownerDocument
+      ;(node as FakeEl).parentElement = this
+    }
     this.children.push(node)
     return node
   }
@@ -163,12 +167,16 @@ class FakeEl {
     const at = this.children.indexOf(reference)
     if (at < 0) return this.appendChild(node)
     node.parent = this
+    if (node.nodeType === 1) (node as FakeEl).parentElement = this
     this.children[at] = node
     return reference
   }
 
   replaceChildren(): void {
-    for (const child of this.children) child.parent = null
+    for (const child of this.children) {
+      child.parent = null
+      if (child.nodeType === 1) (child as FakeEl).parentElement = null
+    }
     this.children.length = 0
   }
 
@@ -554,6 +562,30 @@ test("a network failure is reported instead of an empty panel", async () => {
     await openPreview("/tmp/x/demo.html", null)
     await flush()
     assert.match(ui.body.textContent, /取不到文件：网络错误/)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a wide viewport opens the preview untrapped and a narrow one traps the stage", async () => {
+  const ui = install()
+  try {
+    const view = ui.doc.defaultView as unknown as Record<string, unknown>
+    view.innerWidth = 1280
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/x/demo.html", null)
+    await flush()
+    assert.equal(ui.panel.hidden, false)
+    assert.equal(ui.stage.hasAttribute("inert"), false, "at desktop width the chat column stays tabbable beside the panel")
+    closePreview()
+    assert.equal(ui.stage.hasAttribute("inert"), false)
+    view.innerWidth = 800
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/x/demo.html", null)
+    await flush()
+    assert.equal(ui.stage.hasAttribute("inert"), true, "below the wide breakpoint the sheet traps the page behind it")
+    closePreview()
+    assert.equal(ui.stage.hasAttribute("inert"), false, "closing the sheet lifts the trap it set")
   } finally {
     uninstall()
   }

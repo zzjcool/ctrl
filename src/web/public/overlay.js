@@ -170,7 +170,7 @@ export function createOverlay(options = {}) {
     if (!surface) return handle
     memo.savedFocus = activeIn(doc)
     showSurface(options, doc, memo)
-    trapFocus(memo, surface, doc)
+    if (resolve(options.trap, doc) !== "none") trapFocus(memo, surface, doc)
     clearTimer(memo, win)
     leaveStack(handle)
     stack.push(handle)

@@ -13,6 +13,7 @@ export interface OverlayOptions {
   onClose?: () => void
   returnFocusTo?: OverlayNode
   closeDelay?: number
+  trap?: string | ((doc?: unknown) => string | null | undefined)
   escape?: boolean
   doc?: unknown
   win?: { setTimeout?: (fn: () => void, ms: number) => number; clearTimeout?: (id: number) => void }

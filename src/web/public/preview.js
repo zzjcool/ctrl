@@ -41,6 +41,7 @@ const PREVIEW_SRC_LISTED = 3
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_SLIDE_MS = 240
+const PREVIEW_WIDE_MIN = 920
 const PREVIEW_TIMEOUT_MS = 20_000
 export const PREVIEW_FILE_LIMIT = 1024 * 1024
 const PREVIEW_FILE_CEILING = `${PREVIEW_FILE_LIMIT / (1024 * 1024)}MB`
@@ -69,11 +70,26 @@ function previewElement(doc, id) {
   return doc && typeof doc.getElementById === "function" ? (doc.getElementById(id) ?? null) : null
 }
 
+function previewWide(doc) {
+  const views = [doc && doc.defaultView, previewWindow()]
+  for (const win of views) {
+    if (win && typeof win.innerWidth === "number" && win.innerWidth > 0) return win.innerWidth >= PREVIEW_WIDE_MIN
+  }
+  for (const win of views) {
+    if (!win || typeof win.matchMedia !== "function") continue
+    const query = win.matchMedia(`(min-width: ${PREVIEW_WIDE_MIN}px)`)
+    if (query && typeof query.matches === "boolean") return query.matches
+  }
+  const root = doc && doc.documentElement
+  return Boolean(root && typeof root.clientWidth === "number" && root.clientWidth >= PREVIEW_WIDE_MIN)
+}
+
 function previewOverlayFor(doc) {
   if (previewOverlay !== null && previewOverlayDoc === doc) return previewOverlay
   previewOverlayDoc = doc
   previewOverlay = createOverlay({
     doc,
+    trap: () => (previewWide(doc) ? "none" : undefined),
     surface: () => previewElement(doc, PREVIEW_PANEL),
     closeDelay: PREVIEW_SLIDE_MS,
     returnFocusTo: () => previewReturn,

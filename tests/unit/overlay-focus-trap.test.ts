@@ -112,6 +112,20 @@ test("an open overlay inerts every sibling the surface does not own", () => {
   overlay.close()
 })
 
+test("an overlay with trap none leaves every sibling untrapped", () => {
+  const { doc, page, main } = stage()
+  const surface = page.append(new FakeNode())
+  const overlay = createOverlay({ doc, surface, trap: "none" })
+  overlay.open()
+  assert.equal(overlay.isOpen(), true)
+  assert.equal(surface.hidden, false)
+  assert.equal(main.trapped(), false, "a trap none overlay does not inert the page behind it")
+  assert.equal(page.trapped(), false)
+  assert.equal(doc.body.trapped(), false)
+  overlay.close()
+  assert.equal(main.trapped(), false)
+})
+
 test("closing the overlay lifts every inert flag it set", () => {
   const { doc, page, main } = stage()
   const surface = page.append(new FakeNode())
