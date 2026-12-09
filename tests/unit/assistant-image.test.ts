@@ -13,6 +13,8 @@ const appJs = moduleText("app.js")
 
 const cardsJs = moduleText("cards.js")
 
+const timelineJs = moduleText("timeline.js")
+
 const utilsJs = moduleText("web-utils.js")
 
 function functionSource(source: string, ...names: string[]): string {
@@ -20,7 +22,7 @@ function functionSource(source: string, ...names: string[]): string {
   const found: string[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.name !== undefined && names.includes(node.name.text)) {
-      found.push(source.slice(node.getStart(parsed), node.getEnd()))
+      found.push(source.slice(node.getStart(parsed), node.getEnd()).replace(/^export /, ""))
     }
     ts.forEachChild(node, visit)
   }
@@ -126,7 +128,7 @@ function harness(): Harness {
   }
   const source = [
     functionSource(utilsJs, "el"),
-    functionSource(appJs, "userLine", "paintMessage"),
+    functionSource(timelineJs, "userLine", "paintMessage"),
     functionSource(cardsJs, "fileLabel", "fileChip", "imageThumb"),
     "return { el, userLine, paintMessage, imageThumb }",
   ].join("\n\n")
@@ -238,17 +240,17 @@ test("a thumbnail asks for its picture as soon as it is built, not when a row sc
   )
 })
 
-test("app.js paints both message branches through one function, and §11 states the rule", () => {
-  const messageRows = functionSource(appJs, "paintMessage")
+test("timeline.js paints both message branches through one function, and §11 states the rule", () => {
+  const messageRows = functionSource(timelineJs, "paintMessage")
   assert.equal(
-    appJs.split("\"user-images\"").length - 1,
+    timelineJs.split("\"user-images\"").length - 1,
     1,
     "the image strip is built in exactly one place",
   )
   assert.equal(messageRows.includes("imageThumb("), true, "the shared path spends the one thumbnail builder")
-  const userCase = appJs.slice(appJs.indexOf("case \"user_message\""), appJs.indexOf("case \"assistant_message\""))
+  const userCase = timelineJs.slice(timelineJs.indexOf("case \"user_message\""), timelineJs.indexOf("case \"assistant_message\""))
   assert.equal(userCase.includes("paintMessage(body, text, userLine)"), true, userCase)
-  const agentCase = appJs.slice(appJs.indexOf("case \"assistant_message\""), appJs.indexOf("case \"tool_call\""))
+  const agentCase = timelineJs.slice(timelineJs.indexOf("case \"assistant_message\""), timelineJs.indexOf("case \"tool_call\""))
   assert.equal(agentCase.includes("paintMessage(body, text, renderProse)"), true, agentCase)
   assert.equal(agentCase.includes("imageThumb("), false, "the reply must not grow a second image path")
 
