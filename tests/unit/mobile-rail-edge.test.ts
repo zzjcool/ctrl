@@ -186,12 +186,12 @@ test("the phone bar names the connection beside the agent instead of a bare dot"
   )
   assert.match(
     setConnected,
-    /els\.barConn\.textContent = ok \? "已连接" : "连接断开"/,
+    /els\.barConn\.textContent = els\.connText\.textContent/,
     "one setter drives both connection labels, so there is no second truth",
   )
   assert.match(
     setConnected,
-    /els\.connText\.textContent = ok \? "已连接" : "连接断开"/,
+    /els\.connText\.textContent = mode === "live" \? "已连接" : mode === "polling" \? "仅轮询" : "连接断开"/,
     "the drawer head keeps its own label from the same setter",
   )
   assert.equal(declared(base, ".agent-conn").get("display"), "none", "the desktop bar never grows the phone's words")

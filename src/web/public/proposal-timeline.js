@@ -161,18 +161,20 @@ async function rollbackToCheckpoint(sha, deps) {
 
 export function createProposalTimeline(deps) {
   let healthTimer = 0
+  let healthStartedAt = 0
 
   function stopHealthWatch() {
     window.clearTimeout(healthTimer)
     healthTimer = 0
   }
 
-  function scheduleHealthWatch(attempt) {
+  function scheduleHealthWatch(attempt, delay = PROPOSAL_RESTART_MS) {
     stopHealthWatch()
+    if (attempt === 1) healthStartedAt = Date.now()
     healthTimer = window.setTimeout(() => {
       healthTimer = 0
       void checkHealth(attempt)
-    }, PROPOSAL_RESTART_MS)
+    }, delay)
   }
 
   async function checkHealth(attempt) {
@@ -187,24 +189,29 @@ export function createProposalTimeline(deps) {
     const wait = reachable ? await deps.restartWait() : deps.idleRestartWait()
     if (!id || state.proposalApplyState !== "restarting") return
     const tries = wait.pending ? 1 : attempt
+    const waited = healthStartedAt > 0 ? Math.round((Date.now() - healthStartedAt) / 1000) : 0
     if (wait.note) {
       state.proposalNote = wait.note
       deps.syncProposalFoot()
+    } else {
+      const note = `服务正在重启（已等 ${waited} 秒）`
+      if (state.proposalNote !== note) {
+        state.proposalNote = note
+        deps.syncProposalFoot()
+      }
     }
     if (reachable && tries > 1) {
       state.proposalApplyState = "applied"
       state.proposalNote = "已应用"
       stopHealthWatch()
+      healthStartedAt = 0
       deps.syncProposalFoot()
       void deps.refreshProposals()
       if (state.proposalDrawerOpen && state.proposalDetailId === id) void deps.loadProposalDetail(id)
       return
     }
     if (tries >= PROPOSAL_HEALTH_MAX_TRIES) {
-      state.proposalApplyState = ""
-      state.proposalNote = "重启后一直没等到健康检查，刷新页面试试"
-      stopHealthWatch()
-      deps.syncProposalFoot()
+      scheduleHealthWatch(tries + 1, 5_000)
       return
     }
     scheduleHealthWatch(tries + 1)

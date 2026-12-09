@@ -15,7 +15,7 @@ import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { appendEvents, buildRow, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
 import { applyProposal, closeProposalDrawer, discardProposal, markClampHints, openProposalDrawer, openTimelineDrawer, proposalLongText, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
+import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
@@ -868,10 +868,11 @@ let pollTimer = 0
 
 function schedulePoll(delay, urgent = false) {
   window.clearTimeout(pollTimer)
-  const wait = streamLive() && !urgent ? Math.max(delay, STREAM_SAFETY_MS) : delay
+  const hidden = typeof document !== "undefined" && document.hidden === true && !urgent
+  const floor = hidden ? POLL_HIDDEN_MS : streamLive() && !urgent ? STREAM_SAFETY_MS : 0
   pollTimer = window.setTimeout(() => {
     void pollOnce()
-  }, Math.max(0, wait))
+  }, Math.max(0, delay, floor))
 }
 
 async function refreshHead() {
@@ -1264,14 +1265,17 @@ async function boot() {
   void loadUpdateStatus()
 
   let attempt = 0
+  const bootStartedAt = Date.now()
   while (!state.loaded) {
     attempt += 1
     const ok = await tryLoadAgent()
     if (ok) break
     if (attempt === 1) toast("连不上 ctrl，正在重试…")
+    showTimelineProblem(`连不上 ctrl，正在重试（第 ${attempt} 次 · 已等 ${Math.round((Date.now() - bootStartedAt) / 1000)} 秒）`)
     await bootPause(Math.min(1200 * attempt, 8000))
   }
 
+  if (state.eventCount === 0) clearTimelineProblem()
   setBooting(false)
   if (state.stickToBottom) scrollToBottom()
   revealTimeline()

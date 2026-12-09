@@ -48,6 +48,13 @@ function reset(): void {
   respondWith(null)
 }
 
+test("the boot retry line counts attempts and waited seconds", () => {
+  const loop = moduleSlice("app.js", "while (!state.loaded)", "schedulePoll(")
+  assert.match(loop, /showTimelineProblem\(/, "each failed boot attempt keeps a standing line on the timeline")
+  assert.match(loop, /第 \$\{attempt\} 次/, "the line says which attempt is running")
+  assert.match(loop, /已等 \$\{/, "the line says how long the panel has been waiting")
+})
+
 test("an unreachable cold start leaves a standing alert and a retry, not a blank timeline", () => {
   reset()
   const timelineEl = node()

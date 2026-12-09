@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, flatText, loadApp, reply, resetRequests, respondWith } from "./app-module.ts"
+import { element, flatText, loadApp, pendingTimers, reply, resetRequests, resetTimers, respondWith, tick } from "./app-module.ts"
+import { moduleText } from "./app-source.ts"
 import type { FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
@@ -56,6 +57,56 @@ function resetProposal(): void {
   resetRequests()
   respondWith(null)
 }
+
+test("applying a proposal keeps the long-request budget because the server verifies before answering", () => {
+  const drawer = moduleText("proposal-drawer.js")
+  assert.match(drawer, /timeoutMs: LONG_REQUEST_MS/, "when the base moved the server runs the whole verify suite before it answers; a short deadline abandons the merge mid-flight and reports a false failure")
+})
+
+test("the restart watch keeps checking slowly after the fast tries run out", async () => {
+  resetProposal()
+  const state = proposalState()
+  state.proposalDetailId = "p-restart"
+  state.proposalApplyState = "restarting"
+  state.proposalNote = "服务正在重启"
+  const timelineModule = (await import(new URL("../../src/web/public/proposal-timeline.js", import.meta.url).href)) as Record<string, any>
+  const timeline = timelineModule.createProposalTimeline({
+    restartWait: async () => ({ pending: false }),
+    idleRestartWait: () => ({ pending: false, note: "" }),
+    syncProposalFoot: () => {},
+    refreshProposals: async () => true,
+    loadProposalDetail: async () => {},
+    proposalTestKeys: [],
+    proposalTestState: () => "ok",
+    proposalStateText: () => "ok",
+  })
+  resetTimers()
+  let healthDown = true
+  respondWith((call: { path: string }) => (call.path.includes("/api/health") && healthDown ? Promise.reject(new Error("down")) : reply({ status: "ok" })))
+  const realNow = Date.now
+  let clock = realNow()
+  Date.now = () => clock
+  try {
+    timeline.scheduleHealthWatch(1)
+    for (let index = 0; index < 200; index += 1) {
+      clock += 800
+      tick(800)
+      await settle()
+    }
+    assert.equal(state.proposalApplyState, "restarting", "the watch does not give up and strand the user on a refresh")
+    assert.match(state.proposalNote, /已等/, "the foot note says how long the restart has been waited")
+    assert.ok(pendingTimers().some((timer) => timer.ms === 5_000), "after the fast tries the watch slows down instead of polling health at full rate forever")
+    healthDown = false
+    clock += 5_000
+    tick(5_000)
+    await settle()
+    await settle()
+    assert.equal(state.proposalApplyState, "applied", "when the server returns the watch lands it without a reload")
+  } finally {
+    Date.now = realNow
+    timeline.stopHealthWatch()
+  }
+})
 
 test("the timeline paints checkpoint bars while its first read is in flight", () => {
   resetProposal()

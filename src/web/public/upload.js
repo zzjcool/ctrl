@@ -6,6 +6,8 @@ const MEGABYTE = 1024 * 1024
 
 const PERCENT = 100
 
+const UPLOAD_TIMEOUT_MS = 120_000
+
 export function byteText(value) {
   const bytes = Number(value)
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
@@ -79,7 +81,9 @@ export function uploadAttachment(file, onProgress) {
       resolve(data)
     })
     request.addEventListener("error", () => reject(new Error("网络错误")))
+    request.addEventListener("timeout", () => reject(new Error("上传超时，换个网络再试")))
     request.addEventListener("abort", () => reject(new Error("上传已取消")))
+    request.timeout = Math.max(UPLOAD_TIMEOUT_MS, Math.floor((Number(file.size) || 0) / 100))
     request.send(file)
   })
 }

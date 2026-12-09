@@ -261,7 +261,7 @@ function setStreamLive(live) {
   const changed = streamLive() !== next
   state.streamLive = next
   if (!changed) return
-  setConnected(next || state.errors === 0)
+  setConnected(next || state.errors === 0, next)
   schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
 }
 
@@ -273,10 +273,12 @@ function startStream() {
   streamTried = true
   if (typeof window === "undefined" || typeof window.EventSource !== "function") {
     state.streamLive = false
+    setConnected(state.errors === 0, false)
     return null
   }
   streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
   streamClient.open()
+  setConnected(state.errors === 0, false)
   document.addEventListener("visibilitychange", syncStreamVisibility)
   return streamClient
 }

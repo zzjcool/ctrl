@@ -160,13 +160,17 @@ async function submitAuth(event) {
   }
 }
 
-function setConnected(ok) {
+let connStreamLive = null
+
+function setConnected(ok, live) {
+  if (live !== undefined) connStreamLive = live === true
+  const mode = !ok ? "down" : connStreamLive === false ? "polling" : "live"
   state.connected = ok
-  els.connDot.className = ok ? "dot dot-ok" : "dot dot-fail"
-  els.connText.textContent = ok ? "已连接" : "连接断开"
-  els.connText.classList.toggle("is-fail", !ok)
-  els.barConn.textContent = ok ? "已连接" : "连接断开"
-  document.body.classList.toggle("is-conn-fail", !ok)
+  els.connDot.className = mode === "live" ? "dot dot-ok" : mode === "polling" ? "dot dot-warn" : "dot dot-fail"
+  els.connText.textContent = mode === "live" ? "已连接" : mode === "polling" ? "仅轮询" : "连接断开"
+  els.connText.classList.toggle("is-fail", mode === "down")
+  els.barConn.textContent = els.connText.textContent
+  document.body.classList.toggle("is-conn-fail", mode === "down")
 }
 
 const TOAST_DWELL_MS = 3600

@@ -258,6 +258,17 @@ export function testsGreen(tests: ProposalTests | undefined): boolean {
   return results.length > 0 && results.every((result) => result.ok === true)
 }
 
+export function slimProposalTests(tests: ProposalTests | undefined): ProposalTests | undefined {
+  if (tests === undefined) return undefined
+  const out: ProposalTests = {}
+  for (const [name, result] of Object.entries(tests)) {
+    if (result === null || typeof result !== "object") continue
+    const { output: _output, ...rest } = result
+    out[name] = rest
+  }
+  return out
+}
+
 export function failingTests(tests: ProposalTests | undefined): string[] {
   if (tests === undefined) return []
   return Object.entries(tests)

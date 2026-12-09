@@ -44,6 +44,20 @@ function summaryOutput(lines: string[]): string {
   return withLog(lines, (home) => String(jobSummary(fakeJob(), home).output ?? ""))
 }
 
+test("the detail summary keeps the whole task", () => {
+  const long = `task-${"y".repeat(5000)}`
+  assert.equal(jobSummary({ ...fakeJob(), task: long }, undefined, undefined, true).task, long, "the drawer reads the task from the detail summary, so the cap must not follow it there")
+})
+
+test("a long task is capped in the summary list payload", () => {
+  const long = `task-${"x".repeat(5000)}`
+  const summary = jobSummary({ ...fakeJob(), task: long })
+  const task = String(summary.task)
+  assert.equal(task.length, 2001, "the list carries at most a preview of the task text")
+  assert.ok(task.endsWith("…"), "the cap is marked, not silent")
+  assert.equal(jobSummary({ ...fakeJob(), task: "short" }).task, "short", "a short task passes through untouched")
+})
+
 test("a log with more lines than the summary keeps is marked as truncated", () => {
   const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`)
   const output = summaryOutput(lines)

@@ -12,6 +12,7 @@ import type { AppContext, SummaryCache } from "./route-shared.ts"
 
 const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000
+const SUMMARY_TASK_CHARS = 2_000
 const TRUNCATION_MARK = "…"
 
 export const DETAIL_MAX_CHARS = 60_000
@@ -223,7 +224,7 @@ function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string, 
   const clipped = end === 0 ? "" : page.slice(start, end)
   const hasMore = start > 0
   sendJson(response, 200, {
-    job: jobSummary(job, ctx.agentHome),
+    job: jobSummary(job, ctx.agentHome, undefined, true),
     log: clipped,
     lines: lines.length,
     truncated: hasMore,
@@ -238,11 +239,11 @@ function detailPage(agentHome: string, id: string, offset: number): string {
   return renderStream(raw, { maxLines: 0 }).trimEnd()
 }
 
-export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache): Record<string, unknown> {
+export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache, fullTask = false): Record<string, unknown> {
   const summary: Record<string, unknown> = {
     id: job.id,
     state: job.state,
-    task: job.task,
+    task: fullTask || job.task.length <= SUMMARY_TASK_CHARS ? job.task : job.task.slice(0, SUMMARY_TASK_CHARS) + TRUNCATION_MARK,
     startedAt: job.startedAt,
     elapsedMs: job.elapsedMs,
     queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
