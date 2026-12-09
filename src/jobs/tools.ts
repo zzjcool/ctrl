@@ -94,6 +94,11 @@ function worktreeNotes(isolation: { worktree?: string; branch?: string; warnings
   return lines.length === 0 ? "" : `\n${lines.join("\n")}`
 }
 
+export interface JobFocusLine {
+  id: string
+  title?: string
+}
+
 export interface FocusAttribution {
   focusId?: string
   note?: string
@@ -105,7 +110,11 @@ export function isAutoDispatchTicketSource(source: string | undefined): boolean 
   return (DISPATCH_TICKET_SOURCES as readonly string[]).includes(source)
 }
 
-export function resolveDelegateFocus(db: DatabaseSync | undefined, requested: string): FocusAttribution {
+export function resolveDelegateFocus(
+  db: DatabaseSync | undefined,
+  requested: string,
+  opts: { refuseAmbiguous?: boolean } = {},
+): FocusAttribution {
   if (requested !== "") {
     if (db === undefined) return { error: `cannot check focus ${requested}: the memory database is unavailable` }
     if (getFocus(db, requested) === undefined) {
@@ -117,7 +126,16 @@ export function resolveDelegateFocus(db: DatabaseSync | undefined, requested: st
   const doing = listFocus(db, { limit: MAX_FOCUS_LIMIT }).filter(
     (item) => item.state === "doing" && !isAutoDispatchTicketSource(item.source),
   )
-  if (doing.length !== 1) return {}
+  if (doing.length === 0) return {}
+  if (doing.length > 1) {
+    if (opts.refuseAmbiguous !== true) return {}
+    const listed = doing.map((item) => `${item.id} (${oneLine(item.title ?? item.text, 60)})`).join(", ")
+    return {
+      error:
+        `delegate needs an explicit focus: ${doing.length} items are doing (${listed}) — ` +
+        "pass focus to say which one this work belongs to",
+    }
+  }
   const only = doing[0]
   if (only === undefined) return {}
   return { focusId: only.id, note: `按唯一 doing 项归因到 ${only.id}` }
@@ -238,7 +256,7 @@ const STATE_HINTS: Partial<Record<JobState, string>> = {
 export function renderJobStatus(
   agentHome: string,
   job: JobView,
-  opts: { lines?: number; full?: boolean; queue?: { position: number; total: number } } = {},
+  opts: { lines?: number; full?: boolean; queue?: { position: number; total: number }; focus?: JobFocusLine } = {},
 ): string {
   const exit = formatExit(job)
   const header = [
@@ -247,6 +265,11 @@ export function renderJobStatus(
     `cwd: ${job.cwd}  model: ${job.model || "inherit"}  thinking: ${job.thinking || "inherit"}`,
     `task: ${oneLine(job.task, 200)}`,
   ]
+  const focus = opts.focus
+  if (focus !== undefined) {
+    const title = focus.title === undefined || focus.title === "" ? "" : ` — ${focus.title}`
+    header.push(`focus: ${focus.id}${title}`)
+  }
   if (job.state === "queued" && opts.queue !== undefined) {
     header.push(`queue: #${opts.queue.position}/${opts.queue.total}`)
   }
@@ -328,6 +351,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             type: "string",
             description:
               "Focus id this job works on. Default: the focus in doing, when exactly one is doing. " +
+              "Several doing items and no focus is refused, and the refusal lists their ids. " +
               "An unknown id is refused.",
           },
           worktree: {
@@ -356,7 +380,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             return { ok: false, output: declaration.reason }
           }
           const requested = typeof args.focus === "string" ? args.focus.trim() : ""
-          const attribution = resolveDelegateFocus(db, requested)
+          const attribution = resolveDelegateFocus(db, requested, { refuseAmbiguous: true })
           if (attribution.error !== undefined) return { ok: false, output: attribution.error }
           const note = attribution.note === undefined ? "" : ` ${attribution.note}`
           const asked = typeof args.cwd === "string" ? args.cwd.trim() : ""
@@ -471,12 +495,18 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
           if (job === undefined) return { ok: false, output: `no such job: ${id}` }
           const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
           const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
+          const focusId = readJobMeta(agentHome, job.id)?.focusId
+          const focusItem = focusId === undefined || db === undefined ? undefined : getFocus(db, focusId)
+          const focus =
+            focusId === undefined
+              ? {}
+              : { focus: { id: focusId, ...(focusItem?.title === undefined ? {} : { title: focusItem.title }) } }
           if (job.state === "running") {
-            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES, ...queue }) }
+            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES, ...queue, ...focus }) }
           }
           return {
             ok: true,
-            output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full, ...queue }),
+            output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full, ...queue, ...focus }),
           }
         })
       },
