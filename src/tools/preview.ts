@@ -2,6 +2,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Marked } from "../web/public/vendor/marked/marked.esm.js"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import { errorMessage, isRecord } from "../shared/strings.ts"
 import { containedStrict } from "../util/path.ts"
 import { TOOL_SUMMARY } from "./summary.ts"
 
@@ -270,6 +271,21 @@ function markdownPage(title: string, body: string): string {
   ].join("\n")
 }
 
+function errnoOf(error: unknown): string {
+  return isRecord(error) && typeof error.code === "string" ? error.code : ""
+}
+
+export function pathProblem(raw: string, error: unknown): string {
+  const code = errnoOf(error)
+  if (code === "ENOENT") return `no such file: ${raw}`
+  if (code === "ENOTDIR") return `${JSON.stringify(raw)} runs through a path segment that is a file, not a directory`
+  if (code === "EACCES" || code === "EPERM") {
+    return `permission denied: ${JSON.stringify(raw)} exists but this process may not read it, so check the file's mode`
+  }
+  if (code === "ELOOP") return `${JSON.stringify(raw)} loops through symbolic links, so it never resolves to a file`
+  return `could not resolve ${JSON.stringify(raw)}: ${errorMessage(error)}`
+}
+
 async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: string } | { error: string }> {
   if (raw === "" || path.isAbsolute(raw) || raw.startsWith("~")) {
     return {
@@ -286,12 +302,16 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
     }
   }
   let rootReal: string
-  let targetReal: string
   try {
     rootReal = await realpath(cwd)
+  } catch (error) {
+    return { error: `the workspace directory ${JSON.stringify(cwd)} is not readable: ${errorMessage(error)}` }
+  }
+  let targetReal: string
+  try {
     targetReal = await realpath(path.resolve(cwd, raw))
-  } catch {
-    return { error: `no such file: ${raw}` }
+  } catch (error) {
+    return { error: pathProblem(raw, error) }
   }
   if (!containedStrict(rootReal, targetReal)) {
     return {
@@ -300,8 +320,13 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
         `outside ${rootReal}, so name a file under that root instead`,
     }
   }
-  const info = await stat(targetReal).catch(() => null)
-  if (info === null || !info.isFile()) return { error: `not a file: ${raw}` }
+  const stated = await stat(targetReal).then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  )
+  if ("error" in stated) return { error: pathProblem(raw, stated.error) }
+  const info = stated.value
+  if (!info.isFile()) return { error: `not a file: ${raw}` }
   if (info.size > PREVIEW_TOOL_MAX_BYTES) {
     return {
       error:
