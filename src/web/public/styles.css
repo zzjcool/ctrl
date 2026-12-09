@@ -2768,7 +2768,10 @@ body {
   color: var(--fg-body);
   overflow: hidden;
   overflow-wrap: anywhere;
-  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   white-space: normal;
 }
 

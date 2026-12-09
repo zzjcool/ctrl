@@ -1,6 +1,7 @@
 import { state, els } from "./store.js"
 import { el, oneLine, retryButton } from "./web-utils.js"
 import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
+import { skeletonLine } from "./skeleton.js"
 import { toDate, formatDuration } from "./time-format.js"
 
 function shortJobId(id) {
@@ -153,13 +154,31 @@ function workerItemEl(job) {
   return row
 }
 
+function workerSkeletonRow() {
+  const row = el("li", "worker-item worker-skeleton")
+  const id = el("span", "worker-id")
+  id.appendChild(skeletonLine())
+  const task = el("span", "worker-task")
+  task.appendChild(skeletonLine())
+  row.append(id, task)
+  return row
+}
+
+function workerSkeleton() {
+  const rows = [workerSkeletonRow(), workerSkeletonRow(), workerSkeletonRow()]
+  rows[0].appendChild(el("span", "skeleton-label", "正在读 worker"))
+  return rows
+}
+
 function renderWorkers(jobs) {
   const list = jobs || []
   const failed = state.jobsError === true
+  const loading = !state.workersLoaded && !failed
   state.workerJobs = list
   els.workerList.textContent = ""
-  for (const job of list) els.workerList.appendChild(workerItemEl(job))
-  els.workerEmpty.hidden = list.length > 0 || failed
+  if (loading) els.workerList.append(...workerSkeleton())
+  else for (const job of list) els.workerList.appendChild(workerItemEl(job))
+  els.workerEmpty.hidden = !(state.workersLoaded && !failed && list.length === 0)
   els.workerError.hidden = !failed
   if (failed) {
     workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())
@@ -168,7 +187,7 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, lastOutputLine, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, renderWorkers }
+export { shortJobId, shortTask, lastOutputLine, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)

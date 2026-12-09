@@ -1139,6 +1139,32 @@
   color: var(--fg);
 }
 
+.recent-jobs-toggle .disclosure-mark {
+  display: inline-flex;
+  margin-left: var(--space-1);
+  vertical-align: middle;
+  transition: transform var(--motion-fast) ease;
+}
+
+.recent-jobs-toggle .disclosure-mark .icon,
+.recent-jobs-toggle .disclosure-mark svg {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.recent-jobs-toggle[aria-expanded="true"] .disclosure-mark,
+.recent-jobs[data-disclosure-open="true"] .disclosure-mark {
+  transform: rotate(180deg);
+}
+
+.worker-skeleton .worker-id {
+  width: var(--space-8);
+}
+
+.worker-skeleton .worker-task {
+  grid-column: 3 / 5;
+}
+
 .recent-jobs-list {
   display: grid;
   gap: 4px;

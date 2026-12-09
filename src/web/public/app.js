@@ -346,8 +346,7 @@ function updateHead() {
   const memories = state.memoryCount
   els.memoryItem.hidden = memories === null
   els.memoryValue.textContent = memories === null ? "" : String(memories)
-  els.memoryBtn.title =
-    memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 钉 / 删）`
+  if (els.memoryBtn) els.memoryBtn.title = memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 钉 / 删）`
 
   const chars = state.windowChars
   els.windowItem.hidden = chars === null
@@ -547,11 +546,11 @@ function proposalItemEl(proposal) {
     dots.appendChild(dot)
     labels.push(`${key} ${proposalStateText(stateName)}`)
   }
+  dots.setAttribute("role", "img")
   dots.setAttribute("aria-label", labels.join(" · "))
   meta.appendChild(dots)
-
-  const stat = el("div", "proposal-diffstat", proposal.diffstat || "（没有 diffstat）")
-  row.append(head, meta, stat)
+  row.append(head, meta)
+  if (proposal.diffstat) row.appendChild(el("div", "proposal-diffstat", proposal.diffstat))
   return row
 }
 
@@ -1054,8 +1053,9 @@ function wireFocusEvents() {
 }
 
 function wireMemoryEvents() {
-  els.memoryBtn.addEventListener("click", () => {
-    openDrawer()
+  els.memoryBtn?.addEventListener("click", () => {
+    renderMemories()
+    els.drawerQuery.focus()
   })
 
   els.drawerClose.addEventListener("click", () => {
