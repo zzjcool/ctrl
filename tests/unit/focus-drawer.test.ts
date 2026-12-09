@@ -208,6 +208,27 @@ test("blocked asks for a reason first and refuses an empty one", async () => {
   assert.deepEqual(posts(), [{ id: FOCUS_ID, state: "blocked", why: "在等设计稿" }], "the reason travels as why")
 })
 
+test("an IME Enter in the ask input does not confirm the move, the next plain Enter does", async () => {
+  prepare()
+  await paint([baseItem({ why: undefined })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const blocked = moveButtons().find((button) => button.dataset.state === "blocked")
+  assert.ok(blocked, "the blocked button is there")
+  fire(blocked as FakeElement, "click")
+  await settled()
+  const input = askInput()
+  assert.ok(input, "the drawer asks why it is stuck")
+  input.value = "在等设计稿"
+  respondWith(() => reply({ item: baseItem({ state: "blocked", why: "在等设计稿" }) }))
+  fire(input, "keydown", { key: "Enter", keyCode: 229, isComposing: true })
+  await settled()
+  assert.deepEqual(posts(), [], "the Enter that confirms a candidate is not a confirmation")
+  fire(input, "keydown", { key: "Enter", keyCode: 13, isComposing: false })
+  await settled()
+  assert.deepEqual(posts(), [{ id: FOCUS_ID, state: "blocked", why: "在等设计稿" }], "the next real Enter confirms the move")
+})
+
 test("a finished item only offers 重开", async () => {
   prepare()
   for (const state of ["done", "dropped"]) {

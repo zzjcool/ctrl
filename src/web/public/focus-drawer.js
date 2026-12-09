@@ -3,7 +3,7 @@ import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { createOverlay } from "./overlay.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, isComposingEnter } from "./web-utils.js"
 import { refreshFocus } from "./focus.js"
 
 const FOCUS_DRAWER_TARGETS = {
@@ -252,7 +252,7 @@ function askNode(field, target) {
   send.type = "button"
   send.addEventListener("click", () => void confirmMove(input, target, field))
   input.addEventListener("keydown", (event) => {
-    if (event === null || event.key !== "Enter") return
+    if (event === null || event.key !== "Enter" || isComposingEnter(event)) return
     event.preventDefault()
     void confirmMove(input, target, field)
   })

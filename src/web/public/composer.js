@@ -3,7 +3,7 @@ import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
-import { setBusy } from "./web-utils.js"
+import { setBusy, isComposingEnter } from "./web-utils.js"
 
 let composerShape = { sync: () => {} }
 
@@ -239,7 +239,7 @@ async function stopWork() {
 }
 
 function composerKey(event) {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+  if (event.key !== "Enter" || event.shiftKey || isComposingEnter(event)) return
   if (event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
   void sendMessage()

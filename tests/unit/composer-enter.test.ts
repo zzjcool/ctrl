@@ -27,6 +27,7 @@ function functionSource(name: string): string {
 
 interface KeyEvent {
   key: string
+  keyCode: number
   shiftKey: boolean
   isComposing: boolean
   metaKey: boolean
@@ -45,7 +46,7 @@ interface KeySandbox {
 function keySandbox(opts: { turnRunning: boolean; sending?: boolean }): KeySandbox {
   const sent: string[] = []
   const toasts: string[] = []
-  const source = [functionSource("composerKey"), "return { composerKey }"].join("\n\n")
+  const source = [functionSource("isEnterKey"), functionSource("isComposingEnter"), functionSource("composerKey"), "return { composerKey }"].join("\n\n")
   const build = new Function("state", "toast", "sendMessage", source) as (
     state: { turn: { running: boolean }; sending: boolean },
     toast: (message: string) => void,
@@ -64,6 +65,7 @@ function keySandbox(opts: { turnRunning: boolean; sending?: boolean }): KeySandb
     press: (patch) => {
       const event: KeyEvent = {
         key: "Enter",
+        keyCode: 13,
         shiftKey: false,
         isComposing: false,
         metaKey: false,
@@ -110,6 +112,16 @@ test("an IME composition never sends", () => {
   const event = sandbox.press({ key: "Enter", shiftKey: false, isComposing: true })
   assert.deepEqual(sandbox.sent, [])
   assert.equal(event.prevented, false, "the IME owns the key while it composes")
+})
+
+test("a keyCode 229 Enter never sends, and the next plain Enter does", () => {
+  const sandbox = keySandbox({ turnRunning: false })
+  const composing = sandbox.press({ key: "Enter", keyCode: 229, isComposing: false })
+  assert.deepEqual(sandbox.sent, [], "the IME owns that Enter to confirm its candidate")
+  assert.equal(composing.prevented, false)
+  const plain = sandbox.press({ key: "Enter", keyCode: 13, isComposing: false })
+  assert.deepEqual(sandbox.sent, ["send"], "the next real Enter sends as usual")
+  assert.equal(plain.prevented, true)
 })
 
 test("a modifier chord is left to the browser", () => {

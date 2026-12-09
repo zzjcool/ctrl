@@ -28,9 +28,38 @@ function retryButton(onRetry) {
   return button
 }
 
+function isEnterKey(event) {
+  return Boolean(event) && (event.key === "Enter" || event.keyCode === 13)
+}
+
+function isComposingEnter(event) {
+  return isEnterKey(event) && (Boolean(event.isComposing) || event.keyCode === 229)
+}
+
+function createCompositionEnterGuard() {
+  let composedEnter = false
+  return {
+    note(event) {
+      if (isComposingEnter(event)) composedEnter = true
+    },
+    blocked(event) {
+      if (!isEnterKey(event)) return false
+      if (isComposingEnter(event)) {
+        composedEnter = true
+        return true
+      }
+      if (composedEnter) {
+        composedEnter = false
+        return true
+      }
+      return false
+    },
+  }
+}
+
 function fill(node, rows) {
   if (!node) return
   node.replaceChildren(...rows)
 }
 
-export { el, sleep, oneLine, fill, setBusy, retryButton }
+export { el, sleep, oneLine, fill, setBusy, retryButton, isEnterKey, isComposingEnter, createCompositionEnterGuard }
