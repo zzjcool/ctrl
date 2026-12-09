@@ -9,6 +9,7 @@ import { createJobTools } from "../../src/jobs/tools.ts"
 import { checkDelegateDeclaration } from "../../src/jobs/write-guard.ts"
 import { workerTask } from "../../src/selfedit/gate.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { upsertFocus } from "../../src/memory/focus.ts"
 import { addMemory, listMemories, setMemoryState } from "../../src/memory/memories.ts"
 import {
   DEFAULT_MAX_SOPS,
@@ -350,6 +351,7 @@ test("self_edit and delegate both inject the matched sop at the task tail", asyn
   const tools = createJobTools({ runner, agentHome: home, db })
   const delegate = tools.find((tool) => tool.name === "delegate")
   assert.ok(delegate !== undefined)
+  upsertFocus(db, { id: "foc-sop", text: "补 src/memory 的检索测试", title: "补 src/memory 的检索测试", state: "doing" })
   const result = await delegate.execute(
     { task: "read src/memory and report the recall path", role: "scout", worktree: "off" },
     { cwd: home, allowBash: false, timeoutMs: 1_000, maxOutputChars: 1_000 },

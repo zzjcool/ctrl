@@ -7,6 +7,8 @@ import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { readJob, readJobMeta } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { WAKE_PREFIX } from "../../src/server/wake.ts"
 
@@ -118,6 +120,17 @@ async function makeFixture(opts: { script: ScriptedReply[] }): Promise<Fixture> 
   return fixture
 }
 
+async function makeFixtureWithDoingFocus(opts: { script: ScriptedReply[] }): Promise<Fixture> {
+  const fixture = await makeFixture(opts)
+  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
+  try {
+    upsertFocus(db, { id: "foc-wake", text: "count the files", title: "count the files", state: "doing" })
+  } finally {
+    db.close()
+  }
+  return fixture
+}
+
 before(() => {
   fixtures = []
 })
@@ -224,7 +237,7 @@ async function jobState(fixture: Fixture, id: string): Promise<string> {
 }
 
 test("a worker that outlives its turn wakes the agent, once", async () => {
-  const fixture = await makeFixture({
+  const fixture = await makeFixtureWithDoingFocus({
     script: [
       { toolCalls: [{ name: "delegate", args: { task: "只读 count slowly", wait: 0 } }] },
       { text: "the worker is counting" },
@@ -309,7 +322,7 @@ test("a worker that finishes during a turn is delivered once the turn settles", 
   const turnHeld = new Promise<void>((resolve) => {
     releaseTurn = resolve
   })
-  const fixture = await makeFixture({
+  const fixture = await makeFixtureWithDoingFocus({
     script: [
       { toolCalls: [{ name: "delegate", args: { task: "只读 count quickly", wait: 0 } }] },
       { text: "the worker is on it", hold: turnHeld },

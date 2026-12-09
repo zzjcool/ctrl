@@ -9,7 +9,7 @@ import { delegateInWorktree, isDelegateRefusal } from "../../src/jobs/delegate-w
 import type { JobRunner } from "../../src/jobs/runner.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus } from "../../src/memory/focus.ts"
+import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -145,6 +145,7 @@ test("the worker still opens with the environment note, composed at the call sit
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner("20261208T010101Z-aaaaaa")
   try {
+    upsertFocus(db, { id: "foc-note", text: TASK, title: TASK, state: "doing" })
     const delegate = toolNamed(toolsFor(runner, home, db, planIsolated), "delegate")
     const reply = await delegate.execute({ task: TASK, wait: 0 }, CONTEXT)
     assert.equal(reply.ok, true, reply.output)
@@ -163,12 +164,14 @@ test("the ticket body is the work itself, with no note to strip", async () => {
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner("20261208T010101Z-aaaaaa")
   try {
+    const ticket = upsertFocus(db, { id: "foc-body", text: TASK, title: TASK, state: "doing" })
     const delegate = toolNamed(toolsFor(runner, home, db, planIsolated), "delegate")
     const reply = await delegate.execute({ task: TASK, wait: 0 }, CONTEXT)
     assert.equal(reply.ok, true, reply.output)
     const focusId = runner.calls[0]?.focusId
-    assert.ok(focusId, "the dispatch opened a ticket")
+    assert.equal(focusId, ticket.id, "the dispatch rides the ticket that was already open")
     const item = getFocus(db, focusId)
+    assert.ok((runner.calls[0]?.task ?? "").startsWith("[工作目录]"), "the note goes into the worker prompt")
     assert.equal(item?.text, TASK, "the body is the work, not the environment note above it")
     assert.equal(item?.text.includes("[工作目录]"), false, "no note reaches the body")
     assert.equal(item?.title, TASK, "and the title is its own first line")
@@ -177,24 +180,24 @@ test("the ticket body is the work itself, with no note to strip", async () => {
   }
 })
 
-test("a body that is a bare path survives as the body instead of being read as a note", async () => {
+test("a body that is a bare path survives the prompt instead of being read as a note", async () => {
   const home = await scratchDir("ctrl-isolation-home-")
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner("20261208T010101Z-aaaaaa")
   try {
+    const ticket = upsertFocus(db, { id: "foc-path", text: TASK, title: TASK, state: "doing" })
     const delegate = toolNamed(toolsFor(runner, home, db, planInPlace), "delegate")
     const reply = await delegate.execute({ task: PATH_BODY, role: "scout", wait: 0 }, CONTEXT)
     assert.equal(reply.ok, true, reply.output)
-    const bareId = runner.calls[0]?.focusId
-    assert.ok(bareId, "the dispatch opened a ticket")
-    assert.equal(getFocus(db, bareId)?.text, PATH_BODY, "an absolute path is work, not a footnote")
+    assert.equal(runner.calls[0]?.focusId, ticket.id, "the dispatch rides the ticket that was already open")
+    assert.ok((runner.calls[0]?.task ?? "").endsWith(PATH_BODY), "an absolute path is work, not a footnote")
 
     const sentence = `看 ${PATH_BODY}`
     const second = await delegate.execute({ task: sentence, role: "scout", wait: 0 }, CONTEXT)
     assert.equal(second.ok, true, second.output)
-    const sentenceId = runner.calls[1]?.focusId
-    assert.ok(sentenceId, "the second dispatch opened a ticket")
-    assert.equal(getFocus(db, sentenceId)?.text, sentence, "a path inside a sentence is still work")
+    assert.equal(runner.calls[1]?.focusId, ticket.id, "the second dispatch rides the same ticket")
+    assert.ok((runner.calls[1]?.task ?? "").endsWith(sentence), "a path inside a sentence is still work")
+    assert.equal(getFocus(db, ticket.id)?.text, TASK, "neither body is grafted onto the ticket on the side")
   } finally {
     db.close()
   }

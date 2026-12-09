@@ -95,12 +95,18 @@ after(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-test("a chat delegate opens one ticket in doing and hands its id to the job", async () => {
+test("a delegate without a focus rides the open ticket in doing and hands its id to the job", async () => {
   const home = scratchDir("ctrl-ticket-chat-")
   const work = scratchDir("ctrl-ticket-work-")
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner()
   try {
+    const ticket = upsertFocus(db, {
+      id: "foc-open-doing",
+      text: "派出去的活",
+      title: "看一眼 dispatch 入口",
+      state: "doing",
+    })
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute(
       { task: "只读：看一眼 src/server/server.ts 里的 dispatch 入口，报告行号", wait: 0 },
@@ -108,16 +114,9 @@ test("a chat delegate opens one ticket in doing and hands its id to the job", as
     )
     assert.equal(result.ok, true, result.output)
     const items = listFocus(db, { includeDone: true })
-    assert.equal(items.length, 1, "one dispatch, one ticket")
-    const ticket = items[0] as FocusItem
-    assert.equal(ticket.state, "doing", "a fresh ticket is doing, never open")
-    assert.equal(ticket.source, "chat", "the origin marker is on the ticket")
-    assert.match(ticket.text, /看一眼 src\/server\/server\.ts/u, "the ticket carries the task it was dispatched with")
-    assert.ok(
-      ticket.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
-      "the job is the evidence",
-    )
-    assert.deepEqual(ticket.blockedBy, [{ kind: "job", id: JOB_ID }], "the ticket waits on its job")
+    assert.equal(items.length, 1, "one dispatch, and the one ticket was already on the board")
+    assert.equal(items[0]?.id, ticket.id, "the dispatch reuses the doing row instead of opening a second one")
+    assert.equal(getFocus(db, ticket.id)?.state, "doing", "the ticket it rides is left doing")
     assert.equal(runner.calls.length, 1)
     assert.equal(runner.calls[0]?.focusId, ticket.id, "the job carries the ticket id, so the two ledgers line up")
     const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "exited", code: 0 })
@@ -627,7 +626,7 @@ test("a self_edit on a review twin moves that twin to doing instead of being ref
   }
 })
 
-test("a delegate on a review twin moves that twin to doing instead of being refused", async () => {
+test("a delegate naming a review twin reuses that twin and leaves its state alone", async () => {
   const home = scratchDir("ctrl-ticket-delegate-review-")
   const work = scratchDir("ctrl-ticket-work-review-")
   const db = openMemoryDb(":memory:")
@@ -636,11 +635,11 @@ test("a delegate on a review twin moves that twin to doing instead of being refu
     upsertFocus(db, { id: "foc-review-delegate", text: "只读：复核 delegate 的派单路径", state: "review" })
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute(
-      { task: "只读：复核 delegate 的派单路径", wait: 0, worktree: "off" },
+      { task: "只读：复核 delegate 的派单路径", wait: 0, worktree: "off", focus: "foc-review-delegate" },
       jobContext(work),
     )
     assert.equal(result.ok, true, String(result.output))
-    assert.equal(getFocus(db, "foc-review-delegate")?.state, "doing")
+    assert.equal(getFocus(db, "foc-review-delegate")?.state, "review", "a named review item keeps its state")
     assert.equal(runner.calls[0]?.focusId, "foc-review-delegate", "the job carries the review twin")
     assert.equal(listFocus(db, { includeDone: true }).length, 1, "no second ticket is opened")
   } finally {
@@ -648,27 +647,24 @@ test("a delegate on a review twin moves that twin to doing instead of being refu
   }
 })
 
-test("a ticket that cannot be opened discards the worktree the delegate already made", async () => {
+test("a delegate refused for lack of a focus never opens a worktree", async () => {
   const home = scratchDir("ctrl-ticket-leak-")
   const repo = gitRepo()
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner()
   try {
-    db.exec(
-      "CREATE TRIGGER focus_not_writable BEFORE INSERT ON focus WHEN NEW.state = 'doing' " +
-        "BEGIN SELECT RAISE(ABORT, 'the focus table is not writable'); END",
-    )
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute({ task: "只读：看一眼 README", wait: 0 }, jobContext(repo))
     assert.equal(result.ok, false, String(result.output))
-    assert.match(String(result.output), /the focus table is not writable/u, String(result.output))
+    assert.match(String(result.output), /no item is doing/u, String(result.output))
     assert.equal(runner.calls.length, 0, "no worker starts without a ticket")
     const root = path.join(home, "worktrees", "delegate")
     assert.deepEqual(
       existsSync(root) ? readdirSync(root) : [],
       [],
-      "the worktree the delegate already opened is discarded, not leaked",
+      "the refusal lands before a worktree is opened, so none is left behind",
     )
+    assert.equal(listFocus(db, { includeDone: true }).length, 0, "and no ticket is written for it")
   } finally {
     db.close()
   }

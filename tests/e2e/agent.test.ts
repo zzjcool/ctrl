@@ -8,6 +8,7 @@ import type { SessionEvent } from "../../src/engine/durable.ts"
 import { stripPromptTail } from "../../src/memory/prompt-tail.ts"
 import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { seedDoingFocus } from "../support/db-seed.ts"
 import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
 
 interface Reply {
@@ -54,10 +55,7 @@ function request(port: number, method: string, requestPath: string, body?: unkno
 
 const AGENT = "tester"
 
-const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
-  "base64",
-)
+const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")
 
 const FAKE_PI_SOURCE = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -89,7 +87,7 @@ interface StartOptions {
 }
 
 async function startCtrl(opts: StartOptions): Promise<RunningServer> {
-  return await startServer({
+  const running = await startServer({
     root: opts.root,
     agent: opts.agent ?? AGENT,
     workspace: opts.workspace,
@@ -107,6 +105,8 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
       PI_DURABLE_MODEL: "fake-model",
     },
   })
+  seedDoingFocus(running.ctx.agentHome, "只读：count the .ts files under src")
+  return running
 }
 
 async function makeFakePi(): Promise<{ piBin: string; binDir: string }> {
@@ -329,7 +329,7 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   assert.equal(results[0]?.data.callId, calls[0]?.data.callId)
 
   const delegateOutput = results[0]?.data.output ?? ""
-  const started = /^started job (\d{8}T\d{6}Z-[a-z0-9]{6}) — it runs in the background; you will be woken when it exits\. Do not poll\.$/.exec(
+  const started = /^started job (\d{8}T\d{6}Z-[a-z0-9]{6}) — it runs in the background; you will be woken when it exits\. Do not poll\.( 按唯一 doing 项归因到 \S+)?$/.exec(
     delegateOutput,
   )
   assert.ok(started, `a delegate hands the job id back at once, not a finished job: ${delegateOutput}`)
@@ -391,13 +391,13 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
     "state",
     "task",
   ])
-  assert.equal(typeof job.focusId, "string", "a chat dispatch names the ticket it opened")
+  assert.equal(typeof job.focusId, "string", "a dispatch from the chat names the ticket it rides")
   const panel = await api("GET", "/api/focus?all=1")
   assert.equal(panel.status, 200, panel.text)
   const ticket = (panel.json.items as Array<Record<string, any>>).find((entry) => entry.id === job.focusId)
-  assert.ok(ticket !== undefined, `the ticket the job opened is on the panel: ${job.focusId}`)
-  assert.equal(ticket.source, "chat", "the ticket records where the dispatch came from")
-  assert.equal(ticket.text, "只读：count the .ts files under src", "the ticket restates the delegated task")
+  assert.ok(ticket !== undefined, `the ticket the job rides is on the panel: ${job.focusId}`)
+  assert.equal(ticket.source, "agent", "the dispatch rides the ticket that was already on the panel")
+  assert.equal(panel.json.items.length, 1, "one dispatch, one ticket: the board carries nothing else")
   assert.deepEqual((ticket.jobs as Array<Record<string, any>>).map((entry) => entry.id), [delegatedJob])
   assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 

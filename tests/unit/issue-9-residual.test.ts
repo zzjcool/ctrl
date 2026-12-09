@@ -18,7 +18,7 @@ import {
   readJobMeta,
   writeJobMeta,
 } from "../../src/jobs/store.ts"
-import { DELEGATE_TIMEOUT_MS, createJobTools, resolveDelegateFocus } from "../../src/jobs/tools.ts"
+import { DELEGATE_TIMEOUT_MS, createJobTools, isAutoDispatchTicketSource, resolveDelegateFocus } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
 
@@ -184,7 +184,7 @@ function delegateTool(
   return tool
 }
 
-test("two no-arg delegates own their own tickets and never share one", async () => {
+test("two no-arg delegates ride the only doing ticket and open none of their own", async () => {
   const home = scratchDir("ctrl-issue9-chat-")
   const work = scratchDir("ctrl-issue9-chat-work-")
   const db = openMemoryDb(":memory:")
@@ -194,6 +194,7 @@ test("two no-arg delegates own their own tickets and never share one", async () 
     return { ok: true, id, state: "running", output: `started job ${id}` }
   })
   try {
+    const ticket = upsertFocus(db, { id: "foc-issue9", text: READ_ONLY_TASK, title: "派出去的活", state: "doing" })
     const tool = delegateTool(runner, db, home)
     const first = await tool.execute({ task: `${READ_ONLY_TASK}（第一票）`, wait: 0 }, ctx(work))
     const second = await tool.execute({ task: `${READ_ONLY_TASK}（第二票）`, wait: 0 }, ctx(work))
@@ -202,38 +203,39 @@ test("two no-arg delegates own their own tickets and never share one", async () 
     assert.equal(runner.calls.length, 2)
     const firstFocus = runner.calls[0]?.focusId
     const secondFocus = runner.calls[1]?.focusId
-    assert.ok(firstFocus !== undefined, "the first dispatch carries its own ticket")
-    assert.ok(secondFocus !== undefined, "the second dispatch carries its own ticket")
-    assert.notEqual(secondFocus, firstFocus, "the second dispatch must not ride on the first ticket")
-    const doing = listFocus(db, { includeDone: true }).filter((item) => item.state === "doing")
-    assert.equal(doing.length, 2, "two dispatches leave two tickets")
+    assert.equal(firstFocus, ticket.id, "the first dispatch rides the only doing ticket")
+    assert.equal(secondFocus, ticket.id, "and so does the second, because none is invented for it")
+    const rows = listFocus(db, { includeDone: true })
+    assert.equal(rows.length, 1, "two dispatches leave the board exactly as they found it")
     assert.deepEqual(
-      doing.map((item) => item.id).sort(),
-      [firstFocus, secondFocus].sort(),
-      "each ticket belongs to one dispatch",
+      rows.filter((item) => isAutoDispatchTicketSource(item.source)),
+      [],
+      "no dispatch ticket is grafted onto the board",
     )
   } finally {
     db.close()
   }
 })
 
-test("a failed delegate closes the ticket it just opened and leaves no doing zombie", async () => {
+test("a failed delegate leaves the board exactly as it found it", async () => {
   const home = scratchDir("ctrl-issue9-fail-")
   const work = scratchDir("ctrl-issue9-fail-work-")
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner(() => ({ ok: false, output: "delegate cwd does not exist: /nope" }))
   try {
+    const ticket = upsertFocus(db, { id: "foc-issue9-fail", text: READ_ONLY_TASK, title: "失败的派单", state: "doing" })
+    const before = listFocus(db, { includeDone: true })
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute({ task: READ_ONLY_TASK, wait: 0 }, ctx(work))
     assert.equal(result.ok, false)
     assert.match(result.output, /delegate cwd does not exist/)
-    const items = listFocus(db, { includeDone: true })
-    assert.equal(items.length, 1, "the ticket is still on record")
-    const ticket = items[0]
-    assert.ok(ticket !== undefined)
-    assert.notEqual(ticket.state, "doing", "an unstarted ticket is blocked, not left doing")
-    assert.match(ticket.why ?? "", /没有 worker 接这张票/, "the reason names the missing worker")
-    assert.match(result.output, /was closed again/, "the reply says the ticket was rolled back")
+    assert.deepEqual(
+      listFocus(db, { includeDone: true }),
+      before,
+      "a failed dispatch writes no ticket, because it never opened one",
+    )
+    assert.equal(getFocus(db, ticket.id)?.state, "doing", "the ticket is left where the user put it")
+    assert.doesNotMatch(result.output, /was closed again/, "there is no ticket of the delegate's own to roll back")
   } finally {
     db.close()
   }
@@ -248,6 +250,7 @@ test("a failed delegate removes the worktree it had just created", async () => {
   const db = openMemoryDb(":memory:")
   const runner = fakeRunner(() => ({ ok: false, output: "the worker could not start" }))
   try {
+    upsertFocus(db, { id: "foc-issue9-wt", text: READ_ONLY_TASK, title: "失败后收尾", state: "doing" })
     const tool = delegateTool(runner, db, home, async () => ({
       cwd: worktree,
       mode: "auto",
@@ -275,7 +278,7 @@ test("a failed delegate removes the worktree it had just created", async () => {
   }
 })
 
-test("a delegate that lands on an existing job rolls its own ticket back", async () => {
+test("a delegate that lands on an existing job leaves the board alone", async () => {
   const home = scratchDir("ctrl-issue9-dedupe-")
   const work = scratchDir("ctrl-issue9-dedupe-work-")
   const db = openMemoryDb(":memory:")
@@ -296,15 +299,14 @@ test("a delegate that lands on an existing job rolls its own ticket back", async
     output: `job ${existing} is already queued for this task — it starts by itself when a worker exits`,
   }))
   try {
+    const ticket = upsertFocus(db, { id: "foc-issue9-dedupe", text: READ_ONLY_TASK, title: "重复派单", state: "doing" })
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute({ task: READ_ONLY_TASK, wait: 0 }, ctx(work))
     assert.equal(result.ok, true, "the queued job is still the answer")
     assert.match(result.output, /already queued/)
-    const extra = listFocus(db, { includeDone: true })
-    assert.equal(extra.length, 1, "no second ticket is grafted onto the old job")
-    const ticket = extra[0]
-    assert.ok(ticket !== undefined)
-    assert.notEqual(ticket.state, "doing", "the duplicate ticket is rolled back")
+    const rows = listFocus(db, { includeDone: true })
+    assert.equal(rows.length, 1, "no second ticket is grafted onto the old job")
+    assert.equal(getFocus(db, ticket.id)?.state, "doing", "and the ticket the delegate rode is not rolled back")
   } finally {
     db.close()
   }
@@ -329,6 +331,7 @@ test("a job that already carries another worktree keeps it", async () => {
     return { ok: true, id, state: "running", output: `started job ${id}` }
   })
   try {
+    upsertFocus(db, { id: "foc-issue9-meta", text: READ_ONLY_TASK, title: "保留 worktree", state: "doing" })
     const tool = delegateTool(runner, db, home)
     const result = await tool.execute({ task: READ_ONLY_TASK, wait: 0 }, ctx(work))
     assert.equal(result.ok, true, result.output)

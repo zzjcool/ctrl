@@ -10,7 +10,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { listFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { getFocus, listFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import type { FocusItem, UpsertFocusInput } from "../../src/memory/focus.ts"
 import { createProposal, getProposal } from "../../src/memory/proposals.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -200,6 +200,36 @@ test("delegate without a focus refuses an ambiguous dispatch and lists the doing
   assert.match(reply.output, /foc-two \(第二件\)/u, "and the second one")
   assert.match(reply.output, /pass focus/u, "and says how to fix it")
   assert.deepEqual(listJobIds(h.home), [], "an ambiguous dispatch starts no job")
+})
+
+test("delegate without a focus and no doing item is refused with a way forward", async () => {
+  const h = await harness()
+  h.focus({ id: "foc-idle", text: "还没开始", state: "open", accept: "能开工" })
+  const reply = await h.delegate({ task: "只读 no doing item", wait: 0 })
+  assert.equal(reply.ok, false, "an empty doing board is a refusal, not a ticket the delegate invents")
+  assert.match(reply.output, /delegate needs a focus: no item is doing/u, "the refusal names the empty doing board")
+  assert.match(reply.output, /open a ticket and set it to doing/u, "and the step that unblocks it")
+  assert.match(reply.output, /dispatch again/u, "the delegate waits for that ticket instead of opening one")
+  assert.match(reply.output, /pass focus/u, "and an explicit focus is the other way through")
+})
+
+test("a delegate refused for lack of a focus leaves the jobs table and the board alone", async () => {
+  const h = await harness()
+  const reply = await h.delegate({ task: "只读 nothing to attribute", wait: 0 })
+  assert.equal(reply.ok, false, reply.output)
+  assert.deepEqual(listJobIds(h.home), [], "a refused dispatch starts no job")
+  assert.deepEqual(listFocus(h.db, { includeDone: true }), [], "and opens no ticket to hang it on")
+})
+
+test("an explicit focus dispatches when nothing is doing and is left in its own state", async () => {
+  const h = await harness()
+  h.focus({ id: "foc-named", text: "用户自己的票", state: "open", accept: "能开工" })
+  const reply = await h.delegate({ task: "只读 name the focus", focus: "foc-named", wait: 0 })
+  assert.equal(reply.ok, true, reply.output)
+  const id = jobIdOf(reply.output)
+  assert.equal(readJobMeta(h.home, id)?.focusId, "foc-named", "the job lands on the focus the caller named")
+  assert.equal(getFocus(h.db, "foc-named")?.state, "open", "a named ticket is not moved behind the caller's back")
+  assert.equal(listFocus(h.db, { includeDone: true }).length, 1, "no ticket is invented on the side")
 })
 
 test("delegate with an explicit focus dispatches through an ambiguous board", async () => {
