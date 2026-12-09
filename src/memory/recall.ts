@@ -244,7 +244,7 @@ function grepFts(db: DatabaseSync, terms: readonly string[], opts: RecallGrepOpt
   const filtered = where.length === 0 ? "" : ` AND ${where.join(" AND ")}`
   const sql =
     "SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid" +
-    ` WHERE memories_fts MATCH ?${filtered} ORDER BY bm25(memories_fts), m.created_at DESC, m.id DESC LIMIT ?`
+    ` WHERE memories_fts MATCH ?${filtered} ORDER BY bm25(memories_fts), m.created_at DESC, m.rowid DESC LIMIT ?`
   args.push(clampRecallLimit(opts.limit))
   try {
     const rows = timed("recall.grep.fts", () => db.prepare(sql).all(...args) as unknown[])
@@ -279,7 +279,7 @@ function grepLike(db: DatabaseSync, opts: RecallGrepOptions): MemoryRow[] {
     values.push(pattern, pattern)
   }
   values.push(clampRecallLimit(opts.limit))
-  const sql = `SELECT * FROM memories WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`
+  const sql = `SELECT * FROM memories WHERE ${where.join(" AND ")} ORDER BY created_at DESC, rowid DESC LIMIT ?`
   try {
     const rows = timed("recall.grep.like", () => db.prepare(sql).all(...values) as unknown[])
     return rows.map((row) => mapRow(row))
@@ -328,7 +328,7 @@ function readMemoryOps(db: DatabaseSync, id: string): RecallOp[] {
         db
           .prepare(
             "SELECT op, actor, at, accepted FROM memory_ops WHERE created_id = ? OR instr(COALESCE(targets, ''), ?) > 0 " +
-              "ORDER BY at DESC, id DESC LIMIT ?",
+              "ORDER BY at DESC, rowid DESC LIMIT ?",
           )
           .all(id, `"${id}"`, RECALL_OPS_LIMIT) as unknown[],
     )

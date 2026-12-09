@@ -264,7 +264,7 @@ export function listMemories(db: DatabaseSync, opts: ListMemoriesOptions = {}): 
   const sql =
     "SELECT * FROM memories" +
     (where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`) +
-    " ORDER BY created_at DESC, id DESC LIMIT ?"
+    " ORDER BY created_at DESC, rowid DESC LIMIT ?"
   values.push(limit)
   try {
     const rows = timed("memories.list", () => db.prepare(sql).all(...values) as unknown[])

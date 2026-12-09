@@ -121,8 +121,8 @@ function targetKey(targets: readonly string[]): string {
 export function listMemoryProposals(db: DatabaseSync, status?: MemoryProposalStatus): MemoryProposal[] {
   const rows =
     status === undefined
-      ? (db.prepare("SELECT * FROM memory_proposals ORDER BY at DESC, id DESC").all() as unknown[])
-      : (db.prepare("SELECT * FROM memory_proposals WHERE status = ? ORDER BY at DESC, id DESC").all(status) as unknown[])
+      ? (db.prepare("SELECT * FROM memory_proposals ORDER BY at DESC, rowid DESC").all() as unknown[])
+      : (db.prepare("SELECT * FROM memory_proposals WHERE status = ? ORDER BY at DESC, rowid DESC").all(status) as unknown[])
   return rows.map((row) => mapProposal(row))
 }
 

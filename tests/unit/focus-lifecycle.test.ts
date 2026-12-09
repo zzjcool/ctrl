@@ -773,6 +773,36 @@ test("a stage that moves appends one focus_stage event, and a stage that repeats
   }
 })
 
+test("two stage moves in the same millisecond come back newest first, whatever their ids sort like", () => {
+  const db = fresh()
+  try {
+    const item = staged(db)
+    const now = new Date("2026-12-10T01:30:43.000Z")
+    writeFocus(db, { id: item.id, stage: "collect", now })
+    writeFocus(db, { id: item.id, stage: "fix", now })
+    const rows = db
+      .prepare("SELECT rowid AS rid, to_stage FROM focus_events WHERE focus_id = ? ORDER BY rowid ASC")
+      .all(item.id) as Array<Record<string, unknown>>
+    assert.deepEqual(
+      rows.map((row) => row.to_stage),
+      ["collect", "fix"],
+      "both moves share one millisecond, so insertion order is the only truth",
+    )
+    db.prepare("UPDATE focus_events SET id = ? WHERE rowid = ?").run("fev-tie-z", Number(rows[0]?.rid))
+    db.prepare("UPDATE focus_events SET id = ? WHERE rowid = ?").run("fev-tie-a", Number(rows[1]?.rid))
+    assert.deepEqual(
+      listFocusStageEvents(db, item.id).map((event) => [event.to, event.at]),
+      [
+        ["fix", "2026-12-10T01:30:43.000Z"],
+        ["collect", "2026-12-10T01:30:43.000Z"],
+      ],
+      "the newer write stays first even though its id sorts lower",
+    )
+  } finally {
+    db.close()
+  }
+})
+
 test("a resume event lives in the journal without ever looking like a stage move", () => {
   const db = fresh()
   try {
