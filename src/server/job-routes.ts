@@ -1,10 +1,11 @@
 import { statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { jobPaths, listJobs, readJob, readJobLogRaw } from "../jobs/store.ts"
+import { isDirectory } from "../jobs/git-inspect.ts"
+import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { sendJson } from "./http.ts"
+import { readJson, sendJson } from "./http.ts"
 import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
@@ -93,7 +94,7 @@ export async function handleJobsRoute(
     return
   }
   if (id !== "" && action !== "") {
-    await handleJobAction(response, ctx, method, id, action)
+    await handleJobAction(response, ctx, method, id, action, request)
     return
   }
   if (method !== "GET") {
@@ -111,20 +112,27 @@ export async function handleJobsRoute(
   })
 }
 
+export const JOB_ACTIONS: readonly string[] = ["stop", "continue"]
+
 async function handleJobAction(
   response: ServerResponse,
   ctx: AppContext,
   method: string,
   id: string,
   action: string,
+  request?: IncomingMessage,
 ): Promise<void> {
-  if (action !== "stop") {
+  if (!JOB_ACTIONS.includes(action)) {
     sendJson(response, 404, { error: `no such job action: ${action}` })
     return
   }
   const job = readJob(ctx.agentHome, id)
   if (job === undefined) {
     sendJson(response, 404, { error: `no such job: ${id}` })
+    return
+  }
+  if (action === "continue") {
+    await continueJob(response, ctx, method, job, request)
     return
   }
   if (method === "GET") {
@@ -136,6 +144,45 @@ async function handleJobAction(
     return
   }
   await stopJob(response, ctx, id)
+}
+
+async function continueJob(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  job: JobView,
+  request?: IncomingMessage,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method, ["POST"])
+    return
+  }
+  const body = request === undefined ? {} : await readJson(request)
+  const message = typeof body.message === "string" ? body.message.trim() : ""
+  if (message === "") {
+    sendJson(response, 400, { error: "continue requires a non-empty message" })
+    return
+  }
+  if (isStoppableState(job.state)) {
+    sendJson(response, 409, {
+      error: `job ${job.id} is still ${job.state} — wait for it to exit or stop it, then continue it`,
+    })
+    return
+  }
+  const sessionPath = resolveJobSession(ctx.agentHome, job.id)
+  if (sessionPath === undefined) {
+    sendJson(response, 409, {
+      error: `job ${job.id} has no pi session to continue (delegate a fresh job instead)`,
+    })
+    return
+  }
+  const cwd = typeof job.worktree === "string" && isDirectory(job.worktree) ? job.worktree : job.cwd
+  const reply = ctx.jobs.continueJob({ parent: job, message, sessionPath, cwd })
+  if (!reply.ok) {
+    sendJson(response, 409, { error: reply.output })
+    return
+  }
+  sendJson(response, 200, { id: reply.id, state: reply.state })
 }
 
 async function stopJob(response: ServerResponse, ctx: AppContext, id: string): Promise<void> {
