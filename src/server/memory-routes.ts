@@ -502,7 +502,7 @@ async function handleMemories(
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
     const row = deleteMemory(db, id)
     if (row === undefined) throw new HttpError(404, "memory not found")
-    sendJson(response, 200, { deleted: id, state: row.state })
+    sendJson(response, 200, { deleted: id, removed: true })
     return
   }
   if (method === "PATCH") {

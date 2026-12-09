@@ -146,11 +146,17 @@ test("the pin tool refuses an unknown id, a deleted memory, a blank id and a mis
     assert.equal(unknown.output, "no memory mem-nope")
 
     const gone = addMemory(db, { text: "a memory that is already deleted" }).memory
-    deleteMemory(db, gone.id)
+    setMemoryState(db, gone.id, "deleted")
     const dead = await tool.execute({ id: gone.id }, CTX)
     assert.equal(dead.ok, false)
     assert.equal(dead.output, `memory ${gone.id} is deleted`)
     assert.equal(getMemory(db, gone.id)?.pinned, false, "the refused pin changed nothing")
+
+    const dropped = addMemory(db, { text: "a memory that was dropped for good" }).memory
+    deleteMemory(db, dropped.id)
+    const absent = await tool.execute({ id: dropped.id }, CTX)
+    assert.equal(absent.ok, false)
+    assert.equal(absent.output, `no memory ${dropped.id}`, "a physically deleted id is simply gone")
 
     const blank = await tool.execute({ id: "   " }, CTX)
     assert.equal(blank.ok, false)

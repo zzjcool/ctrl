@@ -421,16 +421,21 @@ export function setMemoryState(
 
 export function deleteMemory(db: DatabaseSync, id: string, now: Date = new Date()): MemoryRow | undefined {
   const existing = getMemory(db, id)
-  if (existing === undefined || existing.state === "deleted") return undefined
-  const row = setMemoryState(db, id, "deleted", { reason: deletionReason(existing.reason) }, now)
-  if (row !== undefined) unindexMemory(db, id)
-  return row
-}
-
-function deletionReason(existing: MemoryReason | undefined): MemoryReason {
-  if (existing === undefined) return { op: "delete", evidence: [], note: "human delete" }
-  const marker = existing.note === undefined || existing.note.trim() === "" ? "human delete" : `${existing.note}; human delete`
-  return { ...existing, evidence: [...existing.evidence], note: marker }
+  if (existing === undefined) return undefined
+  const entry = { snapshot: "memory", id: existing.id, kind: existing.kind, state: existing.state, into_id: existing.intoId ?? null, text: existing.text, tags: [...existing.tags], importance: existing.importance, pinned: existing.pinned, access_count: existing.accessCount, last_recalled_at: existing.lastRecalledAt ?? null, source_from: existing.sourceFrom ?? null, source_to: existing.sourceTo ?? null }
+  db.exec("SAVEPOINT memories_delete")
+  try {
+    db.prepare("INSERT INTO memory_ops(id, run_id, at, op, actor, targets, created_id, before, after, accepted) VALUES (?, NULL, ?, 'delete', 'human', ?, NULL, ?, '[]', 1)").run(newPrefixedId("mop", now), now.toISOString(), JSON.stringify([id]), JSON.stringify([entry]))
+    unindexMemory(db, id)
+    db.prepare("DELETE FROM memories WHERE id = ?").run(id)
+    db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(id, id)
+    db.exec("RELEASE memories_delete")
+  } catch (error) {
+    db.exec("ROLLBACK TO memories_delete")
+    db.exec("RELEASE memories_delete")
+    throw error
+  }
+  return existing
 }
 
 export function isActiveMemory(db: DatabaseSync, id: string): boolean {

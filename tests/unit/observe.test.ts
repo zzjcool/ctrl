@@ -412,7 +412,7 @@ test("scheduler and memory sections keep epoch millis and ISO apart", () => {
     assert.deepEqual(Object.keys(memory).sort(), ["compaction", "edges", "memories", "metrics", "raw", "summaries"])
     assert.equal(memory.memories, 1, "a deleted row is not an active memory")
     assert.equal(memory.raw, 1)
-    assert.equal(memory.edges, 1)
+    assert.equal(memory.edges, 0, "the edge left with the row it pointed at")
     assert.equal(memory.summaries, 0)
   } finally {
     db.close()
