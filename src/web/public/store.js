@@ -14,6 +14,8 @@ const state = {
 
   workerJobs: [],
 
+  jobsError: false,
+
   jobs: new Map(),
 
   jobCards: [],
@@ -205,6 +207,7 @@ const els = {
   workerCount: document.getElementById("worker-count"),
   workerList: document.getElementById("worker-list"),
   workerEmpty: document.getElementById("worker-empty"),
+  workerError: document.getElementById("worker-error"),
   observeStamp: document.getElementById("observe-stamp"),
   observeVerdict: document.getElementById("observe-verdict"),
   observeChecks: document.getElementById("observe-checks"),

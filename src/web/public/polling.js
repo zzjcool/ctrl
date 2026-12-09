@@ -1,6 +1,6 @@
 import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, PROPOSALS_API } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
-import { applyJobs } from "./jobs.js"
+import { applyJobs, noteJobsFailure } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
 import { syncRunPanel } from "./pending.js"
 import { revealFlush } from "./reveal.js"
@@ -143,7 +143,7 @@ export async function pollOnce() {
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
 
-    applyJobs(jobsData)
+    if (!applyJobs(jobsData)) noteJobsFailure()
 
     applyDevMode(devModeData)
 
