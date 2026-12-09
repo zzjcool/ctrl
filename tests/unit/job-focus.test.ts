@@ -10,7 +10,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { listFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import type { FocusItem, UpsertFocusInput } from "../../src/memory/focus.ts"
 import { createProposal, getProposal } from "../../src/memory/proposals.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -189,21 +189,45 @@ test("delegate with a focus writes focusId into the job meta", async () => {
   assert.equal(readJobMeta(h.home, id)?.focusId, "foc-panel")
 })
 
-test("delegate without a focus opens its own ticket instead of guessing among two doing items", async () => {
+test("delegate without a focus refuses an ambiguous dispatch and lists the doing ids", async () => {
   const h = await harness()
   h.focus({ id: "foc-one", text: "第一件", state: "doing", evidence: ["开工"] })
   h.focus({ id: "foc-two", text: "第二件", state: "doing", evidence: ["开工"] })
   const reply = await h.delegate({ task: "只读 no focus given", wait: 0 })
+  assert.equal(reply.ok, false, "two doing items are never guessed and no ticket is opened for them")
+  assert.match(reply.output, /delegate needs an explicit focus: 2 items are doing/u)
+  assert.match(reply.output, /foc-one \(第一件\)/u, "the refusal names the first doing item")
+  assert.match(reply.output, /foc-two \(第二件\)/u, "and the second one")
+  assert.match(reply.output, /pass focus/u, "and says how to fix it")
+  assert.deepEqual(listJobIds(h.home), [], "an ambiguous dispatch starts no job")
+})
+
+test("delegate with an explicit focus dispatches through an ambiguous board", async () => {
+  const h = await harness()
+  h.focus({ id: "foc-one", text: "第一件", state: "doing", evidence: ["开工"] })
+  h.focus({ id: "foc-two", text: "第二件", state: "doing", evidence: ["开工"] })
+  const reply = await h.delegate({ task: "只读 pick one", focus: "foc-two", wait: 0 })
   assert.equal(reply.ok, true, reply.output)
-  assert.doesNotMatch(reply.output, /归因/, "two doing items are still never guessed")
   const id = jobIdOf(reply.output)
-  const focusId = readJobMeta(h.home, id)?.focusId
-  assert.ok(focusId !== undefined, "the dispatch opens a ticket of its own")
-  assert.ok(focusId !== "foc-one" && focusId !== "foc-two", "neither of the two doing items is hijacked")
-  const ticket = getFocus(h.db, focusId)
-  assert.equal(ticket?.state, "doing", "the new ticket is doing")
-  assert.equal(ticket?.source, "chat", "the new ticket marks where it came from")
-  assert.deepEqual(ticket?.blockedBy, [{ kind: "job", id }], "the new ticket waits on the job it opened")
+  assert.equal(readJobMeta(h.home, id)?.focusId, "foc-two", "the job lands on the focus the caller named")
+  assert.equal(listFocus(h.db, { includeDone: true }).length, 2, "no extra ticket is opened")
+})
+
+test("job_status names the focus a job belongs to, and falls back to the bare id when it is gone", async () => {
+  const h = await harness()
+  h.focus({ id: "foc-shown", text: "面板上的这一件", title: "面板焦点", state: "doing", evidence: ["开工"] })
+  seedJob(h.home, FIRST_JOB, "foc-shown")
+  seedJob(h.home, SECOND_JOB, "foc-gone")
+  const status = createJobTools({ runner: h.runner, agentHome: h.home, db: h.db }).find(
+    (tool) => tool.name === "job_status",
+  )
+  assert.ok(status, "job_status is missing from the job tools")
+  const shown = await status.execute({ id: FIRST_JOB, lines: 1 }, toolContext(h.home))
+  assert.equal(shown.ok, true, shown.output)
+  assert.match(shown.output, /^focus: foc-shown — 面板焦点$/m, "the status names the focus id and its title")
+  const gone = await status.execute({ id: SECOND_JOB, lines: 1 }, toolContext(h.home))
+  assert.equal(gone.ok, true, gone.output)
+  assert.match(gone.output, /^focus: foc-gone$/m, "a deleted focus still shows its id")
 })
 
 test("delegate without a focus and exactly one doing item attributes it out loud", async () => {
