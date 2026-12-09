@@ -366,7 +366,7 @@ function restartStatus(ctx: AppContext): Record<string, unknown> {
   try {
     restart = ctx.selfEdit.restartState()
   } catch (error) {
-    noteSwallowed("restart state", error)
+    noteSwallowed("restart state", error, undefined)
     return {}
   }
   if (!restart.pending) return {}
@@ -432,24 +432,24 @@ function pendingEditRunning(agentHome: string, jobId: string): boolean {
     const meta = readJobMeta(agentHome, jobId)
     if (meta === undefined) return false
     return !(typeof meta.exitedAt === "string" && meta.exitedAt !== "")
-  } catch {
-    return false
+  } catch (error) {
+    return noteSwallowed("pending edit job meta", error, false)
   }
 }
 
 function safePending(read: () => PendingEditRow | undefined): PendingEditRow | undefined {
   try {
     return read()
-  } catch {
-    return undefined
+  } catch (error) {
+    return noteSwallowed("pending edit", error, undefined)
   }
 }
 
 function safeSelfEdit(read: () => SelfEditStatus | undefined): SelfEditStatus | undefined {
   try {
     return read()
-  } catch {
-    return undefined
+  } catch (error) {
+    return noteSwallowed("self edit status", error, undefined)
   }
 }
 
@@ -470,8 +470,8 @@ export function runningWorkersReading(ctx: AppContext): { count: number | null; 
 function readIds(read: () => Iterable<string>): string[] | undefined {
   try {
     return [...read()]
-  } catch {
-    return undefined
+  } catch (error) {
+    return noteSwallowed("live job ids", error, undefined)
   }
 }
 
@@ -482,8 +482,8 @@ function uptimeSeconds(): number {
 function safeCount(read: () => number): number {
   try {
     return read()
-  } catch {
-    return 0
+  } catch (error) {
+    return noteSwallowed("memory count", error, 0)
   }
 }
 
@@ -491,8 +491,8 @@ function safeCountOrNull(read: () => number): number | null {
   try {
     const value = read()
     return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
-  } catch {
-    return null
+  } catch (error) {
+    return noteSwallowed("memory count", error, null)
   }
 }
 
@@ -575,15 +575,16 @@ function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: Usa
   process.stderr.write(`ctrl: turn failed (${origin}) — queued for retry: ${message}\n`)
 }
 
-function noteSwallowed(what: string, error: unknown): void {
+function noteSwallowed<T>(what: string, error: unknown, fallback: T): T {
   process.stderr.write(`ctrl: ${what} unavailable: ${errorMessage(error)}\n`)
+  return fallback
 }
 
 function importAfterTurn(ctx: AppContext): void {
   try {
     ctx.memory.importEvents()
   } catch (error) {
-    noteSwallowed("memory import", error)
+    noteSwallowed("memory import", error, undefined)
   }
 }
 

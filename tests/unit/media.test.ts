@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -10,6 +10,7 @@ import {
   MAX_IMAGE_BYTES,
   createImageLlm,
   expandImageText,
+  imageFailureMarker,
   imageMarkerPaths,
   imageType,
   mediaPath,
@@ -83,31 +84,54 @@ test("only png, jpeg and webp content types are accepted", () => {
   }
 })
 
-test("a readable image becomes an image part, and anything else does not", () => {
+test("a readable image becomes an image part, and anything else names its own reason", () => {
   const home = workspace()
   try {
     const png = writeImage(home, "shot.png")
     assert.deepEqual(readImagePart(png), {
-      type: "image",
-      mimeType: "image/png",
-      dataBase64: PNG_1X1.toString("base64"),
+      ok: true,
+      part: {
+        type: "image",
+        mimeType: "image/png",
+        dataBase64: PNG_1X1.toString("base64"),
+      },
     })
 
     const gif = writeImage(home, "anim.gif")
-    assert.equal(readImagePart(gif), undefined)
+    assert.deepEqual(readImagePart(gif), { ok: false, reason: "not-an-image" })
 
-    assert.equal(readImagePart(path.join(home, "missing.png")), undefined)
+    assert.deepEqual(readImagePart(path.join(home, "missing.png")), { ok: false, reason: "missing" })
 
     const huge = writeImage(home, "huge.webp", Buffer.alloc(MAX_IMAGE_BYTES + 1, 1))
-    assert.equal(readImagePart(huge), undefined)
+    assert.deepEqual(readImagePart(huge), { ok: false, reason: "too-large" })
 
     const empty = writeImage(home, "empty.png", Buffer.alloc(0))
-    assert.equal(readImagePart(empty), undefined)
+    assert.deepEqual(readImagePart(empty), { ok: false, reason: "empty" })
 
-    assert.equal(readImagePart(home), undefined)
+    assert.deepEqual(readImagePart(home), { ok: false, reason: "not-an-image" })
+
+    const locked = writeImage(home, "locked.png")
+    chmodSync(locked, 0o000)
+    const root = process.getuid?.() === 0
+    assert.deepEqual(
+      readImagePart(locked),
+      root
+        ? { ok: true, part: { type: "image", mimeType: "image/png", dataBase64: PNG_1X1.toString("base64") } }
+        : { ok: false, reason: "denied" },
+      root ? "root bypasses the mode bits, so denial is covered below" : "EACCES must not read as a missing file",
+    )
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test("each read failure names itself in the model-visible text", () => {
+  assert.equal(imageFailureMarker("missing", "/tmp/a.png"), "[image missing: /tmp/a.png]")
+  assert.equal(imageFailureMarker("denied", "/tmp/a.png"), "[image unreadable: /tmp/a.png (permission denied)]")
+  assert.equal(imageFailureMarker("not-an-image", "/tmp/a.txt"), "[image not an image: /tmp/a.txt]")
+  assert.equal(imageFailureMarker("empty", "/tmp/a.png"), "[image empty: /tmp/a.png]")
+  assert.equal(imageFailureMarker("too-large", "/tmp/a.png"), "[image too large: /tmp/a.png]")
+  assert.equal(imageFailureMarker("unreadable", "/tmp/a.png"), "[image unreadable: /tmp/a.png]")
 })
 
 test("media names are strict, so /media cannot escape its directory", () => {
@@ -169,7 +193,12 @@ test("a user message with markers becomes content parts, and the marker text dis
     const huge = writeImage(home, "huge.png", Buffer.alloc(MAX_IMAGE_BYTES + 1, 7))
     const oversized = expandImageText(`[image:${huge}]`) as LlmContentPart[]
     assert.equal(oversized.length, 1)
-    assert.deepEqual(oversized[0], { type: "text", text: `[image missing: ${huge}]` })
+    assert.deepEqual(oversized[0], { type: "text", text: `[image too large: ${huge}]` })
+
+    const notImage = writeImage(home, "notes.txt")
+    assert.deepEqual(expandImageText(`look [image:${notImage}]`), [
+      { type: "text", text: `look\n[image not an image: ${notImage}]` },
+    ])
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
