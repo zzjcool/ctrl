@@ -87,6 +87,34 @@ test("a snippet that names a tool which is not there reports it instead of throw
   assert.deepEqual(seen, [])
 })
 
+test("a snippet that names a tool codemode may not run is refused before the sandbox starts", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen), stubTool("bash", "BASH", seen)] })
+  const result = await codemode.execute({ code: 'await tools.bash({ command: "ls" })' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /bash is not available to codemode/)
+  assert.match(result.output, /read-only tools/)
+  assert.match(result.output, /read/)
+  assert.deepEqual(seen, [], "neither tool ran: the snippet was refused before the sandbox started")
+})
+
+test("a tool name inside a string, a comment or a regex is not read as a call", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen), stubTool("bash", "BASH", seen)] })
+  const code = [
+    'const a = "tools.bash({ command: \\"ls\\" })"',
+    "const b = `tools.bash`",
+    "// tools.bash({ command: 'ls' })",
+    "/* tools.bash */",
+    "const c = /tools.bash/u",
+    "text(a + b + c.source)",
+  ].join("\n")
+  const result = await codemode.execute({ code }, toolContext())
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output.includes("tools.bash"), true, "the literal text reached the answer untouched")
+  assert.deepEqual(seen, [], "a name in a literal is not a call")
+})
+
 test("a snippet that throws keeps the output it produced before the throw", async () => {
   const codemode = createCodemodeTool({ tools: [] })
   const result = await codemode.execute({ code: 'text("partial line")\nthrow new Error("boom")' }, toolContext())
@@ -143,7 +171,8 @@ test("the whitelist keeps the tools that can write, dispatch or apply out of eve
   for (const name of SENSITIVE_TOOLS) {
     const attempt = await codemode.execute({ code: `await tools.${name}({})` }, toolContext())
     assert.equal(attempt.ok, false, `${name} must not be callable from a snippet`)
-    assert.match(attempt.output, new RegExp(`${name} does not exist`))
+    assert.match(attempt.output, new RegExp(`${name} is not available to codemode`))
+    assert.match(attempt.output, /read-only tools: read/, "the refusal must say what a snippet may call")
   }
   assert.deepEqual(seen, [], "no forbidden tool ever ran")
   assert.ok(CODEMODE_TOOL_NAMES.includes("read"), "the whitelist must name the read tool of the next job")

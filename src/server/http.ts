@@ -4,6 +4,7 @@ import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 import { containedInclusive } from "../util/path.ts"
+import { errnoStatus, statusWord } from "./errno.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
 
@@ -265,33 +266,11 @@ export async function readJson(
 
 type StaticVerdict = "ok" | "forbidden" | { failure: unknown }
 
-const STATIC_ERRNO_STATUS: Record<string, number> = {
-  ENOENT: 404,
-  EACCES: 403,
-  EPERM: 403,
-  ELOOP: 400,
-  ENOTDIR: 400,
-}
-
-const STATIC_STATUS_WORD: Record<number, string> = {
-  400: "bad path",
-  403: "forbidden",
-  404: "not found",
-  500: "server error",
-}
-
-export function staticErrnoStatus(error: unknown): number {
-  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined
-  return typeof code === "string" ? (STATIC_ERRNO_STATUS[code] ?? 500) : 500
-}
-
-export function staticStatusWord(status: number): string {
-  return STATIC_STATUS_WORD[status] ?? "request failed"
-}
+export { errnoStatus as staticErrnoStatus, statusWord as staticStatusWord }
 
 function sendStaticFailure(response: ServerResponse, error: unknown): void {
-  const status = staticErrnoStatus(error)
-  sendText(response, status, staticStatusWord(status))
+  const status = errnoStatus(error)
+  sendText(response, status, statusWord(status))
 }
 
 async function staticVerdict(base: string, target: string): Promise<StaticVerdict> {
