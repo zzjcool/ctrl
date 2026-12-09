@@ -9,6 +9,7 @@ import { logFilterArgv } from "./log-filter.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
+import { prepareSession } from "./session-resume.ts"
 import {
   PI_DIRNAME,
   countRunning,
@@ -289,6 +290,9 @@ export class JobRunner {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
     }
 
+    const resumed =
+      sessionPath === undefined ? undefined : prepareSession({ sessionPath, cwd, targetDir: jobPaths(this.agentHome, paths.id).piDir })
+
     return this.startJob({
       id: paths.id,
       task,
@@ -297,6 +301,7 @@ export class JobRunner {
       thinking,
       ...(role === undefined ? {} : { role }),
       ...lineage,
+      ...(resumed === undefined ? {} : { sessionPath: resumed }),
       startedAt: new Date().toISOString(),
     })
   }
@@ -395,6 +400,10 @@ export class JobRunner {
       paths = createJobPaths(this.agentHome)
     } catch (error) {
       return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
+    }
+
+    if (input.sessionPath !== undefined) {
+      prepareSession({ sessionPath: input.sessionPath, cwd: input.cwd, targetDir: paths.piDir })
     }
 
     const queuedAt = Math.max(Date.now(), (queued[queued.length - 1]?.queuedAt ?? 0) + 1)
