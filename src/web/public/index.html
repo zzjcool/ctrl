@@ -138,6 +138,10 @@
             <ul class="worker-list" id="worker-list"></ul>
             <p class="panel-empty" id="worker-empty" hidden>没有 worker</p>
             <p class="panel-note is-fail" id="worker-error" role="alert" hidden>worker 列表读不出来：下面是上次读到的。</p>
+            <section class="recent-jobs" id="recent-jobs" hidden aria-label="最近结束">
+              <button class="recent-jobs-toggle" id="recent-jobs-toggle" type="button" aria-expanded="false">最近结束 · 0</button>
+              <ul class="recent-jobs-list" id="recent-jobs-list" hidden></ul>
+            </section>
           </div>
         </section>
         <section class="work-page" data-work-page="changes" aria-label="变更" hidden>

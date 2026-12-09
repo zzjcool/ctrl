@@ -3,6 +3,7 @@ import { state } from "./store.js"
 import { numberOf, toDate } from "./time-format.js"
 import { request } from "./api.js"
 import { renderWorkers, wireJobsRetry } from "./workers.js"
+import { renderRecentJobs } from "./job-history.js"
 import { applyJobToCard } from "./cards.js"
 
 let updateHead = () => {}
@@ -71,6 +72,7 @@ function applyJobs(data) {
   state.jobsError = false
 
   renderWorkers(alive)
+  renderRecentJobs(jobs)
   updateHead()
   scheduleStickToBottom()
   return true
