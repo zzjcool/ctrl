@@ -14,6 +14,18 @@ export interface ShapeRect {
   top: number
 }
 
+export interface ShapeRest {
+  height: number
+  attach: ShapeRect
+  send: ShapeRect
+}
+
+export interface ComposerShape {
+  sync: (held?: ShapeRest) => boolean
+  release: () => void
+  snapshot: () => ShapeRest
+}
+
 export interface ShapeNode {
   offsetHeight: number
   getBoundingClientRect: () => { left: number; top: number }
@@ -44,8 +56,8 @@ export interface ShapeEls {
   input: { value: string }
 }
 
-export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean, hooks?: { onToggle?: (expanded: boolean) => void }): { sync: () => boolean; release: () => void }
+export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean, hooks?: { onToggle?: (expanded: boolean) => void }): ComposerShape
 
 export function motionTokenMs(node: unknown, name: string): number
 
-export function createComposerShape(deps: ComposerShapeDeps): { sync: () => boolean; release: () => void }
+export function createComposerShape(deps: ComposerShapeDeps): ComposerShape

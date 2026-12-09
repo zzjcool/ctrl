@@ -267,6 +267,32 @@ test("both travel flights hold the frame they fly from, so neither control takes
   }
 })
 
+test("the flight starts from the rectangle the controls were resting in, not from the one autosize has already moved them to", () => {
+  const ui = harness()
+  ui.shape.sync()
+  const resting = ui.shape.snapshot()
+  ui.box.heightOf = (open) => (open ? 98 : 84)
+  ui.attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 2 })
+  ui.send.boxOf = (open) => (open ? { left: 492, top: 50 } : { left: 508, top: 2 })
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(resting), true)
+  assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "64px" }, { height: "98px" }], "the box grows from the height it was resting at, not from the taller one the field has already taken")
+  assert.deepEqual(ui.attach.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "and the image control takes off from its resting spot, not from the one the grown field has pushed it to")
+  assert.deepEqual(ui.send.flights[0]?.keyframes, [{ transform: "translate(16px, -38px)" }, { transform: "none" }])
+})
+
+test("a rectangle measured before the field grew is spent by the one flight it was taken for", () => {
+  const ui = harness()
+  ui.shape.sync()
+  const resting = ui.shape.snapshot()
+  ui.attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 2 })
+  ui.input.value = "你"
+  ui.shape.sync(resting)
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.deepEqual(ui.attach.flights[1]?.keyframes, [{ transform: "translate(-448px, 48px)" }, { transform: "none" }], "folding back measures again, so a held rectangle cannot outlive the fold it was taken for")
+})
+
 test("the desktop score runs 70 + 128 + 122 = 320ms in one order", () => {
   const ui = harness()
   ui.shape.sync()
@@ -353,7 +379,8 @@ test("the app feeds the shape from autosize, which every keystroke and every pro
   const app = read("src/web/public/app.js")
   const composer = read("src/web/public/composer.js")
   const autosize = composer.slice(composer.indexOf("function autosize() {"), composer.indexOf("function updateComposer() {"))
-  assert.match(autosize, /composerShape\.sync\(\)/)
+  assert.match(autosize, /composerShape\.sync\(resting\)/)
+  assert.match(autosize, /const resting = composerShape\.snapshot\(\)\s*\n\s*input\.style\.height = "auto"/, "the resting rectangle is taken before the field is resized, so the flight starts where the controls actually rest")
   assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion, \{ onToggle: scheduleStickToBottom \}\)/, "the timeline re-sticks to the bottom when the composer changes height")
   const attach = composer.slice(composer.indexOf("async function attachFiles(list) {"), composer.indexOf("function pastedImages"))
   assert.match(attach, /classList\.add\("is-attaching"\)/)

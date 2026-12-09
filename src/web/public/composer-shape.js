@@ -24,17 +24,16 @@ export function composerExpanded(input, dragging, attaching) {
 export function createComposerShape(deps) {
   let expanded = null
   const flights = new Set()
-  if (typeof deps.watch === "function") deps.watch(sync)
+  if (typeof deps.watch === "function") deps.watch(() => sync())
 
-  function sync() {
+  function sync(held) {
     const next = composerExpanded(
       deps.input,
       deps.form.classList.contains("is-dragging"),
       deps.form.classList.contains("is-attaching"),
     )
     if (next === expanded) return false
-    const animate = expanded !== null && !deps.reducedMotion()
-    const before = animate ? measure() : null
+    const before = expanded !== null && !deps.reducedMotion() ? (held ?? measure()) : null
     expanded = next
     deps.form.classList.toggle("is-expanded", next)
     if (before !== null) play(before, next)
@@ -99,7 +98,7 @@ export function createComposerShape(deps) {
     flights.clear()
   }
 
-  return { sync, release }
+  return { sync, release, snapshot: measure }
 }
 
 export function mountComposerShape(els, reducedMotion, hooks = {}) {
