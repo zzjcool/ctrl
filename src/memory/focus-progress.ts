@@ -95,7 +95,10 @@ export interface FocusProgressAsk {
   existing: (FocusProgress & { id?: string; state: FocusState }) | undefined
   asked: FocusProgressInput
   state: FocusState
+  requireCheckpointOnHandoff?: boolean
 }
+
+const LEAVING_DOING_NOTE_STATES = new Set<FocusState>(["open", "blocked", "review"])
 
 export function resolveFocusProgress(input: FocusProgressAsk): FocusProgressRow {
   const { existing, asked } = input
@@ -103,8 +106,14 @@ export function resolveFocusProgress(input: FocusProgressAsk): FocusProgressRow 
   const clearPlan = asked.clearPlan === true
   const stageAsked = asked.stage === undefined ? undefined : cleanText(asked.stage) ?? ""
   const current = existing?.stage
+  const opensAtFirstStage =
+    !clearPlan &&
+    planAsked !== undefined &&
+    stageAsked === undefined &&
+    (current === undefined || !planAsked.some((entry) => entry.id === current))
+  const staged = opensAtFirstStage ? planAsked[0]?.id : stageAsked
   const planChanges = planAsked === undefined ? clearPlan : planText(planAsked) !== planText(existing?.plan)
-  const stageMoves = stageAsked !== undefined && stageAsked !== (current ?? "")
+  const stageMoves = staged !== undefined && staged !== (current ?? "")
   if ((planChanges || stageMoves) && (input.state === "done" || existing?.state === "done")) {
     throw new FocusError(
       "illegal-transition",
@@ -113,17 +122,12 @@ export function resolveFocusProgress(input: FocusProgressAsk): FocusProgressRow 
     )
   }
   const plan = clearPlan ? [] : planAsked ?? existing?.plan ?? []
-  const stage = clearPlan ? "" : stageAsked
+  const stage = clearPlan ? "" : staged
   if (stage !== undefined && stage !== "") {
     if (plan.length === 0) throw progressError("stage", `stage "${stage}" needs a plan: this focus has no plan stages`)
     if (!plan.some((entry) => entry.id === stage)) {
       const ids = plan.map((entry) => entry.id).join(", ")
       throw progressError("stage", `stage "${stage}" is not one of the plan stages (${ids})`)
-    }
-  }
-  if (planAsked !== undefined && current !== undefined && stage === undefined) {
-    if (!planAsked.some((entry) => entry.id === current)) {
-      throw progressError("stage", `the new plan has no stage "${current}": name the stage this call moves to`)
     }
   }
   const checkpointAsked = asked.checkpoint === undefined ? undefined : cleanText(asked.checkpoint) ?? ""
@@ -132,6 +136,11 @@ export function resolveFocusProgress(input: FocusProgressAsk): FocusProgressRow 
     if (length > MAX_FOCUS_CHECKPOINT) {
       throw progressError("checkpoint", `checkpoint is ${length} characters: at most ${MAX_FOCUS_CHECKPOINT}`)
     }
+  }
+  const landedCheckpoint = clearPlan ? "" : checkpointAsked ?? existing?.checkpoint ?? ""
+  const handsOff = existing?.state === "doing" && LEAVING_DOING_NOTE_STATES.has(input.state)
+  if (input.requireCheckpointOnHandoff === true && handsOff && landedCheckpoint.trim() === "") {
+    throw new FocusError("missing-field", "leaving doing needs a checkpoint: say what is done and what comes next", "checkpoint")
   }
   return {
     plan: clearPlan ? "" : planAsked === undefined ? undefined : JSON.stringify(planAsked),

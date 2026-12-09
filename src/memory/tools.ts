@@ -362,7 +362,9 @@ const FOCUS_SET_DESCRIPTION =
   "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
   "a proposal a human applies. " +
   "`plan`, `stage` and `checkpoint` say how far the work got: the stages it goes through, the one you are on " +
-  "now, and where to pick up next. " +
+  "now, and where to pick up next. When the work will run past this turn, open it with `plan` (its stages) and " +
+  "`stage` (the one you are on), and write `checkpoint` before you stop or hand it off: what is done and what " +
+  "comes next. A one-turn item needs none of them. " +
   "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row " +
   "your key named, or reused the row that already carries those words." 
 
@@ -566,7 +568,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         }
         const opening = id === undefined || id === ""
         const written = writeFocus(db, {
-          ...asked,
+          ...asked, requireCheckpointOnHandoff: true,
           ...(opening ? { system: true, systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
         })
         const item = written.item

@@ -1471,7 +1471,7 @@ export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): Focus
     throw new FocusError("missing-field", "clear_blocked_by and clear_why require evidence", "evidence")
   }
   const blockedBy = clearBlockedBy ? [] : input.blockedBy === undefined ? undefined : normalizeBlockedRefs(input.blockedBy)
-  const progress = resolveFocusProgress({ existing, asked: input, state })
+  const progress = resolveFocusProgress({ existing, asked: input, state, requireCheckpointOnHandoff: input.requireCheckpointOnHandoff === true })
   assertFocusLanding(db, input, plan, state, blockedBy ?? existing?.blockedBy ?? [])
   try {
     const item =

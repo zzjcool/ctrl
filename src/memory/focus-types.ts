@@ -40,6 +40,7 @@ export interface FocusProgressInput {
   stage?: unknown
   checkpoint?: unknown
   clearPlan?: boolean
+  requireCheckpointOnHandoff?: boolean
 }
 
 export interface FocusProgressRow {

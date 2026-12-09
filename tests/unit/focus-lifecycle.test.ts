@@ -28,6 +28,7 @@ import {
   listFocusResumeEvents,
   listFocusStageEvents,
 } from "../../src/memory/focus-progress.ts"
+import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { STALE_FOCUS_INSTRUCTION, heartbeatText } from "../../src/server/heartbeat.ts"
 
 function fresh(): DatabaseSync {
@@ -665,29 +666,21 @@ test("a stage has to name a stage the plan carries, and a focus without a plan h
   }
 })
 
-test("replacing a plan has to name the stage the work continues in", () => {
+test("a replaced plan lands the work on its first stage when the old stage is gone", () => {
   const db = fresh()
   try {
     const item = staged(db)
-    const dropped = refusal(db, {
-      id: item.id,
-      plan: [
-        { id: "collect", title: "收集证据" },
-        { id: "fix", title: "改代码" },
-      ],
-    })
-    assert.equal(dropped.code, "missing-field")
-    assert.match(dropped.message, /the new plan has no stage "read": name the stage this call moves to/)
     const moved = writeFocus(db, {
       id: item.id,
       plan: [
         { id: "collect", title: "收集证据" },
         { id: "fix", title: "改代码" },
       ],
-      stage: "collect",
     }).item
     assert.deepEqual(moved.plan?.map((entry) => entry.id), ["collect", "fix"], "the new plan replaces the old one")
-    assert.equal(moved.stage, "collect", "the call names the stage the work continues in")
+    assert.equal(moved.stage, "collect", "the stage the work continues in is the new plan's first one, without a second call")
+    const named = writeFocus(db, { id: item.id, stage: "fix" }).item
+    assert.equal(named.stage, "fix", "the call may still name the stage the work continues in")
   } finally {
     db.close()
   }
@@ -828,6 +821,108 @@ test("an older focus_events table picks up the type column instead of losing res
       [["read", "collect", 2]],
       "the stage written before the upgrade is still a stage",
     )
+  } finally {
+    db.close()
+  }
+})
+
+const TOOL_CONTEXT = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
+
+const DOING_HANDOFFS: { state: string; extra: Record<string, unknown> }[] = [
+  { state: "blocked", extra: { blocked_by: [{ kind: "user", note: "等拍板" }] } },
+  { state: "review", extra: {} },
+  { state: "open", extra: {} },
+]
+
+function doingFocus(db: DatabaseSync, label: string): string {
+  return create(db, { text: `分阶段推进 ${label}`, accept: "测试全绿", state: "doing", evidence: ["开工"] }).id
+}
+
+test("a plan with no stage opens the work on its first stage and the prompt line says so", () => {
+  const db = fresh()
+  try {
+    const item = create(db, { text: "分阶段推进", accept: "测试全绿", plan: STAGED })
+    assert.equal(item.stage, "read", "the first stage is where the work opens")
+    assert.match(formatFocusLine(item, new Date(item.updatedAt)), / stage=1\/3 读现状/u)
+    const moved = writeFocus(db, { id: item.id, stage: "fix" }).item
+    assert.equal(moved.stage, "fix", "a stage the plan carries still moves by name")
+    const rewritten = writeFocus(db, {
+      id: item.id,
+      plan: [
+        { id: "ship", title: "发版" },
+        { id: "fix", title: "改代码" },
+      ],
+    }).item
+    assert.equal(rewritten.stage, "fix", "a stage the new plan still carries stays where it was")
+  } finally {
+    db.close()
+  }
+})
+
+test("focus_set refuses a doing item handed off without a checkpoint", async () => {
+  const db = fresh()
+  try {
+    const tool = createFocusSetTool({ db })
+    for (const handoff of DOING_HANDOFFS) {
+      const id = doingFocus(db, `hand off to ${handoff.state}`)
+      const refused = await tool.execute({ id, state: handoff.state, ...handoff.extra }, TOOL_CONTEXT)
+      assert.match(
+        String(refused.output),
+        /leaving doing needs a checkpoint: say what is done and what comes next/u,
+        `doing to ${handoff.state} without a checkpoint`,
+      )
+      assert.equal(getFocus(db, id)?.state, "doing", `the refused ${handoff.state} left the row in doing`)
+      const landed = await tool.execute(
+        { id, state: handoff.state, checkpoint: "改完校验，下一步补测试", ...handoff.extra },
+        TOOL_CONTEXT,
+      )
+      assert.doesNotMatch(String(landed.output), /leaving doing needs a checkpoint/u)
+      assert.equal(getFocus(db, id)?.state, handoff.state, `doing to ${handoff.state} with a checkpoint lands`)
+      assert.equal(getFocus(db, id)?.checkpoint, "改完校验，下一步补测试")
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test("leaving doing for done or dropped never asks for a checkpoint", async () => {
+  const db = fresh()
+  try {
+    const tool = createFocusSetTool({ db })
+    const finished = doingFocus(db, "收尾")
+    assert.equal(completeFocus(db, finished)?.state, "done", "a done row keeps its short exit")
+    assert.equal(getFocus(db, finished)?.checkpoint, undefined, "nothing was asked for and nothing was written")
+    const droppedId = doingFocus(db, "放弃")
+    const dropped = await tool.execute({ id: droppedId, state: "dropped", reason: "不做了" }, TOOL_CONTEXT)
+    assert.doesNotMatch(String(dropped.output), /leaving doing needs a checkpoint/u)
+    assert.equal(getFocus(db, droppedId)?.state, "dropped")
+  } finally {
+    db.close()
+  }
+})
+
+test("the checkpoint rule starts at doing: an open item still reaches blocked without one", async () => {
+  const db = fresh()
+  try {
+    const opened = create(db, { text: "等人拍板", accept: "拍板了就改" })
+    const landed = await createFocusSetTool({ db }).execute(
+      { id: opened.id, state: "blocked", blocked_by: [{ kind: "user", note: "等确认" }] },
+      TOOL_CONTEXT,
+    )
+    assert.doesNotMatch(String(landed.output), /leaving doing needs a checkpoint/u)
+    assert.equal(getFocus(db, opened.id)?.state, "blocked")
+  } finally {
+    db.close()
+  }
+})
+
+test("the panel and HTTP write stays unguarded: a doing row reaches blocked without a checkpoint", () => {
+  const db = fresh()
+  try {
+    const id = doingFocus(db, "人拖卡片")
+    const written = writeFocus(db, { id, state: "blocked", blockedBy: [{ kind: "user", note: "等拍板" }] })
+    assert.equal(written.item.state, "blocked", "a human dragging the card is not a hand-off that loses context")
+    assert.equal(written.item.checkpoint, undefined)
   } finally {
     db.close()
   }
