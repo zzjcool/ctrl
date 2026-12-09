@@ -1,6 +1,7 @@
 import { createDisclosure } from "./disclosure.js"
 import { el, oneLine } from "./web-utils.js"
 import { timeLabel, toDate } from "./time-format.js"
+import { iconMarkup } from "./icons.js"
 import { shortJobId, shortTask } from "./workers.js"
 
 const RECENT_JOBS_LIMIT = 6
@@ -78,12 +79,21 @@ function recentFoldOf(nodes) {
   return recentFold
 }
 
+function recentMark(head) {
+  if (typeof head.querySelector === "function" && head.querySelector(".disclosure-mark")) return
+  const mark = el("span", "disclosure-mark")
+  mark.innerHTML = iconMarkup("chevron-down")
+  mark.setAttribute("aria-hidden", "true")
+  head.appendChild(mark)
+}
+
 function renderRecentJobs(jobs) {
   const nodes = recentNodes()
   if (nodes === null) return 0
   const entries = endedEntries(jobs)
   const fold = recentFoldOf(nodes)
   nodes.head.textContent = `${RECENT_JOBS_LABEL} · ${entries.length}`
+  recentMark(nodes.head)
   nodes.list.replaceChildren(...entries.map(recentRow))
   nodes.root.hidden = entries.length === 0
   if (entries.length === 0) fold.setOpen(false)

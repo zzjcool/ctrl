@@ -160,6 +160,25 @@
                 <span>记忆列表</span>
               </span>
             </button>
+            <span class="drawer-sum is-mono" id="drawer-sum"></span>
+            <form class="drawer-search" id="drawer-search" autocomplete="off">
+              <input
+                class="drawer-input"
+                id="drawer-query"
+                type="text"
+                placeholder="搜记忆…（Enter 搜索，留空 = 全部）"
+                aria-label="搜索记忆"
+                autocomplete="off"
+              />
+              <label class="drawer-all">
+                <input type="checkbox" id="drawer-all" checked />
+                <span>含非活跃</span>
+              </label>
+            </form>
+            <section class="memory-proposals" id="memory-proposals" aria-label="待批的记忆提案" hidden></section>
+            <ul class="memory-list" id="memory-list"></ul>
+            <p class="panel-empty" id="memory-empty" hidden>没有记忆，在对话里输入「记住：…」</p>
+            <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>
           </div>
         </section>
         <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
@@ -573,29 +592,10 @@
         <div class="drawer-box sheet">
           <div class="drawer-head">
             <span class="drawer-title">记忆</span>
-            <span class="drawer-sum is-mono" id="drawer-sum"></span>
             <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">
               <span class="icon" data-icon="x" aria-hidden="true"></span>
             </button>
           </div>
-          <form class="drawer-search" id="drawer-search" autocomplete="off">
-            <input
-              class="drawer-input"
-              id="drawer-query"
-              type="text"
-              placeholder="搜记忆…（Enter 搜索，留空 = 全部）"
-              aria-label="搜索记忆"
-              autocomplete="off"
-            />
-            <label class="drawer-all">
-              <input type="checkbox" id="drawer-all" checked />
-              <span>含非活跃</span>
-            </label>
-          </form>
-          <section class="memory-proposals" id="memory-proposals" aria-label="待批的记忆提案" hidden></section>
-          <ul class="memory-list" id="memory-list"></ul>
-          <p class="panel-empty" id="memory-empty" hidden>没有记忆，在对话里输入「记住：…」</p>
-          <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>
         </div>
       </div>
 

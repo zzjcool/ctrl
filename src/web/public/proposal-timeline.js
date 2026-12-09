@@ -4,7 +4,7 @@ import { HEALTH_API, PROPOSAL_HEALTH_MAX_TRIES, PROPOSAL_RESTART_MS, ROLLBACK_AP
 import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime } from "./time-format.js"
-import { el } from "./web-utils.js"
+import { el, retryButton } from "./web-utils.js"
 
 function timelineSummary(timeline) {
   const box = el("div", "timeline-head")
@@ -104,6 +104,7 @@ function renderTimeline(deps) {
   if (state.timelineError) {
     const line = el("p", "timeline-note is-fail", `拉不到时间线：${state.timelineError}`)
     line.setAttribute("role", "alert")
+    line.appendChild(retryButton(() => void loadTimeline(deps)))
     els.proposalTimeline.appendChild(line)
     return
   }

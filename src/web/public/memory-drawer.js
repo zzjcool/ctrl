@@ -2,7 +2,7 @@ import { MEMORIES_API, MEMORY_LIMIT, MEMORY_OPS_API, MEMORY_PROPOSALS_API } from
 import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, retryButton } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
@@ -354,7 +354,11 @@ export function renderMemoryProposals() {
   if (pasteNote.text !== "") {
     blocks.push(pasteBlock("已批准，把下面的内容手工粘进 AGENTS.md：", pasteNote))
   }
-  if (proposalView.error !== "") blocks.push(el("p", "memory-note", `拉不到提案：${proposalView.error}`))
+  if (proposalView.error !== "") {
+    const line = el("p", "memory-note", `拉不到提案：${proposalView.error}`)
+    line.appendChild(retryButton(() => void refreshMemoryProposals()))
+    blocks.push(line)
+  }
   const list = el("ul", "memory-proposal-list")
   for (const proposal of proposalView.list) list.appendChild(proposalEl(proposal))
   blocks.push(list)

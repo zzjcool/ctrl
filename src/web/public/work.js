@@ -1,5 +1,7 @@
 import { refreshFocus } from "./focus.js"
+import { refreshMemoryProposals, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
+import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
 import { settingsRailBind, settingsRailSelect, settingsRailToggle } from "./settings.js"
 import { wireWorkers } from "./workers.js"
@@ -121,6 +123,11 @@ export function openWork(name) {
   if (name === "observe") startObserve()
   else stopObserve()
   if (name === "focus") void refreshFocus()
+  if (name === "memory") {
+    renderMemories()
+    void refreshMemories()
+    void refreshMemoryProposals()
+  }
   if (name === "settings") {
     settingsRailBind()
     settingsRailSelect("")

@@ -7,7 +7,7 @@ import { createProposalTimeline } from "./proposal-timeline.js"
 import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime, numberOf } from "./time-format.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, retryButton } from "./web-utils.js"
 
 let currentProposal = () => null
 let proposalCanApply = () => false
@@ -136,6 +136,7 @@ function renderProposalBody(proposal) {
       els.proposalBody.append(...proposalDetailSkeleton())
       return
     }
+    line.appendChild(retryButton(() => void loadProposalDetail(state.proposalDetailId)))
     els.proposalBody.appendChild(line)
     return
   }
