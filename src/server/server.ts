@@ -1276,12 +1276,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     settleFocus: (job) => {
       try {
-        const settled = settleJobFocus({
-          db: ctx.memory.handle(),
-          agentHome: ctx.agentHome,
-          job,
-          ...(ctx.repoRoot === undefined ? {} : { repo: ctx.repoRoot }),
-        })
+        const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job, repo: ctx.repoRoot })
         if (settled !== undefined) {
           process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
         }
