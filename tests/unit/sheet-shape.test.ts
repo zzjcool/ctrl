@@ -70,18 +70,6 @@ const SHAPE = [
   "transform: translateY(101%);",
 ]
 
-const HANDLE = [
-  'content: "";',
-  "position: absolute;",
-  "top: var(--space-2);",
-  "left: 50%;",
-  "width: 36px;",
-  "height: 4px;",
-  "border-radius: var(--radius-xs);",
-  "background: var(--line-strong);",
-  "transform: translateX(-50%);",
-]
-
 test("the rail, the preview and the memory drawer all wear the one sheet class", () => {
   const html = read("src/web/public/index.html")
   assert.match(html, /<aside class="aside sheet" /, "the rail is a sheet")
@@ -96,9 +84,7 @@ test("the rail, the preview and the memory drawer all wear the one sheet class",
   for (const declaration of SHAPE) {
     assert.equal(block(shape, ".sheet").includes(declaration), true, `the sheet carries ${declaration}`)
   }
-  for (const declaration of HANDLE) {
-    assert.equal(block(shape, ".sheet::before").includes(declaration), true, `the handle carries ${declaration}`)
-  }
+  assert.equal(shape.includes(".sheet::before"), false, "the sheet draws no grip: nothing promises a drag")
 })
 
 test("no entry point restates the shape it shares", () => {
@@ -119,7 +105,7 @@ test("the height cap is declared once, in the one sheet rule", () => {
   assert.deepEqual(tally(/border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;/g), [
     `${sheetCss}:border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;`,
   ])
-  assert.deepEqual(tally(/width: 36px;/g), [`${sheetCss}:width: 36px;`], "one grip, drawn by the shape")
+  assert.deepEqual(tally(/width: 36px;/g), [], "no grip width survives anywhere")
   assert.deepEqual(tally(/transform: translateY\(101%\);/g), [`${sheetCss}:transform: translateY(101%);`])
 })
 

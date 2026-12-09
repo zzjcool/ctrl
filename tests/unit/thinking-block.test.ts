@@ -282,7 +282,7 @@ interface Harness {
   blocks: () => FakeNode[]
   order: () => string[]
   text: () => string
-  pendingTimers: () => number
+  pendingTimers: () => number; rowToggles: () => number; stickCalls: () => number; timeline: { scrollHeight: number; clientHeight: number; scrollTop: number }
 }
 
 function harness(): Harness {
@@ -302,7 +302,7 @@ function harness(): Harness {
   let nextTimer = 1
   let now = 0
   let assistantRow: FakeNode | null = null
-  let seq = 1
+  let seq = 1, rowToggles = 0, stickCalls = 0
   const document = {
     createElement: (tag: string) => new FakeNode(tag),
     createDocumentFragment: () => {
@@ -339,7 +339,7 @@ function harness(): Harness {
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
     statusRate: { hidden: true, textContent: "" },
-    timer: { textContent: "" },
+    timer: { textContent: "" }, timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
   }
   const factory = new Function(
     "state",
@@ -358,7 +358,7 @@ function harness(): Harness {
     "recordOf",
     "separator",
     "noteCursors",
-    "updateJumpPill", "createDisclosure",
+    "updateJumpPill", "createDisclosure", "onRowToggle",
     `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
   ) as (
     state: unknown,
@@ -377,7 +377,7 @@ function harness(): Harness {
     recordOf: (event: unknown) => unknown,
     separator: (date: string, day: string | null) => unknown,
     noteCursors: (events: unknown[]) => void,
-    updateJumpPill: () => void, createDisclosure: (options?: any) => any,
+    updateJumpPill: () => void, createDisclosure: (options?: any) => any, onRowToggle: () => void,
   ) => {
     syncThinking: () => void
     appendEvents: (events: unknown[]) => void
@@ -392,7 +392,7 @@ function harness(): Harness {
     () => "09:41",
     iconMarkup,
     () => ((state.turn as { running?: boolean; partial?: string } | undefined)?.running === true ? String((state.turn as { partial?: string }).partial ?? "") : ""),
-    () => {},
+    () => { stickCalls += 1 },
     () => {},
     () => {},
     () => {},
@@ -404,13 +404,13 @@ function harness(): Harness {
       return separatorRow
     },
     () => {},
-    () => {}, createDisclosure,
+    () => {}, createDisclosure, () => { rowToggles += 1 },
   )
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
   return {
     rows,
     host: composerBox,
-    panel: els.runPanel,
+    panel: els.runPanel, timeline: els.timeline, rowToggles: () => rowToggles, stickCalls: () => stickCalls,
     state,
     node,
     sync: () => api.syncThinking(),
@@ -477,14 +477,14 @@ test("the thinking block paints no box of its own", () => {
         if (flat !== "0" && flat !== "none") painted.push(describe(rule, declaration))
       }
       if (PAINTED_BACKGROUND.test(declaration.property)) {
-        if (declaration.value.trim() !== "transparent") painted.push(describe(rule, declaration))
+        if (declaration.value.trim() !== "transparent" && rule.selector !== ".thinking-title:hover") painted.push(describe(rule, declaration))
       }
       if (/^border.*radius$/.test(declaration.property)) {
         painted.push(describe(rule, declaration))
       }
       if (declaration.property === "box-shadow") painted.push(describe(rule, declaration))
       for (const token of SURFACE_TOKENS) {
-        if (declaration.value.includes(token)) surface.push(describe(rule, declaration))
+        if (declaration.value.includes(token) && rule.selector !== ".thinking-title:hover") surface.push(describe(rule, declaration))
       }
     }
   }
@@ -497,6 +497,9 @@ test("the thinking block paints no box of its own", () => {
   assert.deepEqual(declared(styles, ".thinking", "border"), [])
   assert.deepEqual(declared(styles, ".thinking", "border-radius"), [])
   assert.deepEqual(declared(styles, ".thinking", "background"), [])
+  assert.deepEqual(declared(styles, ".thinking", "padding-left"), [], "the thinking row sits flush with the prose")
+  assert.deepEqual(declared(styles, ".thinking-title:hover", "background"), ["var(--surface-soft)"], "only the title row paints a hover ground")
+  assert.deepEqual(declared(styles, ".thinking-title", "cursor"), ["pointer"])
 })
 
 test("the disclosure triangle is an icon, never a text glyph", () => {
@@ -536,7 +539,7 @@ test("a thinking block opens as a placeholder and grows, never appears whole", (
   assert.match(thinkingSource, /el\("div", "disclosure-clip"\)/)
   assert.match(thinkingSource, /el\("p", "thinking-text disclosure-body"\)/)
   assert.equal(/details\.open\s*=\s*true/.test(appJs), false)
-  assert.equal(/scrollHeight/.test(thinkingSource), false)
+  assert.match(thinkingSource, /scrollHeight - box\.clientHeight - box\.scrollTop/, "the follow gate reads the timeline gap before the text grows")
 
   const ui = harness()
   ui.think("先看看题目")
@@ -627,11 +630,11 @@ test("the block stays open when the reader opened it themselves", () => {
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "", "folding is not an act of reading past the budget")
   toggle.click()
   assert.equal(ui.open(), true, "a second click opens it again")
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader opened it, so the text is uncapped")
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader opened it over the tool cap")
   assert.equal(
     ui.node()?.block.getAttribute("data-disclosure-uncapped"),
-    "true",
-    "the shared escape hatch is on for the same reader",
+    "",
+    "the shared escape hatch stays off: the reader cap is 340px, not none",
   )
 
   ui.answer("答案")
@@ -639,8 +642,8 @@ test("the block stays open when the reader opened it themselves", () => {
   assert.equal(ui.pendingTimers(), 0, "no fold is even scheduled once the reader has taken over")
   ui.advance(60_000)
   assert.equal(ui.open(), true, "a reader who opened the block keeps it open")
-  assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "max-height"), ["none"])
-  assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "overflow"), ["visible"])
+  assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "max-height"), ["var(--clamp-tool)"])
+  assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "overflow"), ["auto"])
   assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
 })
 
@@ -655,7 +658,7 @@ test("folding the block hands the height cap back", () => {
   toggle.click()
   assert.equal(ui.open(), true, "the second click is the reader opening it")
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true")
-  assert.equal(ui.node()?.block.getAttribute("data-disclosure-uncapped"), "true")
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-uncapped"), "")
   toggle.click()
   assert.equal(ui.open(), false)
   assert.equal(
@@ -666,11 +669,11 @@ test("folding the block hands the height cap back", () => {
   assert.equal(
     ui.node()?.block.getAttribute("data-disclosure-uncapped"),
     "",
-    "the shared escape hatch closes with the block that borrowed it",
+    "the shared escape hatch never opens for a thinking block",
   )
   assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
   toggle.click()
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "a reader who opens it again uncaps it again")
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "a reader who opens it again takes the tool cap again")
 })
 
 test("two reasoning segments become one block", () => {
@@ -797,7 +800,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     "userLine",
     "splitImageMarkers",
     "appendTextWithJobLinks",
-    "imageThumb", "createDisclosure",
+    "imageThumb", "createDisclosure", "onRowToggle",
     `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
@@ -813,7 +816,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     userLine: (body: FakeNode, prose: string) => void,
     splitImageMarkers: (text: unknown) => { text: string; images: string[] },
     appendTextWithJobLinks: (line: FakeNode, text: string) => void,
-    imageThumb: (file: unknown) => FakeNode, createDisclosure: (options?: any) => any,
+    imageThumb: (file: unknown) => FakeNode, createDisclosure: (options?: any) => any, onRowToggle: () => void,
   ) => { recordOf: (event: unknown) => { seq: unknown; el: FakeNode } | null }
   const api = factory(
     state,
@@ -839,7 +842,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     (line, text) => {
       line.textContent = text
     },
-    () => new FakeNode("img"), createDisclosure,
+    () => new FakeNode("img"), createDisclosure, () => {},
   )
   const rows: FakeNode[] = []
   for (const event of events) {
@@ -1042,4 +1045,35 @@ test("a mid-turn retry keeps one block instead of stacking a second", () => {
   assert.equal(ui.blocks().length, 1)
   assert.equal(node.text.textContent, "重试后的想法")
   assert.equal(ui.node()?.label.textContent, "正在思考")
+})
+
+test("a thinking title click invalidates the pill anchor through the disclosure", () => {
+  const ui = harness()
+  ui.think("想一想")
+  ui.sync()
+  ui.pump()
+  const before = ui.rowToggles()
+  ui.node()?.toggle.click()
+  assert.equal(ui.rowToggles(), before + 1, "the click reaches the same invalidation the rows toggle listener runs")
+  ui.node()?.toggle.click()
+  assert.equal(ui.rowToggles(), before + 2)
+})
+
+test("streaming growth follows only while the reader is near the bottom", () => {
+  const ui = harness()
+  ui.timeline.scrollHeight = 1000
+  ui.timeline.clientHeight = 100
+  ui.timeline.scrollTop = 990
+  ui.think("第一段")
+  ui.sync()
+  assert.equal(ui.stickCalls(), 1, "growth at the bottom schedules the pin")
+  ui.pump()
+  ui.timeline.scrollTop = 400
+  ui.think("第一段第二段")
+  ui.sync()
+  assert.equal(ui.stickCalls(), 1, "growth after the reader scrolled up does not steal the scrollbar")
+  ui.timeline.scrollTop = 880
+  ui.think("第一段第二段第三段")
+  ui.sync()
+  assert.equal(ui.stickCalls(), 2, "growth within forty pixels of the bottom follows again")
 })

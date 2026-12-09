@@ -46,18 +46,16 @@ function declarations(css: string, selector: string): string {
   return css.slice(open + 1, close)
 }
 
-function closeIds(): string[] {
-  const line = between(workJs, "const WORK_CLOSE_IDS = ", "\n")
-  const list = line.slice(line.indexOf("["), line.lastIndexOf("]") + 1).replace(/'/g, '"')
-  return JSON.parse(list) as string[]
-}
-
-test("the work page binds its own two buttons and leaves the rail's pair alone", () => {
-  assert.deepEqual(closeIds(), ["work-close", "work-back"], "the work column owns exactly its own two entries")
+test("the work page binds back to the menu and its X to the sheet, leaving the rail's pair alone", () => {
   assert.doesNotMatch(workJs, /side-close|panel-backdrop/, "work.js never names the rail's X or its scrim")
   const wiring = between(workJs, "function ensureWired", "export function workOpen")
-  assert.match(wiring, /for \(const id of WORK_CLOSE_IDS\)/, "the list is the one binding loop")
-  assert.match(wiring, /addEventListener\("click", \(\) => closeWork\(\)\)/, "each entry closes the work page")
+  assert.match(wiring, /byId\("work-back"\)/, "the back entry is its own binding")
+  assert.match(wiring, /back\.addEventListener\("click", \(\) => closeWork\(\)\)/, "back closes the page to the menu and leaves the sheet open")
+  assert.match(wiring, /byId\("work-close"\)/, "the X entry is its own binding")
+  assert.match(wiring, /closeWork\(\)\s*panelCloser\(\)/, "the X closes the page and then the sheet through the wired closer")
+  assert.match(workJs, /export function wireWork/, "the closer is injected, not imported from app.js")
+  assert.match(appJs, /wireWork\(\{[\s\S]*?closePanel:/, "app.js wires the closer")
+  assert.match(appJs, /if \(railBreakpoint\.matches\) setPanelOpen\(false\)/, "only a phone sheet is closed by the X; the desktop column just closes")
 })
 
 test("closing the rail releases the work page parked inside it", () => {
@@ -83,20 +81,19 @@ test("the panel toggle closes the rail through that same release", () => {
   assert.match(toggle, /togglePanel\(\)/, "a closed drawer still opens")
 })
 
-test("on a phone the work head steps aside for the sheet's one X", () => {
+test("on a phone the work head stays so the reader can get back to the menu", () => {
   const phone = mediaBlock(workCss, "(max-width: 919px)")
   assert.match(
     phone,
-    /\.aside\[data-view="work"\] \.work-head \{\n {4}display: none;\n {2}\}/,
-    "the work page's own head folds away inside the sheet",
+    /\.aside\[data-view="work"\] \.work-head \{\n {4}display: flex;\n {2}\}/,
+    "the work page's own head is restored inside the sheet",
   )
-  assert.doesNotMatch(phone, /work-close|work-back/, "the phone block never re-shows those two buttons")
   assert.doesNotMatch(phone, /\.side-head\s*\{[^}]*display: none/, "the sheet's own head keeps its X")
   assert.match(declarations(workCss, ".work-head"), /display: flex;/, "above 920px the work head and its buttons stay")
   const sheetHead = between(html, '<div class="side-head">', "</div>")
-  assert.match(sheetHead, /id="side-close"/, "the sheet head carries the one close a phone sees")
+  assert.match(sheetHead, /id="side-close"/, "the sheet head carries its close")
   const workHead = between(html, '<header class="work-head">', "</header>")
-  assert.match(workHead, /id="work-back"/)
-  assert.match(workHead, /id="work-close"/, "both work entries live in the head the phone hides")
+  assert.match(workHead, /id="work-back"[^>]*aria-label="返回菜单"/, "back names the menu it returns to")
+  assert.match(workHead, /id="work-close"/, "the X lives beside back in the restored head")
   assert.equal((html.match(/class="work-head"/g) ?? []).length, 1, "one head per column, so one rule covers every page")
 })

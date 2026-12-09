@@ -523,6 +523,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 4px 0 0;
+  padding-top: calc(4px + env(safe-area-inset-top, 0px));
   scroll-behavior: auto;
 }
 .timeline.is-booting {
@@ -550,7 +551,9 @@ body {
   padding: 8px 16px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 6px 20px var(--scrim);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
@@ -1313,10 +1316,6 @@ body {
   color: var(--fg-faint);
 }
 
-.thinking {
-  padding-left: var(--space-3);
-}
-
 .thinking-title {
   gap: var(--space-1);
   width: 100%;
@@ -1329,10 +1328,12 @@ body {
   font-weight: var(--weight-regular);
   line-height: 20px;
   text-align: left;
+  cursor: pointer;
 }
 
 .thinking-title:hover {
   color: var(--fg);
+  background: var(--surface-soft);
 }
 
 .thinking-mark {
@@ -1355,8 +1356,8 @@ body {
 }
 
 .thinking[data-reader-open="true"] .thinking-text {
-  max-height: none;
-  overflow: visible;
+  max-height: var(--clamp-tool);
+  overflow: auto;
 }
 
 .skeleton-line {
@@ -1444,8 +1445,18 @@ body {
 }
 
 .load-earlier {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg);
   display: flex;
   justify-content: center;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 16px 24px 4px;
+}
+
+.load-earlier-pending {
   max-width: var(--content-max);
   margin: 0 auto;
   padding: 16px 24px 4px;
@@ -3620,6 +3631,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     background: var(--fail);
   }
 
+  body.is-conn-warn .bar .agent-name::before {
+    background: var(--warn);
+  }
+
   .bar-spacer {
     display: none;
   }
@@ -3802,7 +3817,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .rows,
   .empty,
-  .load-earlier {
+  .load-earlier,
+  .load-earlier-pending {
     padding-left: 16px;
     padding-right: 16px;
   }
@@ -3818,6 +3834,22 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .drawer-box {
     max-height: var(--clamp-drawer-mobile);
+  }
+
+  .focus-submit {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: 44px;
+    margin: 8px 0 0;
+    padding: 0 16px;
+    overflow: visible;
+    clip-path: none;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-dim);
+    white-space: nowrap;
   }
 
   .settings-body {

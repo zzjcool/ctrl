@@ -11,6 +11,7 @@ import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
+import { skeletonBox } from "./skeleton.js"
 
 let updateHead = () => {}
 
@@ -40,6 +41,9 @@ async function loadEarlier() {
   state.loadingEarlier = true
   updateLoadEarlier()
   const offset = els.timeline.scrollHeight - els.timeline.scrollTop
+  const pending = el("div", "load-earlier-pending")
+  pending.appendChild(skeletonBox(3))
+  els.timeline.insertBefore(pending, els.loadWrap)
   try {
     const data = await api(`/events?before=${before}&tail=${TAIL}&view=conversation`)
     const events = Array.isArray(data && data.events) ? data.events : []
@@ -48,10 +52,12 @@ async function loadEarlier() {
     if (!events.length) state.exhausted = true
     else prependEvents(events)
     if (state.oldest === null || state.oldest >= before) state.exhausted = true
+    pending.remove()
     els.timeline.scrollTop = els.timeline.scrollHeight - offset
   } catch (error) {
     toast(`加载更早失败：${messageOf(error)}`)
   } finally {
+    pending.remove()
     state.loadingEarlier = false
     updateLoadEarlier()
     updateHead()
@@ -281,7 +287,10 @@ export function prependEvents(events) {
 
 export function updateLoadEarlier() {
   const more = state.loaded && state.oldest !== null && state.oldest > 0 && !state.exhausted
-  els.loadWrap.hidden = !more
+  const done = state.loaded && state.exhausted === true
+  els.loadWrap.hidden = !more && !done
+  els.loadBtn.hidden = done
+  if (els.loadEnd) els.loadEnd.hidden = !done
   setBusy(els.loadBtn, state.loadingEarlier)
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
 }

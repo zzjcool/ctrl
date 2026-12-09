@@ -17,7 +17,7 @@ const loadEarlierButtonSource = sliceFrom("export function updateLoadEarlier", "
 
 const PAGE_HEIGHT = 400
 
-type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number }
+type Timeline = { scrollTop: number; scrollHeight: number; clientHeight: number; insertBefore?: (node: unknown, ref: unknown) => unknown }
 
 type EarlierState = {
   oldest: number | null
@@ -28,6 +28,7 @@ type EarlierState = {
 }
 
 type Button = {
+  hidden: boolean
   textContent: string
   disabled: boolean
   attributes: Record<string, string>
@@ -39,13 +40,13 @@ type Button = {
 type Server = { answer: (path: string) => Promise<unknown>; pageHeight: number; movesCursor: boolean }
 
 type Earlier = {
-  els: { timeline: Timeline; loadWrap: { hidden: boolean }; loadBtn: Button }
+  els: { timeline: Timeline; loadWrap: { hidden: boolean }; loadBtn: Button; loadEnd: { hidden: boolean } }
   state: EarlierState
   calls: string[]
   toasts: string[]
   paths: string[]
   server: Server
-  loadEarlier: () => Promise<void>
+  loadEarlier: () => Promise<void>; skeleton: () => unknown
 }
 
 function button(): Button {
@@ -53,7 +54,7 @@ function button(): Button {
   const attributes: Record<string, string> = {}
   return {
     textContent: "加载更早",
-    disabled: false,
+    disabled: false, hidden: false,
     attributes,
     classes,
     classList: {
@@ -71,9 +72,9 @@ function button(): Button {
 
 function earlierHarness(options: { timeline?: Partial<Timeline>; state?: Partial<EarlierState> }): Earlier {
   const timeline: Timeline = { scrollTop: 0, scrollHeight: 641, clientHeight: 641, ...(options.timeline || {}) }
-  const loadWrap = { hidden: true }
+  const loadWrap = { hidden: true }; const loadEnd = { hidden: true }
   const loadBtn = button()
-  const els = { timeline, loadWrap, loadBtn }
+  const els = { timeline, loadWrap, loadBtn, loadEnd }
   const state: EarlierState = {
     oldest: 41,
     exhausted: false,
@@ -83,6 +84,8 @@ function earlierHarness(options: { timeline?: Partial<Timeline>; state?: Partial
     ...(options.state || {}),
   }
   const calls: string[] = []
+  let insertedSkeleton: unknown = null
+  Object.assign(timeline, { insertBefore: (node: unknown) => { insertedSkeleton = node; return node } })
   const toasts: string[] = []
   const paths: string[] = []
   const server: Server = {
@@ -111,6 +114,9 @@ function earlierHarness(options: { timeline?: Partial<Timeline>; state?: Partial
     target.setAttribute("aria-busy", on ? "true" : "false")
   }
   const updateHead = () => calls.push("updateHead")
+  const fakeEl = (tagName: string, className: string) => { const node = { tagName, className, children: [] as unknown[], removed: false, appendChild(child: unknown) { node.children.push(child) }, remove() { node.removed = true } }; return node }
+  const el = (tagName: string, className: string) => fakeEl(tagName, className)
+  const skeletonBox = () => fakeEl("div", "skeleton-lines")
   const body = [earlierSource, loadEarlierButtonSource, "return { loadEarlier }"].join("\n")
   const factory = new Function(
     "els",
@@ -122,7 +128,7 @@ function earlierHarness(options: { timeline?: Partial<Timeline>; state?: Partial
     "messageOf",
     "setBusy",
     "TAIL",
-    "updateHead",
+    "updateHead", "el", "skeletonBox",
     body,
   ) as (
     els: Earlier["els"],
@@ -134,11 +140,11 @@ function earlierHarness(options: { timeline?: Partial<Timeline>; state?: Partial
     messageOf: (error: unknown) => string,
     setBusy: (target: Button, busy: boolean) => void,
     tail: number,
-    updateHead: () => void,
+    updateHead: () => void, el: unknown, skeletonBox: unknown,
   ) => { loadEarlier: () => Promise<void> }
 
-  const painted = factory(els, state, request, numberOf, prependEvents, toast, messageOf, setBusy, 100, updateHead)
-  return { els, state, calls, toasts, paths, server, loadEarlier: () => painted.loadEarlier() }
+  const painted = factory(els, state, request, numberOf, prependEvents, toast, messageOf, setBusy, 100, updateHead, el, skeletonBox)
+  return { els, state, calls, toasts, paths, server, loadEarlier: () => painted.loadEarlier(), skeleton: () => insertedSkeleton }
 }
 
 test("a page that lands on top keeps the line the reader is looking at", async () => {
@@ -152,6 +158,10 @@ test("a page that lands on top keeps the line the reader is looking at", async (
   assert.equal(earlier.state.oldest, 40, "the cursor walked back past the page that landed")
   assert.equal(earlier.state.loadingEarlier, false, "the control is released")
   assert.equal(earlier.els.loadWrap.hidden, false, "there is still older history, so the control stays offered")
+  assert.equal(earlier.els.loadBtn.hidden, false, "and the button itself stays pressable for the next page")
+  assert.equal(earlier.els.loadEnd.hidden, true, "no end line while the walk can continue")
+  const landed = earlier.skeleton() as { removed: boolean }
+  assert.equal(landed.removed, true, "the skeleton leaves with the page")
   assert.deepEqual(earlier.toasts, [], "a page that landed says nothing")
 })
 
@@ -202,6 +212,10 @@ test("a second click while the first page is flying asks the server only once", 
     })
   const first = earlier.loadEarlier()
   const second = earlier.loadEarlier()
+  const flying = earlier.skeleton() as { className: string; removed: boolean; children: { className: string }[] }
+  assert.equal(flying.className, "load-earlier-pending", "a skeleton row is mounted above the button while the page flies")
+  assert.equal(flying.children[0]?.className, "skeleton-lines", "the mounted row reuses the skeleton bars")
+  assert.equal(flying.removed, false, "the skeleton stays until the page lands")
   assert.equal(earlier.paths.length, 1, "the page in flight blocks a second request")
   assert.equal(earlier.state.loadingEarlier, true, "the flag is on for the whole flight")
   assert.equal(earlier.els.loadBtn.textContent, "加载中…", "the control says the page is on its way")
@@ -215,16 +229,19 @@ test("a second click while the first page is flying asks the server only once", 
   assert.deepEqual(earlier.calls.filter((call) => call.startsWith("prepend:")), ["prepend:1"], "one page, not two")
   assert.equal(earlier.els.loadBtn.textContent, "加载更早", "the label comes back")
   assert.equal(earlier.els.loadBtn.disabled, false, "so does the press")
+  assert.equal(flying.removed, true, "the skeleton is removed once the page lands")
 })
 
-test("a page with nothing older ends the walk and hides the control", async () => {
+test("a page with nothing older ends the walk and leaves the end line", async () => {
   const earlier = earlierHarness({ timeline: { scrollTop: 1200, scrollHeight: 9000 } })
   earlier.server.answer = async () => ({ total: 41, events: [] })
   await earlier.loadEarlier()
   assert.deepEqual(earlier.paths, ["/events?before=41&tail=100&view=conversation"])
   assert.deepEqual(earlier.calls.filter((call) => call.startsWith("prepend:")), [], "an empty page inserts nothing")
   assert.equal(earlier.state.exhausted, true, "the walk is over")
-  assert.equal(earlier.els.loadWrap.hidden, true, "the control disappears, so the reader cannot ask again")
+  assert.equal(earlier.els.loadWrap.hidden, false, "the wrap stays on screen")
+  assert.equal(earlier.els.loadBtn.hidden, true, "the button gives way to the end line")
+  assert.equal(earlier.els.loadEnd.hidden, false, "已经是最早的记录 is the visible end of the walk")
   assert.equal(earlier.els.timeline.scrollTop, 1200, "an empty page must not move the reader")
 })
 
@@ -235,7 +252,9 @@ test("a server that hands back the same cursor ends the walk instead of looping"
   assert.deepEqual(earlier.calls.filter((call) => call.startsWith("prepend:")), ["prepend:1"], "the page was painted")
   assert.equal(earlier.state.oldest, 41, "the rows came back without moving the cursor")
   assert.equal(earlier.state.exhausted, true, "a cursor standing still is the signal the log ends here")
-  assert.equal(earlier.els.loadWrap.hidden, true, "so the control goes away")
+  assert.equal(earlier.els.loadWrap.hidden, false, "so the end line takes the wrap")
+  assert.equal(earlier.els.loadBtn.hidden, true)
+  assert.equal(earlier.els.loadEnd.hidden, false)
 })
 
 test("a failed page keeps the reader where they were and says so", async () => {
@@ -252,5 +271,21 @@ test("a failed page keeps the reader where they were and says so", async () => {
   assert.equal(earlier.els.loadBtn.textContent, "加载更早", "the control is usable again")
   assert.equal(earlier.els.loadBtn.disabled, false)
   assert.equal(earlier.els.loadWrap.hidden, false, "the reader may try again")
+  assert.equal(earlier.els.loadBtn.hidden, false)
+  assert.equal(earlier.els.loadEnd.hidden, true, "a failure is not dressed as the end of the log")
+  const failed = earlier.skeleton() as { removed: boolean }
+  assert.equal(failed.removed, true, "the skeleton leaves on the failure path too")
   assert.equal(earlier.calls.filter((call) => call === "updateHead").length, 1, "the header is refreshed once, on the way out")
+})
+
+test("a landed page leaves the button offered so the walk can page again", async () => {
+  const earlier = earlierHarness({ timeline: { scrollTop: 1200, scrollHeight: 9000 } })
+  await earlier.loadEarlier()
+  assert.equal(earlier.els.loadBtn.hidden, false)
+  await earlier.loadEarlier()
+  assert.deepEqual(earlier.paths, [
+    "/events?before=41&tail=100&view=conversation",
+    "/events?before=40&tail=100&view=conversation",
+  ], "the second click asks before the new oldest cursor")
+  assert.equal(earlier.state.exhausted, false)
 })

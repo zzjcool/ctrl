@@ -159,3 +159,26 @@ test("a long argument is clipped on screen and kept whole in the title", async (
   assert.equal(shown.textContent, `${"a".repeat(64)}…`, "the screen keeps sixty-four characters")
   assert.equal(row.title, args, "the title keeps every character")
 })
+
+test("opening a job clears the last head and hangs skeletons over meta and tools", async () => {
+  await openWithLog("→ bash: ls\n")
+  prepare()
+  let release: (value: unknown) => void = () => {}
+  respondWith(() => new Promise<unknown>((resolve) => { release = resolve }))
+  drawer.openJobDrawer("20261209T999999Z-zzzzzz")
+  assert.equal(element("job-drawer-title")?.textContent, "20261209T999999Z-zzzzzz", "the title is the new job, not the last one")
+  assert.equal(element("job-drawer-task")?.textContent, "")
+  assert.equal(element("job-drawer-badge")?.textContent, "")
+  assert.equal(element("job-drawer-lines")?.textContent, "日志")
+  const meta = element("job-drawer-meta") as unknown as FakeElement
+  assert.ok(meta.querySelectorAll(".skeleton-line").length > 0, "the meta area carries a skeleton, not the last job's rows")
+  const tools = element("job-drawer-tools") as unknown as FakeElement
+  assert.equal(tools.hidden, false, "the tool section shows its skeleton while loading")
+  assert.ok(tools.querySelectorAll(".skeleton-line").length > 0, "the tool area carries a skeleton too")
+  release(reply({ job: { id: "20261209T999999Z-zzzzzz", state: "exited", startedAt: "2026-12-09T03:02:31Z" }, log: "done\n", lines: 1 }))
+  await settled()
+  const metaText = flatText(meta)
+  assert.match(metaText, /2026-12-09 \d{2}:02:31/, "the start stamp reads in the absolute site format")
+  assert.doesNotMatch(metaText, /AM|PM/, "no locale clock reaches the meta rows")
+  assert.equal(meta.querySelectorAll(".skeleton-line").length, 0, "the skeleton leaves when the job lands")
+})

@@ -401,14 +401,14 @@ test("the page never trades away pinch zoom to hide the symptom", () => {
   assert.doesNotMatch(source, /-webkit-text-size-adjust\s*:\s*none/i, "text-size-adjust does not address focus zoom")
 })
 
-test("the viewport meta keeps the literal default that trusts device-width", () => {
+test("the viewport meta trusts device-width and covers the safe area", () => {
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
   const metas = html.match(/<meta[^>]*name="viewport"[^>]*>/gi) ?? []
   assert.equal(metas.length, 1, `index.html must carry exactly one viewport meta, found ${metas.length}`)
   assert.match(
     String(metas[0]),
-    /content="width=device-width, initial-scale=1"/,
-    `the viewport meta must stay width=device-width, initial-scale=1, got: ${String(metas[0])}`,
+    /content="width=device-width, initial-scale=1, viewport-fit=cover"/,
+    `the viewport meta must keep width=device-width, initial-scale=1 and add viewport-fit=cover, got: ${String(metas[0])}`,
   )
 })
 

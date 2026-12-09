@@ -127,7 +127,7 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.ok(pageAt > 0 && formAt > pageAt, "the focus page owns the field")
   assert.ok(listAt > formAt && emptyAt > listAt, "the field, then the list, then the empty state")
   const head = between(work, '<header class="work-head">', "</header>")
-  assert.match(head, /id="work-back"[^>]*aria-label="返回"/)
+  assert.match(head, /id="work-back"[^>]*aria-label="返回菜单"/)
   assert.match(head, /<span class="work-name" id="work-name">focus<\/span>/)
   assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
 })

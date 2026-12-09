@@ -261,6 +261,32 @@ test("escape through the panel overlay itself syncs the toggle", () => {
   app.setRailHidden(false)
 })
 
+test("on a phone the open panel is a modal dialog and closing hands focus back", () => {
+  const aside = element("aside")
+  const closer = element("side-close")
+  assert.ok(aside, "the aside is missing")
+  assert.ok(closer, "the sheet close is missing")
+  closer.className = "side-close"
+  aside.appendChild(closer)
+  const focused: string[] = []
+  closer.focus = () => { focused.push("closer") }
+  panelToggle().focus = () => { focused.push("toggle") }
+  narrow().fire(true)
+  focused.length = 0
+  app.setPanelOpen(true)
+  assert.equal(aside.getAttribute("role"), "dialog")
+  assert.equal(aside.getAttribute("aria-modal"), "true")
+  assert.deepEqual(focused, ["closer"], "focus lands on the first focusable in the panel")
+  app.setPanelOpen(false)
+  assert.equal(aside.getAttribute("role"), null, "closing removes the dialog role")
+  assert.equal(aside.getAttribute("aria-modal"), null)
+  assert.deepEqual(focused, ["closer", "toggle"], "closing hands focus back to the panel toggle")
+  narrow().fire(false)
+  app.setPanelOpen(true)
+  assert.equal(aside.getAttribute("role"), null, "the desktop sidebar is not a modal")
+  app.setPanelOpen(false)
+})
+
 test("the rail breakpoint is the one side-menu already publishes", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
   assert.equal(narrow().query, RAIL_QUERY, "app.js must bind the breakpoint side-menu publishes")

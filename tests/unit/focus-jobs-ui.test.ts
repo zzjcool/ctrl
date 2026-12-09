@@ -243,7 +243,7 @@ function drawerSandbox(): {
     "job-drawer-meta",
     "job-drawer-lines",
     "job-drawer-hint",
-    "job-drawer-log",
+    "job-drawer-log", "job-drawer-tools",
   ]) {
     byId.set(id, new FakeEl("div"))
   }
@@ -268,7 +268,7 @@ function drawerSandbox(): {
     "let drawerOverlay = null",
     functionSource("el"),
     functionSource("skeletonLine"),
-    functionSource("logSkeleton"),
+    functionSource("logSkeleton"), functionSource("skeletonBox"),
     functionSource("drawerEls"),
     functionSource("jobDrawerOverlay"),
     functionSource("showDrawerFocus"),

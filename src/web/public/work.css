@@ -122,7 +122,7 @@
   }
 
   .aside[data-view="work"] .work-head {
-    display: none;
+    display: flex;
   }
 
   .aside[data-view="work"] .work-body {
@@ -1241,11 +1241,18 @@
   white-space: nowrap;
 }
 
+.job-drawer .tool-pre,
+.job-drawer .job-drawer-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .job-drawer-tool-args {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .job-drawer-tool-more {
