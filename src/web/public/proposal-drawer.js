@@ -144,8 +144,16 @@ function syncProposalFoot() {
   els.proposalApply.title = proposalApplyTitle(proposal)
 
   const canDiscard = Boolean(proposal) && proposal.status === "open" && !busy && !restarting
+  const discardArmed = Boolean(proposal) && state.proposalDiscardArmed === proposal.id
+  const preview = proposal ? oneLine(proposal.task).slice(0, 80) || proposal.id : ""
   els.proposalDiscard.disabled = !canDiscard
-  els.proposalDiscard.title = canDiscard ? "删掉这条提案的分支，代码不合进来" : "只有 open 的提案能丢弃"
+  els.proposalDiscard.textContent = discardArmed ? "确认丢弃" : "丢弃"
+  els.proposalDiscard.dataset.armed = discardArmed ? "true" : "false"
+  els.proposalDiscard.title = !canDiscard
+    ? "只有 open 的提案能丢弃"
+    : discardArmed
+      ? `再点一次，丢弃「${preview}」，分支会删掉`
+      : "删掉这条提案的分支，代码不合进来"
 
   els.proposalNote.textContent = state.proposalNote
   els.proposalBadge.textContent = proposal ? proposal.status || "…" : "…"
@@ -199,6 +207,7 @@ function openProposalDrawer(id) {
   state.proposalApplyState = ""
   state.proposalNote = ""
   state.proposalView = "detail"
+  state.proposalDiscardArmed = ""
   proposalViewSelected("detail")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
@@ -217,6 +226,7 @@ function openTimelineDrawer() {
   state.proposalNote = ""
   state.proposalView = "timeline"
   state.rollbackArmed = ""
+  state.proposalDiscardArmed = ""
   proposalViewSelected("timeline")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().open()
@@ -255,6 +265,7 @@ function closeProposalDrawer() {
   state.proposalNote = ""
   state.proposalView = "detail"
   state.rollbackArmed = ""
+  state.proposalDiscardArmed = ""
   proposalViewSelected("detail")
   proposalTimeline.stopHealthWatch()
   proposalDrawer().close()
@@ -312,8 +323,12 @@ async function discardProposal(id) {
   if (!id || state.proposalBusy) return
   const proposal = currentProposal()
   if (!proposal || proposal.status !== "open") return
-  const preview = oneLine(proposal.task).slice(0, 80) || id
-  if (!window.confirm(`丢弃这条提案？\n\n${preview}\n\n它对应的分支会被删掉，代码不会合进来。`)) return
+  if (state.proposalDiscardArmed !== id) {
+    state.proposalDiscardArmed = id
+    syncProposalFoot()
+    return
+  }
+  state.proposalDiscardArmed = ""
   state.proposalBusy = true
   syncProposalFoot()
   try {
@@ -325,6 +340,7 @@ async function discardProposal(id) {
   } catch (error) {
     toast(`丢弃失败：${messageOf(error)}`)
   } finally {
+    state.proposalDiscardArmed = ""
     state.proposalBusy = false
     void refreshProposals()
     if (state.proposalDetailId === id && state.proposalDrawerOpen) void loadProposalDetail(id)

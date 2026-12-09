@@ -4706,7 +4706,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   cursor: pointer;
 }
 
-.timeline-rollback[data-armed="true"] {
+.timeline-rollback[data-armed="true"],
+.btn-discard[data-armed="true"] {
   border-color: var(--fail);
   color: var(--fail);
 }
