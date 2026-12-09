@@ -167,6 +167,7 @@ async function sendMessage(queued) {
     dropOptimisticUser(optimistic)
     if (error && error.status === 409) {
       enqueueMessage(text)
+      toast("发送没成功：上一轮还在跑，已排进队列，这轮结束就自动发出")
       if (fromInput && els.input.value.trim() === text) {
         els.input.value = ""
         autosize()

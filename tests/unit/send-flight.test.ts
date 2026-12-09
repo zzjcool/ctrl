@@ -93,6 +93,28 @@ test("a send the server refuses other than 409 hands the line back to the compos
   assert.equal(branch.includes("toast("), true, "the failure still says so")
 })
 
+test("a send the server refuses with 409 says why the line moved to the queue", () => {
+  const send = functionSource("sendMessage")
+  const conflict = send.indexOf("error.status === 409")
+  assert.ok(conflict > 0, "the 409 branch is still the first one in the catch")
+
+  const elseAt = send.indexOf("} else {", conflict)
+  assert.ok(elseAt > conflict, "the other failures sit in their own branch after it")
+  const branch = send.slice(conflict, elseAt)
+  const queued = branch.indexOf("enqueueMessage(text)")
+  const announced = branch.indexOf("toast(")
+
+  assert.ok(queued > 0, "a refused send waits in the queue")
+  assert.ok(
+    announced > queued,
+    "the line goes to the queue bar first and is announced second, so the toast points at something the user can already see",
+  )
+  assert.equal(branch.includes("window.confirm"), false, "the refusal is a toast, never a modal")
+  assert.match(branch, /上一轮还在跑/, "the toast names the cause: the previous turn is still running")
+  assert.match(branch, /队列/, "the toast names where the line went")
+  assert.match(branch, /这轮结束/, "the toast names what happens next, so retyping is not the only move left")
+})
+
 test("the drawn line wears the row the log will carry", () => {
   const insert = functionSource("insertOptimisticUser")
 
