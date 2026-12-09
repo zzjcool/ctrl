@@ -1355,7 +1355,7 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
   background: var(--surface);
   border-left: 1px solid var(--line);
@@ -1404,7 +1404,7 @@
 
 .focus-drawer-body {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 
 .focus-drawer-meta {
@@ -1442,7 +1442,7 @@
   margin: 0;
   padding-left: 16px;
   display: grid;
-  gap: 2px;
+  gap: 4px;
   font-size: var(--text-micro);
   color: var(--fg-muted);
 }
@@ -1472,12 +1472,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .focus-drawer-move,
 .focus-drawer-ask-send {
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   color: var(--fg-muted);
@@ -1493,7 +1493,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
 }
 

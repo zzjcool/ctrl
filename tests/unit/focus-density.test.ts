@@ -163,6 +163,7 @@ function sandbox() {
     functionSource("readFocusIds"),
     functionSource("readFocusBlocked"),
     functionSource("readFocus"),
+  functionSource("readFocusTexts"),
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),
@@ -220,17 +221,19 @@ test("the focus card keeps the whole text and hands it to the browser, not to a 
   assert.equal(text.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
 })
 
-test("evidence never reaches the panel, because it is the agent's context and not progress", () => {
+test("evidence stays out of the focus card and only the drawer reads it", () => {
   const built = sandbox()
-  const items = built.readFocus({ items: [focusItem()] })
+  const items = built.readFocus({ items: [focusItem({ accept: "验收标准在", why: "等前置" })] })
   assert.ok(items !== null)
   const item = items[0]
   assert.ok(item !== undefined)
-  assert.equal("evidence" in item, false, "readFocus must drop evidence before it reaches the renderer")
-  assert.equal("accept" in item, false)
-  assert.equal("why" in item, false)
+  assert.deepEqual(item.evidence, [EVIDENCE_LINE, EVIDENCE_LINE], "readFocus hands the raw evidence list to the drawer")
+  assert.equal(item.accept, "验收标准在")
+  assert.equal(item.why, "等前置")
   const card = built.focusItemEl(item)
   assert.equal(textOf(card).includes(EVIDENCE_LINE), false, "no evidence string may be rendered inside a focus card")
+  assert.equal(textOf(card).includes("验收标准在"), false, "accept is drawer detail, not a card line")
+  assert.equal(textOf(card).includes("等前置"), false, "why is drawer detail, not a card line")
 })
 
 test("the focus text clamps to two lines in css", () => {
