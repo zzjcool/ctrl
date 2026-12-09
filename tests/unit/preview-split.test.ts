@@ -93,10 +93,10 @@ test("a viewport at or under 919px turns the panel into the rail's bottom sheet"
     /\.sheet \{\n {4}height: var\(--clamp-rail-sheet\);\n {4}max-height: var\(--clamp-rail-sheet\);\n {4}border-top: 1px solid var\(--line-strong\);\n {4}border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;\n {4}overflow: hidden;\n {4}padding-bottom: calc\(var\(--space-1\) \+ env\(safe-area-inset-bottom, 0px\)\);\n {4}transform: translateY\(101%\);\n {2}\}/,
     "the one sheet shape: capped at the rail's clamp, two top corners rounded, the safe area kept, and closed by the same downward offset",
   )
-  assert.match(
-    shape,
-    /\.sheet::before \{\n {4}content: "";\n {4}position: absolute;\n {4}top: var\(--space-2\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;\n {4}border-radius: var\(--radius-xs\);\n {4}background: var\(--line-strong\);\n {4}transform: translateX\(-50%\);\n {2}\}/,
-    "the grab handle is drawn once, 36x4 and centred, and every entry point reads it",
+  assert.equal(
+    shape.includes(".sheet::before"),
+    false,
+    "no grab handle is drawn: the sheet never promised a drag it did not implement",
   )
   assert.match(
     css,

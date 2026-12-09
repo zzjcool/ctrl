@@ -1,8 +1,8 @@
 import { messageOf, request } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { createOverlay } from "./overlay.js"
-import { logSkeleton } from "./skeleton.js"
-import { queueWaitLabel } from "./time-format.js"
+import { logSkeleton, skeletonBox } from "./skeleton.js"
+import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 
 const JOB_DRAWER_API = "/api/jobs/"
@@ -211,12 +211,12 @@ function fillJobDrawer(els, detail) {
   els.badge.dataset.state = state
   els.badge.dataset.chip = chipToneOf(state)
   els.task.textContent = job.task || ""
-  els.meta.textContent = ""
+  els.meta.replaceChildren()
   const rows = [
     ["状态", state],
     ["排队", queueWaitLabel(job)],
     ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
-    ["开始", job.startedAt ? new Date(job.startedAt).toLocaleString() : "—"],
+    ["开始", absoluteTime(job.startedAt) || "—"],
     ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
   ]
   for (const [key, value] of rows) {
@@ -308,6 +308,15 @@ export function openJobDrawer(id, returnTo) {
   const els = drawerEls()
   if (!els.root) return
   els.log.replaceChildren(logSkeleton("读取中…"))
+  els.title.textContent = jobId
+  els.badge.textContent = ""
+  els.badge.dataset.state = ""
+  els.badge.dataset.chip = ""
+  els.task.textContent = ""
+  els.meta.replaceChildren(skeletonBox(3))
+  els.tools.replaceChildren(skeletonBox(2))
+  els.tools.hidden = false
+  els.lines.textContent = "日志"
   showDrawerFocus(els, drawerReturn)
   if (els.continueBox) els.continueBox.hidden = true
   if (els.continueNote) {

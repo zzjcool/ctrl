@@ -17,7 +17,6 @@ const SHEET_QUERY = "(max-width: 900px)"
 const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
-const WORK_CLOSE_IDS = ["work-close", "work-back"]
 
 export const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe", "settings"]
 
@@ -25,6 +24,7 @@ const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memor
 
 let wired = false
 let home = null
+let panelCloser = () => {}
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -87,10 +87,19 @@ function unmountPhone() {
 function ensureWired() {
   if (wired || typeof document === "undefined") return
   wired = true
-  for (const id of WORK_CLOSE_IDS) {
-    const node = byId(id)
-    if (node && typeof node.addEventListener === "function") node.addEventListener("click", () => closeWork())
+  const back = byId("work-back")
+  if (back && typeof back.addEventListener === "function") back.addEventListener("click", () => closeWork())
+  const close = byId("work-close")
+  if (close && typeof close.addEventListener === "function") {
+    close.addEventListener("click", () => {
+      closeWork()
+      panelCloser()
+    })
   }
+}
+
+export function wireWork(deps) {
+  panelCloser = (deps && deps.closePanel) || panelCloser
 }
 
 export function workOpen() {

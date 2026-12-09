@@ -171,6 +171,7 @@ function setConnected(ok, live) {
   els.connText.classList.toggle("is-fail", mode === "down")
   els.barConn.textContent = els.connText.textContent
   document.body.classList.toggle("is-conn-fail", mode === "down")
+  document.body.classList.toggle("is-conn-warn", mode === "polling")
 }
 
 const TOAST_DWELL_MS = 3600

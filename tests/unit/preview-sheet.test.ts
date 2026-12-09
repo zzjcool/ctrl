@@ -67,22 +67,9 @@ test("the narrow panel is the rail's bottom sheet, not a full-screen overlay", (
   assert.match(shape, /max-height: var\(--clamp-rail-sheet\);/, "the cap is the rail's own clamp token, not a typed height")
 })
 
-test("the sheet draws the rail's grab handle and grows through its own class", () => {
+test("the sheet draws no grab handle and grows through its own class", () => {
   const shape = block(sheetShape(), ".sheet")
-  const handle = block(sheetShape(), ".sheet::before")
-  for (const declaration of [
-    'content: "";',
-    "position: absolute;",
-    "top: var(--space-2);",
-    "left: 50%;",
-    "width: 36px;",
-    "height: 4px;",
-    "border-radius: var(--radius-xs);",
-    "background: var(--line-strong);",
-    "transform: translateX(-50%);",
-  ]) {
-    assert.equal(handle.includes(declaration), true, `the handle carries ${declaration}`)
-  }
+  assert.equal(sheetShape().includes(".sheet::before"), false, "no grip is drawn, so nothing promises a drag the sheet does not do")
   assert.equal(shape.includes("height: 4px;"), false, "the shape itself draws no handle")
   const max = block(narrowSheet(), ".preview-panel.is-max")
   assert.match(max, /top: 44px;/, "fullscreen leaves the chat's 44px top line visible")

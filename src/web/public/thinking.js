@@ -7,10 +7,12 @@ import { createDisclosure } from "./disclosure.js"
 
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
+let onRowToggle = () => {}
 
 const THINKING_LABEL_LIVE = "正在思考"
 const THINKING_LABEL_SETTLED = "思考"
 const THINKING_FOLD_MS = 1000
+const THINKING_FOLLOW_GAP_PX = 40
 
 function thinkingBlock(text, label) {
   const block = el("div", "thinking disclosure")
@@ -31,7 +33,8 @@ function thinkingBlock(text, label) {
     doc: typeof document === "undefined" ? null : document,
     win: typeof window === "undefined" ? null : window,
     nodes: { root: block, head: toggle, content, body },
-    userAttrs: { "data-reader-open": "true", "data-disclosure-uncapped": "true" },
+    userAttrs: { "data-reader-open": "true" },
+    onToggle: () => onRowToggle(),
   })
   return { block, toggle, label: name, content, text: body, disclosure }
 }
@@ -113,6 +116,12 @@ function streamingText() {
   return turn.partial
 }
 
+function nearTimelineBottom() {
+  const box = els.timeline
+  if (!box) return false
+  return box.scrollHeight - box.clientHeight - box.scrollTop < THINKING_FOLLOW_GAP_PX
+}
+
 function syncThinking() {
   const text = thinkingText()
   const turn = state.turn
@@ -129,6 +138,7 @@ function syncThinking() {
   }
   const node = state.thinkingEl
   const grew = node.text.textContent !== text
+  const follow = grew && nearTimelineBottom()
   if (grew) node.text.textContent = text
   const answering = streamingText() !== ""
   if (answering === node.live) {
@@ -145,11 +155,11 @@ function syncThinking() {
   }
   if (fresh) proseArrive([node.block])
   if (fresh) growThinking(node)
-  scheduleStickToBottom()
+  if (follow) scheduleStickToBottom()
 }
 
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_FOLD_MS, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, stopThinkingFold, growThinking, foldThinkingSoon, settleThinking, thinkingText, streamingText, syncThinking }
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_FOLD_MS, THINKING_FOLLOW_GAP_PX, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, stopThinkingFold, growThinking, foldThinkingSoon, settleThinking, thinkingText, streamingText, syncThinking }
 
 export function wireThinking(deps) {
-  ({ invalidatePillAnchor, scheduleStickToBottom } = deps)
+  ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)
 }

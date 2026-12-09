@@ -9,18 +9,6 @@
     transform: translateY(101%);
   }
 
-  .sheet::before {
-    content: "";
-    position: absolute;
-    top: var(--space-2);
-    left: 50%;
-    width: 36px;
-    height: 4px;
-    border-radius: var(--radius-xs);
-    background: var(--line-strong);
-    transform: translateX(-50%);
-  }
-
   .drawer-sheet {
     align-items: flex-end;
     padding: 0;

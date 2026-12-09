@@ -220,7 +220,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     "createCardFor",
     "callInto",
     "resultInto",
-    "proseArrive", "createDisclosure",
+    "proseArrive", "createDisclosure", "onRowToggle",
     source,
   ) as (
     state: unknown,
@@ -241,7 +241,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     createCardFor: (name: string) => unknown,
     callInto: () => void,
     resultInto: () => void,
-    proseArrive: (nodes: readonly unknown[]) => void, createDisclosure: (options?: any) => any,
+    proseArrive: (nodes: readonly unknown[]) => void, createDisclosure: (options?: any) => any, onRowToggle: () => void,
   ) => Runtime
 
   return run(
@@ -267,7 +267,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => null,
     () => {},
     () => {},
-    proseArrive, createDisclosure,
+    proseArrive, createDisclosure, () => {},
   )
 }
 

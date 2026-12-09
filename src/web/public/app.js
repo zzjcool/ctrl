@@ -1,5 +1,5 @@
 import { NARROW_BREAKPOINT_PX, nextEscapeTarget } from "./side-menu.js"
-import { closeWork, openWork, releaseRailWork, workOpen } from "./work.js"
+import { closeWork, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -57,7 +57,7 @@ wireComposerQueue({
 
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
-wireThinking({ invalidatePillAnchor, scheduleStickToBottom })
+wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
 wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
@@ -713,6 +713,23 @@ function closeDrawer() {
   state.drawerOpen = false
 }
 
+function syncPanelDialog(open) {
+  const aside = els.aside
+  if (!aside) return
+  if (open && railBreakpoint.matches) {
+    aside.setAttribute("role", "dialog")
+    aside.setAttribute("aria-modal", "true")
+    const first = aside.querySelector(".side-close") || aside.querySelector("button")
+    if (first && typeof first.focus === "function") first.focus()
+    return
+  }
+  if (aside.getAttribute("role") === "dialog") {
+    aside.removeAttribute("role")
+    aside.removeAttribute("aria-modal")
+    if (els.panelToggle && typeof els.panelToggle.focus === "function") els.panelToggle.focus()
+  }
+}
+
 let panelRailOverlay = null
 
 function panelSheetOverlay() {
@@ -721,6 +738,7 @@ function panelSheetOverlay() {
     surface: () => ({ set hidden(value) { document.body.classList.toggle("panel-open", !value) } }),
     closeDelay: 0,
     onClose: () => {
+      syncPanelDialog(false)
       syncRailToggle()
       releaseRailWork()
       if (state.drawerOpen) closeDrawer()
@@ -736,8 +754,15 @@ function setPanelOpen(open) {
   if (!open) {
     if (!closed) { document.body.classList.remove("panel-open"); releaseRailWork(); if (state.drawerOpen) closeDrawer() }
   }
+  syncPanelDialog(open)
   if (open || !closed) syncRailToggle()
 }
+
+wireWork({
+  closePanel: () => {
+    if (railBreakpoint.matches) setPanelOpen(false)
+  },
+})
 
 const sideMenu = {
   rows: [],
