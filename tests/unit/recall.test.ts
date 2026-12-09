@@ -6,11 +6,10 @@ import { addMemoryEdge } from "../../src/memory/edges.ts"
 import {
   MEMORY_KINDS,
   addMemory,
-  deleteMemory,
   setMemoryState,
   type MemoryRow,
 } from "../../src/memory/memories.ts"
-import { META_MEMORIES_FTS_DIRTY } from "../../src/memory/memory-fts.ts"
+import { META_MEMORIES_FTS_DIRTY, unindexMemory } from "../../src/memory/memory-fts.ts"
 import {
   MEMORY_CATALOGUE_MAX_CHARS,
   RECALL_MAX_CHARS,
@@ -108,7 +107,8 @@ test("ls counts every state and lists raw+live newest first", async () => {
     const merged = addMemory(db, { text: "被合并掉的那一条", kind: "lesson", now: new Date("2026-03-03T00:00:00.000Z") })
     setMemoryState(db, merged.memory.id, "merged", { intoId: legacy.id, reason: { op: "merge", evidence: [legacy.id] } })
     const gone = addMemory(db, { text: "被删掉的那一条", kind: "fact", now: new Date("2026-03-04T00:00:00.000Z") })
-    deleteMemory(db, gone.memory.id)
+    setMemoryState(db, gone.memory.id, "deleted")
+    unindexMemory(db, gone.memory.id)
 
     const result = await run(toolOf(db), { mode: "ls" })
     assert.equal(result.ok, true)
@@ -360,11 +360,12 @@ test("grep hides a merged row until its state is named", async () => {
   }
 })
 
-test("a soft-deleted row is only greppable when its state is named, and then without the index", async () => {
+test("a row left in the deleted state is only greppable when its state is named, and then without the index", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const gone = addMemory(db, { text: "软删行 long enough to sit in the full-text index", kind: "fact", now: new Date("2026-03-01T00:00:00.000Z") })
-    deleteMemory(db, gone.memory.id)
+    setMemoryState(db, gone.memory.id, "deleted")
+    unindexMemory(db, gone.memory.id)
     const tool = toolOf(db)
 
     const hidden = await run(tool, { mode: "grep", pattern: "full-text index" })
@@ -400,7 +401,8 @@ test("read honours the same state scope as ls and grep", async () => {
   try {
     const { decision } = seed(db)
     const gone = addMemory(db, { text: "软删的正文不该被带回来", kind: "fact", now: new Date("2026-03-03T00:00:00.000Z") })
-    deleteMemory(db, gone.memory.id)
+    setMemoryState(db, gone.memory.id, "deleted")
+    unindexMemory(db, gone.memory.id)
     const tool = toolOf(db)
 
     const scoped = await run(tool, { mode: "read", ids: [decision.id, gone.memory.id] })

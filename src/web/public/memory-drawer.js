@@ -28,6 +28,8 @@ const pasteNote = { section: "", text: "" }
 
 let wiring = null
 
+let armedDelete = ""
+
 const refreshers = { refreshMemories: () => false, refreshPanel: () => false }
 
 export function memoryStateText(stateName) {
@@ -139,7 +141,7 @@ export function memoryItemEl(memory) {
   history.setAttribute("aria-label", `看这条记忆的操作历史：${oneLine(memory.text).slice(0, 40)}`)
   head.appendChild(history)
 
-  const del = el("button", "memory-del", "删除")
+  const del = el("button", "memory-del", armedDelete === memory.id ? "确认删除" : "删除")
   del.type = "button"
   del.setAttribute("aria-label", `删除这条记忆：${oneLine(memory.text).slice(0, 40)}`)
   head.appendChild(del)
@@ -236,7 +238,13 @@ export function renderMemories() {
 async function deleteMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id)
   const preview = oneLine(memory ? memory.text : "").slice(0, 80) || id
-  if (!window.confirm(`删掉这条记忆？\n\n${preview}\n\n（不是物理删除：它会被标成已删除，不再被召回）`)) return
+  if (armedDelete !== id) {
+    armedDelete = id
+    renderMemories()
+    toast(`再点一次删除「${preview}」：永久删除，不能恢复`)
+    return
+  }
+  armedDelete = ""
   try {
     await request(`${MEMORIES_API}/${encodeURIComponent(id)}`, { method: "DELETE" })
     state.memories = state.memories.filter((entry) => entry.id !== id)
@@ -457,6 +465,7 @@ export function __resetMemoryDrawerForTests() {
   proposalView.pending = 0
   pasteNote.text = ""
   pasteNote.section = ""
+  armedDelete = ""
   if (wiring !== null) {
     els.memoryList.removeEventListener("click", wiring.rows)
     if (els.memoryProposals) els.memoryProposals.removeEventListener("click", wiring.proposals)
