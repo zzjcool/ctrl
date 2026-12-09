@@ -192,6 +192,28 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 事件循环停顿尖峰（`/` 见过 3.2s），一次慢响应不等于启动失败。HTTP 状态码不重试，
 直接判 FAIL。
 
+## 手工合并的审计登记
+
+保护路径（tier 2）的合并在外层手工做，`apply_proposal` 的闸门写不到 `self_merge_audit`，
+`mergeAudit.recentUnaudited` 就一直红。手工合并按这四步走：
+
+1. `git merge --no-ff <branch> -m "self-edit: merge <branch>"` —— 主题必须还是
+   `self-edit: merge <branch>`。换了主题这次合并就不算自编辑合并，指标根本看不见它。
+2. 跑四项门禁：`npm run typecheck && npm test && npm run test:contract && npm run test:e2e`。
+3. 全绿后登记：
+   `node --experimental-strip-types scripts/record-manual-merge.mjs --sha HEAD --verify "typecheck=ok unit=... contract=... e2e=..."`
+   （`--db` 换一个 agent 的 `memory.db`，默认 `$CTRL_ROOT/agents/$CTRL_AGENT/memory.db`，
+   两者都没设就是 `~/.ctrl/agents/main/memory.db`；merge 主题没带分支名时用 `--branch` 补）。
+4. `git push`。
+
+`--verify` 必填，而且必须是真跑出来的门禁产物：`gate=result` 形式，缺了拒绝执行；
+`unverified`、`unknown`、`fake` 这类换个说法的空值同样拒绝——一条没有结果的审计行
+等于没有审计，那正是 backfill 事后补 `verify_result=NULL` 的老路。登记成功后脚本会把
+`self-edit window` 和 `recent window` 的剩余未审计数打出来，红没红一眼能对。
+
+同一个 sha 重复登记不会多行，也不会改写第一行的 `verify_result`（`ON CONFLICT(merged_sha) DO NOTHING`），
+脚本会告诉你表里已经存了什么；要改结果就改数据，不要在审计表上撒谎。
+
 ## 已知概率性测试
 
 **「重跑一次就绿」不是答案，是症状。** 闸门确实有重跑兜底，但兜底是静默的：
