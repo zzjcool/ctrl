@@ -516,6 +516,7 @@ body {
 .dot-fail {
   background: var(--fail);
 }
+.dot-warn { background: var(--warn); }
 
 .timeline {
   position: relative;
@@ -604,6 +605,7 @@ body {
 .row-optimistic {
   animation: row-in var(--motion-base) var(--ease-out) both;
 }
+.row-optimistic[data-unconfirmed="true"] { opacity: 0.55; }
 
 .sep {
   display: grid;

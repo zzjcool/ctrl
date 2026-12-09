@@ -12,6 +12,7 @@ import {
   createProposal,
   getProposal,
   listProposals,
+  slimProposalTests,
   updateProposal,
 } from "../../src/memory/proposals.ts"
 import { SelfEditGate, GateError, selfEditBranchName, type SelfEditRunner } from "../../src/selfedit/gate.ts"
@@ -373,6 +374,35 @@ test("an old memory database gains the proposals table on open", async () => {
   assert.equal(row?.name, "proposals")
   createProposal(db, { id: "legacy", branch: "self/legacy", base: "main", task: "old" })
   assert.equal(listProposals(db).length, 1)
+})
+
+test("slim proposal tests keep verdicts and drop runner output", () => {
+  const slim = slimProposalTests({ unit: { ok: true, output: "noise", durationMs: 12 }, e2e: { ok: false, output: "bad" } })
+  assert.deepEqual(slim, { unit: { ok: true, durationMs: 12 }, e2e: { ok: false } })
+  assert.deepEqual(slimProposalTests({ unit: null } as unknown as Parameters<typeof slimProposalTests>[0]), {}, "a null slot is skipped instead of crashing the whole list")
+  assert.equal(slimProposalTests(undefined), undefined)
+})
+
+test("the timeline carries test verdicts without runner output", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const gate = makeGate({ repo, db })
+  const head = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
+  createProposal(db, {
+    id: "p-slim",
+    branch: "self/slim",
+    base: "main",
+    task: "slim the timeline",
+    status: "applied",
+    tests: { unit: { ok: true, output: "x".repeat(5000), waitedMs: 42 } },
+  })
+  updateProposal(db, "p-slim", { mergedCommit: head })
+  const timeline = await gate.timeline()
+  const entry = timeline.entries.find((item) => item.proposalId === "p-slim")
+  assert.ok(entry !== undefined, "the applied proposal appears in the timeline")
+  assert.equal(entry.tests?.unit?.ok, true, "the verdict survives slimming")
+  assert.equal(entry.tests?.unit?.output, undefined, "runner output stays out of the list payload")
+  assert.equal(entry.tests?.unit?.waitedMs, 42)
 })
 
 test("proposals are listed newest first and capped at twenty", async () => {

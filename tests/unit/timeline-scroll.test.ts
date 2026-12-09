@@ -377,12 +377,12 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "updateComposer",
     "tryLoadAgent",
     "toast",
+    "showTimelineProblem",
     "bootPause",
     "schedulePoll",
     "revealTimeline",
     "revealSealBoot",
-    "loadSettings",
-    "loadUpdateStatus",
+    "loadSettings", "loadUpdateStatus", "clearTimelineProblem",
   ]
   const factory = new Function("els", "state", "window", "ResizeObserver", ...stubbed, body) as (
     els: Observed["els"],
@@ -417,12 +417,13 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
       return ok
     },
     () => calls.push("toast"),
+    (text: string) => calls.push("showTimelineProblem:" + text),
     async () => calls.push("bootPause"),
     (ms: number) => calls.push(`schedulePoll:${ms}`),
     () => calls.push("revealTimeline"),
     () => calls.push("revealSealBoot"),
     async () => calls.push("loadSettings"),
-    () => calls.push("loadUpdateStatus"),
+    () => calls.push("loadUpdateStatus"), () => calls.push("clearTimelineProblem"),
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)
@@ -831,4 +832,14 @@ test("boot keeps the guard on across a failed attempt and the tryLoadAgent pin i
   })
   assert.equal(await boot.tryLoadAgent(), true)
   assert.equal(boot.els.timeline.scrollTop, 9000, "the first-screen pin must work while the guard is still on")
+})
+
+test("boot clears its own retry line when an empty agent loads without a tail", async () => {
+  const empty = bootFlowHarness({ state: { eventCount: 0 }, attempts: [false, true] })
+  await empty.boot()
+  assert.ok(empty.calls.some((call) => call.startsWith("showTimelineProblem:连不上 ctrl，正在重试（第 1 次")), "the failed attempt leaves a counted retry line while booting")
+  assert.ok(empty.calls.includes("clearTimelineProblem"), "a boot that lands without a tail read must not strand the retry line on screen")
+  const tailed = bootFlowHarness({ state: { eventCount: 5 }, attempts: [false, true] })
+  await tailed.boot()
+  assert.equal(tailed.calls.includes("clearTimelineProblem"), false, "when the tail read owns the line, boot must not clear a tail failure standing there")
 })

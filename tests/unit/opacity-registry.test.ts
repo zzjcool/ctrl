@@ -134,6 +134,13 @@ const REGISTRY: Row[] = [
   },
   {
     sheet: "styles.css",
+    selector: '.row-optimistic[data-unconfirmed="true"]',
+    value: "0.55",
+    kind: "decoration",
+    why: "a sent row the server has not confirmed yet dims until its copy lands or it is dropped, so a stall is visible at a glance instead of only in a hover title",
+  },
+  {
+    sheet: "styles.css",
     selector: "@keyframes job-pulse 0%, 100%",
     value: "0.2",
     kind: "motion",

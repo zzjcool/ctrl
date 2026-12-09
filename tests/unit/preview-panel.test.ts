@@ -493,6 +493,37 @@ test("the fullscreen toggle writes the per-file key and closePreview keeps it", 
   }
 })
 
+test("a preview fetch that never answers times out into the retry line", async () => {
+  const ui = install()
+  try {
+    const timers: Array<{ fn: () => void; ms: number }> = []
+    const view = ui.doc.defaultView as unknown as Record<string, unknown>
+    view.setTimeout = (fn: () => void, ms: number) => {
+      timers.push({ fn, ms })
+      return timers.length
+    }
+    view.clearTimeout = () => {}
+    let aborted = false
+    const global = globalThis as { fetch?: unknown }
+    global.fetch = (_url: unknown, init?: { signal?: { addEventListener?: (name: string, fn: () => void) => void } }) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener?.("abort", () => {
+          aborted = true
+          reject(new Error("aborted"))
+        })
+      })
+    const pending = openPreview("/tmp/x/demo.html", null)
+    await flush()
+    assert.ok(timers.some((timer) => timer.ms === 20_000), "the preview arms a deadline the way every other read does")
+    for (const timer of timers.splice(0)) timer.fn()
+    await pending
+    assert.equal(aborted, true, "the deadline aborts the stuck read")
+    assert.match(ui.body.textContent, /取不到文件/, "the panel lands on the retry line instead of spinning forever")
+  } finally {
+    uninstall()
+  }
+})
+
 test("a failed fetch shows the status line and a retry button, never a blank body", async () => {
   const ui = install()
   try {

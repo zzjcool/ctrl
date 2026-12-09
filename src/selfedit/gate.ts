@@ -43,6 +43,7 @@ import {
   listProposals,
   proposalStatusFor,
   reasonFor,
+  slimProposalTests,
   testsGreen,
   updateProposal,
 } from "../memory/proposals.ts"
@@ -1491,7 +1492,7 @@ export class SelfEditGate {
         proposalId: proposal.id,
         branch: proposal.branch,
         ...(proposal.diffstat !== undefined ? { diffstat: proposal.diffstat } : {}),
-        ...(proposal.tests !== undefined ? { tests: proposal.tests } : {}),
+        ...(proposal.tests !== undefined ? { tests: slimProposalTests(proposal.tests) } : {}),
         checkpoint: checkpointBySha.has(merged),
       })
     }

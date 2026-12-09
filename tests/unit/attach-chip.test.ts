@@ -12,7 +12,7 @@ import {
   rememberAttachment,
   splitImageMarkers,
 } from "../../src/web/public/images.js"
-import { byteText, percentText, progressText } from "../../src/web/public/upload.js"
+import { byteText, percentText, progressText, uploadAttachment } from "../../src/web/public/upload.js"
 import { appSources, moduleText } from "./app-source.ts"
 
 interface FakeNode {
@@ -197,6 +197,50 @@ test("a pasted or dropped file of any kind reaches the same attach path", () => 
   const drop = app.slice(app.indexOf("addEventListener(\"drop\""), app.indexOf("els.input.addEventListener(\"keydown\""))
   assert.equal(drop.includes("isImageType"), false, "a dropped file of any kind is offered to the uploader")
   assert.match(drop, /void attachFiles\(files\)/)
+})
+
+test("an upload that stops answering times out instead of holding the composer", async () => {
+  class FakeXhr {
+    static last: FakeXhr | null = null
+    timeout = 0
+    status = 0
+    responseText = ""
+    readonly upload = { addEventListener: () => {} }
+    private readonly listeners = new Map<string, Array<() => void>>()
+    open(): void {}
+    setRequestHeader(): void {}
+    send(): void {
+      FakeXhr.last = this
+    }
+    addEventListener(name: string, handler: () => void): void {
+      const list = this.listeners.get(name) ?? []
+      list.push(handler)
+      this.listeners.set(name, list)
+    }
+    fire(name: string): void {
+      for (const handler of this.listeners.get(name) ?? []) handler()
+    }
+  }
+  const global = globalThis as Record<string, unknown>
+  const previous = global.XMLHttpRequest
+  global.XMLHttpRequest = FakeXhr
+  try {
+    const pending = uploadAttachment({ name: "big.png", type: "image/png", size: 10 } as unknown as File, () => {})
+    const request = FakeXhr.last
+    assert.ok(request !== null, "the upload opened an xhr")
+    assert.equal(request.timeout, 120_000, "the upload carries a deadline so a stalled server cannot freeze the progress band forever")
+    const big = uploadAttachment({ name: "big.mov", type: "video/quicktime", size: 25_000_000 } as unknown as File, () => {})
+    const bigRequest = FakeXhr.last
+    assert.ok(bigRequest !== null && bigRequest !== request, "the second upload opened its own xhr")
+    assert.equal(bigRequest.timeout, 250_000, "a maximum-size file gets a deadline scaled to its size instead of the floor")
+    bigRequest.fire("timeout")
+    await assert.rejects(big, /超时/)
+    request.fire("timeout")
+    await assert.rejects(pending, /超时/)
+  } finally {
+    if (previous === undefined) delete global.XMLHttpRequest
+    else global.XMLHttpRequest = previous
+  }
 })
 
 test("a written text file is the one thing the endpoint accepts as a text part", () => {

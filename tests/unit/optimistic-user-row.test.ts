@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { pruneTimeline } from "../../src/web/public/timeline-window.js"
-import { appSources, webModuleSource } from "./app-source.ts"
+import { appSources, moduleText, webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -380,6 +380,10 @@ test("the optimistic row lands where the answer will land, never under the runni
   assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic"], "the timeline holds the unconfirmed row")
   assert.equal(pending.parentNode, page.host, "the running line keeps floating outside it")
   assert.equal(page.pillRowCount(), 0, "an unconfirmed row is not one of the N new messages the pill counts")
+})
+
+test("the unconfirmed mark is styled on the row, not only in its title", () => {
+  assert.match(moduleText("styles.css"), /\.row-optimistic\[data-unconfirmed="true"\]/, "an unconfirmed row must look unconfirmed at a glance; a hover title reads as a stall")
 })
 
 test("a send that never comes back stays on screen as unconfirmed instead of vanishing", () => {

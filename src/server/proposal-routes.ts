@@ -3,6 +3,7 @@ import { errorMessage } from "../memory/events.ts"
 import { GateError } from "../selfedit/gate.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.ts"
+import { slimProposalTests } from "../memory/proposals.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
@@ -55,7 +56,7 @@ export async function handleProposalRoutes(
       methodNotAllowed(response, method)
       return
     }
-    sendJson(response, 200, { proposals: ctx.selfEdit.list() })
+    sendJson(response, 200, { proposals: ctx.selfEdit.list().map((proposal) => ({ ...proposal, tests: slimProposalTests(proposal.tests) })) })
     return
   }
 

@@ -41,6 +41,7 @@ const PREVIEW_SRC_LISTED = 3
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_SLIDE_MS = 240
+const PREVIEW_TIMEOUT_MS = 20_000
 export const PREVIEW_FILE_LIMIT = 1024 * 1024
 const PREVIEW_FILE_CEILING = `${PREVIEW_FILE_LIMIT / (1024 * 1024)}MB`
 const PREVIEW_TOO_LARGE = `文件超过 ${PREVIEW_FILE_CEILING}（${PREVIEW_FILE_LIMIT} 字符，服务端预览上限）；拆小后再试`
@@ -353,20 +354,40 @@ async function previewLoad(doc, file, seq) {
   previewStopWatch()
   previewStatus(doc, body, PREVIEW_LOADING, false)
   if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
+  const view = doc.defaultView || previewWindow()
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  let timer = null
+  const deadline = new Promise((_resolve, reject) => {
+    if (view && typeof view.setTimeout === "function") {
+      timer = view.setTimeout(() => {
+        controller?.abort()
+        reject(new Error("preview deadline"))
+      }, PREVIEW_TIMEOUT_MS)
+    }
+  })
+  const disarm = () => {
+    if (timer !== null && view && typeof view.clearTimeout === "function") view.clearTimeout(timer)
+  }
   let response
   try {
-    response = await fetch(previewRequest(file))
+    response = await Promise.race([fetch(previewRequest(file), controller === null ? undefined : { signal: controller.signal }), deadline])
   } catch {
+    disarm()
     if (seq === previewSeq) previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
     return null
   }
-  if (seq !== previewSeq) return null
+  if (seq !== previewSeq) {
+    disarm()
+    return null
+  }
   if (!response || response.ok !== true) {
+    disarm()
     const status = response && Number.isFinite(response.status) ? response.status : 0
     previewStatus(doc, body, PREVIEW_FAILED + status, true)
     return null
   }
-  const source = await response.text().catch(() => null)
+  const source = await Promise.race([response.text(), deadline]).catch(() => null)
+  disarm()
   if (seq !== previewSeq) return null
   if (source === null) {
     previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
