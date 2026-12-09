@@ -599,7 +599,7 @@
         </div>
       </div>
 
-      <div class="drawer drawer-proposal" id="proposal-drawer" role="dialog" aria-modal="true" aria-label="提案" hidden>
+      <div class="drawer drawer-proposal" id="proposal-drawer" role="dialog" aria-modal="true" aria-label="提案" hidden tabindex="-1">
         <div class="drawer-box proposal-box">
           <div class="drawer-head">
             <span class="drawer-title" id="proposal-title">提案</span>
@@ -615,6 +615,8 @@
               type="button"
               role="tab"
               aria-selected="true"
+              aria-controls="proposal-body"
+              tabindex="0"
               data-view="detail"
             >
               详情
@@ -625,13 +627,15 @@
               type="button"
               role="tab"
               aria-selected="false"
+              aria-controls="proposal-timeline"
+              tabindex="-1"
               data-view="timeline"
             >
               进化时间线
             </button>
           </div>
-          <div class="proposal-timeline" id="proposal-timeline" hidden></div>
-          <div class="proposal-body" id="proposal-body"></div>
+          <div class="proposal-timeline" id="proposal-timeline" role="tabpanel" hidden></div>
+          <div class="proposal-body" id="proposal-body" role="tabpanel"></div>
           <div class="proposal-foot">
             <button class="btn-apply" id="proposal-apply" type="button" disabled>应用</button>
             <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
@@ -643,6 +647,7 @@
       <div
         class="drawer drawer-auth"
         id="auth-drawer"
+        tabindex="-1"
         role="dialog"
         aria-modal="true"
         aria-label="解锁 ctrl"
@@ -697,7 +702,7 @@
         hidden
       ></div>
     </div>
-    <div class="job-drawer" id="job-drawer" hidden>
+    <div class="job-drawer" id="job-drawer" hidden tabindex="-1">
       <div class="job-drawer-backdrop" id="job-drawer-backdrop"></div>
       <section class="job-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="job-drawer-title">
         <header class="job-drawer-head">
@@ -724,7 +729,7 @@
         <pre class="job-drawer-log is-mono" id="job-drawer-log"></pre>
       </section>
     </div>
-    <div class="focus-drawer" id="focus-drawer" hidden>
+    <div class="focus-drawer" id="focus-drawer" hidden tabindex="-1">
       <div class="focus-drawer-backdrop" id="focus-drawer-backdrop"></div>
       <section class="focus-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="focus-drawer-title">
         <header class="focus-drawer-head">

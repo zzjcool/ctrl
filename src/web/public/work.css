@@ -1014,7 +1014,9 @@
 }
 
 .focus-answered-toggle {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   width: 100%;
   padding: 0 var(--space-2);
   border: 0;
@@ -1121,7 +1123,9 @@
 }
 
 .recent-jobs-toggle {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   width: 100%;
   padding: 0 var(--space-2);
   border: 0;
@@ -1189,10 +1193,14 @@
 }
 
 .recent-job-id {
+  padding: 0;
+  border: 0;
+  background: none;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--accent);
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .recent-job-state {
@@ -1481,6 +1489,13 @@
 
 .focus-drawer-plan {
   padding-left: 16px;
+}
+
+.focus-drawer-evidence-open,
+.focus-drawer-job-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 
 .focus-drawer-moves {

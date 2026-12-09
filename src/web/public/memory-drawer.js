@@ -30,6 +30,30 @@ let wiring = null
 
 let armedDelete = ""
 
+export const ARMED_DELETE_MS = 5000
+
+let armedDeleteTimer = 0
+
+function timerHost() {
+  return typeof window !== "undefined" ? window : globalThis
+}
+
+export function clearArmedDelete() {
+  armedDelete = ""
+  if (armedDeleteTimer !== 0) timerHost().clearTimeout(armedDeleteTimer)
+  armedDeleteTimer = 0
+}
+
+function armDelete(id) {
+  clearArmedDelete()
+  armedDelete = id
+  armedDeleteTimer = timerHost().setTimeout(() => {
+    armedDeleteTimer = 0
+    armedDelete = ""
+    renderMemories()
+  }, ARMED_DELETE_MS)
+}
+
 const refreshers = { refreshMemories: () => false, refreshPanel: () => false }
 
 export function memoryStateText(stateName) {
@@ -239,12 +263,12 @@ async function deleteMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id)
   const preview = oneLine(memory ? memory.text : "").slice(0, 80) || id
   if (armedDelete !== id) {
-    armedDelete = id
+    armDelete(id)
     renderMemories()
     toast(`再点一次删除「${preview}」：永久删除，不能恢复`)
     return
   }
-  armedDelete = ""
+  clearArmedDelete()
   try {
     await request(`${MEMORIES_API}/${encodeURIComponent(id)}`, { method: "DELETE" })
     state.memories = state.memories.filter((entry) => entry.id !== id)
@@ -469,7 +493,7 @@ export function __resetMemoryDrawerForTests() {
   proposalView.pending = 0
   pasteNote.text = ""
   pasteNote.section = ""
-  armedDelete = ""
+  clearArmedDelete()
   if (wiring !== null) {
     els.memoryList.removeEventListener("click", wiring.rows)
     if (els.memoryProposals) els.memoryProposals.removeEventListener("click", wiring.proposals)

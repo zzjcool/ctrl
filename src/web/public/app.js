@@ -8,7 +8,7 @@ import { iconMarkup } from "./icons.js"
 import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
-import { createOverlay, escapeTaken } from "./overlay.js"
+import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
@@ -38,7 +38,7 @@ import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardF
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
-import { __resetMemoryDrawerForTests, applyPinnedMemory, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
+import { __resetMemoryDrawerForTests, applyPinnedMemory, clearArmedDelete, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
@@ -690,8 +690,10 @@ function memoryDrawer() {
   memoryDrawerOverlay = createOverlay({
     surface: () => els.drawer,
     returnFocusTo: () => els.memoryBtn,
+    initialFocus: () => els.drawerQuery,
     onClose: () => {
       state.drawerOpen = false
+      clearArmedDelete()
     },
   })
   return memoryDrawerOverlay
@@ -704,7 +706,6 @@ function openDrawer() {
   els.drawerQuery.value = state.drawerQuery
   void refreshMemories()
   void refreshMemoryProposals()
-  els.drawerQuery.focus()
 }
 
 function closeDrawer() {
@@ -1116,6 +1117,17 @@ function wireProposalEvents() {
     setProposalView("timeline")
   })
 
+  for (const tab of [els.proposalViewDetail, els.proposalViewTimeline]) {
+    tab?.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+      event.preventDefault()
+      const timeline = tab === els.proposalViewDetail
+      setProposalView(timeline ? "timeline" : "detail")
+      const next = timeline ? els.proposalViewTimeline : els.proposalViewDetail
+      if (next && typeof next.focus === "function") next.focus()
+    })
+  }
+
   els.proposalList.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return
     event.preventDefault()
@@ -1149,6 +1161,7 @@ function wireTimelineEvents() {
     const target = event.target instanceof Element ? event.target : null
     const editing = Boolean(target && target.closest("input, textarea, [contenteditable]"))
     if (editing && !event.metaKey && !event.ctrlKey) return
+    if (overlayDepth() > 0) return
     event.preventDefault()
     jumpToLatest()
   })

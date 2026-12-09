@@ -370,6 +370,9 @@
 }
 
 .ui-fold > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   font-size: var(--text-micro);
   color: var(--fg-faint);
   cursor: pointer;

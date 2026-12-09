@@ -49,7 +49,8 @@ function recentRow(entry) {
   const row = el("li", "recent-job")
   row.dataset.jobId = entry.id
   row.setAttribute("data-job-id", entry.id)
-  const idEl = el("span", "recent-job-id", shortJobId(entry.id))
+  const idEl = el("button", "recent-job-id", shortJobId(entry.id))
+  idEl.type = "button"
   idEl.title = entry.id
   const stateEl = el("span", "recent-job-state", stateText(entry.job))
   const taskEl = el("span", "recent-job-task", shortTask(entry.job.task))

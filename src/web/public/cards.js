@@ -105,7 +105,8 @@ function appendTextWithJobLinks(parent, text) {
   while (match !== null) {
     if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)))
     const id = match[0]
-    const span = el("span", "job-id is-link", id)
+    const span = el("button", "job-id is-link", id)
+    span.type = "button"
     span.dataset.jobId = id
     span.title = "查看这个 job"
     parent.appendChild(span)
@@ -135,7 +136,8 @@ function createJobCard(name) {
   const badge = el("span", "job-badge")
   badge.append(el("span", "job-dot", ""), el("span", "job-badge-text", "running"))
   const badgeState = badge.lastElementChild
-  const idEl = el("span", "job-id", "")
+  const idEl = el("button", "job-id", "")
+  idEl.type = "button"
   const durEl = el("span", "tool-dur", "")
   head.append(nameEl, badge, idEl, durEl)
 

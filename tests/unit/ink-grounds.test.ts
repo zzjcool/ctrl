@@ -10,7 +10,7 @@ const read = (name: string): string =>
   readFileSync(path.join(webDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
 
 const TEXT_FLOOR = 4.5
-const HINT_FLOOR = 3
+const HINT_FLOOR = 4.6
 
 const GROUNDS = ["--surface", "--surface-soft", "--panel-2"] as const
 
@@ -179,6 +179,16 @@ for (const [theme, tokens] of THEMES) {
           `${GROUNDS.join(" / ")} — the weakest ground is ${weakest.toFixed(2)}:1, under the ${rung.floor}:1 floor`,
       )
     }
+  })
+
+  test(`the ${theme} warn ink clears 4.6:1 on the page ground`, () => {
+    const warn = hexOf(tokens, "--warn", theme)
+    const page = hexOf(tokens, "--bg", theme)
+    const ratio = contrast(warn, page)
+    assert.ok(ratio >= 4.6, `the ${theme} --warn reads ${ratio.toFixed(2)}:1 on --bg — under the 4.6:1 floor`)
+    const soft = hexOf(tokens, "--surface-soft", theme)
+    const faintRatio = contrast(hexOf(tokens, "--fg-faint", theme), soft)
+    assert.ok(faintRatio >= 4.6, `the ${theme} --fg-faint reads ${faintRatio.toFixed(2)}:1 on --surface-soft — under the 4.6:1 floor`)
   })
 
   test(`the ${theme} faint rung stays below the muted rung on every ground`, () => {

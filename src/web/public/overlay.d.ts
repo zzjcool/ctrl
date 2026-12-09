@@ -12,6 +12,7 @@ export interface OverlayOptions {
   scrim?: OverlayNode
   onClose?: () => void
   returnFocusTo?: OverlayNode
+  initialFocus?: OverlayNode | string
   closeDelay?: number
   trap?: string | ((doc?: unknown) => string | null | undefined)
   escape?: boolean
