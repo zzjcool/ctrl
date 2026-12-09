@@ -61,6 +61,7 @@ import { git } from "../selfedit/git.ts"
 import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
 import { createProposalReviewer } from "../selfedit/reviewer.ts"
+import { createReviewReworker } from "../selfedit/rework.ts"
 import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
@@ -811,6 +812,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...(config.selfEdit?.maxReviewReworkRounds === undefined
       ? {}
       : { maxReviewReworkRounds: config.selfEdit.maxReviewReworkRounds }),
+    rework: createReviewReworker({
+      agentHome: ensured.home,
+      runner,
+      selfEdit: { repoRoot },
+      db: memory.handle(),
+      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+    }),
     autonomyPaused,
     ...(config.selfEdit?.verifyCommands !== undefined ? { verifyCommands: config.selfEdit.verifyCommands } : {}),
     ...(config.selfEdit?.verifyTimeoutMs !== undefined ? { verifyTimeoutMs: config.selfEdit.verifyTimeoutMs } : {}),
