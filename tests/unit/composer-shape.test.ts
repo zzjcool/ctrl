@@ -142,7 +142,7 @@ test("text arriving grows the box from its measured height and lets the controls
   assert.equal(ui.shape.sync(), true)
   assert.equal(ui.form.classList.contains("is-expanded"), true)
   assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "64px" }, { height: "98px" }])
-  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "ease", delay: 0, fill: "backwards" }, "the first segment (the box's own height) runs on --composer-morph-desk-box and starts at once")
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the first segment (the box's own height) runs on --composer-morph-desk-box and starts at once — --ease-soft, not the native ease")
   assert.deepEqual(ui.attach.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "the image control starts where the line kept it")
   assert.deepEqual(ui.send.flights[0]?.keyframes, [{ transform: "translate(16px, -38px)" }, { transform: "none" }], "the send control moves down and a little left; its width is the stylesheet's business")
   assert.deepEqual(ui.toggles, [false, true])
@@ -189,9 +189,9 @@ test("unfolding starts the box at once and holds the controls until it has made 
   ui.shape.sync()
   ui.input.value = "你"
   ui.shape.sync()
-  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "ease", delay: 0, fill: "backwards" }, "the box grows on its own segment before anything moves")
-  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the travel segment starts where the box segment stops")
-  assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the send control travels on the same segment as the image control")
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the box grows on its own segment before anything moves — --ease-soft, not the native ease")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the travel segment starts where the box segment stops — --ease-soft, not the native ease")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the send control travels on the same segment as the image control — --ease-soft, not the native ease")
 })
 
 test("folding back sends the controls home first and closes the box last", () => {
@@ -201,9 +201,9 @@ test("folding back sends the controls home first and closes the box last", () =>
   ui.shape.sync()
   ui.input.value = ""
   ui.shape.sync()
-  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" }, "the line's own room is already there, so the controls move at once")
-  assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" })
-  assert.deepEqual(ui.box.flights[1]?.options, { duration: 70, easing: "ease", delay: 250, fill: "backwards" }, "the label clears first: 128 of travel plus 122 of naming before the box closes")
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the line's own room is already there, so the controls move at once — --ease-soft, not the native ease")
+  assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "--ease-soft, not the native ease")
+  assert.deepEqual(ui.box.flights[1]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 250, fill: "backwards" }, "the label clears first: 128 of travel plus 122 of naming before the box closes — --ease-soft, not the native ease")
 })
 
 test("folding back closes the field band on the box's own segment, so the panel above it has no slack", () => {
@@ -412,16 +412,16 @@ test("a phone under the desktop breakpoint flies the two segments it has, on the
   ui.input.value = "你"
   assert.equal(ui.shape.sync(), true)
   assert.deepEqual(ui.form.classList.contains("is-expanded"), true)
-  assert.deepEqual(ui.box.flights[0]?.options, { duration: 56, easing: "ease", delay: 0, fill: "backwards" }, "the phone's box token is 56, not the desktop's 70")
-  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "ease", delay: 56, fill: "backwards" }, "the controls travel on the phone's 102 once the box has made room")
-  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "ease", delay: 56, fill: "backwards" })
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 56, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the phone's box token is 56, not the desktop's 70 — --ease-soft, not the native ease")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 56, fill: "backwards" }, "the controls travel on the phone's 102 once the box has made room — --ease-soft, not the native ease")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 56, fill: "backwards" }, "--ease-soft, not the native ease")
   const opening = ui.attach.flights[0]?.options
   assert.ok(opening?.delay !== undefined)
   assert.equal(opening.delay + opening.duration, 158, "the phone's two segments total 158ms, with no label segment to wait for")
   ui.input.value = ""
   assert.equal(ui.shape.sync(), true)
-  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "ease", delay: 0, fill: "backwards" })
-  assert.deepEqual(ui.box.flights[1]?.options, { duration: 56, easing: "ease", delay: 102, fill: "backwards" }, "the phone has no label segment, so the box closes at 102 and the score ends at 158")
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "--ease-soft, not the native ease")
+  assert.deepEqual(ui.box.flights[1]?.options, { duration: 56, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 102, fill: "backwards" }, "the phone has no label segment, so the box closes at 102 and the score ends at 158 — --ease-soft, not the native ease")
   const closing = ui.box.flights[1]?.options
   assert.ok(closing?.delay !== undefined)
   assert.equal(closing.delay + closing.duration, 158, "winding back is the same 158ms")
@@ -435,7 +435,7 @@ test("a motion token that cannot be read falls back to a plain duration", () => 
   shape.sync()
   input.value = "你"
   shape.sync()
-  assert.deepEqual(box.flights[0]?.options, { duration: 200, easing: "ease", delay: 0, fill: "backwards" })
+  assert.deepEqual(box.flights[0]?.options, { duration: 200, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "--ease-soft, not the native ease")
   shape.release()
 })
 
@@ -523,8 +523,8 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     assert.equal(shape.sync(), true)
     assert.deepEqual(calls, [false, true])
     assert.equal(flights.length, 3, "the mount's desktop gate is the 901px media query, and it is open here")
-    assert.deepEqual(flights[0]?.options, { duration: 70, easing: "ease", delay: 0, fill: "backwards" }, "each segment reads its own --composer-morph-* token off the box, not --motion-base")
-    assert.deepEqual(flights[1]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the travel segment is the desk travel token and waits out the box segment")
+    assert.deepEqual(flights[0]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "each segment reads its own --composer-morph-* token off the box, not --motion-base — --ease-soft, not the native ease")
+    assert.deepEqual(flights[1]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the travel segment is the desk travel token and waits out the box segment — --ease-soft, not the native ease")
     assert.equal(watchers.length, 1, "the class watcher is installed")
     form.classList.remove("is-dragging")
     input.value = ""
@@ -563,12 +563,49 @@ test("the compact state is one line with the toolbar beside the field at every w
   const wide = media.find((block) => block.query === "(min-width: 621px)")
   assert.ok(wide !== undefined, "composer.css names the desktop register once")
   assert.match(wide.body, /\.composer:not\(\.is-expanded\) \.btn-send \{\s*min-width: 40px;\s*max-width: 40px;/, "the send control rests as the desktop image control's square; the phone keeps the 44px one it already takes")
-  assert.match(wide.body, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition:\s*min-width var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\),[^}]*max-width var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\),[^}]*padding var\(--composer-morph-desk-name\) ease var\(--composer-morph-none\)/, "the label is clipped by the control and the width interpolates on the naming segment of the morph register")
-  assert.match(wide.body, /\.composer\.is-expanded \.btn-send \{[^}]*min-width var\(--composer-morph-desk-name\) ease calc\(var\(--composer-morph-desk-box\) \+ var\(--composer-morph-desk-travel\)\)/, "unfolding makes room and travels first, and only then does the label widen")
+  assert.match(wide.body, /\.composer \.btn-send \{[^}]*overflow: hidden;[^}]*transition:\s*min-width var\(--composer-morph-desk-name\) var\(--ease-soft\) var\(--composer-morph-none\),[^}]*max-width var\(--composer-morph-desk-name\) var\(--ease-soft\) var\(--composer-morph-none\),[^}]*padding var\(--composer-morph-desk-name\) var\(--ease-soft\) var\(--composer-morph-none\)/, "the label is clipped by the control and the width interpolates on the naming segment of the morph register")
+  assert.match(wide.body, /\.composer\.is-expanded \.btn-send \{[^}]*min-width var\(--composer-morph-desk-name\) var\(--ease-soft\) calc\(var\(--composer-morph-desk-box\) \+ var\(--composer-morph-desk-travel\)\)/, "unfolding makes room and travels first, and only then does the label widen")
   assert.doesNotMatch(wide.body, /--motion-base/, "the width is no longer interpolated on the structural register")
   assert.match(read("src/web/public/styles.css"), /@media \(max-width: 620px\) \{[\s\S]*?\.btn-send \{\s*flex-shrink: 0;\s*white-space: nowrap;\s*width: 44px;\s*min-width: 44px;\s*height: 44px;/, "the phone's resting send is the 44px square its own block declares")
   assert.doesNotMatch(css, /\.btn-send-label[^{]*\{[^}]*display: none/, "the label stays in the control and is clipped, never removed")
   assert.match(css, /@media \(max-width: 900px\) \{\s*\.composer \.btn-send \{\s*transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "below the desktop the control keeps only its hover fade")
   assert.doesNotMatch(css, /\b\d*\.?\d+(?:ms|s)\b/, "every duration is a motion token")
   assert.doesNotMatch(read("src/web/public/styles.css"), /is-expanded/, "the resting shape is a state on top of the base rules, not a rewrite of them")
+})
+
+test("the morph's width and padding segments wear --ease-soft, never the native ease", () => {
+  const css = read("src/web/public/composer.css")
+  const { media } = splitMedia(css)
+  const wide = media.find((block) => block.query === "(min-width: 621px)")
+  assert.ok(wide !== undefined, "composer.css names the desktop register once")
+  assert.doesNotMatch(wide.body, /--composer-morph-desk-name\) ease /, "no width or padding segment runs on the native ease any more")
+  assert.match(wide.body, /transition:\s*min-width var\(--composer-morph-desk-name\) var\(--ease-soft\) var\(--composer-morph-none\),/, "the resting control's min-width interpolates on --ease-soft")
+  assert.match(wide.body, /min-width var\(--composer-morph-desk-name\) var\(--ease-soft\) calc\(var\(--composer-morph-desk-box\) \+ var\(--composer-morph-desk-travel\)\)/, "the unfolding control waits its turn on the same curve")
+  assert.equal(wide.body.match(/var\(--ease-soft\)/g)?.length, 6, "three width-and-padding segments on each of the two send rules")
+  const declared = read("src/web/public/styles.css").match(/:root \{[^}]*\}/)?.[0] ?? ""
+  assert.match(declared, /(?:^|\s)--ease-soft: cubic-bezier\(0\.33, 1, 0\.68, 1\);/, "the curve is a :root token, so the sheet and the WAAPI flights name one value")
+})
+
+test("the hover feedback around the morph keeps the native ease it had", () => {
+  const css = read("src/web/public/composer.css")
+  const { base, media } = splitMedia(css)
+  assert.match(base, /\.toast \{[^}]*transition: opacity var\(--motion-fast\) ease;/, "the toast is a --motion-fast fade, not a morph segment")
+  assert.match(base, /\.toast-entry \{[^}]*transition: opacity var\(--motion-fast\) ease;/, "so is the toast entry's fade")
+  const wide = media.find((block) => block.query === "(min-width: 621px)")
+  assert.ok(wide !== undefined, "composer.css names the desktop register once")
+  assert.equal(wide.body.match(/background var\(--motion-fast\) ease var\(--composer-morph-none\)/g)?.length, 2, "both send rules keep the native ease on the hover background")
+  assert.equal(wide.body.match(/transform var\(--motion-fast\) ease var\(--composer-morph-none\)/g)?.length, 2, "and on the hover transform")
+  const phone = media.find((block) => block.query === "(max-width: 900px)")
+  assert.ok(phone !== undefined, "composer.css closes with the phone's block")
+  assert.match(phone.body, /transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "the phone's fade keeps the native ease too")
+})
+
+test("the field's own height settles on --ease-soft, the curve the box around it wears", () => {
+  const styles = read("src/web/public/styles.css")
+  const field = styles.match(/\.composer-input \{[^}]*\}/)?.[0] ?? ""
+  assert.match(field, /transition: height var\(--motion-base\) var\(--ease-soft\);/, "the textarea's auto-grow is a composer shape change, so it settles on the box's curve")
+  assert.doesNotMatch(field, /var\(--ease-out\)/, "the arrival curve belongs to blocks landing in the transcript, not to a 170ms height interpolation")
+  const reduced = splitMedia(styles).media.find((block) => block.query === "(prefers-reduced-motion: reduce)")
+  assert.ok(reduced !== undefined, "styles.css carries the motion off switch")
+  assert.match(reduced.body, /\.composer-input \{\s*transition: none;/, "the off switch still turns the height transition off entirely")
 })

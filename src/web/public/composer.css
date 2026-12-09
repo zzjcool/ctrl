@@ -76,18 +76,18 @@
     justify-content: flex-start;
     max-width: 120px;
     transition:
-      min-width var(--composer-morph-desk-name) ease var(--composer-morph-none),
-      max-width var(--composer-morph-desk-name) ease var(--composer-morph-none),
-      padding var(--composer-morph-desk-name) ease var(--composer-morph-none),
+      min-width var(--composer-morph-desk-name) var(--ease-soft) var(--composer-morph-none),
+      max-width var(--composer-morph-desk-name) var(--ease-soft) var(--composer-morph-none),
+      padding var(--composer-morph-desk-name) var(--ease-soft) var(--composer-morph-none),
       background var(--motion-fast) ease var(--composer-morph-none),
       transform var(--motion-fast) ease var(--composer-morph-none);
   }
 
   .composer.is-expanded .btn-send {
     transition:
-      min-width var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
-      max-width var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
-      padding var(--composer-morph-desk-name) ease calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      min-width var(--composer-morph-desk-name) var(--ease-soft) calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      max-width var(--composer-morph-desk-name) var(--ease-soft) calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
+      padding var(--composer-morph-desk-name) var(--ease-soft) calc(var(--composer-morph-desk-box) + var(--composer-morph-desk-travel)),
       background var(--motion-fast) ease var(--composer-morph-none),
       transform var(--motion-fast) ease var(--composer-morph-none);
   }

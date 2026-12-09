@@ -257,8 +257,8 @@ test("one token caps the field, so the phone and the desktop stop at the same he
 test("the height interpolates, and reduced motion turns that interpolation off", () => {
   assert.equal(
     valueOf(inputBase, "transition"),
-    "height var(--motion-base) var(--ease-out)",
-    `.composer-input must animate its height on the shared tokens, got: ${valueOf(inputBase, "transition")}`,
+    "height var(--motion-base) var(--ease-soft)",
+    `.composer-input must animate its height on the shared tokens, on --ease-soft, got: ${valueOf(inputBase, "transition")}`,
   )
   const reduced = mediaBlocks(styles).filter((block) => block.query.includes("prefers-reduced-motion: reduce"))
   assert.equal(reduced.length, 1, "styles.css must carry exactly one reduced-motion block")

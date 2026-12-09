@@ -87,7 +87,7 @@
   --composer-morph-phone-box: 56ms; --composer-morph-phone-travel: 102ms; --composer-morph-none: 0ms;
   --motion-pulse: 1.5s;
   --motion-spin: 900ms;
-  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1); --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
 
   --clamp-media: 240px;
   --clamp-media-msg: 420px;
@@ -2355,7 +2355,7 @@ body {
   overflow-y: auto;
   resize: none;
   font-size: var(--text-body);
-  transition: height var(--motion-base) var(--ease-out);
+  transition: height var(--motion-base) var(--ease-soft);
 }
 
 .composer-input::placeholder {
