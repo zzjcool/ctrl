@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
+import { runGit } from "../jobs/repo-ledger.ts"
 import { FOCUS_OUTCOME_MARKER } from "./scheduler.ts"
 import { oneLine } from "../shared/strings.ts"
 
@@ -18,10 +19,21 @@ export interface FocusOutcomeReading {
 export interface FocusOutcomeTarget {
   focusId: string
   jobId: string
+  repo?: string
 }
 
+export const UNVERIFIED_DONE_NOTE = "unverified done"
+
+export const COMMIT_PROOF_PATTERN = /\b[0-9a-f]{7,40}\b/giu
+
+export const COMMIT_PROOF_LETTER = /[a-f]/iu
+
+export const COMMIT_PROOF_REFS: readonly string[] = ["main", "master"]
+
+export const COMMIT_PROOF_GIT_TIMEOUT_MS = 4_000
+
 export const FOCUS_OUTCOME_TEMPLATE_DETAILS = [
-  "一句话证据（改了哪些文件、跑了什么命令、输出是什么）",
+  "一句话证据 + 已在 main 上的 commit sha（改了哪些文件、跑了什么命令、输出是什么）",
   "还差什么",
   "为什么做不了",
 ] as const
@@ -49,6 +61,23 @@ export function parseFocusOutcome(text: string): FocusOutcomeReading | undefined
   return reading
 }
 
+export function commitProofOf(detail: string): string | undefined {
+  for (const match of detail.matchAll(COMMIT_PROOF_PATTERN)) {
+    const sha = match[0].toLowerCase()
+    if (COMMIT_PROOF_LETTER.test(sha)) return sha
+  }
+  return undefined
+}
+
+export function commitInMain(repo: string | undefined, sha: string): boolean {
+  const dir = repo === undefined ? "" : repo.trim()
+  const commit = sha.trim()
+  if (dir === "" || commit === "") return false
+  return COMMIT_PROOF_REFS.some(
+    (ref) => runGit(["merge-base", "--is-ancestor", commit, ref], dir, COMMIT_PROOF_GIT_TIMEOUT_MS).ok,
+  )
+}
+
 export function applyFocusOutcome(
   db: DatabaseSync,
   target: FocusOutcomeTarget,
@@ -62,6 +91,7 @@ export function applyFocusOutcome(
   const detail = reading.detail
   const evidence: FocusEvidence[] = [...(item.evidence ?? []), { kind: "job", id: target.jobId }]
   if (detail !== "") evidence.push(detail)
+  if (reading.outcome === "done") return settleDoneReport(db, { item, target, detail, evidence, now })
   if (item.state === "blocked") {
     return transitionFocus(db, {
       id: item.id,
@@ -70,17 +100,6 @@ export function applyFocusOutcome(
       now,
       system: true,
       systemReason: `worker ${target.jobId} reported an outcome on a parked focus`,
-    })
-  }
-  if (reading.outcome === "done") {
-    return transitionFocus(db, {
-      id: item.id,
-      state: "done",
-      evidence,
-      source: "agent",
-      now,
-      system: true,
-      systemReason: `worker ${target.jobId} reported done`,
     })
   }
   if (reading.outcome === "dropped") {
@@ -107,6 +126,43 @@ export function applyFocusOutcome(
     systemReason: `worker ${target.jobId} reported partial`,
     ...(text === item.text ? {} : { text }),
   })
+}
+
+interface DoneReportInput {
+  item: FocusItem
+  target: FocusOutcomeTarget
+  detail: string
+  evidence: FocusEvidence[]
+  now: Date
+}
+
+function settleDoneReport(db: DatabaseSync, input: DoneReportInput): FocusItem {
+  const proof = commitProofOf(input.detail)
+  const merged = proof !== undefined && commitInMain(input.target.repo, proof)
+  const parked = input.item.state === "blocked"
+  if (merged || !parked) {
+    return transitionFocus(db, {
+      id: input.item.id,
+      state: "done",
+      evidence: proof !== undefined && merged ? [...input.evidence, `commit:${proof}`] : input.evidence,
+      source: "agent",
+      now: input.now,
+      system: true,
+      systemReason: `worker ${input.target.jobId} reported done`,
+    })
+  }
+  return transitionFocus(db, {
+    id: input.item.id,
+    evidence: [...input.evidence, unverifiedDoneNote(input.detail)],
+    source: "agent",
+    now: input.now,
+    system: true,
+    systemReason: `worker ${input.target.jobId} reported an unverified done on a parked focus`,
+  })
+}
+
+function unverifiedDoneNote(detail: string): string {
+  return detail === "" ? UNVERIFIED_DONE_NOTE : `${UNVERIFIED_DONE_NOTE}: ${detail}`
 }
 
 function partialText(text: string, detail: string): string {

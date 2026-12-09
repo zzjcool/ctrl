@@ -278,9 +278,10 @@ export function focusOutcomeTaskLines(): string[] {
   return [
     "",
     "收尾（必须做）：核实完这条 focus 的实际状态后，原样打一行结论，ctrl 读这一行自己推进 focus 状态：",
-    `${FOCUS_OUTCOME_MARKER}: done — 一句话证据（改了哪些文件、跑了什么命令、输出是什么）`,
+    `${FOCUS_OUTCOME_MARKER}: done — 一句话证据 + 已在 main 上的 commit sha（改了哪些文件、跑了什么命令、输出是什么）`,
     `${FOCUS_OUTCOME_MARKER}: partial — 还差什么`,
     `${FOCUS_OUTCOME_MARKER}: dropped — 为什么做不了`,
+    "★ 报 done 必须给一个 main 上的 commit sha（例：HEAD baa0ef1）；没有 sha 的 done 会被记成 unverified，focus 不会关。",
     "★ 不要只报告不改结论：没有这一行，这条 focus 会被再次派发，造成重复劳动。",
   ]
 }
