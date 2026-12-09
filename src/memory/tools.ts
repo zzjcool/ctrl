@@ -306,7 +306,9 @@ export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
-  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${oneLine(item.text)}`
+  const progress = focusProgressSuffix(item).trim()
+  const tail = progress === "" ? "" : ` ${progress}`
+  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${oneLine(item.text)}${tail}`
 }
 
 function focusTitleNote(item: FocusItem): string {

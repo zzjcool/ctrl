@@ -28,7 +28,7 @@ import {
   listFocusResumeEvents,
   listFocusStageEvents,
 } from "../../src/memory/focus-progress.ts"
-import { createFocusSetTool } from "../../src/memory/tools.ts"
+import { createFocusSetTool, focusSetReply } from "../../src/memory/tools.ts"
 import { STALE_FOCUS_INSTRUCTION, heartbeatText } from "../../src/server/heartbeat.ts"
 
 function fresh(): DatabaseSync {
@@ -844,6 +844,7 @@ test("a plan with no stage opens the work on its first stage and the prompt line
     const item = create(db, { text: "分阶段推进", accept: "测试全绿", plan: STAGED })
     assert.equal(item.stage, "read", "the first stage is where the work opens")
     assert.match(formatFocusLine(item, new Date(item.updatedAt)), / stage=1\/3 读现状/u)
+    assert.match(focusSetReply(item, "created"), / stage=1\/3 读现状/u, "the write reply names the stage it opened on")
     const moved = writeFocus(db, { id: item.id, stage: "fix" }).item
     assert.equal(moved.stage, "fix", "a stage the plan carries still moves by name")
     const rewritten = writeFocus(db, {

@@ -777,9 +777,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "and the reply names its id. focus_list reads the list back — each item's key, state, age, why it is blocked and " +
     "what it waits on — for the one moment you are not sure you already opened this work: that read is a round trip, " +
     "so a focus_set repeating the same key is what answers it otherwise. " +
-    "Give multi-turn work a plan: open the focus with `plan` and `stage`, and put a `checkpoint` — where you stopped, " +
-    "what comes next — before leaving it in doing, blocked, review or open; focus_set refuses a doing focus handed off " +
-    "without one. " +
+    "Give multi-turn work a plan: open the focus with `plan` and `stage`, and write a `checkpoint` — where you stopped, " +
+    "what comes next — before you stop working on it or move it out of doing into blocked, review or open; focus_set " +
+    "refuses a doing focus handed off without one. " +
     "The log is your memory; every turn replays the recent window of it. " +
     "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
     "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
