@@ -132,6 +132,44 @@ test("a hang shows the error line and keeps the rows already on the panel", asyn
   assert.deepEqual(listIds(), ["foc-kept"], "the last good snapshot stays on screen instead of being wiped")
 })
 
+test("a reply whose body never arrives fails on the same deadline", async () => {
+  resetTimers()
+  respondWith(() => ({
+    ok: true,
+    status: 200,
+    text: () => hang(),
+  }))
+  const pending = api.request("/api/focus", { timeoutMs: 50 })
+  const outcome = pending.then(
+    () => ({ ok: true as const }),
+    (error: Record<string, unknown>) => ({ ok: false as const, error }),
+  )
+  tick(60)
+  const settled = await Promise.race([outcome, late()])
+  if (settled === "late") assert.fail("a body that never arrives must fail on the deadline; clearing the timer at the headers used to strand the caller forever")
+  assert.equal(settled.ok, false, "the stalled body rejects instead of resolving")
+  const error = settled.ok ? {} : settled.error
+  assert.equal(error.code, "timeout", "the caller can tell a body timeout apart from a server error")
+})
+
+test("a body that arrives inside the deadline still resolves and leaves nothing armed", async () => {
+  resetTimers()
+  respondWith(() => ({
+    ok: true,
+    status: 200,
+    text: () =>
+      new Promise<string>((resolve) => {
+        setTimeout(() => resolve(JSON.stringify({ ok: true })), 30)
+      }),
+  }))
+  const pending = api.request("/api/focus", { timeoutMs: 50 })
+  await new Promise((resolve) => realSetTimeout(resolve, 0))
+  tick(40)
+  const data = await pending
+  assert.deepEqual(data, { ok: true }, "a slow body inside the budget is a success, not a timeout")
+  assert.equal(pendingTimers().length, 0, "the deadline is cleared once the body lands")
+})
+
 test("a reply the panel cannot read shows the error line instead of failing silently", async () => {
   resetTimers()
   await startEmpty()

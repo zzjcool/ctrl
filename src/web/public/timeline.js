@@ -28,7 +28,6 @@ async function loadTail({ scroll = true } = {}) {
   } catch (error) {
     showProblem(`拉不到会话：${messageOf(error)}`)
   }
-  if (state.oldest === null) state.since = Math.max(state.since, state.eventCount)
 }
 
 async function loadEarlier() {

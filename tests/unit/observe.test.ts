@@ -33,6 +33,7 @@ function snapshot(overrides: Partial<DiagnosticsSnapshot> = {}): DiagnosticsSnap
   return {
     generatedAt: NOW.toISOString(),
     days: 7,
+    streams: null,
     loopLag: {
       enabled: true,
       samples: 100,

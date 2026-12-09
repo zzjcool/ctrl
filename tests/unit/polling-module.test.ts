@@ -263,3 +263,13 @@ test("every reference the poll group had survives the move", () => {
     assert.equal(measured, expected, `${name} moved without losing a reference: baseline ${recorded}, ${split}`)
   }
 })
+
+test("the stuck threshold sits beyond a single request deadline", () => {
+  const stuck = /POLL_STUCK_MS = ([\d_]+)/.exec(moduleText("constants.js"))
+  const deadline = /REQUEST_TIMEOUT_MS = ([\d_]+)/.exec(moduleText("api.js"))
+  assert.ok(stuck, "constants.js keeps the stuck threshold named")
+  assert.ok(deadline, "api.js keeps its request deadline named")
+  const stuckMs = Number(stuck[1].replaceAll("_", ""))
+  const deadlineMs = Number(deadline[1].replaceAll("_", ""))
+  assert.ok(stuckMs > deadlineMs, `a poll must outlive one request deadline before the watchdog calls it stuck (${stuckMs} <= ${deadlineMs} would misfire on a slow but healthy cycle)`)
+})

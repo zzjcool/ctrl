@@ -169,6 +169,15 @@ test("a frame is one event block with json data", () => {
   assert.equal(sseFrame("focus.update", { id: "f1" }), 'event: focus.update\ndata: {"id":"f1"}\n\n')
 })
 
+test("the hub reports how many connections are live", () => {
+  const hub = new StreamHub(new EventBus(), 10)
+  assert.deepEqual(hub.stats(), { active: 0 }, "an empty hub reports nobody")
+  const { request } = connect(hub)
+  assert.deepEqual(hub.stats(), { active: 1 })
+  close(request)
+  assert.deepEqual(hub.stats(), { active: 0 }, "a closed connection leaves the count empty again")
+})
+
 test("StreamHub rejects excess subscribers and throws before writing headers if snapshot fails", () => {
   const bus = new EventBus()
   const hub = new StreamHub(bus, 25_000, 1)

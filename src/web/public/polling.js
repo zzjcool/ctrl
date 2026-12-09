@@ -1,4 +1,4 @@
-import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, PROPOSALS_API } from "./constants.js"
+import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS, PROPOSALS_API } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
 import { applyJobs, noteJobsFailure } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
@@ -110,13 +110,20 @@ export async function refreshMemories() {
 }
 
 let polling = false
+let pollCycle = 0
+let pollingSince = 0
 
 let surfacedTurnError = ""
 
 export async function pollOnce() {
-  if (polling) return
+  if (polling && Date.now() - pollingSince < POLL_STUCK_MS) {
+    schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
+    return
+  }
   if (state.auth.locked) return
   polling = true
+  const cycle = ++pollCycle
+  pollingSince = Date.now()
   const since = state.since
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
@@ -174,12 +181,9 @@ export async function pollOnce() {
     syncRunPanel()
     updateComposer()
   } catch {
-    state.errors += 1
-    setConnected(false)
-    next = Math.min(1000 * state.errors, 6000)
+    if (pollCycle === cycle) state.errors += 1, setConnected(false), next = Math.min(1000 * state.errors, 6000)
   } finally {
-    polling = false
-    schedulePoll(next)
+    if (pollCycle === cycle) polling = false, pollingSince = 0, schedulePoll(next)
   }
 }
 
