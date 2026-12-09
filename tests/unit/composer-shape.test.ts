@@ -187,8 +187,8 @@ test("unfolding starts the box at once and holds the controls until it has made 
   ui.input.value = "你"
   ui.shape.sync()
   assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "ease", delay: 0, fill: "backwards" }, "the box grows on its own segment before anything moves")
-  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "ease", delay: 70 }, "the travel segment starts where the box segment stops")
-  assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "ease", delay: 70 }, "the send control travels on the same segment as the image control")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the travel segment starts where the box segment stops")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the send control travels on the same segment as the image control")
 })
 
 test("folding back sends the controls home first and closes the box last", () => {
@@ -198,8 +198,8 @@ test("folding back sends the controls home first and closes the box last", () =>
   ui.shape.sync()
   ui.input.value = ""
   ui.shape.sync()
-  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "ease", delay: 0 }, "the line's own room is already there, so the controls move at once")
-  assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "ease", delay: 0 })
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" }, "the line's own room is already there, so the controls move at once")
+  assert.deepEqual(ui.send.flights[1]?.options, { duration: 128, easing: "ease", delay: 0, fill: "backwards" })
   assert.deepEqual(ui.box.flights[1]?.options, { duration: 70, easing: "ease", delay: 250, fill: "backwards" }, "the label clears first: 128 of travel plus 122 of naming before the box closes")
 })
 
@@ -209,12 +209,12 @@ test("the box holds the frame it flies from while it waits out the segments ahea
   ui.input.value = "你"
   ui.shape.sync()
   assert.equal(ui.box.flights[0]?.options.fill, "backwards", "the box paints its first frame, so the height it is flying into cannot land before it takes off")
-  assert.equal(ui.attach.flights[0]?.options.fill, undefined, "a segment that starts at once has no delay to hold a frame through")
-  assert.equal(ui.send.flights[0]?.options.fill, undefined)
+  assert.equal(ui.attach.flights[0]?.options.fill, "backwards", "a control that waits out the box segment holds its old frame instead of taking the new one before it travels")
+  assert.equal(ui.send.flights[0]?.options.fill, "backwards")
   ui.input.value = ""
   ui.shape.sync()
   assert.equal(ui.box.flights[1]?.options.fill, "backwards", "folding back holds the unfolded height for the travel and the naming instead of snapping to the CSS shape")
-  assert.equal(ui.attach.flights[1]?.options.fill, undefined, "the controls travel at once on the way back, so there is nothing to hold")
+  assert.equal(ui.attach.flights[1]?.options.fill, "backwards", "the controls hold the folded frame they are travelling back to until their turn")
 })
 
 test("holding its frame does not move the box's slot in the score at either width", () => {
@@ -242,6 +242,29 @@ test("holding its frame does not move the box's slot in the score at either widt
   assert.ok(folded?.delay !== undefined)
   assert.equal(folded.delay, MORPH.phone.travel, "the phone still closes after its 102 of travel, with no label segment to wait for")
   assert.equal(folded.fill, "backwards")
+})
+
+test("both travel flights hold the frame they fly from, so neither control takes the unfolded spot before its turn, at either width", () => {
+  for (const desktop of [true, false]) {
+    const width = desktop ? "desktop" : "phone"
+    const ui = harness({ desktop })
+    ui.shape.sync()
+    ui.input.value = "你"
+    ui.shape.sync()
+    for (const [name, control] of [
+      ["the image control", ui.attach],
+      ["the send control", ui.send],
+    ] as const) {
+      const opening = control.flights[0]?.options
+      assert.equal(opening?.fill, "backwards", `${name} paints the spot it rested in on the ${width} while the box grows under it`)
+      assert.ok(opening?.delay !== undefined && opening.delay > 0, "and the box segment is a real delay: the travel has not started")
+    }
+    ui.input.value = ""
+    ui.shape.sync()
+    for (const control of [ui.attach, ui.send]) {
+      assert.equal(control.flights[1]?.options.fill, "backwards", `folding back holds the unfolded frame on the ${width} while the controls travel home`)
+    }
+  }
 })
 
 test("the desktop score runs 70 + 128 + 122 = 320ms in one order", () => {
@@ -280,14 +303,14 @@ test("a phone under the desktop breakpoint flies the two segments it has, on the
   assert.equal(ui.shape.sync(), true)
   assert.deepEqual(ui.form.classList.contains("is-expanded"), true)
   assert.deepEqual(ui.box.flights[0]?.options, { duration: 56, easing: "ease", delay: 0, fill: "backwards" }, "the phone's box token is 56, not the desktop's 70")
-  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "ease", delay: 56 }, "the controls travel on the phone's 102 once the box has made room")
-  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "ease", delay: 56 })
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "ease", delay: 56, fill: "backwards" }, "the controls travel on the phone's 102 once the box has made room")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "ease", delay: 56, fill: "backwards" })
   const opening = ui.attach.flights[0]?.options
   assert.ok(opening?.delay !== undefined)
   assert.equal(opening.delay + opening.duration, 158, "the phone's two segments total 158ms, with no label segment to wait for")
   ui.input.value = ""
   assert.equal(ui.shape.sync(), true)
-  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "ease", delay: 0 })
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "ease", delay: 0, fill: "backwards" })
   assert.deepEqual(ui.box.flights[1]?.options, { duration: 56, easing: "ease", delay: 102, fill: "backwards" }, "the phone has no label segment, so the box closes at 102 and the score ends at 158")
   const closing = ui.box.flights[1]?.options
   assert.ok(closing?.delay !== undefined)
@@ -390,7 +413,7 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     assert.deepEqual(calls, [false, true])
     assert.equal(flights.length, 3, "the mount's desktop gate is the 901px media query, and it is open here")
     assert.deepEqual(flights[0]?.options, { duration: 70, easing: "ease", delay: 0, fill: "backwards" }, "each segment reads its own --composer-morph-* token off the box, not --motion-base")
-    assert.deepEqual(flights[1]?.options, { duration: 128, easing: "ease", delay: 70 }, "the travel segment is the desk travel token and waits out the box segment")
+    assert.deepEqual(flights[1]?.options, { duration: 128, easing: "ease", delay: 70, fill: "backwards" }, "the travel segment is the desk travel token and waits out the box segment")
     assert.equal(watchers.length, 1, "the class watcher is installed")
     form.classList.remove("is-dragging")
     input.value = ""

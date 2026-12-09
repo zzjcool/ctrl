@@ -62,12 +62,12 @@ export function createComposerShape(deps) {
     fly(
       deps.attach,
       [{ transform: shift(before.attach, after.attach) }, { transform: "none" }],
-      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay },
+      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" },
     )
     fly(
       deps.send,
       [{ transform: shift(before.send, after.send) }, { transform: "none" }],
-      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay },
+      { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" },
     )
   }
 
