@@ -725,6 +725,21 @@
         <pre class="job-drawer-log is-mono" id="job-drawer-log"></pre>
       </section>
     </div>
+    <div class="focus-drawer" id="focus-drawer" hidden>
+      <div class="focus-drawer-backdrop" id="focus-drawer-backdrop"></div>
+      <section class="focus-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="focus-drawer-title">
+        <header class="focus-drawer-head">
+          <h2 class="focus-drawer-title is-mono" id="focus-drawer-title">focus</h2>
+          <span class="focus-drawer-badge" id="focus-drawer-badge"></span>
+          <button class="icon-btn focus-drawer-close" id="focus-drawer-close" type="button" aria-label="关闭">
+            <span class="icon" data-icon="x" aria-hidden="true"></span>
+          </button>
+        </header>
+        <p class="focus-drawer-text" id="focus-drawer-text"></p>
+        <div class="focus-drawer-body" id="focus-drawer-body"></div>
+        <p class="focus-drawer-note" id="focus-drawer-note" hidden></p>
+      </section>
+    </div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
