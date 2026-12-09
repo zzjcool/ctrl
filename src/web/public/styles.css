@@ -113,16 +113,16 @@
   --fg: #1B1922;
   --fg-body: #2C2935;
   --fg-dim: #565268;
-  --fg-muted: #6F6981;
-  --fg-mute: #6F6981;
-  --fg-faint: #767087;
+  --fg-muted: #635E73;
+  --fg-mute: #635E73;
+  --fg-faint: #6B657A;
   --line: #EAE5DC;
   --line-strong: #DAD2C7;
   --stroke-control: #625C74;
   --stroke-control-disabled: #8F89A0;
   --ok: #565268;
   --fail: #000000;
-  --warn: #6F6981;
+  --warn: #635E73;
   --code-bg: #F6F1E8;
   --accent: #CC4929;
   --accent-soft: rgba(204, 73, 41, 0.12);
@@ -163,9 +163,9 @@
     --fg: #FAF6F4;
     --fg-body: #EDE6E3;
     --fg-dim: #C4B9B8;
-    --fg-muted: #A2979A;
-    --fg-mute: #A2979A;
-    --fg-faint: #8A8184;
+    --fg-muted: #A99EA1;
+    --fg-mute: #A99EA1;
+    --fg-faint: #9C9496;
     --line: #332E30;
     --line-strong: #453F41;
     --stroke-control: #C4B9B8;
@@ -174,7 +174,7 @@
     --ok-line: #453F41;
     --fail: #ffffff;
     --fail-line: #453F41;
-    --warn: #A2979A;
+    --warn: #A99EA1;
     --code-bg: #2C2529;
     --accent: #F2734F;
     --accent-soft: rgba(242, 115, 79, 0.16);
@@ -206,9 +206,9 @@
   --fg: #FAF6F4;
   --fg-body: #EDE6E3;
   --fg-dim: #C4B9B8;
-  --fg-muted: #A2979A;
-  --fg-mute: #A2979A;
-  --fg-faint: #8A8184;
+  --fg-muted: #A99EA1;
+  --fg-mute: #A99EA1;
+  --fg-faint: #9C9496;
   --line: #332E30;
   --line-strong: #453F41;
   --stroke-control: #C4B9B8;
@@ -217,7 +217,7 @@
   --ok-line: #453F41;
   --fail: #ffffff;
   --fail-line: #453F41;
-  --warn: #A2979A;
+  --warn: #A99EA1;
   --code-bg: #2C2529;
   --accent: #F2734F;
   --accent-soft: rgba(242, 115, 79, 0.16);
@@ -2150,8 +2150,14 @@ body {
 }
 
 .focus-job-id {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
   font-size: var(--text-micro);
   color: var(--accent);
+  cursor: pointer;
 }
 
 .focus-job-state {
@@ -2217,6 +2223,9 @@ body {
 }
 
 .worker-stop {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
@@ -3395,6 +3404,17 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     display: inline-flex;
   }
 
+  .panel-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -7px -8px;
+  }
+
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
   .aside {
     position: fixed;
     top: 0;
@@ -3901,7 +3921,12 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .btn-send-label {
-    display: none;
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .run-panel {
@@ -4205,6 +4230,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .job-id.is-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-style: dotted;

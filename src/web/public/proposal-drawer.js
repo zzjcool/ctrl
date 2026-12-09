@@ -290,6 +290,8 @@ function proposalViewSelected(view) {
   if (els.proposalDrawer) els.proposalDrawer.classList.toggle("is-timeline", timeline)
   if (els.proposalViewDetail) els.proposalViewDetail.setAttribute("aria-selected", timeline ? "false" : "true")
   if (els.proposalViewTimeline) els.proposalViewTimeline.setAttribute("aria-selected", timeline ? "true" : "false")
+  if (els.proposalViewDetail) els.proposalViewDetail.tabIndex = timeline ? -1 : 0
+  if (els.proposalViewTimeline) els.proposalViewTimeline.tabIndex = timeline ? 0 : -1
   if (els.proposalTimeline) els.proposalTimeline.hidden = !timeline
   if (els.proposalBody) els.proposalBody.hidden = timeline
 }

@@ -5,6 +5,7 @@ import { createOverlay, escapeTaken, overlayDepth, topOverlay } from "../../src/
 class FakeNode {
   hidden = false
   focused = 0
+  inside: FakeNode | null = null
   readonly listeners = new Map<string, Array<() => void>>()
 
   addEventListener(type: string, handler: () => void): void {
@@ -28,6 +29,10 @@ class FakeNode {
   focus(): void {
     this.focused += 1
   }
+
+  contains(node: FakeNode): boolean {
+    return this.inside === node
+  }
 }
 
 interface FakeEvent {
@@ -42,6 +47,11 @@ type KeyHandler = (event: FakeEvent) => void
 class FakeDocument {
   activeElement: FakeNode | null = null
   readonly keys: Array<{ handler: KeyHandler; capture: boolean }> = []
+  readonly bySelector = new Map<string, FakeNode>()
+
+  querySelector(selector: string): FakeNode | null {
+    return this.bySelector.get(selector) ?? null
+  }
 
   addEventListener(type: string, handler: unknown, capture?: boolean): void {
     if (type !== "keydown") return
@@ -113,6 +123,42 @@ test("open shows the surface and close hides it again", () => {
   assert.equal(overlay.isOpen(), false)
   assert.equal(overlayDepth(), 0)
   assert.equal(overlay.close(), false, "closing twice is a no-op")
+})
+
+test("initialFocus moves the opening focus inside the surface instead of the shell", () => {
+  const doc = new FakeDocument()
+  const surface = new FakeNode()
+  const query = new FakeNode()
+  const overlay = createOverlay({ surface, doc, initialFocus: query })
+  overlay.open()
+  assert.equal(query.focused, 1, "the declared first stop takes the focus")
+  assert.equal(surface.focused, 0, "the shell does not steal it back")
+  overlay.destroy()
+})
+
+test("initialFocus accepts a selector the document resolves", () => {
+  const doc = new FakeDocument()
+  const surface = new FakeNode()
+  const query = new FakeNode()
+  doc.bySelector.set("#drawer-query", query)
+  const overlay = createOverlay({ surface, doc, initialFocus: "#drawer-query" })
+  overlay.open()
+  assert.equal(query.focused, 1)
+  assert.equal(surface.focused, 0)
+  overlay.destroy()
+})
+
+test("an open overlay leaves focus alone when it is already inside the surface", () => {
+  const doc = new FakeDocument()
+  const surface = new FakeNode()
+  const resident = new FakeNode()
+  surface.inside = resident
+  doc.activeElement = resident
+  const overlay = createOverlay({ surface, doc })
+  overlay.open()
+  assert.equal(surface.focused, 0, "focus that already landed inside is not yanked to the shell")
+  assert.equal(resident.focused, 0)
+  overlay.destroy()
 })
 
 test("escape closes only the topmost overlay", () => {

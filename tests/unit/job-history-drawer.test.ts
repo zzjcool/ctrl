@@ -142,6 +142,8 @@ test("pressing the toggle reveals one row per ended job, each carrying its job i
     cells.map((cell) => cell.className),
     ["recent-job-id", "recent-job-state", "recent-job-task", "recent-job-time"],
   )
+  assert.equal(cells[0]?.tagName, "BUTTON", "the id segment is a real button, reachable by keyboard")
+  assert.equal((cells[0] as unknown as { type?: string }).type, "button")
   assert.equal(cells[1].textContent, "failed 1", "the state cell names the failure")
   assert.match(String(cells[2].textContent), /任务/)
   assert.equal(String(cells[3].textContent).length > 0, true, "the row says when the job ended")

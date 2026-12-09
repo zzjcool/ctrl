@@ -7,6 +7,7 @@
 }
 
 .memory-head .memory-history {
+  position: relative;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -16,6 +17,19 @@
   font-size: var(--text-micro);
   line-height: 1.7;
   cursor: pointer;
+}
+
+.memory-op-rollback {
+  position: relative;
+}
+
+.memory-head .memory-history::after,
+.memory-op-rollback::after,
+.memory-head .memory-pin::after,
+.memory-head .memory-del::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
 }
 
 .memory-history:hover {
@@ -193,6 +207,7 @@
 
 .memory-head .memory-pin,
 .memory-head .memory-del {
+  position: relative;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);

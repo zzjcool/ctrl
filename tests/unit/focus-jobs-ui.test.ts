@@ -174,8 +174,23 @@ test("a focus card with a job says 1 个 job and expands into a clickable job ro
     ["focus-job-id is-mono", "focus-job-state", "focus-job-task"],
   )
   assert.equal(row.children[0]?.className, "focus-job-id is-mono")
+  assert.equal(row.children[0]?.tagName, "BUTTON", "the job id segment is a real button, reachable by keyboard")
+  assert.equal(row.children[0]?.type, "button")
   assert.equal(row.children[1]?.textContent, "exited")
   assert.equal(row.children[2]?.textContent, "did the work")
+})
+
+test("a focus row is tabbable, and a title that repeats the first line draws only once", () => {
+  const sandbox = focusCardSandbox()
+  const dup = sandbox.focusItemEl({ id: "foc-dup-title", text: "同一句话\n第二行正文", title: "同一句话", state: "open", jobs: [] })
+  assert.equal((dup as unknown as { tabIndex?: number }).tabIndex, 0, "the row joins the tab order the keyboard activation listens on")
+  assert.equal(dup.find((node) => node.className === "focus-title"), undefined, "the repeated line is not painted twice")
+  const body = dup.find((node) => node.className === "focus-text")
+  assert.ok(body !== undefined)
+  const distinct = sandbox.focusItemEl({ id: "foc-distinct-title", text: "正文第一行\n第二行", title: "别的标题", state: "open", jobs: [] })
+  const title = distinct.find((node) => node.className === "focus-title")
+  assert.ok(title !== undefined, "a title that says something new still draws")
+  assert.equal(title.textContent, "别的标题")
 })
 
 test("a focus card without jobs renders no counter and no clickable rows", () => {

@@ -103,6 +103,16 @@ function hideSurface(options, doc, memo) {
   if (scrim) scrim.hidden = true
 }
 
+function containsNode(root, node) {
+  return Boolean(root && node && typeof root.contains === "function" && root.contains(node))
+}
+
+function focusTarget(options, doc) {
+  const wanted = resolve(options.initialFocus, doc)
+  if (typeof wanted === "string") return doc && typeof doc.querySelector === "function" ? doc.querySelector(wanted) : null
+  return wanted
+}
+
 function showSurface(options, doc, memo) {
   const surface = resolve(options.surface, doc)
   if (!surface) return null
@@ -112,7 +122,9 @@ function showSurface(options, doc, memo) {
     memo.scrim.hidden = false
     if (typeof memo.scrim.addEventListener === "function") memo.scrim.addEventListener("click", memo.onScrimClick)
   }
-  if (typeof surface.focus === "function") surface.focus()
+  const wanted = focusTarget(options, doc)
+  if (wanted && typeof wanted.focus === "function") wanted.focus()
+  else if (!containsNode(surface, activeIn(doc)) && typeof surface.focus === "function") surface.focus()
   return surface
 }
 

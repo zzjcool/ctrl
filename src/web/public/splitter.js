@@ -197,12 +197,20 @@ function writeVar(ctx, kind) {
   }
 }
 
+function syncHandle(ctx, handle) {
+  const kind = handle.getAttribute(HANDLE_ATTR)
+  handle.hidden = !wide(ctx) || !shows(ctx, kind)
+  if (typeof handle.setAttribute !== "function" || trackOf(kind) === null) return
+  const [low, high] = trackOf(kind).bounds
+  const width = ctx.widths[kind] ?? currentWidth(ctx, kind) ?? trackOf(kind).defaultPx
+  handle.setAttribute("aria-valuemin", String(low))
+  handle.setAttribute("aria-valuemax", String(high))
+  handle.setAttribute("aria-valuenow", String(clampWidth(kind, width)))
+}
+
 function sync(ctx) {
   for (const kind of trackIds()) writeVar(ctx, kind)
-  for (const handle of ctx.handles) {
-    const kind = handle.getAttribute(HANDLE_ATTR)
-    handle.hidden = !wide(ctx) || !shows(ctx, kind)
-  }
+  for (const handle of ctx.handles) syncHandle(ctx, handle)
 }
 
 function apply(ctx, kind, width) {

@@ -76,6 +76,7 @@ interface FakeNode {
   handlers: Map<string, Handler[]>
   querySelector: (selector: string) => FakeNode | null
   getAttribute: (name: string) => string | null
+  setAttribute: (name: string, value: string) => void
   addEventListener: (type: string, handler: Handler) => void
   removeEventListener: (type: string, handler: Handler) => void
   setPointerCapture: (id: number) => void
@@ -127,6 +128,9 @@ function makeNode(defaults: Record<string, string> = {}, classes: string[] = [])
     handlers,
     querySelector: () => null,
     getAttribute: (name) => attributes.get(name) ?? null,
+    setAttribute: (name, value) => {
+      attributes.set(name, String(value))
+    },
     addEventListener: (type, handler) => {
       const list = handlers.get(type) ?? []
       list.push(handler)
@@ -425,6 +429,22 @@ test("the keyboard steps 16px, Shift steps 64px, and both stop at the bounds", (
     session.rail.fire("keydown", { key: "Enter" })
     assert.equal(session.root.style.inline.get("--rail"), "356px", "any other key leaves the width alone")
     assert.deepEqual(session.writes.at(-1), { kind: "set", key: "ctrl-rail-w", value: "356" })
+    assert.equal(session.rail.getAttribute("aria-valuemin"), "240")
+    assert.equal(session.rail.getAttribute("aria-valuemax"), "420")
+    assert.equal(session.rail.getAttribute("aria-valuenow"), "356", "the separator speaks the width the keyboard just set")
+  } finally {
+    session.close()
+  }
+})
+
+test("mount syncs each separator's aria values to its track bounds and stored width", () => {
+  const session = open({ storage: { "ctrl-rail-w": "400" }, work: true })
+  try {
+    assert.equal(session.rail.getAttribute("aria-valuenow"), "400")
+    assert.equal(session.work.getAttribute("aria-valuemin"), "320")
+    assert.equal(session.work.getAttribute("aria-valuemax"), "640")
+    assert.equal(session.work.getAttribute("aria-valuenow"), "440", "an unstopped track reports the width the stylesheet paints")
+    assert.equal(session.pane.getAttribute("aria-valuenow"), "560")
   } finally {
     session.close()
   }

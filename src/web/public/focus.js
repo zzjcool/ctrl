@@ -179,7 +179,8 @@ function focusJobsEl(item) {
   for (const job of jobs) {
     const row = el("li", "focus-job-row")
     row.dataset.jobId = job.id
-    const idEl = el("span", "focus-job-id is-mono", shortJobId(job.id))
+    const idEl = el("button", "focus-job-id is-mono", shortJobId(job.id))
+    idEl.type = "button"
     idEl.title = job.id
     row.append(idEl, el("span", "focus-job-state", job.state), el("span", "focus-job-task", shortTask(job.task)))
     list.appendChild(row)
@@ -207,6 +208,7 @@ function focusItemEl(item, depth) {
   row.dataset.id = item.id
   row.dataset.state = item.state
   row.dataset.chainDepth = String(level)
+  row.tabIndex = 0
   row.title = finished ? `${FOCUS_FINISHED[item.state]} · 点开看详情` : "点开看详情"
   if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
   const dot = el("span", "focus-dot")
@@ -214,7 +216,8 @@ function focusItemEl(item, depth) {
   const text = el("span", "focus-text", item.text)
   text.title = item.text
   const body = el("div", "focus-body")
-  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
+  const firstLine = String(item.text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
+  const name = typeof item.title === "string" && item.title !== "" && item.title !== firstLine ? el("span", "focus-title", item.title) : null
   if (name !== null) body.append(name)
   body.append(text)
   const running = item.state === "doing"
