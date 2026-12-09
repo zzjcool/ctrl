@@ -37,6 +37,7 @@ interface FakeNode {
   className: string
   dataset: Record<string, string>
   textContent: string
+  title: string
   children: FakeNode[]
   parent: FakeNode | null
   fragment: boolean
@@ -55,6 +56,7 @@ function fake(tag: string): FakeNode {
     className: "",
     dataset: {} as Record<string, string>,
     textContent: "",
+    title: "",
     children: [] as FakeNode[],
     parent: null as FakeNode | null,
     fragment: false,
@@ -125,7 +127,7 @@ type Row = {
   callIds?: string[]
 }
 
-type Entry = { text: string; record: Row; sep: FakeNode | null; timer: number }
+type Entry = { text: string; record: Row; sep: FakeNode | null; timer: number; unconfirmed: boolean }
 
 type Event = { seq?: number; type?: string; data?: { text?: string } }
 
@@ -213,7 +215,7 @@ function ui(): Ui {
     functionSource("claimOptimisticUser"),
     functionSource("appendEvents"),
     functionSource("pillRowCount"),
-    `${arrivalSource}\nconst partialHold = { text: () => "" }\nreturn { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }`,
+    `${functionSource("markUnconfirmedUser")}\n${arrivalSource}\nconst partialHold = { text: () => "" }\nreturn { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }`,
   ].join("\n\n")
   const build = new Function(
     "state",
@@ -380,14 +382,44 @@ test("the optimistic row lands where the answer will land, never under the runni
   assert.equal(page.pillRowCount(), 0, "an unconfirmed row is not one of the N new messages the pill counts")
 })
 
-test("a send that never comes back leaves the timeline instead of staying forever", () => {
+test("a send that never comes back stays on screen as unconfirmed instead of vanishing", () => {
   const page = ui()
   page.insert("发丢了")
   page.elapse(60_000)
 
-  assert.deepEqual(page.classes(), [], "nothing redraws the timeline wholesale, so the optimistic row has to remove itself")
+  assert.deepEqual(
+    page.classes(),
+    ["sep", "row row-user row-optimistic"],
+    "nothing redraws the timeline wholesale, so a timeout may not take the line away without a word",
+  )
+  assert.equal(page.node.children[1]?.dataset.unconfirmed, "true", "the row carries the state a later pass reads")
+  assert.match(page.node.children[1]?.title ?? "", /未确认/, "the row says what happened when the reader stops on it")
+  assert.equal(page.queued(), 1, "the entry stays queued so a late copy can still take the row over")
+  assert.equal(page.state.rows.length, 1)
+})
+
+test("a late copy clears the unconfirmed mark instead of leaving a second row", () => {
+  const page = ui()
+  page.insert("迟到的确认")
+  page.elapse(60_000)
+  page.append([{ seq: 42, type: "user_message", data: { text: "迟到的确认" } }])
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user"], "the server copy takes the stale row's place")
+  assert.equal(page.node.children[1]?.dataset.unconfirmed, undefined, "a confirmed row carries no unconfirmed state")
   assert.equal(page.queued(), 0)
-  assert.equal(page.state.rows.length, 0)
+  assert.equal(page.state.rows.length, 1)
+})
+
+test("a stale row leaves once the log proves its copy never came", () => {
+  const page = ui()
+  page.insert("发丢了")
+  page.elapse(60_000)
+  page.append([{ seq: 41, type: "user_message", data: { text: "后来这条" } }])
+
+  assert.deepEqual(page.classes(), ["sep", "row row-user"], "a confirmed row behind it means the log moved past it, so the stale line goes")
+  assert.equal(page.node.children[1]?.dataset.seq, "41")
+  assert.equal(page.queued(), 0)
+  assert.equal(page.state.rows.length, 1)
 })
 
 test("a rolled back send takes its row with it and keeps the queue clean", () => {
@@ -417,9 +449,9 @@ test("a copy that arrives after the drawn row is gone is still appended once", (
 
 test("dropping an unconfirmed row keeps the day header that still heads the rows after it", () => {
   const page = ui()
-  page.insert("孤零零")
+  const entry = page.insert("孤零零")
   page.append([{ seq: 31, type: "assistant_message", data: { text: "在" } }])
-  page.elapse(60_000)
+  assert.equal(page.drop(entry), true)
 
   assert.deepEqual(page.classes(), ["sep", "row row-user"], "the header belongs to the day, not to the row that happened to open it")
   assert.equal(page.state.rows.length, 1)
