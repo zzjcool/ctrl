@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { checkArgs } from "../../src/engine/arg-check.ts"
+import { createSession, runAgent } from "../../src/engine/durable.ts"
+import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { executeTool } from "../../src/engine/tools.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
@@ -137,6 +139,47 @@ test("codemode reports an argument violation as itself, never as a truncated res
   assert.match(result.output, /argument check: unknown key "file" \(allowed: path\)/)
   assert.match(result.output, /argument check: missing required "path"/)
   assert.doesNotMatch(result.output, /truncated/)
+})
+
+test("argument warnings reach the model on the direct tool path", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-arg-visible-"))
+  try {
+    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+    const requests: LlmCompleteRequest[] = []
+    const replies: LlmResponse[] = [
+      {
+        text: "",
+        toolCalls: [{ callId: "c1", name: "lookup", args: { path: "a.txt", colour: "red" } }],
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+        finishReason: "tool_calls",
+      },
+      { text: "done", toolCalls: [], usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 }, finishReason: "stop" },
+    ]
+    const llm = {
+      model: "fake-model",
+      async complete(request: LlmCompleteRequest): Promise<LlmResponse> {
+        requests.push(request)
+        return replies[Math.min(requests.length - 1, replies.length - 1)] as LlmResponse
+      },
+    }
+    const spec: ToolSpec = {
+      name: "lookup",
+      description: "reads a file",
+      parameters: tool as Record<string, unknown>,
+      async execute(): Promise<{ ok: boolean; output: string }> {
+        return { ok: true, output: "read a.txt" }
+      },
+    }
+    await runAgent({ sessionId: "main", input: "go", session, llm, tools: [spec], cwd: "/w" })
+    assert.equal(requests.length, 2)
+    const second = requests[1]?.messages.find((message) => message.role === "tool")
+    assert.match(typeof second?.content === "string" ? second.content : "", /warning: argument check: unknown key "colour" \(allowed: path, limit, mode, deep\)/)
+    const logged = session.events().find((event) => event.type === "tool_result")
+    assert.equal(logged?.type, "tool_result")
+    assert.match(logged.type === "tool_result" ? logged.data.output : "", /warning: argument check:/)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 function fakeGate(): SelfEditGate {

@@ -1,20 +1,24 @@
 import { api, toast, messageOf } from "./api.js"
-import { numberOf } from "./time-format.js"
+import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
 import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
-import { scrollToBottom } from "./scroll.js"
-
-let appendEvents = () => {}
-
-let prependEvents = () => {}
-
-let updateLoadEarlier = () => {}
+import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, updateJumpPill } from "./scroll.js"
+import { el, setBusy } from "./web-utils.js"
+import { attachmentBytes, splitImageMarkers } from "./images.js"
+import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
+import { renderProse } from "./prose.js"
+import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
+import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
+import { landingArrivals, proseArrive } from "./arrival.js"
+import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 
 let updateHead = () => {}
 
 let showProblem = () => {}
 
 let clearProblem = () => {}
+
+let revealTimelineStatus = () => {}
 
 async function loadTail({ scroll = true } = {}) {
   try {
@@ -54,8 +58,260 @@ async function loadEarlier() {
   }
 }
 
+export function separator(date, day) {
+  const box = el("div", "sep")
+  box.dataset.sep = day
+  box.appendChild(el("span", "sep-label", dayLabel(date)))
+  box.appendChild(el("span", "sep-rule", ""))
+  return box
+}
+
+export function userLine(body, prose) {
+  const line = el("p", "user-text")
+  line.appendChild(el("span", "user-mark", "›"))
+  appendTextWithJobLinks(line, prose)
+  body.appendChild(line)
+}
+
+export function paintMessage(body, text, paintText) {
+  const parsed = splitImageMarkers(text)
+  if (parsed.text) paintText(body, parsed.text)
+  if (parsed.images.length > 0) {
+    const strip = el("div", "user-images")
+    for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file)))
+    body.appendChild(strip)
+  }
+  return Boolean(parsed.text) || parsed.images.length > 0
+}
+
+export function buildRow(event) {
+  const callIds = []
+  const date = toDate(event.ts) || new Date()
+  const type = String(event.type || "")
+  const data = event.data && typeof event.data === "object" ? event.data : {}
+
+  const row = el("div", "row")
+  row.dataset.type = type
+  const time = document.createElement("time")
+  time.className = "row-time"
+  time.dateTime = date.toISOString()
+  time.textContent = timeLabel(date)
+  const body = el("div", "row-body")
+  row.append(body, time)
+
+  switch (type) {
+    case "user_message": {
+      if (data.kind === "job") return null
+      const text = String(data.text ?? "")
+      if (!text.trim()) return null
+      if (text.startsWith("[ctrl]")) {
+        row.classList.add("row-system")
+        const line = el("p", "system-text")
+        line.appendChild(el("span", "system-mark"))
+        appendTextWithJobLinks(line, text.slice(6).trim())
+        body.appendChild(line)
+        break
+      }
+      row.classList.add("row-user")
+      if (!paintMessage(body, text, userLine)) return null
+      break
+    }
+    case "assistant_message": {
+      const text = String(data.text ?? "")
+      const raw = typeof data.thinking === "string" ? data.thinking : ""
+      const thinking = raw.trim() === "" ? "" : raw
+      const live = state.thinkingEl
+      const liveAt = live && typeof live.turnKey === "string" ? Date.parse(live.turnKey) : Number.NaN
+      const at = toDate(event.ts)
+      const liveOwns = live !== null && (!Number.isFinite(liveAt) || (at !== null && at.getTime() >= liveAt))
+      if (!text.trim() && (thinking === "" || (liveOwns && Number.isFinite(liveAt)))) return null
+      row.classList.add("row-agent")
+      paintMessage(body, text, renderProse)
+      if (thinking !== "" && !liveOwns) {
+        body.insertBefore(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block, body.firstElementChild ?? null)
+      }
+      break
+    }
+    case "tool_call": {
+      const callId = String(data.callId ?? "")
+      const existing = callId ? state.tools.get(callId) : null
+      if (existing) {
+        callInto(existing, data, event.ts)
+        return null
+      }
+      const card = createCardFor(data.name)
+      callInto(card, data, event.ts)
+      if (callId) {
+        state.tools.set(callId, card)
+        callIds.push(callId)
+      }
+      row.classList.add("row-tool")
+      body.appendChild(card.root)
+      break
+    }
+    case "tool_result": {
+      const callId = String(data.callId ?? "")
+      const existing = callId ? state.tools.get(callId) : null
+      if (existing) {
+        resultInto(existing, data, event.ts)
+        return null
+      }
+      const card = createCardFor(data.name)
+      if (callId) {
+        state.tools.set(callId, card)
+        callIds.push(callId)
+      }
+      resultInto(card, data, event.ts)
+      row.classList.add("row-tool")
+      body.appendChild(card.root)
+      break
+    }
+    case "error": {
+      row.classList.add("row-error")
+      if (data.fatal === true) row.classList.add("is-fatal")
+      const line = el("div", "err-line")
+      line.appendChild(el("span", "err-mark", data.fatal === true ? "!" : "⚠"))
+      line.appendChild(el("span", "err-text", String(data.message ?? "")))
+      body.appendChild(line)
+      break
+    }
+    case "compaction": {
+      row.classList.add("row-note")
+      const kept = numberOf(data.firstKeptSeq)
+      const line = el("div", "note-line", kept === null ? "上下文已压缩" : `上下文已压缩 · 保留自 seq ${kept}`)
+      if (typeof data.summary === "string" && data.summary) line.title = data.summary
+      body.appendChild(line)
+      break
+    }
+    default:
+      return null
+  }
+
+  return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
+}
+
+export function recordOf(event) {
+  if (!event || typeof event !== "object") return null
+  const seq = numberOf(event.seq)
+  if (seq === null || state.seen.has(seq)) return null
+  state.seen.add(seq)
+  try {
+    return buildRow(event)
+  } catch {
+    return null
+  }
+}
+
+export function noteCursors(events) {
+  for (const event of events) {
+    if (!event || typeof event !== "object") continue
+    const seq = numberOf(event.seq)
+    if (seq !== null) {
+      state.since = Math.max(state.since, seq + 1)
+      if (state.oldest === null || seq < state.oldest) state.oldest = seq
+    }
+    if (typeof event.ts === "string" && event.ts) {
+      const incoming = toDate(event.ts)
+      const current = toDate(state.lastActivity)
+      if (incoming && (!current || incoming.getTime() > current.getTime())) state.lastActivity = event.ts
+    }
+  }
+  if (state.oldest !== null) state.eventCount = Math.max(state.eventCount, state.since)
+}
+
+export function appendEvents(events, options) {
+  const records = []
+  for (const event of events) {
+    const record = recordOf(event)
+    if (!record) continue
+    if (claimOptimisticUser(event, record)) continue
+    records.push(record)
+  }
+  noteCursors(events)
+  if (!records.length) return
+  const streamed = Boolean(state.partialEl)
+  const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
+  if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
+  const fragment = document.createDocumentFragment()
+  let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
+  for (const record of records) {
+    if (record.day !== prevDay) fragment.appendChild(separator(record.date, record.day))
+    fragment.appendChild(record.el)
+    prevDay = record.day
+  }
+  els.rows.appendChild(fragment)
+  for (const record of records) state.rows.push(record)
+  if (options && options.arrive === true) proseArrive(landingArrivals(records, streamed))
+  invalidatePillAnchor()
+  if (!state.stickToBottom) {
+    state.pendingNewCount += records.length
+    updateJumpPill()
+  }
+  scheduleTaskMeasure()
+  scheduleStickToBottom()
+}
+
+export function prependEvents(events) {
+  const records = []
+  for (const event of events) {
+    const record = recordOf(event)
+    if (record) records.push(record)
+  }
+  noteCursors(events)
+  if (!records.length) return
+
+  const fragment = document.createDocumentFragment()
+  let prevDay = null
+  for (const record of records) {
+    if (record.day !== prevDay) fragment.appendChild(separator(record.date, record.day))
+    fragment.appendChild(record.el)
+    prevDay = record.day
+  }
+  const first = state.rows.length ? state.rows[0] : null
+  if (first && prevDay !== first.day) fragment.appendChild(separator(first.date, first.day))
+  while (els.rows.firstElementChild && els.rows.firstElementChild.classList.contains("sep")) {
+    els.rows.firstElementChild.remove()
+  }
+  els.rows.insertBefore(fragment, els.rows.firstElementChild)
+  state.rows = records.concat(state.rows)
+  invalidatePillAnchor()
+  scheduleTaskMeasure()
+  scheduleStickToBottom()
+}
+
+export function updateLoadEarlier() {
+  const more = state.loaded && state.oldest !== null && state.oldest > 0 && !state.exhausted
+  els.loadWrap.hidden = !more
+  setBusy(els.loadBtn, state.loadingEarlier)
+  els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
+}
+
+export function trimTimeline(limit = TIMELINE_WINDOW) {
+  const outcome = pruneTimeline(state, limit)
+  if (!outcome.removed.length) return outcome
+  for (const record of outcome.removed) {
+    const node = record && record.el
+    if (node && node.parentNode) node.remove()
+  }
+  while (els.rows.firstElementChild && els.rows.firstElementChild.classList.contains("sep")) {
+    els.rows.firstElementChild.remove()
+  }
+  const first = state.rows[0]
+  if (first && first.date instanceof Date) els.rows.insertBefore(separator(first.date, first.day), els.rows.firstElementChild)
+  invalidatePillAnchor()
+  updateLoadEarlier()
+  return outcome
+}
+
+export function revealTimeline() {
+  if (!els.timeline) return
+  revealTimelineStatus()
+}
+
 export { loadTail, loadEarlier }
 
-export function wireTimeline(deps) {
-  ({ appendEvents, prependEvents, updateLoadEarlier, updateHead, showProblem, clearProblem } = deps)
+const nothing = () => {}
+
+export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing, clearProblem: c = nothing, revealStatus: r = nothing }) {
+  updateHead = h; showProblem = p; clearProblem = c; revealTimelineStatus = r
 }

@@ -94,26 +94,58 @@ export function mediaPath(agentHome: string, name: string): string | undefined {
   return path.dirname(target) === directory ? target : undefined
 }
 
-export function readImagePart(file: string): LlmContentPart | undefined {
+export type ImageReadFailure = "missing" | "denied" | "not-an-image" | "empty" | "too-large" | "unreadable"
+
+export type ImagePartRead = { ok: true; part: LlmContentPart } | { ok: false; reason: ImageReadFailure }
+
+const IMAGE_ERRNO_REASON: Record<string, ImageReadFailure> = {
+  ENOENT: "missing",
+  ENOTDIR: "missing",
+  ELOOP: "missing",
+  EACCES: "denied",
+  EPERM: "denied",
+}
+
+const IMAGE_FAILURE_MARKER: Record<ImageReadFailure, (file: string) => string> = {
+  missing: (file) => `[image missing: ${file}]`,
+  denied: (file) => `[image unreadable: ${file} (permission denied)]`,
+  "not-an-image": (file) => `[image not an image: ${file}]`,
+  empty: (file) => `[image empty: ${file}]`,
+  "too-large": (file) => `[image too large: ${file}]`,
+  unreadable: (file) => `[image unreadable: ${file}]`,
+}
+
+function imageReadFailure(error: unknown): ImageReadFailure {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined
+  return typeof code === "string" ? (IMAGE_ERRNO_REASON[code] ?? "unreadable") : "unreadable"
+}
+
+export function imageFailureMarker(reason: ImageReadFailure, file: string): string {
+  return IMAGE_FAILURE_MARKER[reason](file)
+}
+
+export function readImagePart(file: string): ImagePartRead {
   const mimeType = imageMimeType(file)
-  if (mimeType === undefined) return undefined
+  if (mimeType === undefined) return { ok: false, reason: "not-an-image" }
   let size: number
   try {
     const info = statSync(file)
-    if (!info.isFile()) return undefined
+    if (!info.isFile()) return { ok: false, reason: "not-an-image" }
     size = info.size
-  } catch {
-    return undefined
+  } catch (error) {
+    return { ok: false, reason: imageReadFailure(error) }
   }
-  if (size <= 0 || size > MAX_IMAGE_BYTES) return undefined
+  if (size === 0) return { ok: false, reason: "empty" }
+  if (size > MAX_IMAGE_BYTES) return { ok: false, reason: "too-large" }
   let data: Buffer
   try {
     data = readFileSync(file)
-  } catch {
-    return undefined
+  } catch (error) {
+    return { ok: false, reason: imageReadFailure(error) }
   }
-  if (data.byteLength <= 0 || data.byteLength > MAX_IMAGE_BYTES) return undefined
-  return { type: "image", mimeType, dataBase64: data.toString("base64") }
+  if (data.byteLength === 0) return { ok: false, reason: "empty" }
+  if (data.byteLength > MAX_IMAGE_BYTES) return { ok: false, reason: "too-large" }
+  return { ok: true, part: { type: "image", mimeType, dataBase64: data.toString("base64") } }
 }
 
 export function imageMarkerPaths(text: string): string[] {
@@ -131,9 +163,13 @@ export function expandImageText(text: string): string | LlmContentPart[] {
   const images: LlmContentPart[] = []
   const missing: string[] = []
   for (const file of paths) {
-    const part = path.isAbsolute(file) ? readImagePart(file) : undefined
-    if (part === undefined) missing.push(`[image missing: ${file}]`)
-    else images.push(part)
+    if (!path.isAbsolute(file)) {
+      missing.push(imageFailureMarker("missing", file))
+      continue
+    }
+    const read = readImagePart(file)
+    if (read.ok) images.push(read.part)
+    else missing.push(imageFailureMarker(read.reason, file))
   }
   const remainder = text
     .replace(IMAGE_MARKER, " ")

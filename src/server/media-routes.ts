@@ -4,6 +4,7 @@ import path from "node:path"
 import { mediaContentType, mediaDisposition } from "../media/files.ts"
 import { IMAGE_CACHE_CONTROL, mediaPath } from "../media/images.ts"
 import { sendText } from "./http.ts"
+import { sendErrno } from "./preview-routes.ts"
 
 export const MEDIA_PREFIX = "/media/"
 
@@ -52,8 +53,9 @@ export async function serveMedia(
   let isFile = false
   try {
     isFile = (await stat(target)).isFile()
-  } catch {
-    isFile = false
+  } catch (error) {
+    sendErrno(response, error)
+    return
   }
   if (!isFile) {
     sendText(response, 404, "not found")
@@ -62,8 +64,8 @@ export async function serveMedia(
   let body: Buffer
   try {
     body = await readFile(target)
-  } catch {
-    sendText(response, 404, "not found")
+  } catch (error) {
+    sendErrno(response, error)
     return
   }
   response.writeHead(200, {

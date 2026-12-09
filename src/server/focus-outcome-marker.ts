@@ -1,0 +1,1 @@
+export const FOCUS_OUTCOME_MARKER = "FOCUS_OUTCOME"

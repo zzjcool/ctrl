@@ -411,7 +411,8 @@ test("a worker task names the goal it belongs to only when there is one", () => 
     const parent = getFocus(db, "foc-goal")
     const withGoal = schedulerWorkerTask(kid, [], parent)
     assert.match(withGoal, /所属目标：目标：把父意图写进任务书/u)
-    assert.match(withGoal, /任务：子任务 foc-a/u)
+    assert.match(withGoal, /要做什么：做完/u)
+    assert.match(withGoal, /背景（[^\n]*）：\n子任务 foc-a/u)
     const alone = schedulerWorkerTask(kid, [])
     assert.equal(alone.includes("所属目标："), false, "a chain head adds no empty section")
   } finally {
@@ -597,6 +598,7 @@ function panel(): Panel {
     functionSource("readFocusIds"),
     functionSource("readFocusBlocked"),
     functionSource("readFocus"),
+    functionSource("readFocusTexts"),
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),

@@ -2,6 +2,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Marked } from "../web/public/vendor/marked/marked.esm.js"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import { errorMessage, isRecord } from "../shared/strings.ts"
 import { containedStrict } from "../util/path.ts"
 import { TOOL_SUMMARY } from "./summary.ts"
 
@@ -33,6 +34,7 @@ type PreviewRendererHost = {
 type DroppedUrl = {
   kind: "link" | "image"
   url: string
+  code: UrlRefusalCode
   reason: string
 }
 
@@ -44,7 +46,9 @@ const SAFE_URL_PREFIXES = ["http://", "https://"] as const
 
 const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$/
 
-const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
+
+const HTML_SRCSET_REF = /(?:^|\s)srcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
 
 const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
 
@@ -52,15 +56,35 @@ const QUIET_REF = /^(?:data|blob|mailto|tel):/i
 
 const HTTP_REF = /^https?:/i
 
-type UrlRefusalCode = "scheme" | "syntax" | "host"
+const SCHEME_SHAPE = /^[a-z][a-z0-9+.-]*:/i
+
+const PAGE_REF = /^(?:#|\/(?!\/))/i
+
+const HOST_RELATIVE_REF = /^\/\//
+
+const SCHEME_REASON = "only http and https are opened, so its markdown text is shown instead"
+
+const RELATIVE_REASON =
+  "a relative path has no base here: the page is fetched from /api/preview, so this path would land in /api/ " +
+  "and never reach its file; give an absolute http(s) URL or a /api/ path"
+
+const HOST_RELATIVE_REASON =
+  "a //host address borrows the panel's own scheme and points at another host, so write the https:// form instead"
+
+type UrlRefusalCode = "scheme" | "relative" | "syntax" | "host"
 
 type UrlRefusal = { code: UrlRefusalCode; reason: string }
 
 function checkUrl(url: string): { href: string } | UrlRefusal {
   const candidate = url.trim()
   const lower = candidate.toLowerCase()
+  if (PAGE_REF.test(candidate)) return { href: candidate }
   if (!SAFE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
-    return { code: "scheme", reason: "only http and https are opened, so its markdown text is shown instead" }
+    if (HOST_RELATIVE_REF.test(candidate)) {
+      return { code: "scheme", reason: HOST_RELATIVE_REASON }
+    }
+    if (!SCHEME_SHAPE.test(candidate)) return { code: "relative", reason: RELATIVE_REASON }
+    return { code: "scheme", reason: SCHEME_REASON }
   }
   let parsed: URL
   try {
@@ -79,14 +103,17 @@ function checkUrl(url: string): { href: string } | UrlRefusal {
   return { href: candidate }
 }
 
-function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
+function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[]; refs: string[] } {
   const dropped: DroppedUrl[] = []
+  const refs: string[] = []
   const parser = new Marked({
     gfm: true,
     breaks: true,
     renderer: {
       html(this: PreviewRendererHost, token: PreviewToken): string {
-        const text = escapeHtml(String(token.text ?? ""))
+        const raw = String(token.text ?? "")
+        refs.push(...htmlRefWarnings(raw))
+        const text = escapeHtml(raw)
         if (token.block !== true) return text
         return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
       },
@@ -94,7 +121,7 @@ function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
         const href = String(token.href ?? "")
         const checked = checkUrl(href)
         if ("reason" in checked) {
-          dropped.push({ kind: "link", url: href, reason: checked.reason })
+          dropped.push({ kind: "link", url: href, code: checked.code, reason: checked.reason })
           return escapeHtml(String(token.raw ?? ""))
         }
         const label = this.parser.parseInline(token.tokens ?? [])
@@ -104,42 +131,54 @@ function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
         const src = String(token.href ?? "")
         const checked = checkUrl(src)
         if ("reason" in checked) {
-          dropped.push({ kind: "image", url: src, reason: checked.reason })
+          dropped.push({ kind: "image", url: src, code: checked.code, reason: checked.reason })
           return escapeHtml(String(token.raw ?? ""))
         }
         return `<img src="${escapeHtml(checked.href)}" alt="${escapeHtml(String(token.text ?? ""))}">`
       },
     },
   })
-  return { html: String(parser.parse(text)).trim(), dropped }
+  return { html: String(parser.parse(text)).trim(), dropped, refs }
 }
 
 function warningsOf(dropped: DroppedUrl[]): string[] {
-  return dropped.map((entry) => `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`)
+  return dropped.map((entry) => {
+    if (entry.code === "relative") {
+      return `relative ${entry.kind} left as text: ${JSON.stringify(entry.url)} (${entry.reason})`
+    }
+    return `unsafe ${entry.kind} dropped: ${JSON.stringify(entry.url)} (${entry.reason})`
+  })
 }
 
 const HTML_REF_FAULT: Record<UrlRefusalCode, string> = {
   scheme: "it does not have the http:// or https:// form",
+  relative: "it is a relative path with no base to resolve against",
   syntax: "it is not a well-formed absolute URL",
   host: "no browser can resolve its host name",
+}
+
+function refWarnings(value: string): string[] {
+  const trimmed = value.trim()
+  if (trimmed === "" || QUIET_REF.test(trimmed)) return []
+  if (!ABSOLUTE_REF.test(trimmed)) return [unresolvedRef(trimmed)]
+  if (!HTTP_REF.test(trimmed)) return []
+  const checked = checkUrl(trimmed)
+  if (!("code" in checked)) return []
+  return [
+    `absolute html reference ${JSON.stringify(trimmed)} will not load: ${HTML_REF_FAULT[checked.code]}, ` +
+      "so fix the address or drop the reference",
+  ]
 }
 
 function htmlRefWarnings(html: string): string[] {
   const found: string[] = []
   for (const match of html.matchAll(HTML_REF)) {
-    const value = (match[1] ?? match[2] ?? "").trim()
-    if (value === "" || QUIET_REF.test(value)) continue
-    if (!ABSOLUTE_REF.test(value)) {
-      found.push(unresolvedRef(value))
-      continue
-    }
-    if (!HTTP_REF.test(value)) continue
-    const checked = checkUrl(value)
-    if ("code" in checked) {
-      found.push(
-        `absolute html reference ${JSON.stringify(value)} will not load: ${HTML_REF_FAULT[checked.code]}, ` +
-          "so fix the address or drop the reference",
-      )
+    found.push(...refWarnings(match[1] ?? match[2] ?? match[3] ?? ""))
+  }
+  for (const match of html.matchAll(HTML_SRCSET_REF)) {
+    const list = match[1] ?? match[2] ?? match[3] ?? ""
+    for (const candidate of list.split(",")) {
+      found.push(...refWarnings(candidate.trim().split(/\s+/)[0] ?? ""))
     }
   }
   return found
@@ -270,6 +309,21 @@ function markdownPage(title: string, body: string): string {
   ].join("\n")
 }
 
+function errnoOf(error: unknown): string {
+  return isRecord(error) && typeof error.code === "string" ? error.code : ""
+}
+
+export function pathProblem(raw: string, error: unknown): string {
+  const code = errnoOf(error)
+  if (code === "ENOENT") return `no such file: ${raw}`
+  if (code === "ENOTDIR") return `${JSON.stringify(raw)} runs through a path segment that is a file, not a directory`
+  if (code === "EACCES" || code === "EPERM") {
+    return `permission denied: ${JSON.stringify(raw)} exists but this process may not read it, so check the file's mode`
+  }
+  if (code === "ELOOP") return `${JSON.stringify(raw)} loops through symbolic links, so it never resolves to a file`
+  return `could not resolve ${JSON.stringify(raw)}: ${errorMessage(error)}`
+}
+
 async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: string } | { error: string }> {
   if (raw === "" || path.isAbsolute(raw) || raw.startsWith("~")) {
     return {
@@ -286,12 +340,16 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
     }
   }
   let rootReal: string
-  let targetReal: string
   try {
     rootReal = await realpath(cwd)
+  } catch (error) {
+    return { error: `the workspace directory ${JSON.stringify(cwd)} is not readable: ${errorMessage(error)}` }
+  }
+  let targetReal: string
+  try {
     targetReal = await realpath(path.resolve(cwd, raw))
-  } catch {
-    return { error: `no such file: ${raw}` }
+  } catch (error) {
+    return { error: pathProblem(raw, error) }
   }
   if (!containedStrict(rootReal, targetReal)) {
     return {
@@ -300,8 +358,13 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
         `outside ${rootReal}, so name a file under that root instead`,
     }
   }
-  const info = await stat(targetReal).catch(() => null)
-  if (info === null || !info.isFile()) return { error: `not a file: ${raw}` }
+  const stated = await stat(targetReal).then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  )
+  if ("error" in stated) return { error: pathProblem(raw, stated.error) }
+  const info = stated.value
+  if (!info.isFile()) return { error: `not a file: ${raw}` }
   if (info.size > PREVIEW_TOOL_MAX_BYTES) {
     return {
       error:
@@ -399,7 +462,7 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       const name = `${named.baseName}.html`
       const rendered = format === "md" ? renderMarkdown(text) : null
       const body = rendered === null ? text : markdownPage(named.baseName, rendered.html)
-      const warnings = rendered === null ? htmlRefWarnings(text) : warningsOf(rendered.dropped)
+      const warnings = rendered === null ? htmlRefWarnings(text) : [...warningsOf(rendered.dropped), ...rendered.refs]
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
         return refused(

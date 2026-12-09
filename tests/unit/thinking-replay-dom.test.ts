@@ -156,7 +156,7 @@ function sliceFrom(marker: string, until: string): string {
   assert.ok(start >= 0, `app.js is missing ${marker}`)
   const end = appJs.indexOf(until, start)
   assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
+  return appJs.slice(start, end).replace(/^export /gm, "")
 }
 
 function sliceModule(source: string, marker: string, until: string): string {
@@ -169,7 +169,7 @@ function sliceModule(source: string, marker: string, until: string): string {
 
 const renderProseSource = sliceModule(proseModule, "function renderProse(container, rawText)", "\nexport {")
 const thinkingSource = sliceFrom("const THINKING_LABEL_LIVE", "\nfunction settleThinking()")
-const buildRowSource = sliceFrom("function buildRow(event)", "\nfunction recordOf(event)")
+const buildRowSource = sliceFrom("function buildRow(event)", "\nexport function recordOf(event)")
 const paintMessageSource = sliceFrom("function userLine(body, prose)", "function buildRow(event)")
 
 interface TimelineRecord {

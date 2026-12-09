@@ -137,7 +137,7 @@ test("a tail with no conversation rows leaves the cursor where it was", async ()
 test("the event cursor has exactly one writer", () => {
   const writers = appSources().match(/state\.since =/g) ?? []
   assert.equal(writers.length, 1, "every extra writer is a way for a snapshot to eat events this page never fetched")
-  assert.match(app, /state\.since = Math\.max\(state\.since, seq \+ 1\)/, "the one writer is the events reply cursor")
+  assert.match(appSources(), /state\.since = Math\.max\(state\.since, seq \+ 1\)/, "the one writer is the events reply cursor")
 })
 
 test("the panel counts as loaded only after the boot tail lands", () => {

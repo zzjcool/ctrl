@@ -77,14 +77,54 @@ test("one snippet calls two read-only tools and only its own text comes back", a
   assert.equal(result.output.includes("HIT-1"), false, "the intermediate tool output must not leak into the answer")
 })
 
-test("a snippet that names a tool which is not there reports it instead of throwing", async () => {
+test("a snippet that names an unknown tool is refused before the sandbox starts", async () => {
   const seen: string[] = []
   const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)] })
   const result = await codemode.execute({ code: 'await tools.nothere({ path: "x" })' }, toolContext())
   assert.equal(result.ok, false)
-  assert.match(result.output, /nothere does not exist/)
+  assert.match(result.output, /nothere is not available to codemode/)
+  assert.match(result.output, /so the snippet was not started/)
+  assert.match(result.output, /read-only tools: read/)
+  assert.deepEqual(seen, [], "the snippet was refused before the sandbox started")
+})
+
+test("a typo of a real tool name is refused before the sandbox starts", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen)] })
+  const result = await codemode.execute({ code: 'await tools.rea({ path: "x" })' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /rea is not available to codemode/)
+  assert.match(result.output, /so the snippet was not started/)
+  assert.match(result.output, /read-only tools: read/)
+  assert.deepEqual(seen, [], "the sandbox never ran, so no tool was called")
+})
+
+test("a snippet that names a tool codemode may not run is refused before the sandbox starts", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen), stubTool("bash", "BASH", seen)] })
+  const result = await codemode.execute({ code: 'await tools.bash({ command: "ls" })' }, toolContext())
+  assert.equal(result.ok, false)
+  assert.match(result.output, /bash is not available to codemode/)
+  assert.match(result.output, /read-only tools/)
   assert.match(result.output, /read/)
-  assert.deepEqual(seen, [])
+  assert.deepEqual(seen, [], "neither tool ran: the snippet was refused before the sandbox started")
+})
+
+test("a tool name inside a string, a comment or a regex is not read as a call", async () => {
+  const seen: string[] = []
+  const codemode = createCodemodeTool({ tools: [stubTool("read", "BODY", seen), stubTool("bash", "BASH", seen)] })
+  const code = [
+    'const a = "tools.bash({ command: \\"ls\\" })"',
+    "const b = `tools.bash`",
+    "// tools.bash({ command: 'ls' })",
+    "/* tools.bash */",
+    "const c = /tools.bash/u",
+    "text(a + b + c.source)",
+  ].join("\n")
+  const result = await codemode.execute({ code }, toolContext())
+  assert.equal(result.ok, true, result.output)
+  assert.equal(result.output.includes("tools.bash"), true, "the literal text reached the answer untouched")
+  assert.deepEqual(seen, [], "a name in a literal is not a call")
 })
 
 test("a snippet that throws keeps the output it produced before the throw", async () => {
@@ -143,7 +183,8 @@ test("the whitelist keeps the tools that can write, dispatch or apply out of eve
   for (const name of SENSITIVE_TOOLS) {
     const attempt = await codemode.execute({ code: `await tools.${name}({})` }, toolContext())
     assert.equal(attempt.ok, false, `${name} must not be callable from a snippet`)
-    assert.match(attempt.output, new RegExp(`${name} does not exist`))
+    assert.match(attempt.output, new RegExp(`${name} is not available to codemode`))
+    assert.match(attempt.output, /read-only tools: read/, "the refusal must say what a snippet may call")
   }
   assert.deepEqual(seen, [], "no forbidden tool ever ran")
   assert.ok(CODEMODE_TOOL_NAMES.includes("read"), "the whitelist must name the read tool of the next job")
@@ -546,6 +587,12 @@ test("the options line bounds the answer, and must be the first line and valid j
   const broken = await codemode.execute({ code: "// @options: {oops}" }, toolContext())
   assert.equal(broken.ok, false)
   assert.match(broken.output, /must hold one JSON object/)
+  const quoted = await codemode.execute(
+    { code: 'const tail = " is just text"\ntext("// @options: {}" + tail)' },
+    toolContext(),
+  )
+  assert.equal(quoted.ok, true, quoted.output)
+  assert.equal(quoted.output, "// @options: {} is just text")
 })
 
 test("the options line can shorten the deadline but never extend it", async () => {

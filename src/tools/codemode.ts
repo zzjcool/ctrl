@@ -135,6 +135,10 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
       } catch (error) {
         return { ok: false, output: errorMessage(error) }
       }
+      const refused = refusedToolNames(options.code, callable)
+      if (refused.length > 0) {
+        return { ok: false, output: refusedToolOutput(refused, callable.map((tool) => tool.name)) }
+      }
       return runSnippet({ ...options, callable, ctx, store })
     },
   }
@@ -180,7 +184,7 @@ function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: nu
   const marker = "// @options:"
   const first = code.split("\n", 1)[0] ?? ""
   if (!first.includes(marker)) {
-    if (code.includes(marker)) throw new Error(`the ${marker} line must be the first line of the snippet`)
+    if (misplacedMarker(code, marker)) throw new Error(`the ${marker} line must be the first line of the snippet`)
     return { code, timeoutMs, maxOutputChars }
   }
   let parsed: unknown
@@ -198,6 +202,113 @@ function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: nu
     timeoutMs: requestedTimeout === undefined ? timeoutMs : clamp(requestedTimeout, CODEMODE_MIN_SCRIPT_TIMEOUT_MS, timeoutMs),
     maxOutputChars: requestedTokens === undefined ? ceiling : clamp(requestedTokens * 4, 1_000, ceiling),
   }
+}
+
+function misplacedMarker(code: string, marker: string): boolean {
+  return code.split("\n").slice(1).some((line) => line.trimStart().startsWith(marker))
+}
+
+const TOOL_REFERENCE = /\btools\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)/g
+
+const REGEX_PREFIX_CHARS = new Set(["", "(", "[", "{", ",", ";", ":", "=", "!", "?", "+", "-", "*", "/", "%", "&", "|", "^", "~", "<", ">"])
+
+function maskedCode(code: string): string {
+  const out: string[] = []
+  let last = ""
+  let index = 0
+  while (index < code.length) {
+    const char = code[index]
+    const next = code[index + 1]
+    if (char === "/" && next === "/") {
+      while (index < code.length && code[index] !== "\n") {
+        out.push(" ")
+        index += 1
+      }
+      continue
+    }
+    if (char === "/" && next === "*") {
+      out.push(" ", " ")
+      index += 2
+      while (index < code.length && !(code[index] === "*" && code[index + 1] === "/")) {
+        out.push(code[index] === "\n" ? "\n" : " ")
+        index += 1
+      }
+      if (index < code.length) {
+        out.push(" ", " ")
+        index += 2
+      }
+      continue
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      out.push(" ")
+      index += 1
+      while (index < code.length) {
+        const current = code[index]
+        if (current === "\\") {
+          out.push(" ", " ")
+          index += 2
+          continue
+        }
+        out.push(current === "\n" ? "\n" : " ")
+        index += 1
+        if (current === char) break
+      }
+      last = "value"
+      continue
+    }
+    if (char === "/" && REGEX_PREFIX_CHARS.has(last)) {
+      const end = regexLiteralEnd(code, index)
+      if (end !== -1) {
+        out.push(" ".repeat(end - index))
+        index = end
+        last = "value"
+        continue
+      }
+    }
+    out.push(char)
+    if (char.trim() !== "") last = char
+    index += 1
+  }
+  return out.join("")
+}
+
+function regexLiteralEnd(code: string, start: number): number {
+  let index = start + 1
+  let inClass = false
+  while (index < code.length) {
+    const char = code[index]
+    if (char === "\n") return -1
+    if (char === "\\") {
+      index += 2
+      continue
+    }
+    if (char === "[") inClass = true
+    else if (char === "]") inClass = false
+    else if (char === "/" && !inClass) {
+      index += 1
+      while (index < code.length && /[A-Za-z]/.test(code[index])) index += 1
+      return index
+    }
+    index += 1
+  }
+  return -1
+}
+
+function namedToolCalls(code: string): string[] {
+  const names = new Set<string>()
+  for (const match of maskedCode(code).matchAll(TOOL_REFERENCE)) names.add(match[1])
+  return [...names]
+}
+
+function refusedToolNames(code: string, callable: ToolSpec[]): string[] {
+  const allowed = new Set(callable.map((tool) => tool.name))
+  return namedToolCalls(code).filter((name) => !allowed.has(name))
+}
+
+function refusedToolOutput(names: string[], allowed: string[]): string {
+  const subject = names.length === 1 ? "is" : "are"
+  const listed = allowed.length === 0 ? "the read-only tools of this turn (none are wired right now)" : `the read-only tools: ${allowed.join(", ")}`
+  return `${names.join(", ")} ${subject} not available to codemode, so the snippet was not started; a snippet may only call ${listed}`
 }
 
 function numberOf(value: unknown): number | undefined {

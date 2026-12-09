@@ -155,6 +155,7 @@ function sandboxSource(): string {
     "readFocusIds",
     "readFocusBlocked",
     "readFocus",
+    "readFocusTexts",
     "shortJobId",
     "shortTask",
     "focusJobsEl",

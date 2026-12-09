@@ -7,7 +7,7 @@ import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { isBusTopic } from "../../src/server/event-bus.ts"
 import { PREVIEW_DIR, PREVIEW_MAX_BYTES, previewRoot, servePreview } from "../../src/server/preview-routes.ts"
-import { PREVIEW_TOOL_DIR, PREVIEW_TOOL_MAX_BYTES, createPreviewTool, previewDirOf } from "../../src/tools/preview.ts"
+import { PREVIEW_TOOL_DIR, PREVIEW_TOOL_MAX_BYTES, createPreviewTool, pathProblem, previewDirOf } from "../../src/tools/preview.ts"
 import { STREAM_TOPICS } from "../../src/web/public/stream.js"
 
 const roots: string[] = []
@@ -220,6 +220,34 @@ test("the interface is told to open the page, and a dead listener still leaves t
   assert.equal(quiet.ok, true)
   assert.match(quiet.output, /^showing quiet\.html \(\d+ bytes, md\)/)
   assert.equal(existsSync(path.join(previewDir, "quiet.html")), true)
+})
+
+test("a symlink loop is named as a loop instead of pretending the file is missing", async () => {
+  const { cwd, tool } = setup()
+  symlinkSync("loop.md", path.join(cwd, "loop.md"))
+  const result = await tool.execute({ file: "loop.md" }, context(cwd))
+  assert.equal(result.ok, false)
+  assert.match(result.output, /"loop\.md" loops through symbolic links/)
+  assert.doesNotMatch(result.output, /no such file/)
+})
+
+test("a file used as a directory segment is named as such instead of missing", async () => {
+  const { cwd, tool } = setup()
+  writeFileSync(path.join(cwd, "notes.md"), "# notes")
+  const result = await tool.execute({ file: "notes.md/inner.md" }, context(cwd))
+  assert.equal(result.ok, false)
+  assert.match(result.output, /"notes\.md\/inner\.md" runs through a path segment that is a file, not a directory/)
+  assert.doesNotMatch(result.output, /no such file/)
+})
+
+test("a permission denial says so instead of reporting a missing file", () => {
+  const denied = Object.assign(new Error("EACCES: permission denied, realpath 'secret.md'"), { code: "EACCES" })
+  assert.match(pathProblem("secret.md", denied), /^permission denied: "secret\.md" exists but this process may not read it/)
+  assert.doesNotMatch(pathProblem("secret.md", denied), /no such file/)
+  const missing = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+  assert.equal(pathProblem("secret.md", missing), "no such file: secret.md")
+  const other = Object.assign(new Error("ENOMEM: not enough memory"), { code: "ENOMEM" })
+  assert.equal(pathProblem("secret.md", other), "could not resolve \"secret.md\": ENOMEM: not enough memory")
 })
 
 test("the tool keeps the server's preview limits", () => {

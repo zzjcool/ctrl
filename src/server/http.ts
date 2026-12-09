@@ -4,6 +4,7 @@ import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 import { containedInclusive } from "../util/path.ts"
+import { errnoStatus, statusWord } from "./errno.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
 
@@ -263,20 +264,27 @@ export async function readJson(
   return parsed as Record<string, unknown>
 }
 
-type StaticVerdict = "ok" | "missing" | "forbidden"
+type StaticVerdict = "ok" | "forbidden" | { failure: unknown }
+
+export { errnoStatus as staticErrnoStatus, statusWord as staticStatusWord }
+
+function sendStaticFailure(response: ServerResponse, error: unknown): void {
+  const status = errnoStatus(error)
+  sendText(response, status, statusWord(status))
+}
 
 async function staticVerdict(base: string, target: string): Promise<StaticVerdict> {
   let baseReal: string
   try {
     baseReal = await realpath(base)
-  } catch {
-    return "missing"
+  } catch (error) {
+    return { failure: error }
   }
   let targetReal: string
   try {
     targetReal = await realpath(target)
-  } catch {
-    return "missing"
+  } catch (error) {
+    return { failure: error }
   }
   const relative = path.relative(baseReal, targetReal)
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return "forbidden"
@@ -314,15 +322,15 @@ export async function serveStatic(
     sendText(response, 403, "forbidden")
     return true
   }
-  if (verdict === "missing") {
-    sendText(response, 404, "not found")
+  if (verdict !== "ok") {
+    sendStaticFailure(response, verdict.failure)
     return true
   }
   let info
   try {
     info = await stat(target)
-  } catch {
-    sendText(response, 404, "not found")
+  } catch (error) {
+    sendStaticFailure(response, error)
     return true
   }
   if (!info.isFile()) {
@@ -338,8 +346,8 @@ export async function serveStatic(
   let body: Buffer
   try {
     body = await readFile(target)
-  } catch {
-    sendText(response, 404, "not found")
+  } catch (error) {
+    sendStaticFailure(response, error)
     return true
   }
   response.writeHead(200, {

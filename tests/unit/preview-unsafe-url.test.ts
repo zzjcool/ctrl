@@ -29,24 +29,26 @@ function page(previewDir: string, name: string): string {
   return readFileSync(path.join(previewDir, `${name}.html`), "utf8")
 }
 
-test("a relative link falls back to text and says so in the warnings", async () => {
+test("a relative link falls back to text and says why it has no base", async () => {
   const { previewDir, cwd, tool } = setup()
   const result = await tool.execute({ content: "see [点这里](./a.md) for details", name: "rel-link" }, context(cwd))
   assert.equal(result.ok, true)
   assert.deepEqual(result.warnings, [
-    'unsafe link dropped: "./a.md" (only http and https are opened, so its markdown text is shown instead)',
+    'relative link left as text: "./a.md" (a relative path has no base here: the page is fetched from /api/preview, ' +
+      "so this path would land in /api/ and never reach its file; give an absolute http(s) URL or a /api/ path)",
   ])
   const html = page(previewDir, "rel-link")
   assert.equal(html.includes("[点这里](./a.md)"), true)
   assert.equal(html.includes("<a href"), false)
 })
 
-test("a relative image falls back to text and says so in the warnings", async () => {
+test("a relative image falls back to text and says why it has no base", async () => {
   const { previewDir, cwd, tool } = setup()
   const result = await tool.execute({ content: "shot: ![图](./shot.png)", name: "rel-image" }, context(cwd))
   assert.equal(result.ok, true)
   assert.deepEqual(result.warnings, [
-    'unsafe image dropped: "./shot.png" (only http and https are opened, so its markdown text is shown instead)',
+    'relative image left as text: "./shot.png" (a relative path has no base here: the page is fetched from /api/preview, ' +
+      "so this path would land in /api/ and never reach its file; give an absolute http(s) URL or a /api/ path)",
   ])
   const html = page(previewDir, "rel-image")
   assert.equal(html.includes("![图](./shot.png)"), true)
@@ -216,6 +218,6 @@ test("dropped urls and a dead interface listener are reported together", async (
   const result = await tool.execute({ content: "[a](./a.md)", name: "both" }, context(cwd))
   assert.equal(result.ok, true)
   assert.equal(result.warnings?.length, 2)
-  assert.match(result.warnings?.[0] ?? "", /^unsafe link dropped: "\.\/a\.md"/)
+  assert.match(result.warnings?.[0] ?? "", /^relative link left as text: "\.\/a\.md"/)
   assert.match(result.warnings?.[1] ?? "", /^the interface did not take the open request for \/both\.html$/)
 })

@@ -1,4 +1,3 @@
-import { EVIDENCE_TASK_LINE } from "../jobs/evidence.ts"
 import { delegateWorkKind } from "../jobs/write-guard.ts"
 import {
   evaluateBlocked,
@@ -9,8 +8,7 @@ import {
   isSettledFocusState,
   isTerminalFocusState,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
-import { focusPlanLines } from "../memory/focus-progress.ts"
+import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
@@ -19,6 +17,18 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 import { createFocusResumer, type SchedulerResumeDeps } from "./focus-resume.ts"
+import { SCHEDULER_UNLOCK_LINES, schedulerWorkerTask } from "./scheduler-task.ts"
+
+export { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
+export {
+  FOCUS_ALREADY_DELIVERED,
+  FOCUS_BACKGROUND_HEAD,
+  FOCUS_NO_ACCEPT_LINE,
+  SCHEDULER_UNLOCK_LINES,
+  SCHEDULER_WORKER_PREFIX,
+  focusOutcomeTaskLines,
+  schedulerWorkerTask,
+} from "./scheduler-task.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export {
@@ -41,10 +51,6 @@ export const SCHEDULER_PUMP_PREFIX = "[ctrl] 槽位空了："
 
 export const SCHEDULER_TIDY_PREFIX = "[ctrl] 没有可派出的 focus："
 
-export const FOCUS_OUTCOME_MARKER = "FOCUS_OUTCOME"
-
-export const SCHEDULER_WORKER_PREFIX = "自动派单：focus"
-
 export const SCHEDULER_DISPATCH_PREFIX = "schedwork"
 
 export const SCHEDULER_FAILURE_PREFIX = "schedfail"
@@ -66,8 +72,6 @@ export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
 export const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
 
 export const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budget is available"
-
-export const SCHEDULER_UNLOCK_LINES = 3
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
 
@@ -274,44 +278,6 @@ export function schedulerExhaustedNote(text: string): boolean {
   return /^今日自动调度 \d+ 次未完成，明天自动重试$/u.test(text.trim())
 }
 
-export function focusOutcomeTaskLines(): string[] {
-  return [
-    "",
-    "收尾（必须做）：核实完这条 focus 的实际状态后，原样打一行结论，ctrl 读这一行自己推进 focus 状态：",
-    `${FOCUS_OUTCOME_MARKER}: done — 一句话证据（改了哪些文件、跑了什么命令、输出是什么）`,
-    `${FOCUS_OUTCOME_MARKER}: partial — 还差什么`,
-    `${FOCUS_OUTCOME_MARKER}: dropped — 为什么做不了`,
-    "★ 不要只报告不改结论：没有这一行，这条 focus 会被再次派发，造成重复劳动。",
-  ]
-}
-
-export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [], parent?: FocusItem): string {
-  const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `任务：${item.text.trim()}`, ...focusPlanLines(item)]
-  const goal = parent === undefined ? "" : oneLine(parent.text)
-  if (goal !== "") lines.push(`所属目标：${goal}`)
-  const why = item.why === undefined ? "" : item.why.trim()
-  if (why !== "") lines.push(`为什么现在做：${why}`)
-  const accept = item.accept === undefined ? "" : item.accept.trim()
-  if (accept !== "") lines.push(`验收标准：${accept}`)
-  const evidence = (item.evidence ?? []).map(evidenceText).filter((entry) => entry !== "")
-  if (evidence.length > 0) lines.push(`已有证据：${evidence.join("；")}`)
-  const unlocks = unlocked
-    .slice(0, SCHEDULER_UNLOCK_LINES)
-    .map((entry) => oneLine(entry.text))
-    .filter((entry) => entry !== "")
-  if (unlocks.length > 0) lines.push(`做完能解锁：${unlocks.join("、")}`)
-  lines.push(
-    "",
-    "动手前先核实这件事是不是已经做完了：",
-    "- 先读仓库、数据库和日志的现状，确认这条任务描述仍然成立——它可能已经过时；",
-    "- 如果已经做完，直接报告「已完成」并给出证据（改了哪些文件、跑了什么命令、输出是什么），不要为了显得有产出而重做或加码；",
-    `- 如果还没做完，按验收标准做完，再把验证命令和完整输出贴出来；\n- ${EVIDENCE_TASK_LINE}`,
-    "- 该推进的直接推进；遇到只有用户能定的岔路，停下来把岔路和你的建议写进输出，等用户回来定，别继续猜；做不到的部分明确写出卡在哪里。",
-  )
-  lines.push(...focusOutcomeTaskLines())
-  return lines.join("\n")
-}
-
 export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
   if (item.dispatchKind !== undefined) return item.dispatchKind === "self-edit" ? "self-edit" : "delegate"
   return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
@@ -341,11 +307,6 @@ export function schedulerTidyMessage(reason: SchedulerPumpReason, ready: number)
     "- 确实还有活要干，就用 focus_set 补一条能直接上手的 open 项。",
     "该自己定的直接定，遇到只有用户能定的岔路就用 ask_user 挂起来等用户判断；处理完就结束这一轮。",
   ].join("\n")
-}
-
-function evidenceText(entry: FocusEvidence): string {
-  if (typeof entry === "string") return entry.trim()
-  return `${entry.kind} ${entry.id}`
 }
 
 export function schedulableState(state: FocusItem["state"]): boolean {

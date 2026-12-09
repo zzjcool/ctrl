@@ -162,13 +162,26 @@ function insertOptimisticUser(text) {
   if (sep) els.rows.appendChild(sep)
   els.rows.appendChild(record.el)
   state.rows.push(record)
-  const entry = { text, record, sep, timer: 0 }
+  const entry = { text, record, sep, timer: 0, unconfirmed: false }
   optimisticUserRows().push(entry)
-  entry.timer = window.setTimeout(() => dropOptimisticUser(entry), OPTIMISTIC_USER_TTL_MS)
+  entry.timer = window.setTimeout(() => markUnconfirmedUser(entry), OPTIMISTIC_USER_TTL_MS)
   invalidatePillAnchor()
   scheduleTaskMeasure()
   scheduleStickToBottom()
   return entry
+}
+
+function markUnconfirmedUser(entry) {
+  if (!entry || entry.unconfirmed === true) return false
+  if (optimisticUserRows().indexOf(entry) < 0) return false
+  entry.unconfirmed = true
+  entry.timer = 0
+  const node = entry.record.el
+  node.dataset.unconfirmed = "true"
+  node.title = "未确认：这条消息还没收到服务端确认。服务端补上就转为正常，确认丢失才移出时间线"
+  invalidatePillAnchor()
+  scheduleTaskMeasure()
+  return true
 }
 
 function dropOptimisticUser(entry) {
@@ -196,8 +209,10 @@ function claimOptimisticUser(event, record) {
   const node = record && record.el
   if (!node || !node.classList || !node.classList.contains("row-user")) return false
   const data = event.data && typeof event.data === "object" ? event.data : {}
+  const text = String(data.text ?? "")
+  while (queue.length && queue[0].unconfirmed === true && queue[0].text !== text) dropOptimisticUser(queue[0])
   const entry = queue[0]
-  if (!entry || entry.text !== String(data.text ?? "")) return false
+  if (!entry || entry.text !== text) return false
   queue.shift()
   if (entry.timer) window.clearTimeout(entry.timer)
   const at = state.rows.indexOf(entry.record)

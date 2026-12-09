@@ -173,6 +173,12 @@ export function toLlmTools(toolSpecs: ToolSpec[]): LlmToolSpec[] {
   }))
 }
 
+export function toolTextForModel(result: ToolResult): string {
+  const warnings = result.warnings ?? []
+  if (warnings.length === 0) return result.output
+  return `${result.output}\n\n${warnings.map((warning) => `warning: ${warning}`).join("\n")}`
+}
+
 export async function executeTool(
   spec: ToolSpec,
   args: Record<string, unknown>,

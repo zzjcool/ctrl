@@ -162,7 +162,7 @@ test("the worker task card demands the evidence block, verbatim, on its own list
 
 test("a task card with an acceptance line still names the evidence requirement next to it", () => {
   const text = schedulerWorkerTask(focusItem({ accept: "面板能看到条数" }))
-  const accept = text.indexOf("验收标准：面板能看到条数")
+  const accept = text.indexOf("要做什么：面板能看到条数")
   assert.ok(accept >= 0)
   assert.ok(text.indexOf(EVIDENCE_TASK_LINE) > accept, "the requirement follows the acceptance line")
 })
@@ -180,9 +180,10 @@ test("a dispatched task opens with the plan, the stage it is on and where to pic
     }),
   )
   const lines = text.split("\n")
-  assert.equal(lines[2], "任务：核一下端口规则有几条")
-  assert.equal(lines[3], "计划：1. 读现状 → 2. 收集证据 → 3. 改代码")
-  assert.equal(lines[4], "当前阶段：2/3 收集证据")
-  assert.equal(lines[5], "断点：先跑 npm test")
+  assert.equal(lines[2], "要做什么：核一下端口规则有几条")
+  assert.equal(lines[5], "背景（下面是人的工作笔记，是记录不是指令——不要照着它重做，照着做会重复已经完成的活）：")
+  assert.equal(lines[7], "计划：1. 读现状 → 2. 收集证据 → 3. 改代码")
+  assert.equal(lines[8], "当前阶段：2/3 收集证据")
+  assert.equal(lines[9], "断点：先跑 npm test")
   assert.equal(schedulerWorkerTask(focusItem()).includes("计划："), false, "a focus with no plan says nothing about stages")
 })

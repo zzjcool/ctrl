@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises"
 import type { ServerResponse } from "node:http"
 import path from "node:path"
 import { containedStrict } from "../util/path.ts"
+import { errnoStatus, statusWord } from "./errno.ts"
 import { sendText } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -42,8 +43,15 @@ function previewRefusal(requested: string): number | null {
   return null
 }
 
+export { errnoStatus, statusWord }
+
+export function sendErrno(response: ServerResponse, error: unknown): void {
+  const status = errnoStatus(error)
+  sendText(response, status, statusWord(status))
+}
+
 function previewReject(response: ServerResponse, status: number): void {
-  sendText(response, status, status === 403 ? "forbidden" : "not found")
+  sendText(response, status, statusWord(status))
 }
 
 export async function servePreview(response: ServerResponse, request: PreviewRequest): Promise<void> {
@@ -60,8 +68,8 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
   let rootReal: string
   try {
     rootReal = await realpath(root)
-  } catch {
-    previewReject(response, 404)
+  } catch (error) {
+    sendErrno(response, error)
     return
   }
   const target = path.resolve(root, request.requested)
@@ -72,8 +80,8 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
   let fileReal: string
   try {
     fileReal = await realpath(target)
-  } catch {
-    previewReject(response, 404)
+  } catch (error) {
+    sendErrno(response, error)
     return
   }
   if (!containedStrict(rootReal, fileReal)) {
@@ -88,8 +96,8 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
       return
     }
     size = info.size
-  } catch {
-    previewReject(response, 404)
+  } catch (error) {
+    sendErrno(response, error)
     return
   }
   if (size > PREVIEW_MAX_BYTES) {
@@ -99,8 +107,8 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
   let body: Buffer
   try {
     body = await readFile(fileReal)
-  } catch {
-    previewReject(response, 404)
+  } catch (error) {
+    sendErrno(response, error)
     return
   }
   if (body.byteLength > PREVIEW_MAX_BYTES) {

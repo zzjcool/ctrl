@@ -147,6 +147,7 @@ const sandboxSource = [
   functionSource("readFocusIds"),
   functionSource("readFocusBlocked"),
   functionSource("readFocus"),
+  functionSource("readFocusTexts"),
   functionSource("shortJobId"),
   functionSource("shortTask"),
   functionSource("focusJobsEl"),

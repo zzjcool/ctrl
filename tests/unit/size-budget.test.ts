@@ -24,7 +24,7 @@ export const STALE_FUNCTION_SLACK = 40
 
 export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/web/public/styles.css", 4839],
-  ["src/web/public/app.js", 1670],
+  ["src/web/public/app.js", 1418],
   ["src/selfedit/gate.ts", 2660],
   ["src/engine/log.ts", 1909],
   ["src/memory/focus.ts", 1900],
@@ -70,7 +70,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/support/fake-llm.ts::startFakeLlm", 108],
   ["tests/support/fake-gateway.ts::startFakeLlm/createServer", 105],
   ["src/selfedit/gate.ts::merge", 105],
-  ["src/web/public/app.js::buildRow", 105],
+  ["src/web/public/timeline.js::buildRow", 105],
   ["tests/unit/mobile-input-zoom.test.ts::parseStyles", 104],
   ["src/selfedit/gate.ts::autoApply", 101],
   ["src/server/proposal-routes.ts::handleProposalRoutes", 100],
@@ -95,7 +95,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 28488
+export const GRANDFATHERED_FILE_TOTAL = 28236
 export const GRANDFATHERED_FUNCTION_ENTRIES = 48
 export const GRANDFATHERED_FUNCTION_TOTAL = 7152
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])

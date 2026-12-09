@@ -209,7 +209,7 @@ test("a manual change cannot be applied while the rest still can", () => {
   const titleOf = new Function(
     "proposal",
     "proposalTestsAllOk",
-    `${sliceFrom("function proposalApplyTitle(proposal) {", "function clipLines")}\nreturn proposalApplyTitle(proposal)`,
+    `${sliceFrom("function proposalApplyTitle(proposal) {", "function proposalMetaRow")}\nreturn proposalApplyTitle(proposal)`,
   ) as (proposal: Record<string, unknown> | null, green: () => boolean) => string
 
   assert.equal(canApply({ status: "open", reason: "manual" }, () => true), false)

@@ -36,6 +36,8 @@ const PREVIEW_STAGE = ".stage"
 const PREVIEW_FAILED = "取不到文件："
 const PREVIEW_NETWORK = "网络错误"
 const PREVIEW_NOT_FOUND = "404"
+const PREVIEW_SRC_LIMIT = 64
+const PREVIEW_SRC_LISTED = 3
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
 const PREVIEW_SLIDE_MS = 240
@@ -282,6 +284,19 @@ function previewImageList(trigger) {
   return checked.ok ? checked.paths : []
 }
 
+function previewImageSrc(img) {
+  const attribute = img && typeof img.getAttribute === "function" ? img.getAttribute("src") : ""
+  const raw = typeof attribute === "string" && attribute !== "" ? attribute : img && typeof img.src === "string" ? img.src : ""
+  const text = String(raw ?? "").trim()
+  return text.length > PREVIEW_SRC_LIMIT ? `${text.slice(0, PREVIEW_SRC_LIMIT)}…` : text
+}
+
+function previewImageBroken(failed) {
+  const listed = failed.slice(0, PREVIEW_SRC_LISTED).join("、")
+  if (failed.length <= 1) return `${PREVIEW_FAILED}${PREVIEW_NETWORK}：${listed}`
+  return `${PREVIEW_FAILED}${PREVIEW_NETWORK}：${listed}（共 ${failed.length} 张失败）`
+}
+
 function previewImageMount(doc, body, files, seq) {
   const sources = files.map((file) => mediaUrl(file))
   if (sources.length === 0 || sources.includes("")) {
@@ -293,13 +308,16 @@ function previewImageMount(doc, body, files, seq) {
   host.className = PREVIEW_IMAGE_CLASS
   host.setAttribute(PREVIEW_IMAGE, "1")
   body.appendChild(host)
+  const failed = []
   for (const source of sources) {
     const img = doc.createElement("img")
     img.setAttribute("src", source)
     img.setAttribute("alt", previewName(source))
     img.addEventListener("error", () => {
       if (seq !== previewSeq) return
-      previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+      const broken = previewImageSrc(img)
+      if (!failed.includes(broken)) failed.push(broken)
+      previewStatus(doc, body, previewImageBroken(failed), true)
     })
     host.appendChild(img)
   }
