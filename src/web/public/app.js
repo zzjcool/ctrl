@@ -718,25 +718,25 @@ let panelRailOverlay = null
 function panelSheetOverlay() {
   if (panelRailOverlay !== null) return panelRailOverlay
   panelRailOverlay = createOverlay({
-    surface: () => ({
-      set hidden(value) {
-        document.body.classList.toggle("panel-open", !value)
-      },
-    }),
+    surface: () => ({ set hidden(value) { document.body.classList.toggle("panel-open", !value) } }),
     closeDelay: 0,
+    onClose: () => {
+      syncRailToggle()
+      releaseRailWork()
+      if (state.drawerOpen) closeDrawer()
+    },
   })
   return panelRailOverlay
 }
 
 function setPanelOpen(open) {
   const overlay = panelSheetOverlay()
+  const closed = !open && overlay.close()
   if (open) overlay.open()
-  else if (!overlay.close()) document.body.classList.remove("panel-open")
-  syncRailToggle()
   if (!open) {
-    if (state.drawerOpen) closeDrawer()
-    releaseRailWork()
+    if (!closed) { document.body.classList.remove("panel-open"); releaseRailWork(); if (state.drawerOpen) closeDrawer() }
   }
+  if (open || !closed) syncRailToggle()
 }
 
 const sideMenu = {

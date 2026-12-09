@@ -157,7 +157,10 @@ function settingsHelpDismiss(event) {
 }
 
 function settingsHelpKey(event) {
-  if (event && event.key === "Escape") settingsHelpClose()
+  if (event && event.key === "Escape") {
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    settingsHelpClose()
+  }
 }
 
 function settingsHelpBind(body) {

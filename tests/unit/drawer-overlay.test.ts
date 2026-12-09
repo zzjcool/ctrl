@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadApp, reply, respondWith } from "./app-module.ts"
+import { documentHandlersOf, loadApp, reply, respondWith } from "./app-module.ts"
 
 const app = await loadApp()
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
@@ -47,6 +47,21 @@ test("the memory drawer keeps dismissing on a click outside its box", () => {
   for (const handler of drawer().handlers.get("click") ?? []) handler(outside)
   assert.equal(drawer().hidden, true, "a click on the scrim itself still closes")
   assert.equal(store.state.drawerOpen, false)
+})
+
+test("escape through the overlay stack itself clears the proposal drawer state", () => {
+  respondWith(() => reply({ proposal: null, diff: "" }))
+  app.openProposalDrawer("p-1")
+  assert.equal(store.state.proposalDrawerOpen, true)
+  assert.equal(store.state.proposalDetailId, "p-1")
+  const handlers = documentHandlersOf("keydown")
+  const overlayKeydown = handlers[handlers.length - 1]
+  assert.ok(overlayKeydown, "the open overlay registered its Escape listener")
+  overlayKeydown({ key: "Escape", cancelable: true, preventDefault: () => undefined })
+  assert.equal(proposalDrawer().hidden, true, "the overlay hid its surface")
+  assert.equal(store.state.proposalDrawerOpen, false, "the overlay close syncs the open flag the ladder reads")
+  assert.equal(store.state.proposalDetailId, "", "and drops the detail the close path used to clear")
+  assert.equal(overlay.overlayDepth(), 0)
 })
 
 test("the proposal drawer rides the same overlay, so its hidden flag is the overlay's", () => {

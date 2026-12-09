@@ -222,9 +222,27 @@ async function loadProposalDetail(id) {
 
 let proposalDrawerOverlay = null
 
+function resetProposalDrawerState() {
+  state.proposalDrawerOpen = false
+  state.proposalDetailId = ""
+  state.proposalDetail = null
+  state.proposalDiff = ""
+  state.proposalDetailError = ""
+  state.proposalApplyState = ""
+  state.proposalNote = ""
+  state.proposalView = "detail"
+  state.rollbackArmed = ""
+  state.proposalDiscardArmed = ""
+  proposalViewSelected("detail")
+  proposalTimeline.stopHealthWatch()
+}
+
 function proposalDrawer() {
   if (proposalDrawerOverlay !== null) return proposalDrawerOverlay
-  proposalDrawerOverlay = createOverlay({ surface: () => els.proposalDrawer })
+  proposalDrawerOverlay = createOverlay({
+    surface: () => els.proposalDrawer,
+    onClose: () => resetProposalDrawerState(),
+  })
   return proposalDrawerOverlay
 }
 
@@ -288,19 +306,7 @@ function setProposalView(view) {
 }
 
 function closeProposalDrawer() {
-  state.proposalDrawerOpen = false
-  state.proposalDetailId = ""
-  state.proposalDetail = null
-  state.proposalDiff = ""
-  state.proposalDetailError = ""
-  state.proposalApplyState = ""
-  state.proposalNote = ""
-  state.proposalView = "detail"
-  state.rollbackArmed = ""
-  state.proposalDiscardArmed = ""
-  proposalViewSelected("detail")
-  proposalTimeline.stopHealthWatch()
-  proposalDrawer().close()
+  if (!proposalDrawer().close()) resetProposalDrawerState()
 }
 
 const IDLE_RESTART_WAIT = { pending: false, note: "" }

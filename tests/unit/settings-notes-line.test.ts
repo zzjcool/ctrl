@@ -119,6 +119,7 @@ test("a question mark opens the note, and exists only when the row has one", () 
   assert.match(settingsJs, /wrap\.hidden = !open/, "the layer stays shut until the mark opens it")
   assert.match(settingsJs, /body\.addEventListener\("pointerdown", settingsHelpDismiss\)/, "a press outside the layer closes it")
   assert.match(settingsJs, /event\.key === "Escape"/, "and Escape closes it from the keyboard")
+  assert.match(settingsJs, /function settingsHelpKey\(event\) \{[\s\S]*?stopPropagation\(\)[\s\S]*?settingsHelpClose\(\)/, "Escape stops at the note layer instead of falling through to the layers behind it")
 })
 
 test("a row with no meta and no notes draws no action band", () => {

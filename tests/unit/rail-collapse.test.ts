@@ -243,6 +243,24 @@ test("the toggle collapses the rail on desktop and the drawer on a phone", () =>
   assert.equal(bodyElement().classList.contains("panel-open"), false)
 })
 
+test("escape through the panel overlay itself syncs the toggle", () => {
+  narrow().fire(false)
+  app.setRailHidden(false)
+  bodyElement().classList.remove("panel-open")
+  narrow().fire(true)
+  app.setPanelOpen(true)
+  assert.equal(bodyElement().classList.contains("panel-open"), true)
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "true")
+  const handlers = documentHandlersOf("keydown")
+  const overlayKeydown = handlers[handlers.length - 1]
+  assert.ok(overlayKeydown, "the open panel overlay registered its Escape listener")
+  overlayKeydown({ key: "Escape", cancelable: true, preventDefault: () => undefined })
+  assert.equal(bodyElement().classList.contains("panel-open"), false, "the overlay hid the sheet")
+  assert.equal(panelToggle().getAttribute("aria-expanded"), "false", "the overlay close synced the toggle the toggle path used to sync")
+  narrow().fire(false)
+  app.setRailHidden(false)
+})
+
 test("the rail breakpoint is the one side-menu already publishes", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
   assert.equal(narrow().query, RAIL_QUERY, "app.js must bind the breakpoint side-menu publishes")
