@@ -3,9 +3,13 @@ import { chipToneOf } from "./chip.js"
 import { createOverlay } from "./overlay.js"
 import { logSkeleton } from "./skeleton.js"
 import { queueWaitLabel } from "./time-format.js"
-import { el, retryButton } from "./web-utils.js"
+import { el, retryButton, setBusy } from "./web-utils.js"
 
 const JOB_DRAWER_API = "/api/jobs/"
+const JOB_CONTINUE_ACTION = "/continue"
+const JOB_CONTINUE_EMPTY = "先写要它接着做什么"
+const JOB_CONTINUE_FAILED = "继续失败"
+const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
 const JOB_DRAWER_POLL_MS = 2000
 const JOB_DRAWER_RETRY_MS = 10000
 const JOB_DRAWER_LOG_ERROR = "读不到这个 job 的日志"
@@ -36,6 +40,10 @@ function drawerEls() {
     hint: document.getElementById("job-drawer-hint"),
     focus: document.getElementById("job-drawer-focus"),
     log: document.getElementById("job-drawer-log"),
+    continueBox: document.getElementById("job-drawer-continue"),
+    continueInput: document.getElementById("job-drawer-continue-input"),
+    continueNote: document.getElementById("job-drawer-continue-note"),
+    continueSend: document.getElementById("job-drawer-continue-send"),
   }
 }
 
@@ -137,6 +145,55 @@ function fillJobDrawerTools(els, log) {
   box.replaceChildren(...nodes)
 }
 
+function isContinuableState(state) {
+  return state !== "" && !JOB_CONTINUE_BUSY_STATES.includes(state)
+}
+
+function paintJobContinueNote(note, text) {
+  if (!note) return
+  note.hidden = text === ""
+  note.textContent = text
+}
+
+function fillJobDrawerContinue(els, state) {
+  const box = els.continueBox
+  if (!box) return
+  const usable = isContinuableState(state)
+  box.hidden = !usable
+  if (!usable) paintJobContinueNote(els.continueNote, "")
+}
+
+async function submitJobContinue() {
+  const jobId = drawerJobId
+  if (jobId === "") return
+  const els = drawerEls()
+  const input = els.continueInput
+  const message = input ? String(input.value || "").trim() : ""
+  if (message === "") {
+    paintJobContinueNote(els.continueNote, JOB_CONTINUE_EMPTY)
+    return
+  }
+  paintJobContinueNote(els.continueNote, "")
+  setBusy(els.continueSend, true)
+  let reply
+  try {
+    reply = await request(JOB_DRAWER_API + encodeURIComponent(jobId) + JOB_CONTINUE_ACTION, {
+      method: "POST",
+      body: { message },
+    })
+  } catch (error) {
+    setBusy(els.continueSend, false)
+    if (drawerJobId !== jobId) return
+    paintJobContinueNote(els.continueNote, JOB_CONTINUE_FAILED)
+    return
+  }
+  setBusy(els.continueSend, false)
+  if (drawerJobId !== jobId) return
+  const next = reply && typeof reply.id === "string" ? reply.id : ""
+  if (next === "") return
+  openJobDrawer(next, drawerReturn)
+}
+
 function fillJobDrawer(els, detail) {
   const job = detail.job || {}
   els.title.textContent = job.id || drawerJobId
@@ -159,6 +216,7 @@ function fillJobDrawer(els, detail) {
     const dd = el("dd", "", value)
     els.meta.append(dt, dd)
   }
+  fillJobDrawerContinue(els, state)
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
   const log = String(detail.log || "")
   fillJobDrawerTools(els, log)
@@ -243,6 +301,12 @@ export function openJobDrawer(id, returnTo) {
   if (!els.root) return
   els.log.replaceChildren(logSkeleton("读取中…"))
   showDrawerFocus(els, drawerReturn)
+  if (els.continueBox) els.continueBox.hidden = true
+  if (els.continueNote) {
+    els.continueNote.hidden = true
+    els.continueNote.textContent = ""
+  }
+  if (els.continueInput) els.continueInput.value = ""
   drawerTail = ""
   drawerLoadedChars = 0
   drawerOlder = false
@@ -255,6 +319,7 @@ export function openJobDrawer(id, returnTo) {
 for (const [name, handler] of [
   ["job-drawer-close", closeJobDrawer],
   ["job-drawer-backdrop", closeJobDrawer],
+  ["job-drawer-continue-send", () => void submitJobContinue()],
 ]) {
   const node = document.getElementById(name)
   if (node) node.addEventListener("click", handler)
