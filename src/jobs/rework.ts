@@ -53,14 +53,6 @@ export interface AwaitJobExitOptions {
   intervalMs?: number
 }
 
-export interface SchedulerContinueInput {
-  agentHome: string
-  db?: DatabaseSync
-  focusId: string
-  task: string
-  runner: ReworkRunner
-  warn: (line: string) => void
-}
 
 export interface SchedulerSessionInput {
   agentHome: string
@@ -132,44 +124,6 @@ export async function awaitJobExit(
     if (Date.now() >= deadline) return undefined
     await sleep(intervalMs)
   }
-}
-
-export function continueSchedulerWorker(input: SchedulerContinueInput): string | undefined {
-  const candidate = schedulerCandidate(input)
-  if (candidate === undefined) return undefined
-  const focus = focusProgress(input.db, input.focusId)
-  const message = reworkMessage({
-    task: input.task,
-    prior: {
-      jobId: candidate.job.id,
-      ...(candidate.job.exitedAt === undefined ? {} : { exitedAt: candidate.job.exitedAt }),
-    },
-    ...(focus === undefined ? {} : { focus }),
-  })
-  let reply: RunnerReply
-  try {
-    reply = input.runner.continueJob({
-      parent: candidate.job,
-      message,
-      sessionPath: candidate.sessionPath,
-      cwd: candidate.cwd,
-    })
-  } catch (error) {
-    input.warn(
-      `scheduler could not continue job ${candidate.job.id} for ${input.focusId}: ${errorMessage(error)} — ` +
-        "dispatching a new worker instead",
-    )
-    return undefined
-  }
-  if (reply.ok && reply.id !== undefined) {
-    input.warn(`scheduler continues job ${candidate.job.id} for ${input.focusId} instead of dispatching a new worker`)
-    return reply.id
-  }
-  input.warn(
-    `scheduler could not continue job ${candidate.job.id} for ${input.focusId}: ${reply.output} — ` +
-      "dispatching a new worker instead",
-  )
-  return undefined
 }
 
 export function schedulerReworkSession(input: SchedulerSessionInput): SchedulerReworkSession | undefined {

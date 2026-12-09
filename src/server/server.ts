@@ -12,7 +12,7 @@ import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jo
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
-import { continueSchedulerWorker, schedulerReworkSession } from "../jobs/rework.ts"
+import { schedulerReworkSession } from "../jobs/rework.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
   countRunning,
@@ -468,8 +468,7 @@ export function createSchedulerDispatch(
       }
     }
     try {
-      const continued = continueSchedulerWorker({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, task, runner: wiring.runner, warn })
-      if (continued !== undefined) return continued
+      const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
       const isolation = await delegateInWorktree({
         agentHome: wiring.agentHome,
         cwd: wiring.workspace,
@@ -482,7 +481,7 @@ export function createSchedulerDispatch(
         warn(`scheduler did not dispatch ${focusId}: ${isolation.refused} — cwd is not isolated, falling back to agent wake`)
         return undefined
       }
-      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId }, wiring.workspace)
+      const reply = wiring.runner.delegate({ task: delegatePromptText(isolation), cwd: isolation.cwd, focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) }, wiring.workspace)
       if (!reply.ok || reply.id === undefined) {
         warn(`scheduler could not dispatch ${focusId}: ${reply.output}`)
         return undefined
@@ -492,7 +491,8 @@ export function createSchedulerDispatch(
       }
       warn(
         `scheduler worker ${reply.id} on ${focusId} runs in ${isolation.cwd}` +
-          (isolation.worktree === undefined ? " (no worktree)" : ""),
+          (isolation.worktree === undefined ? " (no worktree)" : "") +
+          (rework === undefined ? "" : ` — it continues job ${rework.jobId} on the same pi session`),
       )
       return reply.id
     } catch (error) {

@@ -58,6 +58,7 @@ interface DelegateCall {
   task: string
   cwd?: string
   focusId?: string
+  sessionPath?: string
 }
 
 interface RunnerCalls {
@@ -105,7 +106,7 @@ function fakeGate(calls: GateCall[], repoRoot: string, started?: SelfEditStart):
   } as unknown as SelfEditGate
 }
 
-test("a delegate dispatch continues the finished worker session instead of starting a new one", async () => {
+test("a delegate dispatch resumes the finished worker session in a fresh worktree", async () => {
   const home = await scratchDir("ctrl-scheduler-rework-home-")
   const repo = await makeRepo()
   const prior = await makeJob(home, { focusId: "foc-rework", cwd: repo })
@@ -120,19 +121,15 @@ test("a delegate dispatch continues the finished worker session instead of start
     },
   })
   const jobId = await dispatch("foc-rework", "自动派单：focus foc-rework\n\n任务：把返工接上", "delegate")
-  assert.equal(jobId, "continued-1", "the continuation job is what the scheduler claims")
-  assert.equal(calls.delegates.length, 0, "no fresh worker is dispatched")
-  assert.equal(calls.continues.length, 1)
-  const continued = calls.continues[0] as ContinueCall
-  assert.equal(continued.parentId, prior)
-  assert.match(continued.sessionPath, /session\.jsonl$/u)
-  assert.equal(continued.cwd, repo, "the continuation keeps the cwd the old job ran in")
-  assert.match(continued.message, /这是返工，不是新任务/u)
-  assert.match(continued.message, new RegExp(`上一个 job：${prior}`, "u"))
-  assert.match(continued.message, /任务：把返工接上/u)
+  assert.equal(jobId, "fresh-1", "the scheduler claims the new job")
+  assert.equal(calls.continues.length, 0, "a delegate worktree is gone with its job, so nothing continues in place")
+  assert.equal(calls.delegates.length, 1)
+  assert.match(calls.delegates[0]?.sessionPath ?? "", /session\.jsonl$/u, "the same pi session is resumed")
+  assert.equal(calls.delegates[0]?.focusId, "foc-rework")
   assert.match(
     warnings.join("\n"),
-    new RegExp(`scheduler continues job ${prior} for foc-rework instead of dispatching a new worker`, "u"),
+    new RegExp(`it continues job ${prior} on the same pi session`, "u"),
+    "the log says which session the new worker carries",
   )
 })
 
@@ -190,27 +187,21 @@ test("a recurring focus starts each run in a new session", async () => {
   }
 })
 
-test("a continuation the runner refuses falls back to a fresh worker and says why", async () => {
+test("a finished job that wrote no session starts the worker from scratch", async () => {
   const home = await scratchDir("ctrl-scheduler-rework-home-")
   const repo = await makeRepo()
-  const prior = await makeJob(home, { focusId: "foc-rework", cwd: repo })
+  await makeJob(home, { focusId: "foc-rework", cwd: repo, session: false })
   const calls: RunnerCalls = { continues: [], delegates: [] }
-  const warnings: string[] = []
   const dispatch = createSchedulerDispatch({
-    runner: fakeRunner(calls, `job ${prior} already has an active continuation (other, state: running)`),
+    runner: fakeRunner(calls),
     agentHome: home,
     workspace: repo,
-    warn: (line) => {
-      warnings.push(line)
-    },
+    warn: () => {},
   })
   const jobId = await dispatch("foc-rework", "自动派单：focus foc-rework\n\n任务：把返工接上", "delegate")
-  assert.equal(jobId, "fresh-1", "the scheduler still gets a worker")
-  assert.equal(calls.continues.length, 1)
+  assert.equal(jobId, "fresh-1")
   assert.equal(calls.delegates.length, 1)
-  assert.match(warnings.join("\n"), new RegExp(`scheduler could not continue job ${prior} for foc-rework`, "u"))
-  assert.match(warnings.join("\n"), /already has an active continuation/u)
-  assert.match(warnings.join("\n"), /dispatching a new worker instead/u)
+  assert.equal(calls.delegates[0]?.sessionPath, undefined, "nothing to resume means a clean session")
 })
 
 test("the self-edit path hands the old session to the gate on a new branch", async () => {
