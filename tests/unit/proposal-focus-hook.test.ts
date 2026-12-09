@@ -243,16 +243,22 @@ test("applying a proposal releases a parked focus into review", () => {
   }
 })
 
-test("a failed proposal reopens a settled focus as blocked with its reason", () => {
+test("a failed proposal never re-parks a settled focus the worker already reported done", () => {
   const db = fresh()
   try {
     seedIn(db, "foc-settled", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    seedIn(db, "foc-open", "open", [`${PROPOSAL_ID} still open`])
     syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: verify-boot FAIL")
     const item = read(db, "foc-settled")
-    assert.equal(item.state, "blocked", "a done claim is not kept once the merge is refused")
-    assert.equal(item.why, "提案失败: post-boot 回滚: verify-boot FAIL")
-    assert.deepEqual(item.blockedBy, [{ kind: "proposal", id: PROPOSAL_ID }], "the park waits on the failed proposal")
-    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0", "failed:post-boot 回滚: verify-boot FAIL"])
+    assert.equal(item.state, "done", "a done claim survives a refused merge instead of being parked again")
+    assert.equal(item.why, undefined, "a done row is not stamped with the failure reason")
+    assert.equal(item.blockedBy, undefined, "a done row waits on nothing")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0"], "no failure note is glued onto the done row")
+    const reopened = read(db, "foc-open")
+    assert.equal(reopened.state, "blocked", "the rest of the proposal's focuses are still parked")
+    assert.equal(reopened.why, "提案失败: post-boot 回滚: verify-boot FAIL")
+    assert.deepEqual(reopened.blockedBy, [{ kind: "proposal", id: PROPOSAL_ID }], "the park waits on the failed proposal")
+    assert.deepEqual(reopened.evidence, [`${PROPOSAL_ID} still open`, "failed:post-boot 回滚: verify-boot FAIL"])
   } finally {
     db.close()
   }
@@ -316,7 +322,7 @@ test("the two sync edges stay shut to a hand move and open to the real sync", ()
     )
     assert.equal(read(db, "foc-settled").state, "done", "done stays put for a hand move")
     syncFocusOnClosed(db, other, "failed", "gate went red")
-    assert.equal(read(db, "foc-settled").state, "blocked", "the closed sync still reopens the done claim")
+    assert.equal(read(db, "foc-settled").state, "done", "the closed sync never reopens the done claim either")
   } finally {
     db.close()
   }

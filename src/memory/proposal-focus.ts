@@ -81,7 +81,7 @@ export function syncFocusOnClosed(
   const why = closedWhy(state, proposalId, reason)
   const refused: unknown[] = []
   for (const item of items) {
-    if (keepsSettledFocus(state, item)) continue
+    if (keepsSettledFocus(item)) continue
     try {
       upsertFocusStrict(
         db,
@@ -102,8 +102,8 @@ export function syncFocusOnClosed(
   if (refused.length > 0) throw refused[0]
 }
 
-function keepsSettledFocus(state: "failed" | "discarded", item: FocusItem): boolean {
-  return state === "discarded" && item.state === "done"
+function keepsSettledFocus(item: FocusItem): boolean {
+  return item.state === "done"
 }
 
 function closedRefs(item: FocusItem, state: "failed" | "discarded", proposalId: string): BlockedRef[] {

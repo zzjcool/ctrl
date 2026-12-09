@@ -194,20 +194,17 @@ test("a post-boot rollback pulls the focus out of review with the rollback reaso
   }
 })
 
-test("the closed sync reopens a settled focus the failed proposal falsifies", () => {
+test("the closed sync never reopens a settled focus the failed proposal falsifies", () => {
   const db = fresh()
   try {
     seedFocus(db, "foc-done", "done", [`${PROPOSAL_ID} merged`, "green"])
     seedProposal(db, PROPOSAL_ID, "foc-done")
     syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: quickcheck")
     const item = read(db, "foc-done")
-    assert.equal(item.state, "blocked", "a refused merge means the row is not actually done")
-    assert.equal(item.why, "提案失败: post-boot 回滚: quickcheck")
-    assert.deepEqual(
-      item.blockedBy,
-      [{ kind: "proposal", id: PROPOSAL_ID }],
-      "the park waits on the failed proposal",
-    )
+    assert.equal(item.state, "done", "a refused merge never drags a done row back to blocked")
+    assert.equal(item.why, undefined, "the failure reason is not stamped on the done row")
+    assert.equal(item.blockedBy, undefined, "the done row gains no park ref")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} merged`, "green"], "the done row gains no failure note")
   } finally {
     db.close()
   }

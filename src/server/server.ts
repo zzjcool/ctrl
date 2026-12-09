@@ -553,6 +553,7 @@ export interface JobFocusSettleInput {
   db: DatabaseSync | undefined
   agentHome: string
   job: JobView
+  repo?: string
 }
 
 export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefined {
@@ -563,13 +564,14 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     syncJobRecord(db, jobRecordFromView(job))
   } catch {}
   if (focusId === undefined || focusId.trim() === "") return undefined
+  const target = { focusId, jobId: job.id, repo: input.repo ?? job.cwd }
   const outcome = readJobOutcome(agentHome, job.id)
   if (outcome !== undefined) {
-    return applyFocusOutcome(db, { focusId, jobId: job.id }, { outcome: outcome.state, detail: outcome.detail })
+    return applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail })
   }
   const log = readJobLog(agentHome, job.id, { full: true })
   const reading = parseFocusOutcome(log.text)
-  if (reading !== undefined) return applyFocusOutcome(db, { focusId, jobId: job.id }, reading)
+  if (reading !== undefined) return applyFocusOutcome(db, target, reading)
   return settleDispatchTicket(db, {
     focusId,
     jobId: job.id,
@@ -1274,7 +1276,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     settleFocus: (job) => {
       try {
-        const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job })
+        const settled = settleJobFocus({
+          db: ctx.memory.handle(),
+          agentHome: ctx.agentHome,
+          job,
+          ...(ctx.repoRoot === undefined ? {} : { repo: ctx.repoRoot }),
+        })
         if (settled !== undefined) {
           process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
         }
