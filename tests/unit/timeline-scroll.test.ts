@@ -9,7 +9,7 @@ function sliceFrom(marker: string, until: string): string {
   assert.ok(start >= 0, `app.js is missing ${marker}`)
   const end = appJs.indexOf(until, start)
   assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
+  return appJs.slice(start, end).replace(/^export /gm, "")
 }
 
 function constantOf(name: string): string {
@@ -449,6 +449,15 @@ test("refresh always jumps to the newest message because scroll restoration is m
   const legacy: { scrollRestoration?: string } = {}
   assert.doesNotThrow(() => new Function("history", guard[0])(legacy), "old browsers must not throw")
   assert.equal(legacy.scrollRestoration, undefined, "old browsers must be left alone")
+})
+
+test("the timeline write side lives in timeline.js, not app.js", () => {
+  const app = moduleText("app.js")
+  const timeline = moduleText("timeline.js")
+  for (const name of ["separator", "userLine", "paintMessage", "buildRow", "recordOf", "noteCursors", "appendEvents", "prependEvents", "updateLoadEarlier", "trimTimeline", "revealTimeline"]) {
+    assert.equal(app.includes("function " + name + "("), false, name + " still lives in app.js")
+    assert.equal(timeline.includes("function " + name + "("), true, name + " is missing from timeline.js")
+  }
 })
 
 test("the stick flag starts on and only the reader may turn it off", () => {
