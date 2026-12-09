@@ -218,6 +218,7 @@ test("collectDiagnostics aggregates every health section", async () => {
     assert.equal(snapshot.days, 7)
     assert.equal(snapshot.generatedAt, STAMP)
     assert.deepEqual(Object.keys(snapshot).sort(), [
+      "argChecks",
       "days",
       "eventReads",
       "flakes",
@@ -610,7 +611,7 @@ test("the diagnostics route validates days and methods and returns the snapshot"
     const reply = await callDiagnostics(db, "/api/diagnostics?days=3")
     assert.equal(reply.status, 200)
     assert.equal(reply.json.days, 3)
-    for (const section of ["loopLag", "slowOps", "promptCache", "flakes", "workers", "mergeAudit", "git"]) {
+    for (const section of ["loopLag", "slowOps", "promptCache", "flakes", "workers", "mergeAudit", "git", "argChecks"]) {
       assert.equal(typeof reply.json[section], "object", section)
     }
   } finally {

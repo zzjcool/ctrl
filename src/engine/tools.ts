@@ -12,6 +12,7 @@ import type {
 import { hasAssertionEvidence, isCountClaim } from "../memory/claims.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { ARG_CHECK_PREFIX, checkArgs } from "./arg-check.ts"
+import { recordArgCheck } from "./arg-check-stats.ts"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
@@ -180,7 +181,9 @@ export async function executeTool(
   const fallbackTimeoutMs = positiveInteger(ctx.timeoutMs, DEFAULT_TIMEOUT_MS)
   const timeoutMs = positiveInteger(spec.timeoutMs, fallbackTimeoutMs)
   const maxOutputChars = positiveInteger(spec.maxOutputChars ?? ctx.maxOutputChars, DEFAULT_MAX_OUTPUT_CHARS)
-  const argWarnings = checkArgs(spec.parameters, args).map((issue) => `${ARG_CHECK_PREFIX}${issue}`)
+  const argIssues = checkArgs(spec.parameters, args)
+  recordArgCheck(spec.name, argIssues)
+  const argWarnings = argIssues.map((issue) => `${ARG_CHECK_PREFIX}${issue.message}`)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let cleanup: (() => void) | undefined
