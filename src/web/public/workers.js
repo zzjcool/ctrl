@@ -101,6 +101,7 @@ function syncWorkerTicker() {
 function workerItemEl(job) {
   const row = el("li", "worker-item")
   row.dataset.id = job.id
+  row.dataset.jobId = job.id
   const idEl = el("span", "worker-id", shortJobId(job.id))
   idEl.title = job.id
   const taskEl = el("span", "worker-task", shortTask(job.task))
