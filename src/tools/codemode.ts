@@ -180,7 +180,7 @@ function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: nu
   const marker = "// @options:"
   const first = code.split("\n", 1)[0] ?? ""
   if (!first.includes(marker)) {
-    if (code.includes(marker)) throw new Error(`the ${marker} line must be the first line of the snippet`)
+    if (misplacedMarker(code, marker)) throw new Error(`the ${marker} line must be the first line of the snippet`)
     return { code, timeoutMs, maxOutputChars }
   }
   let parsed: unknown
@@ -198,6 +198,10 @@ function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: nu
     timeoutMs: requestedTimeout === undefined ? timeoutMs : clamp(requestedTimeout, CODEMODE_MIN_SCRIPT_TIMEOUT_MS, timeoutMs),
     maxOutputChars: requestedTokens === undefined ? ceiling : clamp(requestedTokens * 4, 1_000, ceiling),
   }
+}
+
+function misplacedMarker(code: string, marker: string): boolean {
+  return code.split("\n").slice(1).some((line) => line.trimStart().startsWith(marker))
 }
 
 function numberOf(value: unknown): number | undefined {

@@ -263,20 +263,49 @@ export async function readJson(
   return parsed as Record<string, unknown>
 }
 
-type StaticVerdict = "ok" | "missing" | "forbidden"
+type StaticVerdict = "ok" | "forbidden" | { failure: unknown }
+
+const STATIC_ERRNO_STATUS: Record<string, number> = {
+  ENOENT: 404,
+  EACCES: 403,
+  EPERM: 403,
+  ELOOP: 400,
+  ENOTDIR: 400,
+}
+
+const STATIC_STATUS_WORD: Record<number, string> = {
+  400: "bad path",
+  403: "forbidden",
+  404: "not found",
+  500: "server error",
+}
+
+export function staticErrnoStatus(error: unknown): number {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined
+  return typeof code === "string" ? (STATIC_ERRNO_STATUS[code] ?? 500) : 500
+}
+
+export function staticStatusWord(status: number): string {
+  return STATIC_STATUS_WORD[status] ?? "request failed"
+}
+
+function sendStaticFailure(response: ServerResponse, error: unknown): void {
+  const status = staticErrnoStatus(error)
+  sendText(response, status, staticStatusWord(status))
+}
 
 async function staticVerdict(base: string, target: string): Promise<StaticVerdict> {
   let baseReal: string
   try {
     baseReal = await realpath(base)
-  } catch {
-    return "missing"
+  } catch (error) {
+    return { failure: error }
   }
   let targetReal: string
   try {
     targetReal = await realpath(target)
-  } catch {
-    return "missing"
+  } catch (error) {
+    return { failure: error }
   }
   const relative = path.relative(baseReal, targetReal)
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return "forbidden"
@@ -314,15 +343,15 @@ export async function serveStatic(
     sendText(response, 403, "forbidden")
     return true
   }
-  if (verdict === "missing") {
-    sendText(response, 404, "not found")
+  if (verdict !== "ok") {
+    sendStaticFailure(response, verdict.failure)
     return true
   }
   let info
   try {
     info = await stat(target)
-  } catch {
-    sendText(response, 404, "not found")
+  } catch (error) {
+    sendStaticFailure(response, error)
     return true
   }
   if (!info.isFile()) {
@@ -338,8 +367,8 @@ export async function serveStatic(
   let body: Buffer
   try {
     body = await readFile(target)
-  } catch {
-    sendText(response, 404, "not found")
+  } catch (error) {
+    sendStaticFailure(response, error)
     return true
   }
   response.writeHead(200, {

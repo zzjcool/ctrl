@@ -546,6 +546,12 @@ test("the options line bounds the answer, and must be the first line and valid j
   const broken = await codemode.execute({ code: "// @options: {oops}" }, toolContext())
   assert.equal(broken.ok, false)
   assert.match(broken.output, /must hold one JSON object/)
+  const quoted = await codemode.execute(
+    { code: 'const tail = " is just text"\ntext("// @options: {}" + tail)' },
+    toolContext(),
+  )
+  assert.equal(quoted.ok, true, quoted.output)
+  assert.equal(quoted.output, "// @options: {} is just text")
 })
 
 test("the options line can shorten the deadline but never extend it", async () => {
