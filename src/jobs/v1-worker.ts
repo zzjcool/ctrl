@@ -1,0 +1,233 @@
+import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
+import type {
+  ControlFrame,
+  SettledFrame,
+  SettledOutcome,
+  SubmitFrame,
+  WorkerHandle,
+  WorkerLimits,
+  WorkerSession,
+  WorkerSpawnSpec,
+  WorkerUsage,
+} from "../ports/worker.ts"
+import { piSpawn } from "../workers/pi-adapter.ts"
+import type { WorkerSupervisorOptions } from "../workers/supervisor.ts"
+import { DEFAULT_KILL_GRACE_MS } from "../workers/supervisor.ts"
+import { errorMessage } from "../shared/strings.ts"
+import { roleSpec, workerRole } from "./roles.ts"
+import type { WorkerRole } from "./roles.ts"
+import { appendNote } from "./runner-support.ts"
+import { normalizeJobUsage, readJobMeta } from "./store.ts"
+import type { JobUsage } from "./store.ts"
+import { mergeJobUsage } from "./usage.ts"
+import { openWorkerLog } from "./v1-log.ts"
+import type { WorkerLog } from "./v1-log.ts"
+
+export const V1_STOP_BUDGET_MS = 3_000 + DEFAULT_KILL_GRACE_MS
+
+const STOP_POLL_MS = 50
+
+const SPAWN_GUARD_MS = 200
+
+export type V1WorkerFactory = (spec: WorkerSpawnSpec, options: WorkerSupervisorOptions) => WorkerHandle
+
+export interface V1StartOptions {
+  jobId: string
+  task: string
+  cwd: string
+  piBin: string
+  logPath: string
+  sessionDir: string
+  sessionPath?: string
+  role?: WorkerRole
+  provider: string
+  model?: string
+  thinking?: string
+  timeoutMs: number
+  idleTimeoutMs: number
+  create: V1WorkerFactory
+  onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
+}
+
+export class V1Job {
+  readonly pid: number | undefined
+  private readonly handle: WorkerHandle
+  private readonly log: WorkerLog
+  private readonly jobId: string
+  private readonly logPath: string
+  private readonly onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
+  private accumulated: JobUsage | undefined
+  private closed = false
+
+  static start(options: V1StartOptions): V1Job {
+    const frame = submitFrame(options)
+    let log: WorkerLog
+    try {
+      log = openWorkerLog(options.logPath)
+    } catch (error) {
+      throw new Error(`could not open ${options.logPath}: ${errorMessage(error)}`)
+    }
+    let handle: WorkerHandle
+    try {
+      handle = options.create(piSpawn(frame, options.piBin), {
+        jobId: options.jobId,
+        cwd: options.cwd,
+        session: frame.session,
+        stdinFrames: false,
+      })
+    } catch (error) {
+      log.close()
+      throw new Error(`failed to start ${options.piBin}: ${errorMessage(error)}`)
+    }
+    return new V1Job(options, handle, log)
+  }
+
+  private constructor(options: V1StartOptions, handle: WorkerHandle, log: WorkerLog) {
+    this.handle = handle
+    this.log = log
+    this.jobId = options.jobId
+    this.logPath = options.logPath
+    this.onSettled = options.onSettled
+    this.pid = handle.pid
+    handle.onFrame((frame) => {
+      if (frame.type === "event") {
+        if (frame.kind === "heartbeat") {
+          this.log.touch()
+          return
+        }
+        if (frame.kind === "usage") this.accumulate(frame.data.usage)
+        this.log.frame(frame)
+        return
+      }
+      if (frame.type === "settled") this.onSettled(frame, jobUsageOfWorkerUsage(frame.usage) ?? this.accumulated)
+    })
+    if (handle.pid === undefined) this.guardSpawn()
+  }
+
+  cancel(reason: string): void {
+    this.control("cancel", reason)
+  }
+
+  close(): void {
+    this.closed = true
+    this.log.close()
+  }
+
+  private control(action: ControlFrame["action"], reason?: string): void {
+    this.handle.control({
+      v: WORKER_PROTOCOL_VERSION,
+      type: "control",
+      jobId: this.jobId,
+      seq: 1,
+      action,
+      ...(reason === undefined ? {} : { reason }),
+    })
+  }
+
+  private accumulate(usage: WorkerUsage | undefined): void {
+    const next = mergeJobUsage(this.accumulated, jobUsageOfWorkerUsage(usage))
+    if (next === undefined) return
+    this.accumulated = next
+  }
+
+  private guardSpawn(): void {
+    const timer = setTimeout(() => {
+      if (this.closed) return
+      appendNote(this.logPath, "ctrl: the worker supervisor never started a process")
+      this.onSettled(
+        {
+          v: WORKER_PROTOCOL_VERSION,
+          type: "settled",
+          jobId: this.jobId,
+          outcome: "failed",
+          code: 127,
+          reason: "spawn failed",
+          at: new Date().toISOString(),
+        },
+        this.accumulated,
+      )
+    }, SPAWN_GUARD_MS)
+    timer.unref?.()
+  }
+}
+
+export function settledPatch(
+  frame: SettledFrame,
+  usage: JobUsage | undefined,
+): { settledAt: string; settleOutcome: SettledOutcome; usage?: JobUsage } {
+  const settledAt = typeof frame.at === "string" && frame.at !== "" ? frame.at : new Date().toISOString()
+  return { settledAt, settleOutcome: frame.outcome, ...(usage === undefined ? {} : { usage }) }
+}
+
+export function settledExit(frame: SettledFrame): { code: number | null; signal: string | null } {
+  if (frame.outcome === "exited" || frame.outcome === "failed") return { code: frame.code, signal: null }
+  return { code: frame.code, signal: frame.reason ?? "SIGTERM" }
+}
+
+export async function cancelV1Job(
+  agentHome: string,
+  id: string,
+  job: V1Job,
+): Promise<{ ok: boolean; output: string }> {
+  job.cancel("stop requested")
+  const deadline = Date.now() + V1_STOP_BUDGET_MS
+  while (Date.now() < deadline) {
+    const meta = readJobMeta(agentHome, id)
+    if (meta === undefined) return { ok: true, output: `stopped ${id}` }
+    if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return { ok: true, output: `stopped ${id}` }
+    await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS))
+  }
+  return { ok: false, output: `job ${id} did not stop within ${Math.round(V1_STOP_BUDGET_MS / 1000)}s` }
+}
+
+export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage | undefined {
+  if (usage === undefined) return undefined
+  return normalizeJobUsage({
+    calls: usage.calls ?? 1,
+    promptTokens: usage.promptTokens ?? 0,
+    completionTokens: usage.completionTokens ?? 0,
+    cachedTokens: usage.cachedTokens ?? 0,
+    ...(usage.model === undefined ? {} : { model: usage.model }),
+  })
+}
+
+function submitFrame(options: V1StartOptions): SubmitFrame {
+  const role = workerRole(options.role)
+  const spec = role === undefined ? undefined : roleSpec(role)
+  const sessionPath = trimToUndefined(options.sessionPath)
+  const model = trimToUndefined(options.model)
+  const provider = trimToUndefined(options.provider)
+  const thinking = trimToUndefined(options.thinking)
+  const session: WorkerSession = {
+    dir: options.sessionDir,
+    ...(sessionPath === undefined ? {} : { path: sessionPath }),
+    resume: sessionPath !== undefined,
+  }
+  const limits: WorkerLimits = {
+    ...(options.timeoutMs > 0 ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.idleTimeoutMs > 0 ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
+  }
+  return {
+    v: WORKER_PROTOCOL_VERSION,
+    type: "submit",
+    jobId: options.jobId,
+    seq: 1,
+    task: options.task,
+    cwd: options.cwd,
+    session,
+    ...(role === undefined ? {} : { role }),
+    ...(model === undefined ? {} : { model }),
+    ...(provider === undefined ? {} : { provider }),
+    ...(thinking === undefined ? {} : { thinking }),
+    ...(spec?.tools === undefined ? {} : { tools: spec.tools }),
+    ...(spec === undefined ? {} : { systemPromptAppend: spec.appendSystemPrompt }),
+    ...(Object.keys(limits).length === 0 ? {} : { limits }),
+    at: new Date().toISOString(),
+  }
+}
+
+function trimToUndefined(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
