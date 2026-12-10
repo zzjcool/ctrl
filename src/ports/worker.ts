@@ -1,4 +1,6 @@
-export const WORKER_PROTOCOL_VERSION = 1
+import { WORKER_PROTOCOL_VERSION } from "../shared/protocol.ts"
+
+export { WORKER_PROTOCOL_VERSION }
 
 export const FRAME_TYPES = ["submit", "control", "event", "settled"] as const
 export type FrameType = (typeof FRAME_TYPES)[number]
