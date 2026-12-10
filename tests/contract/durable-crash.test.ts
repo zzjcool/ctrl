@@ -31,6 +31,8 @@ const INPUT = "hello durable crash"
 
 const RECOVERED = "recovered after crash"
 
+const NEXT_INPUT = "a different question after the crash"
+
 const MARKER_TIMEOUT_MS = 20_000
 
 const REOPEN_BUDGET_MS = 10_000
@@ -212,7 +214,7 @@ interface Scenario {
   final: Stored
 }
 
-async function captureScenario(): Promise<Scenario> {
+async function captureScenario(reopenInput: string): Promise<Scenario> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-durable-crash-"))
   dirs.push(home)
   const marker = path.join(home, "first-request.marker")
@@ -236,7 +238,7 @@ async function captureScenario(): Promise<Scenario> {
     const started = Date.now()
     const reopened = await runDurableAgent({
       sessionId: "main",
-      input: INPUT,
+      input: reopenInput,
       session,
       llm,
       tools: [],
@@ -281,7 +283,7 @@ function report(t: { diagnostic: (message: string) => void }, scenario: Scenario
 test("a kill during a model request is retried on reopen and answered once", { timeout: TEST_TIMEOUT_MS }, async (t) => {
   let scenario: Scenario | undefined
   try {
-    scenario = await captureScenario()
+    scenario = await captureScenario(INPUT)
     assert.equal(scenario.markerSeen, true, "the first model request reached the fake model")
     assert.equal(scenario.requestsAtCrash, 1, "the child sent exactly one model request before it was killed")
 
@@ -296,29 +298,21 @@ test("a kill during a model request is retried on reopen and answered once", { t
     assert.equal(scenario.reopened.reply, RECOVERED)
     assert.ok(scenario.reopenMs < REOPEN_BUDGET_MS, `reopening took ${scenario.reopenMs}ms, over ${REOPEN_BUDGET_MS}ms`)
 
-    assert.equal(scenario.requests.length, 3, "one killed request, its retry, and the reopened turn")
+    assert.equal(scenario.requests.length, 2, "one killed request and its retry, and no third request for the same input")
     assert.deepEqual(scenario.requests[1], scenario.requests[0], "the reopened process replayed the killed request")
-    const third = scenario.requests[2] as { messages?: unknown[] }
-    assert.equal(third.messages?.length, 3, "the reopened turn asked on top of the recovered history")
 
     const entries = scenario.final.entries
-    assert.deepEqual(kindsOf(entries), ["ctrl.user", "pi.assistant", "ctrl.user", "pi.assistant"])
+    assert.deepEqual(kindsOf(entries), ["ctrl.user", "pi.assistant"])
     assert.equal(entries[0]?.id, crashedUser.id, "the recovered answer answers the entry the dead process committed")
     const recovered = entries[1]
     assert.ok(recovered !== undefined)
     assert.equal(entryText(recovered), RECOVERED)
-    assert.ok(recovered.id < (entries[2]?.id ?? 0), "the retried answer landed before the reopened input")
-    assert.deepEqual(answersPerInput(entries), [1, 1], "every input was answered exactly once")
+    assert.ok(recovered.id > (entries[0]?.id ?? 0), "the retried answer landed after the entry it answers")
+    assert.deepEqual(answersPerInput(entries), [1], "the input was answered exactly once")
 
-    assert.deepEqual(scenario.events.map((event) => event.type), [
-      "session_created",
-      "user_message",
-      "assistant_message",
-      "user_message",
-      "assistant_message",
-    ])
-    assert.deepEqual(texts(scenario.events, "user_message"), [INPUT, INPUT])
-    assert.deepEqual(texts(scenario.events, "assistant_message"), [RECOVERED, RECOVERED])
+    assert.deepEqual(scenario.events.map((event) => event.type), ["session_created", "user_message", "assistant_message"])
+    assert.deepEqual(texts(scenario.events, "user_message"), [INPUT])
+    assert.deepEqual(texts(scenario.events, "assistant_message"), [RECOVERED])
     assert.equal(texts(scenario.events, "user_message").length, kindsOf(entries).filter((kind) => kind === "ctrl.user").length)
     assert.equal(
       texts(scenario.events, "assistant_message").length,
@@ -340,15 +334,11 @@ test("a kill during a model request is retried on reopen and answered once", { t
 
 test(
   "reopening resumes the interrupted input without submitting it again",
-  {
-    timeout: TEST_TIMEOUT_MS,
-    skip:
-      "ctrl's durable engine has no resume-and-wait path: runDurableAgent always submits the caller's input, so a reopened crash answers the interrupted input through the retried request (entries ctrl.user, pi.assistant) and then submits the same text again (ctrl.user, pi.assistant) — 2 user and 2 assistant entries, not the 1/1 this contract wants. pi-durable supports the intended shape: harness.resume() plus harness.inspect()/snapshot(LiveDoc) to find the live run, harness.submission(id) to reacquire the placed submission and submission.wait(ctx) to await its answer, and a requestId on submit for idempotent re-submission. Un-skip once runDurableAgent grows that path.",
-  },
+  { timeout: TEST_TIMEOUT_MS },
   async (t) => {
     let scenario: Scenario | undefined
     try {
-      scenario = await captureScenario()
+      scenario = await captureScenario(INPUT)
       const users = scenario.final.entries.filter((entry) => entry.kind === "ctrl.user")
       const assistants = scenario.final.entries.filter((entry) => entry.kind === "pi.assistant")
       assert.equal(users.length, 1, "the interrupted input is not submitted twice")
@@ -356,6 +346,47 @@ test(
       assert.equal(scenario.requests.length, 2, "one killed request and its retry")
       assert.equal(scenario.reopened.reply, RECOVERED)
       assert.equal(scenario.final.run, undefined)
+    } catch (error) {
+      report(t, scenario, error)
+      throw error
+    }
+  },
+)
+
+test(
+  "a different input after the crash waits for the interrupted answer first",
+  { timeout: TEST_TIMEOUT_MS },
+  async (t) => {
+    let scenario: Scenario | undefined
+    try {
+      scenario = await captureScenario(NEXT_INPUT)
+      assert.equal(scenario.requests.length, 3, "one killed request, its retry, and the new turn")
+      assert.deepEqual(scenario.requests[1], scenario.requests[0], "the reopened process replayed the killed request")
+      const third = scenario.requests[2] as { messages?: unknown[] }
+      assert.equal(third.messages?.length, 3, "the new turn asked on top of the recovered history")
+
+      const entries = scenario.final.entries
+      assert.deepEqual(kindsOf(entries), ["ctrl.user", "pi.assistant", "ctrl.user", "pi.assistant"])
+      assert.equal(entryText(entries[0]!), INPUT)
+      assert.equal(entryText(entries[1]!), RECOVERED, "the interrupted input is answered before the new one")
+      assert.equal(entryText(entries[2]!), NEXT_INPUT)
+      assert.equal(entryText(entries[3]!), RECOVERED)
+      assert.ok((entries[1]?.id ?? 0) < (entries[2]?.id ?? 0), "the recovered answer landed before the new input")
+      assert.deepEqual(answersPerInput(entries), [1, 1], "each input was answered exactly once")
+      assert.equal(scenario.reopened.reply, RECOVERED)
+
+      assert.deepEqual(scenario.events.map((event) => event.type), [
+        "session_created",
+        "user_message",
+        "assistant_message",
+        "user_message",
+        "assistant_message",
+      ])
+      assert.deepEqual(texts(scenario.events, "user_message"), [INPUT, NEXT_INPUT])
+      assert.deepEqual(texts(scenario.events, "assistant_message"), [RECOVERED, RECOVERED])
+
+      assert.equal(scenario.final.run, undefined, "no run is left live after the reopen")
+      assert.equal(scenario.final.inspection.tasks.length, 0, "no durable task is left live after the reopen")
     } catch (error) {
       report(t, scenario, error)
       throw error

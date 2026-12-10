@@ -1,10 +1,21 @@
+import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { dirname } from "node:path"
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import type { Context } from "@earendil-works/chord/context"
 import type { JsonValue } from "@earendil-works/chord/json"
 import { Harness } from "@earendil-works/pi-durable"
-import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Registry } from "@earendil-works/pi-durable"
+import type {
+  Conversation,
+  ConversationId,
+  Cursor,
+  EntryId,
+  EntryRecord,
+  HarnessInspection,
+  Registry,
+  SettledSubmissionRecord,
+  SubmissionId,
+} from "@earendil-works/pi-durable"
 import type { Message } from "@earendil-works/pi-ai"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import { CTRL_MODEL_REF, createCtrlModels } from "./model.ts"
@@ -52,12 +63,20 @@ export interface DurableRunOutcome {
   detail?: string
 }
 
+export interface DurableSubmission {
+  readonly id: SubmissionId
+  wait(signal?: AbortSignal): Promise<SettledSubmissionRecord>
+}
+
 export interface DurableHost {
   readonly conversationId: ConversationId
   append(drafts: readonly DurableEntryDraft[]): Promise<EntryRecord[]>
   ask(text: string, options?: DurableAskOptions): Promise<DurableAnswer>
   run(text: string, options?: DurableAskOptions & { promptTailNote?: PromptTailNote }): Promise<DurableRunOutcome>
   entries(): Promise<EntryRecord[]>
+  resume(): void
+  inspect(): Promise<HarnessInspection>
+  submission(id: SubmissionId): Promise<DurableSubmission | undefined>
   close(): Promise<void>
 }
 
@@ -96,18 +115,7 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
 }
 
 function hostOf(harness: Harness, root: Conversation, context: Context): DurableHost {
-  const entries = async (): Promise<EntryRecord[]> => {
-    const all: EntryRecord[] = []
-    let cursor: Cursor | undefined
-    for (;;) {
-      const page = await root.entries({ order: "ascending" }, ENTRY_PAGE_SIZE, cursor, context)
-      all.push(...page.items)
-      if (page.next === undefined) return all
-      cursor = page.next
-    }
-  }
-  const contentOf = (text: string, tail: string | undefined): string =>
-    tail === undefined || tail === "" ? text : `${text}\n\n${tail}`
+  const entries = (): Promise<EntryRecord[]> => allEntries(root, context)
   return {
     conversationId: root.id,
     async append(drafts) {
@@ -127,40 +135,99 @@ function hostOf(harness: Harness, root: Conversation, context: Context): Durable
       }, context)
     },
     async ask(text, options) {
-      const settled = await runOnce(text, { promptTail: options?.promptTail })
+      const settled = await runOnce(root, context, text, { promptTail: options?.promptTail })
       if (settled.status !== "done" || settled.answerId === undefined) return { status: "unanswered" }
       const answer = (await entries()).find((entry) => entry.id === settled.answerId)
       return { status: "done", ...(answer === undefined ? {} : { answer: entryText(answer) }) }
     },
     run(text, options) {
-      return runOnce(text, { promptTail: options?.promptTail, promptTailNote: options?.promptTailNote })
+      return runOnce(root, context, text, { promptTail: options?.promptTail, promptTailNote: options?.promptTailNote })
     },
     entries,
+    resume() {
+      harness.resume()
+    },
+    inspect() {
+      return harness.inspect(context)
+    },
+    submission(id) {
+      return submissionOf(harness, id, context)
+    },
     async close() {
       await harness.close(context)
     },
   }
+}
 
-  async function runOnce(text: string, options: DurableAskOptions & { promptTailNote?: PromptTailNote }): Promise<DurableRunOutcome> {
-    const note = options.promptTailNote
-    const submission = await root.submit(
-      {
-        type: "input",
-        content: contentOf(text, options.promptTail),
-        ...(note === undefined
-          ? {}
-          : { entry: { kind: DURABLE_USER_KIND, data: { text, promptTail: { ...note, ids: [...note.ids] } } } }),
-      },
-      context,
-    )
-    const settled = await submission.wait(context)
-    if (settled.type !== "input") return { status: "unanswered", reason: "not_an_input" }
-    if (settled.status === "done") return { status: "done", answerId: settled.answer }
-    return {
-      status: "unanswered",
-      reason: settled.reason,
-      ...(settled.detail === undefined ? {} : { detail: String(settled.detail) }),
-    }
+async function allEntries(root: Conversation, context: Context): Promise<EntryRecord[]> {
+  const all: EntryRecord[] = []
+  let cursor: Cursor | undefined
+  for (;;) {
+    const page = await root.entries({ order: "ascending" }, ENTRY_PAGE_SIZE, cursor, context)
+    all.push(...page.items)
+    if (page.next === undefined) return all
+    cursor = page.next
+  }
+}
+
+async function submissionOf(
+  harness: Harness,
+  id: SubmissionId,
+  context: Context,
+): Promise<DurableSubmission | undefined> {
+  const found = await harness.submission(id, context)
+  if (found === undefined) return undefined
+  return {
+    id: found.id,
+    wait: (signal) => found.wait(signal === undefined ? context : withAbortSignal(signal, context)),
+  }
+}
+
+function contentOf(text: string, tail: string | undefined): string {
+  return tail === undefined || tail === "" ? text : `${text}\n\n${tail}`
+}
+
+async function requestIdOf(root: Conversation, content: string, context: Context): Promise<string | undefined> {
+  const newest = await root.entries({ order: "descending" }, 1, undefined, context)
+  const previous = newest.items[0]
+  if (previous !== undefined && (previous.kind === DURABLE_USER_KIND || previous.kind === "pi.user")) return undefined
+  const digest = createHash("sha256")
+    .update(`${String(root.id)}\u0000${content}\u0000${String(previous?.id ?? 0)}`)
+    .digest("hex")
+  return `ctrl-${digest.slice(0, 32)}`
+}
+
+async function runOnce(
+  root: Conversation,
+  context: Context,
+  text: string,
+  options: DurableAskOptions & { promptTailNote?: PromptTailNote },
+): Promise<DurableRunOutcome> {
+  const note = options.promptTailNote
+  const content = contentOf(text, options.promptTail)
+  const requestId = await requestIdOf(root, content, context)
+  const submission = await root.submit(
+    {
+      type: "input",
+      content,
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(note === undefined
+        ? {}
+        : { entry: { kind: DURABLE_USER_KIND, data: { text, promptTail: { ...note, ids: [...note.ids] } } } }),
+    },
+    context,
+  )
+  const settled = await submission.wait(context)
+  return outcomeOf(settled)
+}
+
+export function outcomeOf(settled: SettledSubmissionRecord): DurableRunOutcome {
+  if (settled.type !== "input") return { status: "unanswered", reason: "not_an_input" }
+  if (settled.status === "done") return { status: "done", answerId: settled.answer }
+  return {
+    status: "unanswered",
+    reason: settled.reason,
+    ...(settled.detail === undefined ? {} : { detail: String(settled.detail) }),
   }
 }
 
