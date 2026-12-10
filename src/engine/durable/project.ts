@@ -84,9 +84,12 @@ export function projectEntries(options: {
 }): ProjectionResult {
   const file = engineProjectionFile(options.home)
   const state: ProjectionState = { ...(options.state ?? readProjectionState(file)) }
-  const known = new Set(options.target.events().map((event) => event.id))
-  const seqOfEntry = projectedSeqs(options.target.events())
-  const pending = [...options.entries].sort((left, right) => left.id - right.id).filter((entry) => entry.id > state.durableSeq)
+  const events = options.target.events()
+  const known = new Set(events.map((event) => event.id))
+  const seqOfEntry = projectedSeqs(events)
+  const pending = [...options.entries]
+    .sort((left, right) => left.id - right.id)
+    .filter((entry) => entry.id > state.durableSeq)
   let appended = 0
   let skipped = 0
   const errors: string[] = []
