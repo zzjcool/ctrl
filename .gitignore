@@ -16,3 +16,6 @@ ctrl.jsonl
 .pi-subagents/
 
 node_modules
+
+# release build output
+dist/
