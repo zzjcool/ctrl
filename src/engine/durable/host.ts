@@ -8,7 +8,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CTRL_MODEL_REF, createCtrlModels } from "./model.ts"
 import { engineDatabase } from "./paths.ts"
 import { createCtrlRegistry } from "./registry.ts"
-import type { LlmClient } from "../types.ts"
+import type { LlmClient, ToolContext } from "../types.ts"
 
 const ENTRY_PAGE_SIZE = 500
 
@@ -21,6 +21,7 @@ export interface DurableHostOptions {
   cwd?: string
   registry?: Registry
   instructions?: string
+  toolContext?: Partial<ToolContext>
 }
 
 export interface DurableAnswer {
@@ -50,7 +51,15 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
   })
   const harness = await Harness.open(
     storage,
-    { models, registry: options.registry ?? createCtrlRegistry({ tools: [] }) },
+    {
+      models,
+      registry:
+        options.registry ??
+        createCtrlRegistry({
+          tools: [],
+          ...(options.toolContext === undefined ? {} : { toolContext: options.toolContext }),
+        }),
+    },
     context,
   )
   const root = await harness.root(context, {

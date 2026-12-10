@@ -5,10 +5,14 @@ import path from "node:path"
 import { after, test } from "node:test"
 import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
+import { buildTools } from "../../src/engine/tools.ts"
 import type {
   LlmClient,
   LlmCompleteRequest,
   LlmResponse,
+  MemoryEntry,
+  RememberInput,
+  ToolContext,
   ToolResult,
   ToolSpec,
 } from "../../src/engine/types.ts"
@@ -74,6 +78,12 @@ function toolSpec(name: string, overrides: Partial<ToolSpec> = {}): ToolSpec {
     },
     ...overrides,
   }
+}
+
+function rememberTool(): ToolSpec {
+  const tool = buildTools().find((entry) => entry.name === "remember")
+  assert.ok(tool !== undefined, "the engine ships a remember tool")
+  return tool
 }
 
 async function newHome(): Promise<string> {
@@ -171,4 +181,167 @@ test("only read-only tools replay safe, codemode is model-only, hidden tools nev
     registry.snapshot().sections().map((entry) => entry.section.key),
     ["ctrl-profile", "ctrl-agents-md", "ctrl-memory"],
   )
+})
+
+test("an injected remember runs on the durable path and the stored entry comes back", async () => {
+  const home = await newHome()
+  const seen: RememberInput[] = []
+  const stored: MemoryEntry[] = []
+  const remember = (input: RememberInput): MemoryEntry => {
+    seen.push(input)
+    const entry: MemoryEntry = {
+      id: `mem-${stored.length + 1}`,
+      seq: 41 + stored.length,
+      ts: "2026-02-03T04:05:06.000Z",
+      kind: input.kind,
+      text: input.text,
+      tags: input.tags ?? [],
+      salience: input.salience ?? 0.5,
+    }
+    stored.push(entry)
+    return entry
+  }
+  const registry = createCtrlRegistry({ tools: [rememberTool()], toolContext: { remember } })
+  const scripted = scriptedLlm([
+    response("", [
+      {
+        callId: "call-remember",
+        name: "remember",
+        args: {
+          kind: "decision",
+          text: "the durable registry injects the tool context",
+          tags: ["durable", "ctx"],
+          salience: 0.7,
+        },
+      },
+    ]),
+    response(FINAL),
+  ])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    const answer = await host.ask("remember this")
+    assert.equal(answer.status, "done")
+    assert.equal(answer.answer, FINAL)
+    assert.deepEqual(seen, [
+      {
+        kind: "decision",
+        text: "the durable registry injects the tool context",
+        tags: ["durable", "ctx"],
+        salience: 0.7,
+      },
+    ])
+    assert.equal(stored.length, 1)
+    const results = (await host.entries()).filter((entry) => entry.kind === "pi.tool-result")
+    assert.equal(results.length, 1)
+    const text = entryText(results[0]!)
+    assert.ok(text.includes(JSON.stringify(stored[0])), `the tool returned the stored entry: ${text}`)
+  } finally {
+    await host.close()
+  }
+})
+
+test("injected tool context reaches the tool but allowBash stays false", async () => {
+  const home = await newHome()
+  const probe = toolSpec("probe", {
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    async execute(_args, ctx: ToolContext): Promise<ToolResult> {
+      return {
+        ok: true,
+        output: JSON.stringify({
+          cwd: ctx.cwd,
+          allowBash: ctx.allowBash,
+          timeoutMs: ctx.timeoutMs,
+          maxOutputChars: ctx.maxOutputChars,
+          hasRemember: typeof ctx.remember === "function",
+        }),
+      }
+    },
+  })
+  const registry = createCtrlRegistry({
+    tools: [probe],
+    toolContext: {
+      allowBash: true,
+      cwd: "/injected/cwd",
+      timeoutMs: 4_321,
+      maxOutputChars: 4_000,
+      remember: (input: RememberInput): MemoryEntry => ({
+        id: "mem-probe",
+        seq: 1,
+        ts: "2026-02-03T04:05:06.000Z",
+        kind: input.kind,
+        text: input.text,
+        tags: [],
+        salience: 0.5,
+      }),
+    },
+  })
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-probe", name: "probe", args: {} }]),
+    response(FINAL),
+  ])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    const answer = await host.ask("probe the context")
+    assert.equal(answer.status, "done")
+    const results = (await host.entries()).filter((entry) => entry.kind === "pi.tool-result")
+    assert.equal(results.length, 1)
+    assert.deepEqual(JSON.parse(entryText(results[0]!)), {
+      cwd: "/injected/cwd",
+      allowBash: false,
+      timeoutMs: 4_321,
+      maxOutputChars: 4_000,
+      hasRemember: true,
+    })
+  } finally {
+    await host.close()
+  }
+})
+
+test("remember without an injected writer still answers memory unavailable", async () => {
+  const home = await newHome()
+  const registry = createCtrlRegistry({ tools: [rememberTool()], toolContext: { cwd: "/injected/cwd" } })
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-remember", name: "remember", args: { kind: "fact", text: "nothing writes this" } }]),
+    response(FINAL),
+  ])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    const answer = await host.ask("remember this anyway")
+    assert.equal(answer.status, "done")
+    const results = (await host.entries()).filter((entry) => entry.kind === "pi.tool-result")
+    assert.equal(results.length, 1)
+    assert.equal(entryText(results[0]!).trim(), "memory unavailable")
+  } finally {
+    await host.close()
+  }
 })
