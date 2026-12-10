@@ -2,11 +2,12 @@ import { mkdir } from "node:fs/promises"
 import { dirname } from "node:path"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import type { Context } from "@earendil-works/chord/context"
-import { createRegistry, Harness } from "@earendil-works/pi-durable"
-import type { Conversation, EntryRecord } from "@earendil-works/pi-durable"
+import { Harness } from "@earendil-works/pi-durable"
+import type { Conversation, EntryRecord, Registry } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import { CTRL_MODEL_REF, createCtrlModels } from "./model.ts"
 import { engineDatabase } from "./paths.ts"
+import { createCtrlRegistry } from "./registry.ts"
 import type { LlmClient } from "../types.ts"
 
 const ENTRY_PAGE_SIZE = 500
@@ -18,6 +19,8 @@ export interface DurableHostOptions {
   contextWindow: number
   maxTokens: number
   cwd?: string
+  registry?: Registry
+  instructions?: string
 }
 
 export interface DurableAnswer {
@@ -25,8 +28,12 @@ export interface DurableAnswer {
   answer?: string
 }
 
+export interface DurableAskOptions {
+  promptTail?: string
+}
+
 export interface DurableHost {
-  ask(text: string): Promise<DurableAnswer>
+  ask(text: string, options?: DurableAskOptions): Promise<DurableAnswer>
   entries(): Promise<EntryRecord[]>
   close(): Promise<void>
 }
@@ -41,11 +48,16 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
     contextWindow: options.contextWindow,
     maxTokens: options.maxTokens,
   })
-  const harness = await Harness.open(storage, { models, registry: createRegistry() }, context)
+  const harness = await Harness.open(
+    storage,
+    { models, registry: options.registry ?? createCtrlRegistry({ tools: [] }) },
+    context,
+  )
   const root = await harness.root(context, {
     agent: {
       model: CTRL_MODEL_REF,
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     },
   })
   return hostOf(harness, root, context)
@@ -57,8 +69,10 @@ function hostOf(harness: Harness, root: Conversation, context: Context): Durable
     return [...page.items]
   }
   return {
-    async ask(text) {
-      const submission = await root.submit({ type: "input", content: text }, context)
+    async ask(text, options) {
+      const tail = options?.promptTail ?? ""
+      const content = tail === "" ? text : `${text}\n\n${tail}`
+      const submission = await root.submit({ type: "input", content }, context)
       const settled = await submission.wait(context)
       if (settled.type !== "input" || settled.status !== "done") return { status: "unanswered" }
       const answer = (await entries()).find((entry) => entry.id === settled.answer)
