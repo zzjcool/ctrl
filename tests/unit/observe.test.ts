@@ -320,7 +320,6 @@ test("the expensive part is cached, marked stale past the ttl, and degraded inst
   const home = tempHome()
   const db = openMemoryDb(":memory:")
   try {
-    db.exec("DROP TABLE self_merge_audit")
     const input = { db, agentHome: home, repoRoot: home, baseBranch: "main" }
     const first = await getObserveExpensive(input, { fresh: false, now: Date.now() })
     assert.equal(first, undefined, "the first request hands back the pending shape and computes in the background")
@@ -462,7 +461,6 @@ test("the observe route answers the frozen shape and never 500s when a source fa
   const db = openMemoryDb(":memory:")
   try {
     mkdirSync(join(home, "jobs"), { recursive: true })
-    db.exec("DROP TABLE self_merge_audit")
     const reply = await callObserve(db, home, "/api/observe?fresh=1")
     assert.equal(reply.status, 200, JSON.stringify(reply.json))
     assert.deepEqual(Object.keys(reply.json).sort(), [
