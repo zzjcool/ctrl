@@ -7,6 +7,7 @@ import { compareVersions, isNewerVersion, parseVersion } from "../../src/release
 import {
   checksumFor,
   readInstalledLayout,
+  restartService,
   selectReleaseAsset,
   sha256,
   statusFromRelease,
@@ -76,4 +77,40 @@ test("a checkout that is not ~/.ctrl/current is not installed", async () => {
   assert.equal(layout.installed, false)
   assert.equal(layout.version, "0.1.0")
   await rm(home, { recursive: true, force: true })
+})
+
+test("restartService runs CTRL_SERVICE_RESTART through the shell, so a non-systemd launcher can restart itself", async () => {
+  const calls: string[][] = []
+  const ok = await restartService(
+    { CTRL_SERVICE_RESTART: "ctrl-serve respawn" },
+    {
+      platform: "linux",
+      runResult: async (command, args) => {
+        calls.push([command, ...args])
+        return 0
+      },
+    },
+  )
+  assert.equal(ok, true)
+  assert.deepEqual(calls, [["sh", "-c", "ctrl-serve respawn"]])
+})
+
+test("restartService reports false when the configured restart command fails, instead of claiming a restart", async () => {
+  const ok = await restartService({ CTRL_SERVICE_RESTART: "exit 1" }, { platform: "linux", runResult: async () => 1 })
+  assert.equal(ok, false)
+})
+
+test("restartService keeps the launchd/systemd path when no override is set, and gives up elsewhere", async () => {
+  const calls: string[][] = []
+  const deps = {
+    runResult: async (command: string, args: string[]) => {
+      calls.push([command, ...args])
+      return 0
+    },
+  }
+  assert.equal(await restartService({}, { ...deps, platform: "linux" }), true)
+  assert.deepEqual(calls, [["systemctl", "--user", "restart", "ctrl.service"]])
+  calls.length = 0
+  assert.equal(await restartService({}, { ...deps, platform: "freebsd" }), false)
+  assert.deepEqual(calls, [])
 })

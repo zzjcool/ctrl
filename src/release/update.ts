@@ -9,6 +9,7 @@ import { errorMessage } from "../shared/strings.ts"
 
 export const DEFAULT_REPO = "zzjcool/ctrl"
 export const UPDATE_API_PATH = "/api/update"
+export const SERVICE_RESTART_ENV = "CTRL_SERVICE_RESTART"
 
 const CHECK_TIMEOUT_MS = 8_000
 const DOWNLOAD_TIMEOUT_MS = 120_000
@@ -181,7 +182,7 @@ export async function applyUpdate(env: NodeJS.ProcessEnv = process.env, fetchImp
   await rm(staging, { recursive: true, force: true })
   await runNpmCi(destination, env)
   await switchCurrent(home, destination)
-  const restarted = await restartService()
+  const restarted = await restartService(env)
   return { from: layout.version, to: latest, restarted, home }
 }
 
@@ -258,15 +259,25 @@ async function switchCurrent(home: string, destination: string): Promise<void> {
   await rename(next, link)
 }
 
-async function restartService(): Promise<boolean> {
-  if (process.platform === "darwin") {
-    const label = `gui/${process.getuid?.() ?? ""}/dev.ctrl.serve`
-    const result = await runResult("launchctl", ["kickstart", "-k", label])
-    return result === 0
+export interface RestartDeps {
+  platform?: NodeJS.Platform
+  runResult?: (command: string, args: string[]) => Promise<number>
+}
+
+export async function restartService(env: NodeJS.ProcessEnv = process.env, deps: RestartDeps = {}): Promise<boolean> {
+  const run = deps.runResult ?? runResult
+  const platform = deps.platform ?? process.platform
+  const override = env[SERVICE_RESTART_ENV]?.trim()
+  if (override !== undefined && override !== "") {
+    const code = platform === "win32" ? await run("cmd", ["/c", override]) : await run("sh", ["-c", override])
+    return code === 0
   }
-  if (process.platform === "linux") {
-    const result = await runResult("systemctl", ["--user", "restart", "ctrl.service"])
-    return result === 0
+  if (platform === "darwin") {
+    const label = `gui/${process.getuid?.() ?? ""}/dev.ctrl.serve`
+    return (await run("launchctl", ["kickstart", "-k", label])) === 0
+  }
+  if (platform === "linux") {
+    return (await run("systemctl", ["--user", "restart", "ctrl.service"])) === 0
   }
   return false
 }

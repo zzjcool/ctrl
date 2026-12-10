@@ -34,6 +34,14 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
 
 装好之后侧栏会显示当前版本。有新版本时可以在那里直接安装，也可以 `ctrl update --yes`。`ctrl update` 不带 `--yes` 只提示，不下载。
 
+更新装好之后 ctrl 会自己重启：macOS 走 launchd，Linux 走 `systemctl --user restart ctrl.service`。**换成别的部署方式**（裸 supervisor、docker、runit……）时，用 `CTRL_SERVICE_RESTART` 告诉它怎么重启，命令会经 `sh -c` 执行：
+
+```bash
+CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
+```
+
+没设这个变量、launchd 和 systemd 也都不在的时候，更新不会假称重启过——命令会直说 `service was not restarted; set CTRL_SERVICE_RESTART …`，面板也会提示手动重启。
+
 ## 它解决什么
 
 - **记忆不丢**：对话写在本地的 append-only 日志里，进程崩了、标签页关了，回来接着说。

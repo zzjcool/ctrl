@@ -46,7 +46,10 @@ async function installUpdate() {
   button.textContent = "正在安装…"
   try {
     const applied = await request(UPDATE_API, { method: "POST", body: { confirm: true }, timeoutMs: LONG_REQUEST_MS })
-    if (els.updateLine) els.updateLine.textContent = `已切到 ${applied.to}，正在重启`
+    if (els.updateLine) {
+      els.updateLine.textContent =
+        applied.restarted === false ? `已切到 ${applied.to}，但服务没重启，请手动重启一次` : `已切到 ${applied.to}，正在重启`
+    }
     toast(`已更新到 ${applied.to}`)
   } catch (error) {
     button.disabled = false

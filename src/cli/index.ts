@@ -35,7 +35,7 @@ import {
 } from "../server/server.ts"
 import type { ServerConfig } from "../server/server.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
-import { applyUpdate, checkForUpdate } from "../release/update.ts"
+import { applyUpdate, checkForUpdate, SERVICE_RESTART_ENV } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -430,7 +430,7 @@ async function updateCommand(flags: Flags): Promise<number> {
     process.stdout.write(
       flags.json
         ? `${JSON.stringify(applied, null, 2)}\n`
-        : `updated ${applied.from} -> ${applied.to}${applied.restarted ? "" : " (service was not restarted)"}\n`,
+        : `updated ${applied.from} -> ${applied.to}${applied.restarted ? "" : ` (service was not restarted; set ${SERVICE_RESTART_ENV} to a command that restarts it)`}\n`,
     )
     return 0
   } catch (error) {
