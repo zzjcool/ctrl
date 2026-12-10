@@ -95,9 +95,9 @@ test("the engine reads the budget instead of hard-coded compaction numbers", () 
   assert.doesNotMatch(engine, /JSON\.stringify\(contextSource\)/u, "the turn metric must not serialize the whole context")
 })
 
-test("the settings surface keeps its 41 keys and the reserve default the policy declares", () => {
-  assert.equal(SETTING_SPECS.length, 41)
-  assert.equal(new Set(SETTING_KEYS).size, 41)
+test("the settings surface keeps its 42 keys and the reserve default the policy declares", () => {
+  assert.equal(SETTING_SPECS.length, 42)
+  assert.equal(new Set(SETTING_KEYS).size, 42)
   for (const key of ["modelContextWindows", "compactionBudget", "contextWindow", "keepRecentTokens"]) {
     assert.equal(SETTING_SPECS.some((spec) => spec.key === key), false, `${key} is derived, not a new setting`)
   }

@@ -1,0 +1,374 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, test } from "node:test"
+import type { EntryRecord } from "@earendil-works/pi-durable"
+import { existsSync } from "node:fs"
+import { createSession, isSessionEvent, resolvePaths } from "../../src/engine/durable.ts"
+import type { Session, SessionEvent } from "../../src/engine/durable.ts"
+import { DurableEngineError, runDurableAgent } from "../../src/engine/durable/engine.ts"
+import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
+import { importedSource, readProjectionState } from "../../src/engine/durable/project.ts"
+import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/engine/durable/paths.ts"
+import type { SessionSink } from "../../src/engine/sdk-agent.ts"
+import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { resolveEngine } from "../../src/engine/engine-choice.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { runTurnAgent } from "../../src/server/turn-engine.ts"
+import { clearSettingsCache, getSetting, loadSettings, setSettings } from "../../src/settings/settings.ts"
+
+const dirs: string[] = []
+
+after(async () => {
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+})
+
+function response(text: string, calls: { callId: string; name: string; args: Record<string, unknown> }[] = []): LlmResponse {
+  return {
+    text,
+    toolCalls: calls,
+    usage: { promptTokens: 11, completionTokens: 7, totalTokens: 18 },
+    finishReason: calls.length === 0 ? "stop" : "toolUse",
+  }
+}
+
+interface Scripted {
+  llm: LlmClient
+  requests: LlmCompleteRequest[]
+}
+
+function scriptedLlm(script: LlmResponse[]): Scripted {
+  const requests: LlmCompleteRequest[] = []
+  const next = (request: LlmCompleteRequest): LlmResponse => {
+    requests.push(request)
+    return script[requests.length - 1] ?? response("")
+  }
+  return {
+    requests,
+    llm: {
+      model: "fake-model",
+      async complete(request) {
+        return next(request)
+      },
+      async completeStream(request, onDelta) {
+        const answer = next(request)
+        if (answer.text !== "") onDelta(answer.text)
+        return answer
+      },
+    },
+  }
+}
+
+async function newHome(prefix = "ctrl-durable-engine-"): Promise<string> {
+  const home = await mkdtemp(path.join(tmpdir(), prefix))
+  dirs.push(home)
+  return home
+}
+
+function openLog(home: string): Session {
+  return createSession({ sessionId: "main", home, cwd: home, model: "fake-model" })
+}
+
+function reopenLog(home: string): Session {
+  return createSession({ sessionId: "main", home, cwd: home, model: "fake-model" })
+}
+
+function loggedEvents(home: string): SessionEvent[] {
+  const file = resolvePaths(home).eventsFile("main")
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line) as unknown)
+    .filter(isSessionEvent)
+}
+
+async function durableEntries(home: string): Promise<EntryRecord[]> {
+  const host = await openDurableHost({ home, llm: scriptedLlm([]).llm, model: "fake-model", contextWindow: 32_000, maxTokens: 1_024 })
+  try {
+    return await host.entries()
+  } finally {
+    await host.close()
+  }
+}
+
+function turn(home: string, session: SessionSink, scripted: Scripted, input: string, tools: ToolSpec[] = []) {
+  return runDurableAgent({
+    sessionId: "main",
+    input,
+    session,
+    llm: scripted.llm,
+    tools,
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+  })
+}
+
+function texts(events: readonly SessionEvent[], type: SessionEvent["type"]): string[] {
+  return events.filter((event) => event.type === type).map((event) => String((event.data as { text?: string }).text ?? ""))
+}
+
+function assertStrictSeqs(events: readonly SessionEvent[]): void {
+  const ids = new Set<string>()
+  let previous = -1
+  for (const event of events) {
+    assert.equal(ids.has(event.id), false, `event id ${event.id} repeats`)
+    ids.add(event.id)
+    assert.ok(event.seq > previous, `seq ${event.seq} must follow ${previous}`)
+    previous = event.seq
+  }
+}
+
+function visible(entries: readonly EntryRecord[]): EntryRecord[] {
+  return entries.filter((entry) => importedSource(entry) === undefined)
+}
+
+test("the engine setting is off by default", () => {
+  clearSettingsCache()
+  loadSettings(undefined)
+  assert.equal(getSetting("engine"), "sdk")
+  assert.equal(resolveEngine(), "sdk")
+})
+
+test("a durable turn writes the log and the durable entries agree with it", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const scripted = scriptedLlm([response("hello from durable")])
+
+  const result = await turn(home, session, scripted, "ping")
+
+  assert.equal(result.reply, "hello from durable")
+  assert.equal(result.steps, 1)
+  assert.equal(result.toolCalls, 0)
+  assert.equal(result.usage.totalTokens, 18)
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), ["session_created", "user_message", "assistant_message"])
+  assert.deepEqual(texts(events, "user_message"), ["ping"])
+  assert.deepEqual(texts(events, "assistant_message"), ["hello from durable"])
+  assertStrictSeqs(events)
+
+  const entries = visible(await durableEntries(home))
+  assert.deepEqual(entries.map((entry) => entry.kind), ["ctrl.user", "pi.assistant"])
+  assert.deepEqual(entries.map((entry) => entryText(entry)), ["ping", "hello from durable"])
+
+  const state = readProjectionState(engineProjectionFile(home))
+  assert.equal(state.durableSeq, entries[entries.length - 1]?.id)
+  assert.equal(state.entrySeq, 2)
+})
+
+test("a second turn neither re-imports nor re-projects", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  await turn(home, session, scriptedLlm([response("first answer")]), "first question")
+  const afterFirst = readProjectionState(engineProjectionFile(home))
+
+  const second = scriptedLlm([response("second answer")])
+  await turn(home, session, second, "second question")
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "user_message",
+    "assistant_message",
+  ])
+  assert.deepEqual(texts(events, "user_message"), ["first question", "second question"])
+  assertStrictSeqs(events)
+
+  const entries = await durableEntries(home)
+  assert.deepEqual(visible(entries).map((entry) => entryText(entry)), [
+    "first question",
+    "first answer",
+    "second question",
+    "second answer",
+  ])
+  assert.equal(entries.length, 4, "the second turn imports nothing twice")
+
+  const state = readProjectionState(engineProjectionFile(home))
+  assert.ok(state.durableSeq > afterFirst.durableSeq, "the high-water mark moved to the new entries")
+  assert.equal(state.entrySeq, 4)
+  assert.equal(JSON.parse(readFileSync(engineJsonFile(home), "utf8")).importedThroughSeq, 0)
+})
+
+test("reopening the same home keeps the history and only appends", async () => {
+  const home = await newHome()
+  const first = openLog(home)
+  await turn(home, first, scriptedLlm([response("the first answer")]), "the first question")
+  const before = loggedEvents(home)
+
+  const reopened = reopenLog(home)
+  const scripted = scriptedLlm([response("the third answer")])
+  await turn(home, reopened, scripted, "the third question")
+
+  const after = loggedEvents(home)
+  assert.deepEqual(after.slice(0, before.length), before, "the existing log is untouched")
+  assert.equal(after.length, before.length + 2, "the reopened turn only appends")
+  assertStrictSeqs(after)
+
+  const prompt = JSON.stringify(scripted.requests[0]?.messages)
+  assert.ok(prompt.includes("the first question"), "the reopened run still sees the earlier question")
+  assert.ok(prompt.includes("the first answer"), "the reopened run still sees the earlier answer")
+  assert.ok(prompt.includes("the third question"))
+
+  const entries = visible(await durableEntries(home))
+  assert.deepEqual(entries.map((entry) => entryText(entry)), [
+    "the first question",
+    "the first answer",
+    "the third question",
+    "the third answer",
+  ])
+})
+
+test("a tool round lands tool_call and tool_result events that match the durable tool result", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const echo: ToolSpec = {
+    name: "echo",
+    description: "echo the text back",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    async execute(args) {
+      return { ok: true, output: `echoed ${String(args.text)}` }
+    },
+  }
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]),
+    response("the echo ran"),
+  ])
+
+  const result = await turn(home, session, scripted, "please echo", [echo])
+
+  assert.equal(result.reply, "the echo ran")
+  assert.equal(result.toolCalls, 1)
+  assert.equal(result.steps, 2)
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_result",
+    "assistant_message",
+  ])
+  assertStrictSeqs(events)
+  const call = events.find((event) => event.type === "tool_call")
+  const result_ = events.find((event) => event.type === "tool_result")
+  assert.deepEqual(call?.type === "tool_call" ? call.data : undefined, { callId: "call-1", name: "echo", args: { text: "hi" } })
+  assert.deepEqual(
+    result_?.type === "tool_result" ? result_.data : undefined,
+    { callId: "call-1", name: "echo", ok: true, output: "echoed hi" },
+  )
+
+  const entries = visible(await durableEntries(home))
+  const durableResult = entries.filter((entry) => entry.kind === "pi.tool-result")
+  assert.equal(durableResult.length, 1)
+  const message = durableResult[0]?.model?.[0]
+  assert.equal(message?.role, "toolResult")
+  assert.equal(message?.role === "toolResult" ? message.toolCallId : undefined, "call-1")
+  assert.equal(entryText(durableResult[0]!), "echoed hi")
+})
+
+test("a log written before the durable engine was switched on is imported once", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  session.appendUserMessage("spoken before durable")
+  session.appendAssistantMessage({ text: "answered before durable" })
+  const seeded = loggedEvents(home)
+
+  const scripted = scriptedLlm([response("answered by durable")])
+  await turn(home, session, scripted, "spoken under durable")
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.slice(0, seeded.length), seeded, "the import writes nothing into the log")
+  assert.equal(events.length, seeded.length + 2)
+
+  const entries = await durableEntries(home)
+  const imported = entries.filter((entry) => importedSource(entry) !== undefined)
+  assert.deepEqual(imported.map((entry) => entryText(entry)), ["spoken before durable", "answered before durable"])
+  assert.deepEqual(visible(entries).map((entry) => entryText(entry)), ["spoken under durable", "answered by durable"])
+  assert.equal(JSON.parse(readFileSync(engineJsonFile(home), "utf8")).importedThroughSeq, 2)
+
+  const prompt = JSON.stringify(scripted.requests[0]?.messages)
+  assert.ok(prompt.includes("spoken before durable"), "durable answers on the imported history")
+  assert.ok(prompt.includes("answered before durable"))
+})
+
+test("a sink that cannot append a draft refuses the durable engine", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const sink: SessionSink = {
+    sessionId: session.sessionId,
+    events: () => session.events(),
+    appendUserMessage: (text, tail) => session.appendUserMessage(text, tail),
+    appendAssistantMessage: (input) => session.appendAssistantMessage(input),
+    appendAssistantPending: (input) => session.appendAssistantPending(input),
+    appendToolCall: (input) => session.appendToolCall(input),
+    appendToolResult: (input) => session.appendToolResult(input),
+    appendMemoryWrite: (input) => session.appendMemoryWrite(input),
+    appendCompaction: (input) => session.appendCompaction(input),
+    appendError: (input) => session.appendError(input),
+  }
+
+  await assert.rejects(turn(home, sink, scriptedLlm([response("unused")]), "no id"), DurableEngineError)
+  assert.deepEqual(loggedEvents(home).map((event) => event.type), ["session_created"])
+})
+
+test("the engine setting routes the turn to durable and a broken durable falls back to the sdk engine", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const db = openMemoryDb(":memory:")
+  try {
+    loadSettings(db)
+    setSettings(db, { engine: "durable" })
+    const reported: string[] = []
+    const scripted = scriptedLlm([response("answered by durable")])
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => reported.push(message),
+    })
+    assert.deepEqual(reported, [], "a healthy durable turn reports nothing")
+    assert.equal(existsSync(engineDatabase(home)), true, "the durable engine database is the one that ran")
+    const projected = loggedEvents(home).filter((event) => event.type !== "session_created")
+    assert.deepEqual(projected.map((event) => event.type), ["user_message", "assistant_message"])
+    for (const event of projected) assert.match(event.id, /^durable-\d+$/u, "the durable engine projected the turn")
+
+    const broken: SessionSink = {
+      sessionId: session.sessionId,
+      events: () => session.events(),
+      appendUserMessage: (text, tail) => session.appendUserMessage(text, tail),
+      appendAssistantMessage: (input) => session.appendAssistantMessage(input),
+      appendAssistantPending: (input) => session.appendAssistantPending(input),
+      appendToolCall: (input) => session.appendToolCall(input),
+      appendToolResult: (input) => session.appendToolResult(input),
+      appendMemoryWrite: (input) => session.appendMemoryWrite(input),
+      appendCompaction: (input) => session.appendCompaction(input),
+      appendError: (input) => session.appendError(input),
+    }
+    const fallbackReport: string[] = []
+    const sdk = scriptedLlm([response("answered by sdk")])
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "under sdk", session: broken, llm: sdk.llm, tools: [], cwd: home, agentDir: home },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => fallbackReport.push(message),
+    })
+    assert.equal(fallbackReport.length, 1)
+    assert.match(fallbackReport[0] ?? "", /durable engine unavailable, this turn ran on the sdk engine/u)
+    assert.deepEqual(texts(loggedEvents(home), "assistant_message").slice(-1), ["answered by sdk"])
+  } finally {
+    clearSettingsCache()
+    loadSettings(undefined)
+    db.close()
+  }
+})

@@ -20,7 +20,7 @@ import type {
   TranscriptContext,
   Usage,
 } from "@earendil-works/pi-ai"
-import type { Session } from "./log.ts"
+import type { EventDraft, Session } from "./log.ts"
 import {
   emitPromptTailLog,
   promptTailMetrics,
@@ -67,7 +67,10 @@ export type SessionSink = Pick<
   | "appendMemoryWrite"
   | "appendCompaction"
   | "appendError"
-> & { contextEvents?: () => { events: SessionEvent[] } }
+> & {
+  contextEvents?: () => { events: SessionEvent[] }
+  append?: (event: EventDraft) => SessionEvent
+}
 
 export type { AgentMemory } from "./types.ts"
 

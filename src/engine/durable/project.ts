@@ -1,0 +1,275 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import type { EntryRecord } from "@earendil-works/pi-durable"
+import {
+  makeAssistantMessage,
+  makeCompaction,
+  makeError,
+  makeToolCall,
+  makeToolResult,
+  makeUserMessage,
+} from "../log.ts"
+import type { EventDraft } from "../log.ts"
+import { errorMessage } from "../../shared/strings.ts"
+import type { PromptTailNote, SessionEvent, ToolCall } from "../types.ts"
+import { engineProjectionFile } from "./paths.ts"
+
+export const PROJECTION_ID_PREFIX = "durable-"
+
+export const IMPORTED_SOURCE_KEY = "srcId"
+
+export const PROJECTION_VERSION = 1
+
+export interface ProjectionState {
+  version: number
+  durableSeq: number
+  entrySeq: number
+}
+
+export interface ProjectionTarget {
+  events(): SessionEvent[]
+  append(event: EventDraft): SessionEvent
+  appendError?: (input: { message: string; fatal: boolean }) => SessionEvent
+}
+
+export interface ProjectionResult {
+  state: ProjectionState
+  appended: number
+  skipped: number
+  errors: string[]
+}
+
+interface Drafted {
+  id: string
+  event: EventDraft
+}
+
+export function emptyProjectionState(): ProjectionState {
+  return { version: PROJECTION_VERSION, durableSeq: 0, entrySeq: -1 }
+}
+
+export function projectedId(entryId: number): string {
+  return `${PROJECTION_ID_PREFIX}${entryId}`
+}
+
+export function isProjectedId(id: string): boolean {
+  return id.startsWith(PROJECTION_ID_PREFIX)
+}
+
+export function readProjectionState(file: string): ProjectionState {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
+    if (raw === null || typeof raw !== "object") return emptyProjectionState()
+    const record = raw as Record<string, unknown>
+    return {
+      version: numberOr(record.version, PROJECTION_VERSION),
+      durableSeq: numberOr(record.durableSeq, 0),
+      entrySeq: numberOr(record.entrySeq, -1),
+    }
+  } catch {
+    return emptyProjectionState()
+  }
+}
+
+export function writeProjectionState(file: string, state: ProjectionState): void {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(state)}\n`)
+}
+
+export function projectEntries(options: {
+  home: string
+  entries: readonly EntryRecord[]
+  target: ProjectionTarget
+  state?: ProjectionState
+}): ProjectionResult {
+  const file = engineProjectionFile(options.home)
+  const state: ProjectionState = { ...(options.state ?? readProjectionState(file)) }
+  const events = options.target.events()
+  const known = new Set(events.map((event) => event.id))
+  const seqOfEntry = projectedSeqs(events)
+  const pending = [...options.entries]
+    .sort((left, right) => left.id - right.id)
+    .filter((entry) => entry.id > state.durableSeq)
+  let appended = 0
+  let skipped = 0
+  let lastGood = state.durableSeq
+  let blocked = false
+  const errors: string[] = []
+  for (const entry of pending) {
+    try {
+      const drafts = draftsOf(entry, seqOfEntry)
+      for (const item of drafts) {
+        if (known.has(item.id)) {
+          skipped += 1
+          continue
+        }
+        const event = options.target.append({ ...item.event, id: item.id })
+        known.add(item.id)
+        seqOfEntry.set(entry.id, event.seq)
+        appended += 1
+        state.entrySeq = event.seq
+      }
+      if (!blocked) lastGood = entry.id
+    } catch (error) {
+      blocked = true
+      const detail = errorMessage(error)
+      errors.push(`${entry.id}: ${detail}`)
+      options.target.appendError?.({ message: `durable projection failed for entry ${entry.id}: ${detail}`, fatal: false })
+    }
+  }
+  state.durableSeq = lastGood
+  writeProjectionState(file, state)
+  return { state, appended, skipped, errors }
+}
+
+function projectedSeqs(events: readonly SessionEvent[]): Map<number, number> {
+  const map = new Map<number, number>()
+  for (const event of events) {
+    if (!isProjectedId(event.id)) continue
+    const id = Number.parseInt(event.id.slice(PROJECTION_ID_PREFIX.length), 10)
+    if (!Number.isFinite(id)) continue
+    map.set(id, event.seq)
+  }
+  return map
+}
+
+function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>): Drafted[] {
+  if (importedSource(entry) !== undefined) return []
+  const id = projectedId(entry.id)
+  switch (entry.kind) {
+    case "ctrl.user":
+      return [{ id, event: makeUserMessage(userText(entry), userNote(entry)) }]
+    case "pi.user":
+      return [{ id, event: makeUserMessage(userText(entry), userNote(entry)) }]
+    case "pi.assistant":
+      return assistantDrafts(entry, id)
+    case "pi.tool-result":
+      return toolResultDrafts(entry, id)
+    case "pi.compaction":
+      return compactionDrafts(entry, id, seqOfEntry)
+    case "ctrl.error":
+      return [{ id, event: makeError(errorData(entry)) }]
+    default:
+      return []
+  }
+}
+
+function assistantDrafts(entry: EntryRecord, id: string): Drafted[] {
+  const message = entry.model?.[0]
+  if (message === undefined || message.role !== "assistant") return []
+  const text = blocksText(message.content ?? [])
+  const thinking = thinkingText(message.content ?? [])
+  const calls = toolCallsOf(message.content ?? [])
+  const drafts: Drafted[] = [
+    {
+      id,
+      event: makeAssistantMessage({
+        text,
+        ...(calls.length === 0 ? {} : { toolCalls: calls }),
+        ...(thinking === "" ? {} : { thinking }),
+      }),
+    },
+  ]
+  for (const call of calls) {
+    drafts.push({ id: `${id}-call-${call.callId}`, event: makeToolCall(call) })
+  }
+  return drafts
+}
+
+function toolResultDrafts(entry: EntryRecord, id: string): Drafted[] {
+  const message = entry.model?.[0]
+  if (message === undefined || message.role !== "toolResult") return []
+  return [
+    {
+      id,
+      event: makeToolResult({
+        callId: message.toolCallId,
+        name: message.toolName,
+        ok: message.isError !== true,
+        output: blocksText(message.content ?? []),
+      }),
+    },
+  ]
+}
+
+function compactionDrafts(entry: EntryRecord, id: string, seqOfEntry: Map<number, number>): Drafted[] {
+  const data = recordOf(entry.data)
+  const firstKept = entry.head === undefined ? undefined : seqOfEntry.get(Number(entry.head))
+  const kept = firstKept ?? numberOr(data.firstKeptSeq, -1)
+  if (kept < 0) throw new Error("compaction head does not map onto a projected entry")
+  return [{ id, event: makeCompaction({ summary: entryTextOf(entry) || stringOr(data.summary, ""), firstKeptSeq: kept }) }]
+}
+
+function userText(entry: EntryRecord): string {
+  const data = recordOf(entry.data)
+  const stored = stringOr(data.text, "")
+  if (stored !== "") return stored
+  return entryTextOf(entry)
+}
+
+function userNote(entry: EntryRecord): PromptTailNote {
+  const data = recordOf(entry.data)
+  const note = recordOf(data.promptTail)
+  return {
+    bytes: numberOr(note.bytes, 0),
+    lines: numberOr(note.lines, 0),
+    focus: numberOr(note.focus, 0),
+    ids: Array.isArray(note.ids) ? note.ids.filter((id): id is string => typeof id === "string") : [],
+  }
+}
+
+function errorData(entry: EntryRecord): { message: string; fatal: boolean } {
+  const data = recordOf(entry.data)
+  return { message: stringOr(data.message, entryTextOf(entry)), fatal: data.fatal === true }
+}
+
+export function importedSource(entry: EntryRecord): string | undefined {
+  const data = recordOf(entry.data)
+  return typeof data[IMPORTED_SOURCE_KEY] === "string" ? (data[IMPORTED_SOURCE_KEY] as string) : undefined
+}
+
+function entryTextOf(entry: EntryRecord): string {
+  const message = entry.model?.[0]
+  if (message === undefined) return ""
+  if (typeof message.content === "string") return message.content
+  return blocksText(message.content ?? [])
+}
+
+function blocksText(content: readonly { type: string }[]): string {
+  return content
+    .map((block) => (block.type === "text" ? ((block as { text?: string }).text ?? "") : ""))
+    .filter((text) => text !== "")
+    .join("")
+}
+
+function thinkingText(content: readonly { type: string }[]): string {
+  return content
+    .map((block) => (block.type === "thinking" ? ((block as { thinking?: string }).thinking ?? "") : ""))
+    .filter((text) => text !== "")
+    .join("")
+}
+
+function toolCallsOf(content: readonly { type: string }[]): ToolCall[] {
+  const calls: ToolCall[] = []
+  for (const block of content) {
+    if (block.type !== "toolCall") continue
+    const call = block as { id?: string; name?: string; arguments?: unknown }
+    if (typeof call.id !== "string" || typeof call.name !== "string") continue
+    const args = recordOf(call.arguments)
+    calls.push({ callId: call.id, name: call.name, args })
+  }
+  return calls
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+function numberOr(value: unknown, fallback: number): number {
+  const parsed = typeof value === "number" ? value : Number.NaN
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback
+}

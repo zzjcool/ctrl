@@ -401,7 +401,7 @@ function readLog<T = unknown>(file: string): LogRead<T> {
 }
 
 export type EventDraft<T extends SessionEventType = SessionEventType> = {
-  [K in T]: Omit<EventOf<K>, keyof EventEnvelope>
+  [K in T]: Omit<EventOf<K>, keyof EventEnvelope> & { id?: string }
 }[T]
 
 function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): EventDraft<T> {

@@ -6,10 +6,10 @@ import {
   openSession,
   makeUserMessage,
   resolvePaths,
-  runAgent,
   storeIdentity,
 } from "../engine/durable.ts"
-import type { LlmClient, LlmDelta, PromptTailNote, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
+import type { DurableAgentRunOptions, LlmClient, LlmDelta, PromptTailNote, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
+import { runTurnAgent } from "./turn-engine.ts"
 import type { EventsReadKind } from "../engine/durable.ts"
 import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { readJobMeta } from "../jobs/store.ts"
@@ -603,6 +603,7 @@ export function turnSession(log: Session, origin: UsageKind): SessionSink {
     appendMemoryWrite: (input) => log.appendMemoryWrite(input),
     appendCompaction: (input) => log.appendCompaction(input),
     appendError: (input) => log.appendError(input),
+    append: (event) => log.append(event),
   }
 }
 
@@ -670,7 +671,7 @@ async function runTurnBody(
     const memoryDb = ctx.memory.handle()
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
     const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
-    await runAgent({
+    const runOptions: DurableAgentRunOptions = {
       sessionId: LOG_ID,
       input: text,
       session,
@@ -701,7 +702,8 @@ async function runTurnBody(
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
-    })
+    }
+    await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb, report: (message) => log.appendError({ message, fatal: false }) })
   } catch (error) {
     if (signal.aborted) {
       log.appendError({ message: ABORT_NOTES[ctx.turns.abortReason(LOG_ID)], fatal: false })

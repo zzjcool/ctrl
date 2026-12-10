@@ -1,6 +1,7 @@
 import {
   COMPACTION_RESERVE_TOKENS,
   DEFAULT_DREAM_REASONING_EFFORT,
+  DEFAULT_ENGINE,
   DEFAULT_FOCUS_RESUME_MINUTES,
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
   DEFAULT_HEARTBEAT_MAX_PER_DAY,
@@ -14,6 +15,7 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
   DREAM_IDLE_MS,
   DREAM_TICK_MS,
+  ENGINES,
   MAX_PENDING_ATTEMPTS,
   MAX_SEARCH_CHARS,
   MAX_SEARCH_QUERIES,
@@ -160,6 +162,23 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "环境变量 CTRL_WORKER_PROTOCOL 的优先级高于这里，写了 pi-json / v1 以外的值会被忽略并回落到这里的值。" +
       "它每次 ctrl 启动时只读一次并快照下来，所以改完要重启才生效；重启前已经在跑的 job 一律按它启动时那条路径跑完。",
     restartRequired: true,
+  },
+  {
+    key: "engine",
+    group: "core",
+    block: "model",
+    tier: "advanced",
+    kind: "enum",
+    options: ENGINES,
+    fallback: () => DEFAULT_ENGINE,
+    label: "对话引擎",
+    notes:
+      "每轮对话跑在哪个引擎上，默认 sdk：沿用今天这条路径，pi-coding-agent 的内存会话负责 agent 循环，ctrl 只把结果追加写进 events.jsonl。" +
+      "改成 durable 就把这一轮交给 pi-durable：agent home 下的 durable/engine.sqlite 成为能重放的对话存储，第一次打开时先把已有 events.jsonl 灌进去（engine.json 记 importedThroughSeq），之后每轮只把新条目投影回 events.jsonl，" +
+      "所以日志仍然是真相、durable 只是可重建的缓存：events.jsonl 里能看到的 user / assistant / tool_call / tool_result / compaction / error 都还在，仪表盘不用改。" +
+      "投影带幂等键（durable 条目 id 作为 events 行的 id），同一批条目录两次只会写一次；投影挂了只在日志里记一条 error{fatal:false}，不会让这一轮直接失败。" +
+      "durable 打不开（sqlite 不可用、agent home 不可写、会话 sink 不支持带 id 追加）时这一轮自动回落到 sdk，并在日志里写明回落原因，不静默。" +
+      "这条只影响每轮对话；记忆、焦点、job、proposal 都仍然写在 ctrl 自己的库里，不进 durable 文档。改完下一轮就生效，不用重启。",
   },
   {
     key: "modelsUri",

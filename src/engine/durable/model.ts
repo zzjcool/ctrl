@@ -28,6 +28,13 @@ export interface CtrlModelOptions {
   model: string
   contextWindow: number
   maxTokens: number
+  hooks?: CtrlModelHooks
+}
+
+export interface CtrlModelHooks {
+  onDelta?: LlmDelta
+  onRequestStart?: () => void
+  onResponse?: (response: LlmResponse) => void
 }
 
 export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Models {
@@ -45,9 +52,9 @@ export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Mod
       models: [model],
       api: {
         stream: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal),
+          answer(llm, requestModel, context, streamOptions?.signal, options.hooks),
         streamSimple: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal),
+          answer(llm, requestModel, context, streamOptions?.signal, options.hooks),
       },
     }),
   )
@@ -59,14 +66,17 @@ function answer(
   model: Model<string>,
   context: TranscriptContext,
   signal: AbortSignal | undefined,
+  hooks: CtrlModelHooks | undefined,
 ): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream()
   void (async () => {
+    hooks?.onRequestStart?.()
     const live = openStream(stream)
     const delta: LlmDelta = (text, info) => {
       if (info?.reset === true) resetStream(live)
       else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
       else pushStreamText(stream, live, text)
+      hooks?.onDelta?.(text, info)
     }
     let response: LlmResponse
     try {
@@ -77,6 +87,7 @@ function answer(
       stream.end(failed)
       return
     }
+    hooks?.onResponse?.(response)
     finish(stream, live, toAssistantMessage(response).message)
   })()
   return stream
