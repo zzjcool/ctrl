@@ -1,0 +1,177 @@
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { oneLine } from "../shared/strings.ts"
+
+export const DEFAULT_API_HOST = "127.0.0.1"
+
+export const DEFAULT_API_PORT = 7333
+
+export const API_TIMEOUT_MS = 30_000
+
+export const TOKEN_ENV = "CTRL_TOKEN"
+
+export const TOKEN_DIR = ".ctrl"
+
+export const TOKEN_FILENAME = "token"
+
+export interface ConnectionFlags {
+  host?: string
+  port?: number
+}
+
+export interface ApiRequestOptions extends ConnectionFlags {
+  method?: string
+  body?: unknown
+  headers?: Record<string, string>
+  token?: string | null
+  env?: NodeJS.ProcessEnv
+  home?: string
+  timeoutMs?: number
+  fetch?: typeof globalThis.fetch
+}
+
+export interface ClientOptions extends ConnectionFlags {
+  json: boolean
+  out?: (line: string) => void
+  err?: (line: string) => void
+  env?: NodeJS.ProcessEnv
+  token?: string | null
+  home?: string
+  timeoutMs?: number
+  fetch?: typeof globalThis.fetch
+}
+
+export class ApiError extends Error {
+  readonly status: number
+
+  readonly body: unknown
+
+  constructor(status: number, body: unknown, message: string) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+    this.body = body
+  }
+}
+
+export function baseUrl(flags: ConnectionFlags = {}, env: NodeJS.ProcessEnv = process.env): string {
+  const host = flags.host?.trim() || (env.CTRL_HOST ?? "").trim() || DEFAULT_API_HOST
+  const port = flags.port ?? portFromEnv(env)
+  return `http://${hostPart(host)}:${port}`
+}
+
+export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | undefined {
+  const fromEnv = (env[TOKEN_ENV] ?? "").trim()
+  if (fromEnv !== "") return fromEnv
+  return readTokenFile(join(home, TOKEN_DIR, TOKEN_FILENAME))
+}
+
+export function requestOf(options: ClientOptions): ApiRequestOptions {
+  return {
+    host: options.host,
+    port: options.port,
+    token: options.token,
+    env: options.env,
+    home: options.home,
+    timeoutMs: options.timeoutMs,
+    fetch: options.fetch,
+  }
+}
+
+export function flatLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat
+}
+
+export function writers(options: ClientOptions): { out: (line: string) => void; err: (line: string) => void } {
+  return {
+    out: options.out ?? ((line: string) => process.stdout.write(`${line}\n`)),
+    err: options.err ?? ((line: string) => process.stderr.write(`${line}\n`)),
+  }
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const env = options.env ?? process.env
+  const url = `${baseUrl(options, env)}${path}`
+  const method = (options.method ?? "GET").toUpperCase()
+  const headers: Record<string, string> = { accept: "application/json", ...options.headers }
+  const token = options.token !== undefined ? options.token : readToken(env, options.home ?? homedir())
+  if (token !== undefined && token !== null && token !== "") headers.authorization = `Bearer ${token}`
+  const init: RequestInit = { method, headers }
+  if (options.body !== undefined) {
+    headers["content-type"] = "application/json"
+    init.body = JSON.stringify(options.body)
+  }
+  const timeoutMs = options.timeoutMs ?? API_TIMEOUT_MS
+  const signal = AbortSignal.timeout(timeoutMs)
+  const send = options.fetch ?? globalThis.fetch
+  let status: number
+  let text: string
+  try {
+    const response = await send(url, { ...init, signal })
+    status = response.status
+    text = await response.text()
+  } catch (error) {
+    if (signal.aborted) throw new Error(`${method} ${path} timed out after ${timeoutMs}ms`)
+    throw new Error(`${method} ${url} failed: ${reasonOf(error)}`)
+  }
+  const body = decode(text)
+  if (status < 200 || status > 299) {
+    throw new ApiError(status, body, `${method} ${path} failed with ${status}: ${detailOf(body)}`)
+  }
+  return body as T
+}
+
+function portFromEnv(env: NodeJS.ProcessEnv): number {
+  const raw = (env.CTRL_PORT ?? "").trim()
+  if (raw === "") return DEFAULT_API_PORT
+  if (!/^\d+$/.test(raw)) throw new Error(`CTRL_PORT must be a port number, got "${raw}"`)
+  const port = Number.parseInt(raw, 10)
+  if (port > 65_535) throw new Error(`CTRL_PORT must be between 0 and 65535, got ${port}`)
+  return port
+}
+
+function hostPart(host: string): string {
+  if (host.startsWith("[")) return host
+  return host.includes(":") ? `[${host}]` : host
+}
+
+function readTokenFile(file: string): string | undefined {
+  try {
+    const text = readFileSync(file, "utf8").trim()
+    return text === "" ? undefined : text
+  } catch {
+    return undefined
+  }
+}
+
+function decode(text: string): unknown {
+  const trimmed = text.trim()
+  if (trimmed === "") return undefined
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return trimmed
+  }
+}
+
+function reasonOf(error: unknown): string {
+  const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : undefined
+  const head = typeof message === "string" && message !== "" ? message : String(error)
+  const cause = (error as { cause?: unknown } | null)?.cause
+  if (typeof cause !== "object" || cause === null) return head
+  const inner = (cause as { message?: unknown }).message
+  const code = (cause as { code?: unknown }).code
+  const detail = typeof inner === "string" && inner !== "" ? inner : typeof code === "string" ? code : ""
+  return detail === "" ? head : `${head} (${detail})`
+}
+
+function detailOf(body: unknown): string {
+  if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+    const message = (body as { error?: unknown }).error
+    if (typeof message === "string" && message.trim() !== "") return message
+  }
+  if (typeof body === "string" && body.trim() !== "") return oneLine(body, 300)
+  return "no detail"
+}
