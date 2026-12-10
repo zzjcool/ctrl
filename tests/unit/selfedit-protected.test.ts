@@ -205,7 +205,6 @@ test("the protected list keeps directory prefixes and exact files apart", () => 
     "src/cli/index.ts",
     "src/jobs/runner.ts",
     "src/jobs/store.ts",
-    "src/memory/merge-audit.ts",
     "src/memory/pending-edits.ts",
     "src/memory/post-boot-failed.ts",
     "src/memory/proposals.ts",

@@ -5,15 +5,12 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { markMergeReverted, mergeAuditFor, recordMerge } from "../../src/memory/merge-audit.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalTests } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
 
 const SHA = "af44a938e7c3b6588687051f985d49852d550a65"
-
-const OTHER_SHA = "0f1e2d3c4b5a69788796a5b4c3d2e1f001122334"
 
 const NOW = "2026-11-21T15:58:59.000Z"
 
@@ -102,7 +99,7 @@ test("an omitted patch field keeps its stored value", async () => {
   assert.equal(touched?.error, "still here")
 })
 
-test("an old database gains reverted_at on both tables and keeps its rows", async () => {
+test("an old database gains reverted_at on the proposals table and keeps its rows", async () => {
   const home = await scratch("ctrl-proposal-revert-legacy-")
   const file = memoryDbPath(home)
   await mkdir(home, { recursive: true })
@@ -111,64 +108,16 @@ test("an old database gains reverted_at on both tables and keeps its rows", asyn
     "CREATE TABLE proposals (id TEXT PRIMARY KEY, branch TEXT NOT NULL, base TEXT NOT NULL, task TEXT NOT NULL, " +
       "summary TEXT, diffstat TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, ended_at TEXT, tests TEXT, error TEXT)",
   )
-  legacy.exec(
-    "CREATE TABLE self_merge_audit (merged_sha TEXT NOT NULL, proposal_id TEXT NOT NULL, branch TEXT NOT NULL, " +
-      "merged_at TEXT NOT NULL, merged_by TEXT NOT NULL, reason TEXT, branch_deleted_at TEXT, verify_result TEXT, UNIQUE(merged_sha))",
-  )
   legacy
     .prepare("INSERT INTO proposals(id, branch, base, task, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run("old", "self/old", "main", "old task", "applied", NOW)
-  legacy
-    .prepare(
-      "INSERT INTO self_merge_audit(merged_sha, proposal_id, branch, merged_at, merged_by) VALUES (?, ?, ?, ?, ?)",
-    )
-    .run(SHA, "old", "self/old", NOW, "manual")
   legacy.close()
 
   const db = openMemoryDb(file)
   dbs.push(db)
 
   assert.ok(columnNames(db, "proposals").includes("reverted_at"), "the proposals table gains reverted_at")
-  assert.ok(columnNames(db, "self_merge_audit").includes("reverted_at"), "the audit table gains reverted_at")
   assert.equal(getProposal(db, "old")?.status, "applied")
-  assert.equal(mergeAuditFor(db, SHA)?.mergedSha, SHA)
-  assert.equal(mergeAuditFor(db, SHA)?.revertedAt, undefined)
-})
-
-test("markMergeReverted dates an exact sha and a short prefix of one", async () => {
-  const db = await makeDb()
-  recordMerge(db, { mergedSha: SHA, proposalId: "one", branch: "self/one", mergedBy: "gate", mergedAt: NOW })
-  recordMerge(db, { mergedSha: OTHER_SHA, proposalId: "two", branch: "self/two", mergedBy: "gate", mergedAt: NOW })
-  const shortSha = "1234567"
-  recordMerge(db, { mergedSha: shortSha, proposalId: "three", branch: "self/three", mergedBy: "gate", mergedAt: NOW })
-  assert.equal(mergeAuditFor(db, SHA)?.revertedAt, undefined)
-
-  const exact = markMergeReverted(db, SHA.toUpperCase(), LATER)
-  const prefixed = markMergeReverted(db, OTHER_SHA.slice(0, 7), LATER)
-  const fullAgainstShort = markMergeReverted(db, `${shortSha}${"a".repeat(33)}`, LATER)
-
-  assert.equal(exact?.revertedAt, LATER)
-  assert.equal(prefixed?.revertedAt, LATER)
-  assert.equal(fullAgainstShort?.revertedAt, LATER)
-  assert.equal(mergeAuditFor(db, OTHER_SHA)?.proposalId, "two")
-  assert.equal(mergeAuditFor(db, shortSha)?.revertedAt, LATER)
-  assert.equal(markMergeReverted(db, "%%%%%%%"), undefined)
-})
-
-test("markMergeReverted leaves an unknown or ambiguous sha alone", async () => {
-  const db = await makeDb()
-  recordMerge(db, { mergedSha: SHA, proposalId: "one", branch: "self/one", mergedBy: "gate", mergedAt: NOW })
-  recordMerge(db, {
-    mergedSha: `${SHA.slice(0, 7)}${"0".repeat(33)}`,
-    proposalId: "two",
-    branch: "self/two",
-    mergedBy: "gate",
-    mergedAt: LATER,
-  })
-
-  assert.equal(markMergeReverted(db, "deadbee"), undefined)
-  assert.equal(markMergeReverted(db, SHA.slice(0, 7)), undefined, "two audit rows share the prefix")
-  assert.equal(mergeAuditFor(db, SHA)?.revertedAt, undefined)
 })
 
 async function mustGit(repo: string, args: string[]): Promise<string> {

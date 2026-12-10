@@ -253,23 +253,6 @@ CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS jobs_focus ON jobs(focus_id);
 `
 
-const MERGE_AUDIT_DDL = `
-CREATE TABLE IF NOT EXISTS self_merge_audit (
-  merged_sha TEXT NOT NULL,
-  proposal_id TEXT NOT NULL,
-  branch TEXT NOT NULL,
-  merged_at TEXT NOT NULL,
-  merged_by TEXT NOT NULL,
-  reason TEXT,
-  branch_deleted_at TEXT,
-  verify_result TEXT,
-  reverted_at TEXT,
-  UNIQUE(merged_sha)
-);
-
-CREATE INDEX IF NOT EXISTS self_merge_audit_branch ON self_merge_audit(branch);
-`
-
 export const SOPS_DDL = `
 CREATE TABLE IF NOT EXISTS sops (
   id TEXT PRIMARY KEY,
@@ -294,8 +277,6 @@ export const META_PENDING_WAKE = "pending_wake"
 export const META_DEV_MODE = "dev_mode"
 
 export const META_AUTONOMY_PAUSED = "autonomy_paused"
-
-export const META_MERGE_AUDIT_EPOCH = "merge_audit_epoch"
 
 export function readDevMode(db: DatabaseSync | undefined): boolean {
   if (db === undefined) return false
@@ -353,8 +334,6 @@ export function migrate(db: DatabaseSync, file?: string): void {
   migratePendingEditsColumns(db)
   ensureUsageTable(db)
   migrateUsageColumns(db)
-  ensureMergeAuditTable(db)
-  stampMergeAuditEpoch(db)
   ensureKnownGoodCheckpointsTable(db)
   migrateProposalReviewColumn(db)
   ensureJobsTable(db)
@@ -622,11 +601,6 @@ export function migrateUsageColumns(db: DatabaseSync): void {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS usage_job_kind_unique ON usage(job_id, kind) WHERE job_id IS NOT NULL")
 }
 
-export function ensureMergeAuditTable(db: DatabaseSync): void {
-  db.exec(MERGE_AUDIT_DDL)
-  migrateMergeAuditColumns(db)
-}
-
 const KNOWN_GOOD_DDL = `
 CREATE TABLE IF NOT EXISTS known_good_checkpoints (
   sha TEXT PRIMARY KEY,
@@ -641,22 +615,6 @@ CREATE INDEX IF NOT EXISTS known_good_recorded ON known_good_checkpoints(recorde
 
 export function ensureKnownGoodCheckpointsTable(db: DatabaseSync): void {
   db.exec(KNOWN_GOOD_DDL)
-}
-
-export function readMergeAuditEpoch(db: DatabaseSync): number | undefined {
-  const stored = readMeta(db, META_MERGE_AUDIT_EPOCH)
-  const seconds = stored === undefined ? Number.NaN : Number.parseInt(stored, 10)
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
-}
-
-export function stampMergeAuditEpoch(db: DatabaseSync, now: Date = new Date()): number {
-  const stored = readMergeAuditEpoch(db)
-  if (stored !== undefined) return stored
-  const row = db.prepare("SELECT MIN(merged_at) AS at FROM self_merge_audit").get() as { at?: unknown } | undefined
-  const earliest = typeof row?.at === "string" ? Date.parse(row.at) : Number.NaN
-  const epoch = Number.isFinite(earliest) ? Math.floor(earliest / 1000) : Math.floor(now.getTime() / 1000)
-  writeMeta(db, META_MERGE_AUDIT_EPOCH, String(epoch))
-  return epoch
 }
 
 export function migrateProposalReviewColumn(db: DatabaseSync): void {
@@ -693,13 +651,6 @@ export function listProposalReviewResults(db: DatabaseSync): Map<string, string>
     if (typeof id === "string" && id !== "" && typeof value === "string" && value !== "") found.set(id, value)
   }
   return found
-}
-
-export function migrateMergeAuditColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(self_merge_audit)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) return
-  if (columns.some((row) => String(row.name ?? "") === "reverted_at")) return
-  db.exec("ALTER TABLE self_merge_audit ADD COLUMN reverted_at TEXT")
 }
 
 export function ensureMemoryEdgesTable(db: DatabaseSync): void {
