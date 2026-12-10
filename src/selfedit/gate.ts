@@ -18,8 +18,6 @@ import {
   writeKnownGood,
 } from "../memory/checkpoints.ts"
 import type { KnownGoodCheckpoint } from "../memory/checkpoints.ts"
-import { listMergeAudits, markBranchDeleted, markMergeReverted, recordMerge } from "../memory/merge-audit.ts"
-import type { MergeAuditInput, MergeAuditRecord } from "../memory/merge-audit.ts"
 import {
   claimPendingEdit,
   getPendingEdit,
@@ -153,8 +151,6 @@ export const RESTART_DELAY_MS = 500
 
 export const SUPPORT_DIRS = ["node_modules"]
 
-export const APPLY_MERGED_BY = "apply_proposal"
-
 export const RESTART_RETRY_MS = 5_000
 
 export const MERGING_LABEL = "a proposal merge"
@@ -189,8 +185,6 @@ export interface SelfEditRunner {
   ): { ok: boolean; output: string; id?: string }
 }
 
-export type MergeRecorder = (db: DatabaseSync, input: MergeAuditInput) => unknown
-
 export interface SelfEditGateOptions {
   repoRoot: string
   runner: SelfEditRunner
@@ -208,7 +202,6 @@ export interface SelfEditGateOptions {
   now?: () => Date
   experience?: ExperienceRunner
   worktree?: boolean
-  audit?: MergeRecorder
   maxDevSlots?: number
   reviewer?: ProposalReviewer
   maxReviewReworkRounds?: number
@@ -320,7 +313,6 @@ export interface EvolutionTimelineEntry {
   diffstat?: string
   tests?: ProposalTests
   reviewResult?: string
-  audit?: MergeAuditRecord
   checkpoint: boolean
 }
 
@@ -401,7 +393,6 @@ export class SelfEditGate {
   private readonly useWorktree: boolean
   private readonly warn: (message: string) => void
   private readonly now: () => Date
-  private readonly audit: MergeRecorder
   private readonly experience: ExperienceRunner
   private readonly maxDevSlots: number
   private readonly reviewer: ProposalReviewer | undefined
@@ -445,7 +436,6 @@ export class SelfEditGate {
     this.restartBusy = opts.restartBusy
     this.warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     this.now = opts.now ?? (() => new Date())
-    this.audit = opts.audit ?? recordMerge
     this.experience = opts.experience ?? (() => runExperience(this.repoRoot))
     this.maxDevSlots = devSlotCount(opts.maxDevSlots)
     this.reviewer = opts.reviewer
@@ -1234,15 +1224,6 @@ export class SelfEditGate {
 
     const at = this.now().toISOString()
     if (mergedCommit !== undefined) {
-      this.recordAudit(db, {
-        mergedSha: mergedCommit,
-        proposalId: id,
-        branch: proposal.branch,
-        mergedBy: APPLY_MERGED_BY,
-        mergedAt: at,
-        reason: proposal.reason ?? null,
-        verifyResult: integration.verifyResult ?? verifySummary(proposal.tests),
-      })
       recordCheckpoint(db, {
         sha: mergedCommit,
         recordedAt: at,
@@ -1258,7 +1239,7 @@ export class SelfEditGate {
         appliedAt: at,
         ...(mergedCommit !== undefined ? { mergedCommit } : {}),
       }) ?? proposal
-    await this.cleanupMerged(db, proposal.branch, mergedCommit, at)
+    await this.cleanupMerged(proposal.branch)
     try {
       writeMeta(db, META_PENDING_WAKE, pendingWakeText(id))
     } catch (error) {
@@ -1267,7 +1248,7 @@ export class SelfEditGate {
     return stored
   }
 
-  private async integrate(proposal: Proposal): Promise<{ mergedCommit?: string; verifyResult?: string }> {
+  private async integrate(proposal: Proposal): Promise<{ mergedCommit?: string }> {
     const ancestor = await gitIsAncestor(this.repoRoot, this.baseBranch, proposal.branch)
     if (ancestor === undefined) {
       throw new GateError(409, `cannot compare ${proposal.branch} with ${this.baseBranch}`)
@@ -1309,38 +1290,25 @@ export class SelfEditGate {
           `the integration commit ${integrated} could not land on ${this.baseBranch}: ${clip(landed.stderr)}`,
         )
       }
-      return { mergedCommit: integrated, verifyResult: `integration ${verifySummary(tests)}` }
+      return { mergedCommit: integrated }
     } finally {
       await this.dropIntegration(root, dir)
     }
   }
 
-  private async cleanupMerged(
-    db: DatabaseSync,
-    branch: string,
-    mergedCommit: string | undefined,
-    at: string,
-  ): Promise<void> {
+  private async cleanupMerged(branch: string): Promise<void> {
     try {
       await this.removeWorktreeFor(branch)
     } catch (error) {
       this.warn(`could not remove the worktree of ${branch}: ${errorMessage(error)}`)
     }
-    let deleted = false
     try {
       if (await gitBranchExists(this.repoRoot, branch)) {
         const result = await gitDeleteBranch(this.repoRoot, branch)
-        deleted = result.ok
         if (!result.ok) this.warn(`could not delete ${branch}: ${clip(result.stderr)}`)
       }
     } catch (error) {
       this.warn(`could not delete ${branch}: ${errorMessage(error)}`)
-    }
-    if (!deleted || mergedCommit === undefined) return
-    try {
-      markBranchDeleted(db, mergedCommit, at)
-    } catch (error) {
-      this.warn(`could not mark ${branch} as deleted in the merge audit: ${errorMessage(error)}`)
     }
   }
 
@@ -1357,14 +1325,6 @@ export class SelfEditGate {
       this.warn(`could not remove ${dir}: ${errorMessage(error)}`)
     }
     if (!removed) await gitWorktreePrune(this.repoRoot)
-  }
-
-  private recordAudit(db: DatabaseSync, input: MergeAuditInput): void {
-    try {
-      this.audit(db, input)
-    } catch (error) {
-      this.warn(`could not record the merge audit for ${input.proposalId}: ${errorMessage(error)}`)
-    }
   }
 
   private async protection(proposal: Proposal): Promise<string | undefined> {
@@ -1457,17 +1417,6 @@ export class SelfEditGate {
         recorded += 1
       }
     }
-    for (const audit of listMergeAudits(db, { limit: 500 })) {
-      if (audit.revertedAt !== undefined) continue
-      recordCheckpoint(db, {
-        sha: audit.mergedSha,
-        recordedAt: audit.mergedAt,
-        source: "audit",
-        subject: `merge ${audit.branch}`,
-        proposalId: audit.proposalId,
-      })
-      recorded += 1
-    }
     return recorded
   }
 
@@ -1478,8 +1427,6 @@ export class SelfEditGate {
     const knownGoodPrev = this.root === undefined ? undefined : readKnownGood(this.root, KNOWN_GOOD_PREV_FILE)
     const checkpoints = listCheckpoints(db, { limit: 100 })
     const checkpointBySha = new Map(checkpoints.map((entry) => [entry.sha.toLowerCase(), entry]))
-    const audits = listMergeAudits(db, { limit: 100 })
-    const auditBySha = new Map(audits.map((entry) => [entry.mergedSha.toLowerCase(), entry]))
     const reviews = listProposalReviewResults(db)
     const entries = new Map<string, EvolutionTimelineEntry>()
     for (const proposal of listProposals(db, { status: "applied", limit: MAX_PROPOSAL_LIMIT })) {
@@ -1496,18 +1443,6 @@ export class SelfEditGate {
         checkpoint: checkpointBySha.has(merged),
       })
     }
-    for (const audit of audits) {
-      const sha = audit.mergedSha.toLowerCase()
-      if (entries.has(sha)) continue
-      entries.set(sha, {
-        sha,
-        subject: checkpointBySha.get(sha)?.subject ?? `merge ${audit.branch}`,
-        at: audit.mergedAt,
-        proposalId: audit.proposalId,
-        branch: audit.branch,
-        checkpoint: checkpointBySha.has(sha),
-      })
-    }
     for (const checkpoint of checkpoints) {
       const sha = checkpoint.sha.toLowerCase()
       if (entries.has(sha)) continue
@@ -1521,11 +1456,9 @@ export class SelfEditGate {
     }
     const ordered = [...entries.values()]
       .map((entry) => {
-        const audit = auditBySha.get(entry.sha)
         const reviewResult = entry.proposalId === undefined ? undefined : reviews.get(entry.proposalId)
         return {
           ...entry,
-          ...(audit !== undefined ? { audit } : {}),
           ...(reviewResult !== undefined ? { reviewResult } : {}),
           checkpoint: checkpointBySha.has(entry.sha),
         }
@@ -1600,11 +1533,6 @@ export class SelfEditGate {
         appliedAt: null,
         error: note,
       })
-      try {
-        markMergeReverted(db, merged, at)
-      } catch (error) {
-        this.warn(`could not mark merge ${merged} reverted: ${errorMessage(error)}`)
-      }
       try {
         syncFocusOnClosed(db, proposal.id, "failed", note)
       } catch (error) {
@@ -2405,14 +2333,6 @@ function checkpointSubject(proposal: Proposal): string {
   if (summary !== "") return summary.slice(0, 120)
   const task = proposal.task.split("\n")[0]?.trim() ?? ""
   return task === "" ? proposal.id : task.slice(0, 120)
-}
-
-export function verifySummary(tests: ProposalTests | undefined): string {
-  return VERIFY_SLOTS.map((slot) => {
-    const result = tests?.[slot]
-    if (result === undefined) return `${slot}=missing`
-    return `${slot}=${result.ok === true ? "ok" : "fail"}`
-  }).join(" ")
 }
 
 export function fourGreen(tests: ProposalTests | undefined): boolean {

@@ -151,7 +151,7 @@ function skipReason(result: { skipped: Array<{ path: string; reason: string }> }
   return result.skipped.find((entry) => entry.path === dir)?.reason
 }
 
-test("a successful merge deletes the proposal branch, removes the worktree and marks the audit", async () => {
+test("a successful merge deletes the proposal branch and removes the worktree", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const agentHome = await scratch("ctrl-gc-home-")
@@ -171,11 +171,6 @@ test("a successful merge deletes the proposal branch, removes the worktree and m
   assert.equal(await gitWorktreeForBranch(repo, proposal.branch), undefined)
   assert.equal((await gitWorktreeList(repo))?.length, 1)
   assert.equal(existsSync(path.join(agentHome, "worktrees", proposal.branch)), false, "no leftover worktree dir")
-
-  const rows = db.prepare("SELECT * FROM self_merge_audit").all() as Array<Record<string, unknown>>
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].proposal_id, proposal.id)
-  assert.equal(rows[0].branch_deleted_at, applied.appliedAt)
 })
 
 test("gcBranches prunes stale worktrees and only sweeps orphan merged self branches", async () => {

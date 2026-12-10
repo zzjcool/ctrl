@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { markMergeReverted } from "./merge-audit.ts"
 import { getProposal, updateProposal } from "./proposals.ts"
 import { errorMessage } from "../selfedit/git.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -176,11 +175,6 @@ function markFailed(
   } catch (caught) {
     warn(`could not mark proposal ${id} as failed after the post-boot check: ${errorMessage(caught)} — keeping the marker`)
     return undefined
-  }
-  try {
-    markMergeReverted(db, reverted, at)
-  } catch (caught) {
-    warn(`could not record the revert of ${reverted} in the merge audit: ${errorMessage(caught)}`)
   }
   warn(`proposal ${id} failed the post-boot check (${marker.reason}) — marked failed, its merged commit was cleared`)
   return { id, revertedAt: at }
