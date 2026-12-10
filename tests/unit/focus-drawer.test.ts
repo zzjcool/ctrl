@@ -43,7 +43,7 @@ function baseItem(extra: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 const paint: Paint = async (items) => {
-  respondWith((call) => (call.path.startsWith("/api/focus?state=done,dropped") ? reply({ items: [] }) : reply({ items })))
+  respondWith(() => reply({ items }))
   return await (app.refreshFocus() as Promise<boolean>)
 }
 
@@ -232,9 +232,7 @@ test("an IME Enter in the ask input does not confirm the move, the next plain En
 test("a finished item only offers 重开", async () => {
   prepare()
   for (const state of ["done", "dropped"]) {
-    respondWith((call) =>
-      call.path.startsWith("/api/focus?state=done,dropped") ? reply({ items: [baseItem({ state })] }) : reply({ items: [] }),
-    )
+    respondWith(() => reply({ items: [baseItem({ state })] }))
     assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
     resetRequests()
     clickRow(FOCUS_ID)

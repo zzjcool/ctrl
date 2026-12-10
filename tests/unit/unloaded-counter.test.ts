@@ -91,7 +91,7 @@ test("each rail counter has one paint site, so the four numbers cannot arrive ap
   }
   assert.match(
     bodyOf("refreshCounts"),
-    /renderCounts\(els, await request\(COUNTS_API\)\)/,
+    /renderCounts\(els, await request\(COUNTS_API\), publish\)/,
     "one reply fills all four; asking per counter is how the rail used to disagree with itself",
   )
 })

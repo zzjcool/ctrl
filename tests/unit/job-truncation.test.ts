@@ -82,7 +82,7 @@ test("a short log is left exactly as rendered", () => {
 })
 
 test("a job with nothing to render still carries an empty output key", () => {
-  const jobKeys = ["code", "elapsedMs", "focusId", "id", "output", "queuedMs", "startedAt", "state", "task"]
+  const jobKeys = ["code", "elapsedMs", "focusId", "id", "lastLine", "output", "queuedMs", "startedAt", "state", "task"]
   const empty = withLog([], (home) => jobSummary(fakeJob(), home))
   assert.deepEqual(Object.keys(empty).sort(), jobKeys)
   assert.equal(empty.output, "")
@@ -98,6 +98,7 @@ test("the job summary keeps the documented key set and nothing more", () => {
     "elapsedMs",
     "focusId",
     "id",
+    "lastLine",
     "output",
     "queuedMs",
     "startedAt",
@@ -108,7 +109,7 @@ test("the job summary keeps the documented key set and nothing more", () => {
   const suspicious = Object.keys(summary).filter((key) => /truncat|clip|hidden/i.test(key))
   assert.deepEqual(suspicious, [])
   const assigned = [...routesTs.matchAll(/summary\.(\w+)\s*=/g)].map((match) => match[1])
-  assert.deepEqual([...new Set(assigned)].sort(), ["output"])
+  assert.deepEqual([...new Set(assigned)].sort(), ["lastLine", "output"])
 })
 
 interface JobCard {

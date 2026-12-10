@@ -9,6 +9,7 @@ import { readJson, sendJson } from "./http.ts"
 import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
+import { oneLine } from "../shared/strings.ts"
 
 const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000
@@ -57,6 +58,22 @@ export class JobSummaryStore implements SummaryCache {
   clear(): void {
     this.entries.clear()
   }
+}
+
+export function lastLineOf(output: string): string {
+  const lines = output.replace(/\r\n?/g, "\n").split("\n")
+  const prefix = "assistant:"
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = oneLine(lines[index] ?? "")
+    if (!line.startsWith(prefix)) continue
+    const said = line.slice(prefix.length).trim()
+    if (said !== "") return said
+  }
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = oneLine(lines[index] ?? "")
+    if (line !== "" && line !== prefix) return line
+  }
+  return ""
 }
 
 function logStamp(agentHome: string, id: string): string {
@@ -253,6 +270,7 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
 
   if (agentHome === undefined) {
     summary.output = ""
+    summary.lastLine = ""
     return summary
   }
   const stamp = logStamp(agentHome, job.id)
@@ -261,6 +279,7 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
     const hit = cache.get(key)
     if (hit !== undefined && typeof hit.output === "string") {
       summary.output = hit.output
+      summary.lastLine = typeof hit.lastLine === "string" ? hit.lastLine : lastLineOf(hit.output)
       return summary
     }
   }
@@ -270,6 +289,7 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
   const byChars = byLines.length > SUMMARY_MAX_CHARS ? byLines.slice(-SUMMARY_MAX_CHARS) : byLines
   const truncated = lines.length > SUMMARY_MAX_LINES || byChars.length < byLines.length
   summary.output = truncated && !byChars.startsWith(TRUNCATION_MARK) ? `${TRUNCATION_MARK}${byChars}` : byChars
-  if (cache !== undefined && stamp !== "") cache.set(key, { output: summary.output })
+  summary.lastLine = lastLineOf(String(summary.output))
+  if (cache !== undefined && stamp !== "") cache.set(key, { output: summary.output, lastLine: summary.lastLine })
   return summary
 }

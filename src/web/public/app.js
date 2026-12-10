@@ -36,7 +36,7 @@ import { loadUpdateStatus, installUpdate } from "./update.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, streamingText, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardFor, createJobCard, fillJobCall, imageThumb, registerJob, resultInto, callInto, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
-import { TURN_PHASES, isTurnUsage, syncRunPanel, wirePending } from "./pending.js"
+import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, clearArmedDelete, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
@@ -91,25 +91,6 @@ wirePolling({
 
 const PROPOSAL_TEST_KEYS = ["typecheck", "unit", "e2e", "contract"]
 
-const PROPOSAL_STATUSES = ["open", "failed", "applied", "discarded"]
-
-const PROPOSAL_REASONS = [
-  "green",
-  "verification_failed",
-  "no_changes",
-  "timeout",
-  "worker_failed",
-  "settle_refused",
-  "post_boot_failed",
-  "experience_failed",
-  "pre_merge_experience_failed",
-  "post_boot_experience_failed",
-  "timeout_green",
-  "auto_applied",
-  "manual",
-  "manual_merged",
-]
-
 const PROPOSAL_REASON_TEXT = {
   green: "全绿",
   verification_failed: "验证失败",
@@ -141,23 +122,6 @@ function pickName(data) {
     return data.session.name.trim()
   }
   return ""
-}
-
-function normalizeTurn(turn) {
-  if (!turn || typeof turn !== "object") return { running: false }
-  const running = turn.running === true
-  const phase = running && typeof turn.phase === "string" && typeof TURN_PHASES[turn.phase] === "object" ? turn.phase : ""
-  return {
-    running,
-    ...(typeof turn.startedAt === "string" ? { startedAt: turn.startedAt } : {}),
-    ...(phase !== "" ? { phase } : {}),
-    ...(phase === "tool" && typeof turn.tool === "string" && turn.tool !== "" ? { tool: turn.tool } : {}),
-    ...(running && typeof turn.partial === "string" && turn.partial !== "" ? { partial: turn.partial } : {}),
-    ...(running && typeof turn.thinking === "string" && turn.thinking !== "" ? { thinking: turn.thinking } : {}),
-    ...(running && isTurnUsage(turn.usage) ? { usage: turn.usage } : {}),
-    ...(typeof turn.error === "string" && turn.error ? { error: turn.error } : {}),
-    ...(turn.aborted === true ? { aborted: true } : {}),
-  }
 }
 
 const RESUME_TITLE = {
@@ -195,7 +159,7 @@ function applyAgent(data) {
 }
 
 function applyTurn(turn) {
-  const incoming = normalizeTurn(turn)
+  const incoming = turn && typeof turn === "object" ? turn : { running: false }
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
@@ -279,7 +243,11 @@ async function toggleDevMode() {
 
 const countText = (ready, value) => (ready ? String(value) : "—")
 
-const countsRail = createCountsRail(els, request)
+const countsRail = createCountsRail(els, request, applyCounts)
+
+function applyCounts(view) {
+  if (view.workers !== null) state.workerCount = view.workers
+}
 
 function updateHead() {
   els.name.textContent = state.name || "—"
@@ -404,16 +372,6 @@ function updateEmpty() {
 
 let lastAgentSnapshot = 0
 
-function normalizeProposalStatus(value) {
-  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
-  return PROPOSAL_STATUSES.includes(raw) ? raw : ""
-}
-
-function normalizeProposalReason(value) {
-  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
-  return PROPOSAL_REASONS.includes(raw) ? raw : ""
-}
-
 function proposalReasonText(reason) {
   return PROPOSAL_REASON_TEXT[reason] || ""
 }
@@ -424,24 +382,10 @@ function proposalStateText(stateName) {
   return "未知"
 }
 
-function readTestResult(value) {
-  if (!value || typeof value !== "object") return null
-  const output = typeof value.output === "string" ? value.output : ""
-  return { ok: value.ok === true, output }
-}
-
-function readProposalTests(value) {
-  const source = value && typeof value === "object" ? value : null
-  const tests = {}
-  for (const key of PROPOSAL_TEST_KEYS) tests[key] = readTestResult(source ? source[key] : null)
-  return tests
-}
-
 function readProposal(item) {
   if (!item || typeof item !== "object") return null
   const id = item.id === undefined || item.id === null ? "" : String(item.id).trim()
   if (!id) return null
-  const endedAt = item.endedAt ?? item.ended_at ?? null
   return {
     id,
     branch: typeof item.branch === "string" ? item.branch : "",
@@ -449,24 +393,12 @@ function readProposal(item) {
     task: typeof item.task === "string" ? item.task : "",
     summary: typeof item.summary === "string" ? item.summary : "",
     diffstat: typeof item.diffstat === "string" ? item.diffstat : "",
-    status: normalizeProposalStatus(item.status),
-    reason: normalizeProposalReason(item.reason),
-    createdAt: typeof item.createdAt === "string" ? item.createdAt : String(item.created_at ?? ""),
-    endedAt: typeof endedAt === "string" ? endedAt : "",
-    tests: readProposalTests(item.tests),
+    status: typeof item.status === "string" ? item.status : "",
+    reason: typeof item.reason === "string" ? item.reason : "",
+    createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+    endedAt: typeof item.endedAt === "string" ? item.endedAt : "",
+    tests: item.tests && typeof item.tests === "object" ? item.tests : {},
   }
-}
-
-function proposalTime(proposal) {
-  const date = toDate(proposal.createdAt)
-  return date ? date.getTime() : Number.NEGATIVE_INFINITY
-}
-
-function compareProposals(a, b) {
-  const at = proposalTime(a)
-  const bt = proposalTime(b)
-  if (at !== bt) return bt - at
-  return b.id.localeCompare(a.id)
 }
 
 function readProposals(data) {
@@ -477,36 +409,12 @@ function readProposals(data) {
     const proposal = readProposal(item)
     if (proposal) proposals.push(proposal)
   }
-  proposals.sort(compareProposals)
   return proposals
 }
 
 function proposalTestState(result) {
   if (!result) return "unknown"
   return result.ok ? "ok" : "fail"
-}
-
-function proposalsSignature(proposals) {
-  const parts = []
-  for (const proposal of proposals) {
-    const marks = PROPOSAL_TEST_KEYS.map((key) => {
-      const stateName = proposalTestState(proposal.tests[key])
-      return stateName === "unknown" ? "-" : stateName === "ok" ? "1" : "0"
-    }).join("")
-    parts.push(
-      [
-        proposal.id,
-        proposal.status,
-        proposal.reason,
-        proposal.branch,
-        proposal.createdAt,
-        proposal.endedAt,
-        proposal.diffstat,
-        marks,
-      ].join("\u0001"),
-    )
-  }
-  return parts.join("\u0002")
 }
 
 function shortProposalTask(text) {
@@ -569,7 +477,7 @@ function applyProposals(data) {
     return false
   }
   const wasError = state.proposalsError
-  const signature = proposalsSignature(proposals)
+  const signature = typeof data.etag === "string" ? data.etag : ""
   const changed = wasError || signature !== state.proposalsSignature
   state.proposals = proposals
   state.proposalsSignature = signature
@@ -881,7 +789,6 @@ wireComposer({
   enqueueMessage,
   insertOptimisticUser,
   dropOptimisticUser,
-  normalizeTurn,
   schedulePoll,
   scheduleStickToBottom,
   syncRunPanel,

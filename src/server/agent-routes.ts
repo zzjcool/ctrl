@@ -54,6 +54,7 @@ import {
 } from "./route-shared.ts"
 import type { AppContext, EventPage, EventQuery } from "./route-shared.ts"
 import { createAbortableLlm } from "./turns.ts"
+import { turnView } from "./ui-projection.ts"
 import type { TurnAbortReason } from "./turns.ts"
 import type { AgentSnapshot } from "./agent-snapshot.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
@@ -221,7 +222,7 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     return
   }
   const { page, events, read } = agentEvents(ctx.agentHome, url)
-  sendJson(response, 200, { ...page, events, turn: ctx.turns.state(LOG_ID), read })
+  sendJson(response, 200, { ...page, events, turn: turnView(ctx.turns.state(LOG_ID)), read })
 }
 
 export interface AgentEventsResult {
@@ -271,7 +272,7 @@ async function acceptMessage(
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
   const started = startUserTurn(ctx, text)
   if (!started) throw new HttpError(409, "a turn is already running for this agent")
-  sendJson(response, 202, { accepted: true, turn: ctx.turns.state(LOG_ID) })
+  sendJson(response, 202, { accepted: true, turn: turnView(ctx.turns.state(LOG_ID)) })
 }
 
 export function startUserTurn(ctx: AppContext, text: string): boolean {
@@ -346,7 +347,7 @@ function describeAgent(ctx: AppContext): Record<string, unknown> {
       uptimeSeconds: uptimeSeconds(),
     },
     resumePoint: state.resumePoint,
-    turn: ctx.turns.state(LOG_ID),
+    turn: turnView(ctx.turns.state(LOG_ID)),
     memory: {
       memories: db === undefined ? null : safeCountOrNull(() => liveMemoryCount(db)),
       focusOpen: db === undefined ? 0 : safeCount(() => openFocusCount(db)),
@@ -686,10 +687,10 @@ async function runTurnBody(
         if (!ctx.turns.setPhase(LOG_ID, phase, tool)) return
         const after = ctx.turns.state(LOG_ID)
         if (before.phase === after.phase && before.tool === after.tool) return
-        ctx.eventBus?.publish("turn.state", { turn: after })
+        ctx.eventBus?.publish("turn.state", { turn: turnView(after) })
       },
       onTurnUsage: (usage) => {
-        if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(LOG_ID) })
+        if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
       },
       onLogAppend: () => {
         ctx.eventBus?.publish("events.append", { seq: log.lastSeq() })

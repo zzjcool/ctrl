@@ -28,7 +28,7 @@ function item(id: string): Record<string, unknown> {
 }
 
 function focusReply(items: Array<Record<string, unknown>>): (call: { path: string }) => Record<string, unknown> {
-  return (call) => reply({ items: call.path.startsWith("/api/focus?state=done,dropped") ? [] : items })
+  return () => reply({ items })
 }
 
 function errorRow(): Record<string, unknown> {
@@ -105,7 +105,7 @@ test("a hung focus read releases the guard, so the next poll still asks", async 
   resetRequests()
   const again = await app.refreshFocus()
   assert.equal(again, true, "the guard is free again, so the next poll reads instead of returning early")
-  assert.equal(requests.filter((call) => call.path.startsWith("/api/focus")).length, 2, "the retry really went back to the server")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/focus")).length, 1, "the retry really went back to the server")
   assert.equal(requests.filter((call) => call.path === "/api/questions").length, 1, "the answered archive rides along with the same poll instead of a second visit")
   assert.deepEqual(listIds(), ["foc-after-hang"])
 })

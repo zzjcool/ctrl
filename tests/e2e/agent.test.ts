@@ -384,7 +384,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
     "code",
     "elapsedMs",
     "focusId",
-    "id",
+    "id", "lastLine",
     "output",
     "queuedMs",
     "startedAt",
@@ -593,7 +593,7 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
   assert.deepEqual(Object.keys(created.json.item).sort(), [
-    "accept",
+    "accept", "asking",
     "attempts",
     "backedOff",
     "blockedBy",
@@ -633,7 +633,7 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
   assert.deepEqual(moved.json.item.evidence, ["npm test"])
   assert.equal(moved.json.item.accept, "三块数据都从 /api 能读到")
   assert.deepEqual(Object.keys(moved.json.item).sort(), [
-    "accept",
+    "accept", "asking",
     "attempts",
     "backedOff",
     "blockedBy",

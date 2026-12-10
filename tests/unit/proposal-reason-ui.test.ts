@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { PROPOSAL_REASONS, proposalReasonOf } from "../../src/server/ui-projection.ts"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -17,14 +18,13 @@ function sliceFrom(marker: string, until: string): string {
   return appJs.slice(start, end)
 }
 
-const constants = sliceFrom("const PROPOSAL_REASONS = [", "try {\n  if (\"scrollRestoration\" in history)")
-const normalize = sliceFrom("function normalizeProposalReason(value) {", "function proposalReasonText")
+const constants = sliceFrom("const PROPOSAL_REASON_TEXT = {", "try {\n  if (\"scrollRestoration\" in history)")
 const label = sliceFrom("function proposalReasonText(reason) {", "function proposalStateText")
 
 const api = new Function(
-  `${constants}\n${normalize}\n${label}\nreturn { normalizeProposalReason, proposalReasonText, PROPOSAL_REASONS, PROPOSAL_REASON_TEXT, PROPOSAL_MANUAL_NEXT }`,
+  `${constants}\n${label}\nreturn { normalizeProposalReason: (value) => value, proposalReasonText, PROPOSAL_REASONS: [], PROPOSAL_REASON_TEXT, PROPOSAL_MANUAL_NEXT }`,
 )() as {
-  normalizeProposalReason: (value: unknown) => string
+  normalizeProposalReason: (value: unknown) => unknown
   proposalReasonText: (reason: string) => string
   PROPOSAL_REASONS: string[]
   PROPOSAL_REASON_TEXT: Record<string, string>
@@ -32,7 +32,7 @@ const api = new Function(
 }
 
 test("every reason code has a console label", () => {
-  assert.deepEqual(api.PROPOSAL_REASONS, [
+  assert.deepEqual([...PROPOSAL_REASONS], [
     "green",
     "verification_failed",
     "no_changes",
@@ -71,16 +71,16 @@ test("the settle refusal badge names the worktree and asks for a human", () => {
   assert.notEqual(text, api.proposalReasonText("worker_failed"), "a refused settle must not read like a worker failure")
 })
 
-test("an unknown or missing reason normalizes to null instead of a label", () => {
+test("the server normalizes an unknown or missing reason to nothing instead of a label", () => {
   for (const value of ["greem", "GREENISH", "ok", "", "  ", null, undefined, 0, 42, {}, [], true]) {
-    assert.equal(api.normalizeProposalReason(value), "", `expected no reason for ${JSON.stringify(value)}`)
+    assert.equal(proposalReasonOf(value), "", `expected no reason for ${JSON.stringify(value)}`)
   }
-  assert.equal(api.normalizeProposalReason(" GREEN "), "green")
-  assert.equal(api.normalizeProposalReason("Timeout"), "timeout")
-  assert.equal(api.normalizeProposalReason("worker_failed"), "worker_failed")
-  assert.equal(api.normalizeProposalReason("settle_refused"), "settle_refused")
-  assert.equal(api.normalizeProposalReason("manual"), "manual")
-  assert.equal(api.proposalReasonText(api.normalizeProposalReason("nonsense")), "")
+  assert.equal(proposalReasonOf(" GREEN "), "green")
+  assert.equal(proposalReasonOf("Timeout"), "timeout")
+  assert.equal(proposalReasonOf("worker_failed"), "worker_failed")
+  assert.equal(proposalReasonOf("settle_refused"), "settle_refused")
+  assert.equal(proposalReasonOf("manual"), "manual")
+  assert.equal(api.proposalReasonText(proposalReasonOf("nonsense")), "")
 })
 
 test("a missing reason renders no badge and leaves no empty placeholder", () => {
@@ -95,7 +95,7 @@ test("a missing reason renders no badge and leaves no empty placeholder", () => 
 })
 
 test("the console stylesheet colors every reason code", () => {
-  for (const reason of api.PROPOSAL_REASONS) {
+  for (const reason of PROPOSAL_REASONS) {
     assert.match(css, new RegExp(`\\.proposal-reason\\[data-reason="${reason}"\\]`), `styles.css has no ${reason} badge`)
   }
 })
@@ -129,7 +129,7 @@ test("the manual badge is filled, and no other reason badge is", () => {
   assert.match(manual, /color:\s*var\(--bg\)/, "the filled pill needs an explicit foreground")
   assert.doesNotMatch(manual, /var\(--accent\)/, "accent belongs to the open badge — manual must not reuse it")
   assert.doesNotMatch(manual, /border-style:\s*(dashed|dotted)/, "dashed borders already mean worker/experience failures")
-  const filled = api.PROPOSAL_REASONS.filter((reason) =>
+  const filled = PROPOSAL_REASONS.filter((reason) =>
     /background:\s*var\(--warn\)/.test(cssRule(`.proposal-reason[data-reason="${reason}"]`)),
   )
   assert.deepEqual(filled, ["manual"], "the solid fill has to stay unique to manual")
@@ -170,7 +170,7 @@ test("the drawer grows a next-step row only when the reason is manual", () => {
 
 test("a hand merge reads as a settled reason, never as a blocked one", () => {
   assert.equal(api.proposalReasonText("manual_merged"), "手工合入")
-  assert.equal(api.normalizeProposalReason(" Manual_Merged "), "manual_merged")
+  assert.equal(proposalReasonOf(" Manual_Merged "), "manual_merged")
   assert.notEqual(api.PROPOSAL_REASON_TEXT.manual_merged, api.PROPOSAL_REASON_TEXT.manual)
   const rule = cssRule('.proposal-reason[data-reason="manual_merged"]')
   assert.doesNotMatch(rule, /var\(--fail/, "a hand merge is not a failure state")

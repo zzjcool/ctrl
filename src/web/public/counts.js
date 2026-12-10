@@ -14,7 +14,7 @@ function countReading(payload, key) {
   return value === null ? null : Math.max(0, Math.floor(value))
 }
 
-export function renderCounts(els, payload) {
+export function renderCounts(els, payload, publish) {
   const view = {
     focus: countReading(payload, "focus"),
     workers: countReading(payload, "workers"),
@@ -25,18 +25,20 @@ export function renderCounts(els, payload) {
   els.workerCount.textContent = countLabel(view.workers)
   els.proposalCount.textContent = countLabel(view.changes)
   els.memoryBtnCount.textContent = view.memories === 0 ? "" : countLabel(view.memories)
+  if (typeof publish === "function") publish(view)
+  return view
 }
 
-export function createCountsRail(els, request) {
+export function createCountsRail(els, request, publish) {
   let busy = false
   async function refreshCounts() {
     if (busy) return false
     busy = true
     try {
-      renderCounts(els, await request(COUNTS_API))
+      renderCounts(els, await request(COUNTS_API), publish)
       return true
     } catch {
-      renderCounts(els, null)
+      renderCounts(els, null, publish)
       return false
     } finally {
       busy = false

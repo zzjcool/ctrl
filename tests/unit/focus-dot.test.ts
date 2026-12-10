@@ -8,14 +8,14 @@ function item(id: string, state: string, extra: Record<string, unknown> = {}): R
   return { id, text: `事项 ${id}`, state, updatedAt: "2026-12-04T10:00:00.000Z", parent: null, ...extra }
 }
 
-function blockedOn(id: string, refs: Array<Record<string, unknown>>): Record<string, unknown> {
-  return item(id, "blocked", { ready: false, blockedBy: refs })
+function blockedOn(id: string, refs: Array<Record<string, unknown>>, asking = true): Record<string, unknown> {
+  return item(id, "blocked", { ready: false, asking, blockedBy: refs })
 }
 
 const ask: Record<string, unknown> = { kind: "user", id: "qst-1", note: "部署到哪台", met: false }
 
 async function paint(items: Array<Record<string, unknown>>): Promise<boolean> {
-  respondWith((call) => (call.path.startsWith("/api/focus?state=done,dropped") ? reply({ items: [] }) : reply({ items })))
+  respondWith(() => reply({ items }))
   return await (app.refreshFocus() as Promise<boolean>)
 }
 
@@ -37,7 +37,7 @@ function toggleLabel(): string {
   return String(toggle.getAttribute("aria-label"))
 }
 
-test("the badge lights only while something is blocked on the reader", async () => {
+test("the badge lights only while the panel says something waits on the reader", async () => {
   await paint([])
   assert.equal(dot().hidden, true, "an empty panel lights nothing")
   assert.equal(panelDot().hidden, true, "the collapsed rail must not claim work that is not there")
@@ -51,13 +51,13 @@ test("the badge lights only while something is blocked on the reader", async () 
 
   const ok = await paint([blockedOn("foc-ask", [ask])])
   assert.equal(ok, true, "the focus reply arrived")
-  assert.equal(dot().hidden, false, "a blocked item carrying an unanswered question is the reader's task")
+  assert.equal(dot().hidden, false, "an item the server marks as waiting on the reader is the reader's task")
   assert.equal(panelDot().hidden, false, "the collapsed rail carries the same badge, so the signal survives the collapse")
   assert.equal(toggleLabel(), "导航（1 项待处理）", "the badge is not colour alone: the toggle names what waits")
 })
 
 test("the badge leaves as soon as the wait ends", async () => {
-  await paint([blockedOn("foc-ask", [{ ...ask, met: true }])])
+  await paint([blockedOn("foc-ask", [{ ...ask, met: true }], false)])
   assert.equal(dot().hidden, true, "an answered question is not waiting on the reader")
   assert.equal(panelDot().hidden, true)
   assert.equal(toggleLabel(), "导航")
@@ -70,14 +70,15 @@ test("the badge leaves as soon as the wait ends", async () => {
 })
 
 test("a wait on the world is not a wait on the reader", async () => {
-  await paint([blockedOn("foc-signal", [{ kind: "signal", name: "wait", until: "2026-12-05T09:00:00.000Z", met: false }])])
+  const signal = { kind: "signal", name: "wait", until: "2026-12-05T09:00:00.000Z", met: false }
+  await paint([blockedOn("foc-signal", [signal], false)])
   assert.equal(dot().hidden, true, "a timed wait clears itself; a badge for it would train the reader to ignore the badge")
 
-  await paint([blockedOn("foc-job", [{ kind: "job", id: "job-1", met: false }])])
+  await paint([blockedOn("foc-job", [{ kind: "job", id: "job-1", met: false }], false)])
   assert.equal(dot().hidden, true, "a job that has not finished is not a question")
 
-  await paint([blockedOn("foc-mixed", [{ kind: "signal", name: "wait", until: "2026-12-05T09:00:00.000Z", met: false }, ask])])
-  assert.equal(dot().hidden, false, "one unanswered user ref among the others is still the reader's task")
+  await paint([blockedOn("foc-mixed", [signal, ask], true)])
+  assert.equal(dot().hidden, false, "one unanswered user ref among the others still lights the badge")
 })
 
 test("the badge counts what waits, and the rail row keeps its own count", async () => {

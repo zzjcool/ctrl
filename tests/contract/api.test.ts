@@ -791,13 +791,14 @@ test("GET /api/jobs reports exactly the documented job keys with a null code and
   const jobs = await settledJobs()
   assert.equal(jobs.length, 1)
   const job = jobs[0] as Record<string, any>
-  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output", "focusId"]
+  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output", "focusId", "lastLine"]
   for (const key of Object.keys(job)) assert.ok(allowedKeys.includes(key), `unexpected job key ${key}`)
   assert.deepEqual(Object.keys(job).sort(), [
     "code",
     "elapsedMs",
     "focusId",
     "id",
+    "lastLine",
     "output",
     "queuedMs",
     "startedAt",
@@ -824,6 +825,7 @@ test("a delegated job carries its focus onto /api/focus and /api/jobs reports th
   assert.deepEqual(created.json.item.children, [], "nobody follows it up yet")
   assert.deepEqual(Object.keys(created.json.item).sort(), [
     "accept",
+    "asking",
     "attempts",
     "backedOff",
     "blockedBy",
@@ -862,6 +864,7 @@ test("a delegated job carries its focus onto /api/focus and /api/jobs reports th
     "elapsedMs",
     "focusId",
     "id",
+    "lastLine",
     "output",
     "queuedMs",
     "startedAt",
@@ -925,6 +928,7 @@ test("a job with no renderable output still answers with every job key and an em
         "elapsedMs",
         "focusId",
         "id",
+        "lastLine",
         "output",
         "queuedMs",
         "startedAt",
@@ -1169,7 +1173,7 @@ test("the settings endpoint refuses an unknown key with 400 and a non json body 
 test("GET /api/proposals answers an empty shape and unknown ids 404", async () => {
   const empty = await api("GET", "/api/proposals")
   assert.equal(empty.status, 200, empty.text)
-  assert.deepEqual(empty.json, { proposals: [] })
+  assert.deepEqual(empty.json, { proposals: [], etag: "" })
 
   assert.equal((await api("GET", "/api/proposals/nope")).status, 404)
   assert.equal((await api("POST", "/api/proposals/nope/apply")).status, 404)
@@ -1196,11 +1200,13 @@ test("GET /api/proposals lists newest first with the fixed proposal shape", asyn
   const proposals = reply.json.proposals as Array<Record<string, any>>
   assert.deepEqual(proposals.map((proposal) => proposal.id), ["newer", "older"])
   const first = proposals[0] as Record<string, any>
-  assert.deepEqual(Object.keys(first).sort(), ["base", "branch", "createdAt", "id", "status", "task", "tests"])
+  assert.deepEqual(Object.keys(first).sort(), ["base", "branch", "createdAt", "diffstat", "endedAt", "id", "reason", "status", "summary", "task", "tests"])
   assert.equal(first.status, "open")
+  assert.equal(first.reason, "")
   assert.equal(first.base, "main")
   assert.equal(first.branch, "self/newer")
-  assert.deepEqual(first.tests, { typecheck: { ok: true } })
+  assert.deepEqual(first.tests, { contract: null, e2e: null, typecheck: { ok: true, output: "" }, unit: null })
+  assert.equal(typeof reply.json.etag, "string", "the list carries the signature the panel compares instead of recomputing")
 })
 
 test("applying a proposal with red tests answers 409 and keeps it open", async () => {
@@ -1306,7 +1312,7 @@ test("a failed proposal keeps the old detail keys, gains a job id and cannot be 
   assert.equal(proposal.base, "main")
   assert.equal(proposal.task, "contract failed-one")
   assert.equal(proposal.status, "failed")
-  assert.deepEqual(proposal.tests, { typecheck: { ok: true } })
+  assert.deepEqual(proposal.tests, { contract: null, e2e: null, typecheck: { ok: true, output: "" }, unit: null })
   assert.equal(typeof detail.json.diff, "string")
 
   const applied = await api("POST", "/api/proposals/failed-one/apply")

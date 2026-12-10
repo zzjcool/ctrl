@@ -130,8 +130,6 @@ function sandboxSource(): string {
     "absoluteTime",
     "isFocusFinished",
     "normalizeFocusState",
-    "focusTime",
-    "compareFocus",
     "readFocusJobs",
     "readFocusParent",
     "readFocusIds",
@@ -169,9 +167,6 @@ function sandboxSource(): string {
     "const FOCUS_NEXT",
     "const FOCUS_MAX",
     "const FOCUS_CHAIN_DEPTH",
-    "const FOCUS_FETCH_LIMIT",
-    "const FOCUS_OPEN_STATES",
-    "const FOCUS_FINISHED_STATES",
     "const FOCUS_FINISHED",
     "const expandedFocusJobs",
     "let answeredFold",
@@ -209,8 +204,7 @@ function panel(): Panel {
       if (served.broken) throw new Error("问句接口睡了")
       return { open: [], answered: served.answered, count: 0 }
     }
-    const finished = path.startsWith("/api/focus?state=done,dropped")
-    return { items: finished ? [] : served.open }
+    return { items: served.open }
   }
   const build = new Function(
     "document",
@@ -284,8 +278,8 @@ test("every refresh asks for the answered questions", async () => {
   await built.refreshFocus()
   assert.deepEqual(
     built.sent,
-    ["/api/questions", "/api/focus?state=open,doing,blocked,review&limit=all", "/api/focus?state=done,dropped&limit=50"],
-    "the panel reads the questions endpoint next to the two focus pages",
+    ["/api/questions", "/api/focus?view=panel"],
+    "the panel reads the questions endpoint next to its one focus page",
   )
 })
 

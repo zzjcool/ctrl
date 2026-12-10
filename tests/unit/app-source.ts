@@ -40,6 +40,26 @@ export function webModuleSource(name: string): string {
   return moduleText(name).replace(/^export /gm, "")
 }
 
+export const MOVED_PROJECTIONS: readonly string[] = [
+  "normalizeJobState",
+  "lastOutputLine",
+  "normalizeTurn",
+  "normalizeProposalStatus",
+  "normalizeProposalReason",
+  "readTestResult",
+  "readProposalTests",
+  "proposalTime",
+  "compareProposals",
+  "proposalsSignature",
+  "focusTime",
+  "compareFocus",
+]
+
+export function movedProjectionsStillInWeb(): string[] {
+  const sources = appSources()
+  return MOVED_PROJECTIONS.filter((name) => new RegExp(`function ${name}\\(`, "u").test(sources))
+}
+
 export function composerHintText(): string {
   const html = readFileSync(path.join(webDir, "index.html"), "utf8")
   const text = /<span class="composer-hint"[^>]*>([\s\S]*?)<\/span>/.exec(html)?.[1]

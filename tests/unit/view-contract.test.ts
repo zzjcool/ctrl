@@ -23,7 +23,7 @@ function source(relative: string): string {
 }
 
 function clientViews(): string[] {
-  return [...appSources().matchAll(/[?&]view=([a-z]+)/g)].map((match) => match[1] ?? "")
+  return [...appSources().matchAll(/\/events\?[^`"']*view=([a-z]+)/g)].map((match) => match[1] ?? "")
 }
 
 function serverView(): string | undefined {

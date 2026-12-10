@@ -18,22 +18,6 @@ function shortTask(text) {
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 
-function lastOutputLine(output) {
-  const lines = String(output ?? "").replace(/\r\n?/g, "\n").split("\n")
-  const prefix = "assistant:"
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = oneLine(lines[index])
-    if (!line.startsWith(prefix)) continue
-    const said = line.slice(prefix.length).trim()
-    if (said !== "") return said
-  }
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = oneLine(lines[index])
-    if (line !== "" && line !== prefix) return line
-  }
-  return ""
-}
-
 function clipLine(line, max) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
@@ -132,7 +116,7 @@ function workerItemEl(job) {
   const stop = el("button", "worker-stop", "停止")
   stop.type = "button"
   stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
-  const outLine = lastOutputLine(job.output)
+  const outLine = typeof job.lastLine === "string" ? job.lastLine : ""
   const outEl = outLine === "" ? null : el("span", "worker-out", clipLine(outLine, WORKER_OUTPUT_CHARS))
   if (outEl !== null) outEl.title = outLine
   const durEl = el("span", "worker-dur", jobElapsed(job))
@@ -187,7 +171,7 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, lastOutputLine, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
+export { shortJobId, shortTask, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)
