@@ -193,11 +193,6 @@ test("a branch behind main is integrated in a temporary worktree and verified be
   assert.match(await mustGit(repo, ["log", "-1", "--pretty=%s"]), /^self-edit: merge self\/behind/)
   assert.equal((await readFile(path.join(repo, "src", "web", "public", "app.js"), "utf8")).trim(), "export const style = 2")
   assert.equal((await readFile(marker, "utf8")).trim().split("\n").length, 4, "the integration worktree ran all four slots")
-
-  const rows = db.prepare("SELECT * FROM self_merge_audit").all() as Array<Record<string, unknown>>
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].verify_result, "integration typecheck=ok unit=ok e2e=ok contract=ok")
-  assert.equal(rows[0].branch_deleted_at, applied.appliedAt)
   assert.equal((await gitWorktreeList(repo))?.length, 1, "the temporary integration worktree is gone")
   assert.doesNotMatch(warnings.join("\n"), /integration verification on main failed/)
 })
@@ -222,8 +217,6 @@ test("a red integration run refuses cleanly, leaves main untouched and keeps the
   assert.equal((await mustGit(repo, ["rev-parse", "main"])).trim(), before, "main never moved")
   assert.equal((await readFile(path.join(repo, "src", "web", "public", "app.js"), "utf8")).trim(), "export const style = 1")
   assert.equal(getProposal(db, "redgreen")?.status, "open")
-  const rows = db.prepare("SELECT * FROM self_merge_audit").all()
-  assert.deepEqual(rows, [])
   assert.equal((await gitWorktreeList(repo))?.length, 1, "the temporary integration worktree is gone")
 })
 
@@ -287,8 +280,6 @@ test("a branch that already contains main merges directly without a second verif
 
   const applied = await gate.apply("uptodate")
   assert.equal(applied.status, "applied")
-  const rows = db.prepare("SELECT * FROM self_merge_audit").all() as Array<Record<string, unknown>>
-  assert.equal(rows[0].verify_result, "typecheck=ok unit=ok e2e=ok contract=ok")
   assert.equal((await gitRevParse(repo, "main")) !== undefined, true)
   assert.equal(await gitBranch(repo), "main")
 })

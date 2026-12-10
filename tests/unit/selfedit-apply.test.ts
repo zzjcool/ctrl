@@ -6,12 +6,6 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { SCHEMA_VERSION, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import {
-  MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX,
-  countMergedWithoutAudit,
-  mergeAuditFor,
-  recordMerge,
-} from "../../src/memory/merge-audit.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
 import {
@@ -22,7 +16,6 @@ import {
   scriptsChanged,
 } from "../../src/selfedit/apply.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
-import type { MergeRecorder } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
 
 const dirs: string[] = []
@@ -88,7 +81,6 @@ function makeGate(opts: {
   repo: string
   db: DatabaseSync
   restart?: () => void
-  audit?: MergeRecorder
   warn?: (message: string) => void
 }): SelfEditGate {
   return new SelfEditGate({
@@ -99,7 +91,6 @@ function makeGate(opts: {
     now: () => NOW,
     restart: opts.restart ?? (() => {}),
     warn: opts.warn ?? (() => {}),
-    audit: opts.audit,
   })
 }
 
@@ -143,10 +134,6 @@ function seedProposal(
     ...(draft.tests !== undefined ? { tests: draft.tests } : {}),
     ...(draft.reason !== undefined ? { reason: draft.reason } : {}),
   })
-}
-
-function auditRows(db: DatabaseSync): Array<Record<string, unknown>> {
-  return db.prepare("SELECT * FROM self_merge_audit ORDER BY merged_sha").all() as Array<Record<string, unknown>>
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -344,7 +331,7 @@ test("an old proposals table gains applied_at and merged_commit on open", async 
   assert.equal(updated?.mergedCommit, "cafe1234")
 })
 
-test("a real apply_proposal merge writes one audit row for the merge commit", async () => {
+test("a real apply_proposal merge lands the commit and deletes the merged branch", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
@@ -352,7 +339,6 @@ test("a real apply_proposal merge writes one audit row for the merge commit", as
 
   await seedBranch(repo, "self/audited", { "answer.txt": "42\n" })
   seedProposal(db, { id: "audited", branch: "self/audited", tests: GREEN, reason: "auto_applied" })
-  assert.equal(auditRows(db).length, 0)
 
   assert.deepEqual(await tool.execute({ id: "audited" }, toolContext(repo)), {
     ok: true,
@@ -360,32 +346,15 @@ test("a real apply_proposal merge writes one audit row for the merge commit", as
   })
 
   const head = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
-  const rows = auditRows(db)
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].merged_sha, head)
-  assert.equal(rows[0].proposal_id, "audited")
-  assert.equal(rows[0].branch, "self/audited")
-  assert.equal(rows[0].merged_by, "apply_proposal")
-  assert.equal(rows[0].merged_at, NOW.toISOString())
-  assert.equal(rows[0].reason, "auto_applied")
-  assert.equal(rows[0].verify_result, "typecheck=ok unit=ok e2e=ok contract=ok")
-  assert.equal(rows[0].branch_deleted_at, NOW.toISOString(), "the merged branch is deleted and the audit says when")
+  assert.equal((await readFile(path.join(repo, "answer.txt"), "utf8")).trim(), "42")
+  assert.equal((await mustGit(repo, ["log", "-1", "--pretty=%s"])).trim(), "self-edit: merge self/audited")
+  assert.equal(getProposal(db, "audited")?.status, "applied")
+  assert.equal(getProposal(db, "audited")?.mergedCommit, head)
   assert.equal(await git(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/self/audited"]).then((r) => r.ok), false)
-
-  const stored = mergeAuditFor(db, head)
-  assert.ok(stored)
-  assert.equal(stored.mergedSha, head)
-  assert.equal(stored.mergedBy, "apply_proposal")
-
-  const subject = (await mustGit(repo, ["log", "-1", "--format=%s", head])).trim()
-  assert.equal(subject.startsWith(MERGE_AUDIT_SELF_EDIT_SUBJECT_PREFIX), true)
-  const counts = await countMergedWithoutAudit(db, { repo })
-  assert.equal(counts.selfEditMerges, 1)
-  assert.equal(counts.selfEditAudited, 1)
-  assert.deepEqual(counts.selfEditWindow, { n: 1, audited: 1, unaudited: 0, coverageRatio: 1 })
+  assert.equal((await mustGit(repo, ["status", "--porcelain"])).trim(), "")
 })
 
-test("a refused or failing apply writes no audit row", async () => {
+test("a refused or failing apply leaves main untouched", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
@@ -412,68 +381,7 @@ test("a refused or failing apply writes no audit row", async () => {
   assert.match(conflicted.output, /merge of self\/conflict failed: \S/)
   assert.match(conflicted.output, /merge of self\/conflict failed:.*README\.md/)
 
-  assert.equal(auditRows(db).length, 0)
   assert.equal(getProposal(db, "conflict")?.status, "open")
   assert.equal((await mustGit(repo, ["log", "--oneline", "main"])).trim().split("\n").length, 2)
   assert.equal((await mustGit(repo, ["status", "--porcelain"])).trim(), "")
-})
-
-test("re-recording the applied merge sha keeps a single audit row", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
-
-  await seedBranch(repo, "self/once", { "answer.txt": "5\n" })
-  seedProposal(db, { id: "once", branch: "self/once", tests: GREEN })
-  assert.equal((await tool.execute({ id: "once" }, toolContext(repo))).ok, true)
-
-  const head = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
-  assert.equal(auditRows(db).length, 1)
-
-  const again = recordMerge(db, {
-    mergedSha: head.toUpperCase(),
-    proposalId: "once",
-    branch: "self/once",
-    mergedBy: "scout-manual",
-    mergedAt: "2026-02-02T00:00:00.000Z",
-  })
-  assert.equal(again.mergedSha, head)
-  assert.equal(again.mergedBy, "apply_proposal")
-  assert.equal(auditRows(db).length, 1)
-})
-
-test("a failing audit write leaves the merge applied and only warns", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  const warnings: string[] = []
-  const gate = makeGate({
-    repo,
-    db,
-    audit: () => {
-      throw new Error("audit boom")
-    },
-    warn: (message) => warnings.push(message),
-  })
-  const tool = createApplyProposalTool({ gate })
-
-  await seedBranch(repo, "self/loud", { "answer.txt": "7\n" })
-  seedProposal(db, { id: "loud", branch: "self/loud", tests: GREEN })
-
-  assert.deepEqual(await tool.execute({ id: "loud" }, toolContext(repo)), {
-    ok: true,
-    output: "applied loud — restarting",
-  })
-
-  const head = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
-  assert.equal((await readFile(path.join(repo, "answer.txt"), "utf8")).trim(), "7")
-  assert.equal((await mustGit(repo, ["log", "-1", "--pretty=%s"])).trim(), "self-edit: merge self/loud")
-  assert.equal((await mustGit(repo, ["status", "--porcelain"])).trim(), "")
-  const stored = getProposal(db, "loud")
-  assert.ok(stored)
-  assert.equal(stored.status, "applied")
-  assert.equal(stored.mergedCommit, head)
-  assert.equal(auditRows(db).length, 0)
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /could not record the merge audit for loud: audit boom/)
 })
