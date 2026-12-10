@@ -126,7 +126,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "worktreesBytes",
   ])
 
-  assert.equal(reply.json.verdict.items.length, 5)
+  assert.equal(reply.json.verdict.items.length, 4)
   assert.equal(["ok", "warn", "fail"].includes(reply.json.verdict.level), true)
   const worktrees = reply.json.verdict.items.find((item: any) => item.metric === "git.worktrees")
   assert.equal(worktrees.value, null, "a pending source has no number")

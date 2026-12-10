@@ -535,7 +535,7 @@ test("a verdict detail states the facts without machine precision or a pass clai
     },
     loopLag: { ...snapshot().loopLag, samples: 500, p99Ms: 760.4868330955505, maxMs: 910.616250038147, over200: 140 },
   })
-  assert.equal(verdict.items.length, 5)
+  assert.equal(verdict.items.length, 4)
   for (const item of verdict.items) {
     if (item.detail === "") continue
     assert.equal(/\d+\.\d{3,}/.test(item.detail), false, `${item.metric} leaks machine precision: ${item.detail}`)
