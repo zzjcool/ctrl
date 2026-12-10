@@ -11,7 +11,6 @@ export const PROTECTED_FILES = [
   "src/cli/index.ts",
   "src/jobs/runner.ts",
   "src/jobs/store.ts",
-  "src/memory/merge-audit.ts",
   "src/memory/pending-edits.ts",
   "src/memory/post-boot-failed.ts",
   "src/memory/proposals.ts",
