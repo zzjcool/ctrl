@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { PROPOSAL_STATUSES } from "../../src/server/ui-projection.ts"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -25,10 +26,7 @@ const headSource = sliceFrom("function updateHead", "function updateEmpty")
 const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
 assert.ok(countTextLine.startsWith("const countText"), "app.js needs the shared counter guard that updateHead calls")
 
-const statusesSource = /const PROPOSAL_STATUSES = \[[^\]]*\]/.exec(appJs)
-assert.ok(statusesSource, "app.js is missing the PROPOSAL_STATUSES constant")
-
-const statuses = new Function(`${statusesSource[0]}\nreturn PROPOSAL_STATUSES`)() as string[]
+const statuses = [...PROPOSAL_STATUSES] as string[]
 
 type TextNode = { textContent: string }
 

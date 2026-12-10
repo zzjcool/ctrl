@@ -50,7 +50,6 @@ function workersSandbox(): WorkersSandbox {
     functionSource(workersJs, "shortJobId"),
     functionSource(workersJs, "shortTask"),
     lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
-    functionSource(workersJs, "lastOutputLine"),
     functionSource(workersJs, "clipLine"),
     functionSource(workersJs, "focusItemOf"),
     functionSource(workersJs, "focusChipText"),

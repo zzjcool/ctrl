@@ -13,9 +13,6 @@ import { skeletonRows } from "./skeleton.js"
 const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
-const FOCUS_FETCH_LIMIT = 50
-const FOCUS_OPEN_STATES = "open,doing,blocked,review"
-const FOCUS_FINISHED_STATES = "done,dropped"
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
 const FOCUS_TITLE_CHARS = 60
 
@@ -33,20 +30,6 @@ function isFocusFinished(item) {
 function normalizeFocusState(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
   return Object.hasOwn(FOCUS_RANK, raw) ? raw : "open"
-}
-
-function focusTime(item) {
-  const date = toDate(item.updatedAt)
-  return date ? date.getTime() : Number.NEGATIVE_INFINITY
-}
-
-function compareFocus(a, b) {
-  const rank = FOCUS_RANK[a.state] - FOCUS_RANK[b.state]
-  if (rank !== 0) return rank
-  const at = focusTime(a)
-  const bt = focusTime(b)
-  if (at !== bt) return bt - at
-  return (b.seq ?? 0) - (a.seq ?? 0)
 }
 
 function readFocusJobs(value) {
@@ -138,6 +121,7 @@ function readFocus(data) {
       text,
       ...(title === "" ? {} : { title }),
       state: normalizeFocusState(entry.state),
+      asking: entry.asking === true,
       updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
       seq: numberOf(entry.seq),
       parent: readFocusParent(entry.parent),
@@ -162,7 +146,6 @@ function readFocus(data) {
           }),
     })
   }
-  items.sort(compareFocus)
   return items
 }
 
@@ -588,7 +571,7 @@ function renderFocus() {
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
   const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
   const waitingIds = new Set(waiting.map((item) => item.id))
-  const asking = (item) => item.state === "blocked" && item.ready !== true && (Array.isArray(item.blockedBy) ? item.blockedBy.some((ref) => ref.met !== true && ref.kind === "user") : false)
+  const asking = (item) => item.asking === true
   const pending = state.focus.filter(asking).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
@@ -651,21 +634,13 @@ async function refreshFocus() {
   focusBusy = true
   try {
     void refreshAnswered()
-    const [openReply, finishedReply] = await Promise.all([
-      request(`${FOCUS_API}?state=${FOCUS_OPEN_STATES}&limit=all`),
-      request(`${FOCUS_API}?state=${FOCUS_FINISHED_STATES}&limit=${FOCUS_FETCH_LIMIT}`),
-    ])
-    const open = readFocus(openReply)
-    const finished = readFocus(finishedReply)
-    if (!open || !finished) {
+    const items = readFocus(await request(`${FOCUS_API}?view=panel`))
+    if (!items) {
       state.focusError = true
       renderFocus()
       return false
     }
-    const byId = new Map()
-    for (const item of open) byId.set(item.id, item)
-    for (const item of finished) byId.set(item.id, item)
-    state.focus = [...byId.values()].sort(compareFocus)
+    state.focus = items
     state.focusLoaded = true
     state.focusError = false
     renderFocus()
@@ -786,4 +761,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FETCH_LIMIT, FOCUS_OPEN_STATES, FOCUS_FINISHED_STATES, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, focusTime, compareFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

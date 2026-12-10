@@ -17,8 +17,6 @@ let insertOptimisticUser = () => null
 
 let dropOptimisticUser = () => {}
 
-let normalizeTurn = (turn) => turn
-
 let schedulePoll = () => {}
 
 let scheduleStickToBottom = () => {}
@@ -171,7 +169,7 @@ async function sendMessage(queued) {
         els.input.value = ""
         autosize()
       }
-      state.turn = normalizeTurn({ ...(state.turn || {}), running: true })
+      state.turn = { ...(state.turn || {}), running: true }
       state.optimisticUntil = Date.now() + 1500
       syncRunPanel()
       updateComposer()
@@ -248,5 +246,5 @@ function composerKey(event) {
 export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, insertSnippet, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, updateComposer }
 
 export function wireComposer(deps) {
-  ({ composerShape, renderQueue, requeueMessage, enqueueMessage, insertOptimisticUser, dropOptimisticUser, normalizeTurn, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead, flushQueue } = deps)
+  ({ composerShape, renderQueue, requeueMessage, enqueueMessage, insertOptimisticUser, dropOptimisticUser, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead, flushQueue } = deps)
 }

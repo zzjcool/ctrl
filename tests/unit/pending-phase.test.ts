@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { STREAM_TOPICS } from "../../src/web/public/stream.js"
 import { TURN_PHASES } from "../../src/server/turns.ts"
+import { turnView } from "../../src/server/ui-projection.ts"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -29,7 +30,6 @@ function sliceModule(source: string, marker: string, until: string): string {
 }
 
 const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function queuedMessages(", "function optimisticUserRows()")}`
-const normalizeSource = sliceFrom("function normalizeTurn(", "const RESUME_TITLE")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
 
@@ -68,7 +68,6 @@ interface Harness {
   phase: () => string
   advance: (ms: number) => void
   intervalCount: () => number
-  normalize: (turn: unknown) => Record<string, unknown>
   phases: Record<string, { label: string }>
 }
 
@@ -142,11 +141,10 @@ function harness(): Harness {
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
-    `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\n${pendingSource}\n${normalizeSource}\n${applyTurnSource}\n${streamSource}\n` +
-      "return { syncRunPanel, normalizeTurn, applyTurn, applyStreamFrame, TURN_PHASES }",
+    `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\n${pendingSource}\n${applyTurnSource}\n${streamSource}\n` +
+      "return { syncRunPanel, applyTurn, applyStreamFrame, TURN_PHASES }",
   ) as (...args: unknown[]) => {
     syncRunPanel: () => void
-    normalizeTurn: (turn: unknown) => Record<string, unknown>
     applyTurn: (turn: unknown) => void
     applyStreamFrame: (frame: unknown) => void
     TURN_PHASES: Record<string, { label: string }>
@@ -187,7 +185,6 @@ function harness(): Harness {
     rate: () => els.statusRate.textContent,
     ratePresent: () => !els.statusRate.hidden,
     phase: () => els.runPanel.dataset.phase ?? "",
-    normalize: (turn: unknown) => api.normalizeTurn(turn),
     advance: (ms: number) => {
       const target = clock + ms
       for (;;) {
@@ -367,20 +364,19 @@ test("a turn that never reported a timestamp shows no duration at all", () => {
   assert.equal(ui.title(), "等模型返回")
 })
 
-test("the phase is whitelisted on the way in and only a tool phase carries a tool", () => {
-  const ui = harness()
-  assert.deepEqual(ui.normalize({ running: false, phase: "done" }), { running: false }, "a settled row keeps no live phase")
-  assert.deepEqual(ui.normalize({ running: true, phase: "spinning" }), { running: true }, "an undeclared phase is dropped")
-  assert.deepEqual(ui.normalize({ running: true, phase: "tool", tool: "recall" }), {
+test("the server whitelists the phase and only a tool phase carries a tool", () => {
+  assert.deepEqual(turnView({ running: false, phase: "done" }), { running: false, phase: "done" }, "a settled turn keeps its terminal phase")
+  assert.deepEqual(turnView({ running: true, phase: "spinning" }), { running: true }, "an undeclared phase is dropped")
+  assert.deepEqual(turnView({ running: true, phase: "tool", tool: "recall" }), {
     running: true,
     phase: "tool",
     tool: "recall",
   })
-  assert.deepEqual(ui.normalize({ running: true, phase: "writing", tool: "recall" }), {
+  assert.deepEqual(turnView({ running: true, phase: "writing", tool: "recall" }), {
     running: true,
     phase: "writing",
   })
-  assert.deepEqual(ui.normalize({ running: true, phase: "waiting" }), { running: true, phase: "waiting" })
+  assert.deepEqual(turnView({ running: true, phase: "waiting" }), { running: true, phase: "waiting" })
 })
 
 test("the ring turns on the spin period and the off switch slows it to one millisecond", () => {
@@ -535,20 +531,19 @@ test("a reading leaves the line while the model is not writing, and returns with
   assert.equal(ui.panelHidden(), false, "it comes back on the row it left")
 })
 
-test("usage is whitelisted on the way in and only a running turn keeps it", () => {
-  const ui = harness()
+test("the server whitelists usage and only a running turn keeps it", () => {
   const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2 }
-  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage }), {
+  assert.deepEqual(turnView({ running: true, phase: "writing", usage }), {
     running: true,
     phase: "writing",
     usage,
-  }, "a live reading survives the client whitelist")
-  assert.deepEqual(ui.normalize({ running: false, phase: "done", usage }), { running: false }, "a settled turn drops it")
-  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 380, generatingMs: 0, steps: 1 } }), {
+  }, "a live reading survives the whitelist")
+  assert.deepEqual(turnView({ running: false, phase: "done", usage }), { running: false, phase: "done" }, "a settled turn drops it")
+  assert.deepEqual(turnView({ running: true, phase: "writing", usage: { outputTokens: 380, generatingMs: 0, steps: 1 } }), {
     running: true,
     phase: "writing",
   }, "a zero window is not a reading")
-  assert.deepEqual(ui.normalize({ running: true, phase: "writing", usage: { outputTokens: "380", generatingMs: 10_000, steps: 1 } }), {
+  assert.deepEqual(turnView({ running: true, phase: "writing", usage: { outputTokens: "380", generatingMs: 10_000, steps: 1 } }), {
     running: true,
     phase: "writing",
   }, "a string is not a token count")
@@ -589,20 +584,19 @@ test("a live flag that is absent or false leaves the measured reading unmarked",
 })
 
 test("a live reading is whitelisted in before a step has finished, and a bare zero step count is not", () => {
-  const ui = harness()
   const live = { outputTokens: 120, generatingMs: 3000, steps: 0, live: true }
   assert.deepEqual(
-    ui.normalize({ running: true, phase: "writing", usage: live }),
+    turnView({ running: true, phase: "writing", usage: live }),
     { running: true, phase: "writing", usage: live },
     "an estimate may arrive before the first step ends",
   )
   assert.deepEqual(
-    ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0 } }),
+    turnView({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0 } }),
     { running: true, phase: "writing" },
     "a zero step count without the estimate's mark is not a reading",
   )
   assert.deepEqual(
-    ui.normalize({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: "yes" } }),
+    turnView({ running: true, phase: "writing", usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: "yes" } }),
     { running: true, phase: "writing" },
     "a live flag that is not a boolean is ignored instead of buying a reading",
   )

@@ -63,6 +63,7 @@ import { usageTimeZone } from "./usage-zone.ts"
 import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
+import { focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
@@ -368,7 +369,7 @@ async function handleFocusRoot(
 ): Promise<void> {
   const db = requireMemoryDb(ctx)
   if (method === "GET") {
-    if (url.searchParams.get("archived") === "1") return sendArchivedFocus(response, ctx, db, url)
+    if (sendFocusPage(response, ctx, db, url)) return
     const items = listFocus(db, focusListOptions(url))
     const jobs = jobsByFocus(ctx.agentHome)
     const children = focusChildren(db)
@@ -450,6 +451,28 @@ async function handleFocusRoot(
     return
   }
   methodNotAllowed(response, method)
+}
+
+function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): boolean {
+  if (url.searchParams.get("archived") === "1") {
+    sendArchivedFocus(response, ctx, db, url)
+    return true
+  }
+  if (url.searchParams.get("view") === "panel") {
+    sendPanelFocus(response, ctx, db, url)
+    return true
+  }
+  return false
+}
+
+function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
+  const jobs = jobsByFocus(ctx.agentHome)
+  const children = focusChildren(db)
+  const auto = focusAuto(ctx)
+  const items = focusPanel(db, { finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")) })
+  sendJson(response, 200, {
+    items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
+  })
 }
 
 function focusListOptions(url: URL): ListFocusOptions {
@@ -650,6 +673,7 @@ function focusView(
     ...(item.why !== undefined ? { why: item.why } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
+    asking: item.state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
     blockedBy,
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,

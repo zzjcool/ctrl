@@ -58,61 +58,45 @@ function callsOf(box: FakeElement): FakeElement[] {
   return cellsOf(box).filter((cell) => cell.className === "job-drawer-tool")
 }
 
-test("a worker row shows the last line of the job output, clipped to sixty characters", () => {
+test("a worker row shows the server's last line, clipped to sixty characters", () => {
   const long = "y".repeat(90)
-  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: `step one\n${long}\n\n` })
+  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: long })
   const out = cellNamed(row, "worker-out")
-  assert.ok(out !== undefined, "a row with output carries the last line")
+  assert.ok(out !== undefined, "a row whose job carries a last line shows it")
   assert.equal(out.textContent, `${long.slice(0, 59)}…`, "the shown line stops at sixty characters")
   assert.equal(out.title, long, "the title keeps the whole line")
-  const short = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: "step one\n→ bash: ls\n" })
+  const short = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: "→ bash: ls" })
   assert.equal(cellNamed(short, "worker-out")?.textContent, "→ bash: ls", "a short line is shown whole")
 })
 
-test("a worker row without output carries no output cell", () => {
-  for (const output of ["", "   ", "\n\n", undefined]) {
-    const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", output })
-    assert.equal(cellNamed(row, "worker-out"), undefined, `output ${JSON.stringify(output)} leaves the row bare`)
+test("a worker row without a last line carries no output cell", () => {
+  for (const lastLine of ["", undefined, null]) {
+    const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine })
+    assert.equal(cellNamed(row, "worker-out"), undefined, `lastLine ${JSON.stringify(lastLine)} leaves the row bare`)
   }
 })
 
 test("the output cell keeps the whole line as its title", () => {
   const line = "→ bash: TZ=Asia/Shanghai node --experimental-strip-types --test tests/unit/x.test.ts"
-  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: `a\nb\n${line}` })
+  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: line })
   const out = cellNamed(row, "worker-out")
-  assert.ok(out !== undefined, "the row shows the block's last line")
+  assert.ok(out !== undefined, "the row shows the line the server picked")
   assert.equal(out.textContent, `${line.slice(0, 59)}…`)
   assert.equal(out.title, line, "hovering the cell reads the line the job ended on")
 })
 
-test("a worker row prefers what the assistant said over the tool traffic around it", () => {
+test("a worker row shows the assistant line the server picked, prefix dropped", () => {
   const row = rowOf({
     id: JOB_ID,
     task: "修登录",
     state: "running",
+    lastLine: "改好了",
     output: "→ bash: ls\n← ok\nassistant: 改好了",
   })
   const out = cellNamed(row, "worker-out")
   assert.ok(out !== undefined, "a job with an assistant line carries an output cell")
-  assert.equal(out.textContent, "改好了", "the assistant line outranks the tool line after it")
-  assert.equal(out.title, "改好了", "the title drops the prefix too")
-})
-
-test("a worker row falls back to the tool line when the job has not spoken", () => {
-  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: "→ bash: ls\n← ok" })
-  assert.equal(cellNamed(row, "worker-out")?.textContent, "← ok", "without an assistant line the last line still shows")
-  const call = rowOf({ id: JOB_ID, task: "修登录", state: "running", output: "→ bash: ls" })
-  assert.equal(cellNamed(call, "worker-out")?.textContent, "→ bash: ls", "a lone tool call is still worth a cell")
-})
-
-test("a worker row shows the newest assistant line once the job has spoken twice", () => {
-  const row = rowOf({
-    id: JOB_ID,
-    task: "修登录",
-    state: "running",
-    output: "assistant: 先看代码\n→ read: /tmp/a.js\nassistant: 改好了",
-  })
-  assert.equal(cellNamed(row, "worker-out")?.textContent, "改好了", "the newest assistant line wins")
+  assert.equal(out.textContent, "改好了", "the row does not re-read the log to find it")
+  assert.equal(out.title, "改好了")
 })
 
 test("the drawer lists every tool call the log recorded, newest first", async () => {

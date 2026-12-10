@@ -637,7 +637,12 @@ export function listSchedulableFocus(db: DatabaseSync): FocusItem[] {
 }
 
 function compareFocusRows(a: FocusItem, b: FocusItem): number {
-  return FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)
+  return (
+    FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
+    b.updatedAt.localeCompare(a.updatedAt) ||
+    (b.seq ?? 0) - (a.seq ?? 0) ||
+    a.id.localeCompare(b.id)
+  )
 }
 
 function unsettledFocus(db: DatabaseSync): FocusItem[] {

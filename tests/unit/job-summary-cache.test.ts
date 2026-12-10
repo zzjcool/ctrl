@@ -130,6 +130,7 @@ test("jobSummary without a home still answers the frozen key set", () => {
     "elapsedMs",
     "focusId",
     "id",
+    "lastLine",
     "output",
     "queuedMs",
     "startedAt",

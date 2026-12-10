@@ -17,7 +17,7 @@ import type { AppContext } from "../../src/server/routes.ts"
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const FOCUS_VIEW_BASE =
-  "attempts,backedOff,blockedBy,children,dispatchedToday,id,jobs,parent,proposals,ready,seq,source,state,text,title,updatedAt,whyNotDispatchable"
+  "asking,attempts,backedOff,blockedBy,children,dispatchedToday,id,jobs,parent,proposals,ready,seq,source,state,text,title,updatedAt,whyNotDispatchable"
 
 const FOCUS_VIEW_KEYS = `accept,${FOCUS_VIEW_BASE}`
 

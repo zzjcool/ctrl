@@ -25,6 +25,7 @@ const OPEN_STATES = ["open", "doing", "blocked", "review"] as const
 
 const OPEN_URL = "/api/focus?state=open,doing,blocked,review&limit=all"
 const FINISHED_URL = "/api/focus?state=done,dropped&limit=50"
+const PANEL_URL = "/api/focus?view=panel"
 
 interface Harness {
   db: DatabaseSync
@@ -144,9 +145,6 @@ const sandboxSource = [
   constSource("const FOCUS_NEXT"),
   constSource("const FOCUS_MAX"),
   constSource("const FOCUS_CHAIN_DEPTH"),
-  constSource("const FOCUS_FETCH_LIMIT"),
-  constSource("const FOCUS_OPEN_STATES"),
-  constSource("const FOCUS_FINISHED_STATES"),
   constSource("const FOCUS_FINISHED"),
   constSource("const expandedFocusJobs"),
   constSource("const focusDrafts"),
@@ -158,8 +156,6 @@ const sandboxSource = [
   functionSource("toDate"),
   functionSource("isFocusFinished"),
   functionSource("normalizeFocusState"),
-  functionSource("focusTime"),
-  functionSource("compareFocus"),
   functionSource("readFocusJobs"),
   functionSource("readFocusParent"),
   functionSource("readFocusIds"),
@@ -250,7 +246,7 @@ interface Panel {
   renderFocus: () => void
 }
 
-function panel(open: unknown, finished: unknown): Panel {
+function panel(reply: unknown): Panel {
   const els: PanelEls = {
     focusList: new FakeEl("ul"),
     focusMore: new FakeEl("p"),
@@ -260,10 +256,7 @@ function panel(open: unknown, finished: unknown): Panel {
   }
   const state: Record<string, any> = { focus: [], focusLoaded: false, focusError: false }
   const calls: string[] = []
-  const replies = new Map<string, unknown>([
-    [OPEN_URL, open],
-    [FINISHED_URL, finished],
-  ])
+  const replies = new Map<string, unknown>([[PANEL_URL, reply]])
   const request = async (fullPath: string) => {
     calls.push(fullPath)
     const reply = replies.get(fullPath)
@@ -340,12 +333,10 @@ test("the panel holds every live row and reconciles its rows with the rail count
   const h = harness()
   try {
     seed(h)
-    const openReply = { items: await page(h, "?state=open,doing,blocked,review&limit=all") }
-    const finishedReply = { items: await page(h, "?state=done,dropped&limit=50") }
-    const built = panel(openReply, finishedReply)
+    const built = panel({ items: await page(h, "?view=panel") })
 
     assert.equal(await built.refreshFocus(), true)
-    assert.deepEqual(built.calls, [OPEN_URL, FINISHED_URL], "live rows and finished rows are two requests")
+    assert.deepEqual(built.calls, [PANEL_URL], "one panel read carries both the live rows and the finished page")
 
     const live = unfinished(built.state.focus)
     assert.equal(live.length, OPEN_LIMIT, "every live row survives the merge")

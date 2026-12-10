@@ -156,8 +156,6 @@ function sandbox() {
     functionSource("toDate"),
     functionSource("isFocusFinished"),
     functionSource("normalizeFocusState"),
-    functionSource("focusTime"),
-    functionSource("compareFocus"),
     functionSource("readFocusJobs"),
     functionSource("readFocusParent"),
     functionSource("readFocusIds"),

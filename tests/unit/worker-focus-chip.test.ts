@@ -109,7 +109,6 @@ function workersSandbox(focus: FocusItem[]): WorkersSandbox {
     functionSource(workersJs, "shortJobId"),
     functionSource(workersJs, "shortTask"),
     lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
-    functionSource(workersJs, "lastOutputLine"),
     functionSource(workersJs, "clipLine"),
     functionSource(workersJs, "focusItemOf"),
     functionSource(workersJs, "focusChipText"),
@@ -218,13 +217,11 @@ interface ReadJobsSandbox {
 
 function readJobsSandbox(): ReadJobsSandbox {
   const source = [functionSource(jobsJs, "readJobs"), "return { readJobs }"].join("\n\n")
-  const build = new Function("normalizeJobState", "numberOf", "toDate", source) as (
-    normalize: (value: unknown, code: unknown) => string,
+  const build = new Function("numberOf", "toDate", source) as (
     number: (value: unknown) => number | null,
     date: (value: unknown) => Date | null,
   ) => { readJobs: (data: unknown) => Array<Record<string, unknown>> | null }
   const built = build(
-    (value: unknown) => String(value ?? ""),
     (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null),
     () => null,
   )

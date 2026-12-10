@@ -9,13 +9,6 @@ import { applyJobToCard } from "./cards.js"
 let updateHead = () => {}
 let scheduleStickToBottom = () => {}
 
-function normalizeJobState(value, code) {
-  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
-  if (raw === "exited" && code !== null && code !== 0) return "failed"
-  if (raw === "running" || raw === "exited" || raw === "failed" || raw === "lost") return raw
-  return raw || ""
-}
-
 function badgeText(jobState, code) {
   if (jobState === "running") return "running"
   if (jobState === "lost") return "lost"
@@ -39,7 +32,7 @@ function readJobs(data) {
     const started = startedAt ? toDate(startedAt) : null
     jobs.push({
       id,
-      state: normalizeJobState(item.state, numberOf(item.code)),
+      state: typeof item.state === "string" ? item.state : "",
       task: typeof item.task === "string" ? item.task : "",
       focusId: focusId === "" ? null : focusId,
       startedAt,
@@ -56,18 +49,13 @@ function readJobs(data) {
 function applyJobs(data) {
   const jobs = readJobs(data)
   if (!jobs) return false
-  let running = 0
   const alive = []
   for (const job of jobs) {
-    if (job.state === "running") {
-      running += 1
-      alive.push(job)
-    }
+    if (job.state === "running") alive.push(job)
     const cards = state.jobs.get(job.id)
     if (!cards) continue
     for (const card of cards) applyJobToCard(card, job)
   }
-  state.workerCount = running
   state.workersLoaded = true
   state.jobsError = false
 

@@ -272,6 +272,7 @@ test("a job that never queued reports a null queuedMs in the api payload", async
     "elapsedMs",
     "focusId",
     "id",
+    "lastLine",
     "output",
     "queuedMs",
     "startedAt",
@@ -310,7 +311,7 @@ test("a running job and an exited job answer with exactly the same keys", async 
 
   const runningSummary = jobSummary(running)
   const exitedSummary = jobSummary(exited)
-  const jobKeys = ["code", "elapsedMs", "focusId", "id", "output", "queuedMs", "startedAt", "state", "task"]
+  const jobKeys = ["code", "elapsedMs", "focusId", "id", "lastLine", "output", "queuedMs", "startedAt", "state", "task"]
   assert.deepEqual(Object.keys(runningSummary).sort(), jobKeys)
   assert.deepEqual(Object.keys(exitedSummary).sort(), jobKeys)
   assert.deepEqual(

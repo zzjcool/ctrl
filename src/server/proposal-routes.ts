@@ -3,7 +3,7 @@ import { errorMessage } from "../memory/events.ts"
 import { GateError } from "../selfedit/gate.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.ts"
-import { slimProposalTests } from "../memory/proposals.ts"
+import { proposalList, proposalWithRaw } from "./ui-projection.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
@@ -56,7 +56,7 @@ export async function handleProposalRoutes(
       methodNotAllowed(response, method)
       return
     }
-    sendJson(response, 200, { proposals: ctx.selfEdit.list().map((proposal) => ({ ...proposal, tests: slimProposalTests(proposal.tests) })) })
+    sendJson(response, 200, proposalList(ctx.selfEdit.list()))
     return
   }
 
@@ -66,7 +66,7 @@ export async function handleProposalRoutes(
       return
     }
     const detail = await guard(() => ctx.selfEdit.detail(id))
-    sendJson(response, 200, { proposal: detail.proposal, diff: detail.diff })
+    sendJson(response, 200, { proposal: proposalWithRaw(detail.proposal), diff: detail.diff })
     return
   }
 
@@ -93,7 +93,7 @@ export async function handleProposalRoutes(
     const proposal = await guard(() => ctx.selfEdit.reverify(id))
     notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
-    sendJson(response, 200, { proposal })
+    sendJson(response, 200, { proposal: proposalWithRaw(proposal) })
     return
   }
 
@@ -106,7 +106,7 @@ export async function handleProposalRoutes(
     }
     notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
-    sendJson(response, 200, { discarded: true, proposal })
+    sendJson(response, 200, { discarded: true, proposal: proposalWithRaw(proposal) })
     return
   }
 
