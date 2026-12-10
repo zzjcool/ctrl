@@ -47,14 +47,16 @@ export interface CtrlSectionText {
 export interface CtrlRegistryOptions {
   tools: readonly ToolSpec[]
   sections?: CtrlSectionText
+  toolContext?: Partial<ToolContext>
 }
 
 export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   const registry = createRegistry()
+  const injected = options.toolContext ?? {}
   registry.install(
     defineExtension({
       name: CTRL_EXTENSION_NAME,
-      tools: options.tools.filter(isDeclaredToModel).map(durableTool),
+      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected)),
       sections: ctrlSections(options.sections ?? {}),
     }),
   )
@@ -65,7 +67,7 @@ export function isSafeReplayTool(name: string): boolean {
   return SAFE_REPLAY_TOOLS.includes(name)
 }
 
-function durableTool(spec: ToolSpec): ToolRegistration {
+function durableTool(spec: ToolSpec, injected: Partial<ToolContext>): ToolRegistration {
   return defineTool({
     name: spec.name,
     description: spec.description,
@@ -73,7 +75,7 @@ function durableTool(spec: ToolSpec): ToolRegistration {
     replay: isSafeReplayTool(spec.name) ? "safe" : "unsafe",
     ...(MODEL_ONLY_TOOLS.includes(spec.name) ? { callers: ["model"] as const } : {}),
     async execute(args: unknown, api, context: Context) {
-      const result = await executeTool(spec, argumentsOf(args), await toolContext(api, context))
+      const result = await executeTool(spec, argumentsOf(args), await toolContext(api, context, injected))
       for (const warning of result.warnings ?? []) {
         api.diagnostic({ severity: "warn", message: warning })
       }
@@ -88,9 +90,26 @@ function durableTool(spec: ToolSpec): ToolRegistration {
   })
 }
 
-async function toolContext(api: ToolExecutionApi, context: Context): Promise<ToolContext> {
-  const cwd = api.env?.cwd ?? (await api.agent(context)).cwd ?? process.cwd()
-  return { cwd, allowBash: false, timeoutMs: TOOL_TIMEOUT_MS, maxOutputChars: TOOL_OUTPUT_CHARS }
+async function toolContext(
+  api: ToolExecutionApi,
+  context: Context,
+  injected: Partial<ToolContext>,
+): Promise<ToolContext> {
+  const extra = injectableContext(injected)
+  const cwd = extra.cwd ?? api.env?.cwd ?? (await api.agent(context)).cwd ?? process.cwd()
+  return {
+    ...extra,
+    cwd,
+    allowBash: false,
+    timeoutMs: extra.timeoutMs ?? TOOL_TIMEOUT_MS,
+    maxOutputChars: extra.maxOutputChars ?? TOOL_OUTPUT_CHARS,
+  }
+}
+
+function injectableContext(injected: Partial<ToolContext>): Partial<ToolContext> {
+  const copy: Partial<ToolContext> = { ...injected }
+  delete copy.allowBash
+  return Object.fromEntries(Object.entries(copy).filter(([, value]) => value !== undefined))
 }
 
 function argumentsOf(args: unknown): Record<string, unknown> {
