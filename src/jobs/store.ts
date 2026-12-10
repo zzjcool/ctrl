@@ -1,8 +1,12 @@
 import { randomBytes } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { isSettledOutcome } from "../ports/worker.ts"
+import type { SettledOutcome } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage, oneLine, utcStamp } from "../shared/strings.ts"
+import { isWorkerProtocol } from "./limits.ts"
+import type { WorkerProtocol } from "./limits.ts"
 import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
@@ -78,6 +82,12 @@ export interface JobMeta {
   usageFrom?: number
 
   usage?: JobUsage
+
+  protocol?: WorkerProtocol
+
+  settledAt?: string
+
+  settleOutcome?: SettledOutcome
 
   exitedAt?: string
   code?: number | null
@@ -193,6 +203,9 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   }
   const usage = normalizeJobUsage(meta.usage)
   if (usage !== undefined) record.usage = usage
+  if (isWorkerProtocol(meta.protocol)) record.protocol = meta.protocol
+  if (typeof meta.settledAt === "string" && meta.settledAt !== "") record.settledAt = meta.settledAt
+  if (isSettledOutcome(meta.settleOutcome)) record.settleOutcome = meta.settleOutcome
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
   if (meta.code !== undefined) record.code = meta.code
   if (meta.signal !== undefined) record.signal = meta.signal
@@ -249,6 +262,9 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     }
     const usage = normalizeJobUsage(candidate.usage)
     if (usage !== undefined) meta.usage = usage
+    if (isWorkerProtocol(candidate.protocol)) meta.protocol = candidate.protocol
+    if (typeof candidate.settledAt === "string" && candidate.settledAt !== "") meta.settledAt = candidate.settledAt
+    if (isSettledOutcome(candidate.settleOutcome)) meta.settleOutcome = candidate.settleOutcome
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
     if (typeof candidate.code === "number" || candidate.code === null) meta.code = candidate.code
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
@@ -469,9 +485,26 @@ export function isFinalizing(meta: JobMeta, now: number = Date.now()): boolean {
   return now - since < FINALIZING_GRACE_MS
 }
 
+function settledState(meta: JobMeta): JobState | undefined {
+  if (typeof meta.settledAt !== "string" || meta.settledAt === "") return undefined
+  switch (meta.settleOutcome) {
+    case "exited":
+      return "exited"
+    case "failed":
+      return "failed"
+    case "killed":
+    case "cancelled":
+      return "killed"
+    default:
+      return undefined
+  }
+}
+
 export function deriveState(meta: JobMeta, now: number = Date.now()): JobState {
   if (meta.orphaned === true) return "exited"
   if (meta.recovered === true) return "exited"
+  const settled = settledState(meta)
+  if (settled !== undefined) return settled
   const finished = typeof meta.exitedAt === "string" && meta.exitedAt !== ""
   if (finished) {
     if (typeof meta.signal === "string" && meta.signal !== "") return "killed"

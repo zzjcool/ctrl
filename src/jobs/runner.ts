@@ -1,22 +1,34 @@
 import { spawn } from "node:child_process"
-import { registerTask } from "../server/task-registry.ts"
-import { getIntSetting } from "../settings/settings.ts"
 import type { ChildProcess } from "node:child_process"
 import type { DatabaseSync } from "node:sqlite"
-import { accessSync, constants as fsConstants, closeSync, existsSync, openSync, statSync, writeFileSync } from "node:fs"
-import path from "node:path"
+import { closeSync, openSync } from "node:fs"
+import type { SettledFrame } from "../ports/worker.ts"
+import { registerTask } from "../server/task-registry.ts"
+import { getIntSetting } from "../settings/settings.ts"
+import { errorMessage } from "../shared/strings.ts"
+import { startWorker } from "../workers/supervisor.ts"
 import { logFilterArgv } from "./log-filter.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
+import {
+  appendNote,
+  lastModifiedMs,
+  nonEmpty,
+  resolveBinary,
+  resolveCwd,
+  resolveWorkerProtocol,
+  sessionOwnerId,
+  signalGroup,
+  sleep,
+  warnExit,
+} from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
 import {
-  PI_DIRNAME,
   countRunning,
   createJobPaths,
   isFinalizing,
   isJobId,
-  jobsDir,
   isProcessGroupAlive,
   jobPaths,
   listJobs,
@@ -27,9 +39,13 @@ import {
   updateJobMeta,
   writeJobMeta,
 } from "./store.ts"
-import type { JobMeta, JobState, JobUsage, JobView } from "./store.ts"
+import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
-import { errorMessage } from "../shared/strings.ts"
+import type { WorkerProtocol } from "./limits.ts"
+import { V1Job, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
+import type { V1WorkerFactory } from "./v1-worker.ts"
+
+export { resolveWorkerProtocol }
 
 export const DEFAULT_PI_BIN = "pi"
 
@@ -61,6 +77,8 @@ export interface RunnerConfig {
   usageDb?: () => DatabaseSync | undefined
 
   repoLedger?: LedgerOptions
+
+  workerFactory?: V1WorkerFactory
 }
 
 export interface DelegateInput {
@@ -106,10 +124,6 @@ export interface ContinueJobInput {
   cwd?: string
 }
 
-function nonEmpty(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
-}
-
 export class JobRunner {
   readonly agentHome: string
   readonly piBin: string
@@ -136,8 +150,12 @@ export class JobRunner {
   private readonly thinking: string | undefined
   private readonly repoLedger: RepoLedger
   private readonly usageDb: (() => DatabaseSync | undefined) | undefined
+  private readonly workerProtocol: WorkerProtocol
+  private readonly workerFactory: V1WorkerFactory
 
   private readonly children = new Map<string, number>()
+
+  private readonly v1Jobs = new Map<string, V1Job>()
 
   private readonly finalizeWait = new Map<string, Promise<void>>()
 
@@ -152,6 +170,8 @@ export class JobRunner {
     this.thinking = nonEmpty(config.thinking)
     this.usageDb = config.usageDb
     this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
+    this.workerProtocol = resolveWorkerProtocol()
+    this.workerFactory = config.workerFactory ?? startWorker
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
   }
@@ -164,12 +184,20 @@ export class JobRunner {
     return this.stallMinutes * 60_000
   }
 
+  get protocol(): WorkerProtocol {
+    return this.workerProtocol
+  }
+
   livePids(): Set<number> {
-    return new Set(this.children.values())
+    const pids = new Set(this.children.values())
+    for (const worker of this.v1Jobs.values()) {
+      if (worker.pid !== undefined) pids.add(worker.pid)
+    }
+    return pids
   }
 
   liveJobIds(): Set<string> {
-    return new Set(this.children.keys())
+    return new Set([...this.children.keys(), ...this.v1Jobs.keys()])
   }
 
   workerArgv(input: {
@@ -342,7 +370,7 @@ export class JobRunner {
   }
 
   private runningCount(): number {
-    return Math.max(countRunning(this.agentHome), this.children.size)
+    return Math.max(countRunning(this.agentHome), this.children.size + this.v1Jobs.size)
   }
 
   private queuedJobs(): JobView[] {
@@ -458,43 +486,15 @@ export class JobRunner {
     }
 
     const paths = jobPaths(this.agentHome, input.id)
-    const args = this.workerArgv(input)
     const waiting = readJobMeta(this.agentHome, input.id)?.queuedAt
     const repoStart = this.repoLedger.start(input.id, input.cwd)
+    const spawned =
+      this.workerProtocol === "v1" ? this.spawnV1(input, binary, paths) : this.spawnPiJson(input, binary, paths)
+    if ("error" in spawned) return { ok: false, output: spawned.error }
 
-    let child: ChildProcess
-    let logFd: number
-    try {
-      logFd = openSync(paths.logPath, "a")
-    } catch (error) {
-      return { ok: false, output: `could not open ${paths.logPath}: ${errorMessage(error)}` }
-    }
-    try {
-      child = spawn(process.execPath, logFilterArgv(binary, args), {
-        cwd: input.cwd,
-        detached: true,
-        stdio: ["ignore", logFd, logFd],
-      })
-    } catch (error) {
-      closeSync(logFd)
-      return { ok: false, output: `failed to start ${this.piBin}: ${errorMessage(error)}` }
-    }
-
-    closeSync(logFd)
+    const pid = spawned.pid
     if (repoStart.warning !== undefined) appendNote(paths.logPath, `ctrl: ${repoStart.warning}`)
     if (repoStart.alert !== undefined) appendNote(paths.logPath, repoStart.alert)
-
-    const pid = child.pid ?? 0
-    if (pid > 0) this.children.set(input.id, pid)
-
-    child.on("exit", (code, signal) => {
-      void this.finalize(input.id, { code: code ?? null, signal: signal ?? null }).catch((error: unknown) => warnExit(error))
-    })
-    child.on("error", (error) => {
-      appendNote(paths.logPath, `ctrl: failed to start ${this.piBin}: ${errorMessage(error)}`)
-      void this.finalize(input.id, { code: 127, signal: null }).catch((cause: unknown) => warnExit(cause))
-    })
-    child.unref()
 
     const meta: JobMeta = {
       id: input.id,
@@ -505,6 +505,7 @@ export class JobRunner {
       ...(input.role === undefined ? {} : { role: input.role }),
       startedAt: input.startedAt,
       pid,
+      protocol: this.workerProtocol,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
@@ -518,10 +519,92 @@ export class JobRunner {
         this.abandoned.add(input.id)
         signalGroup(pid, "SIGKILL")
       }
+      const worker = this.v1Jobs.get(input.id)
+      if (worker !== undefined) {
+        this.v1Jobs.delete(input.id)
+        this.abandoned.add(input.id)
+        worker.cancel("startup failed")
+        worker.close()
+      }
       return { ok: false, output: `started pid ${pid} but could not write meta.json: ${errorMessage(error)}` }
     }
 
     return { ok: true, output: `started job ${input.id} — poll with job_status`, id: input.id, state: "running" }
+  }
+
+  private spawnPiJson(
+    input: StartJobInput,
+    binary: string,
+    paths: JobPaths,
+  ): { pid: number } | { error: string } {
+    const args = this.workerArgv(input)
+    let child: ChildProcess
+    let logFd: number
+    try {
+      logFd = openSync(paths.logPath, "a")
+    } catch (error) {
+      return { error: `could not open ${paths.logPath}: ${errorMessage(error)}` }
+    }
+    try {
+      child = spawn(process.execPath, logFilterArgv(binary, args), {
+        cwd: input.cwd,
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+      })
+    } catch (error) {
+      closeSync(logFd)
+      return { error: `failed to start ${this.piBin}: ${errorMessage(error)}` }
+    }
+
+    closeSync(logFd)
+    const pid = child.pid ?? 0
+    if (pid > 0) this.children.set(input.id, pid)
+
+    child.on("exit", (code, signal) => {
+      void this.finalize(input.id, { code: code ?? null, signal: signal ?? null }).catch((error: unknown) => warnExit(error))
+    })
+    child.on("error", (error) => {
+      appendNote(paths.logPath, `ctrl: failed to start ${this.piBin}: ${errorMessage(error)}`)
+      void this.finalize(input.id, { code: 127, signal: null }).catch((cause: unknown) => warnExit(cause))
+    })
+    child.unref()
+    return { pid }
+  }
+
+  private spawnV1(input: StartJobInput, binary: string, paths: JobPaths): { pid: number } | { error: string } {
+    let worker: V1Job
+    try {
+      worker = V1Job.start({
+        jobId: input.id,
+        task: input.task,
+        cwd: input.cwd,
+        piBin: binary,
+        logPath: paths.logPath,
+        sessionDir: paths.piDir,
+        sessionPath: input.sessionPath,
+        role: input.role,
+        provider: this.piProvider,
+        model: input.model ?? this.model,
+        thinking: input.thinking ?? this.thinking,
+        timeoutMs: this.jobTimeoutMs,
+        idleTimeoutMs: this.stallMs,
+        create: this.workerFactory,
+        onSettled: (frame, usage) => this.onWorkerSettled(input.id, frame, usage),
+      })
+    } catch (error) {
+      return { error: errorMessage(error) }
+    }
+    this.v1Jobs.set(input.id, worker)
+    return { pid: worker.pid ?? 0 }
+  }
+
+  private onWorkerSettled(id: string, frame: SettledFrame, usage: JobUsage | undefined): void {
+    try {
+      updateJobMeta(this.agentHome, id, settledPatch(frame, usage))
+    } catch (error) {
+      process.stderr.write(`ctrl: could not record the settled frame of job ${id}: ${errorMessage(error)}\n`)
+    }
+    void this.finalize(id, settledExit(frame)).catch((error: unknown) => warnExit(error))
   }
 
   async stop(id: string): Promise<RunnerReply> {
@@ -530,6 +613,9 @@ export class JobRunner {
     if (job === undefined) return { ok: false, output: `no such job: ${id}` }
     if (job.state === "queued") return this.cancelQueued(job)
     if (job.state !== "running") return { ok: false, output: `job ${id} is not running (${job.state})` }
+
+    const worker = this.v1Jobs.get(id)
+    if (worker !== undefined) return cancelV1Job(this.agentHome, id, worker)
 
     signalGroup(job.pid, "SIGTERM")
     const deadline = Date.now() + STOP_TIMEOUT_MS
@@ -578,6 +664,11 @@ export class JobRunner {
 
   private finalize(id: string, exit: { code: number | null; signal: string | null }): Promise<void> {
     this.children.delete(id)
+    const worker = this.v1Jobs.get(id)
+    if (worker !== undefined) {
+      this.v1Jobs.delete(id)
+      worker.close()
+    }
     const inflight = this.finalizeWait.get(id)
     if (inflight !== undefined) return inflight
     const run = this.finalizeAsync(id, exit).finally(() => {
@@ -702,86 +793,4 @@ function queuedFirst(a: JobView, b: JobView): number {
   const left = a.queuedAt ?? 0
   const right = b.queuedAt ?? 0
   return left - right || a.id.localeCompare(b.id)
-}
-
-function resolveBinary(requested: string): string | undefined {
-  if (requested.includes(path.sep)) return isExecutableFile(requested) ? requested : undefined
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (dir === "") continue
-    const candidate = path.join(dir, requested)
-    if (isExecutableFile(candidate)) return candidate
-  }
-  return undefined
-}
-
-function isExecutableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false
-    accessSync(file, fsConstants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function sessionOwnerId(agentHome: string, sessionPath: string | undefined): string | undefined {
-  if (sessionPath === undefined) return undefined
-  const dir = path.dirname(path.resolve(sessionPath))
-  if (path.basename(dir) !== PI_DIRNAME) return undefined
-  const jobDir = path.dirname(dir)
-  if (path.dirname(jobDir) !== path.resolve(jobsDir(agentHome))) return undefined
-  const id = path.basename(jobDir)
-  return isJobId(id) ? id : undefined
-}
-
-function resolveCwd(requested: string | undefined, fallback: string): string | undefined {
-  const raw = nonEmpty(requested) ?? nonEmpty(fallback)
-  if (raw === undefined) return undefined
-  const resolved = path.resolve(fallback, raw)
-  try {
-    return statSync(resolved).isDirectory() ? resolved : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  if (!Number.isInteger(pid) || pid <= 0) return
-  try {
-    process.kill(-pid, signal)
-    return
-  } catch {
-
-  }
-  try {
-    process.kill(pid, signal)
-  } catch {
-
-  }
-}
-
-function lastModifiedMs(file: string): number | undefined {
-  try {
-    const info = statSync(file)
-    return info.isFile() ? info.mtimeMs : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function appendNote(logFile: string, note: string): void {
-  if (!existsSync(logFile)) return
-  try {
-    writeFileSync(logFile, `${note}\n`, { encoding: "utf8", flag: "a" })
-  } catch {
-
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function warnExit(error: unknown): void {
-  process.stderr.write(`ctrl: job exit listener failed: ${errorMessage(error)}\n`)
 }

@@ -12,7 +12,7 @@ function asRecord(value: unknown): JsonRecord | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonRecord) : undefined
 }
 
-function collapse(value: string): string {
+export function collapse(value: string): string {
   return value.replace(/\s+/g, " ").trim()
 }
 
@@ -34,7 +34,7 @@ function parseEvent(line: string): JsonRecord | undefined {
   }
 }
 
-function argsSummary(args: unknown): string {
+export function argsSummary(args: unknown): string {
   const record = asRecord(args)
   if (record === undefined) return ""
   const command = record.command
@@ -58,7 +58,7 @@ function contentText(value: unknown): string {
   return ""
 }
 
-function resultSummary(result: unknown): string {
+export function resultSummary(result: unknown): string {
   const record = asRecord(result)
   if (record === undefined) return clip(contentText(result))
   if ("content" in record) return clip(contentText(record.content))
