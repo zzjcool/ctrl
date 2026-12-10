@@ -39,6 +39,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+      - run: npm prune --omit=dev
 
       - name: pack the release
         run: |
@@ -48,13 +50,11 @@ jobs:
           mkdir -p "$stage/$name"
           tar \
             --exclude .git \
-            --exclude node_modules \
             --exclude .pi \
             --exclude .pi-subagents \
             --exclude .ctrl \
-            --exclude 'node_modules' \
             -cf - . | tar -C "$stage/$name" -xf -
-          rm -rf "$stage/$name/node_modules" "$stage/$name/.git"
+          rm -rf "$stage/$name/.git"
           tar -C "$stage" -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > checksums.txt
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
