@@ -702,7 +702,7 @@ function replayAnswer(stream: AssistantMessageEventStream, message: AssistantMes
   }
 }
 
-function toAssistantMessage(response: LlmResponse): { text: string; calls: ToolCall[]; message: AssistantMessage } {
+export function toAssistantMessage(response: LlmResponse): { text: string; calls: ToolCall[]; message: AssistantMessage } {
   const calls: ToolCall[] = response.toolCalls.map((call) => ({ callId: call.callId, name: call.name, args: call.args }))
   const keepCalls = calls.length > 0
   const text = response.text
@@ -1049,7 +1049,7 @@ function assistantFromLog(text: string, calls: ToolCall[]): AssistantMessage {
   }
 }
 
-function toWire(messages: readonly Message[]): LlmMessage[] {
+export function toWire(messages: readonly Message[]): LlmMessage[] {
   const systems: string[] = []
   const wire: LlmMessage[] = []
   for (const message of messages) {
@@ -1151,7 +1151,7 @@ function failDanglingCalls(session: SessionSink, events: SessionEvent[]): void {
   }
 }
 
-function sdkModel(name: string): Model<string> {
+export function sdkModel(name: string): Model<string> {
   return {
     id: SDK_MODEL_ID,
     name: SDK_PROVIDER,
