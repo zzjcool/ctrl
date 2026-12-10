@@ -21,6 +21,8 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { waitForJob } from "../support/job-wait.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 
+process.env.CTRL_WORKER_PROTOCOL = "pi-json"
+
 const FAKE_PI = `#!/bin/sh
 printf 'args: %s\\n' "$*"
 sleep "\${FAKE_PI_SLEEP:-0}"

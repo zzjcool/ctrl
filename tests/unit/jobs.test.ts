@@ -53,7 +53,7 @@ printf 'done\\n'
 exit "\${FAKE_PI_EXIT:-0}"
 `
 
-const ENV_KEYS = ["FAKE_PI_EXIT", "FAKE_PI_SLEEP", "FAKE_PI_LINES", "FAKE_PI_BIG", "FAKE_PI_STDERR", "FAKE_PI_IGNORE_TERM"] as const
+const ENV_KEYS = ["FAKE_PI_EXIT", "FAKE_PI_SLEEP", "FAKE_PI_LINES", "FAKE_PI_BIG", "FAKE_PI_STDERR", "FAKE_PI_IGNORE_TERM", "CTRL_WORKER_PROTOCOL"] as const
 type EnvKey = (typeof ENV_KEYS)[number]
 
 const savedEnv = new Map<EnvKey, string | undefined>(ENV_KEYS.map((key) => [key, process.env[key]]))
@@ -313,7 +313,7 @@ test("a finished worker is read from disk: state, exit code and the output tail"
     const reply = runner.delegate({ task: "fail please" }, work)
     const id = idOf(reply.output)
 
-    const job = await waitFor(() => readJob(agentHome, id), (candidate) => candidate.state !== "running", "job never finished")
+    const job = await waitFor(() => readJob(agentHome, id), (candidate) => candidate.exitedAt !== undefined, "job never finished")
     assert.equal(job.state, "failed")
     assert.equal(job.code, 7)
     assert.equal(typeof job.exitedAt, "string")
@@ -1088,7 +1088,7 @@ test("job_status answers a running worker at once instead of blocking on it", as
 })
 
 test("a worker that ignores SIGTERM is still stopped, with SIGKILL", async () => {
-  setEnv({ FAKE_PI_IGNORE_TERM: "1" })
+  setEnv({ FAKE_PI_IGNORE_TERM: "1", CTRL_WORKER_PROTOCOL: "pi-json" })
   const runner = makeRunner()
   const work = await scratchDir("ctrl-jobs-work-")
   const reply = runner.delegate({ task: "stubborn" }, work)

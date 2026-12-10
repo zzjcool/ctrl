@@ -152,10 +152,10 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     fallback: () => DEFAULT_WORKER_PROTOCOL,
     label: "worker 协议",
     notes:
-      "worker 用哪条协议跑，默认 pi-json，也就是今天的路径：ctrl 用 log-filter 套着 pi --mode json 直接把它的输出倒进 out.log，ctrl 自己不解帧，" +
-      "唯一的结束判据就是进程退出。改成 v1 之后，新起的 worker 交给 ctrl 里的 supervisor 管：ctrl 用 SubmitFrame（jobId/task/cwd/session/role/model/provider/thinking/tools/limits）起进程，" +
+      "worker 用哪条协议跑，默认 v1：新起的 worker 交给 ctrl 里的 supervisor 管，ctrl 用 SubmitFrame（jobId/task/cwd/session/role/model/provider/thinking/tools/limits）起进程，" +
       "持续读它的 JSONL 帧并按 kind 渲染成和今天一样的文本行（assistant: / → / ←，log 帧原样）写进 out.log，收到 settled 帧就记 settledAt / settleOutcome / usage，进程退出再兜底收尸，" +
-      "stop 改走 control 帧的 cancel，livePids 从 supervisor 的 handle.pid 取。两条路径写出来的 out.log、job_status 和 usage 记账口径一致，" +
+      "stop 改走 control 帧的 cancel，livePids 从 supervisor 的 handle.pid 取。改成 pi-json 就回到旧路径：ctrl 用 log-filter 套着 pi --mode json 直接把它的输出倒进 out.log，ctrl 自己不解帧，" +
+      "唯一的结束判据就是进程退出。两条路径写出来的 out.log、job_status 和 usage 记账口径一致，" +
       "所以改回去也看不出差别；pi-json 那条路径原样保留，任何一边出问题把这项改回 pi-json 就回到旧行为。" +
       "环境变量 CTRL_WORKER_PROTOCOL 的优先级高于这里，写了 pi-json / v1 以外的值会被忽略并回落到这里的值。" +
       "它每次 ctrl 启动时只读一次并快照下来，所以改完要重启才生效；重启前已经在跑的 job 一律按它启动时那条路径跑完。",

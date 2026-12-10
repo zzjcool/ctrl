@@ -18,6 +18,8 @@ import {
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { MAX_OUTPUT_CHARS, jobPaths, readJob, readJobLog, readJobLogRaw } from "../../src/jobs/store.ts"
 
+process.env.CTRL_WORKER_PROTOCOL = "pi-json"
+
 const scratch: string[] = []
 
 async function scratchDir(prefix: string): Promise<string> {

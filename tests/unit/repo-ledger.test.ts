@@ -163,6 +163,16 @@ async function waitForJob(home: string, id: string, timeoutMs = 15_000): Promise
   }
 }
 
+async function waitForRepoAlert(home: string, id: string, timeoutMs = 15_000): Promise<JobView> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const job = readJob(home, id)
+    if (job !== undefined && job.state !== "running" && job.state !== "queued" && job.repoAlert !== undefined) return job
+    if (Date.now() > deadline) throw new Error(`job ${id} never recorded a repo alarm (last: ${JSON.stringify(job)})`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
 async function waitForFile(file: string, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!existsSync(file)) {
@@ -741,7 +751,7 @@ test("the runner samples around a real job and records the alarm", async () => {
     const reply = runner.delegate({ task: "touch the main repo" }, repo)
     assert.equal(reply.ok, true, reply.output)
     id = String(reply.id)
-    const job = await waitForJob(home, id)
+    const job = await waitForRepoAlert(home, id)
     assert.equal(job.state, "exited")
     assert.match(String(job.repoAlert), /dirty\.txt/)
     assert.equal(job.repoStartAlert, undefined, "the first job finds a clean ledger")
@@ -801,7 +811,7 @@ test("the runner records a commit alarm without touching how the job runs", asyn
   try {
     const reply = runner.delegate({ task: "commit in the main repo" }, repo)
     assert.equal(reply.ok, true, reply.output)
-    const job = await waitForJob(home, String(reply.id))
+    const job = await waitForRepoAlert(home, String(reply.id))
     assert.match(String(job.repoAlert), /commit/)
     assert.match(String(job.repoAlert), /主仓库被写脏/)
     const meta = readJobMeta(home, String(reply.id))
