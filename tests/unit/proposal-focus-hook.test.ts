@@ -264,6 +264,77 @@ test("a failed proposal never re-parks a settled focus the worker already report
   }
 })
 
+test("a failed proposal leaves a dropped focus settled instead of walking it to blocked", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-dropped", "dropped", [`${PROPOSAL_ID} abandoned`, "dropped by hand"])
+    assert.doesNotThrow(
+      () => syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: verify-boot FAIL"),
+      "a dropped row is settled, so the closed sync must not demand dropped to blocked",
+    )
+    const item = read(db, "foc-dropped")
+    assert.equal(item.state, "dropped", "a dropped row stays dropped")
+    assert.equal(item.why, undefined, "a dropped row is not stamped with the failure reason")
+    assert.equal(item.blockedBy, undefined, "a dropped row waits on nothing")
+    assert.deepEqual(
+      item.evidence,
+      [`${PROPOSAL_ID} abandoned`, "dropped by hand"],
+      "no failure note is glued onto the dropped row",
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed proposal leaves a done focus settled", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-done", "done", [`${PROPOSAL_ID} shipped`, "exit 0"])
+    assert.doesNotThrow(() => syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: verify-boot FAIL"))
+    const item = read(db, "foc-done")
+    assert.equal(item.state, "done", "a done claim survives a refused merge")
+    assert.equal(item.why, undefined, "a done row is not stamped with the failure reason")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} shipped`, "exit 0"], "no failure note is glued onto the done row")
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed proposal still walks a review focus back to blocked", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-review", "review", [`${PROPOSAL_ID} awaiting review`])
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", "gate went red")
+    const item = read(db, "foc-review")
+    assert.equal(item.state, "blocked", "review is terminal but not settled, so the failure still re-parks it")
+    assert.equal(item.why, "提案失败: gate went red")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} awaiting review`, "failed:gate went red"])
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed proposal parks open, doing and blocked focuses as blocked", () => {
+  const db = fresh()
+  try {
+    seedIn(db, "foc-open", "open", [`${PROPOSAL_ID} still open`])
+    seedIn(db, "foc-doing", "doing", [`${PROPOSAL_ID} in flight`])
+    seedIn(db, "foc-blocked", "blocked", [`${PROPOSAL_ID} already parked`])
+    syncFocusOnClosed(db, PROPOSAL_ID, "failed", "gate went red")
+    for (const id of ["foc-open", "foc-doing", "foc-blocked"]) {
+      const item = read(db, id)
+      assert.equal(item.state, "blocked", `${id} is unsettled and must be parked on the failed proposal`)
+      assert.equal(item.why, "提案失败: gate went red")
+      assert.ok(
+        (item.blockedBy ?? []).some((ref) => ref.kind === "proposal" && ref.id === PROPOSAL_ID),
+        `${id} waits on the failed proposal`,
+      )
+    }
+  } finally {
+    db.close()
+  }
+})
+
 test("applying a proposal refuses an abandoned focus and still syncs the rest", () => {
   const db = fresh()
   try {
