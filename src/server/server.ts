@@ -71,7 +71,8 @@ import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
-import { DEFAULT_AGENT, LOG_ID, ensureAgent, logPath, resolveRoot } from "./agents.ts"
+import { DEFAULT_AGENT, LOG_ID, agentHome, ensureAgent, logPath, resolveRoot } from "./agents.ts"
+import { AgentBusyError, acquireAgentLock, releaseAgentLock } from "./agent-lock.ts"
 import { createAuth, handleAuthRoutes, isLoopbackHost, requiresAuthentication, resolveAuthToken } from "./auth.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
 import { runDailyCheckup } from "./diagnostics-checkup.ts"
@@ -661,6 +662,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         ? createAttachmentLlm(client)
         : createRecordingLlm(createAttachmentLlm(client), { db: () => memory.handle(), kind }),
   })
+  acquireAgentLock(agentHome(root, agentName), "server")
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
 
@@ -1470,6 +1472,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
           )
         } finally {
           ctx.memory.close()
+          releaseAgentLock(ctx.agentHome)
         }
       }
     },

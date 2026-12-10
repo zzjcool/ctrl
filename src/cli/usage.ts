@@ -91,9 +91,12 @@ Agent commands:
                      (--purge deletes it for real)
 
 Compaction command:
-  compaction         run one memory compaction pass now, in this process, against
-                     the agent's memory database — the same pass the server's
-                     background loop runs once the library holds raw memories and
-                     the agent has been idle. --force skips the idle gate and the
-                     failure backoff; --json prints the run summary as JSON.
+  compaction         run one memory compaction pass now against the agent's memory
+                     database — the same pass the server's background loop runs once
+                     the library holds raw memories and the agent has been idle. When
+                     a server owns the agent home the pass runs there through POST
+                     /api/compaction; otherwise it runs in this process, and either
+                     way only one writer touches the directory. --force skips the
+                     idle gate and the failure backoff; --json prints the run summary
+                     as JSON.
 `

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { spawnSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -9,14 +11,26 @@ import { USAGE, UsageError, parseArgs } from "../../src/cli/index.ts"
 import { runCompactionCommand } from "../../src/cli/compaction.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
+import { agentLockPath } from "../../src/server/agent-lock.ts"
 import { ensureAgent, agentHome } from "../../src/server/agents.ts"
+import { COMPACTION_PATH } from "../../src/server/compaction-routes.ts"
+import { startStub } from "../support/cli-stub.ts"
+import type { StubHandler, StubServer } from "../support/cli-stub.ts"
 import { startFakeLlm } from "../support/fake-llm.ts"
 
 const dirs: string[] = []
+const stubs: StubServer[] = []
 
 after(async () => {
+  for (const stub of stubs.splice(0)) await stub.close()
   for (const dir of dirs) await rm(dir, { recursive: true, force: true })
 })
+
+async function stubServer(handler: StubHandler): Promise<StubServer> {
+  const started = await startStub(handler)
+  stubs.push(started)
+  return started
+}
 
 async function fixture(): Promise<{ root: string; home: string; url: string; push: (content: string) => void; close: () => Promise<void> }> {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-cli-compaction-"))
@@ -308,4 +322,190 @@ test("a compaction model that cannot be built fails before any run row is writte
     else process.env.PI_DURABLE_API_KEY = savedKey
     await fixtureUnderTest.close()
   }
+})
+
+const SERVER_SUMMARY = {
+  runId: "run-server",
+  stopped: "no-progress",
+  pendingAtStart: 2,
+  pending: [],
+  rounds: 1,
+  opsAccepted: 0,
+  opsRejected: 0,
+  hallucinated: 0,
+  digested: 0,
+  charsIn: 10,
+  charsOut: 4,
+  tokensIn: 1,
+  tokensOut: 0,
+  rejected: [],
+  status: { running: false },
+}
+
+function deadPid(): number {
+  const child = spawnSync(process.execPath, ["-e", ""])
+  assert.equal(child.status, 0)
+  return child.pid as number
+}
+
+function lockFile(pid: number, owner: string): string {
+  return `${JSON.stringify({ pid, startedAt: "2026-01-01T00:00:00.000Z", owner })}\n`
+}
+
+async function servedHome(): Promise<{ root: string; home: string }> {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-cli-compaction-served-"))
+  dirs.push(root)
+  const home = agentHome(root, "cli")
+  ensureAgent({ root, name: "cli", cwd: root, model: "fake-model" })
+  await writeFile(agentLockPath(home), lockFile(process.pid, "server"))
+  return { root, home }
+}
+
+function servedEnv(stub: StubServer): NodeJS.ProcessEnv {
+  return { CTRL_HOST: stub.host, CTRL_PORT: String(stub.port), CTRL_TOKEN: "" }
+}
+
+test("with a live server on the home, ctrl compaction asks the server instead of writing the directory", async () => {
+  const served = await servedHome()
+  const stub = await stubServer((request) =>
+    request.path === COMPACTION_PATH ? { status: 200, body: SERVER_SUMMARY } : undefined,
+  )
+  const lines = recorder()
+  const exit = await runCompactionCommand({
+    root: served.root,
+    agent: "cli",
+    force: true,
+    json: false,
+    env: servedEnv(stub),
+    token: null,
+    out: lines.outFn,
+    err: lines.errFn,
+  })
+  assert.equal(exit, 0, lines.err.join("\n"))
+  assert.equal(stub.requests.length, 1, "one request, no second opinion")
+  const [recorded] = stub.requests
+  assert.equal(recorded?.method, "POST")
+  assert.equal(recorded?.path, COMPACTION_PATH)
+  assert.deepEqual(JSON.parse(recorded?.body ?? ""), { force: true })
+  assert.match(lines.out.join("\n"), /compaction run-server stopped: no-progress/u)
+  assert.match(lines.out.join("\n"), /batch 2 raw, 0 left unprocessed, 1 round\(s\)/u)
+  assert.equal(existsSync(memoryDbPath(served.home)), false, "the pass ran on the server, not in this process")
+})
+
+test("the server path prints its summary as JSON too and passes --force off when it is absent", async () => {
+  const served = await servedHome()
+  const stub = await stubServer(() => ({ status: 200, body: SERVER_SUMMARY }))
+  const lines = recorder()
+  const exit = await runCompactionCommand({
+    root: served.root,
+    agent: "cli",
+    force: false,
+    json: true,
+    env: servedEnv(stub),
+    token: null,
+    out: lines.outFn,
+    err: lines.errFn,
+  })
+  assert.equal(exit, 0, lines.err.join("\n"))
+  assert.deepEqual(JSON.parse(stub.requests[0]?.body ?? ""), { force: false })
+  const summary = JSON.parse(lines.out.join("\n")) as { runId: string; stopped: string; status: unknown }
+  assert.equal(summary.runId, "run-server")
+  assert.equal(summary.stopped, "no-progress")
+  assert.deepEqual(summary.status, { running: false })
+})
+
+test("a server that refuses the pass prints its error body and says what forcing it here would cost", async () => {
+  const served = await servedHome()
+  const stub = await stubServer(() => ({ status: 409, body: { error: "a compaction run is already in flight" } }))
+  const lines = recorder()
+  const exit = await runCompactionCommand({
+    root: served.root,
+    agent: "cli",
+    force: true,
+    json: false,
+    env: servedEnv(stub),
+    token: null,
+    out: lines.outFn,
+    err: lines.errFn,
+  })
+  assert.equal(exit, 1)
+  assert.equal(lines.out.length, 0)
+  const stderr = lines.err.join("\n")
+  assert.match(stderr, /compaction on the server failed: POST \/api\/compaction failed with 409: a compaction run is already in flight/u)
+  assert.match(stderr, /the server answered \{"error":"a compaction run is already in flight"\}/u)
+  assert.match(stderr, /belongs to the running server — a pass forced outside it would write the same directory/u)
+  assert.equal(existsSync(memoryDbPath(served.home)), false)
+})
+
+test("a failed pass on the server still prints its summary under --json before it explains itself", async () => {
+  const served = await servedHome()
+  const failed = { ...SERVER_SUMMARY, stopped: "failed", error: "the model went away" }
+  const stub = await stubServer(() => ({
+    status: 502,
+    body: { error: "compaction failed: the model went away", summary: failed, status: { running: false } },
+  }))
+  const lines = recorder()
+  const exit = await runCompactionCommand({
+    root: served.root,
+    agent: "cli",
+    force: true,
+    json: true,
+    env: servedEnv(stub),
+    token: null,
+    out: lines.outFn,
+    err: lines.errFn,
+  })
+  assert.equal(exit, 1)
+  const summary = JSON.parse(lines.out.join("\n")) as { stopped: string; error: string }
+  assert.equal(summary.stopped, "failed")
+  assert.equal(summary.error, "the model went away")
+  assert.match(lines.err.join("\n"), /compaction on the server failed: POST \/api\/compaction failed with 502/u)
+})
+
+test("a server that is gone no longer blocks the home: a stale lock lets the pass run here", async () => {
+  const fixtureUnderTest = await fixture()
+  try {
+    await writeFile(agentLockPath(fixtureUnderTest.home), lockFile(deadPid(), "server"))
+    fixtureUnderTest.push("nothing worth changing")
+    const lines = recorder()
+    const exit = await runCompactionCommand({
+      root: fixtureUnderTest.root,
+      agent: "cli",
+      force: true,
+      json: false,
+      env: cliEnv(fixtureUnderTest.url),
+      out: lines.outFn,
+      err: lines.errFn,
+    })
+    assert.equal(exit, 0, lines.err.join("\n"))
+    assert.match(lines.out.join("\n"), /compaction run-\S+ stopped: no-progress/u)
+    const db = openMemoryDb(memoryDbPath(fixtureUnderTest.home))
+    try {
+      assert.equal(Number(db.prepare("SELECT count(*) AS n FROM compaction_runs").get()?.n), 1)
+    } finally {
+      db.close()
+    }
+    assert.equal(existsSync(agentLockPath(fixtureUnderTest.home)), false, "the compaction lock is gone once the pass ends")
+  } finally {
+    await fixtureUnderTest.close()
+  }
+})
+
+test("a compaction already running elsewhere makes the next one wait its turn with an error, not a hole", async () => {
+  const served = await servedHome()
+  await writeFile(agentLockPath(served.home), lockFile(process.ppid, "compaction"))
+  const lines = recorder()
+  const exit = await runCompactionCommand({
+    root: served.root,
+    agent: "cli",
+    force: true,
+    json: false,
+    env: cliEnv("http://127.0.0.1:1/v1"),
+    out: lines.outFn,
+    err: lines.errFn,
+  })
+  assert.equal(exit, 1)
+  assert.equal(lines.out.length, 0)
+  assert.match(lines.err.join("\n"), /compaction did not run: another writer holds .*compaction \(pid \d+, started/u)
+  assert.equal(existsSync(memoryDbPath(served.home)), false, "the refused run never opened the database")
 })

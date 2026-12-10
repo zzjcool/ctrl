@@ -4,11 +4,23 @@ import type { LlmClient } from "../engine/types.ts"
 import { errorMessage } from "../memory/events.ts"
 import type { CompactionRunSummary } from "../memory/compaction.ts"
 import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import {
+  COMPACTION_OWNER,
+  SERVER_OWNER,
+  acquireAgentLock,
+  isProcessAlive,
+  readAgentLock,
+  releaseAgentLock,
+} from "../server/agent-lock.ts"
 import { agentHome, hasAgentLog, resolveRoot } from "../server/agents.ts"
+import { COMPACTION_PATH } from "../server/compaction-routes.ts"
 import { startCompactionRun } from "../server/compaction-runner.ts"
 import { resolveEffortSetting, resolveModelSetting } from "../server/llm-factory.ts"
 import { lastActivityMs } from "../server/session-activity.ts"
 import { clearSettingsCache, loadSettings } from "../settings/settings.ts"
+import { ApiError, apiRequest } from "./http.ts"
+
+export const COMPACTION_API_TIMEOUT_MS = 600_000
 
 interface CompactionCommandOptions {
   root?: string
@@ -17,9 +29,23 @@ interface CompactionCommandOptions {
   json: boolean
   cwd?: string
   env?: NodeJS.ProcessEnv
+  host?: string
+  port?: number
+  token?: string | null
+  timeoutMs?: number
+  fetch?: typeof globalThis.fetch
   out?: (line: string) => void
   err?: (line: string) => void
 }
+
+interface CompactionIo {
+  home: string
+  env: NodeJS.ProcessEnv
+  out: (line: string) => void
+  err: (line: string) => void
+}
+
+type ServerReply = CompactionRunSummary & { status?: unknown }
 
 export async function runCompactionCommand(options: CompactionCommandOptions): Promise<number> {
   const out = options.out ?? ((line: string) => process.stdout.write(`${line}\n`))
@@ -31,20 +57,39 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
     err(`ctrl: no agent ${options.agent} in ${root}\n`)
     return 1
   }
-  const db = openMemoryDb(memoryDbPath(home))
+  const io: CompactionIo = { home, env, out, err }
+  const holder = readAgentLock(home)
+  if (holder !== undefined && holder.owner === SERVER_OWNER && isProcessAlive(holder.pid)) {
+    return await runOnServer(options, io)
+  }
+  try {
+    acquireAgentLock(home, COMPACTION_OWNER)
+  } catch (error) {
+    err(`ctrl: compaction did not run: ${errorMessage(error)}\n`)
+    return 1
+  }
+  try {
+    return await runHere(options, io)
+  } finally {
+    releaseAgentLock(home)
+  }
+}
+
+async function runHere(options: CompactionCommandOptions, io: CompactionIo): Promise<number> {
+  const db = openMemoryDb(memoryDbPath(io.home))
   try {
     loadSettings(db)
-    const built = buildLlm(env)
+    const built = buildLlm(io.env)
     if ("error" in built) {
-      err(`ctrl: ${built.error}\n`)
+      io.err(`ctrl: ${built.error}\n`)
       return 1
     }
     const llm = built.llm
-    const lastActivity = lastActivityMs(home)
+    const lastActivity = lastActivityMs(io.home)
     const started = await startCompactionRun({
       db,
       llm: () => llm,
-      home,
+      home: io.home,
       cwd: options.cwd ?? process.cwd(),
       model: llm.model,
       force: options.force,
@@ -52,12 +97,12 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
       lastEventAt: lastActivity === undefined ? null : new Date(lastActivity),
     })
     if (!started.ok) {
-      err(`ctrl: compaction did not run: ${started.reason}\n`)
+      io.err(`ctrl: compaction did not run: ${started.reason}\n`)
       return 1
     }
-    out(options.json ? JSON.stringify(started.summary, null, 2) : formatSummary(started.summary))
+    io.out(options.json ? JSON.stringify(started.summary, null, 2) : formatSummary(started.summary))
     if (started.summary.stopped === "failed") {
-      err(`ctrl: ${started.summary.error ?? "the compaction run failed"}\n`)
+      io.err(`ctrl: ${started.summary.error ?? "the compaction run failed"}\n`)
       return 1
     }
     return 0
@@ -65,6 +110,45 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
     db.close()
     clearSettingsCache()
   }
+}
+
+async function runOnServer(options: CompactionCommandOptions, io: CompactionIo): Promise<number> {
+  let reply: ServerReply
+  try {
+    reply = await apiRequest<ServerReply>(COMPACTION_PATH, {
+      method: "POST",
+      body: { force: options.force },
+      env: io.env,
+      ...(options.host === undefined ? {} : { host: options.host }),
+      ...(options.port === undefined ? {} : { port: options.port }),
+      ...(options.token === undefined ? {} : { token: options.token }),
+      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+      timeoutMs: options.timeoutMs ?? COMPACTION_API_TIMEOUT_MS,
+    })
+  } catch (error) {
+    if (options.json) printFailedSummary(error, io.out)
+    io.err(`ctrl: compaction on the server failed: ${errorMessage(error)}\n`)
+    if (error instanceof ApiError) io.err(`ctrl: the server answered ${JSON.stringify(error.body)}\n`)
+    io.err(
+      `ctrl: ${io.home} belongs to the running server — a pass forced outside it would write the same directory at the same time\n`,
+    )
+    return 1
+  }
+  io.out(options.json ? JSON.stringify(reply, null, 2) : formatSummary(reply))
+  if (reply.stopped === "failed") {
+    io.err(`ctrl: ${reply.error ?? "the compaction run failed"}\n`)
+    return 1
+  }
+  return 0
+}
+
+function printFailedSummary(error: unknown, out: (line: string) => void): void {
+  if (!(error instanceof ApiError)) return
+  const body = error.body
+  if (typeof body !== "object" || body === null) return
+  const summary = (body as { summary?: unknown }).summary
+  if (typeof summary !== "object" || summary === null) return
+  out(JSON.stringify(summary, null, 2))
 }
 
 function buildLlm(env: NodeJS.ProcessEnv): { llm: LlmClient } | { error: string } {
