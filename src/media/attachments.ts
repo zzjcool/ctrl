@@ -44,6 +44,7 @@ export function attachmentSink(
     sessionId: base.sessionId,
     events: () => base.events(),
     ...(base.contextEvents === undefined ? {} : { contextEvents: () => base.contextEvents!() }),
+    ...(base.append === undefined ? {} : { append: (event) => base.append!(event) }),
     appendUserMessage: (text, promptTail) => base.appendUserMessage(text, promptTail),
     appendAssistantMessage: (input) => base.appendAssistantMessage(input),
     appendAssistantPending: (input) => base.appendAssistantPending(input),

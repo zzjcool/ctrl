@@ -1,0 +1,351 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
+import type { JsonObject } from "@earendil-works/pi-durable"
+import { contextWindowForModel } from "../../settings/models.ts"
+import { errorMessage } from "../../shared/strings.ts"
+import { promptTailNote } from "../../memory/prompt-tail.ts"
+import { sdkUsage } from "../sdk-agent.ts"
+import type { AgentRunResult, DurableAgentRunOptions, LlmUsage } from "../sdk-agent.ts"
+import { createTurnMeter } from "../turn-usage.ts"
+import type { MemoryEntry, RememberInput } from "../types.ts"
+import { DURABLE_USER_KIND, openDurableHost } from "./host.ts"
+import type { DurableEntryDraft, DurableHost } from "./host.ts"
+import { importEvents } from "./import.ts"
+import type { ImportedEntry } from "./import.ts"
+import { engineJsonFile, enginePaths } from "./paths.ts"
+import { importedSource, isProjectedId, projectEntries, readProjectionState } from "./project.ts"
+import { createCtrlRegistry } from "./registry.ts"
+import type { CtrlSectionText } from "./registry.ts"
+import type { CtrlModelHooks } from "./model.ts"
+
+export const ENGINE_STATE_VERSION = 1
+
+const DURABLE_MAX_TOKENS = 8_192
+
+const ASSISTANT_KIND = "pi.assistant"
+
+const TOOL_RESULT_KIND = "pi.tool-result"
+
+const COMPACTION_KIND = "pi.compaction"
+
+const ERROR_KIND = "ctrl.error"
+
+const SYSTEM_KIND = "pi.system"
+
+export class DurableEngineError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "DurableEngineError"
+  }
+}
+
+export interface DurableEngineState {
+  version: number
+  importedThroughSeq: number
+  importedEntryId: number
+}
+
+export interface DurableEngineOptions extends DurableAgentRunOptions {
+  sections?: CtrlSectionText
+  instructions?: string
+}
+
+export function readEngineState(file: string): DurableEngineState {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
+    const record = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
+    return {
+      version: ENGINE_STATE_VERSION,
+      importedThroughSeq: finiteOr(record.importedThroughSeq, -1),
+      importedEntryId: finiteOr(record.importedEntryId, 0),
+    }
+  } catch {
+    return { version: ENGINE_STATE_VERSION, importedThroughSeq: -1, importedEntryId: 0 }
+  }
+}
+
+export function writeEngineState(file: string, state: DurableEngineState): void {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(state)}\n`)
+}
+
+export async function runDurableAgent(options: DurableEngineOptions): Promise<AgentRunResult> {
+  const opts = options
+  const home = opts.agentDir ?? opts.cwd ?? process.cwd()
+  const sink = opts.session
+  if (sink.append === undefined) throw new DurableEngineError("the session sink cannot append a draft with its own id")
+  const paths = enginePaths(home)
+  const usage: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
+  const memoriesWritten: string[] = []
+  const meter = createTurnMeter()
+  let steps = 0
+  let emitted = false
+  const hooks: CtrlModelHooks = {
+    onRequestStart: () => {
+      if (!emitted) return
+      emitted = false
+      opts.onDelta?.("", { reset: true })
+    },
+    onDelta: (text, info) => {
+      if (text === "") return
+      emitted = true
+      opts.onPhase?.(info?.kind === "thinking" ? "thinking" : "writing")
+      opts.onDelta?.(text, info)
+      const reading = meter.delta(text.length)
+      if (reading !== undefined) opts.onTurnUsage?.(reading)
+    },
+    onResponse: (response) => {
+      steps += 1
+      addUsage(usage, response.usage)
+      const reading = meter.finish(response.usage)
+      if (reading !== undefined) opts.onTurnUsage?.(reading)
+    },
+  }
+  const registry = createCtrlRegistry({
+    tools: opts.tools,
+    ...(opts.sections === undefined ? {} : { sections: opts.sections }),
+    toolContext: toolContextOf(opts, memoriesWritten),
+  })
+
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt)
+  try {
+    const imported = await importHistory(host, opts, paths.engineFile)
+    if (imported !== undefined) writeEngineState(paths.engineFile, imported)
+    const state = readProjectionState(paths.projectionFile)
+    opts.onPhase?.("waiting")
+    const outcome = await host.run(opts.input, {
+      ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
+      promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+    })
+    const entries = await host.entries()
+    const fresh = entries.filter((entry) => entry.id > state.durableSeq && importedSource(entry) === undefined)
+    const reply = lastAssistantText(fresh)
+    const toolCalls = fresh.filter((entry) => entry.kind === TOOL_RESULT_KIND).length
+    const projection = projectEntries({
+      home,
+      entries,
+      state,
+      target: {
+        events: () => sink.events(),
+        append: (event) => sink.append!(event),
+        appendError: (input) => sink.appendError(input),
+      },
+    })
+    if (projection.appended > 0) opts.onLogAppend?.()
+    if (outcome.status !== "done") return failRun(opts, outcome.reason ?? "unknown", outcome.detail)
+    return {
+      sessionId: opts.sessionId || opts.session.sessionId,
+      reply,
+      steps,
+      toolCalls,
+      memoriesWritten,
+      memoriesRecalled: [],
+      compacted: fresh.some((entry) => entry.kind === COMPACTION_KIND),
+      usage: { ...usage },
+    }
+  } finally {
+    await host.close()
+  }
+}
+
+function failRun(opts: DurableEngineOptions, reason: string, detail: string | undefined): never {
+  const aborted = opts.signal?.aborted === true || reason === "aborted"
+  const suffix = detail === undefined || detail === "" ? "" : `: ${detail}`
+  const message = `LLM request failed: durable run ended without an answer (${reason}${suffix})`
+  if (!aborted) {
+    opts.session.appendError({ message, fatal: true })
+    opts.onLogAppend?.()
+  }
+  throw new Error(message)
+}
+
+async function openHost(
+  opts: DurableEngineOptions,
+  home: string,
+  registry: ReturnType<typeof createCtrlRegistry>,
+  hooks: CtrlModelHooks,
+  instructions: string | undefined,
+): Promise<DurableHost> {
+  try {
+    mkdirSync(enginePaths(home).dir, { recursive: true })
+    return await openDurableHost({
+      home,
+      llm: opts.llm,
+      model: opts.llm.model,
+      contextWindow: contextWindowForModel(opts.llm.model),
+      maxTokens: DURABLE_MAX_TOKENS,
+      ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+      registry,
+      ...(instructions === undefined ? {} : { instructions }),
+      hooks,
+    })
+  } catch (error) {
+    throw new DurableEngineError(`durable host unavailable: ${errorMessage(error)}`)
+  }
+}
+
+async function importHistory(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  engineFile: string,
+): Promise<DurableEngineState | undefined> {
+  const state = readEngineState(engineFile)
+  const source = opts.session.events().filter((event) => !isProjectedId(event.id))
+  const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
+  if (lastSeq <= state.importedThroughSeq) return undefined
+  try {
+    const existing = await host.entries()
+    const imported = new Map<string, number>()
+    for (const record of existing) {
+      const src = importedSource(record)
+      if (src !== undefined) imported.set(src, record.id)
+    }
+    const { entries } = importEvents(source)
+    const missing = entries.filter((entry) => !imported.has(entry.id))
+    const plain = missing.filter((entry) => entry.type !== "compaction")
+    const written = await host.append(plain.map(draftOf))
+    for (let index = 0; index < plain.length; index += 1) {
+      const record = written[index]
+      const entry = plain[index]
+      if (record === undefined || entry === undefined) continue
+      imported.set(entry.id, record.id)
+    }
+    const bySeq = new Map(entries.map((entry) => [entry.seq, entry.id]))
+    const compactions = missing.filter((entry) => entry.type === "compaction")
+    if (compactions.length > 0) {
+      const drafts = compactions.map((entry) => {
+        const src = entry.type === "compaction" ? bySeq.get(entry.firstKeptSeq) : undefined
+        const head = src === undefined ? undefined : imported.get(src)
+        return compactionDraft(entry, head)
+      })
+      await host.append(drafts)
+    }
+    return {
+      version: ENGINE_STATE_VERSION,
+      importedThroughSeq: lastSeq,
+      importedEntryId: imported.size === 0 ? state.importedEntryId : Math.max(...imported.values()),
+    }
+  } catch (error) {
+    throw new DurableEngineError(`durable history import failed: ${errorMessage(error)}`)
+  }
+}
+
+function draftOf(entry: ImportedEntry): DurableEntryDraft {
+  switch (entry.type) {
+    case "user":
+      return {
+        kind: DURABLE_USER_KIND,
+        model: [userMessage(entry.text, entry.ts)],
+        data: {
+          srcId: entry.id,
+          text: entry.text,
+          ...(entry.promptTail === undefined ? {} : { promptTail: { ...entry.promptTail, ids: [...entry.promptTail.ids] } }),
+        },
+      }
+    case "assistant":
+      return { kind: ASSISTANT_KIND, model: [assistantMessage(entry)], data: { srcId: entry.id } }
+    case "toolResult":
+      return {
+        kind: TOOL_RESULT_KIND,
+        model: [
+          {
+            role: "toolResult",
+            toolCallId: entry.callId,
+            toolName: entry.name,
+            content: [{ type: "text", text: entry.output }],
+            isError: entry.isError,
+            timestamp: stampOf(entry.ts),
+          },
+        ],
+        data: { srcId: entry.id, diagnostics: [] },
+      }
+    case "system":
+      return { kind: SYSTEM_KIND, data: { srcId: entry.id } }
+    case "ctrl.error":
+      return { kind: ERROR_KIND, data: { srcId: entry.id, message: entry.message, fatal: entry.fatal } }
+    default:
+      return compactionDraft(entry, undefined)
+  }
+}
+
+function compactionDraft(entry: Extract<ImportedEntry, { type: "compaction" }>, head: number | undefined): DurableEntryDraft {
+  return {
+    kind: COMPACTION_KIND,
+    model: [userMessage(entry.summary, entry.ts)],
+    data: { srcId: entry.id, summary: entry.summary, firstKeptSeq: entry.firstKeptSeq },
+    ...(head === undefined ? {} : { head }),
+  }
+}
+
+function userMessage(text: string, ts: string): Message {
+  return { role: "user", content: text, timestamp: stampOf(ts) }
+}
+
+function assistantMessage(entry: Extract<ImportedEntry, { type: "assistant" }>): Message {
+  const content: AssistantMessage["content"] = []
+  if (entry.text !== "") content.push({ type: "text", text: entry.text })
+  if (entry.thinking !== undefined && entry.thinking !== "") content.push({ type: "thinking", thinking: entry.thinking })
+  for (const call of entry.toolCalls) {
+    content.push({ type: "toolCall", id: call.callId, name: call.name, arguments: argumentsOf(call.args) })
+  }
+  return {
+    role: "assistant",
+    content,
+    api: "ctrl",
+    provider: "ctrl",
+    model: "ctrl",
+    usage: sdkUsage({ promptTokens: 0, completionTokens: 0, totalTokens: 0 }),
+    stopReason: entry.toolCalls.length === 0 ? "stop" : "toolUse",
+    timestamp: stampOf(entry.ts),
+  }
+}
+
+function argumentsOf(args: unknown): JsonObject {
+  return args !== null && typeof args === "object" && !Array.isArray(args) ? (args as JsonObject) : {}
+}
+
+function stampOf(ts: string): number {
+  const parsed = Date.parse(ts)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function lastAssistantText(entries: readonly { kind: string; model?: readonly Message[] }[]): string {
+  let text = ""
+  for (const entry of entries) {
+    if (entry.kind !== ASSISTANT_KIND) continue
+    const message = entry.model?.[0]
+    if (message === undefined || typeof message.content === "string") continue
+    text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("")
+  }
+  return text
+}
+
+function toolContextOf(
+  opts: DurableEngineOptions,
+  memoriesWritten: string[],
+): { cwd: string; remember?: (input: RememberInput) => MemoryEntry } {
+  const memory = opts.memory
+  const cwd = opts.cwd ?? process.cwd()
+  if (memory === undefined) return { cwd }
+  return {
+    cwd,
+    remember: (input: RememberInput) => {
+      const entry = memory.remember(input)
+      memoriesWritten.push(entry.id)
+      return entry
+    },
+  }
+}
+
+function addUsage(target: LlmUsage, usage: { promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number }): void {
+  target.promptTokens += usage.promptTokens
+  target.completionTokens += usage.completionTokens
+  target.totalTokens += usage.totalTokens
+  target.cacheReadTokens = (target.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0)
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  const parsed = typeof value === "number" ? value : Number.NaN
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback
+}
