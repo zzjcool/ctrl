@@ -158,8 +158,6 @@ test("a fresh request pays for the expensive part once and the next call reuses 
   assert.equal(new Date(cold.json.queue.cachedAt).toISOString(), cold.json.queue.cachedAt)
   assert.equal(cold.json.queue.stale, false)
   assert.equal(cold.json.queue.error, null, cold.json.queue.error ?? "")
-  assert.equal(cold.json.queue.mergeAudit.ok, true)
-  assert.equal(cold.json.queue.mergeAudit.unaudited, 0)
   assert.equal(cold.json.queue.git.worktrees, 0, "the main checkout is not a stray worktree")
 
   const warm = await observe()
@@ -385,7 +383,7 @@ const SECTION_SHAPES: Shape[] = [
   },
   {
     path: "queue",
-    keys: ["cachedAt", "disk", "error", "git", "jobsDirs", "mergeAudit", "stale", "workers"],
+    keys: ["cachedAt", "disk", "error", "git", "jobsDirs", "stale", "workers"],
   },
   {
     path: "queue.workers",
@@ -416,7 +414,6 @@ const SECTION_SHAPES: Shape[] = [
     ],
   },
   { path: "queue.git", keys: ["pendingEdits", "selfBranches", "workerBranches", "worktrees"] },
-  { path: "queue.mergeAudit", keys: ["audited", "coverageRatio", "ok", "totalMerges", "unaudited"] },
   {
     path: "queue.disk",
     keys: ["eventsJsonlBytes", "jobsBytes", "memoryDbBytes", "storeSqliteBytes", "worktreesBytes"],

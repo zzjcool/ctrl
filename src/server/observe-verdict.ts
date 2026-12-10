@@ -13,7 +13,6 @@ import type { ObserveDirection, ObserveVerdict, ObserveVerdictItem, ObserveVerdi
 
 export const OBSERVE_BLOCKER_METRICS: readonly DiagnosticsMetric[] = [
   "workers.timeoutRate",
-  "mergeAudit.recentUnaudited",
   "loopLag.p99Ms",
   "git.worktrees",
 ]
@@ -71,19 +70,6 @@ const METRIC_SPECS: readonly MetricSpec[] = [
       const workers = snapshot.workers
       if (value === null) return "没有 worker 记录，超时率无从谈起"
       return `超时率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`
-    },
-  },
-  {
-    metric: "mergeAudit.recentUnaudited",
-    label: "未审计的自编辑合并",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxRecentUnauditedMerges,
-    read: (snapshot) => (snapshot.mergeAudit.ok ? snapshot.mergeAudit.selfEditWindow.unaudited : null),
-    detail: (snapshot, value) => {
-      const audit = snapshot.mergeAudit
-      if (!audit.ok) return `合并审计算不出来：${audit.error}`
-      if (value === null) return "合并审计没有可用的窗口数据"
-      return `最近 ${audit.selfEditWindow.n} 次自编辑合并里未审计 ${value} 个，阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxRecentUnauditedMerges} 个`
     },
   },
   {

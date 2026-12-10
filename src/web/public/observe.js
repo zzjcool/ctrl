@@ -607,21 +607,6 @@ function gitParts(git, threshold) {
   ]
 }
 
-function auditParts(audit) {
-  if (audit === null) return []
-  const bar = stackedBar({
-    segments: [
-      { tone: "a", percent: sharePercent(audit.audited, audit.totalMerges), title: `已审 ${countText(audit.audited)}` },
-      { tone: "c", percent: sharePercent(audit.unaudited, audit.totalMerges), title: `未审 ${countText(audit.unaudited)}` },
-    ],
-  })
-  const legend = legendOf([
-    { tone: "a", name: "已审", value: countText(audit.audited) },
-    { tone: "c", name: "未审", value: countText(audit.unaudited) },
-  ])
-  return [dataRow({ label: "合并审计", value: ratioText(audit.coverageRatio), visual: bar, dot: audit.ok ? "ok" : "warn" }), legend]
-}
-
 function renderCache(queue) {
   if (!els.observeCache) return
   if (queue === null) {
@@ -644,7 +629,6 @@ function renderQueue(queue, verdict) {
   fill(els.observeStorage, queue === null ? [] : diskParts(queue.disk))
   fill(els.observeWorkers, queue === null ? [] : workerParts(queue.workers))
   fill(els.observeGit, queue === null ? [] : gitParts(queue.git, thresholdOf(verdict, "git.worktrees", OBSERVE_DEFAULT_WORKTREE_THRESHOLD)))
-  fill(els.observeAudit, queue === null ? [] : auditParts(queue.mergeAudit))
 }
 
 function anomalyParts(anomalies) {

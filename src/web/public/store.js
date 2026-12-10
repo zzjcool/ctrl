@@ -242,7 +242,6 @@ const els = {
   observeStorage: document.getElementById("observe-storage"),
   observeWorkers: document.getElementById("observe-workers"),
   observeGit: document.getElementById("observe-git"),
-  observeAudit: document.getElementById("observe-audit"),
   observeWindow: document.getElementById("observe-window"),
   observeAnomalies: document.getElementById("observe-anomalies"),
   observeEmpty: document.getElementById("observe-empty"),

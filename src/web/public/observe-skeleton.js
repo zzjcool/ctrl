@@ -9,7 +9,6 @@ const OBSERVE_SKELETON_ROWS = [
   [els.observeBudget, 2], [els.observeTicks, 3], [els.observeSkipped, 2], [els.observePump, 2],
   [els.observeHeartbeat, 1], [els.observeClock, 2], [els.observeSlow, 3], [els.observeReads, 2],
   [els.observeQueue, 3], [els.observeStorage, 4], [els.observeWorkers, 3], [els.observeGit, 2],
-  [els.observeAudit, 2],
 ]
 
 const OBSERVE_SKELETON_CHARTS = [[els.observeChart, "mid"], [els.observeLag, "mid"], [els.observeRing, "ring"]]

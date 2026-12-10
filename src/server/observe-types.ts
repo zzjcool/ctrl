@@ -198,14 +198,6 @@ export interface ObserveDisk {
   worktreesBytes: number
 }
 
-export interface ObserveMergeAudit {
-  ok: boolean
-  totalMerges: number
-  audited: number
-  unaudited: number
-  coverageRatio: number | null
-}
-
 export interface ObserveQueueSection {
   cachedAt: string | null
   stale: boolean
@@ -213,7 +205,6 @@ export interface ObserveQueueSection {
   jobsDirs: ObserveJobsDirs
   git: ObserveQueueGit
   disk: ObserveDisk
-  mergeAudit: ObserveMergeAudit
   error: string | null
 }
 
@@ -288,8 +279,4 @@ export function emptyDisk(): ObserveDisk {
     jobsBytes: 0,
     worktreesBytes: 0,
   }
-}
-
-export function emptyMergeAudit(): ObserveMergeAudit {
-  return { ok: false, totalMerges: 0, audited: 0, unaudited: 0, coverageRatio: null }
 }

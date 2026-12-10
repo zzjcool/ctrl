@@ -264,7 +264,6 @@ function queueBlock(overrides: Record<string, unknown> = {}): Record<string, unk
     },
     git: { worktrees: 3, selfBranches: 2, workerBranches: 1, pendingEdits: 0 },
     disk: { memoryDbBytes: 1_000, storeSqliteBytes: 2_000, eventsJsonlBytes: 3_000, jobsBytes: 4_000, worktreesBytes: 5_000 },
-    mergeAudit: { ok: false, totalMerges: 10, audited: 8, unaudited: 2, coverageRatio: 0.8 },
     error: null,
     ...overrides,
   }
@@ -333,7 +332,6 @@ const TEXT_IDS = [
   "observe-storage",
   "observe-workers",
   "observe-git",
-  "observe-audit",
   "observe-window",
   "observe-anomalies",
 ]
@@ -379,7 +377,6 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(kidsOf("observe-storage").length, 5, "one bar per volume")
   assert.equal(within("observe-workers", ".ui-row").length, 1, "the worker outcomes are one segmented bar")
   assert.equal(within("observe-git", ".ui-track").length, 1, "worktrees ride a threshold scale")
-  assert.equal(within("observe-audit", ".ui-row").length, 1)
 
   assert.equal(kidsOf("observe-anomalies").length, 1, "one tile per counted anomaly")
 
@@ -667,7 +664,6 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
           },
           git: null,
           disk: null,
-          mergeAudit: null,
           error: null,
         },
         anomalies: null,
@@ -841,22 +837,20 @@ test("the slow-op list is capped, sorted by the mean, and prints the mean and th
 
 test("a count row says what its margin is counted in, and only when someone has to act", async () => {
   const items = [
-    check({ metric: "mergeAudit.recentUnaudited", label: "没审计的合并", value: 0, threshold: 3, direction: "above", breached: false, detail: "最近 20 次自编辑合并里未审计 0 个，阈值 3 个", since: null }),
     check({ metric: "git.worktrees", label: "滞留 worktree", value: 2, threshold: 6, direction: "above", breached: false, detail: "滞留 worktree 2 个，阈值 6 个", since: null }),
     check({ metric: "git.worktrees", label: "滞留 worktree", value: 8, threshold: 6, direction: "above", breached: true, detail: "滞留 worktree 8 个，阈值 6 个", since: null }),
-    check({ metric: "mergeAudit.recentUnaudited", label: "未审计的自编辑合并", value: 0, threshold: 0, direction: "above", breached: false, detail: "最近 20 次自编辑合并里未审计 0 个，阈值 0 个", since: null }),
+    check({ metric: "git.worktrees", label: "滞留 worktree", value: 0, threshold: 0, direction: "above", breached: false, detail: "滞留 worktree 0 个，阈值 0 个", since: null }),
     check({ metric: "git.worktrees", label: "滞留 worktree", value: 5, threshold: 6, direction: "above", breached: false, detail: "滞留 worktree 5 个，阈值 6 个", since: null }),
   ]
   respondWith(() => reply(payload({ verdict: { level: "warn", items } })))
   await app.refreshObserve()
   const rows = kidsOf("observe-checks")
 
-  assert.deepEqual(cellTexts(rows[0]), ["没审计的合并", "0 / 3"], "three of room is the restatement the pair already carries, so it is gone")
-  assert.deepEqual(cellTexts(rows[1]), ["滞留 worktree", "2 / 6"], "and so is a room of four worktrees")
-  assert.deepEqual(cellTexts(rows[2]).slice(0, 3), ["滞留 worktree", "8 / 6", "超出 2 个"], "an overshoot stays, and carries its unit")
-  assert.deepEqual(cellTexts(rows[3]).slice(0, 3), ["未审计的自编辑合并", "0 / 0", "阈值就是 0，当前 0"], "a threshold that is zero has no room to report, so it states the rule instead of claiming the row is on the line")
-  assert.equal(rows[3].dataset.level, "within", "the healthiest value a zero tolerance allows is not marked")
-  assert.deepEqual(cellTexts(rows[4]).slice(0, 3), ["滞留 worktree", "5 / 6", "余量 1 个"], "one of six left is within a fifth of the threshold, so the room is worth saying out loud")
+  assert.deepEqual(cellTexts(rows[0]), ["滞留 worktree", "2 / 6"], "and a room of four worktrees is the restatement the pair already carries, so it is gone")
+  assert.deepEqual(cellTexts(rows[1]).slice(0, 3), ["滞留 worktree", "8 / 6", "超出 2 个"], "an overshoot stays, and carries its unit")
+  assert.deepEqual(cellTexts(rows[2]).slice(0, 3), ["滞留 worktree", "0 / 0", "阈值就是 0，当前 0"], "a threshold that is zero has no room to report, so it states the rule instead of claiming the row is on the line")
+  assert.equal(rows[2].dataset.level, "within", "the healthiest value a zero tolerance allows is not marked")
+  assert.deepEqual(cellTexts(rows[3]).slice(0, 3), ["滞留 worktree", "5 / 6", "余量 1 个"], "one of six left is within a fifth of the threshold, so the room is worth saying out loud")
   assert.equal(viewText().includes("正好在阈值上"), false, "the sentence that read as an alarm is gone")
 })
 
@@ -955,8 +949,6 @@ test("the queue block says how old its cache is, what the history weighs and off
   assert.match(textOf("observe-workers"), /在跑 1 · 排队 2/)
   assert.match(textOf("observe-workers"), /成功率 75\.0% · 超时率 5\.0%/)
   assert.deepEqual(cellTexts(within("observe-git", ".ui-row")[0]), ["工作树", "3 / 6"], "worktrees ride a threshold scale")
-  assert.equal(within("observe-audit", ".ui-dot")[0]?.dataset.level, "warn", "an audit with a gap is a state dot")
-  assert.match(textOf("observe-audit"), /合并审计 80\.0%/)
 
   respondWith(() => reply(payload({ queue: queueBlock({ stale: false, cachedAt: null }) })))
   await app.refreshObserve()
@@ -966,14 +958,13 @@ test("the queue block says how old its cache is, what the history weighs and off
 })
 
 test("a queue that could not be read shows the reason instead of a row of zeros", async () => {
-  respondWith(() => reply(payload({ queue: { cachedAt: null, stale: false, workers: null, jobsDirs: null, git: null, disk: null, mergeAudit: null, error: "du probe timed out" } })))
+  respondWith(() => reply(payload({ queue: { cachedAt: null, stale: false, workers: null, jobsDirs: null, git: null, disk: null, error: "du probe timed out" } })))
   await app.refreshObserve()
   assert.equal(node("observe-queue-error").hidden, false)
   assert.match(node("observe-queue-error").textContent, /队列读不到：du probe timed out/)
   assert.deepEqual(kidsOf("observe-queue"), [], "nothing is rendered as a zero when the read itself failed")
   assert.deepEqual(kidsOf("observe-storage"), [])
   assert.deepEqual(kidsOf("observe-workers"), [])
-  assert.deepEqual(kidsOf("observe-audit"), [])
   assert.equal(node("observe-recalc").hidden, true)
 })
 

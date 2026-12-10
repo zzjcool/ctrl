@@ -111,7 +111,6 @@ function metricKindOf(metric) {
 }
 
 const METRIC_UNITS = new Map([
-  ["mergeAudit.recentUnaudited", "个"],
   ["git.worktrees", "个"],
 ])
 
