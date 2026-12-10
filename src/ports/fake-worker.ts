@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { encodeFrame, parseFrame, splitFrames } from "./worker.ts"
+import { WORKER_PROTOCOL_VERSION } from "./worker.ts"
 import type { ControlFrame, Frame, SettledFrame, SettledOutcome, SubmitFrame } from "./worker.ts"
 
 export const FAKE_WORKER_SCRIPT_FLAG = "--script"
@@ -116,6 +117,7 @@ function settle(
 
 function settledFrame(jobId: string, outcome: SettledOutcome, code: number | null, reason?: string): SettledFrame {
   return {
+    v: WORKER_PROTOCOL_VERSION,
     type: "settled",
     jobId,
     outcome,

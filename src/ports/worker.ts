@@ -7,13 +7,16 @@ export const CONTROL_ACTIONS = ["interrupt", "cancel", "ping"] as const
 export type ControlAction = (typeof CONTROL_ACTIONS)[number]
 
 export const EVENT_KINDS = [
-  "start",
+  "session",
+  "turn_start",
+  "turn_end",
   "text",
   "thinking",
   "tool_call",
   "tool_result",
   "usage",
-  "message",
+  "log",
+  "heartbeat",
   "error",
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
@@ -45,6 +48,7 @@ export interface WorkerLimits {
 }
 
 export interface SubmitFrame {
+  v: number
   type: "submit"
   jobId: string
   seq: number
@@ -63,6 +67,7 @@ export interface SubmitFrame {
 }
 
 export interface ControlFrame {
+  v: number
   type: "control"
   jobId: string
   seq: number
@@ -83,6 +88,7 @@ export interface WorkerEventData {
 }
 
 export interface EventFrame {
+  v: number
   type: "event"
   jobId: string
   seq: number
@@ -92,6 +98,7 @@ export interface EventFrame {
 }
 
 export interface SettledFrame {
+  v: number
   type: "settled"
   jobId: string
   outcome: SettledOutcome
@@ -202,6 +209,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 function isSubmitFrame(record: Record<string, unknown>): boolean {
   return (
+    record.v === WORKER_PROTOCOL_VERSION &&
     typeof record.jobId === "string" &&
     isSeq(record.seq) &&
     typeof record.task === "string" &&
@@ -221,6 +229,7 @@ function isSubmitFrame(record: Record<string, unknown>): boolean {
 
 function isControlFrame(record: Record<string, unknown>): boolean {
   return (
+    record.v === WORKER_PROTOCOL_VERSION &&
     typeof record.jobId === "string" &&
     isSeq(record.seq) &&
     isControlAction(record.action) &&
@@ -230,6 +239,7 @@ function isControlFrame(record: Record<string, unknown>): boolean {
 
 function isEventFrame(record: Record<string, unknown>): boolean {
   return (
+    record.v === WORKER_PROTOCOL_VERSION &&
     typeof record.jobId === "string" &&
     isSeq(record.seq) &&
     isEventKind(record.kind) &&
@@ -240,6 +250,7 @@ function isEventFrame(record: Record<string, unknown>): boolean {
 
 function isSettledFrame(record: Record<string, unknown>): boolean {
   return (
+    record.v === WORKER_PROTOCOL_VERSION &&
     typeof record.jobId === "string" &&
     isSettledOutcome(record.outcome) &&
     ("code" in record && (record.code === null || isFiniteNumber(record.code))) &&

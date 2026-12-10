@@ -40,6 +40,7 @@ after(async () => {
 
 function submitFrame(overrides: Partial<SubmitFrame> = {}): SubmitFrame {
   return {
+    v: WORKER_PROTOCOL_VERSION,
     type: "submit",
     jobId: "job-1",
     seq: 1,
@@ -53,6 +54,7 @@ function submitFrame(overrides: Partial<SubmitFrame> = {}): SubmitFrame {
 
 function textFrame(text: string, seq = 2): EventFrame {
   return {
+    v: WORKER_PROTOCOL_VERSION,
     type: "event",
     jobId: "job-1",
     seq,
@@ -64,6 +66,7 @@ function textFrame(text: string, seq = 2): EventFrame {
 
 function settledFrame(overrides: Partial<SettledFrame> = {}): SettledFrame {
   return {
+    v: WORKER_PROTOCOL_VERSION,
     type: "settled",
     jobId: "job-1",
     outcome: "exited",
@@ -74,7 +77,7 @@ function settledFrame(overrides: Partial<SettledFrame> = {}): SettledFrame {
 }
 
 function controlFrame(overrides: Partial<ControlFrame> = {}): ControlFrame {
-  return { type: "control", jobId: "job-1", seq: 9, action: "cancel", ...overrides }
+  return { v: WORKER_PROTOCOL_VERSION, type: "control", jobId: "job-1", seq: 9, action: "cancel", ...overrides }
 }
 
 function framesOf(stdout: string): Frame[] {
@@ -248,7 +251,7 @@ test("the recorded fixture is a legal session that round-trips line by line", as
   assert.equal(frames[0]?.type, "submit")
   assert.equal(frames[frames.length - 1]?.type, "settled")
   const kinds = frames.filter((frame): frame is EventFrame => frame.type === "event").map((frame) => frame.kind)
-  assert.deepEqual(kinds, ["start", "thinking", "tool_call", "tool_result", "text", "usage", "message"])
+  assert.deepEqual(kinds, ["session", "thinking", "tool_call", "tool_result", "text", "usage", "log"])
 
   const submit = frames[0] as SubmitFrame
   assert.equal(submit.session.resume, false)
