@@ -14,14 +14,12 @@ import {
   removeAgent,
   resolveRoot,
 } from "../server/agents.ts"
-import {
-  DEFAULT_HEARTBEAT_IDLE_MINUTES,
-  DEFAULT_HEARTBEAT_MAX_PER_DAY,
-  DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-} from "../server/heartbeat.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import { runCompactionCommand } from "./compaction.ts"
+import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
+import type { CommandIo } from "./commands/dispatch.ts"
+import { USAGE } from "./usage.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
 import { renderQr } from "../server/qr.ts"
@@ -29,115 +27,33 @@ import {
   DEFAULT_HOST,
   DEFAULT_MODEL,
   DEFAULT_PORT,
-  DEFAULT_REASONING_EFFORT,
   DEFAULT_SWEEP_INTERVAL_MS,
   startServer,
 } from "../server/server.ts"
 import type { ServerConfig } from "../server/server.ts"
-import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS, DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, DEFAULT_STALL_MINUTES } from "../jobs/runner.ts"
+import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER } from "../jobs/runner.ts"
 import { applyUpdate, checkForUpdate, SERVICE_RESTART_ENV } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 import { errorMessage } from "../shared/strings.ts"
+import type { Flags, Mode } from "./flags.ts"
 
-export type Mode = "serve" | "agent-list" | "agent-new" | "agent-rm" | "update" | "compaction" | "help" | "version"
+export type { Flags, Mode }
 
-export interface Flags {
-  mode: Mode
-
-  name?: string
-  port: number
-  host?: string
-  workspace?: string
-  root?: string
-  agent: string
-
-  piBin: string
-
-  piProvider: string
-
-  maxWorkers?: number
-
-  jobTimeoutMinutes?: number
-
-  stallMinutes?: number
-
-  heartbeatMinutes?: number
-
-  heartbeatBudget?: number
-
-  heartbeatMax?: number
-
-  model?: string
-  reasoningEffort?: string
-
-  json: boolean
-
-  purge: boolean
-
-  force: boolean
-
-  yes: boolean
-}
+export { USAGE }
 
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
 
-export const USAGE = `ctrl — one named agent, one log, one workspace.
+const JOB_SUBCOMMANDS = ["ls", "show", "stop"] as const
 
-Usage:
-  ctrl [serve] [options]
-  ctrl agent list [--root <dir>] [--json]
-  ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
-  ctrl agent rm <name> [--root <dir>] [--purge]
-  ctrl compaction [--force] [--json] [--agent <name>] [--root <dir>]
-  ctrl update [--yes] [--json]
+const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
+  status: "status",
+  log: "log",
+  say: "say",
+  abort: "abort",
+  counts: "counts",
+}
 
-Serve options:
-  --agent <name>     the agent to serve (default ${DEFAULT_AGENT}); its directory
-                     is created on first start
-  --root <dir>       where agents live (default $CTRL_ROOT or ~/.ctrl)
-  --workspace <dir>  directory the agent works in (default: current directory)
-  --pi-bin <path>    the pi binary a worker is spawned as (default ${DEFAULT_PI_BIN})
-  --pi-provider <p>  provider a worker passes to pi (default: whatever pi is
-                     configured to use)
-  --max-workers <n>  how many workers may run at once when the settings page
-                     has no value yet (default ${DEFAULT_MAX_WORKERS}; settings win)
-  --job-timeout <m>  kill a worker that has run longer than m minutes, and report it
-                     (default ${DEFAULT_JOB_TIMEOUT_MINUTES}; 0 = no limit; settings win)
-  --stall-minutes <m>
-                     kill a worker that wrote nothing to its log for m minutes
-                     (default ${DEFAULT_STALL_MINUTES}; 0 = off; settings win)
-  --heartbeat <m>    wake on its own after m idle minutes to look at focus and
-                     pending proposals (default ${DEFAULT_HEARTBEAT_IDLE_MINUTES}; 0 = off; settings win)
-  --heartbeat-budget <tokens>
-                     tokens a day the heartbeat may spend before it goes quiet
-                     (default ${DEFAULT_HEARTBEAT_TOKEN_BUDGET}; settings win)
-  --heartbeat-max <n>
-                     heartbeats per day at most (default ${DEFAULT_HEARTBEAT_MAX_PER_DAY}; 0 = no cap;
-                     settings win)
-  --model <id>       model for a brand-new log (default workbuddy/deepseek-v4.1-flash,
-                     or $PI_DURABLE_MODEL); afterwards the log decides
-  --reasoning-effort <level>
-                     thinking budget: ${REASONING_EFFORT_VALUES.join("|")}
-                     (default ${DEFAULT_REASONING_EFFORT})
-  --port <n>         port to listen on (default ${DEFAULT_PORT})
-  --host <addr>      address to bind (default $CTRL_HOST, else ${DEFAULT_HOST})
-  --help             show this message
-  --version          show the version
-
-Agent commands:
-  list               every agent under <root>/agents
-  new <name>         create <root>/agents/<name>/ and its empty log
-  rm <name>          move the directory to <root>/trash/<name>-<stamp>/
-                     (--purge deletes it for real)
-
-Compaction command:
-  compaction         run one memory compaction pass now, in this process, against
-                     the agent's memory database — the same pass the server's
-                     background loop runs once the library holds raw memories and
-                     the agent has been idle. --force skips the idle gate and the
-                     failure backoff; --json prints the run summary as JSON.
-`
 
 export class UsageError extends Error {}
 
@@ -205,6 +121,15 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     "--reasoning-effort": ({ take }) => {
       flags.reasoningEffort = effort(take())
     },
+    "--tail": ({ take }) => {
+      flags.tail = integer(take(), "--tail", 1, 10_000)
+    },
+    "--lines": ({ take }) => {
+      flags.lines = integer(take(), "--lines", 1, 10_000)
+    },
+    "--state": ({ take }) => {
+      flags.state = word(take(), "--state")
+    },
   }
 }
 
@@ -243,7 +168,6 @@ function takeValue(rest: readonly string[], index: number, name: string, inline:
 export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
     mode: "serve",
-    port: DEFAULT_PORT,
     agent: DEFAULT_AGENT,
     piBin: DEFAULT_PI_BIN,
     piProvider: DEFAULT_PI_PROVIDER,
@@ -261,6 +185,15 @@ export function parseArgs(argv: string[]): Flags {
     if (sub === undefined) throw new UsageError(`agent needs a subcommand: ${AGENT_SUBCOMMANDS.join(", ")}`)
     if (!(AGENT_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown agent subcommand: ${sub}`)
     flags.mode = `agent-${sub}` as Mode
+  } else if (first === "jobs") {
+    rest.shift()
+    const sub = rest.shift()
+    if (sub === undefined) throw new UsageError(`jobs needs a subcommand: ${JOB_SUBCOMMANDS.join(", ")}`)
+    if (!(JOB_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown jobs subcommand: ${sub}`)
+    flags.mode = `jobs-${sub}` as Mode
+  } else if (first !== undefined && CLIENT_COMMANDS[first] !== undefined) {
+    rest.shift()
+    flags.mode = CLIENT_COMMANDS[first]
   } else if (first === "update" || first === "compaction") {
     rest.shift()
     flags.mode = first
@@ -308,6 +241,10 @@ function readOptions(rest: readonly string[], flags: Flags): ReadOptions {
 }
 
 function checkArguments(flags: Flags, positional: readonly string[]): void {
+  if (isClientMode(flags.mode)) {
+    checkClientArguments(flags, positional)
+    return
+  }
   if (flags.mode === "agent-list" || flags.mode === "agent-new" || flags.mode === "agent-rm") {
     if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
     const name = positional[0]
@@ -325,6 +262,30 @@ function checkArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.purge) throw new UsageError("--purge is only for agent rm")
   if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
   if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
+}
+
+function checkClientArguments(flags: Flags, positional: readonly string[]): void {
+  if (flags.purge) throw new UsageError("--purge is only for agent rm")
+  if (flags.yes) throw new UsageError("--yes is only for update")
+  if (flags.force) throw new UsageError("--force is only for ctrl compaction")
+  if (flags.tail !== undefined && flags.mode !== "log") throw new UsageError("--tail is only for ctrl log")
+  if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
+  if (flags.state !== undefined && flags.mode !== "jobs-ls") throw new UsageError("--state is only for ctrl jobs ls")
+  if (flags.mode === "say") {
+    const text = positional.join(" ").trim()
+    if (text === "") throw new UsageError("ctrl say needs a message")
+    flags.text = text
+    return
+  }
+  if (flags.mode === "jobs-show" || flags.mode === "jobs-stop") {
+    const sub = flags.mode.slice("jobs-".length)
+    const id = positional[0]
+    if (id === undefined) throw new UsageError(`ctrl jobs ${sub} needs a job id`)
+    if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+    flags.id = word(id, "job id")
+    return
+  }
+  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
 }
 
 function agentNameFlag(label: string, raw: string): string {
@@ -380,15 +341,7 @@ export function version(): string {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
-  let flags: Flags
-  try {
-    flags = parseArgs(argv)
-  } catch (error) {
-    process.stderr.write(`ctrl: ${errorMessage(error)}\n\n${USAGE}`)
-    return 2
-  }
-
+export async function runCommand(flags: Flags, io: CommandIo = {}): Promise<number> {
   switch (flags.mode) {
     case "help":
       process.stdout.write(USAGE)
@@ -408,7 +361,20 @@ async function main(argv: string[]): Promise<number> {
       return await runCompactionCommand({ root: flags.root, agent: flags.agent, force: flags.force, json: flags.json })
     case "serve":
       return serveCommand(flags)
+    default:
+      return await runClientCommand(flags, io)
   }
+}
+
+async function main(argv: string[]): Promise<number> {
+  let flags: Flags
+  try {
+    flags = parseArgs(argv)
+  } catch (error) {
+    process.stderr.write(`ctrl: ${errorMessage(error)}\n\n${USAGE}`)
+    return 2
+  }
+  return runCommand(flags)
 }
 
 async function updateCommand(flags: Flags): Promise<number> {
@@ -627,6 +593,7 @@ async function serveCommand(flags: Flags): Promise<number> {
   }
 
   const workspace = flags.workspace ?? process.cwd()
+  const port = flags.port ?? DEFAULT_PORT
 
   let running
   const restartClose: { close?: () => Promise<void> } = {}
@@ -637,7 +604,7 @@ async function serveCommand(flags: Flags): Promise<number> {
     if (error instanceof AgentError) return report(error)
     if (isPortInUse(error)) {
       process.stderr.write(
-        `ctrl: port ${flags.port} is already in use — another ctrl is probably running (try --port ${flags.port + 1})\n`,
+        `ctrl: port ${port} is already in use — another ctrl is probably running (try --port ${port + 1})\n`,
       )
       return 1
     }
