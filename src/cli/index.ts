@@ -14,6 +14,7 @@ import {
   removeAgent,
   resolveRoot,
 } from "../server/agents.ts"
+import { AgentBusyError } from "../server/agent-lock.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import { runCompactionCommand } from "./compaction.ts"
@@ -358,7 +359,14 @@ export async function runCommand(flags: Flags, io: CommandIo = {}): Promise<numb
     case "update":
       return await updateCommand(flags)
     case "compaction":
-      return await runCompactionCommand({ root: flags.root, agent: flags.agent, force: flags.force, json: flags.json })
+      return await runCompactionCommand({
+        root: flags.root,
+        agent: flags.agent,
+        force: flags.force,
+        json: flags.json,
+        ...(flags.host === undefined ? {} : { host: flags.host }),
+        ...(flags.port === undefined ? {} : { port: flags.port }),
+      })
     case "serve":
       return serveCommand(flags)
     default:
@@ -602,6 +610,7 @@ async function serveCommand(flags: Flags): Promise<number> {
     running = await startServer(serveServerConfig(flags, root, workspace, restart))
   } catch (error) {
     if (error instanceof AgentError) return report(error)
+    if (error instanceof AgentBusyError) return report(error)
     if (isPortInUse(error)) {
       process.stderr.write(
         `ctrl: port ${port} is already in use — another ctrl is probably running (try --port ${port + 1})\n`,
