@@ -96,8 +96,9 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 ## 约定
 
 沿用 pi-durable / pi-async / pi-legion 的家规：TypeScript strict、ESM、无构建步骤
-（`node --experimental-strip-types` 直接跑 `.ts`）、相对 import 带 `.ts` 后缀、
-测试用 `node:test`、运行时依赖只有官方 pi SDK。
+（开发时 `node --experimental-strip-types` 直接跑 `.ts`）、相对 import 带 `.ts` 后缀、
+测试用 `node:test`、运行时依赖只有官方 pi SDK。发布前跑一次 `npm run build` 产出 `dist`，
+安装脚本起的是 `dist` 里编译后的 JS，所以用户机器上不需要 `--experimental-strip-types`。
 
 ### 响应头安全基线
 

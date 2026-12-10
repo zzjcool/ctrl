@@ -136,7 +136,7 @@ set -eu
 LINK="${HOME_DIR}/current"
 ROOT=\$(readlink "\$LINK" 2>/dev/null || true)
 [ -n "\$ROOT" ] || { echo "ctrl: \$LINK is not installed" >&2; exit 1; }
-exec ${node} --experimental-strip-types "\$ROOT/src/cli/index.ts" "\$@"
+exec ${node} "\$ROOT/dist/cli/index.js" "\$@"
 EOF
   chmod 755 "$BIN_DIR/ctrl"
 }
@@ -157,7 +157,7 @@ AGENT="\${CTRL_AGENT:-scout}"
 LOG="\${CTRL_LOG:-\$HOME/Library/Logs/ctrl-serve.log}"
 mkdir -p "\$(dirname "\$LOG")"
 cd "\$ROOT" || exit 1
-exec "\$NODE" --experimental-strip-types src/cli/index.ts \\
+exec "\$NODE" dist/cli/index.js \\
   --agent "\$AGENT" --port "\$PORT" --host "\$HOST" --workspace "\$ROOT" \\
   >>"\$LOG" 2>&1
 EOF
