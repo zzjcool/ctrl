@@ -92,6 +92,8 @@ export function projectEntries(options: {
     .filter((entry) => entry.id > state.durableSeq)
   let appended = 0
   let skipped = 0
+  let lastGood = state.durableSeq
+  let blocked = false
   const errors: string[] = []
   for (const entry of pending) {
     try {
@@ -107,13 +109,15 @@ export function projectEntries(options: {
         appended += 1
         state.entrySeq = event.seq
       }
+      if (!blocked) lastGood = entry.id
     } catch (error) {
+      blocked = true
       const detail = errorMessage(error)
       errors.push(`${entry.id}: ${detail}`)
       options.target.appendError?.({ message: `durable projection failed for entry ${entry.id}: ${detail}`, fatal: false })
     }
-    state.durableSeq = entry.id
   }
+  state.durableSeq = lastGood
   writeProjectionState(file, state)
   return { state, appended, skipped, errors }
 }
