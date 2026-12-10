@@ -4,6 +4,7 @@ import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 import { containedInclusive } from "../util/path.ts"
+import { unversion } from "../shared/protocol.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
@@ -83,7 +84,7 @@ export function requestHasBody(request: IncomingMessage): boolean {
 export function bodyContentTypeAllowed(pathname: string, header: string | undefined): boolean {
   const type = mediaTypeOf(header)
   if (type === JSON_MEDIA_TYPE) return true
-  const raw = RAW_BODY_ROUTES[pathname]
+  const raw = RAW_BODY_ROUTES[unversion(pathname).pathname]
   return raw !== undefined && (raw.includes("*/*") || raw.includes(type))
 }
 
@@ -210,7 +211,7 @@ export function refuseUnsafeRequest(
   allowedHosts: readonly string[] = [],
   local: LocalHostIdentity = defaultLocalHost(),
 ): boolean {
-  if (pathname === HEALTH_PATH) return false
+  if (unversion(pathname).pathname === HEALTH_PATH) return false
   if (!requestHostAllowed(request, allowedHosts, local)) {
     const host = (headerValue(request, "host") ?? "").trim()
     const detail = hostRefusalDetail(host, local)

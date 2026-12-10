@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { join } from "node:path"
 import { headerValue, readJson, sendJson, sendText } from "./http.ts"
+import { unversion } from "../shared/protocol.ts"
 
 export const SESSION_COOKIE = "ctrl_session"
 
@@ -207,12 +208,13 @@ const PUBLIC_PATHS = new Set([
 ])
 
 export function isPublicPath(pathname: string): boolean {
-  if (PUBLIC_PATHS.has(pathname)) return true
-  if (pathname.startsWith(PAIR_PATH_PREFIX)) return true
-  if (pathname.includes("..")) return false
-  if (pathname.endsWith(".js") || pathname.endsWith(".mjs")) return true
-  if (pathname.startsWith("/vendor/fonts/")) return true
-  if (pathname.startsWith("/vendor/mermaid/")) return true
+  const asked = unversion(pathname).pathname
+  if (PUBLIC_PATHS.has(asked)) return true
+  if (asked.startsWith(PAIR_PATH_PREFIX)) return true
+  if (asked.includes("..")) return false
+  if (asked.endsWith(".js") || asked.endsWith(".mjs")) return true
+  if (asked.startsWith("/vendor/fonts/")) return true
+  if (asked.startsWith("/vendor/mermaid/")) return true
   return false
 }
 
@@ -250,9 +252,10 @@ export async function handleAuthRoutes(
   url: URL,
   method: string,
 ): Promise<boolean> {
+  const pathname = unversion(url.pathname).pathname
   const renewal = auth.renewalCookie(request)
-  if (renewal !== undefined && url.pathname !== "/api/auth/logout") response.setHeader("set-cookie", renewal)
-  if (url.pathname === "/api/auth/status") {
+  if (renewal !== undefined && pathname !== "/api/auth/logout") response.setHeader("set-cookie", renewal)
+  if (pathname === "/api/auth/status") {
     if (method !== "GET") {
       sendJson(response, 405, { error: "method not allowed" })
       return true
@@ -260,7 +263,7 @@ export async function handleAuthRoutes(
     sendJson(response, 200, auth.status(request))
     return true
   }
-  if (url.pathname === "/api/auth/login") {
+  if (pathname === "/api/auth/login") {
     if (method !== "POST") {
       sendJson(response, 405, { error: "method not allowed" })
       return true
@@ -275,7 +278,7 @@ export async function handleAuthRoutes(
     sendJson(response, 200, { ok: true, required: auth.required })
     return true
   }
-  if (url.pathname === "/api/auth/logout") {
+  if (pathname === "/api/auth/logout") {
     if (method !== "POST") {
       sendJson(response, 405, { error: "method not allowed" })
       return true
@@ -288,7 +291,7 @@ export async function handleAuthRoutes(
     sendJson(response, 200, { ok: true })
     return true
   }
-  if (url.pathname === "/api/auth/pair") {
+  if (pathname === "/api/auth/pair") {
     if (method !== "POST") {
       sendJson(response, 405, { error: "method not allowed" })
       return true
@@ -303,12 +306,12 @@ export async function handleAuthRoutes(
     sendJson(response, 200, { paired: true })
     return true
   }
-  if (url.pathname.startsWith(PAIR_PATH_PREFIX)) {
+  if (pathname.startsWith(PAIR_PATH_PREFIX)) {
     if (method !== "GET") {
       sendJson(response, 405, { error: "method not allowed" })
       return true
     }
-    const code = decodeURIComponent(url.pathname.slice(PAIR_PATH_PREFIX.length))
+    const code = decodeURIComponent(pathname.slice(PAIR_PATH_PREFIX.length))
     if (!auth.consumePairCode(code)) {
       sendText(response, 401, "配对码无效或已经用过")
       return true
