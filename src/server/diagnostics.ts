@@ -3,8 +3,6 @@ import { resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
-import { countMergedWithoutAudit } from "../memory/merge-audit.ts"
-import type { MergeAuditCounts } from "../memory/merge-audit.ts"
 import { listPendingEdits } from "../memory/pending-edits.ts"
 import { parseProposalTests } from "../memory/proposals.ts"
 import { argCheckStats } from "../engine/arg-check-stats.ts"
@@ -18,7 +16,6 @@ import type { LoopLagSnapshot } from "./loop-lag.ts"
 import type { StreamStats } from "./event-bus.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import type { SlowOpSnapshot } from "../shared/slow-op.ts"
-import { errorMessage } from "../shared/strings.ts"
 
 export const DIAGNOSTICS_DEFAULT_DAYS = 7
 
@@ -69,8 +66,6 @@ export interface WorkerStats {
   timeoutRate: number
 }
 
-export type DiagnosticsMergeAudit = ({ ok: true } & MergeAuditCounts) | { ok: false; error: string }
-
 export interface GitHygieneStats {
   pendingEdits: number
   worktrees: number
@@ -89,7 +84,6 @@ export interface DiagnosticsSnapshot {
   promptCache: PromptCacheStats
   flakes: FlakeStats
   workers: WorkerStats
-  mergeAudit: DiagnosticsMergeAudit
   git: GitHygieneStats
 }
 
@@ -112,10 +106,7 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
   const days = clampDiagnosticsDays(input.days)
   const now = input.now ?? new Date()
   const windowStart = new Date(now.getTime() - days * DIAGNOSTICS_DAY_MS).toISOString()
-  const [mergeAudit, gitStats] = await Promise.all([
-    readMergeAudit(input.db, input.repoRoot, input.baseBranch),
-    readGitHygiene(input.db, input.repoRoot),
-  ])
+  const gitStats = await readGitHygiene(input.db, input.repoRoot)
   return {
     generatedAt: now.toISOString(),
     days,
@@ -127,7 +118,6 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
     promptCache: readPromptCache(input.db, windowStart),
     flakes: readFlakes(input.db, windowStart),
     workers: readWorkers(input.db, input.agentHome),
-    mergeAudit,
     git: gitStats,
   }
 }
@@ -240,19 +230,6 @@ function timedOutJobIds(db: DatabaseSync): Set<string> {
   return ids
 }
 
-
-export async function readMergeAudit(
-  db: DatabaseSync,
-  repoRoot: string,
-  baseBranch: string,
-): Promise<DiagnosticsMergeAudit> {
-  try {
-    const counts = await countMergedWithoutAudit(db, { repo: repoRoot, base: baseBranch })
-    return { ok: true, ...counts }
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) }
-  }
-}
 
 export async function readGitHygiene(db: DatabaseSync, repoRoot: string): Promise<GitHygieneStats> {
   let pendingEdits = 0

@@ -40,8 +40,6 @@ const ZERO_WORKERS = {
 
 const ZERO_GIT = { pendingEdits: 0, worktrees: 0, selfBranches: 0, workerBranches: 0 }
 
-const NO_MERGE_AUDIT: DiagnosticsSnapshot["mergeAudit"] = { ok: false, error: "合并审计不再参与判定" }
-
 interface CheapParts {
   promptCache: DiagnosticsSnapshot["promptCache"]
   flakes: DiagnosticsSnapshot["flakes"]
@@ -72,7 +70,6 @@ function verdictSnapshot(
     promptCache: parts.promptCache,
     flakes: parts.flakes,
     workers: expensive?.workers ?? ZERO_WORKERS,
-    mergeAudit: NO_MERGE_AUDIT,
     git: expensive?.git ?? ZERO_GIT,
   }
 }
