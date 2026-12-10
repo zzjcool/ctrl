@@ -37,6 +37,7 @@ import {
 import type { AppContext } from "./route-shared.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
+import { API_PREFIX, API_VERSION, SUPPORTED_API_VERSIONS, WORKER_PROTOCOL, ctrlVersion, unversion } from "../shared/protocol.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnRegistry } from "./turns.ts"
 import type { Waker } from "./wake.ts"
@@ -111,16 +112,39 @@ export const DIAGNOSTICS_PATH = "/api/diagnostics"
 export const AUTONOMY_PATH = "/api/autonomy"
 
 
+type ApiRouting = { readonly handled: boolean } | { readonly url: URL }
+
+function routeApiRequest(request: IncomingMessage, response: ServerResponse): ApiRouting {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1")
+  const asked = unversion(url.pathname)
+  if (asked.version !== undefined && !SUPPORTED_API_VERSIONS.includes(asked.version)) {
+    sendJson(response, 404, {
+      error: `unsupported api version: ${asked.version}`,
+      supported: [...SUPPORTED_API_VERSIONS],
+    })
+    return { handled: true }
+  }
+  if (asked.pathname !== API_PREFIX && !asked.pathname.startsWith(`${API_PREFIX}/`)) return { handled: false }
+  if (asked.pathname === API_PREFIX) {
+    const method = request.method ?? "GET"
+    if (method !== "GET") methodNotAllowed(response, method)
+    else sendJson(response, 200, describeApi())
+    return { handled: true }
+  }
+  url.pathname = asked.pathname
+  return { url }
+}
+
 export async function handleApiRequest(
   request: IncomingMessage,
   response: ServerResponse,
   ctx: AppContext,
 ): Promise<boolean> {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1")
-  if (!url.pathname.startsWith("/api/")) return false
+  const routing = routeApiRequest(request, response)
+  if ("handled" in routing) return routing.handled
+  const url = routing.url
   const method = request.method ?? "GET"
   const segments = url.pathname.split("/").filter((part) => part.length > 0)
-
   try {
     if (method === "GET" && url.pathname === "/api/health") {
       sendJson(response, 200, healthPayload(ctx.agent, readHeartbeatStatus(ctx.heartbeat)))
@@ -201,6 +225,15 @@ export async function handleApiRequest(
   } catch (error) {
     sendJson(response, errorStatus(error), { error: errorMessage(error) })
     return true
+  }
+}
+
+function describeApi(): Record<string, unknown> {
+  return {
+    apiVersion: API_VERSION,
+    workerProtocol: WORKER_PROTOCOL,
+    ctrlVersion: ctrlVersion(),
+    topics: [...BUS_TOPICS],
   }
 }
 
