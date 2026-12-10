@@ -157,6 +157,18 @@ test("a compaction entry points its head at the entry it kept", () => {
   assert.equal(stats.compaction, 1)
 })
 
+test("a compaction head may point at a tool result event", () => {
+  const { entries } = importEvents([
+    user(0, "go"),
+    assistant(1, "", [call("c1", "read", { path: "a" })]),
+    toolCall(2, "c1", "read", { path: "a" }),
+    toolResult(3, "c1", "read", true, "body"),
+    compaction(4, "kept from the tool result", 3),
+  ])
+  const entry = entries.find((item) => item.type === "compaction")
+  assert.equal(entry?.type === "compaction" ? entry.head : "missing", "toolResult-2-c1")
+})
+
 test("a compaction whose head was never turned into an entry keeps head undefined", () => {
   const { entries } = importEvents([user(0, "hi"), compaction(1, "summary", 7)])
   const entry = entries[1]

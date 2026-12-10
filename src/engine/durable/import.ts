@@ -114,8 +114,15 @@ export function importEvents(events: readonly SessionEvent[]): ImportResult {
   const index = indexCalls(ordered, stats)
   const entries: ImportedEntry[] = []
   const emitted = new Set<string>()
-  for (const event of ordered) pushEvent(entries, emitted, index, stats, event)
-  linkCompactionHeads(entries)
+  const seqAlias = new Map<number, string>()
+  const callEntries = new Map<string, string>()
+  for (const event of ordered) pushEvent(entries, emitted, seqAlias, callEntries, index, stats, event)
+  for (const event of ordered) {
+    if (event.type !== "tool_result") continue
+    const id = callEntries.get(event.data.callId)
+    if (id !== undefined) seqAlias.set(event.seq, id)
+  }
+  linkCompactionHeads(entries, seqAlias)
   stats.entries = entries.length
   return { entries, stats }
 }
@@ -201,6 +208,8 @@ function dropOrphanResults(index: CallIndex, stats: ImportStats): CallIndex {
 function pushEvent(
   entries: ImportedEntry[],
   emitted: Set<string>,
+  seqAlias: Map<number, string>,
+  callEntries: Map<string, string>,
   index: CallIndex,
   stats: ImportStats,
   event: SessionEvent,
@@ -213,10 +222,10 @@ function pushEvent(
     case "assistant_message":
       entries.push(assistantEntry(event))
       stats.assistant += 1
-      pushAssistantCalls(entries, emitted, index, stats, event)
+      pushAssistantCalls(entries, emitted, seqAlias, callEntries, index, stats, event)
       return
     case "tool_call":
-      pushToolResult(entries, emitted, index, stats, event.data.callId, event.seq, event.ts)
+      pushToolResult(entries, emitted, seqAlias, callEntries, index, stats, event.data.callId, event.seq, event.ts)
       return
     case "tool_result":
       return
@@ -294,19 +303,23 @@ function errorEntry(event: Extract<SessionEvent, { type: "error" }>): ImportedEr
 function pushAssistantCalls(
   entries: ImportedEntry[],
   emitted: Set<string>,
+  seqAlias: Map<number, string>,
+  callEntries: Map<string, string>,
   index: CallIndex,
   stats: ImportStats,
   event: Extract<SessionEvent, { type: "assistant_message" }>,
 ): void {
   for (const call of event.data.toolCalls ?? []) {
     if (index.calls.has(call.callId)) continue
-    pushToolResult(entries, emitted, index, stats, call.callId, event.seq, event.ts)
+    pushToolResult(entries, emitted, seqAlias, callEntries, index, stats, call.callId, event.seq, event.ts)
   }
 }
 
 function pushToolResult(
   entries: ImportedEntry[],
   emitted: Set<string>,
+  seqAlias: Map<number, string>,
+  callEntries: Map<string, string>,
   index: CallIndex,
   stats: ImportStats,
   callId: string,
@@ -319,9 +332,12 @@ function pushToolResult(
   emitted.add(callId)
   const result = index.results.get(callId)
   if (result === undefined) stats.danglingToolCalls += 1
+  const id = entryId("toolResult", seq, callId)
+  callEntries.set(callId, id)
+  seqAlias.set(seq, id)
   entries.push({
     type: "toolResult",
-    id: entryId("toolResult", seq, callId),
+    id,
     seq,
     ts,
     callId,
@@ -332,15 +348,14 @@ function pushToolResult(
   stats.toolResult += 1
 }
 
-function linkCompactionHeads(entries: ImportedEntry[]): void {
-  const idBySeq = new Map<number, string>()
+function linkCompactionHeads(entries: ImportedEntry[], seqAlias: Map<number, string>): void {
   for (const entry of entries) {
-    if (idBySeq.has(entry.seq)) continue
-    idBySeq.set(entry.seq, entry.id)
+    if (seqAlias.has(entry.seq)) continue
+    seqAlias.set(entry.seq, entry.id)
   }
   for (const entry of entries) {
     if (entry.type !== "compaction") continue
-    entry.head = idBySeq.get(entry.firstKeptSeq)
+    entry.head = seqAlias.get(entry.firstKeptSeq)
   }
 }
 
