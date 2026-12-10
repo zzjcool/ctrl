@@ -32,7 +32,6 @@ export const PRESERVED_TABLES: readonly string[] = [
   "events_fts",
   "meta",
   "self_edit_pending",
-  "self_merge_audit",
   "known_good_checkpoints",
 ]
 
