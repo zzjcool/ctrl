@@ -294,7 +294,7 @@ async function waitForJob(id: string, timeoutMs = 10_000): Promise<Record<string
     const reply = await api("GET", "/api/jobs")
     assert.equal(reply.status, 200, reply.text)
     const job = (reply.json.jobs as Record<string, any>[]).find((candidate) => candidate.id === id)
-    if (job !== undefined && job.state !== "running") return job
+    if (job !== undefined && job.state !== "running" && job.code !== null) return job
     if (Date.now() > deadline) throw new Error(`job ${id} never finished: ${JSON.stringify(job)}`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }

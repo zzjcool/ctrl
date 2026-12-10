@@ -147,22 +147,44 @@ function spyFactory(): Spied {
   }
 }
 
-test("the worker protocol stays on pi-json by default and a default job keeps the old path", async () => {
-  assert.equal(DEFAULT_WORKER_PROTOCOL, "pi-json")
-  assert.equal(settingSpec("workerProtocol")?.fallback(), "pi-json")
+test("the worker protocol defaults to v1 and a default job runs the v1 path", async () => {
+  assert.equal(DEFAULT_WORKER_PROTOCOL, "v1")
+  assert.equal(settingSpec("workerProtocol")?.fallback(), "v1")
   assert.deepEqual(settingSpec("workerProtocol")?.options, ["pi-json", "v1"])
   assert.equal(settingSpec("workerProtocol")?.restartRequired, true)
-  assert.equal(resolveWorkerProtocol({}), "pi-json")
-  assert.equal(resolveWorkerProtocol({ CTRL_WORKER_PROTOCOL: "nonsense" }), "pi-json")
+  assert.equal(resolveWorkerProtocol({}), "v1")
+  assert.equal(resolveWorkerProtocol({ CTRL_WORKER_PROTOCOL: "nonsense" }), "v1")
 
   const home = await scratchDir("ctrl-jobs-v1-default-")
   const cwd = await scratchDir("ctrl-jobs-v1-default-work-")
-  const runner = makeRunner(home, { piBin: fakePiJson })
-  assert.equal(runner.protocol, "pi-json")
+  const runner = makeRunner(home)
+  assert.equal(runner.protocol, "v1")
   const id = delegate(runner, cwd)
   const job = await waitForJob(home, id, (item) => item.exitedAt !== undefined, "the default job never finished")
 
-  assert.equal(job.protocol, "pi-json", "the default path is still the pi-json one")
+  assert.equal(job.protocol, "v1", "the default path is the v1 one")
+  assert.equal(job.state, "exited")
+  assert.equal(job.settleOutcome, "exited")
+  assert.match(String(job.settledAt), /^\d{4}-\d{2}-\d{2}T/u, "the v1 path records a settled frame")
+  const log = logOf(home, id)
+  assert.match(log, /args: -p 列出仓库顶层目录 --provider any-endpoint --model test-model --thinking max --mode json --session-dir/u)
+  assert.match(log, /^→ bash: ls$/mu)
+  assert.match(log, /^assistant: 顶层有 README\.md 和 src。$/mu)
+  assert.equal(runner.livePids().size, 0)
+})
+
+test("CTRL_WORKER_PROTOCOL=pi-json still runs the old path", async () => {
+  process.env.CTRL_WORKER_PROTOCOL = "pi-json"
+  assert.equal(resolveWorkerProtocol(), "pi-json")
+
+  const home = await scratchDir("ctrl-jobs-v1-override-")
+  const cwd = await scratchDir("ctrl-jobs-v1-override-work-")
+  const runner = makeRunner(home, { piBin: fakePiJson })
+  assert.equal(runner.protocol, "pi-json")
+  const id = delegate(runner, cwd)
+  const job = await waitForJob(home, id, (item) => item.exitedAt !== undefined, "the pi-json job never finished")
+
+  assert.equal(job.protocol, "pi-json", "the env override still lands on the old path")
   assert.equal(job.settledAt, undefined, "only the v1 path records a settled frame")
   assert.match(logOf(home, id), /args: -p 列出仓库顶层目录 --provider any-endpoint --model test-model --thinking max --mode json --session-dir/u)
   assert.equal(runner.livePids().size, 0)

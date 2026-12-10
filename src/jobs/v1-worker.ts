@@ -154,9 +154,16 @@ export class V1Job {
 export function settledPatch(
   frame: SettledFrame,
   usage: JobUsage | undefined,
-): { settledAt: string; settleOutcome: SettledOutcome; usage?: JobUsage } {
+): {
+  settledAt: string
+  settleOutcome: SettledOutcome
+  code: number | null
+  signal: string | null
+  usage?: JobUsage
+} {
   const settledAt = typeof frame.at === "string" && frame.at !== "" ? frame.at : new Date().toISOString()
-  return { settledAt, settleOutcome: frame.outcome, ...(usage === undefined ? {} : { usage }) }
+  const exit = settledExit(frame)
+  return { settledAt, settleOutcome: frame.outcome, code: exit.code, signal: exit.signal, ...(usage === undefined ? {} : { usage }) }
 }
 
 export function settledExit(frame: SettledFrame): { code: number | null; signal: string | null } {
