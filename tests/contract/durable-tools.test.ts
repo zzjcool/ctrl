@@ -1,0 +1,174 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, test } from "node:test"
+import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
+import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
+import type {
+  LlmClient,
+  LlmCompleteRequest,
+  LlmResponse,
+  ToolResult,
+  ToolSpec,
+} from "../../src/engine/types.ts"
+
+const FINAL = "the transcript shows the echo"
+
+const PROMPT_TAIL = "tail-marker: the focus block"
+
+const dirs: string[] = []
+
+after(async () => {
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+})
+
+function response(text: string, calls: { callId: string; name: string; args: Record<string, unknown> }[] = []): LlmResponse {
+  return {
+    text,
+    toolCalls: calls,
+    usage: { promptTokens: 11, completionTokens: 7, totalTokens: 18 },
+    finishReason: calls.length === 0 ? "stop" : "toolUse",
+  }
+}
+
+interface Scripted {
+  llm: LlmClient
+  requests: LlmCompleteRequest[]
+}
+
+function scriptedLlm(script: LlmResponse[]): Scripted {
+  const requests: LlmCompleteRequest[] = []
+  const next = (request: LlmCompleteRequest): LlmResponse => {
+    requests.push(request)
+    return script[requests.length - 1] ?? response("")
+  }
+  return {
+    requests,
+    llm: {
+      model: "fake-model",
+      async complete(request) {
+        return next(request)
+      },
+      async completeStream(request, onDelta) {
+        const answer = next(request)
+        if (answer.text !== "") onDelta(answer.text)
+        return answer
+      },
+    },
+  }
+}
+
+function toolSpec(name: string, overrides: Partial<ToolSpec> = {}): ToolSpec {
+  return {
+    name,
+    description: `${name} for the durable registry test`,
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    async execute(args: Record<string, unknown>): Promise<ToolResult> {
+      return { ok: true, output: `${name} saw ${String(args.text)}` }
+    },
+    ...overrides,
+  }
+}
+
+async function newHome(): Promise<string> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-durable-tools-"))
+  dirs.push(home)
+  return home
+}
+
+test("a model tool call runs once, lands in the transcript, and the run answers", async () => {
+  const home = await newHome()
+  let echoCalls = 0
+  let sideEffectCalls = 0
+  const echo = toolSpec("echo", {
+    async execute(args) {
+      echoCalls += 1
+      return { ok: true, output: `echoed ${String(args.text)}` }
+    },
+  })
+  const sideEffect = toolSpec("side_effect", {
+    async execute(args) {
+      sideEffectCalls += 1
+      return { ok: true, output: `wrote ${String(args.text)}` }
+    },
+  })
+  const hidden = toolSpec("hidden_probe", { hidden: true })
+  const registry = createCtrlRegistry({
+    tools: [echo, sideEffect, hidden],
+    sections: { profile: "profile block", agentsMd: "agents block", memory: "memory block" },
+  })
+  const scripted = scriptedLlm([response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]), response(FINAL)])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+    instructions: "answer in one line",
+  })
+
+  try {
+    const answer = await host.ask("please echo", { promptTail: PROMPT_TAIL })
+    assert.equal(answer.status, "done")
+    assert.equal(answer.answer, FINAL)
+    assert.equal(echoCalls, 1)
+    assert.equal(sideEffectCalls, 0)
+    assert.equal(scripted.requests.length, 2)
+    assert.ok(JSON.stringify(scripted.requests[0]?.messages).includes(PROMPT_TAIL))
+    assert.ok(JSON.stringify(scripted.requests[0]?.messages).includes("profile block"))
+    assert.ok(JSON.stringify(scripted.requests[0]?.messages).includes("answer in one line"))
+
+    const transcript = await host.entries()
+    const results = transcript.filter((entry) => entry.kind === "pi.tool-result")
+    assert.equal(results.length, 1)
+    assert.ok(entryText(results[0]!).includes("echoed hi"))
+    const assistants = transcript.filter((entry) => entry.kind === "pi.assistant")
+    assert.equal(entryText(assistants[assistants.length - 1]!), FINAL)
+  } finally {
+    await host.close()
+  }
+})
+
+test("only read-only tools replay safe, codemode is model-only, hidden tools never register", () => {
+  const safe = ["read", "grep", "find", "ls", "recall", "search_context", "focus_list", "tool_help"]
+  const unsafe = ["delegate", "self_edit", "apply_proposal", "ask_user", "preview"]
+  const registry = createCtrlRegistry({
+    tools: [
+      ...safe.map((name) => toolSpec(name)),
+      ...unsafe.map((name) => toolSpec(name)),
+      toolSpec("codemode"),
+      toolSpec("hidden_probe", { hidden: true }),
+      toolSpec("script_only", { exposure: "codemode" }),
+    ],
+  })
+
+  const installed = registry.snapshot().tools().map((entry) => entry.tool)
+  const named = new Map(installed.map((tool) => [tool.name, tool]))
+  for (const name of safe) assert.equal(named.get(name)?.replay, "safe", `${name} replays safe`)
+  for (const name of unsafe) {
+    assert.ok(named.has(name), `${name} is registered`)
+    assert.notEqual(named.get(name)?.replay, "safe", `${name} is not replay safe`)
+  }
+  assert.deepEqual(named.get("codemode")?.callers, ["model"])
+  assert.equal(named.has("hidden_probe"), false)
+  assert.equal(named.has("script_only"), false)
+  assert.deepEqual(named.get("read")?.parameters, {
+    type: "object",
+    properties: { text: { type: "string" } },
+    required: ["text"],
+    additionalProperties: false,
+  })
+  assert.deepEqual(
+    registry.snapshot().sections().map((entry) => entry.section.key),
+    ["ctrl-profile", "ctrl-agents-md", "ctrl-memory"],
+  )
+})
