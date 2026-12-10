@@ -1,16 +1,16 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
-import type { JsonObject } from "@earendil-works/pi-durable"
+import type { EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
 import { contextWindowForModel } from "../../settings/models.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
-import type { AgentRunResult, DurableAgentRunOptions, LlmUsage } from "../sdk-agent.ts"
+import type { AgentRunResult, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
 import type { MemoryEntry, RememberInput } from "../types.ts"
-import { DURABLE_USER_KIND, openDurableHost } from "./host.ts"
-import type { DurableEntryDraft, DurableHost } from "./host.ts"
+import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
+import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
 import { engineJsonFile, enginePaths } from "./paths.ts"
@@ -112,28 +112,13 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   try {
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
-    const state = readProjectionState(paths.projectionFile)
-    opts.onPhase?.("waiting")
-    const outcome = await host.run(opts.input, {
-      ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
-      promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
-    })
-    const entries = await host.entries()
-    const fresh = entries.filter((entry) => entry.id > state.durableSeq && importedSource(entry) === undefined)
+    const projector = projectorOf(host, home, sink)
+    const turn = await runTurn(host, opts, projector)
+    const fresh = turn.entries.filter((entry) => entry.id > projector.watermark && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
     const toolCalls = fresh.filter((entry) => entry.kind === TOOL_RESULT_KIND).length
-    const projection = projectEntries({
-      home,
-      entries,
-      state,
-      target: {
-        events: () => sink.events(),
-        append: (event) => sink.append!(event),
-        appendError: (input) => sink.appendError(input),
-      },
-    })
-    if (projection.appended > 0) opts.onLogAppend?.()
-    if (outcome.status !== "done") return failRun(opts, outcome.reason ?? "unknown", outcome.detail)
+    if (turn.appended > 0) opts.onLogAppend?.()
+    if (turn.outcome.status !== "done") return failRun(opts, turn.outcome.reason ?? "unknown", turn.outcome.detail)
     return {
       sessionId: opts.sessionId || opts.session.sessionId,
       reply,
@@ -146,6 +131,124 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     }
   } finally {
     await host.close()
+  }
+}
+
+interface Projection {
+  entries: EntryRecord[]
+  appended: number
+}
+
+interface Projector {
+  watermark: number
+  project(): Promise<Projection>
+}
+
+interface Turn {
+  outcome: DurableRunOutcome
+  entries: EntryRecord[]
+  appended: number
+}
+
+function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
+  let state = readProjectionState(enginePaths(home).projectionFile)
+  const watermark = state.durableSeq
+  return {
+    watermark,
+    async project() {
+      const entries = await host.entries()
+      const projection = projectEntries({
+        home,
+        entries,
+        state,
+        target: {
+          events: () => sink.events(),
+          append: (event) => sink.append!(event),
+          appendError: (input) => sink.appendError(input),
+        },
+      })
+      state = projection.state
+      return { entries, appended: projection.appended }
+    },
+  }
+}
+
+async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector: Projector): Promise<Turn> {
+  const interrupted = await interruptedTurn(host)
+  host.resume()
+  opts.onPhase?.("waiting")
+  const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
+  const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
+  if (interrupted !== undefined && !reuseInterrupted) {
+    const answered = await projector.project()
+    if (answered.appended > 0) opts.onLogAppend?.()
+  }
+  const outcome: DurableRunOutcome =
+    reuseInterrupted && recovered !== undefined
+      ? recovered
+      : await host.run(opts.input, {
+          ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
+          promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+        })
+  const projected = await projector.project()
+  return { outcome, entries: projected.entries, appended: projected.appended }
+}
+
+interface InterruptedTurn {
+  text: string
+  submissionId: SubmissionId
+}
+
+const RESUME_SETTLE_TIMEOUT_MS = 120_000
+
+async function interruptedTurn(host: DurableHost): Promise<InterruptedTurn | undefined> {
+  const pending = lastUnansweredInput(await host.entries())
+  if (pending === undefined) return undefined
+  const placed = (await host.inspect()).submissions.filter(
+    (record) => record.type === "input" && record.status === "placed" && record.entry === pending.id,
+  )
+  const record = placed[placed.length - 1]
+  if (record === undefined) return undefined
+  return { text: inputText(pending), submissionId: record.id }
+}
+
+function lastUnansweredInput(entries: readonly EntryRecord[]): EntryRecord | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry === undefined) continue
+    if (entry.kind === ASSISTANT_KIND) return undefined
+    if (entry.kind === DURABLE_USER_KIND || entry.kind === "pi.user") return entry
+  }
+  return undefined
+}
+
+function inputText(entry: EntryRecord): string {
+  const data = entry.data
+  if (data !== null && typeof data === "object" && !Array.isArray(data)) {
+    const text = (data as Record<string, unknown>).text
+    if (typeof text === "string") return text
+  }
+  return entryText(entry)
+}
+
+async function awaitInterrupted(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  interrupted: InterruptedTurn,
+): Promise<DurableRunOutcome | undefined> {
+  const submission = await host.submission(interrupted.submissionId)
+  if (submission === undefined) return undefined
+  const budget = AbortSignal.timeout(RESUME_SETTLE_TIMEOUT_MS)
+  const signal = opts.signal === undefined ? budget : AbortSignal.any([opts.signal, budget])
+  try {
+    return outcomeOf(await submission.wait(signal))
+  } catch (error) {
+    const detail = errorMessage(error)
+    throw new DurableEngineError(
+      opts.signal?.aborted === true
+        ? `durable resume aborted while waiting for the interrupted run: ${detail}`
+        : `durable resume gave up waiting for the interrupted run: ${detail}`,
+    )
   }
 }
 
