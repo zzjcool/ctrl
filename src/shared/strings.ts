@@ -13,10 +13,7 @@ export function clip(text: string, max = 500): string {
   return flat.length <= max ? flat : flat.slice(0, max)
 }
 
-export function oneLine(text: string, max: number = Number.POSITIVE_INFINITY): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length > max ? flat.slice(0, max) : flat
-}
+export { oneLine } from "../kernel/text.ts"
 
 function finiteNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value

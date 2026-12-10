@@ -39,6 +39,40 @@ export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusErrorCode, FocusEvi
 import { FOCUS_STATES, FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import {
+  FOCUS_DISPATCH_KINDS,
+  FOCUS_KINDS,
+  type BlockedEvaluation,
+  type FocusDispatchKind,
+  type FocusItem,
+  type FocusKind,
+  type ResolvedRef,
+} from "../kernel/focus/types.ts"
+export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
+export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
+import {
+  evaluateBlocked,
+  evidenceText,
+  hasAppliedEvidence,
+  isSettledFocusState,
+  isTerminalFocusState,
+} from "../kernel/focus/rules.ts"
+export type { SettledFocusState, TerminalFocusState } from "../kernel/focus/rules.ts"
+export {
+  AGENT_OWNED_FOCUS_STATES,
+  PUMPABLE_FOCUS_STATES,
+  SCHEDULABLE_FOCUS_STATES,
+  SETTLED_FOCUS_STATES,
+  TERMINAL_FOCUS_STATES,
+  evaluateBlocked,
+  evidenceText,
+  hasAppliedEvidence,
+  isAgentOwnedFocusState,
+  isPumpableFocusState,
+  isSchedulableFocusState,
+  isSettledFocusState,
+  isTerminalFocusState,
+} from "../kernel/focus/rules.ts"
+import {
   focusProgressChanges,
   focusProgressFields,
   focusProgressSuffix,
@@ -47,18 +81,6 @@ import {
 } from "./focus-progress.ts"
 
 export const DEFAULT_FOCUS_STATE: FocusState = "open"
-
-export const TERMINAL_FOCUS_STATES = ["done", "dropped", "review"] as const
-export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
-
-export const SETTLED_FOCUS_STATES = ["done", "dropped"] as const
-export type SettledFocusState = (typeof SETTLED_FOCUS_STATES)[number]
-
-export const SCHEDULABLE_FOCUS_STATES = ["open", "doing"] as const
-
-export const PUMPABLE_FOCUS_STATES = ["open", "review"] as const
-
-export const AGENT_OWNED_FOCUS_STATES = ["doing"] as const
 
 export const FOCUS_ORDER: Record<FocusState, number> = {
   doing: 0,
@@ -88,15 +110,9 @@ export const WAITING_QUESTION_MAX = 60
 
 export const BLOCKED_WHY_LINE_MAX = 40
 
-export const FOCUS_DISPATCH_KINDS = ["delegate", "self-edit"] as const
-export type FocusDispatchKind = (typeof FOCUS_DISPATCH_KINDS)[number]
-
 export function isFocusDispatchKind(value: unknown): value is FocusDispatchKind {
   return typeof value === "string" && (FOCUS_DISPATCH_KINDS as readonly string[]).includes(value)
 }
-
-export const FOCUS_KINDS = ["goal", "task", "decision"] as const
-export type FocusKind = (typeof FOCUS_KINDS)[number]
 
 export function isFocusKind(value: unknown): value is FocusKind {
   return typeof value === "string" && (FOCUS_KINDS as readonly string[]).includes(value)
@@ -155,13 +171,6 @@ export const FOCUS_REQUIREMENTS: Record<FocusState, FocusRequiredField[]> = {
   review: [],
   done: ["evidence"],
   dropped: ["reason"],
-}
-
-export interface ResolvedRef {
-  kind: BlockedRef["kind"]
-  id: string
-  met: boolean
-  detail: string
 }
 
 export type JobRefOutcome =
@@ -255,11 +264,6 @@ function blockedTicketWhy(input: {
   return blockedWhyNote(source, input.refs, input.now.getTime())
 }
 
-export interface BlockedEvaluation {
-  ready: boolean
-  blockedBy: ResolvedRef[]
-}
-
 export interface RefContext {
   db: DatabaseSync
   agentHome?: string
@@ -272,38 +276,6 @@ export const MAX_FOCUS_CYCLE_DEPTH = 64
 export const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
 
 export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
-
-export interface FocusItem extends FocusProgress {
-  id: string
-  text: string
-  title?: string
-  state: FocusState
-  updatedAt: string
-  evidence?: FocusEvidence[]
-
-  parent?: string
-
-  key?: string
-
-  parentProposalId?: string
-
-  seq?: number
-
-  source?: string
-  accept?: string
-  why?: string
-  reason?: string
-
-  blockedBy?: BlockedRef[]
-
-  dispatchKind?: FocusDispatchKind
-
-  kind?: FocusKind
-
-  schedule?: string
-
-  repo?: string
-}
 
 export interface ListFocusOptions {
   includeDone?: boolean
@@ -620,26 +592,6 @@ export function backfillDispatchTickets(input: {
 
 export function isFocusState(value: unknown): value is FocusState {
   return typeof value === "string" && (FOCUS_STATES as readonly string[]).includes(value)
-}
-
-export function isTerminalFocusState(value: unknown): value is TerminalFocusState {
-  return typeof value === "string" && (TERMINAL_FOCUS_STATES as readonly string[]).includes(value)
-}
-
-export function isSettledFocusState(value: unknown): value is SettledFocusState {
-  return typeof value === "string" && (SETTLED_FOCUS_STATES as readonly string[]).includes(value)
-}
-
-export function isSchedulableFocusState(state: FocusState): boolean {
-  return (SCHEDULABLE_FOCUS_STATES as readonly string[]).includes(state)
-}
-
-export function isPumpableFocusState(state: FocusState): boolean {
-  return (PUMPABLE_FOCUS_STATES as readonly string[]).includes(state)
-}
-
-export function isAgentOwnedFocusState(state: FocusState): boolean {
-  return (AGENT_OWNED_FOCUS_STATES as readonly string[]).includes(state)
 }
 
 export function normalizeFocusText(text: string): string {
@@ -1132,12 +1084,6 @@ function writeReconciledTicket(
     systemReason: `ticket reconciled to ${next.state}`,
   })
   return true
-}
-
-export function evaluateBlocked(item: FocusItem, refs: ResolvedRef[]): BlockedEvaluation {
-  const declared = item.blockedBy ?? []
-  const short = declared.length > refs.length
-  return { ready: !short && refs.every((ref) => ref.met), blockedBy: refs }
 }
 
 export function resolveBlocked(source: RefSource, item: FocusItem, now: number = Date.now()): BlockedEvaluation {
@@ -1793,15 +1739,6 @@ function normalizeEvidence(values: unknown[]): FocusEvidence[] {
 export function evidenceKey(entry: FocusEvidence): string {
   return typeof entry === "string" ? `text:${entry}` : `${entry.kind}:${entry.id}`
 }
-
-export function evidenceText(entry: FocusEvidence): string {
-  return typeof entry === "string" ? entry : `${entry.kind} ${entry.id}`
-}
-
-export function hasAppliedEvidence(item: FocusItem): boolean {
-  return (item.evidence ?? []).some((entry) => evidenceText(entry).startsWith("applied:"))
-}
-
 
 function inputDispatchKind(input: UpsertFocusInput): string | null {
   return isFocusDispatchKind(input.dispatchKind) ? input.dispatchKind : null

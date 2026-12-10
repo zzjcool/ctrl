@@ -1,14 +1,15 @@
 import { fileURLToPath } from "node:url"
 import { EVIDENCE_TASK_LINE } from "../jobs/evidence.ts"
+import { SCHEDULER_UNLOCK_LINES } from "../kernel/schedule/lines.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { focusPlanLines } from "../memory/focus-progress.ts"
 import { oneLine } from "../shared/strings.ts"
 import { COMMIT_PROOF_LETTER, COMMIT_PROOF_PATTERN, commitInMain } from "./focus-outcome.ts"
 import { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
 
-export const SCHEDULER_WORKER_PREFIX = "自动派单：focus"
+export { SCHEDULER_UNLOCK_LINES } from "../kernel/schedule/lines.ts"
 
-export const SCHEDULER_UNLOCK_LINES = 3
+export const SCHEDULER_WORKER_PREFIX = "自动派单：focus"
 
 export const SCHEDULER_REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url))
 

@@ -1,13 +1,4 @@
 import { delegateWorkKind } from "../jobs/write-guard.ts"
-import {
-  evaluateBlocked,
-  hasAppliedEvidence,
-  isAgentOwnedFocusState,
-  isPumpableFocusState,
-  isSchedulableFocusState,
-  isSettledFocusState,
-  isTerminalFocusState,
-} from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
@@ -17,7 +8,53 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 import { createFocusResumer, type SchedulerResumeDeps } from "./focus-resume.ts"
-import { SCHEDULER_UNLOCK_LINES, schedulerWorkerTask } from "./scheduler-task.ts"
+import { schedulerWorkerTask } from "./scheduler-task.ts"
+import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
+import {
+  SCHEDULER_ATTEMPT_PREFIX,
+  SCHEDULER_DISPATCH_PREFIX,
+  SCHEDULER_FAILURE_PREFIX,
+  schedulerAttemptKey,
+  schedulerDay,
+  schedulerDispatchKey,
+  schedulerExhaustedNote,
+  schedulerExhaustedWhy,
+  schedulerFailureKey,
+} from "../kernel/schedule/keys.ts"
+import {
+  SCHEDULER_PREFIX,
+  SCHEDULER_SKIP_JOB_LINE,
+  SCHEDULER_SKIP_LINE,
+  SCHEDULER_TIDY_PREFIX,
+  schedulerIdleLine,
+  schedulerMessage,
+  schedulerSkipLine,
+  schedulerTidyMessage,
+} from "../kernel/schedule/lines.ts"
+import {
+  SCHEDULER_TICK_SOURCES,
+  type SchedulerBudgetState,
+  type SchedulerDispatchPath,
+  type SchedulerHeldReason,
+  type SchedulerPumpReason,
+  type SchedulerTickSource,
+} from "../kernel/focus/types.ts"
+import {
+  agentOwnedState,
+  candidateItems,
+  dispatchableToday,
+  earliestSignalDue,
+  goalsHeldByChildren,
+  parentOf,
+  pickNext,
+  pumpableState,
+  rankCandidates,
+  schedulableState,
+  schedulerReadiness,
+  schedulerReasons,
+  unlockedBy,
+} from "../kernel/schedule/readiness.ts"
+import { errorMessage } from "../shared/strings.ts"
 
 export { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
 export {
@@ -29,7 +66,6 @@ export {
   focusOutcomeTaskLines,
   schedulerWorkerTask,
 } from "./scheduler-task.ts"
-import { errorMessage, oneLine } from "../shared/strings.ts"
 
 export {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
@@ -39,21 +75,46 @@ export {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 
+export type { SchedulerBudgetState, SchedulerDispatchPath, SchedulerHeldReason, SchedulerPumpReason, SchedulerTickSource }
 export type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
-export const SCHEDULER_PREFIX = "[ctrl] 下一步："
-
-export const SCHEDULER_ATTEMPT_PREFIX = "sched"
+export {
+  SCHEDULER_ATTEMPT_PREFIX,
+  SCHEDULER_BUDGET_SPENT_REASON,
+  SCHEDULER_DISPATCH_PREFIX,
+  SCHEDULER_FAILURE_PREFIX,
+  SCHEDULER_PREFIX,
+  SCHEDULER_SKIP_JOB_LINE,
+  SCHEDULER_SKIP_LINE,
+  SCHEDULER_TICK_SOURCES,
+  SCHEDULER_TIDY_PREFIX,
+  agentOwnedState,
+  dispatchableToday,
+  earliestSignalDue,
+  goalsHeldByChildren,
+  parentOf,
+  pickNext,
+  pumpableState,
+  schedulableState,
+  schedulerAttemptKey,
+  schedulerBudgetState,
+  schedulerDay,
+  schedulerDispatchKey,
+  schedulerExhaustedNote,
+  schedulerExhaustedWhy,
+  schedulerFailureKey,
+  schedulerIdleLine,
+  schedulerMessage,
+  schedulerReadiness,
+  schedulerReasons,
+  schedulerSkipLine,
+  schedulerTidyMessage,
+  unlockedBy,
+}
 
 export const DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES = 2
 
 export const SCHEDULER_PUMP_PREFIX = "[ctrl] 槽位空了："
-
-export const SCHEDULER_TIDY_PREFIX = "[ctrl] 没有可派出的 focus："
-
-export const SCHEDULER_DISPATCH_PREFIX = "schedwork"
-
-export const SCHEDULER_FAILURE_PREFIX = "schedfail"
 
 export const DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY = 12
 
@@ -61,21 +122,11 @@ export const SCHEDULER_PUMP_CLAIM_MS = 1_800_000
 
 export const SCHEDULER_SKIP_LOG_MS = 600_000
 
-export const SCHEDULER_SKIP_LINE = "scheduler skipped: turn or job running"
-
-export const SCHEDULER_SKIP_JOB_LINE = "scheduler skipped: job running"
-
-export const SCHEDULER_TICK_SOURCES = ["turn", "job", "focus", "proposal", "ticker"] as const
-
-export const SCHEDULER_BUDGET_SPENT_REASON = "daily token budget is spent"
-
 export const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
 
 export const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budget is available"
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
-
-export type SchedulerTickSource = (typeof SCHEDULER_TICK_SOURCES)[number]
 
 export interface SchedulerTickCounts {
   turn: number
@@ -84,8 +135,6 @@ export interface SchedulerTickCounts {
   proposal: number
   ticker: number
 }
-
-export type SchedulerDispatchPath = "delegate" | "self-edit"
 
 export type SchedulerDispatch = (
   focusId: string,
@@ -135,7 +184,6 @@ export interface SchedulerStats {
   lastDispatchAt: number | null
 }
 
-export type SchedulerHeldReason = "turnRunning" | "jobRunning"
 export type SchedulerSkipReason = SchedulerHeldReason | "overBudget" | "cooldown" | "other"
 
 export interface SchedulerSkipCounts {
@@ -145,19 +193,6 @@ export interface SchedulerSkipCounts {
   cooldown: number
   other: number
 }
-
-export type SchedulerPumpReason =
-  | "no-ready"
-  | "agent-in-progress"
-  | "turn-running"
-  | "already-pumping"
-  | "cooldown"
-  | "wake-cap"
-  | "no-slot"
-  | "no-worker"
-  | "dispatch-failed"
-  | "all-exhausted"
-  | "backed-off"
 
 export const FOCUS_NOT_DISPATCHABLE_REASONS = [
   "agent-in-progress",
@@ -211,14 +246,6 @@ export interface SchedulerActivity {
   pump: SchedulerPumpState
 }
 
-export interface SchedulerBudgetState {
-  paused: boolean
-  reason: string | null
-  todayTokens: number
-  todayBillableTokens: number
-  budget: number
-}
-
 export interface Scheduler {
   notify(source: SchedulerSource): void
   tick(): boolean
@@ -227,55 +254,6 @@ export interface Scheduler {
   budget(): SchedulerBudgetState
   activity(): SchedulerActivity
   dispatchability(): Map<string, FocusDispatchability>
-}
-
-export function schedulerSkipLine(reason: SchedulerHeldReason, source: SchedulerTickSource): string {
-  const line = reason === "turnRunning" ? SCHEDULER_SKIP_LINE : SCHEDULER_SKIP_JOB_LINE
-  return `${line} (from ${source})`
-}
-
-export function schedulerBudgetState(
-  todayTokens: number,
-  todayBillableTokens: number,
-  budget: number,
-): SchedulerBudgetState {
-  const used = Math.max(0, Math.trunc(todayBillableTokens))
-  const limit = Math.max(0, Math.trunc(budget))
-  const paused = limit > 0 && used >= limit
-  return {
-    paused,
-    reason: paused ? SCHEDULER_BUDGET_SPENT_REASON : null,
-    todayTokens: Math.max(0, Math.trunc(todayTokens)),
-    todayBillableTokens: used,
-    budget: limit,
-  }
-}
-
-export function schedulerDay(at: number): string {
-  const when = new Date(at)
-  const month = String(when.getMonth() + 1).padStart(2, "0")
-  const day = String(when.getDate()).padStart(2, "0")
-  return `${when.getFullYear()}-${month}-${day}`
-}
-
-export function schedulerAttemptKey(focusId: string, day: string): string {
-  return `${SCHEDULER_ATTEMPT_PREFIX}:${focusId}:${day}`
-}
-
-export function schedulerExhaustedWhy(maxAttempts: number): string {
-  return `今日自动调度 ${maxAttempts} 次未完成，明天自动重试`
-}
-
-export function schedulerFailureKey(focusId: string, day: string): string {
-  return `${SCHEDULER_FAILURE_PREFIX}:${focusId}:${day}`
-}
-
-export function schedulerDispatchKey(focusId: string, day: string): string {
-  return `${SCHEDULER_DISPATCH_PREFIX}:${focusId}:${day}`
-}
-
-export function schedulerExhaustedNote(text: string): boolean {
-  return /^今日自动调度 \d+ 次未完成，明天自动重试$/u.test(text.trim())
 }
 
 export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
@@ -292,189 +270,6 @@ export function schedulerPumpMessage(
   const free = Math.max(0, Math.trunc(slots.max) - Math.trunc(slots.running))
   const head = `${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 ${free}/${Math.max(0, Math.trunc(slots.max))}，worker 起不来，这一条由你自己推进。`
   return [head, "", schedulerWorkerTask(item, unlocked, parent)].join("\n")
-}
-
-export function schedulerTidyMessage(reason: SchedulerPumpReason, ready: number): string {
-  const head = `${SCHEDULER_TIDY_PREFIX}${reason}（${idleCount(ready)} 条 ready），这一轮的 focus 都派不出去。`
-  return [
-    head,
-    "",
-    "自动派单要么今天把这批 focus 的次数用完了，要么它们连续失败正在退避；再等下去 focus 也不会自己动。",
-    "这一轮请你整理 focus 面板，让下一轮有东西可派：",
-    "- 确实已经做完的，用 focus_set 把 state 设为 done，并把核实到的证据写进 evidence；",
-    "- 还差一点的，用 focus_set 写清楚差什么，state 保持 open；",
-    "- 做不了的，用 focus_set 设成 dropped 并写 reason；",
-    "- 确实还有活要干，就用 focus_set 补一条能直接上手的 open 项。",
-    "该自己定的直接定，遇到只有用户能定的岔路就用 ask_user 挂起来等用户判断；处理完就结束这一轮。",
-  ].join("\n")
-}
-
-export function schedulableState(state: FocusItem["state"]): boolean {
-  return isSchedulableFocusState(state)
-}
-
-export function agentOwnedState(state: FocusItem["state"]): boolean {
-  return isAgentOwnedFocusState(state)
-}
-
-export function pumpableState(state: FocusItem["state"]): boolean {
-  return isPumpableFocusState(state)
-}
-
-export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
-  return items.filter(
-    (item) =>
-      item.id !== id &&
-      !isTerminal(item.state) &&
-      (item.blockedBy ?? []).some((ref) => ref.kind === "focus" && ref.id === id),
-  )
-}
-
-export interface SchedulerReadiness {
-  ready: FocusItem[]
-  waiting: FocusItem[]
-}
-
-function candidateItems(
-  items: FocusItem[],
-  resolve: (ref: BlockedRef) => ResolvedRef,
-  open: (state: FocusItem["state"]) => boolean,
-): FocusItem[] {
-  const held = goalsHeldByChildren(items)
-  return items.filter(
-    (item) => open(item.state) && item.kind !== "decision" && !held.has(item.id) && isReady(item, resolve) && !hasAppliedEvidence(item),
-  )
-}
-
-export function goalsHeldByChildren(items: FocusItem[]): Set<string> {
-  const children = new Map<string, FocusItem[]>()
-  for (const item of items) {
-    const parent = item.parent
-    if (parent === undefined) continue
-    const bucket = children.get(parent)
-    if (bucket === undefined) children.set(parent, [item])
-    else bucket.push(item)
-  }
-  const held = new Set<string>()
-  for (const item of items) {
-    if (item.kind !== "goal") continue
-    const kids = children.get(item.id)
-    if (kids === undefined || kids.length === 0) continue
-    if (kids.some((kid) => !isSettledFocusState(kid.state))) held.add(item.id)
-  }
-  return held
-}
-
-export function parentOf(items: FocusItem[], item: FocusItem): FocusItem | undefined {
-  const parent = item.parent
-  if (parent === undefined) return undefined
-  return items.find((entry) => entry.id === parent)
-}
-
-export function earliestSignalDue(items: FocusItem[], now: number = Date.now()): number | null {
-  let due: number | null = null
-  for (const item of items) {
-    if (isTerminalFocusState(item.state)) continue
-    for (const ref of item.blockedBy ?? []) {
-      if (ref.kind !== "signal") continue
-      const at = Date.parse(ref.until)
-      if (!Number.isFinite(at) || at <= now) continue
-      if (due === null || at < due) due = at
-    }
-  }
-  return due
-}
-
-export function schedulerReadiness(
-  items: FocusItem[],
-  resolve: (ref: BlockedRef) => ResolvedRef,
-): SchedulerReadiness {
-  const ready = candidateItems(items, resolve, schedulableState)
-  const readyIds = new Set(ready.map((item) => item.id))
-  const waiting = items.filter((item) => !isTerminal(item.state) && !readyIds.has(item.id))
-  return { ready, waiting }
-}
-
-export function pickNext(
-  items: FocusItem[],
-  resolve: (ref: BlockedRef) => ResolvedRef,
-  attemptsOf: (id: string) => number,
-  maxAttempts: number,
-  blocked?: (id: string) => boolean,
-): FocusItem | undefined {
-  const candidates = rankReady(items, resolve, attemptsOf).filter(
-    (candidate) => candidate.attempts < maxAttempts && blocked?.(candidate.item.id) !== true,
-  )
-  return candidates[0]?.item
-}
-
-function rankReady(
-  items: FocusItem[],
-  resolve: (ref: BlockedRef) => ResolvedRef,
-  attemptsOf: (id: string) => number,
-): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  return rankCandidates(candidateItems(items, resolve, schedulableState), items, attemptsOf)
-}
-
-function rankCandidates(
-  ready: FocusItem[],
-  items: FocusItem[],
-  attemptsOf: (id: string) => number,
-): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  const candidates = ready.map((item) => ({
-    item,
-    unlocks: unlockedBy(items, item.id).length,
-    attempts: attemptsOf(item.id),
-  }))
-  candidates.sort((a, b) => {
-    if (a.unlocks !== b.unlocks) return b.unlocks - a.unlocks
-    const doing = Number(b.item.state === "doing") - Number(a.item.state === "doing")
-    if (doing !== 0) return doing
-    const updated = a.item.updatedAt.localeCompare(b.item.updatedAt)
-    if (updated !== 0) return updated
-    return a.item.id.localeCompare(b.item.id)
-  })
-  return candidates
-}
-
-export function schedulerReasons(refs: ResolvedRef[]): string[] {
-  if (refs.length === 0) return ["没有依赖"]
-  if (refs.some((ref) => !ref.met)) return []
-  return [`依赖刚满足：${refs.map(refPhrase).join("，")}`]
-}
-
-export function schedulerMessage(item: FocusItem, unlocked: FocusItem[], reasons: string[]): string {
-  const lines = [`${SCHEDULER_PREFIX}${oneLine(item.text)}`]
-  const reason = reasons.length === 0 ? "依赖已满足" : reasons.join("，")
-  lines.push("", `为什么现在能做：${reason}`)
-  if (unlocked.length > 0) {
-    const texts = unlocked.slice(0, SCHEDULER_UNLOCK_LINES).map((entry) => oneLine(entry.text))
-    lines.push("", `做完能解锁：${texts.join("、")}`)
-  }
-  return lines.join("\n")
-}
-
-export function dispatchableToday(
-  ready: FocusItem[],
-  attemptsOf: (id: string) => number,
-  maxAttemptsPerDay: number,
-  blocked?: (id: string) => boolean,
-): number {
-  return ready.filter((item) => attemptsOf(item.id) < maxAttemptsPerDay && blocked?.(item.id) !== true).length
-}
-
-export function schedulerIdleLine(
-  ready: number,
-  waiting: number,
-  top: { kind: string; count: number } | undefined,
-  dispatchable?: number,
-): string {
-  const suffix = top === undefined ? "" : ` (top: ${top.kind} × ${top.count})`
-  const readyText =
-    dispatchable === undefined
-      ? `${idleCount(ready)} ready`
-      : `${idleCount(ready)} ready (${idleCount(dispatchable)} dispatchable today)`
-  return `scheduler idle — ${readyText}, ${idleCount(waiting)} waiting${suffix}`
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
@@ -1266,11 +1061,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   }
 }
 
-function isReady(item: FocusItem, resolve: (ref: BlockedRef) => ResolvedRef): boolean {
-  const refs = (item.blockedBy ?? []).map((ref) => resolve(ref))
-  return evaluateBlocked(item, refs).ready
-}
-
 function logIdle(
   deps: SchedulerDeps,
   gate: SchedulerLogGate,
@@ -1291,10 +1081,6 @@ function logIdle(
   const line = schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts), dispatchable)
   if (!logStateChange(gate, SCHEDULER_LOG_IDLE, line)) return
   deps.log(line)
-}
-
-function idleCount(value: number): number {
-  return Math.max(0, Math.trunc(value))
 }
 
 const SCHEDULER_LOG_SKIP = "skip"
@@ -1332,18 +1118,6 @@ function topKind(counts: Map<string, number>): { kind: string; count: number } |
     if (best === undefined || count > best.count) best = { kind, count }
   }
   return best
-}
-
-function refPhrase(ref: ResolvedRef): string {
-  if (ref.kind === "job") return `job ${ref.id} exited`
-  if (ref.kind === "proposal") return `proposal ${ref.id} applied`
-  if (ref.kind === "focus") return `focus ${ref.id} done`
-  if (ref.kind === "signal") return `signal ${ref.id} due`
-  return `user ${ref.id}`
-}
-
-function isTerminal(state: FocusItem["state"]): boolean {
-  return isTerminalFocusState(state)
 }
 
 function optionValue(value: number | (() => number) | undefined, fallback: number): number {

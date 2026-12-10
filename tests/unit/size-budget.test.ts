@@ -30,7 +30,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/memory/focus.ts", 1900],
   ["tests/contract/api.test.ts", 1422],
   ["src/server/server.ts", 1519],
-  ["src/server/scheduler.ts", 1396],
+  ["src/server/scheduler.ts", 1129],
   ["tests/e2e/agent.test.ts", 1303],
   ["tests/unit/scheduler-pump.test.ts", 1352],
   ["tests/unit/design-guard.test.ts", 1335],
@@ -95,7 +95,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 28333
+export const GRANDFATHERED_FILE_TOTAL = 28066
 export const GRANDFATHERED_FUNCTION_ENTRIES = 48
 export const GRANDFATHERED_FUNCTION_TOTAL = 7152
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])

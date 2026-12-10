@@ -3,9 +3,11 @@ import { existsSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { CONDITION_CHECKS } from "../kernel/focus/types.ts"
+import type { ConditionCheck } from "../kernel/focus/types.ts"
 
-export const CONDITION_CHECKS = ["signal", "file", "http", "command"] as const
-export type ConditionCheck = (typeof CONDITION_CHECKS)[number]
+export { CONDITION_CHECKS } from "../kernel/focus/types.ts"
+export type { ConditionCheck } from "../kernel/focus/types.ts"
 
 export interface ConditionRef {
   kind: "condition"
