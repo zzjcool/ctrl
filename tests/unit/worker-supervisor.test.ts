@@ -28,6 +28,7 @@ const FAKE_PI_SOURCE = [
   'import { appendFileSync, readFileSync } from "node:fs"',
   'const mode = process.argv[2] ?? ""',
   'const arg = process.argv[3] ?? ""',
+  'const arg2 = process.argv[4] ?? ""',
   'const line = (text) => process.stdout.write(text + "\\n")',
   'const update = (type, delta) =>',
   '  JSON.stringify({ type: "message_update", assistantMessageEvent: { type, delta } })',
@@ -48,6 +49,12 @@ const FAKE_PI_SOURCE = [
   '  process.stdin.setEncoding("utf8")',
   '  process.stdin.on("data", (chunk) => { seen += chunk })',
   '  process.stdin.on("end", () => { line(update("text_delta", "eof:" + seen)); process.exitCode = 0 })',
+  '} else if (mode === "tree") {',
+  '  const { spawn } = await import("node:child_process")',
+  '  spawn(process.execPath, ["-e", "process.on(\'SIGTERM\',()=>{require(\'node:fs\').appendFileSync(process.env.GRAND_MARK,\'grand\\\\n\');process.exit(0)});setInterval(()=>{},50)"], { stdio: "ignore", env: { ...process.env, GRAND_MARK: arg2 } })',
+  '  process.on("SIGTERM", () => appendFileSync(arg, "parent\\\\n"))',
+  '  setTimeout(() => line(JSON.stringify({ type: "session", version: 3, id: "pi-tree", cwd: "/tmp" })), 400)',
+  '  setInterval(() => undefined, 50)',
   '} else if (mode === "quiet") {',
   '  process.on("SIGTERM", () => appendFileSync(arg, "SIGTERM\\n"))',
   '  process.on("SIGINT", () => {',
@@ -304,9 +311,23 @@ test("cancel sends SIGTERM and escalates to SIGKILL after the grace window", asy
 
   assert.match(markerText(marker), /SIGTERM/)
   const settled = h.settled()[0] as SettledFrame
-  assert.equal(settled.outcome, "failed")
+  assert.equal(settled.outcome, "cancelled")
   assert.equal(settled.code, null)
   assert.equal(settled.reason, "SIGKILL")
+})
+
+test("cancel signals the whole process group, not just the leader", async () => {
+  const parent = path.join(scratchDir, `tree-parent-${Date.now()}.txt`)
+  const grand = path.join(scratchDir, `tree-grand-${Date.now()}.txt`)
+  const h = harness(piSpec("tree", parent, grand), { jobId: "job-tree", killGraceMs: 500 })
+  await waitFor(() => h.events().some((frame) => frame.kind === "session"))
+  h.handle.control(controlFrame("cancel"))
+  await waitFor(() => h.settled().length === 1)
+  await h.handle.close()
+  await waitFor(() => markerText(grand) !== "")
+  assert.match(markerText(parent), /parent/)
+  assert.match(markerText(grand), /grand/)
+  assert.equal((h.settled()[0] as SettledFrame).outcome, "cancelled")
 })
 
 test("interrupt sends SIGINT and lets a cooperative worker exit cleanly", async () => {

@@ -34,6 +34,15 @@ export function startWorker(spec: WorkerSpawnSpec, options: WorkerSupervisorOpti
   return new WorkerSupervisor(spec, options)
 }
 
+function settledOutcome(
+  code: number | null,
+  signal: NodeJS.Signals | null,
+  stopRequested: boolean,
+): SettledFrame["outcome"] {
+  if (signal !== null) return stopRequested ? "cancelled" : "killed"
+  return code === 0 ? "exited" : "failed"
+}
+
 class WorkerSupervisor implements WorkerHandle {
   readonly jobId: string
   readonly pid: number | undefined
@@ -56,6 +65,7 @@ class WorkerSupervisor implements WorkerHandle {
   private seq = 0
   private lastAt = Date.now()
   private settledSent = false
+  private stopRequested = false
   private exited = false
   private heartbeatTimer: NodeJS.Timeout | undefined
   private killTimer: NodeJS.Timeout | undefined
@@ -121,6 +131,7 @@ class WorkerSupervisor implements WorkerHandle {
       this.emitEvent("heartbeat", {})
       return
     }
+    this.stopRequested = true
     if (frame.action === "interrupt") {
       this.signal("SIGINT")
       return
@@ -138,6 +149,7 @@ class WorkerSupervisor implements WorkerHandle {
 
   async close(): Promise<void> {
     if (!this.exited) {
+      this.stopRequested = true
       this.signal("SIGTERM")
       this.scheduleKill()
     }
@@ -223,7 +235,7 @@ class WorkerSupervisor implements WorkerHandle {
         v: WORKER_PROTOCOL_VERSION,
         type: "settled",
         jobId: this.jobId,
-        outcome: code === 0 ? "exited" : "failed",
+        outcome: settledOutcome(code, signal, this.stopRequested),
         code: code ?? null,
         ...(signal === null ? {} : { reason: signal }),
         ...(this.session === undefined ? {} : { session: this.session }),
@@ -274,6 +286,12 @@ class WorkerSupervisor implements WorkerHandle {
     if (this.exited) return
     const pid = this.pid
     if (pid === undefined || pid <= 0) return
+    try {
+      process.kill(-pid, name)
+      return
+    } catch {
+
+    }
     try {
       process.kill(pid, name)
     } catch {
