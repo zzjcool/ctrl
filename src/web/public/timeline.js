@@ -1,6 +1,6 @@
 import { api, toast, messageOf } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
-import { TAIL } from "./constants.js"
+import { NEAR_TOP_PX, TAIL } from "./constants.js"
 import { state, els } from "./store.js"
 import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, updateJumpPill } from "./scroll.js"
 import { el, setBusy } from "./web-utils.js"
@@ -286,13 +286,37 @@ export function prependEvents(events) {
 }
 
 export function updateLoadEarlier() {
+  const nearTop = nearTimelineTop()
+  const busy = state.loadingEarlier === true
   const more = state.loaded && state.oldest !== null && state.oldest > 0 && !state.exhausted
   const done = state.loaded && state.exhausted === true
-  els.loadWrap.hidden = !more && !done
-  els.loadBtn.hidden = done
-  if (els.loadEnd) els.loadEnd.hidden = !done
+  const showMore = busy || (more && nearTop)
+  const showEnd = done && !busy && nearTop
+  els.loadWrap.hidden = !showMore && !showEnd
+  els.loadBtn.hidden = showEnd
+  if (els.loadEnd) els.loadEnd.hidden = !showEnd
   setBusy(els.loadBtn, state.loadingEarlier)
   els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
+}
+
+function nearTimelineTop() {
+  const box = els.timeline
+  if (!box) return false
+  return box.scrollTop <= NEAR_TOP_PX
+}
+
+let loadEarlierFrame = 0
+
+function scheduleLoadEarlier() {
+  if (loadEarlierFrame) return
+  loadEarlierFrame = window.requestAnimationFrame(() => {
+    loadEarlierFrame = 0
+    updateLoadEarlier()
+  })
+}
+
+function watchLoadEarlier() {
+  els.timeline.addEventListener("scroll", scheduleLoadEarlier, { passive: true })
 }
 
 export function trimTimeline(limit = TIMELINE_WINDOW) {
@@ -323,4 +347,5 @@ const nothing = () => {}
 
 export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing, clearProblem: c = nothing, revealStatus: r = nothing }) {
   updateHead = h; showProblem = p; clearProblem = c; revealTimelineStatus = r
+  watchLoadEarlier()
 }
