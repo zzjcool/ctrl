@@ -19,7 +19,6 @@ import {
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
 import { collectDiagnostics, isInfraWorktree } from "../../src/server/diagnostics.ts"
-import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
 import { git, gitWorktreeList, hardenedGitArgs, runCommand } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
@@ -375,52 +374,6 @@ test("threshold evaluation flags the metrics that left their bands", async () =>
   }
 })
 
-test("the merge audit alarm watches the self-edit window and ignores the legacy gap", async () => {
-  const db = openMemoryDb(":memory:")
-  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-merge-audit-"))
-  try {
-    seedAll(db)
-    const snapshot = await collectDiagnostics({ db, agentHome: home, repoRoot: home, baseBranch: "main", now: NOW })
-    const withWindow = (unaudited: number): DiagnosticsSnapshot => ({
-      ...snapshot,
-      mergeAudit: {
-        ok: true,
-        totalMerges: 269,
-        audited: 67,
-        unaudited: 202,
-        coverageRatio: 0.249,
-        recentWindow: { n: 20, audited: 18, coverageRatio: 0.9 },
-        selfEditMerges: 233,
-        selfEditAudited: 51,
-        selfEditUnaudited: 182,
-        selfEditWindow: {
-          n: 20,
-          audited: 20 - unaudited,
-          unaudited,
-          coverageRatio: (20 - unaudited) / 20,
-        },
-        liveBranches: { merged_no_audit: 72, empty: 20, unmerged: 16 },
-      },
-    })
-    const legacy = evaluateDiagnosticsThresholds(withWindow(0), DEFAULT_DIAGNOSTICS_THRESHOLDS)
-    assert.deepEqual(
-      legacy.breaches.filter((breach) => breach.metric.startsWith("mergeAudit.")),
-      [],
-    )
-    const leaked = evaluateDiagnosticsThresholds(withWindow(1), DEFAULT_DIAGNOSTICS_THRESHOLDS)
-    const auditBreaches = leaked.breaches.filter((breach) => breach.metric.startsWith("mergeAudit."))
-    assert.deepEqual(
-      auditBreaches.map((breach) => [breach.metric, breach.observed, breach.threshold]),
-      [["mergeAudit.recentUnaudited", 1, 0]],
-    )
-    assert.match(auditBreaches[0]?.detail ?? "", /历史缺口 202/u)
-    assert.match(auditBreaches[0]?.detail ?? "", /最近 20 次自编辑合并里未审计 1 个/u)
-  } finally {
-    rmSync(home, { recursive: true, force: true })
-    db.close()
-  }
-})
-
 test("a fresh agent home does not inherit the repository's pre-ledger merges", async () => {
   const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-fresh-home-"))
   const repo = join(home, "repo")
@@ -458,12 +411,6 @@ test("a fresh agent home does not inherit the repository's pre-ledger merges", a
     assert.equal(snapshot.mergeAudit.selfEditUnaudited, 3)
     assert.deepEqual(snapshot.mergeAudit.selfEditWindow, { n: 0, audited: 0, unaudited: 0, coverageRatio: 0 })
     assert.deepEqual(snapshot.mergeAudit.recentWindow, { n: 0, audited: 0, coverageRatio: 0 })
-    const report = evaluateDiagnosticsThresholds(snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
-    assert.deepEqual(
-      report.breaches.filter((breach) => breach.metric.startsWith("mergeAudit.")),
-      [],
-      "merges made before this ledger existed can never be audited by it",
-    )
   } finally {
     db.close()
     rmSync(home, { recursive: true, force: true })

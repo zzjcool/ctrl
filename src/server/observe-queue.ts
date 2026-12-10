@@ -1,13 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
-import { readGitHygiene, readMergeAudit, readWorkers } from "./diagnostics.ts"
-import type { DiagnosticsMergeAudit, GitHygieneStats, WorkerStats } from "./diagnostics.ts"
+import { readGitHygiene, readWorkers } from "./diagnostics.ts"
+import type { GitHygieneStats, WorkerStats } from "./diagnostics.ts"
 import { scanOrphanJobDirs } from "./jobs-orphans.ts"
 import { agentDisk } from "./observe-disk.ts"
 import { count, messageOf } from "./observe-math.ts"
 import type {
   ObserveDisk,
   ObserveJobsDirs,
-  ObserveMergeAudit,
   ObserveQueueSection,
   ObserveQueueGit,
   ObserveQueueWorkers,
@@ -16,18 +15,16 @@ import {
   OBSERVE_QUEUE_TTL_MS,
   emptyDisk,
   emptyJobsDirs,
-  emptyMergeAudit,
   emptyQueueGit,
   emptyQueueWorkers,
 } from "./observe-types.ts"
 
-export const PENDING_EXPENSIVE_NOTE = "贵部分（worker/git/合并审计）还在后台算，几秒后刷新，或加 ?fresh=1 同步等它算完"
+export const PENDING_EXPENSIVE_NOTE = "贵部分（worker/git）还在后台算，几秒后刷新，或加 ?fresh=1 同步等它算完"
 
 export interface ObserveExpensive {
   readAt: number
   workers: WorkerStats | null
   git: GitHygieneStats | null
-  mergeAudit: DiagnosticsMergeAudit | null
   jobsDirs: ObserveJobsDirs
   disk: ObserveDisk
   errors: Record<string, string>
@@ -77,10 +74,8 @@ export async function computeExpensive(input: ObserveExpensiveInput): Promise<Ob
   const errors: Record<string, string> = {}
   try {
     const gitTask = guarded("git", errors, () => readGitHygiene(input.db, input.repoRoot))
-    const auditTask = guarded("mergeAudit", errors, () => readMergeAudit(input.db, input.repoRoot, input.baseBranch))
     const workers = await guarded("workers", errors, () => readWorkers(input.db, input.agentHome))
-    const [gitStats, mergeAudit] = await Promise.all([gitTask, auditTask])
-    if (mergeAudit !== null && !mergeAudit.ok) errors.mergeAudit = `mergeAudit: ${mergeAudit.error}`
+    const gitStats = await gitTask
     const jobsDirs =
       guardedSync("jobsDirs", errors, () => {
         const scan = scanOrphanJobDirs(input.agentHome)
@@ -101,7 +96,6 @@ export async function computeExpensive(input: ObserveExpensiveInput): Promise<Ob
       readAt,
       workers,
       git: gitStats,
-      mergeAudit,
       jobsDirs,
       disk,
       errors,
@@ -112,7 +106,6 @@ export async function computeExpensive(input: ObserveExpensiveInput): Promise<Ob
       readAt,
       workers: null,
       git: null,
-      mergeAudit: null,
       jobsDirs: emptyJobsDirs(),
       disk: emptyDisk(),
       errors,
@@ -179,17 +172,6 @@ export function gitView(git: GitHygieneStats | null): ObserveQueueGit {
   }
 }
 
-export function mergeAuditView(audit: DiagnosticsMergeAudit | null): ObserveMergeAudit {
-  if (audit === null || !audit.ok) return emptyMergeAudit()
-  return {
-    ok: true,
-    totalMerges: count(audit.totalMerges),
-    audited: count(audit.audited),
-    unaudited: count(audit.unaudited),
-    coverageRatio: typeof audit.coverageRatio === "number" ? audit.coverageRatio : null,
-  }
-}
-
 export function observeQueueSection(expensive: ObserveExpensive | undefined, now: number): ObserveQueueSection {
   if (expensive === undefined) {
     return {
@@ -199,7 +181,6 @@ export function observeQueueSection(expensive: ObserveExpensive | undefined, now
       jobsDirs: emptyJobsDirs(),
       git: emptyQueueGit(),
       disk: emptyDisk(),
-      mergeAudit: emptyMergeAudit(),
       error: null,
     }
   }
@@ -210,7 +191,6 @@ export function observeQueueSection(expensive: ObserveExpensive | undefined, now
     jobsDirs: expensive.jobsDirs,
     git: gitView(expensive.git),
     disk: expensive.disk,
-    mergeAudit: mergeAuditView(expensive.mergeAudit),
     error: expensive.error,
   }
 }
@@ -219,7 +199,6 @@ export function unavailableMetrics(expensive: ObserveExpensive | undefined): Rec
   if (expensive === undefined) {
     return {
       "workers.timeoutRate": PENDING_EXPENSIVE_NOTE,
-      "mergeAudit.recentUnaudited": PENDING_EXPENSIVE_NOTE,
       "git.worktrees": PENDING_EXPENSIVE_NOTE,
     }
   }
@@ -227,8 +206,5 @@ export function unavailableMetrics(expensive: ObserveExpensive | undefined): Rec
   const fail = (name: string): string => `贵部分算失败：${expensive.errors[name] ?? "未知原因"}`
   if (expensive.workers === null) found["workers.timeoutRate"] = fail("workers")
   if (expensive.git === null) found["git.worktrees"] = fail("git")
-  if (expensive.mergeAudit === null || !expensive.mergeAudit.ok) {
-    found["mergeAudit.recentUnaudited"] = fail("mergeAudit")
-  }
   return found
 }

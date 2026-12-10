@@ -111,15 +111,14 @@ function metricOf(verdict: ReturnType<typeof buildVerdict>, metric: string) {
   return found as ReturnType<typeof buildVerdict>["items"][number]
 }
 
-test("the verdict board carries all five metrics with the frozen fields", () => {
+test("the verdict board carries all four metrics with the frozen fields", () => {
   const verdict = verdictOf()
-  assert.equal(verdict.items.length, 5)
+  assert.equal(verdict.items.length, 4)
   assert.deepEqual(
     verdict.items.map((item) => item.metric),
     [
       "promptCache.hitRate",
       "workers.timeoutRate",
-      "mergeAudit.recentUnaudited",
       "git.worktrees",
       "loopLag.p99Ms",
     ],
@@ -364,7 +363,6 @@ test("the expensive part is cached, marked stale past the ttl, and degraded inst
     assert.equal(typeof section.cachedAt, "string")
     assert.equal(section.stale, false)
     assert.notEqual(section.error, null, "a missing repo is reported, not thrown")
-    assert.equal(section.mergeAudit.ok, false)
     const stale = observeQueueSection(ready, (ready?.readAt ?? 0) + OBSERVE_QUEUE_TTL_MS + 1)
     assert.equal(stale.stale, true)
     const forced = await getObserveExpensive(input, { fresh: true, now: Date.now() })
@@ -379,12 +377,11 @@ test("the expensive part is cached, marked stale past the ttl, and degraded inst
 
 test("unavailableMetrics names only the parts that failed", () => {
   const pending = unavailableMetrics(undefined)
-  assert.deepEqual(Object.keys(pending).sort(), ["git.worktrees", "mergeAudit.recentUnaudited", "workers.timeoutRate"])
+  assert.deepEqual(Object.keys(pending).sort(), ["git.worktrees", "workers.timeoutRate"])
   const partial = unavailableMetrics({
     readAt: 1,
     workers: null,
     git: { pendingEdits: 0, worktrees: 2, selfBranches: 1, workerBranches: 1 },
-    mergeAudit: { ok: false, error: "git blew up" },
     jobsDirs: {
       total: 0,
       orphan: 0,
@@ -397,10 +394,10 @@ test("unavailableMetrics names only the parts that failed", () => {
       ledgerStart: null,
     },
     disk: { memoryDbBytes: 0, storeSqliteBytes: 0, eventsJsonlBytes: 0, jobsBytes: 0, worktreesBytes: 0 },
-    errors: { workers: "workers: boom", mergeAudit: "mergeAudit: git blew up" },
-    error: "workers: boom；mergeAudit: git blew up",
+    errors: { workers: "workers: boom" },
+    error: "workers: boom",
   })
-  assert.deepEqual(Object.keys(partial).sort(), ["mergeAudit.recentUnaudited", "workers.timeoutRate"])
+  assert.deepEqual(Object.keys(partial).sort(), ["workers.timeoutRate"])
   assert.match(partial["workers.timeoutRate"] ?? "", /boom/u)
 })
 
@@ -501,12 +498,10 @@ test("the observe route answers the frozen shape and never 500s when a source fa
       "error",
       "git",
       "jobsDirs",
-      "mergeAudit",
       "stale",
       "workers",
     ])
     assert.equal(typeof queue.error, "string", "the git source failed and says so")
-    assert.equal((queue.mergeAudit as Record<string, unknown>).ok, false)
     assert.equal((queue.jobsDirs as Record<string, unknown>).total, 0)
     const anomalies = reply.json.anomalies as Record<string, unknown>
     assert.equal((anomalies.counts as unknown[]).length > 0, true)
@@ -540,7 +535,7 @@ test("a verdict detail states the facts without machine precision or a pass clai
     },
     loopLag: { ...snapshot().loopLag, samples: 500, p99Ms: 760.4868330955505, maxMs: 910.616250038147, over200: 140 },
   })
-  assert.equal(verdict.items.length, 5)
+  assert.equal(verdict.items.length, 4)
   for (const item of verdict.items) {
     if (item.detail === "") continue
     assert.equal(/\d+\.\d{3,}/.test(item.detail), false, `${item.metric} leaks machine precision: ${item.detail}`)

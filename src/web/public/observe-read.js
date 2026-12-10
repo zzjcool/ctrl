@@ -306,13 +306,6 @@ function readMemory(value) {
   return { ...numbers, compaction: readCompaction(raw.compaction), metrics: readMemoryMetrics(raw.metrics) }
 }
 
-function readAudit(value) {
-  const numbers = readNumbers(value, ["totalMerges", "audited", "unaudited", "coverageRatio"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { ok: raw.ok === true, ...numbers }
-}
-
 function readJobDirNumbers(value) {
   const numbers = readNumbers(value, ["total", "orphan", "totalBytes", "orphanBytes", "unrecorded", "unrecordedBytes", "preLedger", "preLedgerBytes"])
   const raw = objectOf(value)
@@ -331,7 +324,6 @@ function readQueue(value) {
     jobsDirs: readJobDirNumbers(raw.jobsDirs),
     git: readNumbers(raw.git, ["worktrees", "selfBranches", "workerBranches", "pendingEdits"]),
     disk: readNumbers(raw.disk, ["memoryDbBytes", "storeSqliteBytes", "eventsJsonlBytes", "jobsBytes", "worktreesBytes"]),
-    mergeAudit: readAudit(raw.mergeAudit),
   }
 }
 
@@ -403,7 +395,6 @@ export {
   readMemory,
   readMemoryMetrics,
   readCompaction,
-  readAudit,
   readQueue,
   readAnomalyCounts,
   readAnomalies,

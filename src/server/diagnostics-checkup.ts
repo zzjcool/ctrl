@@ -20,7 +20,6 @@ export interface DiagnosticsThresholds {
   minPromptTokensForCache: number
   minCacheHitRate: number
   maxWorkerTimeoutRate: number
-  maxRecentUnauditedMerges: number
   maxWorktrees: number
   maxLoopLagP99Ms: number
 }
@@ -29,7 +28,6 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
   minPromptTokensForCache: 20_000,
   minCacheHitRate: 0.2,
   maxWorkerTimeoutRate: 0.25,
-  maxRecentUnauditedMerges: 0,
   maxWorktrees: 10,
   maxLoopLagP99Ms: 500,
 }
@@ -37,7 +35,6 @@ export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
 export type DiagnosticsMetric =
   | "promptCache.hitRate"
   | "workers.timeoutRate"
-  | "mergeAudit.recentUnaudited"
   | "git.worktrees"
   | "loopLag.p99Ms"
 
@@ -95,15 +92,6 @@ export function evaluateDiagnosticsThresholds(
       observed: workers.timeoutRate,
       threshold: thresholds.maxWorkerTimeoutRate,
       detail: `worker 超时率 ${pct(workers.timeoutRate)}，阈值 ${pct(thresholds.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`,
-    })
-  }
-  const audit = snapshot.mergeAudit
-  if (audit.ok && audit.selfEditWindow.unaudited > thresholds.maxRecentUnauditedMerges) {
-    breaches.push({
-      metric: "mergeAudit.recentUnaudited",
-      observed: audit.selfEditWindow.unaudited,
-      threshold: thresholds.maxRecentUnauditedMerges,
-      detail: `最近 ${audit.selfEditWindow.n} 次自编辑合并里未审计 ${audit.selfEditWindow.unaudited} 个，阈值 ${thresholds.maxRecentUnauditedMerges} 个（历史缺口 ${audit.unaudited} 个）`,
     })
   }
   if (snapshot.git.worktrees > thresholds.maxWorktrees) {

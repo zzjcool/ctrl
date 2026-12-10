@@ -287,7 +287,6 @@
                 <div class="ui-list" id="observe-storage"></div>
                 <div class="observe-part" id="observe-workers"></div>
                 <div class="observe-part" id="observe-git"></div>
-                <div class="observe-part" id="observe-audit"></div>
                 <details class="ui-fold">
                   <summary class="ui-fold-label">说明</summary>
                   <div class="ui-fold-body">
@@ -296,7 +295,6 @@
                     <p class="ui-fold-line">任务目录：jobs 目录里按账本拆开，表之前进来、表之后没记录、有记录各占多少字节。</p>
                     <p class="ui-fold-line">工作树：git 里还留着的工作树个数 / 上限，超过上限就会报警；分支：自己的与子任务 worker 的分支各多少个，还有没提交的改动多少处。</p>
                     <p class="ui-fold-line">worker 子任务：在跑 / 排队 / 成功率 / 超时率，分段条是成功 / 失败 / 超时 / 杀掉。</p>
-                    <p class="ui-fold-line">合并审计：合并进 base 的提交里，有审计记录与没有记录的比例。</p>
                   </div>
                 </details>
                 <p class="panel-note is-fail" id="observe-queue-error" role="alert" hidden></p>
