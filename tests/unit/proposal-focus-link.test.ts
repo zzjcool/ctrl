@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { FocusError, getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import type { FocusEvidence, FocusItem, FocusState } from "../../src/memory/focus.ts"
 import { consumePostBootFailure } from "../../src/memory/post-boot-failed.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
@@ -210,16 +210,20 @@ test("the closed sync never reopens a settled focus the failed proposal falsifie
   }
 })
 
-test("the closed sync never resurrects a focus the user abandoned", () => {
+test("the closed sync leaves a focus the user abandoned settled", () => {
   const db = fresh()
   try {
     seedFocus(db, "foc-dropped", "dropped", [`${PROPOSAL_ID} abandoned`, "dropped by hand"])
     seedProposal(db, PROPOSAL_ID, "foc-dropped")
-    assert.throws(
+    assert.doesNotThrow(
       () => syncFocusOnClosed(db, PROPOSAL_ID, "failed", "post-boot 回滚: quickcheck"),
-      (error: unknown) => error instanceof FocusError && error.code === "illegal-transition",
+      "a dropped row is settled, so the closed sync never asks the state machine for dropped to blocked",
     )
-    assert.equal(read(db, "foc-dropped").state, "dropped", "an abandoned focus is never resurrected by a failed proposal")
+    const item = read(db, "foc-dropped")
+    assert.equal(item.state, "dropped", "an abandoned focus is never resurrected by a failed proposal")
+    assert.equal(item.why, undefined, "the failure reason is not stamped on the dropped row")
+    assert.equal(item.blockedBy, undefined, "the dropped row gains no park ref")
+    assert.deepEqual(item.evidence, [`${PROPOSAL_ID} abandoned`, "dropped by hand"], "the dropped row gains no failure note")
   } finally {
     db.close()
   }

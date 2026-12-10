@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { evidenceText, getFocus, upsertFocusStrict } from "../memory/focus.ts"
+import { evidenceText, getFocus, isSettledFocusState, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
@@ -103,7 +103,7 @@ export function syncFocusOnClosed(
 }
 
 function keepsSettledFocus(item: FocusItem): boolean {
-  return item.state === "done"
+  return isSettledFocusState(item.state)
 }
 
 function closedRefs(item: FocusItem, state: "failed" | "discarded", proposalId: string): BlockedRef[] {
