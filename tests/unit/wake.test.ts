@@ -239,7 +239,7 @@ async function jobState(fixture: Fixture, id: string): Promise<string> {
 test("a worker that outlives its turn wakes the agent, once", async () => {
   const fixture = await makeFixtureWithDoingFocus({
     script: [
-      { toolCalls: [{ name: "delegate", args: { task: "只读 count slowly", wait: 0 } }] },
+      { toolCalls: [{ name: "delegate", args: { task: "只读 count slowly" } }] },
       { text: "the worker is counting" },
       { text: "the worker finished and printed the thing" },
     ],
@@ -324,7 +324,7 @@ test("a worker that finishes during a turn is delivered once the turn settles", 
   })
   const fixture = await makeFixtureWithDoingFocus({
     script: [
-      { toolCalls: [{ name: "delegate", args: { task: "只读 count quickly", wait: 0 } }] },
+      { toolCalls: [{ name: "delegate", args: { task: "只读 count quickly" } }] },
       { text: "the worker is on it", hold: turnHeld },
       { text: "the worker finished while I was answering" },
     ],

@@ -8,6 +8,7 @@ import type {
   ToolExecutionApi,
   ToolRegistration,
 } from "@earendil-works/pi-durable"
+import { beginSlow } from "../../shared/slow-op.ts"
 import { executeTool, isDeclaredToModel } from "../tools.ts"
 import type { ToolContext, ToolSpec } from "../types.ts"
 
@@ -48,6 +49,7 @@ export interface CtrlRegistryOptions {
   tools: readonly ToolSpec[]
   sections?: CtrlSectionText
   toolContext?: Partial<ToolContext>
+  onTool?: (name: string) => void
 }
 
 export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
@@ -56,7 +58,7 @@ export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   registry.install(
     defineExtension({
       name: CTRL_EXTENSION_NAME,
-      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected)),
+      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected, options.onTool)),
       sections: ctrlSections(options.sections ?? {}),
     }),
   )
@@ -67,7 +69,11 @@ export function isSafeReplayTool(name: string): boolean {
   return SAFE_REPLAY_TOOLS.includes(name)
 }
 
-function durableTool(spec: ToolSpec, injected: Partial<ToolContext>): ToolRegistration {
+function durableTool(
+  spec: ToolSpec,
+  injected: Partial<ToolContext>,
+  onTool: ((name: string) => void) | undefined,
+): ToolRegistration {
   return defineTool({
     name: spec.name,
     description: spec.description,
@@ -75,16 +81,22 @@ function durableTool(spec: ToolSpec, injected: Partial<ToolContext>): ToolRegist
     replay: isSafeReplayTool(spec.name) ? "safe" : "unsafe",
     ...(MODEL_ONLY_TOOLS.includes(spec.name) ? { callers: ["model"] as const } : {}),
     async execute(args: unknown, api, context: Context) {
-      const result = await executeTool(spec, argumentsOf(args), await toolContext(api, context, injected))
-      for (const warning of result.warnings ?? []) {
-        api.diagnostic({ severity: "warn", message: warning })
-      }
-      const details: JsonValue =
-        result.nested === undefined ? { ok: result.ok } : { ok: result.ok, nested: copyJson(result.nested) }
-      return {
-        output: [{ type: "text", text: result.output }],
-        isError: !result.ok,
-        details,
+      const span = beginSlow("turn.tool")
+      onTool?.(spec.name)
+      try {
+        const result = await executeTool(spec, argumentsOf(args), await toolContext(api, context, injected))
+        for (const warning of result.warnings ?? []) {
+          api.diagnostic({ severity: "warn", message: warning })
+        }
+        const details: JsonValue =
+          result.nested === undefined ? { ok: result.ok } : { ok: result.ok, nested: copyJson(result.nested) }
+        return {
+          output: [{ type: "text", text: result.output }],
+          isError: !result.ok,
+          details,
+        }
+      } finally {
+        span.end({ tool: spec.name })
       }
     },
   })

@@ -1,7 +1,9 @@
 import { createAssistantMessageEventStream, createModels, createProvider } from "@earendil-works/pi-ai"
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript"
 import type {
   AssistantMessage,
   AssistantMessageEventStream,
+  Message,
   Models,
   Model,
   TranscriptContext,
@@ -20,15 +22,25 @@ import {
   toWire,
 } from "../sdk-agent.ts"
 import type { LiveAnswer } from "../sdk-agent.ts"
-import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../types.ts"
+import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
+
+const ATTACHMENT_ONLY = /^(\[image:[^\[\]\r\n]+\]\s*)+$/u
+
+const CLIENT_ATTEMPTS_PER_TRY = 3
+
+export interface CtrlTurnNotes {
+  tail?: string
+  markers?: () => readonly string[]
+}
 
 export interface CtrlModelOptions {
   model: string
   contextWindow: number
   maxTokens: number
   hooks?: CtrlModelHooks
+  notes?: CtrlTurnNotes
 }
 
 export interface CtrlModelHooks {
@@ -52,9 +64,9 @@ export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Mod
       models: [model],
       api: {
         stream: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal, options.hooks),
+          answer(llm, requestModel, context, streamOptions?.signal, options.hooks, options.notes),
         streamSimple: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal, options.hooks),
+          answer(llm, requestModel, context, streamOptions?.signal, options.hooks, options.notes),
       },
     }),
   )
@@ -67,6 +79,7 @@ function answer(
   context: TranscriptContext,
   signal: AbortSignal | undefined,
   hooks: CtrlModelHooks | undefined,
+  notes: CtrlTurnNotes | undefined,
 ): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream()
   void (async () => {
@@ -80,7 +93,7 @@ function answer(
     }
     let response: LlmResponse
     try {
-      response = await complete(llm, context, signal, delta)
+      response = await complete(llm, context, signal, delta, notes)
     } catch (error) {
       const failed = failureMessage(model, error)
       stream.push({ type: "error", reason: "error", error: failed })
@@ -88,9 +101,16 @@ function answer(
       return
     }
     hooks?.onResponse?.(response)
-    finish(stream, live, toAssistantMessage(response).message)
+    finish(stream, live, assistantMessageOf(response))
   })()
   return stream
+}
+
+function assistantMessageOf(response: LlmResponse): AssistantMessage {
+  const built = toAssistantMessage(response)
+  const thinking = response.thinking ?? ""
+  if (thinking === "") return built.message
+  return { ...built.message, content: [{ type: "thinking", thinking }, ...built.message.content] }
 }
 
 async function complete(
@@ -98,11 +118,15 @@ async function complete(
   context: TranscriptContext,
   signal: AbortSignal | undefined,
   delta: LlmDelta,
+  notes: CtrlTurnNotes | undefined,
 ): Promise<LlmResponse> {
   const request: LlmCompleteRequest = {
-    messages: toWire(context.messages),
+    messages: wireOf(context.messages, notes),
+    attempts: CLIENT_ATTEMPTS_PER_TRY,
     ...(signal === undefined ? {} : { signal }),
   }
+  const tools = toolsOf(context.messages)
+  if (tools.length > 0) request.tools = tools
   const streamed = llm.completeStream
   if (streamed === undefined) {
     const response = await llm.complete(request)
@@ -113,6 +137,44 @@ async function complete(
     return response
   }
   return streamed.call(llm, request, delta)
+}
+
+export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
+  const wire = toWire(messages)
+  if (notes === undefined) return wire
+  withTail(wire, notes.tail)
+  for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
+  return wire
+}
+
+function toolsOf(messages: readonly Message[]): LlmToolSpec[] {
+  return getCurrentTools(messages).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters as LlmToolSpec["parameters"],
+  }))
+}
+
+function withTail(wire: LlmMessage[], tail: string | undefined): void {
+  if (tail === undefined || tail === "") return
+  const index = tailTarget(wire)
+  const message = wire[index]
+  if (message === undefined || message.role !== "user") return
+  const content =
+    typeof message.content === "string"
+      ? `${message.content}\n\n${tail}`
+      : [...message.content, { type: "text", text: tail } as const]
+  wire[index] = { ...message, content }
+}
+
+function tailTarget(wire: readonly LlmMessage[]): number {
+  for (let index = wire.length - 1; index >= 0; index -= 1) {
+    const message = wire[index]
+    if (message?.role !== "user") continue
+    if (typeof message.content === "string" && ATTACHMENT_ONLY.test(message.content)) continue
+    return index
+  }
+  return -1
 }
 
 function finish(stream: AssistantMessageEventStream, live: LiveAnswer, message: AssistantMessage): void {

@@ -14,6 +14,10 @@ export class ImageAttachments {
     return this.pending.get(sessionId)?.length ?? 0
   }
 
+  list(sessionId: string): string[] {
+    return [...(this.pending.get(sessionId) ?? [])]
+  }
+
   take(sessionId: string): string[] {
     const waiting = this.pending.get(sessionId)
     if (waiting === undefined) return []
@@ -44,7 +48,16 @@ export function attachmentSink(
     sessionId: base.sessionId,
     events: () => base.events(),
     ...(base.contextEvents === undefined ? {} : { contextEvents: () => base.contextEvents!() }),
-    ...(base.append === undefined ? {} : { append: (event) => base.append!(event) }),
+    ...(base.append === undefined
+      ? {}
+      : {
+          append: (event) => {
+            const written = base.append!(event)
+            if (event.type === "tool_result") flush()
+            return written
+          },
+        }),
+    attachments,
     appendUserMessage: (text, promptTail) => base.appendUserMessage(text, promptTail),
     appendAssistantMessage: (input) => base.appendAssistantMessage(input),
     appendAssistantPending: (input) => base.appendAssistantPending(input),

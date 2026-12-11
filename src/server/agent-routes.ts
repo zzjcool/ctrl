@@ -404,8 +404,7 @@ interface SelfEditStatus {
 const IDLE_SELF_EDIT: SelfEditStatus = { busy: false, jobId: null, branch: null, proposalId: null }
 
 export function countOpenProposals(db: DatabaseSync): number {
-  const row = db.prepare(OPEN_PROPOSAL_SQL).get() as Record<string, unknown> | undefined
-  const value = row?.n
+  const value = (db.prepare(OPEN_PROPOSAL_SQL).get() as Record<string, unknown> | undefined)?.n
   return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
 }
 
@@ -702,6 +701,7 @@ async function runTurnBody(
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
+      userMessageKind: messageKindFor(origin),
     }
     await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb, report: (message) => log.appendError({ message, fatal: false }) })
   } catch (error) {

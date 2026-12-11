@@ -21,7 +21,7 @@ import type { EnginePaths } from "./paths.ts"
 import { importedSource, isProjectedId, projectEntries, readProjectionState } from "./project.ts"
 import { createCtrlRegistry } from "./registry.ts"
 import type { CtrlSectionText } from "./registry.ts"
-import type { CtrlModelHooks } from "./model.ts"
+import type { CtrlModelHooks, CtrlTurnNotes } from "./model.ts"
 
 export const ENGINE_STATE_VERSION = 1
 
@@ -91,11 +91,18 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   let emitted = false
   const hooks: CtrlModelHooks = {
     onRequestStart: () => {
+      opts.onPhase?.("waiting")
       if (!emitted) return
       emitted = false
       opts.onDelta?.("", { reset: true })
     },
     onDelta: (text, info) => {
+      if (info?.reset === true) {
+        emitted = false
+        opts.onPhase?.("retrying")
+        opts.onDelta?.(text, info)
+        return
+      }
       if (text === "") return
       emitted = true
       opts.onPhase?.(info?.kind === "thinking" ? "thinking" : "writing")
@@ -114,9 +121,10 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     tools: opts.tools,
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
     toolContext: toolContextOf(opts, pendingWrites),
+    onTool: (name) => opts.onPhase?.("tool", name),
   })
 
-  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt)
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink))
   try {
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
@@ -142,6 +150,12 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   } finally {
     await host.close()
   }
+}
+
+function attachmentNotes(sink: SessionSink): CtrlTurnNotes {
+  const queue = sink.attachments
+  if (queue === undefined) return {}
+  return { markers: () => queue.list(sink.sessionId) }
 }
 
 interface Projection {
@@ -224,6 +238,7 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
       : await host.run(opts.input, {
           ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
           promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+          kind: opts.userMessageKind,
         })
   const projected = await projector.project()
   reportCompactions(opts, projected.compactions, compactions)
@@ -320,19 +335,20 @@ async function openHost(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
 ): Promise<DurableHost> {
   const paths = enginePaths(home)
   const stamp = readCacheStamp(paths.stampFile)
   if (stamp !== undefined && stamp.version !== DURABLE_STORE_VERSION) {
     const detail = `store version ${String(stamp.version)} is not ${String(DURABLE_STORE_VERSION)}`
-    return rebuildHost(opts, home, registry, hooks, instructions, detail)
+    return rebuildHost(opts, home, registry, hooks, instructions, notes, detail)
   }
   try {
-    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    const host = await openHostOnce(opts, home, registry, hooks, instructions, notes)
     if (stamp === undefined) writeCacheStamp(paths.stampFile)
     return host
   } catch (error) {
-    return rebuildHost(opts, home, registry, hooks, instructions, errorMessage(error))
+    return rebuildHost(opts, home, registry, hooks, instructions, notes, errorMessage(error))
   }
 }
 
@@ -363,6 +379,7 @@ async function openHostOnce(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
 ): Promise<DurableHost> {
   mkdirSync(enginePaths(home).dir, { recursive: true })
   return openDurableHost({
@@ -375,6 +392,7 @@ async function openHostOnce(
     registry,
     ...(instructions === undefined ? {} : { instructions }),
     hooks,
+    notes,
   })
 }
 
@@ -384,12 +402,13 @@ async function rebuildHost(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
   detail: string,
 ): Promise<DurableHost> {
   const paths = enginePaths(home)
   dropCache(opts, paths, detail)
   try {
-    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    const host = await openHostOnce(opts, home, registry, hooks, instructions, notes)
     writeCacheStamp(paths.stampFile)
     return host
   } catch (error) {
@@ -470,6 +489,7 @@ function draftOf(entry: ImportedEntry): DurableEntryDraft {
         data: {
           srcId: entry.id,
           text: entry.text,
+          ...(entry.kind === undefined ? {} : { kind: entry.kind }),
           ...(entry.promptTail === undefined ? {} : { promptTail: { ...entry.promptTail, ids: [...entry.promptTail.ids] } }),
         },
       }

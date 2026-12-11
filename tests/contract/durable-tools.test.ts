@@ -345,3 +345,80 @@ test("remember without an injected writer still answers memory unavailable", asy
     await host.close()
   }
 })
+
+function userTextOf(request: LlmCompleteRequest | undefined): string {
+  const users = (request?.messages ?? []).filter((message) => message.role === "user")
+  const content = users.at(-1)?.content
+  if (typeof content === "string") return content
+  return (content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("")
+}
+
+test("the prompt tail rides on the current request and never enters the transcript", async () => {
+  const home = await newHome()
+  const registry = createCtrlRegistry({ tools: [] })
+  const scripted = scriptedLlm([response("first answer"), response("second answer")])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+    instructions: "answer in one line",
+  })
+
+  try {
+    assert.equal((await host.ask("first question", { promptTail: "tail-marker: foc-one" })).answer, "first answer")
+    assert.equal((await host.ask("second question", { promptTail: "tail-marker: foc-two" })).answer, "second answer")
+
+    const first = JSON.stringify(scripted.requests[0]?.messages)
+    assert.ok(first.includes("tail-marker: foc-one"), "the first turn carries its own tail")
+    const current = userTextOf(scripted.requests[1])
+    assert.ok(current.startsWith("second question"), current)
+    assert.ok(current.includes("tail-marker: foc-two"), `the new tail closes the current turn: ${current}`)
+    const replay = JSON.stringify(scripted.requests[1]?.messages)
+    assert.equal(replay.includes("tail-marker: foc-one"), false, "the earlier turn replays without its tail")
+
+    const users = (await host.entries()).filter((entry) => entry.kind === "ctrl.user" || entry.kind === "pi.user")
+    assert.deepEqual(
+      users.map((entry) => entryText(entry)),
+      ["first question", "second question"],
+      "the transcript keeps the question alone",
+    )
+    for (const entry of users) assert.equal(JSON.stringify(entry.model).includes("tail-marker"), false)
+  } finally {
+    await host.close()
+  }
+})
+
+test("the request carries the tool declarations the registry installed", async () => {
+  const home = await newHome()
+  const registry = createCtrlRegistry({ tools: [toolSpec("echo"), toolSpec("search_context")] })
+  const scripted = scriptedLlm([response("no tool needed")])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    await host.ask("which tools do you have?")
+    const offered = scripted.requests[0]?.tools ?? []
+    assert.deepEqual(offered.map((tool) => tool.name).sort(), ["echo", "search_context"])
+    assert.deepEqual(offered.find((tool) => tool.name === "echo")?.parameters, {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    })
+  } finally {
+    await host.close()
+  }
+})
