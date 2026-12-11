@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { USAGE, UsageError, parseArgs, runCommand } from "../../src/cli/index.ts"
 import type { Mode } from "../../src/cli/flags.ts"
+import { SSE_PATH, sseFrame } from "../../src/server/event-bus.ts"
+import { OBSERVE_PATH } from "../../src/server/observe-types.ts"
 import { API_ROOT } from "../../src/shared/protocol.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubServer } from "../support/cli-stub.ts"
@@ -13,6 +15,7 @@ interface ParityRow {
   usage: string
   method: string
   path: string
+  stream?: boolean
 }
 
 const JOB_ID = "20260101T000000Z-aaaa"
@@ -37,6 +40,32 @@ const TABLE: ParityRow[] = [
     usage: "ctrl log [--tail <n>]",
     method: "GET",
     path: `${API_ROOT}/agent/events?view=conversation&tail=5`,
+  },
+  {
+    capability: "live stream",
+    mode: "attach",
+    argv: ["attach"],
+    usage: "ctrl attach [--tail <n>] [--json]",
+    method: "GET",
+    path: SSE_PATH,
+    stream: true,
+  },
+  {
+    capability: "live stream with a tail first",
+    mode: "attach",
+    argv: ["attach", "--tail", "5"],
+    usage: "ctrl attach [--tail <n>] [--json]",
+    method: "GET",
+    path: `${API_ROOT}/agent/events?view=conversation&tail=5`,
+    stream: true,
+  },
+  {
+    capability: "observe readout",
+    mode: "observe",
+    argv: ["observe"],
+    usage: "ctrl observe [--json]",
+    method: "GET",
+    path: OBSERVE_PATH,
   },
   {
     capability: "say",
@@ -227,6 +256,8 @@ const TABLE: ParityRow[] = [
 const NEW_MODES: readonly Mode[] = [
   "status",
   "log",
+  "attach",
+  "observe",
   "say",
   "abort",
   "counts",
@@ -327,13 +358,42 @@ const REPLIES: Record<string, unknown> = {
     promptCache: { promptTokens: 1_500, cachedTokens: 1_000, hitRate: 0.6667, totalCalls: 4, errorCalls: 0 },
     streams: { active: 2 },
   },
+  [OBSERVE_PATH]: {
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    days: 14,
+    verdict: {
+      level: "ok",
+      items: [{ metric: "loopLagP95", label: "loop lag p95", value: 12, threshold: 200, breached: false, detail: "loop lag p95 12ms" }],
+    },
+    cost: { today: { calls: 2, promptTokens: 1_000, completionTokens: 200, cachedTokens: 0 }, avg7d: null, notes: [] },
+    scheduler: { paused: false, todayTokens: 10, pump: { ready: 0, pumped: 1 } },
+    latency: { loopLag: { enabled: true, p95Ms: 12, blockedCount: 0 }, slowOps: { enabled: true, total: 0 } },
+    memory: { memories: 3, summaries: 1, edges: 0 },
+    queue: { workers: { total: 2, succeeded: 1, running: 0, queued: 0, failed: 0 }, jobsDirs: { orphan: 0 }, disk: {} },
+    anomalies: { counts: [] },
+  },
   [`${API_ROOT}/auth/status`]: { required: true, authenticated: true },
+}
+
+const HELLO = { ok: true, logId: "cli", heartbeatMs: 20, topics: ["events.append"] }
+
+function streamChunks(): string[] {
+  return [`retry: 20\n\n`, sseFrame("hello", HELLO), sseFrame("snapshot", { turn: { running: false }, jobs: [] })]
+}
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
 }
 
 let stub: StubServer
 
 before(async () => {
   stub = await startStub((request) => {
+    if (request.path === SSE_PATH) return { chunks: streamChunks(), hold: true }
     const body = REPLIES[request.path]
     return body === undefined ? { status: 404, body: { error: `no stub reply for ${request.path}` } } : { status: 200, body }
   })
@@ -363,6 +423,30 @@ for (const row of TABLE) {
     const out: string[] = []
     const err: string[] = []
     const before = stub.requests.length
+    if (row.stream === true) {
+      const abort = new AbortController()
+      const running = runCommand(
+        { ...flags, host: stub.host, port: stub.port },
+        {
+          out: (line: string) => out.push(line),
+          err: (line: string) => err.push(line),
+          env: {},
+          token: null,
+          signal: abort.signal,
+        },
+      )
+      await waitFor(
+        () => stub.requests.slice(before).some((entry) => entry.url === SSE_PATH),
+        "the stream connection",
+      )
+      abort.abort()
+      assert.equal(await running, 0, err.join("\n"))
+      const requests = stub.requests.slice(before)
+      assert.equal(requests[0]?.method, row.method)
+      assert.equal(requests[0]?.url, row.path)
+      assert.equal(requests.at(-1)?.url, SSE_PATH, "the stream is the last thing it opens")
+      return
+    }
     const code = await runCommand(
       { ...flags, host: stub.host, port: stub.port },
       { out: (line: string) => out.push(line), err: (line: string) => err.push(line), env: {}, token: null },

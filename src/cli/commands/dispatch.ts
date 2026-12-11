@@ -1,4 +1,5 @@
 import { runAbortCommand } from "./abort.ts"
+import { runAttachCommand } from "./attach.ts"
 import { runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
@@ -6,6 +7,7 @@ import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from ".
 import { runJobsListCommand, runJobsShowCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
 import { runMemoryListCommand, runMemorySearchCommand } from "./memory.ts"
+import { runObserveCommand } from "./observe.ts"
 import {
   runProposalsApplyCommand,
   runProposalsDiscardCommand,
@@ -21,6 +23,8 @@ import type { Flags, Mode } from "../flags.ts"
 export const CLIENT_MODES: readonly Mode[] = [
   "status",
   "log",
+  "attach",
+  "observe",
   "say",
   "abort",
   "counts",
@@ -57,6 +61,7 @@ export interface CommandIo {
   home?: string
   timeoutMs?: number
   fetch?: typeof globalThis.fetch
+  signal?: AbortSignal
 }
 
 export function clientOptions(flags: Flags, io: CommandIo): ClientOptions {
@@ -81,6 +86,14 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
       return await runStatusCommand(options)
     case "log":
       return await runLogCommand({ ...options, tail: flags.tail })
+    case "attach":
+      return await runAttachCommand({
+        ...options,
+        ...(flags.tail === undefined ? {} : { tail: flags.tail }),
+        ...(io.signal === undefined ? {} : { signal: io.signal }),
+      })
+    case "observe":
+      return await runObserveCommand(options)
     case "say":
       return await runSayCommand({ ...options, text: flags.text ?? "" })
     case "abort":

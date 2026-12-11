@@ -15,7 +15,12 @@ export interface StubReply {
   body: unknown
 }
 
-export type StubHandler = (request: RecordedRequest) => StubReply | "hang" | undefined
+export interface StubStream {
+  chunks: string[]
+  hold?: boolean
+}
+
+export type StubHandler = (request: RecordedRequest) => StubReply | StubStream | "hang" | undefined
 
 export interface StubServer {
   port: number
@@ -58,7 +63,18 @@ export async function startStub(handler: StubHandler): Promise<StubServer> {
   }
 }
 
-function send(response: ServerResponse, reply: StubReply): void {
+function isStream(reply: StubReply | StubStream): reply is StubStream {
+  return Array.isArray((reply as StubStream).chunks)
+}
+
+function send(response: ServerResponse, reply: StubReply | StubStream): void {
+  if (isStream(reply)) {
+    response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" })
+    response.flushHeaders()
+    for (const chunk of reply.chunks) response.write(chunk)
+    if (reply.hold !== true) response.end()
+    return
+  }
   const body = JSON.stringify(reply.body)
   response.writeHead(reply.status, { "content-type": "application/json; charset=utf-8" })
   response.end(body)

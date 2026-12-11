@@ -7,6 +7,8 @@ export type Mode =
   | "compaction"
   | "status"
   | "log"
+  | "attach"
+  | "observe"
   | "say"
   | "abort"
   | "jobs-ls"

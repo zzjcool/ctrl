@@ -21,6 +21,7 @@ import { runCompactionCommand } from "./compaction.ts"
 import { UsageError, checkClientArguments, word } from "./commands/args.ts"
 import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
 import type { CommandIo } from "./commands/dispatch.ts"
+import { AGENT_SUBCOMMANDS, CLIENT_COMMANDS, GROUP_SUBCOMMANDS, JOB_SUBCOMMANDS } from "./commands/table.ts"
 import { USAGE } from "./usage.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
@@ -45,27 +46,6 @@ export type { Flags, Mode }
 export { USAGE }
 
 export { UsageError }
-
-const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
-
-const JOB_SUBCOMMANDS = ["ls", "show", "stop"] as const
-
-const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
-  focus: ["ls", "show", "done"],
-  mem: ["search", "ls"],
-  proposals: ["ls", "show", "apply", "discard"],
-  settings: ["ls", "get", "set"],
-  auth: ["status"],
-}
-
-const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
-  status: "status",
-  log: "log",
-  say: "say",
-  abort: "abort",
-  counts: "counts",
-  doctor: "doctor",
-}
 
 interface ParsedOption {
   name: string
