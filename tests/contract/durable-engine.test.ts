@@ -4,6 +4,7 @@ import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import type { AssistantMessage } from "@earendil-works/pi-ai"
 import type { EntryRecord } from "@earendil-works/pi-durable"
 import { existsSync } from "node:fs"
 import { createSession, isSessionEvent, resolvePaths } from "../../src/engine/durable.ts"
@@ -15,6 +16,7 @@ import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
+import { sdkUsage } from "../../src/engine/stream-usage.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import {
@@ -793,4 +795,123 @@ test("an empty answer is retried like the sdk engine and then noted", async () =
   const error = events.find((event) => event.type === "error")
   assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
   assert.equal(texts(events, "assistant_message").length, 1, "one empty answer is kept, not three")
+})
+
+interface Gated {
+  llm: LlmClient
+  requests: LlmCompleteRequest[]
+  release(): void
+}
+
+function gatedLlm(answers: LlmResponse[]): Gated {
+  const requests: LlmCompleteRequest[] = []
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let holding = true
+  const next = async (request: LlmCompleteRequest): Promise<LlmResponse> => {
+    requests.push(request)
+    if (holding) {
+      holding = false
+      await held
+    }
+    return answers[requests.length - 1] ?? response("")
+  }
+  return {
+    requests,
+    release,
+    llm: {
+      model: "fake-model",
+      async complete(request) {
+        return await next(request)
+      },
+      async completeStream(request, onDelta) {
+        const answer = await next(request)
+        if (answer.text !== "") onDelta(answer.text)
+        return answer
+      },
+    },
+  }
+}
+
+async function pollPhases(phases: readonly string[], want: string): Promise<boolean> {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    if (phases.includes(want)) return true
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return phases.includes(want)
+}
+
+test("a compaction during a turn publishes the compacting phase once and clears it when it ends", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const seed = "the earlier conversation ".repeat(200)
+  session.appendUserMessage(seed)
+  session.appendUserMessage(`${seed} again`)
+  const gated = gatedLlm([response("a summary of the earlier conversation"), response("the answer")])
+  const phases: string[] = []
+
+  const run = runDurableAgent({
+    sessionId: "main",
+    input: "the question",
+    session,
+    llm: gated.llm,
+    tools: [],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+    compaction: { enabled: true, reserveTokens: 999_000, keepRecentTokens: 0, backgroundTokens: 0 },
+    onPhase: (phase) => phases.push(phase),
+  })
+
+  assert.equal(await pollPhases(phases, "compacting"), true, "the turn reports the compaction it waits for")
+  assert.equal(phases.at(-1), "compacting", "the phase stays compacting while the summary request is in flight")
+  gated.release()
+  const result = await run
+
+  assert.equal(result.reply, "the answer", "the turn answers once the compaction ends")
+  assert.equal(gated.requests.length, 2, "one summary request and one answer request")
+  assert.equal(phases.filter((phase) => phase === "compacting").length, 1, "the compacting phase is published once")
+  const after = phases.slice(phases.indexOf("compacting") + 1)
+  assert.equal(after.includes("compacting"), false, "the phase is cleared once the compaction ends")
+  assert.equal(after[0], "waiting", "the cleared phase is the one the turn was in before the compaction")
+})
+
+function assistantEntry(text: string, stopReason: AssistantMessage["stopReason"], timestamp: number): AssistantMessage {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    api: "ctrl",
+    provider: "ctrl",
+    model: "ctrl",
+    usage: sdkUsage({ promptTokens: 0, completionTokens: 0, totalTokens: 0 }),
+    stopReason,
+    timestamp,
+  }
+}
+
+test("a failed attempt in the store stays out of the next turn's request context", async () => {
+  const home = await newHome()
+  const seed = await openDurableHost({ home, llm: scriptedLlm([]).llm, model: "fake-model", contextWindow: 32_000, maxTokens: 1_024 })
+  try {
+    await seed.append([
+      { kind: "ctrl.user", model: [{ role: "user", content: "the earlier question", timestamp: 1 }], data: { text: "the earlier question" } },
+      { kind: "pi.assistant", model: [assistantEntry("a discarded half answer", "aborted", 2)] },
+      { kind: "pi.assistant", model: [assistantEntry("the kept answer", "stop", 3)] },
+      { kind: "pi.assistant", model: [assistantEntry("a deferred answer", "deferred", 4)] },
+    ])
+  } finally {
+    await seed.close()
+  }
+  const session = openLog(home)
+  const scripted = scriptedLlm([response("the answer")])
+
+  await turn(home, session, scripted, "the next question")
+
+  const asked = JSON.stringify(scripted.requests[0]?.messages ?? [])
+  assert.ok(asked.includes("the kept answer"), "an answered entry is in the context")
+  assert.equal(asked.includes("a discarded half answer"), false, "the aborted attempt is excluded")
+  assert.equal(asked.includes("a deferred answer"), false, "the deferred attempt is excluded")
 })

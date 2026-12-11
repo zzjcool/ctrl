@@ -1,21 +1,26 @@
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { dirname } from "node:path"
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import type { Context } from "@earendil-works/chord/context"
 import type { JsonValue } from "@earendil-works/chord/json"
-import { Harness } from "@earendil-works/pi-durable"
+import { Harness, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable"
 import type {
+  CompactionSettings,
   Conversation,
   ConversationId,
   Cursor,
   EntryId,
   EntryRecord,
   HarnessInspection,
+  LiveState,
+  Observation,
   Registry,
   SettledSubmissionRecord,
   SubmissionId,
 } from "@earendil-works/pi-durable"
+import { createModels } from "@earendil-works/pi-ai"
 import type { Message } from "@earendil-works/pi-ai"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import { CTRL_MODEL_REF, createCtrlModels } from "./model.ts"
@@ -42,6 +47,7 @@ export interface DurableHostOptions {
   toolContext?: Partial<ToolContext>
   hooks?: CtrlModelHooks
   notes?: CtrlTurnNotes
+  compaction?: CompactionSettings
 }
 
 export interface DurableAnswer {
@@ -81,6 +87,7 @@ export interface DurableHost {
   run(text: string, options?: DurableAskOptions & { promptTailNote?: PromptTailNote }): Promise<DurableRunOutcome>
   entries(): Promise<EntryRecord[]>
   watchEntries(listener: (entries: readonly EntryRecord[]) => void): () => void
+  watchLive(listener: (live: Readonly<LiveState>) => void): Promise<() => void>
   resume(): void
   inspect(): Promise<HarnessInspection>
   submission(id: SubmissionId): Promise<DurableSubmission | undefined>
@@ -110,7 +117,10 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
           tools: [],
           ...(options.toolContext === undefined ? {} : { toolContext: options.toolContext }),
         }),
-      settings: { retry: DURABLE_RETRY_POLICY },
+      settings: {
+        retry: DURABLE_RETRY_POLICY,
+        ...(options.compaction === undefined ? {} : { compaction: options.compaction }),
+      },
     },
     context,
   )
@@ -160,6 +170,9 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
       })
     },
     entries,
+    watchLive(listener) {
+      return observeLiveOf(harness, root.id, context, listener)
+    },
     watchEntries(listener) {
       const observation = harness.observeCommits({
         advance: (publication) => {
@@ -190,6 +203,66 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
     async close() {
       await harness.close(context)
     },
+  }
+}
+
+async function observeLiveOf(
+  harness: Harness,
+  conversationId: ConversationId,
+  context: Context,
+  listener: (live: Readonly<LiveState>) => void,
+): Promise<() => void> {
+  let attached: Observation<Readonly<LiveState>> | undefined
+  try {
+    attached = await harness.observeDoc(
+      LiveDoc,
+      conversationId,
+      {
+        advance: (call) => {
+          if (call.kind !== "value") return
+          deliver(listener, call.value)
+        },
+        end: () => undefined,
+      },
+      context,
+    )
+  } catch {
+    return () => undefined
+  }
+  if (attached === undefined) return () => undefined
+  const observation = attached
+  deliver(listener, observation.value)
+  return () => {
+    observation.detach()
+  }
+}
+
+function deliver(listener: (live: Readonly<LiveState>) => void, live: Readonly<LiveState>): void {
+  try {
+    listener(live)
+  } catch {
+    return
+  }
+}
+
+export async function durableRunInFlight(home: string): Promise<boolean> {
+  const database = engineDatabase(home)
+  if (!existsSync(database)) return false
+  try {
+    const storage = await openNodeSqliteStorage(database)
+    const harness = await Harness.open(
+      storage,
+      { models: createModels(), registry: createCtrlRegistry({ tools: [] }), readOnly: true },
+      BACKGROUND_CONTEXT,
+    )
+    try {
+      const live = await harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+      return live?.run !== undefined
+    } finally {
+      await harness.close(BACKGROUND_CONTEXT)
+    }
+  } catch {
+    return false
   }
 }
 

@@ -9,6 +9,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const source = readFileSync(path.join(repoRoot, "src/engine/durable/model.ts"), "utf8")
 
+const turnSource = ["engine.ts", "phase.ts"]
+  .map((file) => readFileSync(path.join(repoRoot, "src/engine/durable", file), "utf8"))
+  .join("\n")
+
 test("a reply with no text and no tool calls counts as empty", () => {
   assert.equal(isEmptyAnswer({ text: "" }), true)
   assert.equal(isEmptyAnswer({ text: "", toolCalls: [] }), true)
@@ -31,7 +35,9 @@ test("the turn retries an empty answer before settling", () => {
 
 test("an answer that stays empty is surfaced as a non fatal error", () => {
   assert.ok(source.includes("if (isEmptyAnswer(response)) hooks?.onEmptyAnswer?.()"), "the empty reply must be reported, not swallowed")
-  const engine = readFileSync(path.join(repoRoot, "src/engine/durable/engine.ts"), "utf8")
-  assert.ok(engine.includes("appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })"), "the durable turn records it as a non fatal error")
+  assert.ok(
+    turnSource.includes("appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })"),
+    "the durable turn records it as a non fatal error",
+  )
   assert.match(EMPTY_RESPONSE_NOTE, /empty/, "the note must name the failure")
 })

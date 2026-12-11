@@ -30,7 +30,7 @@ import { TOOL_HELP_TOOL_NAME } from "../tools/help.ts"
 import { requireToolSummary } from "../tools/summary.ts"
 import { readOnlyToolNames } from "../tools/pi-readonly.ts"
 import { LOG_ID } from "./agents.ts"
-import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
+import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, withDurableInterrupt } from "./agent-snapshot.ts"
 import { projectCards, type Card } from "./cards.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
@@ -111,7 +111,7 @@ export async function handleAgentRoutes(
   }
 
   if (action === undefined) {
-    sendAgentDetail(response, ctx, method)
+    await sendAgentDetail(response, ctx, method)
     return
   }
 
@@ -143,12 +143,12 @@ export async function handleAgentRoutes(
   notFound(response)
 }
 
-function sendAgentDetail(response: ServerResponse, ctx: AppContext, method: string): void {
+async function sendAgentDetail(response: ServerResponse, ctx: AppContext, method: string): Promise<void> {
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
   }
-  sendJson(response, 200, describeAgent(ctx))
+  sendJson(response, 200, await describeAgent(ctx))
 }
 
 function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
@@ -268,8 +268,8 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
   sendJson(response, 200, { aborted })
 }
 
-function describeAgent(ctx: AppContext): Record<string, unknown> {
-  const state = describeSnapshot(ctx) ?? readAgentSnapshotFromLog(ctx.agentHome, LOG_ID)
+async function describeAgent(ctx: AppContext): Promise<Record<string, unknown>> {
+  const state = await agentSnapshot(ctx)
   if (state === undefined) throw new Error(`Session not found: ${LOG_ID}`)
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
   const db = ctx.memory.handle()
@@ -428,6 +428,12 @@ function safeCountOrNull(read: () => number): number | null {
   } catch (error) {
     return noteSwallowed("memory count", error, null)
   }
+}
+
+async function agentSnapshot(ctx: AppContext): Promise<AgentSnapshot | undefined> {
+  const base = describeSnapshot(ctx) ?? readAgentSnapshotFromLog(ctx.agentHome, LOG_ID)
+  if (base === undefined || ctx.turns.isRunning(LOG_ID)) return base
+  return await withDurableInterrupt(ctx.agentHome, base)
 }
 
 function describeSnapshot(ctx: AppContext): AgentSnapshot | undefined {
