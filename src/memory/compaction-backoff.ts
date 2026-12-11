@@ -1,5 +1,5 @@
-import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta, deleteMeta } from "./db.ts"
+import type { MemoryDb } from "./store-compaction.ts"
 
 export const META_COMPACTION_FAILURES = "compaction_failures"
 export const META_COMPACTION_RETRY_AFTER = "compaction_retry_after"
@@ -21,7 +21,7 @@ export function compactionBackoffMs(failures: number): number {
   return COMPACTION_BACKOFF_MS[index] ?? COMPACTION_BACKOFF_MS[COMPACTION_BACKOFF_MS.length - 1] ?? 0
 }
 
-export function recordCompactionFailure(db: DatabaseSync, now: Date = new Date()): CompactionFailureRecord {
+export function recordCompactionFailure(db: MemoryDb, now: Date = new Date()): CompactionFailureRecord {
   const failures = compactionFailureCount(db) + 1
   const retryAfter = new Date(now.getTime() + compactionBackoffMs(failures)).toISOString()
   const needsAttention = failures >= COMPACTION_FAILURE_LIMIT
@@ -31,25 +31,25 @@ export function recordCompactionFailure(db: DatabaseSync, now: Date = new Date()
   return { failures, retryAfter, needsAttention }
 }
 
-export function clearCompactionFailure(db: DatabaseSync): void {
+export function clearCompactionFailure(db: MemoryDb): void {
   deleteMeta(db, META_COMPACTION_FAILURES)
   deleteMeta(db, META_COMPACTION_RETRY_AFTER)
   deleteMeta(db, META_COMPACTION_NEEDS_ATTENTION)
 }
 
-export function compactionFailureCount(db: DatabaseSync): number {
+export function compactionFailureCount(db: MemoryDb): number {
   const raw = readMeta(db, META_COMPACTION_FAILURES)
   const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
-export function compactionRetryAfter(db: DatabaseSync): Date | undefined {
+export function compactionRetryAfter(db: MemoryDb): Date | undefined {
   const raw = readMeta(db, META_COMPACTION_RETRY_AFTER)
   if (raw === undefined) return undefined
   const at = new Date(raw)
   return Number.isNaN(at.getTime()) ? undefined : at
 }
 
-export function compactionNeedsAttention(db: DatabaseSync): boolean {
+export function compactionNeedsAttention(db: MemoryDb): boolean {
   return readMeta(db, META_COMPACTION_NEEDS_ATTENTION) === "1"
 }

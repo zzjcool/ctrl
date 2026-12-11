@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { ToolSpec } from "../engine/durable.ts"
 import {
   ASK_EMPTY_TEXT_OUTPUT,
@@ -19,11 +18,12 @@ import { getFocus, openQuestionTicket, transitionFocus } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
 import { createQuestion, findOpenQuestion, findOpenQuestionByKey, findOpenQuestionOnFocus, setQuestionFocus } from "./questions.ts"
 import { errorMessage } from "../shared/strings.ts"
+import type { MemoryDb } from "./store-ask.ts"
 
 export { ASK_USER_TOOL_NAME } from "../kernel/ask/ask.ts"
 
 export interface AskToolOptions {
-  db: DatabaseSync | undefined
+  db: MemoryDb | undefined
   lastSeq?: () => number | undefined
   onQuestionsChange?: () => void
   onQuestionAsked?: (question: Question) => void
@@ -100,7 +100,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
   }
 }
 
-function blockFocus(db: DatabaseSync, focus: FocusItem, question: Question): FocusItem | undefined {
+function blockFocus(db: MemoryDb, focus: FocusItem, question: Question): FocusItem | undefined {
   const refs = askBlockedRefs(focus, question)
   if (refs === undefined) return undefined
   try {

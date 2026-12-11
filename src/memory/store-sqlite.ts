@@ -254,7 +254,7 @@ export function ensureMemoryOpsTable(db: MemoryDb): void {
   ensureMemoryColumn(db, "memory_ops", "reject_code", "TEXT")
 }
 
-function ensureMemoryColumn(db: MemoryDb, table: string, column: string, type: string): void {
+export function ensureMemoryColumn(db: MemoryDb, table: string, column: string, type: string): void {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
   if (columns.some((row) => String(row.name ?? "") === column)) return
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)

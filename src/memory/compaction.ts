@@ -1,5 +1,4 @@
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
 import { createSession } from "../engine/log.ts"
 import type { Session } from "../engine/log.ts"
 import { runAgent } from "../engine/sdk-agent.ts"
@@ -22,6 +21,16 @@ import {
 import { getMemory } from "./memories.ts"
 import { asInteger, newPrefixedId } from "./values.ts"
 import { recordUsage } from "./usage.ts"
+import {
+  insertCompactionRunRow,
+  listActiveMemoryTextRows,
+  listRawMemoryIdRows,
+  markStaleCompactionRuns,
+  pruneCompactionRunRows,
+  updateCompactionRunRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
+import { readMemoryRow } from "./store-sqlite.ts"
 
 export const COMPACTION_STOPS = ["batch-empty", "no-progress", "round-cap", "budget", "failed", "aborted"] as const
 
@@ -70,7 +79,7 @@ export const COMPACTION_CONTRACT = [
 ].join("\n")
 
 export interface CompactionRunOptions {
-  db: DatabaseSync
+  db: MemoryDb
   llm: LlmClient
   home: string
   cwd?: string
@@ -110,7 +119,7 @@ export interface RoundUsage {
 }
 
 interface RunContext {
-  db: DatabaseSync
+  db: MemoryDb
   llm: LlmClient
   home: string
   state: CompactionRunState
@@ -307,7 +316,7 @@ function renderRoundInput(
   return lines.join("\n")
 }
 
-function listBatchRows(db: DatabaseSync, pending: readonly string[]): string[] {
+function listBatchRows(db: MemoryDb, pending: readonly string[]): string[] {
   const rows: string[] = []
   for (const id of pending.slice(0, COMPACTION_PENDING_PREVIEW)) {
     const row = getMemory(db, id)
@@ -353,36 +362,29 @@ function finishRun(ctx: RunContext): CompactionRunSummary {
 }
 
 export function recoverStaleCompactionRuns(
-  db: DatabaseSync,
+  db: MemoryDb,
   now: Date = new Date(),
   staleMs: number = COMPACTION_CLAIM_STALE_MS,
 ): number {
   const cutoff = new Date(now.getTime() - Math.max(0, staleMs)).toISOString()
-  const result = db
-    .prepare(
-      "UPDATE compaction_runs SET stopped = 'failed', ended_at = COALESCE(ended_at, ?), error = COALESCE(error, ?) " +
-        "WHERE stopped = ? AND ended_at IS NULL AND started_at < ?",
-    )
-    .run(now.toISOString(), COMPACTION_STALE_ERROR, COMPACTION_RUNNING, cutoff)
-  const recovered = Number(result.changes ?? 0)
+  const recovered = markStaleCompactionRuns(db, {
+    now: now.toISOString(),
+    error: COMPACTION_STALE_ERROR,
+    running: COMPACTION_RUNNING,
+    cutoff,
+  })
   for (let index = 0; index < recovered; index += 1) recordCompactionFailure(db, now)
   return recovered
 }
 
-function pruneCompactionRuns(db: DatabaseSync, keep: number = COMPACTION_RUN_HISTORY): void {
-  db.prepare(
-    "DELETE FROM compaction_runs WHERE rowid NOT IN (" +
-      "SELECT rowid FROM compaction_runs ORDER BY started_at DESC, rowid DESC LIMIT ?)",
-  ).run(Math.max(1, keep))
+function pruneCompactionRuns(db: MemoryDb, keep: number = COMPACTION_RUN_HISTORY): void {
+  pruneCompactionRunRows(db, keep)
 }
 
-export function selectMemoryBatch(db: DatabaseSync, limit: unknown): string[] {
+export function selectMemoryBatch(db: MemoryDb, limit: unknown): string[] {
   const cap = clampCount(limit, COMPACTION_DEFAULT_BATCH, 1, COMPACTION_MAX_BATCH)
   const claimed = [...pendingProposalTargets(db)]
-  const where = claimed.length === 0 ? "" : ` AND id NOT IN (${claimed.map(() => "?").join(", ")})`
-  const rows = db
-    .prepare(`SELECT id FROM memories WHERE state = 'raw'${where} ORDER BY created_at ASC, id ASC LIMIT ?`)
-    .all(...claimed, cap)
+  const rows = listRawMemoryIdRows(db, claimed, cap)
   const ids: string[] = []
   for (const row of rows as Array<Record<string, unknown>>) {
     const id = row.id
@@ -391,53 +393,49 @@ export function selectMemoryBatch(db: DatabaseSync, limit: unknown): string[] {
   return ids
 }
 
-function insertCompactionRun(db: DatabaseSync, input: { id: string; startedAt: Date; batch: readonly string[] }): void {
-  db.prepare(
-    "INSERT INTO compaction_runs(id, started_at, ended_at, batch, rounds, ops_accepted, ops_rejected, digested, " +
-      "hallucinated, chars_in, chars_out, tokens_in, tokens_out, pending_at_start, stopped, error) " +
-      "VALUES (?, ?, NULL, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, NULL)",
-  ).run(input.id, input.startedAt.toISOString(), JSON.stringify(input.batch), input.batch.length, COMPACTION_RUNNING)
+function insertCompactionRun(db: MemoryDb, input: { id: string; startedAt: Date; batch: readonly string[] }): void {
+  insertCompactionRunRow(db, {
+    id: input.id,
+    startedAt: input.startedAt.toISOString(),
+    batch: JSON.stringify(input.batch),
+    pendingAtStart: input.batch.length,
+    running: COMPACTION_RUNNING,
+  })
 }
 
-function updateCompactionRun(db: DatabaseSync, summary: CompactionRunSummary, endedAt: Date): void {
-  db.prepare(
-    "UPDATE compaction_runs SET ended_at = ?, rounds = ?, ops_accepted = ?, ops_rejected = ?, digested = ?, " +
-      "hallucinated = ?, chars_in = ?, chars_out = ?, tokens_in = ?, tokens_out = ?, pending_at_start = ?, stopped = ?, error = ? WHERE id = ?",
-  ).run(
-    endedAt.toISOString(),
-    summary.rounds,
-    summary.opsAccepted,
-    summary.opsRejected,
-    summary.digested,
-    summary.hallucinated,
-    summary.charsIn,
-    summary.charsOut,
-    summary.tokensIn,
-    summary.tokensOut,
-    summary.pendingAtStart,
-    summary.stopped,
-    summary.error ?? null,
-    summary.runId,
-  )
+function updateCompactionRun(db: MemoryDb, summary: CompactionRunSummary, endedAt: Date): void {
+  updateCompactionRunRow(db, {
+    id: summary.runId,
+    endedAt: endedAt.toISOString(),
+    rounds: summary.rounds,
+    opsAccepted: summary.opsAccepted,
+    opsRejected: summary.opsRejected,
+    digested: summary.digested,
+    hallucinated: summary.hallucinated,
+    charsIn: summary.charsIn,
+    charsOut: summary.charsOut,
+    tokensIn: summary.tokensIn,
+    tokensOut: summary.tokensOut,
+    pendingAtStart: summary.pendingAtStart,
+    stopped: summary.stopped,
+    error: summary.error ?? null,
+  })
 }
 
-function batchChars(db: DatabaseSync, batch: readonly string[]): number {
+function batchChars(db: MemoryDb, batch: readonly string[]): number {
   let total = 0
   for (const id of batch) {
-    const row = db.prepare("SELECT text FROM memories WHERE id = ?").get(id)
+    const row = readMemoryRow(db, id)
     const text = row === undefined ? undefined : (row as Record<string, unknown>).text
     if (typeof text === "string") total += Array.from(text).length
   }
   return total
 }
 
-function activeChars(db: DatabaseSync, ids: readonly string[]): number {
+function activeChars(db: MemoryDb, ids: readonly string[]): number {
   const unique = [...new Set(ids)]
   if (unique.length === 0) return 0
-  const placeholders = unique.map(() => "?").join(", ")
-  const rows = db
-    .prepare(`SELECT text FROM memories WHERE state IN ('raw', 'live') AND id IN (${placeholders})`)
-    .all(...unique)
+  const rows = listActiveMemoryTextRows(db, unique)
   let total = 0
   for (const row of rows as Array<Record<string, unknown>>) {
     if (typeof row.text === "string") total += Array.from(row.text).length

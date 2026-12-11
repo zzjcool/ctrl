@@ -1,5 +1,10 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { BlockedRef, FocusEvidence, FocusProgressRow, FocusState } from "./focus-types.ts"
+import {
+  focusHasColumn,
+  insertFocusRow as insertFocusRowIn,
+  updateFocusRow as updateFocusRowIn,
+  type MemoryDb,
+} from "./store-focus.ts"
 
 export interface FocusRowInput {
   id: string
@@ -67,108 +72,12 @@ export function evidenceJson(evidence: FocusEvidence[]): string | null {
   return evidence.length === 0 ? null : JSON.stringify(evidence)
 }
 
-export function insertFocusRow(db: DatabaseSync, row: FocusRowInput): void {
-  const columns = [
-    "id",
-    "text",
-    "title",
-    "state",
-    "updated_at",
-    "source",
-    "seq",
-    "evidence",
-    "accept",
-    "why",
-    "reason",
-    "blocked_by",
-    "parent",
-    "key",
-    "dispatch_kind",
-    "repo",
-    "kind",
-    "schedule",
-    ...PROGRESS_COLUMNS,
-  ]
-  const values: Array<string | number | null> = [
-    row.id,
-    row.text,
-    row.title,
-    row.state,
-    row.stamp,
-    row.source,
-    row.seq,
-    row.evidence,
-    row.accept,
-    row.why,
-    row.reason,
-    row.blockedBy,
-    row.parent,
-    row.key,
-    row.dispatchKind,
-    row.repo,
-    row.kind,
-    row.schedule,
-    ...progressValues(row.progress),
-  ]
-  if (hasParentProposalColumn(db)) {
-    columns.push("parent_proposal_id")
-    values.push(row.parentProposalId)
-  }
-  const placeholders = columns.map(() => "?").join(", ")
-  db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+export function insertFocusRow(db: MemoryDb, row: FocusRowInput): void {
+  insertFocusRowIn(db, { ...row, progress: progressValues(row.progress) })
 }
 
-export function updateFocusRow(db: DatabaseSync, row: FocusRowInput): void {
-  const assignments = [
-    "text = ?",
-    "title = COALESCE(?, title)",
-    "state = ?",
-    "updated_at = ?",
-    "source = ?",
-    "seq = ?",
-    "evidence = ?",
-    "accept = ?",
-    "why = ?",
-    "reason = ?",
-    "blocked_by = ?",
-    "parent = ?",
-    "key = CASE WHEN ? THEN NULL ELSE COALESCE(?, key) END",
-    "dispatch_kind = COALESCE(?, dispatch_kind)",
-    "repo = COALESCE(?, repo)",
-    "kind = COALESCE(?, kind)",
-    "schedule = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), schedule) END",
-  ]
-  const values: Array<string | number | null> = [
-    row.text,
-    row.title,
-    row.state,
-    row.stamp,
-    row.source,
-    row.seq,
-    row.evidence,
-    row.accept,
-    row.why,
-    row.reason,
-    row.blockedBy,
-    row.parent,
-    row.releaseKey === true ? 1 : 0,
-    row.key,
-    row.dispatchKind,
-    row.repo,
-    row.kind,
-    row.schedule,
-    row.schedule,
-  ]
-  const progress = progressValues(row.progress)
-  for (const [index, name] of PROGRESS_COLUMNS.entries()) {
-    assignments.push(`${name} = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), ${name}) END`)
-    values.push(progress[index] ?? null, progress[index] ?? null)
-  }
-  if (hasParentProposalColumn(db)) {
-    assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
-    values.push(row.parentProposalId)
-  }
-  db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
+export function updateFocusRow(db: MemoryDb, row: FocusRowInput): void {
+  updateFocusRowIn(db, { ...row, progress: progressValues(row.progress) })
 }
 
 export function isDuplicateFocusKey(error: unknown): boolean {
@@ -177,16 +86,10 @@ export function isDuplicateFocusKey(error: unknown): boolean {
   return message.includes("focus_key") || message.includes("focus.key")
 }
 
-export function hasParentProposalColumn(db: DatabaseSync): boolean {
-  if (parentProposalDbs.has(db)) return true
+export function hasParentProposalColumn(db: MemoryDb): boolean {
   try {
-    const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
-    if (!columns.some((row) => String(row.name ?? "") === "parent_proposal_id")) return false
-    parentProposalDbs.add(db)
-    return true
+    return focusHasColumn(db, "parent_proposal_id")
   } catch {
     return false
   }
 }
-
-const parentProposalDbs = new WeakSet<DatabaseSync>()

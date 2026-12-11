@@ -1,5 +1,14 @@
-import type { DatabaseSync } from "node:sqlite"
 import { clipChars, sessionChars, type LogEvent } from "./events.ts"
+import {
+  type MemoryDb,
+} from "./store-sqlite.ts"
+import {
+  insertSummaryRow,
+  listMergedWindowSummaryRows,
+  listSummaryRows,
+  readActiveSummaryHeadRow,
+  readLatestSummaryRow,
+} from "./store-summary.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export interface WindowInfo {
@@ -80,7 +89,7 @@ export function windowInfo(events: LogEvent[]): WindowInfo {
   return { windowStart: start, chars: sessionChars(transcript), events: transcript.length }
 }
 
-export function recordCompactionSummary(db: DatabaseSync | undefined, input: CompactionSummary): SummaryRecord | undefined {
+export function recordCompactionSummary(db: MemoryDb | undefined, input: CompactionSummary): SummaryRecord | undefined {
   if (db === undefined) return undefined
   const at = input.at ?? new Date()
   const firstKeptSeq = normaliseSeq(input.firstKeptSeq)
@@ -90,10 +99,16 @@ export function recordCompactionSummary(db: DatabaseSync | undefined, input: Com
   const id = `sum-window-${firstKeptSeq}-${at.getTime().toString(36)}`
   const supersedes = head !== undefined && head.id !== id ? head.id : undefined
   try {
-    db.prepare(
-      "INSERT OR REPLACE INTO summaries(id, level, from_seq, to_seq, text, created_at, supersedes, first_kept_seq) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, SUMMARY_LEVEL_WINDOW, fromSeq, toSeq, input.summary, at.toISOString(), supersedes ?? null, firstKeptSeq)
+    insertSummaryRow(db, {
+      id,
+      level: SUMMARY_LEVEL_WINDOW,
+      fromSeq,
+      toSeq,
+      text: input.summary,
+      createdAt: at.toISOString(),
+      supersedes: supersedes ?? null,
+      firstKeptSeq,
+    })
   } catch {
     return undefined
   }
@@ -103,19 +118,13 @@ export function recordCompactionSummary(db: DatabaseSync | undefined, input: Com
 }
 
 export function mergeSummaryChain(
-  db: DatabaseSync | undefined,
+  db: MemoryDb | undefined,
   opts: { at?: Date; head?: string } = {},
 ): SummaryRow | undefined {
   if (db === undefined) return undefined
   let windows: SummaryRow[]
   try {
-    const raw = db
-      .prepare(
-        "SELECT * FROM summaries WHERE level = ? AND rowid > " +
-          "COALESCE((SELECT MAX(rowid) FROM summaries WHERE level = ?), 0) " +
-          "ORDER BY rowid ASC",
-      )
-      .all(SUMMARY_LEVEL_WINDOW, SUMMARY_LEVEL_EPOCH) as Array<Record<string, unknown>>
+    const raw = listMergedWindowSummaryRows(db, SUMMARY_LEVEL_WINDOW, SUMMARY_LEVEL_EPOCH)
     windows = raw.map(mapSummaryRow)
   } catch {
     return undefined
@@ -130,10 +139,16 @@ export function mergeSummaryChain(
   const candidateHead = opts.head ?? activeSummaryHead(db)?.id
   const supersedes = candidateHead !== undefined && candidateHead !== id ? candidateHead : undefined
   try {
-    db.prepare(
-      "INSERT OR REPLACE INTO summaries(id, level, from_seq, to_seq, text, created_at, supersedes, first_kept_seq) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, SUMMARY_LEVEL_EPOCH, fromSeq, toSeq, text, at.toISOString(), supersedes ?? null, ordered.at(-1)?.firstKeptSeq ?? null)
+    insertSummaryRow(db, {
+      id,
+      level: SUMMARY_LEVEL_EPOCH,
+      fromSeq,
+      toSeq,
+      text,
+      createdAt: at.toISOString(),
+      supersedes: supersedes ?? null,
+      firstKeptSeq: ordered.at(-1)?.firstKeptSeq ?? null,
+    })
   } catch {
     return undefined
   }
@@ -165,44 +180,30 @@ function epochText(rows: readonly SummaryRow[]): string {
   return kept.join("\n")
 }
 
-export function listSummaries(db: DatabaseSync | undefined, opts: ListSummariesOptions = {}): SummaryRow[] {
+export function listSummaries(db: MemoryDb | undefined, opts: ListSummariesOptions = {}): SummaryRow[] {
   if (db === undefined) return []
   const limit =
     typeof opts.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0 ? Math.trunc(opts.limit) : 0
-  const rows =
-    opts.level === undefined
-      ? (db.prepare("SELECT * FROM summaries ORDER BY created_at DESC, rowid DESC").all() as Array<Record<string, unknown>>)
-      : (db
-          .prepare("SELECT * FROM summaries WHERE level = ? ORDER BY created_at DESC, rowid DESC")
-          .all(opts.level) as Array<Record<string, unknown>>)
+  const rows = listSummaryRows(db, opts.level)
   const mapped = rows.map(mapSummaryRow)
   return limit > 0 ? mapped.slice(0, limit) : mapped
 }
 
-export function latestSummary(db: DatabaseSync | undefined, level?: string): SummaryRow | undefined {
+export function latestSummary(db: MemoryDb | undefined, level?: string): SummaryRow | undefined {
   if (db === undefined) return undefined
   try {
-    const row =
-      level === undefined
-        ? db.prepare("SELECT * FROM summaries ORDER BY created_at DESC, rowid DESC LIMIT 1").get()
-        : db.prepare("SELECT * FROM summaries WHERE level = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(level)
+    const row = readLatestSummaryRow(db, level)
     if (row === undefined) return undefined
-    return mapSummaryRow(row as Record<string, unknown>)
+    return mapSummaryRow(row)
   } catch {
     return undefined
   }
 }
 
-export function activeSummaryHead(db: DatabaseSync | undefined): { id: string; level: string } | undefined {
+export function activeSummaryHead(db: MemoryDb | undefined): { id: string; level: string } | undefined {
   if (db === undefined) return undefined
   try {
-    const row = db
-      .prepare(
-        "SELECT s.id AS id, s.level AS level FROM summaries s " +
-          "WHERE NOT EXISTS (SELECT 1 FROM summaries n WHERE n.supersedes = s.id) " +
-          "ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1",
-      )
-      .get() as Record<string, unknown> | undefined
+    const row = readActiveSummaryHeadRow(db)
     if (row === undefined) return undefined
     return { id: String(row.id ?? ""), level: String(row.level ?? SUMMARY_LEVEL_WINDOW) }
   } catch {

@@ -1,9 +1,14 @@
-import type { DatabaseSync } from "node:sqlite"
 import { oneLine } from "../shared/strings.ts"
 import { REJECT_EVIDENCE, REJECT_INVENTED, REJECT_VISIBILITY, problem, type CodedProblem } from "./compaction-reject.ts"
 import { isRecord } from "./events.ts"
 import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
 import { asString, parseStringList } from "./values.ts"
+import {
+  listPendingProposalTargetRows,
+  readMemoryKeeperIdRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
+import { readMemoryState } from "./store-sqlite.ts"
 
 export const ANCHOR_COMMAND_WORDS = [
   "npm",
@@ -171,17 +176,17 @@ function compactionScopeIds(scope: CompactionScope): Set<string> {
   return ids
 }
 
-function memoryState(db: DatabaseSync, id: string): MemoryState | undefined {
-  const row = db.prepare("SELECT state FROM memories WHERE id = ?").get(id)
+function memoryState(db: MemoryDb, id: string): MemoryState | undefined {
+  const row = readMemoryState(db, id)
   if (row === undefined) return undefined
   return asString(isRecord(row) ? row.state : undefined) as MemoryState | undefined
 }
 
-export function missingMemoryIds(db: DatabaseSync, ids: readonly string[]): string[] {
+export function missingMemoryIds(db: MemoryDb, ids: readonly string[]): string[] {
   return ids.filter((id) => memoryState(db, id) === undefined)
 }
 
-export function visibilityIssues(db: DatabaseSync, scope: CompactionScope, ids: readonly string[]): CodedProblem[] {
+export function visibilityIssues(db: MemoryDb, scope: CompactionScope, ids: readonly string[]): CodedProblem[] {
   const visible = compactionScopeIds(scope)
   const problems: CodedProblem[] = []
   for (const id of ids) {
@@ -196,16 +201,16 @@ export function visibilityIssues(db: DatabaseSync, scope: CompactionScope, ids: 
   return problems
 }
 
-export function pendingProposalTargets(db: DatabaseSync): Set<string> {
+export function pendingProposalTargets(db: MemoryDb): Set<string> {
   const ids = new Set<string>()
-  const rows = db.prepare("SELECT targets FROM memory_proposals WHERE status = 'pending'").all() as unknown[]
+  const rows = listPendingProposalTargetRows(db) as unknown[]
   for (const row of rows) {
     for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) ids.add(id)
   }
   return ids
 }
 
-export function pendingBatchIds(db: DatabaseSync, batch: readonly string[]): string[] {
+export function pendingBatchIds(db: MemoryDb, batch: readonly string[]): string[] {
   const pending: string[] = []
   for (const id of batch) {
     if (memoryState(db, id) === "raw") pending.push(id)
@@ -213,18 +218,18 @@ export function pendingBatchIds(db: DatabaseSync, batch: readonly string[]): str
   return pending
 }
 
-export function protectionReason(db: DatabaseSync, row: MemoryRow): string | undefined {
+export function protectionReason(db: MemoryDb, row: MemoryRow): string | undefined {
   if (row.pinned) return "pinned"
   if (row.importance >= PROTECTED_IMPORTANCE) return `importance ${row.importance}`
   if (row.kind === "decision") return "kind decision"
-  const keeper = db.prepare("SELECT id FROM memories WHERE into_id = ? ORDER BY created_at ASC LIMIT 1").get(row.id)
+  const keeper = readMemoryKeeperIdRow(db, row.id)
   const keeperId = asString(isRecord(keeper) ? keeper.id : undefined)
   if (keeperId === undefined || keeperId === "") return undefined
   return `keeper of ${keeperId}`
 }
 
 export function evidenceIssues(
-  db: DatabaseSync,
+  db: MemoryDb,
   evidence: readonly string[],
   mustPointAt: readonly string[] | undefined,
 ): CodedProblem[] {
@@ -241,7 +246,7 @@ export function evidenceIssues(
 }
 
 export function evidenceProblems(
-  db: DatabaseSync,
+  db: MemoryDb,
   evidence: readonly string[],
   mustPointAt: readonly string[] | undefined,
 ): string[] {

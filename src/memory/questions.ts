@@ -1,9 +1,7 @@
-import type { DatabaseSync } from "node:sqlite"
 import {
   QUESTION_ANSWERED,
   QUESTION_OPEN,
   QUESTION_WITHDRAWN,
-  QUESTIONS_DDL,
   clipQuestionAnswer,
   clipQuestionReason,
   openQuestionByKey,
@@ -19,6 +17,18 @@ import type {
   Question,
   WithdrawQuestionInput,
 } from "../kernel/ask/questions.ts"
+import {
+  answerQuestionRow,
+  countQuestionRowsByStatus,
+  ensureQuestionsTable as ensureQuestionsTableIn,
+  insertQuestionRow,
+  listQuestionRows,
+  readQuestionRow,
+  readQuestionStatus,
+  updateQuestionFocusRow,
+  withdrawQuestionRow,
+} from "./store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 
 export {
   QUESTION_ANSWERED,
@@ -55,66 +65,58 @@ export type {
   WithdrawQuestionInput,
 } from "../kernel/ask/questions.ts"
 
-export function ensureQuestionsTable(db: DatabaseSync): void {
-  db.exec(QUESTIONS_DDL)
-  const columns = db.prepare("PRAGMA table_info(questions)").all() as Array<Record<string, unknown>>
-  const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  if (!existing.has("dedupe_key")) db.exec("ALTER TABLE questions ADD COLUMN dedupe_key TEXT")
+export function ensureQuestionsTable(db: MemoryDb): void {
+  ensureQuestionsTableIn(db)
 }
 
-export function createQuestion(db: DatabaseSync, input: CreateQuestionInput): Question {
+export function createQuestion(db: MemoryDb, input: CreateQuestionInput): Question {
   const draft = questionDraft(input, input.now ?? new Date())
-  db.prepare(
-    "INSERT INTO questions(id, text, options, focus_id, dedupe_key, seq, asked_at, status, answer, closed_at, closed_reason) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)",
-  ).run(draft.id, draft.text, draft.options, draft.focusId, draft.key, draft.seq, draft.askedAt, QUESTION_OPEN)
+  insertQuestionRow(db, {
+    id: draft.id,
+    text: draft.text,
+    options: draft.options,
+    focusId: draft.focusId,
+    key: draft.key,
+    seq: draft.seq,
+    askedAt: draft.askedAt,
+    status: QUESTION_OPEN,
+  })
   const created = getQuestion(db, draft.id)
   if (created === undefined) throw new Error(`question ${draft.id} vanished after insert`)
   return created
 }
 
-export function getQuestion(db: DatabaseSync, id: string): Question | undefined {
-  const row = db.prepare("SELECT * FROM questions WHERE id = ?").get(id) as Record<string, unknown> | undefined
+export function getQuestion(db: MemoryDb, id: string): Question | undefined {
+  const row = readQuestionRow(db, id)
   return row === undefined ? undefined : questionFromRow(row)
 }
 
-export function listQuestions(db: DatabaseSync, opts: ListQuestionsOptions = {}): Question[] {
-  const where: string[] = []
-  const params: Array<string | number> = []
-  if (opts.status !== undefined) {
-    where.push("status = ?")
-    params.push(opts.status)
-  }
-  if (opts.focusId !== undefined) {
-    where.push("focus_id = ?")
-    params.push(opts.focusId)
-  }
-  const sql =
-    "SELECT * FROM questions" +
-    (where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`) +
-    " ORDER BY asked_at DESC, rowid DESC" +
-    (opts.limit !== undefined && opts.limit > 0 ? ` LIMIT ${Math.trunc(opts.limit)}` : "")
-  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>
+export function listQuestions(db: MemoryDb, opts: ListQuestionsOptions = {}): Question[] {
+  const rows = listQuestionRows(db, {
+    ...(opts.status === undefined ? {} : { status: opts.status }),
+    ...(opts.focusId === undefined ? {} : { focusId: opts.focusId }),
+    ...(opts.limit === undefined ? {} : { limit: opts.limit }),
+  })
   return rows.map(questionFromRow)
 }
 
-export function openQuestions(db: DatabaseSync): Question[] {
+export function openQuestions(db: MemoryDb): Question[] {
   return listQuestions(db, { status: QUESTION_OPEN })
 }
 
-export function findOpenQuestionByKey(db: DatabaseSync, key: string): Question | undefined {
+export function findOpenQuestionByKey(db: MemoryDb, key: string): Question | undefined {
   return openQuestionByKey(openQuestions(db), key)
 }
 
-export function findOpenQuestionOnFocus(db: DatabaseSync, focusId: string): Question | undefined {
+export function findOpenQuestionOnFocus(db: MemoryDb, focusId: string): Question | undefined {
   return openQuestionOnFocus(openQuestions(db), focusId)
 }
 
-export function findOpenQuestion(db: DatabaseSync, text: string): Question | undefined {
+export function findOpenQuestion(db: MemoryDb, text: string): Question | undefined {
   return openQuestionByText(openQuestions(db), text)
 }
 
-export function closeQuestionsForFocus(db: DatabaseSync, focusId: string, reason: string): string[] {
+export function closeQuestionsForFocus(db: MemoryDb, focusId: string, reason: string): string[] {
   const closed: string[] = []
   for (const question of openQuestions(db)) {
     if (question.focusId !== focusId) continue
@@ -124,7 +126,7 @@ export function closeQuestionsForFocus(db: DatabaseSync, focusId: string, reason
   return closed
 }
 
-export function settleQuestionsForFocus(db: DatabaseSync, focusId: string, answer: string): string[] {
+export function settleQuestionsForFocus(db: MemoryDb, focusId: string, answer: string): string[] {
   const settled: string[] = []
   for (const question of openQuestions(db)) {
     if (question.focusId !== focusId) continue
@@ -134,42 +136,43 @@ export function settleQuestionsForFocus(db: DatabaseSync, focusId: string, answe
   return settled
 }
 
-export function openQuestionCount(db: DatabaseSync): number {
-  const row = db.prepare("SELECT count(*) AS n FROM questions WHERE status = ?").get(QUESTION_OPEN) as
-    | Record<string, unknown>
-    | undefined
-  const value = Number(row?.n)
-  return Number.isFinite(value) ? Math.trunc(value) : 0
+export function openQuestionCount(db: MemoryDb): number {
+  return countQuestionRowsByStatus(db, QUESTION_OPEN)
 }
 
-export function answerQuestion(db: DatabaseSync, input: AnswerQuestionInput): Question | undefined {
+export function answerQuestion(db: MemoryDb, input: AnswerQuestionInput): Question | undefined {
   const answer = clipQuestionAnswer(input.answer)
   if (answer === "") return undefined
   const now = input.now ?? new Date()
-  const changed = db
-    .prepare("UPDATE questions SET status = ?, answer = ?, closed_at = ?, closed_reason = NULL WHERE id = ? AND status = ?")
-    .run(QUESTION_ANSWERED, answer, now.toISOString(), input.id, QUESTION_OPEN)
-  if (Number(changed.changes ?? 0) === 0) return undefined
+  const changed = answerQuestionRow(db, {
+    id: input.id,
+    fromStatus: QUESTION_OPEN,
+    status: QUESTION_ANSWERED,
+    answer,
+    closedAt: now.toISOString(),
+  })
+  if (changed === 0) return undefined
   return getQuestion(db, input.id)
 }
 
-export function withdrawQuestion(db: DatabaseSync, input: WithdrawQuestionInput): Question | undefined {
+export function withdrawQuestion(db: MemoryDb, input: WithdrawQuestionInput): Question | undefined {
   const now = input.now ?? new Date()
-  const changed = db
-    .prepare("UPDATE questions SET status = ?, closed_at = ?, closed_reason = ? WHERE id = ? AND status = ?")
-    .run(QUESTION_WITHDRAWN, now.toISOString(), clipQuestionReason(input.reason), input.id, QUESTION_OPEN)
-  if (Number(changed.changes ?? 0) === 0) return undefined
+  const changed = withdrawQuestionRow(db, {
+    id: input.id,
+    fromStatus: QUESTION_OPEN,
+    status: QUESTION_WITHDRAWN,
+    closedAt: now.toISOString(),
+    reason: clipQuestionReason(input.reason),
+  })
+  if (changed === 0) return undefined
   return getQuestion(db, input.id)
 }
 
-export function setQuestionFocus(db: DatabaseSync, id: string, focusId: string): Question | undefined {
-  const changed = db.prepare("UPDATE questions SET focus_id = ? WHERE id = ?").run(focusId, id)
-  if (Number(changed.changes ?? 0) === 0) return undefined
+export function setQuestionFocus(db: MemoryDb, id: string, focusId: string): Question | undefined {
+  if (updateQuestionFocusRow(db, id, focusId) === 0) return undefined
   return getQuestion(db, id)
 }
 
-export function questionAnswered(db: DatabaseSync, id: string): boolean {
-  const row = db.prepare("SELECT status FROM questions WHERE id = ?").get(id) as Record<string, unknown> | undefined
-  if (row === undefined) return false
-  return String(row.status ?? "") === QUESTION_ANSWERED
+export function questionAnswered(db: MemoryDb, id: string): boolean {
+  return readQuestionStatus(db, id) === QUESTION_ANSWERED
 }

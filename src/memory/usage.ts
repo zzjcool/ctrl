@@ -1,13 +1,18 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 import { dateKey, dateKeyRange, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import { errorMessage, isRecord } from "./events.ts"
+import {
+  type MemoryDb,
+} from "./store-sqlite.ts"
+import {
+  insertUsageRow,
+  listUsageRowsBetween,
+  readUsageJobSeenRow,
+  sumUsageTokens,
+  usageHasColumn,
+} from "./store-usage.ts"
 
 export const USAGE_DEFAULT_DAYS = 7
-
-const cachedColumnDbs = new WeakSet<DatabaseSync>()
-
-const jobColumnDbs = new WeakSet<DatabaseSync>()
 
 export const USAGE_MAX_DAYS = 90
 
@@ -47,45 +52,35 @@ export interface UsageSummary {
 }
 
 export interface RecordingLlmOptions {
-  db: DatabaseSync | undefined | (() => DatabaseSync | undefined)
+  db: MemoryDb | undefined | (() => MemoryDb | undefined)
   kind: UsageKind
 }
 
-export function recordUsage(db: DatabaseSync, entry: UsageEntry): void {
+export function recordUsage(db: MemoryDb, entry: UsageEntry): void {
   try {
     const jobId = typeof entry.jobId === "string" && entry.jobId !== "" ? entry.jobId : undefined
     const hasJob = hasJobColumn(db)
     if (hasJob && jobId !== undefined && usageRecordedForJob(db, jobId, entry.kind)) return
-    const columns = ["id", "ts", "kind", "model", "prompt_tokens", "completion_tokens", "ms", "ok"]
-    const values: Array<string | number | null> = [
-      usageId(),
-      new Date().toISOString(),
-      entry.kind,
-      entry.model ?? null,
-      count(entry.promptTokens),
-      count(entry.completionTokens),
-      count(entry.ms),
-      entry.ok === false ? 0 : 1,
-    ]
-    if (hasCachedColumn(db)) {
-      columns.push("cached_tokens")
-      values.push(count(entry.cachedTokens))
-    }
-    if (hasJob) {
-      columns.push("job_id")
-      values.push(jobId ?? null)
-    }
-    const placeholders = columns.map(() => "?").join(", ")
-    db.prepare(`INSERT INTO usage(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+    insertUsageRow(db, {
+      id: usageId(),
+      stamp: new Date().toISOString(),
+      kind: entry.kind,
+      model: entry.model ?? null,
+      promptTokens: count(entry.promptTokens),
+      completionTokens: count(entry.completionTokens),
+      ms: count(entry.ms),
+      ok: entry.ok === false ? 0 : 1,
+      cachedTokens: count(entry.cachedTokens),
+      jobId: jobId ?? null,
+    })
   } catch (error) {
     process.stderr.write(`ctrl: usage record failed: ${errorMessage(error)}\n`)
   }
 }
 
-function usageRecordedForJob(db: DatabaseSync, jobId: string, kind: string): boolean {
+function usageRecordedForJob(db: MemoryDb, jobId: string, kind: string): boolean {
   try {
-    const row = db.prepare("SELECT 1 AS seen FROM usage WHERE job_id = ? AND kind = ? LIMIT 1").get(jobId, kind)
-    return row !== undefined
+    return readUsageJobSeenRow(db, jobId, kind) !== undefined
   } catch {
     return false
   }
@@ -122,22 +117,15 @@ export interface UsageMoment {
   timeZone?: string
 }
 
-export function todayTokensByKind(db: DatabaseSync, kinds: UsageKind[], moment: UsageMoment = {}): number {
+export function todayTokensByKind(db: MemoryDb, kinds: UsageKind[], moment: UsageMoment = {}): number {
   if (kinds.length === 0) return 0
   const now = moment.now ?? new Date()
   const start = dayStartInstant(dateKey(now, moment.timeZone), moment.timeZone)
-  const placeholders = kinds.map(() => "?").join(", ")
-  const row = db
-    .prepare(
-      `SELECT sum(prompt_tokens + completion_tokens) AS n FROM usage WHERE ts >= ? AND kind IN (${placeholders})`,
-    )
-    .get(start.toISOString(), ...kinds)
-  const value = row?.n
-  return typeof value === "number" ? value : 0
+  return sumUsageTokens(db, { kinds, since: start.toISOString(), billable: false }) ?? 0
 }
 
 export function todayBillableTokensByKind(
-  db: DatabaseSync,
+  db: MemoryDb,
   kinds: UsageKind[],
   moment: UsageMoment = {},
 ): number {
@@ -145,47 +133,26 @@ export function todayBillableTokensByKind(
   const now = moment.now ?? new Date()
   const start = dayStartInstant(dateKey(now, moment.timeZone), moment.timeZone)
   const billable = hasCachedColumn(db)
-    ? sumUsage(db, kinds, start, "max(0, prompt_tokens - cached_tokens) + completion_tokens")
+    ? sumUsage(db, kinds, start, true)
     : undefined
-  const value = billable ?? sumUsage(db, kinds, start, "prompt_tokens + completion_tokens") ?? 0
+  const value = billable ?? sumUsage(db, kinds, start, false) ?? 0
   return Math.max(0, value)
 }
 
-function sumUsage(db: DatabaseSync, kinds: UsageKind[], start: Date, expression: string): number | undefined {
-  const placeholders = kinds.map(() => "?").join(", ")
+function sumUsage(db: MemoryDb, kinds: UsageKind[], start: Date, billable: boolean): number | undefined {
   try {
-    const row = db
-      .prepare(`SELECT sum(${expression}) AS n FROM usage WHERE ts >= ? AND kind IN (${placeholders})`)
-      .get(start.toISOString(), ...kinds)
-    const value = row?.n
-    return typeof value === "number" ? value : 0
+    return sumUsageTokens(db, { kinds, since: start.toISOString(), billable })
   } catch {
     return undefined
   }
 }
 
-function hasCachedColumn(db: DatabaseSync): boolean {
-  if (cachedColumnDbs.has(db)) return true
-  try {
-    const columns = db.prepare("PRAGMA table_info(usage)").all()
-    const found = columns.some((row) => isRecord(row) && row.name === "cached_tokens")
-    if (found) cachedColumnDbs.add(db)
-    return found
-  } catch {
-    return false
-  }
+function hasCachedColumn(db: MemoryDb): boolean {
+  return usageHasColumn(db, "cached_tokens")
 }
 
-export function hasJobColumn(db: DatabaseSync): boolean {
-  if (jobColumnDbs.has(db)) return true
-  try {
-    const columns = db.prepare("PRAGMA table_info(usage)").all()
-    const found = columns.some((row) => isRecord(row) && row.name === "job_id")
-    if (found) jobColumnDbs.add(db)
-    return found
-  } catch {
-    return false
-  }
+export function hasJobColumn(db: MemoryDb): boolean {
+  return usageHasColumn(db, "job_id")
 }
 
 export interface UsageByKindSummary extends UsageSummary {
@@ -198,17 +165,17 @@ export interface UsageSummaryOptions {
   timeZone?: string
 }
 
-export function usageSummary(db: DatabaseSync, opts: UsageSummaryOptions = {}): UsageSummary {
+export function usageSummary(db: MemoryDb, opts: UsageSummaryOptions = {}): UsageSummary {
   return summarizeUsage(db, opts, undefined)
 }
 
-export function usageSummaryByKind(db: DatabaseSync, opts: UsageSummaryOptions = {}): UsageByKindSummary {
+export function usageSummaryByKind(db: MemoryDb, opts: UsageSummaryOptions = {}): UsageByKindSummary {
   const byKind: Record<string, UsageTotals> = { worker: emptyTotals() }
   return { ...summarizeUsage(db, opts, byKind), byKind }
 }
 
 function summarizeUsage(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: UsageSummaryOptions,
   byKind: Record<string, UsageTotals> | undefined,
 ): UsageSummary {
@@ -223,15 +190,12 @@ function summarizeUsage(
   const todayKey = dateKey(now, timeZone)
   const today = emptyTotals()
   const total = emptyTotals()
-  const kindColumn = byKind === undefined ? "" : ", kind"
-  const rows = db
-    .prepare(
-      `SELECT ts, prompt_tokens, completion_tokens, ${hasCachedColumn(db) ? "cached_tokens" : "0 AS cached_tokens"}, ms${kindColumn} FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
-    )
-    .all(
-      dayStartInstant(dates[0], timeZone).toISOString(),
-      dayStartInstant(shiftDateKey(dates[dates.length - 1], 1), timeZone).toISOString(),
-    ) as unknown[]
+  const rows = listUsageRowsBetween(db, {
+    since: dayStartInstant(dates[0], timeZone).toISOString(),
+    until: dayStartInstant(shiftDateKey(dates[dates.length - 1], 1), timeZone).toISOString(),
+    byKind: byKind !== undefined,
+    cached: hasCachedColumn(db),
+  }) as unknown[]
   for (const raw of rows) {
     const row = isRecord(raw) ? raw : {}
     const at = typeof row.ts === "string" ? new Date(row.ts) : undefined
@@ -279,7 +243,7 @@ export function clampUsageDays(value: unknown): number {
   return Math.max(1, Math.min(parsed, USAGE_MAX_DAYS))
 }
 
-function usageDb(opts: RecordingLlmOptions): DatabaseSync | undefined {
+function usageDb(opts: RecordingLlmOptions): MemoryDb | undefined {
   return typeof opts.db === "function" ? opts.db() : opts.db
 }
 

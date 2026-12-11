@@ -1,11 +1,9 @@
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import type { DatabaseSync } from "node:sqlite"
 import {
   DEFAULT_CONDITION_COMMANDS,
   DEFAULT_CONDITION_COMMAND_TIMEOUT_MS,
   DEFAULT_CONDITION_HTTP_TIMEOUT_MS,
-  FOCUS_CONDITIONS_DDL,
   commandPlan,
   commandVerdict,
   conditionFromRow,
@@ -25,6 +23,14 @@ import type {
   ConditionState,
 } from "../kernel/ask/conditions.ts"
 import { errorMessage } from "../shared/strings.ts"
+import {
+  ensureFocusConditionsTable as ensureFocusConditionsTableIn,
+  listConditionRows,
+  listPendingFocusBlockedByRows,
+  readConditionRow,
+  upsertConditionRow,
+} from "./store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 
 export {
   CONDITION_CHECKS,
@@ -57,67 +63,51 @@ export interface ConditionProbeOptions {
   commandTimeoutMs?: number
 }
 
-export function ensureFocusConditionsTable(db: DatabaseSync): void {
-  db.exec(FOCUS_CONDITIONS_DDL)
+export function ensureFocusConditionsTable(db: MemoryDb): void {
+  ensureFocusConditionsTableIn(db)
 }
 
-export function readConditionState(db: DatabaseSync, key: string): ConditionState | undefined {
+export function readConditionState(db: MemoryDb, key: string): ConditionState | undefined {
   try {
-    const row = db
-      .prepare(
-        "SELECT condition_key, check_kind, target, expect, met, detail, checked_at FROM focus_conditions WHERE condition_key = ?",
-      )
-      .get(key)
+    const row = readConditionRow(db, key)
     return row === undefined ? undefined : conditionFromRow(row)
   } catch {
     return undefined
   }
 }
 
-export function listConditionStates(db: DatabaseSync): ConditionState[] {
+export function listConditionStates(db: MemoryDb): ConditionState[] {
   try {
-    const rows = db
-      .prepare(
-        "SELECT condition_key, check_kind, target, expect, met, detail, checked_at FROM focus_conditions ORDER BY condition_key",
-      )
-      .all() as unknown[]
-    return rows.map(conditionFromRow)
+    return listConditionRows(db).map(conditionFromRow)
   } catch {
     return []
   }
 }
 
-export function writeConditionState(db: DatabaseSync, state: ConditionState): ConditionState {
+export function writeConditionState(db: MemoryDb, state: ConditionState): ConditionState {
   ensureFocusConditionsTable(db)
-  db.prepare(
-    "INSERT INTO focus_conditions(condition_key, check_kind, target, expect, met, detail, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(condition_key) DO UPDATE SET met = excluded.met, detail = excluded.detail, checked_at = excluded.checked_at",
-  ).run(
-    state.key,
-    state.check,
-    state.target,
-    state.expect ?? null,
-    state.met ? 1 : 0,
-    state.detail,
-    state.checkedAt,
-  )
+  upsertConditionRow(db, {
+    key: state.key,
+    check: state.check,
+    target: state.target,
+    expect: state.expect ?? null,
+    met: state.met,
+    detail: state.detail,
+    checkedAt: state.checkedAt,
+  })
   return state
 }
 
-export function pendingConditionRefs(db: DatabaseSync): ConditionRef[] {
-  let rows: unknown[]
+export function pendingConditionRefs(db: MemoryDb): ConditionRef[] {
   try {
-    rows = db
-      .prepare("SELECT blocked_by FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
-      .all() as unknown[]
+    return conditionRefsIn(listPendingFocusBlockedByRows(db))
   } catch {
     return []
   }
-  return conditionRefsIn(rows)
 }
 
 export async function evaluatePendingConditions(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: ConditionProbeOptions = {},
 ): Promise<ConditionProbeResult> {
   const now = opts.now ?? new Date()

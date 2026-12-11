@@ -1,4 +1,12 @@
-import type { DatabaseSync } from "node:sqlite"
+import {
+  deletePendingEditRow,
+  insertPendingEditRow,
+  listPendingEditRows,
+  readPendingEditRow,
+  renamePendingEditRow,
+  updatePendingEditPhaseRow,
+  type MemoryDb,
+} from "./store-selfedit.ts"
 
 export const PENDING_EDIT_PHASES = ["starting", "running", "settling"] as const
 
@@ -49,7 +57,7 @@ export function isStartingJobId(jobId: string): boolean {
   return jobId.trim().startsWith(STARTING_JOB_PREFIX)
 }
 
-export function claimPendingEdit(db: DatabaseSync, row: PendingEditRow, opts: ClaimPendingEditOptions = {}): void {
+export function claimPendingEdit(db: MemoryDb, row: PendingEditRow, opts: ClaimPendingEditOptions = {}): void {
   const columns = [...PENDING_EDIT_KEY_COLUMNS]
   const values: string[] = [row.jobId, row.proposalId, row.branch, row.base, row.task, row.createdAt]
   if (row.worktree !== undefined) {
@@ -62,9 +70,8 @@ export function claimPendingEdit(db: DatabaseSync, row: PendingEditRow, opts: Cl
   }
   const warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
   while (true) {
-    const sql = `INSERT OR REPLACE INTO self_edit_pending(${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
     try {
-      db.prepare(sql).run(...values)
+      insertPendingEditRow(db, columns, values)
       return
     } catch (error) {
       const column = missingColumn(error)
@@ -85,7 +92,7 @@ function missingColumn(error: unknown): string | undefined {
 }
 
 export function setPendingEditPhase(
-  db: DatabaseSync,
+  db: MemoryDb,
   jobId: string,
   phase: PendingEditPhase,
   opts: ClaimPendingEditOptions = {},
@@ -93,7 +100,7 @@ export function setPendingEditPhase(
   const key = jobId.trim()
   if (key === "") return
   try {
-    db.prepare("UPDATE self_edit_pending SET phase = ? WHERE job_id = ?").run(phase, key)
+    updatePendingEditPhaseRow(db, key, phase)
   } catch (error) {
     const warn = opts.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
     if (missingColumn(error) !== "phase") throw error
@@ -102,7 +109,7 @@ export function setPendingEditPhase(
 }
 
 export function renamePendingEdit(
-  db: DatabaseSync,
+  db: MemoryDb,
   fromJobId: string,
   toJobId: string,
   phase?: PendingEditPhase,
@@ -110,27 +117,23 @@ export function renamePendingEdit(
   const from = fromJobId.trim()
   const to = toJobId.trim()
   if (from === "" || to === "" || from === to) return false
-  const result =
-    phase === undefined
-      ? db.prepare("UPDATE self_edit_pending SET job_id = ? WHERE job_id = ?").run(to, from)
-      : db.prepare("UPDATE self_edit_pending SET job_id = ?, phase = ? WHERE job_id = ?").run(to, phase, from)
-  return Number(result.changes ?? 0) > 0
+  return renamePendingEditRow(db, from, to, phase) > 0
 }
 
-export function getPendingEdit(db: DatabaseSync, jobId: string): PendingEditRow | undefined {
+export function getPendingEdit(db: MemoryDb, jobId: string): PendingEditRow | undefined {
   const key = jobId.trim()
   if (key === "") return undefined
-  return toRow(db.prepare("SELECT * FROM self_edit_pending WHERE job_id = ?").get(key))
+  return toRow(readPendingEditRow(db, key))
 }
 
-export function releasePendingEdit(db: DatabaseSync, jobId: string): void {
+export function releasePendingEdit(db: MemoryDb, jobId: string): void {
   const key = jobId.trim()
   if (key === "") return
-  db.prepare("DELETE FROM self_edit_pending WHERE job_id = ?").run(key)
+  deletePendingEditRow(db, key)
 }
 
-export function listPendingEdits(db: DatabaseSync): PendingEditRow[] {
-  const rows = db.prepare("SELECT * FROM self_edit_pending ORDER BY created_at ASC, job_id ASC").all()
+export function listPendingEdits(db: MemoryDb): PendingEditRow[] {
+  const rows = listPendingEditRows(db)
   return rows.map(toRow).filter((row): row is PendingEditRow => row !== undefined)
 }
 

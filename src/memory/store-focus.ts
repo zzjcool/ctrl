@@ -1,0 +1,343 @@
+import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+
+export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+
+export const FOCUS_EVENTS_DDL = `
+CREATE TABLE IF NOT EXISTS focus_events (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  focus_id TEXT NOT NULL,
+  from_stage TEXT,
+  to_stage TEXT,
+  stage_index INTEGER,
+  stage_total INTEGER,
+  type TEXT
+);
+
+CREATE INDEX IF NOT EXISTS focus_events_focus ON focus_events(focus_id, at);
+`
+
+export const UNSETTLED_FOCUS_SQL =
+  "SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')"
+
+const FOCUS_COLUMN_CACHE = new WeakMap<MemoryDb, Set<string>>()
+
+export function focusTableColumns(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("PRAGMA table_info(focus)").all()
+}
+
+export function focusHasColumn(db: MemoryDb, column: string): boolean {
+  const cached = FOCUS_COLUMN_CACHE.get(db)
+  if (cached !== undefined) return cached.has(column)
+  const found = new Set<string>()
+  try {
+    for (const row of focusTableColumns(db)) found.add(String(row.name ?? ""))
+  } catch {
+    found.clear()
+  }
+  FOCUS_COLUMN_CACHE.set(db, found)
+  return found.has(column)
+}
+
+export const FOCUS_PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]
+
+export interface FocusRowWrite {
+  id: string
+  text: string
+  title: string | null
+  state: string
+  stamp: string
+  source: string
+  seq: number | null
+  evidence: string | null
+  accept: string | null
+  why: string | null
+  reason: string | null
+  blockedBy: string | null
+  parent: string | null
+  key: string | null
+  dispatchKind: string | null
+  repo: string | null
+  parentProposalId: string | null
+  kind: string | null
+  schedule: string | null
+  progress: readonly (string | null)[]
+  releaseKey?: boolean
+}
+
+export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
+  const columns = [
+    "id",
+    "text",
+    "title",
+    "state",
+    "updated_at",
+    "source",
+    "seq",
+    "evidence",
+    "accept",
+    "why",
+    "reason",
+    "blocked_by",
+    "parent",
+    "key",
+    "dispatch_kind",
+    "repo",
+    "kind",
+    "schedule",
+    ...FOCUS_PROGRESS_COLUMNS,
+  ]
+  const values: Array<string | number | null> = [
+    row.id,
+    row.text,
+    row.title,
+    row.state,
+    row.stamp,
+    row.source,
+    row.seq,
+    row.evidence,
+    row.accept,
+    row.why,
+    row.reason,
+    row.blockedBy,
+    row.parent,
+    row.key,
+    row.dispatchKind,
+    row.repo,
+    row.kind,
+    row.schedule,
+    ...row.progress,
+  ]
+  if (focusHasColumn(db, "parent_proposal_id")) {
+    columns.push("parent_proposal_id")
+    values.push(row.parentProposalId)
+  }
+  const placeholders = columns.map(() => "?").join(", ")
+  db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+}
+
+export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
+  const assignments = [
+    "text = ?",
+    "title = COALESCE(?, title)",
+    "state = ?",
+    "updated_at = ?",
+    "source = ?",
+    "seq = ?",
+    "evidence = ?",
+    "accept = ?",
+    "why = ?",
+    "reason = ?",
+    "blocked_by = ?",
+    "parent = ?",
+    "key = CASE WHEN ? THEN NULL ELSE COALESCE(?, key) END",
+    "dispatch_kind = COALESCE(?, dispatch_kind)",
+    "repo = COALESCE(?, repo)",
+    "kind = COALESCE(?, kind)",
+    "schedule = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), schedule) END",
+  ]
+  const values: Array<string | number | null> = [
+    row.text,
+    row.title,
+    row.state,
+    row.stamp,
+    row.source,
+    row.seq,
+    row.evidence,
+    row.accept,
+    row.why,
+    row.reason,
+    row.blockedBy,
+    row.parent,
+    row.releaseKey === true ? 1 : 0,
+    row.key,
+    row.dispatchKind,
+    row.repo,
+    row.kind,
+    row.schedule,
+    row.schedule,
+  ]
+  for (const [index, name] of FOCUS_PROGRESS_COLUMNS.entries()) {
+    assignments.push(`${name} = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), ${name}) END`)
+    values.push(row.progress[index] ?? null, row.progress[index] ?? null)
+  }
+  if (focusHasColumn(db, "parent_proposal_id")) {
+    assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
+    values.push(row.parentProposalId)
+  }
+  db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
+}
+
+export function listFocusRows(db: MemoryDb, includeDone: boolean): MemoryRowData[] {
+  if (includeDone) return db.prepare("SELECT * FROM focus").all()
+  return db.prepare(UNSETTLED_FOCUS_SQL).all()
+}
+
+export function readFocusRow(db: MemoryDb, id: string): MemoryRowData | undefined {
+  return db.prepare("SELECT * FROM focus WHERE id = ?").get(id)
+}
+
+export function listFocusParentRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT id, parent FROM focus WHERE parent IS NOT NULL AND parent <> ''").all()
+}
+
+export function countUnsettledFocusRows(db: MemoryDb): unknown {
+  return db
+    .prepare("SELECT count(*) AS n FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+    .get()?.n
+}
+
+export function listGoalChildStateRows(db: MemoryDb, goalId: string): MemoryRowData[] {
+  return db.prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id").all(goalId)
+}
+
+export function listRearmableFocusRows(db: MemoryDb): MemoryRowData[] {
+  return db
+    .prepare("SELECT * FROM focus WHERE state = 'done' AND schedule IS NOT NULL AND trim(schedule) <> ''")
+    .all()
+}
+
+export function listUnsettledGoalRows(db: MemoryDb): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT * FROM focus WHERE kind = 'goal' AND (state IS NULL OR (state <> 'done' AND state <> 'dropped' AND state <> 'review'))",
+    )
+    .all()
+}
+
+export function updateFocusWhyRow(db: MemoryDb, id: string, why: string | null): void {
+  db.prepare("UPDATE focus SET why = ? WHERE id = ?").run(why, id)
+}
+
+export function listPendingFocusSourceRows(db: MemoryDb): MemoryRowData[] {
+  return db
+    .prepare("SELECT id, parent, blocked_by, schedule FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+    .all()
+}
+
+export function listScheduledFocusIdRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT id FROM focus WHERE schedule IS NOT NULL AND trim(schedule) <> ''").all()
+}
+
+export function focusTableColumnNames(db: MemoryDb): string[] {
+  return focusTableColumns(db)
+    .map((row) => String(row.name ?? ""))
+    .filter((name) => name !== "")
+}
+
+function tableColumnNames(db: MemoryDb, table: string): string[] {
+  return db
+    .prepare(`PRAGMA table_info(${table})`)
+    .all()
+    .map((row) => String(row.name ?? ""))
+    .filter((name) => name !== "")
+}
+
+export function ensureFocusArchiveShape(db: MemoryDb, table: string, names: readonly string[]): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS ${table} (archived_at TEXT NOT NULL)`)
+  const existing = new Set(tableColumnNames(db, table))
+  for (const name of names) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT`)
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS focus_archive_at ON ${table}(archived_at)`)
+}
+
+export function listArchiveCandidateRows(db: MemoryDb, cutoff: string): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT * FROM focus WHERE (state = 'done' OR state = 'dropped') AND updated_at IS NOT NULL AND updated_at <> '' AND updated_at < ?",
+    )
+    .all(cutoff)
+}
+
+export function readFocusArchiveRows(db: MemoryDb, table: string, limit: number): MemoryRowData[] {
+  return db.prepare(`SELECT * FROM ${table} ORDER BY archived_at DESC, rowid DESC LIMIT ?`).all(limit)
+}
+
+export function insertFocusArchiveRow(
+  db: MemoryDb,
+  table: string,
+  columns: readonly string[],
+  values: ReadonlyArray<string | number | null>,
+): void {
+  const placeholders = columns.map(() => "?").join(", ")
+  db.prepare(`INSERT OR REPLACE INTO ${table}(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+}
+
+export function deleteFocusRow(db: MemoryDb, id: string): void {
+  db.prepare("DELETE FROM focus WHERE id = ?").run(id)
+}
+
+export function transaction(db: MemoryDb, fn: () => void): void {
+  db.exec("BEGIN")
+  try {
+    fn()
+    db.exec("COMMIT")
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK")
+    } catch {
+
+    }
+    throw error
+  }
+}
+
+export function ensureFocusEventsTable(db: MemoryDb): void {
+  db.exec(FOCUS_EVENTS_DDL)
+  const columns = db.prepare("PRAGMA table_info(focus_events)").all()
+  const hasType = columns.some((row) => String(row.name ?? "") === "type")
+  if (!hasType) db.exec("ALTER TABLE focus_events ADD COLUMN type TEXT")
+}
+
+export function insertFocusEventRow(
+  db: MemoryDb,
+  row: { id: string; at: string; focusId: string; type: string },
+): void {
+  db.prepare("INSERT INTO focus_events(id, at, focus_id, type) VALUES (?, ?, ?, ?)").run(
+    row.id,
+    row.at,
+    row.focusId,
+    row.type,
+  )
+}
+
+export function listFocusResumeEventRows(db: MemoryDb, focusId: string, type: string, since: string): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT id, at, focus_id FROM focus_events WHERE focus_id = ? AND type = ? AND at >= ? ORDER BY at DESC, rowid DESC",
+    )
+    .all(focusId, type, since)
+}
+
+export function insertFocusStageEventRow(
+  db: MemoryDb,
+  row: {
+    id: string
+    at: string
+    focusId: string
+    from: string | null
+    to: string | null
+    index: number | null
+    total: number
+  },
+): void {
+  db.prepare(
+    "INSERT INTO focus_events(id, at, focus_id, from_stage, to_stage, stage_index, stage_total) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(row.id, row.at, row.focusId, row.from, row.to, row.index, row.total)
+}
+
+export function listFocusStageEventRows(db: MemoryDb, focusId: string, limit: number): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT id, at, focus_id, from_stage, to_stage, stage_index, stage_total FROM focus_events " +
+        "WHERE focus_id = ? AND (type IS NULL OR type <> 'resume') ORDER BY at DESC, rowid DESC LIMIT ?",
+    )
+    .all(focusId, limit)
+}
+
+export function listFocusIdRowsByParentProposal(db: MemoryDb, proposalId: string): MemoryRowData[] {
+  return db
+    .prepare("SELECT id FROM focus WHERE parent_proposal_id = ? ORDER BY updated_at ASC, id ASC")
+    .all(proposalId)
+}

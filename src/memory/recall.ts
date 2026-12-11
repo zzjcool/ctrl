@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { timed } from "../shared/slow-op.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -23,6 +22,17 @@ import {
 import { META_MEMORIES_FTS_DIRTY } from "./memory-fts.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
 import { MEMORY_CATALOGUE_PREFIX } from "./prompt-tail.ts"
+import {
+  countMemoryKindsByName,
+  countMemoryStatesByName,
+  listMemoryIdStateRows,
+  listMemoryOpRowsFor,
+  readMemoryProbeRow,
+  searchMemoryRowsFts,
+  searchMemoryRowsLike,
+  touchRecalledMemoryRows,
+} from "./store-recall.ts"
+import { readMemoryMeta, type MemoryDb } from "./store-sqlite.ts"
 
 export const RECALL_TOOL_NAME = "recall"
 
@@ -89,7 +99,7 @@ interface RecallFit {
 }
 
 interface RecallToolOptions {
-  db?: DatabaseSync
+  db?: MemoryDb
   now?: () => Date
   onHits?: (ids: string[]) => void
 }
@@ -113,25 +123,20 @@ function scopeHoldsDeleted(states: readonly MemoryState[]): boolean {
   return states.length === 0 || states.includes("deleted")
 }
 
-function recallDbReady(db: DatabaseSync): boolean {
+function recallDbReady(db: MemoryDb): boolean {
   try {
-    timed("recall.probe", () => db.prepare("SELECT 1 AS n").get())
+    timed("recall.probe", () => readMemoryProbeRow(db))
     return true
   } catch {
     return false
   }
 }
 
-function recallStateCounts(db: DatabaseSync, kind?: string): Record<MemoryState, number> | undefined {
+function recallStateCounts(db: MemoryDb, kind?: string): Record<MemoryState, number> | undefined {
   const counts = {} as Record<MemoryState, number>
   for (const state of MEMORY_STATES) counts[state] = 0
-  const where = kind === undefined ? "" : " WHERE kind = ?"
-  const args = kind === undefined ? [] : [kind]
   try {
-    const rows = timed(
-      "recall.state_counts",
-      () => db.prepare(`SELECT state, count(*) AS n FROM memories${where} GROUP BY state`).all(...args) as unknown[],
-    )
+    const rows = timed("recall.state_counts", () => countMemoryStatesByName(db, kind) as unknown[])
     for (const raw of rows) {
       const row = isRecord(raw) ? raw : {}
       const state = cleanStateHint(row.state)
@@ -145,27 +150,13 @@ function recallStateCounts(db: DatabaseSync, kind?: string): Record<MemoryState,
 }
 
 function recallKindCounts(
-  db: DatabaseSync,
+  db: MemoryDb,
   states: readonly MemoryState[],
   kind?: string,
 ): Array<{ kind: string; n: number }> | undefined {
-  const where: string[] = []
-  const args: string[] = []
-  if (states.length > 0) {
-    where.push(`state IN (${states.map(() => "?").join(", ")})`)
-    for (const state of states) args.push(state)
-  }
-  if (kind !== undefined) {
-    where.push("kind = ?")
-    args.push(kind)
-  }
-  const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`
   const out: Array<{ kind: string; n: number }> = []
   try {
-    const rows = timed(
-      "recall.kind_counts",
-      () => db.prepare(`SELECT kind, count(*) AS n FROM memories${clause} GROUP BY kind`).all(...args) as unknown[],
-    )
+    const rows = timed("recall.kind_counts", () => countMemoryKindsByName(db, states, kind) as unknown[])
     for (const raw of rows) {
       const row = isRecord(raw) ? raw : {}
       const kind = typeof row.kind === "string" ? row.kind : ""
@@ -178,7 +169,7 @@ function recallKindCounts(
   return out.sort((left, right) => right.n - left.n || left.kind.localeCompare(right.kind))
 }
 
-export function memoryCatalogueLine(db: DatabaseSync | undefined): string {
+export function memoryCatalogueLine(db: MemoryDb | undefined): string {
   if (db === undefined) return ""
   const kinds = recallKindCounts(db, ACTIVE_MEMORY_STATES)
   const counts = recallStateCounts(db)
@@ -194,7 +185,7 @@ export function memoryCatalogueLine(db: DatabaseSync | undefined): string {
   return clipChars(`${MEMORY_CATALOGUE_PREFIX}${body}—— 需要过去的经验时先 recall`, MEMORY_CATALOGUE_MAX_CHARS)
 }
 
-function recallList(db: DatabaseSync, opts: RecallListOptions): MemoryRow[] {
+function recallList(db: MemoryDb, opts: RecallListOptions): MemoryRow[] {
   return listMemories(db, {
     states: opts.states,
     ...(opts.kind === undefined ? {} : { kind: opts.kind }),
@@ -202,19 +193,15 @@ function recallList(db: DatabaseSync, opts: RecallListOptions): MemoryRow[] {
   })
 }
 
-function recallIndexDirty(db: DatabaseSync): boolean {
+function recallIndexDirty(db: MemoryDb): boolean {
   try {
-    const row = timed(
-      "recall.index_dirty",
-      () => db.prepare("SELECT value FROM meta WHERE key = ?").get(META_MEMORIES_FTS_DIRTY),
-    )
-    return isRecord(row) && row.value === "1"
+    return timed("recall.index_dirty", () => readMemoryMeta(db, META_MEMORIES_FTS_DIRTY)) === "1"
   } catch {
     return true
   }
 }
 
-export function recallGrep(db: DatabaseSync, opts: RecallGrepOptions): RecallGrepResult {
+export function recallGrep(db: MemoryDb, opts: RecallGrepOptions): RecallGrepResult {
   const pattern = stripNul(opts.pattern)
   const terms = ftsTerms(pattern)
   const usable =
@@ -229,59 +216,33 @@ export function recallGrep(db: DatabaseSync, opts: RecallGrepOptions): RecallGre
   return { mode: "like", rows: grepLike(db, { ...opts, pattern }) }
 }
 
-function grepFts(db: DatabaseSync, terms: readonly string[], opts: RecallGrepOptions): MemoryRow[] | undefined {
+function grepFts(db: MemoryDb, terms: readonly string[], opts: RecallGrepOptions): MemoryRow[] | undefined {
   const match = terms.map(quoteFtsTerm).join(" AND ")
-  const args: Array<string | number> = [match]
-  const where: string[] = []
-  if (opts.states.length > 0) {
-    where.push(`m.state IN (${opts.states.map(() => "?").join(", ")})`)
-    for (const state of opts.states) args.push(state)
+  const query = {
+    match,
+    states: opts.states,
+    ...(opts.kind === undefined ? {} : { kind: opts.kind }),
+    limit: clampRecallLimit(opts.limit),
   }
-  if (opts.kind !== undefined) {
-    where.push("m.kind = ?")
-    args.push(opts.kind)
-  }
-  const filtered = where.length === 0 ? "" : ` AND ${where.join(" AND ")}`
-  const sql =
-    "SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid" +
-    ` WHERE memories_fts MATCH ?${filtered} ORDER BY bm25(memories_fts), m.created_at DESC, m.rowid DESC LIMIT ?`
-  args.push(clampRecallLimit(opts.limit))
   try {
-    const rows = timed("recall.grep.fts", () => db.prepare(sql).all(...args) as unknown[])
+    const rows = timed("recall.grep.fts", () => searchMemoryRowsFts(db, query) as unknown[])
     return rows.map((row) => mapRow(row))
   } catch {
     return undefined
   }
 }
 
-function grepLike(db: DatabaseSync, opts: RecallGrepOptions): MemoryRow[] {
-  const terms = likeTerms(opts.pattern)
-  if (terms.length === 0) return []
-  const where: string[] = []
-  const values: Array<string | number> = []
-  if (opts.states.length > 0) {
-    where.push(`state IN (${opts.states.map(() => "?").join(", ")})`)
-    for (const state of opts.states) values.push(state)
+function grepLike(db: MemoryDb, opts: RecallGrepOptions): MemoryRow[] {
+  const patterns = likeTerms(opts.pattern).map(likePattern)
+  if (patterns.length === 0) return []
+  const query = {
+    patterns,
+    states: opts.states,
+    ...(opts.kind === undefined ? {} : { kind: opts.kind }),
+    limit: clampRecallLimit(opts.limit),
   }
-  if (opts.kind !== undefined) {
-    where.push("kind = ?")
-    values.push(opts.kind)
-  }
-  if (opts.states.length === 0) {
-    where.push(
-      "NOT (state = 'merged' AND EXISTS (SELECT 1 FROM memories keeper " +
-        "WHERE keeper.id = memories.into_id AND keeper.state IN ('raw', 'live')))",
-    )
-  }
-  for (const term of terms) {
-    const pattern = likePattern(term)
-    where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')")
-    values.push(pattern, pattern)
-  }
-  values.push(clampRecallLimit(opts.limit))
-  const sql = `SELECT * FROM memories WHERE ${where.join(" AND ")} ORDER BY created_at DESC, rowid DESC LIMIT ?`
   try {
-    const rows = timed("recall.grep.like", () => db.prepare(sql).all(...values) as unknown[])
+    const rows = timed("recall.grep.like", () => searchMemoryRowsLike(db, query) as unknown[])
     return rows.map((row) => mapRow(row))
   } catch {
     return []
@@ -302,36 +263,20 @@ function stripNul(text: string): string {
   return text.replace(/\0/g, "")
 }
 
-function touchRecalled(db: DatabaseSync, ids: readonly string[], now: Date = new Date()): void {
+function touchRecalled(db: MemoryDb, ids: readonly string[], now: Date = new Date()): void {
   const unique = [...new Set(ids.filter((id) => id !== ""))]
   if (unique.length === 0) return
-  const placeholders = unique.map(() => "?").join(", ")
   try {
-    timed("recall.touch", () =>
-      db
-        .prepare(
-          `UPDATE memories SET access_count = access_count + 1, last_recalled_at = ? WHERE id IN (${placeholders})`,
-        )
-        .run(now.toISOString(), ...unique),
-    )
+    timed("recall.touch", () => touchRecalledMemoryRows(db, unique, now.toISOString()))
   } catch {
     return
   }
 }
 
-function readMemoryOps(db: DatabaseSync, id: string): RecallOp[] {
+function readMemoryOps(db: MemoryDb, id: string): RecallOp[] {
   const out: RecallOp[] = []
   try {
-    const rows = timed(
-      "recall.ops",
-      () =>
-        db
-          .prepare(
-            "SELECT op, actor, at, accepted FROM memory_ops WHERE created_id = ? OR instr(COALESCE(targets, ''), ?) > 0 " +
-              "ORDER BY at DESC, rowid DESC LIMIT ?",
-          )
-          .all(id, `"${id}"`, RECALL_OPS_LIMIT) as unknown[],
-    )
+    const rows = timed("recall.ops", () => listMemoryOpRowsFor(db, id, RECALL_OPS_LIMIT) as unknown[])
     for (const raw of rows) {
       const row = isRecord(raw) ? raw : {}
       out.push({
@@ -347,7 +292,7 @@ function readMemoryOps(db: DatabaseSync, id: string): RecallOp[] {
   return out
 }
 
-function neighborsOf(db: DatabaseSync, id: string): RecallNeighbor[] {
+function neighborsOf(db: MemoryDb, id: string): RecallNeighbor[] {
   const edges = edgesFor(db, id)
   if (edges.length === 0) return []
   const others = edges.map((edge) => (edge.fromId === id ? edge.toId : edge.fromId)).filter((other) => other !== "")
@@ -361,18 +306,12 @@ function neighborsOf(db: DatabaseSync, id: string): RecallNeighbor[] {
   return out
 }
 
-function neighborStates(db: DatabaseSync, ids: readonly string[]): Map<string, string> {
+function neighborStates(db: MemoryDb, ids: readonly string[]): Map<string, string> {
   const states = new Map<string, string>()
   const unique = [...new Set(ids)]
   if (unique.length === 0) return states
   try {
-    const rows = timed(
-      "recall.neighbor_states",
-      () =>
-        db
-          .prepare(`SELECT id, state FROM memories WHERE id IN (${unique.map(() => "?").join(", ")})`)
-          .all(...unique) as unknown[],
-    )
+    const rows = timed("recall.neighbor_states", () => listMemoryIdStateRows(db, unique) as unknown[])
     for (const raw of rows) {
       const row = isRecord(raw) ? raw : {}
       if (typeof row.id === "string" && typeof row.state === "string") states.set(row.id, row.state)
@@ -383,7 +322,7 @@ function neighborStates(db: DatabaseSync, ids: readonly string[]): Map<string, s
   return states
 }
 
-function renderCountsLine(db: DatabaseSync, scope: RecallScope, kind: string | undefined): string | undefined {
+function renderCountsLine(db: MemoryDb, scope: RecallScope, kind: string | undefined): string | undefined {
   const counts = recallStateCounts(db, kind)
   const kinds = recallKindCounts(db, scope.states, kind)
   if (counts === undefined || kinds === undefined) return undefined
@@ -580,7 +519,7 @@ export function createRecallTool(opts: RecallToolOptions): ToolSpec {
 }
 
 function runRecallList(
-  db: DatabaseSync,
+  db: MemoryDb,
   scope: RecallScope,
   options: RecallListOptions,
   now: Date,
@@ -598,7 +537,7 @@ function runRecallList(
 }
 
 function runRecallGrep(
-  db: DatabaseSync,
+  db: MemoryDb,
   scope: RecallScope,
   options: RecallListOptions,
   args: Record<string, unknown>,
@@ -621,7 +560,7 @@ function runRecallGrep(
 }
 
 function runRecallRead(
-  db: DatabaseSync,
+  db: MemoryDb,
   scope: RecallScope,
   args: Record<string, unknown>,
   now: Date,

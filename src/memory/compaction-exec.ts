@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import { DEFAULT_MEMORY_EDGE_KIND, addMemoryEdge, cleanEdgeKind } from "./edges.ts"
 import { errorMessage } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
@@ -31,6 +30,14 @@ import {
 } from "./compaction-reject.ts"
 import { foldTags, opTargets, type CompactionOpRequest } from "./compaction-request.ts"
 import { memoryHash } from "./memory-text.ts"
+import {
+  beginSavepoint,
+  insertLiveMemoryRow,
+  releaseSavepoint,
+  rewriteMemoryKeeperRow,
+  transitionMemoryRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 export interface CompactedRowFields {
   kind: MemoryKindName
@@ -40,14 +47,14 @@ export interface CompactedRowFields {
   pinned: boolean
 }
 
-export function applyCompactionOp(db: DatabaseSync, request: CompactionOpRequest, ctx: OpContext): OpOutcome {
+export function applyCompactionOp(db: MemoryDb, request: CompactionOpRequest, ctx: OpContext): OpOutcome {
   const targets = opTargets(request)
   const before = snapshotMemories(db, targets)
-  db.exec(`SAVEPOINT ${COMPACTION_OP_SAVEPOINT}`)
+  beginSavepoint(db, COMPACTION_OP_SAVEPOINT)
   try {
     const createdId = runOpBody(db, request, ctx)
     const after = snapshotMemories(db, createdId === undefined ? targets : [...targets, createdId])
-    db.exec(`RELEASE ${COMPACTION_OP_SAVEPOINT}`)
+    releaseSavepoint(db, COMPACTION_OP_SAVEPOINT)
     auditMemoryOp(db, {
       id: newCompactionOpId(ctx.now),
       ...(ctx.runId === undefined ? {} : { runId: ctx.runId }),
@@ -83,7 +90,7 @@ export function applyCompactionOp(db: DatabaseSync, request: CompactionOpRequest
   }
 }
 
-function runOpBody(db: DatabaseSync, request: CompactionOpRequest, ctx: OpContext): string | undefined {
+function runOpBody(db: MemoryDb, request: CompactionOpRequest, ctx: OpContext): string | undefined {
   if (request.op === "keep") return runKeep(db, request.ids, ctx)
   if (request.op === "merge") return runMerge(db, request, ctx)
   if (request.op === "supersede") return runSupersede(db, request, ctx)
@@ -92,12 +99,12 @@ function runOpBody(db: DatabaseSync, request: CompactionOpRequest, ctx: OpContex
   return undefined
 }
 
-function runKeep(db: DatabaseSync, ids: readonly string[], ctx: OpContext): undefined {
+function runKeep(db: MemoryDb, ids: readonly string[], ctx: OpContext): undefined {
   for (const id of ids) transition(db, requireRow(db, id, "keep"), "live", {}, ctx)
   return undefined
 }
 
-function runRetire(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "retire" }>, ctx: OpContext): undefined {
+function runRetire(db: MemoryDb, request: Extract<CompactionOpRequest, { op: "retire" }>, ctx: OpContext): undefined {
   if (request.evidence.length === 0) throw new MemoryOpRejection(REJECT_EVIDENCE, "retire needs evidence")
   for (const id of request.ids) {
     const row = requireRow(db, id, "retire")
@@ -110,7 +117,7 @@ function runRetire(db: DatabaseSync, request: Extract<CompactionOpRequest, { op:
   return undefined
 }
 
-function runEdge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "edge" }>, ctx: OpContext): undefined {
+function runEdge(db: MemoryDb, request: Extract<CompactionOpRequest, { op: "edge" }>, ctx: OpContext): undefined {
   const kind = cleanEdgeKind(request.kind) ?? DEFAULT_MEMORY_EDGE_KIND
   const written = addMemoryEdge(db, request.from, request.to, kind, ctx.now)
   if (!written) {
@@ -119,7 +126,7 @@ function runEdge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "
   return undefined
 }
 
-function runSupersede(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "supersede" }>, ctx: OpContext): string {
+function runSupersede(db: MemoryDb, request: Extract<CompactionOpRequest, { op: "supersede" }>, ctx: OpContext): string {
   if (request.evidence.length === 0) throw new MemoryOpRejection(REJECT_EVIDENCE, "supersede needs evidence")
   const olds = loadActiveRows(db, request.olds, "supersede")
   const newId = newMemoryId(ctx.now)
@@ -142,7 +149,7 @@ function runSupersede(db: DatabaseSync, request: Extract<CompactionOpRequest, { 
   return newId
 }
 
-function runMerge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: "merge" }>, ctx: OpContext): string | undefined {
+function runMerge(db: MemoryDb, request: Extract<CompactionOpRequest, { op: "merge" }>, ctx: OpContext): string | undefined {
   if (request.ids.length < 2) throw new MemoryOpRejection(REJECT_OTHER, "merge needs at least two members")
   const rows = loadActiveRows(db, request.ids, "merge")
   const into = request.into?.trim() ?? ""
@@ -151,7 +158,7 @@ function runMerge(db: DatabaseSync, request: Extract<CompactionOpRequest, { op: 
 }
 
 function mergeIntoNewRow(
-  db: DatabaseSync,
+  db: MemoryDb,
   rows: readonly MemoryRow[],
   request: Extract<CompactionOpRequest, { op: "merge" }>,
   ctx: OpContext,
@@ -177,7 +184,7 @@ function mergeIntoNewRow(
 }
 
 function mergeIntoKeeper(
-  db: DatabaseSync,
+  db: MemoryDb,
   rows: readonly MemoryRow[],
   into: string,
   request: Extract<CompactionOpRequest, { op: "merge" }>,
@@ -219,7 +226,7 @@ function kindOf(value: string | undefined): MemoryKindName {
   return isMemoryKind(value) ? (value as MemoryKindName) : "fact"
 }
 
-function loadActiveRows(db: DatabaseSync, ids: readonly string[], op: string): MemoryRow[] {
+function loadActiveRows(db: MemoryDb, ids: readonly string[], op: string): MemoryRow[] {
   const rows: MemoryRow[] = []
   for (const id of ids) {
     const row = getMemory(db, id)
@@ -232,7 +239,7 @@ function loadActiveRows(db: DatabaseSync, ids: readonly string[], op: string): M
   return rows
 }
 
-function requireRow(db: DatabaseSync, id: string, op: string): MemoryRow {
+function requireRow(db: MemoryDb, id: string, op: string): MemoryRow {
   const row = getMemory(db, id)
   if (row === undefined) throw new MemoryOpRejection(REJECT_INVENTED, `${op} target ${id} does not exist`)
   if (!isActiveState(row.state)) {
@@ -246,36 +253,34 @@ interface TransitionOptions {
   reason?: OpReason
 }
 
-function transition(db: DatabaseSync, row: MemoryRow, state: MemoryState, opts: TransitionOptions, ctx: OpContext): void {
+function transition(db: MemoryDb, row: MemoryRow, state: MemoryState, opts: TransitionOptions, ctx: OpContext): void {
   const intoId = opts.intoId === undefined ? (isActiveState(state) ? null : row.intoId ?? null) : opts.intoId
   const reason = opts.reason === undefined ? row.reason : opts.reason
-  const result = db
-    .prepare(
-      "UPDATE memories SET state = ?, into_id = ?, reason = ?, updated_at = ? " +
-        "WHERE id = ? AND state = ? AND updated_at = ?",
-    )
-    .run(state, intoId, reason === undefined ? null : JSON.stringify(reason), ctx.now.toISOString(), row.id, row.state, row.updatedAt)
-  requireOneChange(result, row, `state ${state}`)
+  const changed = transitionMemoryRow(db, {
+    id: row.id,
+    fromState: row.state,
+    fromStamp: row.updatedAt,
+    state,
+    intoId,
+    reason: reason === undefined ? null : JSON.stringify(reason),
+    stamp: ctx.now.toISOString(),
+  })
+  requireOneChange({ changes: changed }, row, `state ${state}`)
 }
 
-function rewriteKeeper(db: DatabaseSync, keeper: MemoryRow, fields: CompactedRowFields): void {
-  const result = db
-    .prepare(
-      "UPDATE memories SET kind = ?, text = ?, tags = ?, importance = ?, pinned = ?, normalized_hash = ? " +
-        "WHERE id = ? AND state = ? AND updated_at = ?",
-    )
-    .run(
-      fields.kind,
-      fields.text,
-      JSON.stringify(fields.tags),
-      fields.importance,
-      fields.pinned ? 1 : 0,
-      memoryHash(fields.text),
-      keeper.id,
-      keeper.state,
-      keeper.updatedAt,
-    )
-  requireOneChange(result, keeper, "merge rewrite")
+function rewriteKeeper(db: MemoryDb, keeper: MemoryRow, fields: CompactedRowFields): void {
+  const changed = rewriteMemoryKeeperRow(db, {
+    id: keeper.id,
+    fromState: keeper.state,
+    fromStamp: keeper.updatedAt,
+    kind: fields.kind,
+    text: fields.text,
+    tags: JSON.stringify(fields.tags),
+    importance: fields.importance,
+    pinned: fields.pinned,
+    hash: memoryHash(fields.text),
+  })
+  requireOneChange({ changes: changed }, keeper, "merge rewrite")
   if (isActiveState(keeper.state)) reindexMemory(db, keeper.id, { text: keeper.text, tags: keeper.tags })
 }
 
@@ -285,23 +290,18 @@ interface InsertCompactedRowInput {
   ctx: OpContext
 }
 
-function insertCompactedRow(db: DatabaseSync, input: InsertCompactedRowInput): void {
+function insertCompactedRow(db: MemoryDb, input: InsertCompactedRowInput): void {
   const stamp = input.ctx.now.toISOString()
-  db.prepare(
-    "INSERT INTO memories(id, kind, text, tags, importance, state, into_id, reason, source_from, source_to, " +
-      "normalized_hash, pinned, created_at, updated_at, access_count, last_recalled_at) " +
-      "VALUES (?, ?, ?, ?, ?, 'live', NULL, NULL, NULL, NULL, ?, ?, ?, ?, 0, NULL)",
-  ).run(
-    input.id,
-    input.fields.kind,
-    input.fields.text,
-    JSON.stringify(input.fields.tags),
-    input.fields.importance,
-    memoryHash(input.fields.text),
-    input.fields.pinned ? 1 : 0,
+  insertLiveMemoryRow(db, {
+    id: input.id,
+    kind: input.fields.kind,
+    text: input.fields.text,
+    tags: JSON.stringify(input.fields.tags),
+    importance: input.fields.importance,
+    hash: memoryHash(input.fields.text),
+    pinned: input.fields.pinned,
     stamp,
-    stamp,
-  )
+  })
   reindexMemory(db, input.id)
 }
 

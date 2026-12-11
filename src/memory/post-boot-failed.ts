@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
 import { getProposal, updateProposal } from "./proposals.ts"
 import { errorMessage } from "../selfedit/git.ts"
 import { oneLine } from "../shared/strings.ts"
+import {
+  listAppliedProposalCommitRows,
+  type MemoryDb,
+} from "./store-ask.ts"
 
 export const POST_BOOT_MARKER = "post-boot-failed"
 
@@ -30,7 +33,7 @@ export interface PostBootFailure extends PostBootMarker {
 }
 
 export interface PostBootFailureOptions {
-  db?: DatabaseSync
+  db?: MemoryDb
   agentHome?: string
   root?: string
   warn?: (message: string) => void
@@ -121,20 +124,14 @@ export function consumePostBootFailure(opts: PostBootFailureOptions): PostBootFa
 }
 
 function markFailed(
-  db: DatabaseSync,
+  db: MemoryDb,
   marker: PostBootMarker,
   warn: (message: string) => void,
   at: string,
 ): Landed | undefined {
   let rows: Array<Record<string, unknown>>
   try {
-    rows = db
-      .prepare(
-        "SELECT id, merged_commit FROM proposals WHERE status = 'applied' AND (" +
-          "merged_commit = ? OR (length(merged_commit) >= 7 AND ? LIKE merged_commit || '%') OR merged_commit LIKE ? || '%'" +
-          ") ORDER BY applied_at DESC, created_at DESC, id DESC LIMIT ?",
-      )
-      .all(marker.sha, marker.sha, marker.sha, POST_BOOT_MATCH_LIMIT) as Array<Record<string, unknown>>
+    rows = listAppliedProposalCommitRows(db, marker.sha, POST_BOOT_MATCH_LIMIT)
   } catch (error) {
     warn(`could not look up the applied proposal for ${marker.sha}: ${errorMessage(error)} — keeping the marker`)
     return undefined

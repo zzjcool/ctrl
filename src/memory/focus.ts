@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import {
   QUESTION_FOCUS_ACCEPT,
   QUESTION_FOCUS_TEXT_MAX,
@@ -21,6 +20,17 @@ import {
   updateFocusRow,
 } from "./focus-row.ts"
 import type { FocusRowInput } from "./focus-row.ts"
+import {
+  countUnsettledFocusRows,
+  listFocusParentRows,
+  listFocusRows,
+  listGoalChildStateRows,
+  listRearmableFocusRows,
+  listUnsettledGoalRows,
+  readFocusRow,
+  updateFocusWhyRow,
+  type MemoryDb,
+} from "./store-focus.ts"
 import { listJobRecords } from "../jobs/records.ts"
 import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
@@ -181,9 +191,7 @@ export type {
 } from "../kernel/focus/ticket.ts"
 import { DEFAULT_PROMPT_FOCUS_LIMIT, formatFocusLine as kernelFormatFocusLine } from "../kernel/focus/view.ts"
 export { BLOCKED_WHY_LINE_MAX, DEFAULT_PROMPT_FOCUS_LIMIT, WAITING_QUESTION_MAX } from "../kernel/focus/view.ts"
-
-export const UNSETTLED_FOCUS_SQL =
-  "SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')"
+export { UNSETTLED_FOCUS_SQL } from "./store-focus.ts"
 
 export const GOAL_SETTLED_REASON = "all child tasks settled"
 
@@ -203,7 +211,7 @@ export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: numbe
 }
 
 function blockedRefReading(
-  db: DatabaseSync,
+  db: MemoryDb,
   agentHome: string | undefined,
   ref: BlockedRef,
   now: number,
@@ -218,7 +226,7 @@ function blockedRefReading(
 }
 
 function blockedTicketWhy(input: {
-  db: DatabaseSync
+  db: MemoryDb
   agentHome: string | undefined
   state: FocusState
   refs: BlockedRef[]
@@ -234,11 +242,11 @@ function blockedTicketWhy(input: {
 }
 
 export interface RefContext {
-  db: DatabaseSync
+  db: MemoryDb
   agentHome?: string
 }
 
-export type RefSource = DatabaseSync | RefContext
+export type RefSource = MemoryDb | RefContext
 
 export interface ListFocusOptions {
   includeDone?: boolean
@@ -300,7 +308,7 @@ export interface OpenTicketInput {
   now?: Date
 }
 
-export function openDispatchTicket(db: DatabaseSync, input: OpenTicketInput): FocusItem {
+export function openDispatchTicket(db: MemoryDb, input: OpenTicketInput): FocusItem {
   const now = input.now ?? new Date()
   return upsertFocus(db, {
     id: input.id ?? newFocusId(now),
@@ -318,7 +326,7 @@ export interface AttachTicketInput {
   jobId: string
 }
 
-export function attachTicketJob(db: DatabaseSync, input: AttachTicketInput): FocusItem | undefined {
+export function attachTicketJob(db: MemoryDb, input: AttachTicketInput): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
   if (item === undefined) return undefined
   if (item.state !== "doing") return item
@@ -334,7 +342,7 @@ export interface ClaimTicketInput {
   now?: Date
 }
 
-export function claimTicketForDispatch(db: DatabaseSync, input: ClaimTicketInput): FocusItem | undefined {
+export function claimTicketForDispatch(db: MemoryDb, input: ClaimTicketInput): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
   if (item === undefined) return undefined
   if (item.state === "done" || item.state === "dropped" || item.state === "doing") return item
@@ -346,7 +354,7 @@ export function claimTicketForDispatch(db: DatabaseSync, input: ClaimTicketInput
 }
 
 export function releaseTicketClaim(
-  db: DatabaseSync,
+  db: MemoryDb,
   input: { focusId: string; previous: string },
 ): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
@@ -361,7 +369,7 @@ export interface TicketExit extends TicketExitFacts {
   now?: Date
 }
 
-export function closeTicketUnstarted(db: DatabaseSync, input: { focusId: string; why?: string; now?: Date }): FocusItem | undefined {
+export function closeTicketUnstarted(db: MemoryDb, input: { focusId: string; why?: string; now?: Date }): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
@@ -374,7 +382,7 @@ export function closeTicketUnstarted(db: DatabaseSync, input: { focusId: string;
   })
 }
 
-export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): FocusItem | undefined {
+export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem | undefined {
   const item = getFocus(db, input.focusId)
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
@@ -402,7 +410,7 @@ export function settleDispatchTicket(db: DatabaseSync, input: TicketExit): Focus
   })
 }
 
-export function settleTicketIfExited(db: DatabaseSync, input: { agentHome: string; focusId: string; jobId: string; now?: Date }): FocusItem | undefined {
+export function settleTicketIfExited(db: MemoryDb, input: { agentHome: string; focusId: string; jobId: string; now?: Date }): FocusItem | undefined {
   const meta = readJobMeta(input.agentHome, input.jobId)
   if (meta === undefined) return undefined
   if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") return undefined
@@ -430,7 +438,7 @@ export interface BackfillResult {
 }
 
 export function backfillDispatchTickets(input: {
-  db: DatabaseSync
+  db: MemoryDb
   agentHome: string
   jobs: BackfillJob[]
   now?: Date
@@ -469,12 +477,10 @@ export function isStale(item: FocusItem, now: Date = new Date()): boolean {
   return kernelIsStale(item, now)
 }
 
-export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusItem[] {
+export function listFocus(db: MemoryDb, opts: ListFocusOptions = {}): FocusItem[] {
   const includeDone = opts.includeDone === true || opts.states !== undefined
   const limit = opts.limit === "all" ? undefined : clampLimit(opts.limit, DEFAULT_FOCUS_LIMIT, MAX_FOCUS_LIMIT)
-  const rows = timed("focus.list", () =>
-    includeDone ? db.prepare("SELECT * FROM focus").all() : db.prepare(UNSETTLED_FOCUS_SQL).all(),
-  ) as unknown[]
+  const rows = timed("focus.list", () => listFocusRows(db, includeDone)) as unknown[]
   return rows
     .map(focusFromRow)
     .filter((item) => opts.states === undefined || opts.states.includes(item.state))
@@ -482,24 +488,22 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
     .slice(0, limit)
 }
 
-export function listSchedulableFocus(db: DatabaseSync): FocusItem[] {
-  const rows = timed("focus.schedulable", () => db.prepare(UNSETTLED_FOCUS_SQL).all()) as unknown[]
+export function listSchedulableFocus(db: MemoryDb): FocusItem[] {
+  const rows = timed("focus.schedulable", () => listFocusRows(db, false)) as unknown[]
   return rows.map(focusFromRow).sort(compareFocus)
 }
 
-function unsettledFocus(db: DatabaseSync): FocusItem[] {
-  return (db.prepare(UNSETTLED_FOCUS_SQL).all() as unknown[]).map(focusFromRow)
+function unsettledFocus(db: MemoryDb): FocusItem[] {
+  return (listFocusRows(db, false) as unknown[]).map(focusFromRow)
 }
 
-export function getFocus(db: DatabaseSync, id: string): FocusItem | undefined {
-  const row = db.prepare("SELECT * FROM focus WHERE id = ?").get(id)
+export function getFocus(db: MemoryDb, id: string): FocusItem | undefined {
+  const row = readFocusRow(db, id)
   return row === undefined ? undefined : focusFromRow(row)
 }
 
-export function focusChildren(db: DatabaseSync): Map<string, string[]> {
-  const rows = timed("focus.children", () =>
-    db.prepare("SELECT id, parent FROM focus WHERE parent IS NOT NULL AND parent <> ''").all(),
-  ) as unknown[]
+export function focusChildren(db: MemoryDb): Map<string, string[]> {
+  const rows = timed("focus.children", () => listFocusParentRows(db)) as unknown[]
   const index = new Map<string, string[]>()
   for (const raw of rows) {
     const row = isRecord(raw) ? raw : {}
@@ -514,25 +518,20 @@ export function focusChildren(db: DatabaseSync): Map<string, string[]> {
   return index
 }
 
-export function openFocusCount(db: DatabaseSync): number {
-  const row = db
-    .prepare("SELECT count(*) AS n FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
-    .get()
-  const value = row?.n
+export function openFocusCount(db: MemoryDb): number {
+  const value = countUnsettledFocusRows(db)
   return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
 }
 
-export function goalChildStates(db: DatabaseSync, goalId: string): FocusState[] {
-  const rows = db
-    .prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id")
-    .all(goalId) as unknown[]
+export function goalChildStates(db: MemoryDb, goalId: string): FocusState[] {
+  const rows = listGoalChildStateRows(db, goalId) as unknown[]
   return rows.map((raw) => {
     const row = isRecord(raw) ? raw : {}
     return isFocusState(row.state) ? row.state : DEFAULT_FOCUS_STATE
   })
 }
 
-export function goalChildProgress(db: DatabaseSync, goalId: string): GoalChildProgress {
+export function goalChildProgress(db: MemoryDb, goalId: string): GoalChildProgress {
   return goalProgress(goalChildStates(db, goalId))
 }
 
@@ -656,14 +655,14 @@ export interface TicketReconcileResult {
 }
 
 export interface TicketReconcileInput {
-  db: DatabaseSync
+  db: MemoryDb
   agentHome: string
   now?: Date
 }
 
 const RECONCILE_PASSES = 2
 
-export function openQuestionTicket(db: DatabaseSync, question: Question, now: Date = new Date()): FocusItem | undefined {
+export function openQuestionTicket(db: MemoryDb, question: Question, now: Date = new Date()): FocusItem | undefined {
   try {
     return upsertFocus(db, {
       text: questionFocusText(question.text),
@@ -686,7 +685,7 @@ function questionFocusText(text: string): string {
   return flat.length <= QUESTION_FOCUS_TEXT_MAX ? flat : `${flat.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
 }
 
-export function adoptOrphanQuestionFocus(db: DatabaseSync, now: Date = new Date()): string[] {
+export function adoptOrphanQuestionFocus(db: MemoryDb, now: Date = new Date()): string[] {
   const adopted: string[] = []
   for (const question of openQuestions(db)) {
     const focus = question.focusId === undefined ? undefined : getFocus(db, question.focusId)
@@ -748,7 +747,7 @@ interface ReconciledRow {
 }
 
 function reconcileTicketRow(
-  db: DatabaseSync,
+  db: MemoryDb,
   item: FocusItem,
   source: RefContext,
   agentHome: string,
@@ -785,10 +784,8 @@ function reconcileTicketRow(
   return { change: { id: item.id, rule: "why-filled", from: "blocked", to: "blocked" }, whyFilled: true }
 }
 
-function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
-  const rows = db
-    .prepare("SELECT * FROM focus WHERE state = 'done' AND schedule IS NOT NULL AND trim(schedule) <> ''")
-    .all() as unknown[]
+function rearmScheduledFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
+  const rows = listRearmableFocusRows(db) as unknown[]
   const changes: TicketReconcileChange[] = []
   for (const raw of rows) {
     const item = focusFromRow(raw)
@@ -813,12 +810,8 @@ function rearmScheduledFocus(db: DatabaseSync, now: Date): TicketReconcileChange
   return changes
 }
 
-function settleGoalFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
-  const rows = db
-    .prepare(
-      "SELECT * FROM focus WHERE kind = 'goal' AND (state IS NULL OR (state <> 'done' AND state <> 'dropped' AND state <> 'review'))",
-    )
-    .all() as unknown[]
+function settleGoalFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
+  const rows = listUnsettledGoalRows(db) as unknown[]
   const changes: TicketReconcileChange[] = []
   for (const raw of rows) {
     const goal = focusFromRow(raw)
@@ -861,7 +854,7 @@ function settleGoalFocus(db: DatabaseSync, now: Date): TicketReconcileChange[] {
 }
 
 function reconcileExitedTicket(
-  db: DatabaseSync,
+  db: MemoryDb,
   agentHome: string,
   item: FocusItem,
   now: Date,
@@ -880,7 +873,7 @@ function reconcileExitedTicket(
 }
 
 function writeReconciledTicket(
-  db: DatabaseSync,
+  db: MemoryDb,
   item: FocusItem,
   next: { state: FocusState; why: string | null; evidence: FocusEvidence[] },
   now: Date,
@@ -914,25 +907,25 @@ export function resolveBlocked(source: RefSource, item: FocusItem, now: number =
   return evaluateBlocked(item, refs)
 }
 
-export function focusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): string | undefined {
+export function focusCycle(db: MemoryDb, id: string, refs: BlockedRef[]): string | undefined {
   return focusCycleFrom((node) => getFocus(db, node), id, refs)
 }
 
-function refSource(source: RefSource): { db: DatabaseSync; agentHome: string | undefined } {
+function refSource(source: RefSource): { db: MemoryDb; agentHome: string | undefined } {
   if ("db" in source) return { db: source.db, agentHome: source.agentHome }
   return { db: source, agentHome: undefined }
 }
 
-function assertNoFocusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): void {
+function assertNoFocusCycle(db: MemoryDb, id: string, refs: BlockedRef[]): void {
   const chain = focusCycle(db, id, refs)
   if (chain !== undefined) throw new FocusError("cycle", `focus cycle: ${chain}`, "blocked_by")
 }
 
-function parentChain(db: DatabaseSync, start: string, node: string, path: string[]): string[] | undefined {
+function parentChain(db: MemoryDb, start: string, node: string, path: string[]): string[] | undefined {
   return parentChainFrom((id) => getFocus(db, id), start, node, path)
 }
 
-function assertFocusParent(db: DatabaseSync, id: string, parent: string | undefined): void {
+function assertFocusParent(db: MemoryDb, id: string, parent: string | undefined): void {
   if (parent === undefined) return
   if (parent === id) throw new FocusError("cycle", `focus cycle: ${id} -> ${parent}`, "parent")
   if (getFocus(db, parent) === undefined) {
@@ -960,7 +953,7 @@ interface OpenFocusRowArgs {
   now: Date
 }
 
-function openFocusRow(db: DatabaseSync, args: OpenFocusRowArgs): FocusItem {
+function openFocusRow(db: MemoryDb, args: OpenFocusRowArgs): FocusItem {
   const freshRefs = args.state === "done" ? [] : args.blockedBy
   assertNoFocusCycle(db, args.id, freshRefs)
   assertFocusParent(db, args.id, args.parent)
@@ -998,7 +991,7 @@ function openFocusRow(db: DatabaseSync, args: OpenFocusRowArgs): FocusItem {
   return getFocus(db, args.id) as FocusItem
 }
 
-export function upsertFocus(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
+export function upsertFocus(db: MemoryDb, input: UpsertFocusInput): FocusItem {
   return writeFocus(db, { ...input, system: true, systemReason: "focus upsert wrote the row", skipTitleCheck: true }).item
 }
 
@@ -1025,13 +1018,13 @@ function focusKeyOf(value: string | undefined): string | null {
   return value === undefined ? null : focusKeySlug(value) || null
 }
 
-function findKeyedFocus(db: DatabaseSync, key: string | null, parent: string | undefined): FocusItem | undefined {
+function findKeyedFocus(db: MemoryDb, key: string | null, parent: string | undefined): FocusItem | undefined {
   if (key === null) return undefined
   const scope = parent ?? ""
   return unsettledFocus(db).find((item) => item.key === key && (item.parent ?? "") === scope)
 }
 
-function findFocusTwin(db: DatabaseSync, text: string, parent: string | undefined): FocusItem | undefined {
+function findFocusTwin(db: MemoryDb, text: string, parent: string | undefined): FocusItem | undefined {
   const wanted = normalizeFocusText(text)
   const scope = parent ?? ""
   return unsettledFocus(db)
@@ -1039,7 +1032,7 @@ function findFocusTwin(db: DatabaseSync, text: string, parent: string | undefine
     .find((item) => (item.parent ?? "") === scope && normalizeFocusText(item.text) === wanted)
 }
 
-function planFocusWrite(db: DatabaseSync, asked: FocusWriteTarget): FocusWritePlan {
+function planFocusWrite(db: MemoryDb, asked: FocusWriteTarget): FocusWritePlan {
   const named = asked.id === undefined ? undefined : getFocus(db, asked.id)
   if (named !== undefined) return { target: named, outcome: "updated", key: asked.key }
   const keyed = findKeyedFocus(db, asked.key, asked.parent)
@@ -1051,11 +1044,11 @@ function planFocusWrite(db: DatabaseSync, asked: FocusWriteTarget): FocusWritePl
     : { target: twin, outcome: "reused-name", key: asked.key }
 }
 
-function focusKeyHolder(db: DatabaseSync, key: string | null, parent: string | undefined): string | undefined {
+function focusKeyHolder(db: MemoryDb, key: string | null, parent: string | undefined): string | undefined {
   return findKeyedFocus(db, key, parent)?.id
 }
 
-function duplicateKeyError(db: DatabaseSync, key: string | null, parent: string | undefined): FocusError {
+function duplicateKeyError(db: MemoryDb, key: string | null, parent: string | undefined): FocusError {
   const holder = findKeyedFocus(db, key, parent)
   if (holder !== undefined) {
     return new FocusError("duplicate-key", `focus key "${holder.key ?? ""}" is already held by ${holder.id}`, "key")
@@ -1065,7 +1058,7 @@ function duplicateKeyError(db: DatabaseSync, key: string | null, parent: string 
 }
 
 interface ExistingFocusWrite {
-  db: DatabaseSync
+  db: MemoryDb
   input: TransitionFocusInput
   plan: FocusWritePlan
   target: FocusItem
@@ -1137,7 +1130,7 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
   return getFocus(db, target.id) as FocusItem
 }
 
-export function writeFocus(db: DatabaseSync, input: TransitionFocusInput): FocusWriteResult {
+export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWriteResult {
   const now = input.now ?? new Date()
   const stamp = now.toISOString()
   const text = input.text === undefined ? undefined : input.text.trim().slice(0, MAX_FOCUS_TEXT)
@@ -1242,12 +1235,12 @@ export interface TransitionFocusInput extends UpsertFocusInput {
   sync?: FocusSyncOrigin
 }
 
-export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): FocusItem {
+export function transitionFocus(db: MemoryDb, input: TransitionFocusInput): FocusItem {
   return writeFocus(db, { ...input, skipTitleCheck: true }).item
 }
 
 function assertFocusLanding(
-  db: DatabaseSync,
+  db: MemoryDb,
   input: TransitionFocusInput,
   plan: FocusWritePlan,
   state: FocusState,
@@ -1294,33 +1287,33 @@ function assertFocusLanding(
 }
 
 export function upsertFocusStrict(
-  db: DatabaseSync,
+  db: MemoryDb,
   input: UpsertFocusInput,
   sync?: FocusSyncOrigin,
 ): FocusItem {
   return transitionFocus(db, { ...input, ...(sync === undefined ? {} : { sync }) })
 }
 
-export function noteFocusExhausted(db: DatabaseSync, id: string, why: string): FocusItem | undefined {
+export function noteFocusExhausted(db: MemoryDb, id: string, why: string): FocusItem | undefined {
   const note = cleanFocusField(why)
   if (note === undefined) return getFocus(db, id)
-  db.prepare("UPDATE focus SET why = ? WHERE id = ?").run(note, id)
+  updateFocusWhyRow(db, id, note)
   return getFocus(db, id)
 }
 
 export function clearFocusExhausted(
-  db: DatabaseSync,
+  db: MemoryDb,
   id: string,
   stale: (why: string) => boolean,
 ): FocusItem | undefined {
   const existing = getFocus(db, id)
   if (existing === undefined) return undefined
   if (stale(existing.why ?? "") !== true) return existing
-  db.prepare("UPDATE focus SET why = NULL WHERE id = ?").run(id)
+  updateFocusWhyRow(db, id, null)
   return getFocus(db, id)
 }
 
-export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date()): FocusItem | undefined {
+export function completeFocus(db: MemoryDb, id: string, now: Date = new Date()): FocusItem | undefined {
   if (getFocus(db, id) === undefined) return undefined
   return transitionFocus(db, {
     id,
@@ -1331,7 +1324,7 @@ export function completeFocus(db: DatabaseSync, id: string, now: Date = new Date
   })
 }
 
-export function listFocusForPrompt(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): FocusItem[] {
+export function listFocusForPrompt(db: MemoryDb, opts: ListFocusForPromptOptions = {}): FocusItem[] {
   const now = opts.now ?? new Date()
   const limit =
     typeof opts.limit === "number" && Number.isFinite(opts.limit)
@@ -1347,14 +1340,14 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
   return kernelFormatFocusLine(item, now)
 }
 
-export function staleFocusLines(db: DatabaseSync, now: Date = new Date()): string[] {
+export function staleFocusLines(db: MemoryDb, now: Date = new Date()): string[] {
   return listFocusForPrompt(db)
     .filter((item) => item.kind !== "decision" && isStale(item, now))
     .map((item) => formatFocusLine(item, now))
 }
 
 export function focusPromptBlockWithIds(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: ListFocusForPromptOptions = {},
 ): { block: string; ids: string[] } {
   const now = opts.now ?? new Date()
@@ -1363,7 +1356,7 @@ export function focusPromptBlockWithIds(
   return { block, ids: items.map((item) => item.id) }
 }
 
-export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): string {
+export function focusPromptBlock(db: MemoryDb, opts: ListFocusForPromptOptions = {}): string {
   return focusPromptBlockWithIds(db, opts).block
 }
 

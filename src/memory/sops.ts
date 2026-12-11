@@ -1,9 +1,19 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
 import { ensureSopsTable } from "./db.ts"
 import { mapRow } from "./memories.ts"
 import type { MemoryRow } from "./memories.ts"
+import {
+  type MemoryDb,
+} from "./store-sqlite.ts"
+import {
+  deleteSopRow,
+  insertSopRow,
+  listLiveLessonRows,
+  listSopRows,
+  readSopRow,
+  updateSopRow,
+} from "./store-sops.ts"
 import { asNumber, asString, nonEmptyString } from "./values.ts"
 import { oneLine } from "../shared/strings.ts"
 
@@ -136,27 +146,24 @@ export function sopScopeForText(text: string, tags: readonly string[] = []): str
   return best
 }
 
-export function ensureSops(db: DatabaseSync): void {
+export function ensureSops(db: MemoryDb): void {
   ensureSopsTable(db)
 }
 
-export function listSops(db: DatabaseSync, opts: ListSopsOptions = {}): SopRow[] {
+export function listSops(db: MemoryDb, opts: ListSopsOptions = {}): SopRow[] {
   ensureSops(db)
   const scope = (opts.scope ?? "").trim()
   const limit =
     typeof opts.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0
       ? Math.floor(opts.limit)
       : MAX_SOP_SCAN
-  const rows =
-    scope === ""
-      ? (db.prepare("SELECT * FROM sops ORDER BY importance DESC, id ASC LIMIT ?").all(limit) as unknown[])
-      : (db.prepare("SELECT * FROM sops WHERE scope = ? ORDER BY importance DESC, id ASC LIMIT ?").all(scope, limit) as unknown[])
+  const rows = listSopRows(db, scope, limit) as unknown[]
   return rows.map(mapSop)
 }
 
-export function getSop(db: DatabaseSync, id: string): SopRow | undefined {
+export function getSop(db: MemoryDb, id: string): SopRow | undefined {
   ensureSops(db)
-  const row = db.prepare("SELECT * FROM sops WHERE id = ?").get(id)
+  const row = readSopRow(db, id)
   return row === undefined ? undefined : mapSop(row)
 }
 
@@ -191,7 +198,7 @@ function exportSop(exportDir: string, sop: SopRow): void {
   }
 }
 
-export function distillSopsFromLessons(db: DatabaseSync, opts: DistillSopsOptions = {}): DistillSopsResult {
+export function distillSopsFromLessons(db: MemoryDb, opts: DistillSopsOptions = {}): DistillSopsResult {
   ensureSops(db)
   const minImportance =
     typeof opts.minImportance === "number" && Number.isFinite(opts.minImportance)
@@ -200,14 +207,7 @@ export function distillSopsFromLessons(db: DatabaseSync, opts: DistillSopsOption
   const limit =
     typeof opts.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0 ? Math.floor(opts.limit) : MAX_SOP_SCAN
   const now = (opts.now ?? new Date()).toISOString()
-  const lessons = (
-    db
-      .prepare(
-        "SELECT * FROM memories WHERE kind = ? AND state = 'live' AND importance >= ? " +
-          "ORDER BY importance DESC, updated_at DESC, id ASC LIMIT ?",
-      )
-      .all(LESSON_MEMORY_KIND, minImportance, limit) as unknown[]
-  ).map(mapRow)
+  const lessons = (listLiveLessonRows(db, LESSON_MEMORY_KIND, minImportance, limit) as unknown[]).map(mapRow)
 
   const groups = new Map<string, MemoryRow[]>()
   const scopes = new Map<string, string>()
@@ -240,7 +240,7 @@ interface SopUpsert {
   sop: SopRow
 }
 
-function upsertSop(db: DatabaseSync, scope: string, group: readonly MemoryRow[], now: string): SopUpsert {
+function upsertSop(db: MemoryDb, scope: string, group: readonly MemoryRow[], now: string): SopUpsert {
   const lines = lessonLines(group)
   const id = sopId(scope)
   const body = clip(lines.join("\n"), MAX_SOP_BODY_CHARS)
@@ -257,11 +257,18 @@ function upsertSop(db: DatabaseSync, scope: string, group: readonly MemoryRow[],
     updatedAt: now,
   }
   const existing = getSop(db, id)
+  const stored = {
+    id,
+    scope,
+    pathGlobs: JSON.stringify(sop.pathGlobs),
+    title: sop.title,
+    body,
+    sourceLessonIds: JSON.stringify(ids),
+    importance,
+    stamp: now,
+  }
   if (existing === undefined) {
-    db.prepare(
-      "INSERT INTO sops(id, scope, path_globs, title, body, source_lesson_ids, importance, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, scope, JSON.stringify(sop.pathGlobs), sop.title, body, JSON.stringify(ids), importance, now)
+    insertSopRow(db, stored)
     return { status: "created", sop }
   }
   if (
@@ -271,19 +278,16 @@ function upsertSop(db: DatabaseSync, scope: string, group: readonly MemoryRow[],
   ) {
     return { status: "unchanged", sop: existing }
   }
-  db.prepare(
-    "UPDATE sops SET scope = ?, path_globs = ?, title = ?, body = ?, source_lesson_ids = ?, importance = ?, " +
-      "updated_at = ? WHERE id = ?",
-  ).run(scope, JSON.stringify(sop.pathGlobs), sop.title, body, JSON.stringify(ids), importance, now, id)
+  updateSopRow(db, stored)
   return { status: "updated", sop }
 }
 
-function removeStaleSops(db: DatabaseSync, liveScopes: ReadonlyMap<string, string>): number {
+function removeStaleSops(db: MemoryDb, liveScopes: ReadonlyMap<string, string>): number {
   let removed = 0
   for (const sop of listSops(db)) {
     if (sop.sourceLessonIds.length === 0) continue
     if (sop.sourceLessonIds.some((id) => liveScopes.get(id) === sop.scope)) continue
-    db.prepare("DELETE FROM sops WHERE id = ?").run(sop.id)
+    deleteSopRow(db, sop.id)
     removed += 1
   }
   return removed
@@ -301,7 +305,7 @@ function sopScore(sop: SopRow, haystack: string, paths: readonly string[]): numb
   return hits * 2 + (pathHit ? 3 : 0)
 }
 
-export function matchSopsForTask(db: DatabaseSync, opts: MatchSopsOptions): SopRow[] {
+export function matchSopsForTask(db: MemoryDb, opts: MatchSopsOptions): SopRow[] {
   const task = opts.task ?? ""
   if (task.trim() === "" && (opts.paths ?? []).length === 0) return []
   const maxSops =
