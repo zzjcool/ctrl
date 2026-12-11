@@ -253,6 +253,7 @@ test("a silent worker gets heartbeat frames instead of a stalled reader", async 
   const marker = path.join(scratchDir, "quiet-heartbeat.txt")
   const h = harness(piSpec("quiet", marker), { jobId: "job-quiet", heartbeatMs: 40, killGraceMs: 120 })
   await waitFor(() => h.events().filter((frame) => frame.kind === "heartbeat").length >= 2)
+  await waitFor(() => h.events().some((frame) => frame.kind === "session"))
 
   const beats = h.events().filter((frame) => frame.kind === "heartbeat")
   assert.equal(beats[0]?.data.text, undefined)
