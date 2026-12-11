@@ -21,7 +21,7 @@ import type { EnginePaths } from "./paths.ts"
 import { importedSource, isProjectedId, projectEntries, readProjectionState } from "./project.ts"
 import { createCtrlRegistry } from "./registry.ts"
 import type { CtrlSectionText } from "./registry.ts"
-import type { CtrlModelHooks } from "./model.ts"
+import type { CtrlModelHooks, CtrlTurnNotes } from "./model.ts"
 
 export const ENGINE_STATE_VERSION = 1
 
@@ -116,7 +116,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     toolContext: toolContextOf(opts, pendingWrites),
   })
 
-  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt)
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, {})
   try {
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
@@ -320,19 +320,20 @@ async function openHost(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
 ): Promise<DurableHost> {
   const paths = enginePaths(home)
   const stamp = readCacheStamp(paths.stampFile)
   if (stamp !== undefined && stamp.version !== DURABLE_STORE_VERSION) {
     const detail = `store version ${String(stamp.version)} is not ${String(DURABLE_STORE_VERSION)}`
-    return rebuildHost(opts, home, registry, hooks, instructions, detail)
+    return rebuildHost(opts, home, registry, hooks, instructions, notes, detail)
   }
   try {
-    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    const host = await openHostOnce(opts, home, registry, hooks, instructions, notes)
     if (stamp === undefined) writeCacheStamp(paths.stampFile)
     return host
   } catch (error) {
-    return rebuildHost(opts, home, registry, hooks, instructions, errorMessage(error))
+    return rebuildHost(opts, home, registry, hooks, instructions, notes, errorMessage(error))
   }
 }
 
@@ -363,6 +364,7 @@ async function openHostOnce(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
 ): Promise<DurableHost> {
   mkdirSync(enginePaths(home).dir, { recursive: true })
   return openDurableHost({
@@ -375,6 +377,7 @@ async function openHostOnce(
     registry,
     ...(instructions === undefined ? {} : { instructions }),
     hooks,
+    notes,
   })
 }
 
@@ -384,12 +387,13 @@ async function rebuildHost(
   registry: ReturnType<typeof createCtrlRegistry>,
   hooks: CtrlModelHooks,
   instructions: string | undefined,
+  notes: CtrlTurnNotes,
   detail: string,
 ): Promise<DurableHost> {
   const paths = enginePaths(home)
   dropCache(opts, paths, detail)
   try {
-    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    const host = await openHostOnce(opts, home, registry, hooks, instructions, notes)
     writeCacheStamp(paths.stampFile)
     return host
   } catch (error) {

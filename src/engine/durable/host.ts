@@ -19,7 +19,7 @@ import type {
 import type { Message } from "@earendil-works/pi-ai"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import { CTRL_MODEL_REF, createCtrlModels } from "./model.ts"
-import type { CtrlModelHooks } from "./model.ts"
+import type { CtrlModelHooks, CtrlTurnNotes } from "./model.ts"
 import { engineDatabase } from "./paths.ts"
 import { createCtrlRegistry } from "./registry.ts"
 import type { LlmClient, PromptTailNote, ToolContext } from "../types.ts"
@@ -39,6 +39,7 @@ export interface DurableHostOptions {
   instructions?: string
   toolContext?: Partial<ToolContext>
   hooks?: CtrlModelHooks
+  notes?: CtrlTurnNotes
 }
 
 export interface DurableAnswer {
@@ -86,11 +87,13 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
   const database = engineDatabase(options.home)
   await mkdir(dirname(database), { recursive: true })
   const storage = await openNodeSqliteStorage(database)
+  const notes = options.notes ?? {}
   const models = createCtrlModels(options.llm, {
     model: options.model,
     contextWindow: options.contextWindow,
     maxTokens: options.maxTokens,
     ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
+    notes,
   })
   const harness = await Harness.open(
     storage,
@@ -112,10 +115,10 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
       ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     },
   })
-  return hostOf(harness, root, context)
+  return hostOf(harness, root, context, notes)
 }
 
-function hostOf(harness: Harness, root: Conversation, context: Context): DurableHost {
+function hostOf(harness: Harness, root: Conversation, context: Context, notes: CtrlTurnNotes): DurableHost {
   const entries = (): Promise<EntryRecord[]> => allEntries(root, context)
   return {
     conversationId: root.id,
@@ -137,13 +140,16 @@ function hostOf(harness: Harness, root: Conversation, context: Context): Durable
       }, context)
     },
     async ask(text, options) {
-      const settled = await runOnce(root, context, text, { promptTail: options?.promptTail })
+      const settled = await runOnce(root, context, text, notes, { promptTail: options?.promptTail })
       if (settled.status !== "done" || settled.answerId === undefined) return { status: "unanswered" }
       const answer = (await entries()).find((entry) => entry.id === settled.answerId)
       return { status: "done", ...(answer === undefined ? {} : { answer: entryText(answer) }) }
     },
     run(text, options) {
-      return runOnce(root, context, text, { promptTail: options?.promptTail, promptTailNote: options?.promptTailNote })
+      return runOnce(root, context, text, notes, {
+        promptTail: options?.promptTail,
+        promptTailNote: options?.promptTailNote,
+      })
     },
     entries,
     resume() {
@@ -185,10 +191,6 @@ async function submissionOf(
   }
 }
 
-function contentOf(text: string, tail: string | undefined): string {
-  return tail === undefined || tail === "" ? text : `${text}\n\n${tail}`
-}
-
 async function requestIdOf(root: Conversation, content: string, context: Context): Promise<string | undefined> {
   const newest = await root.entries({ order: "descending" }, 1, undefined, context)
   const previous = newest.items[0]
@@ -203,15 +205,16 @@ async function runOnce(
   root: Conversation,
   context: Context,
   text: string,
+  notes: CtrlTurnNotes,
   options: DurableAskOptions & { promptTailNote?: PromptTailNote },
 ): Promise<DurableRunOutcome> {
   const note = options.promptTailNote
-  const content = contentOf(text, options.promptTail)
-  const requestId = await requestIdOf(root, content, context)
+  notes.tail = options.promptTail
+  const requestId = await requestIdOf(root, text, context)
   const submission = await root.submit(
     {
       type: "input",
-      content,
+      content: text,
       ...(requestId === undefined ? {} : { requestId }),
       ...(note === undefined
         ? {}
