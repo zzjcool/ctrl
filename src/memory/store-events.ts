@@ -148,16 +148,38 @@ export function deleteIndexedEventRow(db: EventsDb, seq: number): void {
   indexStatements(db).remove.run(seq)
 }
 
+interface ChunkStatements {
+  putChunk: StatementSync
+  putFts: StatementSync
+  dropFts: StatementSync
+  dropChunks: StatementSync
+}
+
+const CHUNK_STATEMENTS = new WeakMap<EventsDb, ChunkStatements>()
+
+function chunkStatements(db: EventsDb): ChunkStatements {
+  const cached = CHUNK_STATEMENTS.get(db)
+  if (cached !== undefined) return cached
+  const made: ChunkStatements = {
+    putChunk: db.prepare("INSERT OR REPLACE INTO event_chunks(seq, chunk, body) VALUES (?, ?, ?)"),
+    putFts: db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)"),
+    dropFts: db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)"),
+    dropChunks: db.prepare("DELETE FROM event_chunks WHERE seq = ?"),
+  }
+  CHUNK_STATEMENTS.set(db, made)
+  return made
+}
+
 export function insertEventChunkRow(db: EventsDb, seq: number, chunk: number, body: string): void {
-  db.prepare("INSERT OR REPLACE INTO event_chunks(seq, chunk, body) VALUES (?, ?, ?)").run(seq, chunk, body)
+  chunkStatements(db).putChunk.run(seq, chunk, body)
 }
 
 export function insertEventFtsRow(db: EventsDb, rowid: number, body: string): void {
-  db.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)").run(rowid, body)
+  chunkStatements(db).putFts.run(rowid, body)
 }
 
 export function deleteEventFtsRow(db: EventsDb, rowid: number, body: string): void {
-  db.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)").run(rowid, body)
+  chunkStatements(db).dropFts.run(rowid, body)
 }
 
 export function optimizeEventsFts(db: EventsDb): void {
@@ -181,7 +203,7 @@ export function listEventChunkRowsForSeqs(db: EventsDb, seqs: readonly number[])
 }
 
 export function deleteEventChunkRows(db: EventsDb, seq: number): void {
-  db.prepare("DELETE FROM event_chunks WHERE seq = ?").run(seq)
+  chunkStatements(db).dropChunks.run(seq)
 }
 
 export function deleteEventChunkRowsUpTo(db: EventsDb, seq: number): number {
