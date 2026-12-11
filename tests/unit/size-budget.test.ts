@@ -26,7 +26,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/web/public/styles.css", 4902],
   ["src/web/public/app.js", 1452],
   ["src/selfedit/gate.ts", 2660],
-  ["src/engine/log.ts", 1909],
+  ["src/engine/log.ts", 1749],
   ["src/memory/focus.ts", 1440],
   ["tests/contract/api.test.ts", 1422],
   ["src/server/server.ts", 1519],
@@ -94,7 +94,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 27606
+export const GRANDFATHERED_FILE_TOTAL = 27446
 export const GRANDFATHERED_FUNCTION_ENTRIES = 47
 export const GRANDFATHERED_FUNCTION_TOTAL = 7069
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])

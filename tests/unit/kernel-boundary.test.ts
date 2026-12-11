@@ -71,6 +71,11 @@ test("the kernel imports only its own files", () => {
     "focus/ticket.ts",
     "focus/progress.ts",
     "focus/view.ts",
+    "events/version.ts",
+    "events/lazy.ts",
+    "events/schema.ts",
+    "events/rows.ts",
+    "events/repair.ts",
   ]) {
     assert.ok(relative.includes(name), `${name} is inside the checked tree`)
   }

@@ -28,9 +28,13 @@ import type {
   ToolCall,
 } from "./types.ts"
 import { zeroPromptTailNote } from "./types.ts"
-import { EventBodies, archivedAway, isLazyEvent, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
+import { EventBodies, archivedAway, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
 import { EVENT_VERSION, eventVersionOf, versionedEvent } from "./event-version.ts"
 import type { EventMetaRow } from "./event-rows.ts"
+import { NEWLINE, maxTableSeqOf, parseRegion, recordLine } from "../kernel/events/rows.ts"
+import type { RegionParse } from "../kernel/events/rows.ts"
+import { isSessionEventShape } from "../kernel/events/schema.ts"
+import { resumePointOf } from "../kernel/events/repair.ts"
 import { timed } from "../shared/slow-op.ts"
 export { EVENT_VERSION, EventVersionError, eventVersionOf } from "./event-version.ts"
 
@@ -111,7 +115,7 @@ export interface ReadResult<T> {
 
 export function appendRecord(file: string, record: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
-  const line = `${JSON.stringify(record)}\n`
+  const line = recordLine(record)
   appendFileSync(file, endsWithNewline(file) ? line : `\n${line}`, { flag: "a" })
   fsyncFile(file)
 }
@@ -165,18 +169,6 @@ interface LogRead<T> extends ReadResult<T> {
   lineCount: number
   hasTornTail: boolean
 }
-
-interface RegionParse {
-  records: unknown[]
-  skipped: number
-  bodyBytes: number
-  keepBytes: number
-  tailRecord: unknown
-  hasTail: boolean
-  hasTornTail: boolean
-}
-
-const NEWLINE = 0x0a
 
 const LOG_CACHE_FILES = 4
 
@@ -236,81 +228,6 @@ function readRange(file: string, start: number, length: number): Buffer {
   } finally {
     closeSync(fd)
   }
-}
-
-function lineEndOffset(buffer: Buffer, lineIndex: number): number {
-  if (lineIndex < 0) return 0
-  let found = -1
-  for (let index = 0; index <= lineIndex; index++) {
-    found = buffer.indexOf(NEWLINE, found + 1)
-    if (found < 0) return buffer.length
-  }
-  return found + 1
-}
-
-function parseRegion(buffer: Buffer): RegionParse {
-  const bodyBytes = buffer.lastIndexOf(NEWLINE) + 1
-  const bodyText = buffer.subarray(0, bodyBytes).toString("utf8")
-  const lines = bodyBytes === 0 ? [] : bodyText.slice(0, -1).split("\n")
-  const tailText = buffer.subarray(bodyBytes).toString("utf8")
-
-  const values: unknown[] = new Array(lines.length)
-  const kinds: number[] = new Array(lines.length).fill(0)
-  let lastContent = -1
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!
-    if (line.trim() === "") continue
-    lastContent = index
-    try {
-      values[index] = JSON.parse(line)
-      kinds[index] = 1
-    } catch {
-      kinds[index] = 2
-    }
-  }
-
-  let tailRecord: unknown
-  let hasTail = false
-  const tailBlank = tailText.trim() === ""
-  if (tailBlank === false) {
-    try {
-      tailRecord = JSON.parse(tailText)
-      hasTail = true
-    } catch {
-      hasTail = false
-    }
-  }
-
-  let lastGood = hasTail ? lines.length : -1
-  if (hasTail === false) {
-    for (let index = lastContent; index >= 0; index--) {
-      if (kinds[index] === 1) {
-        lastGood = index
-        break
-      }
-    }
-  }
-
-  const records: unknown[] = []
-  let skipped = 0
-  let keepBytes = -1
-  let lastGoodLine = -1
-  for (let index = 0; index <= lastContent; index++) {
-    const kind = kinds[index]
-    if (kind === 0) continue
-    if (kind === 1) {
-      records.push(values[index])
-      lastGoodLine = index
-      continue
-    }
-    if (index > lastGood && tailBlank) {
-      keepBytes = lineEndOffset(buffer, lastGoodLine)
-      break
-    }
-    skipped++
-  }
-
-  return { records, skipped, bodyBytes, keepBytes, tailRecord, hasTail, hasTornTail: !tailBlank && !hasTail }
 }
 
 function truncateTo(file: string, bytes: number): void {
@@ -471,66 +388,8 @@ export function makeError(input: { message: string; fatal: boolean }): EventDraf
   return draft("error", input)
 }
 
-function allEventTypes(): ReadonlySet<string> {
-  const probe: Record<SessionEventType, true> = {
-    session_created: true,
-    user_message: true,
-    assistant_message: true,
-    assistant_pending: true,
-    tool_call: true,
-    tool_result: true,
-    memory_write: true,
-    memory_recall: true,
-    compaction: true,
-    error: true,
-  }
-  return new Set(Object.keys(probe))
-}
-
-const EVENT_TYPES: ReadonlySet<string> = allEventTypes()
-
 export function isSessionEvent(value: unknown): value is SessionEvent {
-  if (value === null || typeof value !== "object") return false
-  const candidate = value as Record<string, unknown>
-  if (
-    typeof candidate.id !== "string" ||
-    typeof candidate.seq !== "number" ||
-    !Number.isFinite(candidate.seq) ||
-    typeof candidate.ts !== "string" ||
-    !EVENT_TYPES.has(String(candidate.type))
-  ) return false
-  eventVersionOf(candidate)
-  if (isLazyEvent(value)) return true
-  if (candidate.data === null || typeof candidate.data !== "object") return false
-
-  const data = candidate.data as Record<string, unknown>
-  switch (candidate.type) {
-    case "session_created":
-      return typeof data.cwd === "string" && typeof data.model === "string"
-    case "user_message":
-      return typeof data.text === "string"
-    case "assistant_message":
-      return typeof data.text === "string" && (data.toolCalls === undefined || Array.isArray(data.toolCalls))
-    case "assistant_pending":
-      return typeof data.model === "string" && typeof data.step === "number" && Number.isFinite(data.step)
-    case "tool_call":
-      return typeof data.callId === "string" && typeof data.name === "string" && "args" in data
-    case "tool_result":
-      return typeof data.callId === "string" && typeof data.name === "string" &&
-        typeof data.ok === "boolean" && typeof data.output === "string"
-    case "memory_write":
-      return typeof data.memoryId === "string" && typeof data.kind === "string" && typeof data.text === "string"
-    case "memory_recall":
-      return Array.isArray(data.memoryIds) && data.memoryIds.every((id) => typeof id === "string") &&
-        typeof data.query === "string" && (data.text === undefined || typeof data.text === "string")
-    case "compaction":
-      return typeof data.summary === "string" && typeof data.firstKeptSeq === "number" &&
-        Number.isFinite(data.firstKeptSeq)
-    case "error":
-      return typeof data.message === "string" && typeof data.fatal === "boolean"
-    default:
-      return false
-  }
+  return isSessionEventShape(value)
 }
 
 export function makeAssistantPending(input: { model: string; step: number }): EventDraft<"assistant_pending"> {
@@ -968,13 +827,6 @@ function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent
   const stored = Number(row.seq)
   const at = Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq
   return { id: String(row.id), seq: at, ts: String(row.ts), v: eventVersionOf(row), type: String(row.type), data: JSON.parse(String(row.data_json)) } as SessionEvent
-}
-
-function maxTableSeqOf(rows: ReadonlyArray<unknown>, afterSeq: number | undefined): number | undefined {
-  if (rows.length === 0) return afterSeq
-  const last = rows[rows.length - 1]
-  const seq = Number(typeof last === "object" && last !== null ? (last as { seq?: unknown }).seq : undefined)
-  return Number.isFinite(seq) ? seq : undefined
 }
 
 function dataBytes(rows: Record<string, unknown>[]): number {
@@ -1871,26 +1723,14 @@ export type ResumePoint =
   | { kind: "empty" }
 
 export function detectResumePoint(events: SessionEvent[]): ResumePoint {
-  if (events.length === 0) return { kind: "empty" }
-  const openCalls = new Map<string, Extract<SessionEvent, { type: "tool_call" }>>()
-  for (const event of events) {
-    if (event.type === "tool_call") openCalls.set(event.data.callId, event)
-    if (event.type === "tool_result") openCalls.delete(event.data.callId)
+  const point = resumePointOf(events)
+  if (point.kind === "dangling_tool_call") {
+    return { kind: "dangling_tool_call", toolCall: point.toolCall as Extract<SessionEvent, { type: "tool_call" }> }
   }
-  let dangling: Extract<SessionEvent, { type: "tool_call" }> | undefined
-  for (const event of openCalls.values()) {
-    if (!dangling || event.seq > dangling.seq) dangling = event
+  if (point.kind === "interrupted_turn") {
+    return { kind: "interrupted_turn", pending: point.pending as Extract<SessionEvent, { type: "assistant_pending" }> }
   }
-  if (dangling) return { kind: "dangling_tool_call", toolCall: dangling }
-
-  const lastPending = [...events].reverse().find(
-    (event): event is Extract<SessionEvent, { type: "assistant_pending" }> => event.type === "assistant_pending",
-  )
-  if (lastPending) {
-    const answered = events.some((event) => event.type === "assistant_message" && event.seq > lastPending.seq)
-    if (!answered) return { kind: "interrupted_turn", pending: lastPending }
-  }
-  return { kind: "clean" }
+  return point
 }
 
 export function needsResume(events: SessionEvent[]): boolean {
