@@ -1,12 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
-import type { EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
+import type { EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
 import { contextWindowForModel } from "../../settings/models.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
-import type { AgentRunResult, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
+import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
@@ -128,7 +128,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
       toolCalls,
       memoriesWritten: pendingWrites.map((write) => write.id),
       memoriesRecalled: [],
-      compacted: fresh.some((entry) => entry.kind === COMPACTION_KIND),
+      compacted: turn.compactions.length > 0 || fresh.some((entry) => entry.kind === COMPACTION_KIND),
       usage: { ...usage },
     }
   } finally {
@@ -139,6 +139,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
 interface Projection {
   entries: EntryRecord[]
   appended: number
+  compactions: CompactionRecord[]
 }
 
 interface Projector {
@@ -150,6 +151,7 @@ interface Turn {
   outcome: DurableRunOutcome
   entries: EntryRecord[]
   appended: number
+  compactions: CompactionRecord[]
 }
 
 function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
@@ -170,7 +172,7 @@ function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projec
         },
       })
       state = projection.state
-      return { entries, appended: projection.appended }
+      return { entries, appended: projection.appended, compactions: projection.compactions }
     },
   }
 }
@@ -181,9 +183,11 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
   opts.onPhase?.("waiting")
   const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
   const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
+  const compactions: CompactionRecord[] = []
   if (interrupted !== undefined && !reuseInterrupted) {
     const answered = await projector.project()
     if (answered.appended > 0) opts.onLogAppend?.()
+    reportCompactions(opts, answered.compactions, compactions)
   }
   const outcome: DurableRunOutcome =
     reuseInterrupted && recovered !== undefined
@@ -193,7 +197,19 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
           promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
         })
   const projected = await projector.project()
-  return { outcome, entries: projected.entries, appended: projected.appended }
+  reportCompactions(opts, projected.compactions, compactions)
+  return { outcome, entries: projected.entries, appended: projected.appended, compactions }
+}
+
+function reportCompactions(
+  opts: DurableAgentRunOptions,
+  projected: readonly CompactionRecord[],
+  into: CompactionRecord[],
+): void {
+  for (const record of projected) {
+    into.push(record)
+    opts.onCompaction?.(record)
+  }
 }
 
 interface InterruptedTurn {
@@ -301,7 +317,7 @@ async function importHistory(
   if (lastSeq <= state.importedThroughSeq) return undefined
   try {
     const existing = await host.entries()
-    const imported = new Map<string, number>()
+    const imported = new Map<string, EntryId>()
     for (const record of existing) {
       const src = importedSource(record)
       if (src !== undefined) imported.set(src, record.id)
@@ -374,7 +390,7 @@ function draftOf(entry: ImportedEntry): DurableEntryDraft {
   }
 }
 
-function compactionDraft(entry: Extract<ImportedEntry, { type: "compaction" }>, head: number | undefined): DurableEntryDraft {
+function compactionDraft(entry: Extract<ImportedEntry, { type: "compaction" }>, head: EntryId | undefined): DurableEntryDraft {
   return {
     kind: COMPACTION_KIND,
     model: [userMessage(entry.summary, entry.ts)],

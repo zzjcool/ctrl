@@ -54,6 +54,7 @@ export interface DurableEntryDraft {
   kind: string
   model?: readonly Message[]
   data?: JsonValue
+  head?: EntryId
 }
 
 export interface DurableRunOutcome {
@@ -128,6 +129,7 @@ function hostOf(harness: Harness, root: Conversation, context: Context): Durable
               kind: draft.kind,
               ...(draft.model === undefined ? {} : { model: draft.model }),
               ...(draft.data === undefined ? {} : { data: draft.data }),
+              ...(draft.head === undefined ? {} : { head: draft.head }),
             }),
           )
         }

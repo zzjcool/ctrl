@@ -11,6 +11,7 @@ import {
 } from "../log.ts"
 import type { EventDraft } from "../log.ts"
 import { errorMessage } from "../../shared/strings.ts"
+import type { CompactionRecord } from "../sdk-agent.ts"
 import type { PromptTailNote, SessionEvent, ToolCall } from "../types.ts"
 import { engineProjectionFile } from "./paths.ts"
 
@@ -36,12 +37,14 @@ export interface ProjectionResult {
   state: ProjectionState
   appended: number
   skipped: number
+  compactions: CompactionRecord[]
   errors: string[]
 }
 
 interface Drafted {
   id: string
   event: EventDraft
+  compaction?: CompactionRecord
 }
 
 export function emptyProjectionState(): ProjectionState {
@@ -94,6 +97,7 @@ export function projectEntries(options: {
   let skipped = 0
   let lastGood = state.durableSeq
   let blocked = false
+  const compactions: CompactionRecord[] = []
   const errors: string[] = []
   for (const entry of pending) {
     try {
@@ -107,6 +111,7 @@ export function projectEntries(options: {
         known.add(item.id)
         seqOfEntry.set(entry.id, event.seq)
         appended += 1
+        if (item.compaction !== undefined) compactions.push(item.compaction)
         state.entrySeq = event.seq
       }
       if (!blocked) lastGood = entry.id
@@ -119,7 +124,7 @@ export function projectEntries(options: {
   }
   state.durableSeq = lastGood
   writeProjectionState(file, state)
-  return { state, appended, skipped, errors }
+  return { state, appended, skipped, compactions, errors }
 }
 
 function projectedSeqs(events: readonly SessionEvent[]): Map<number, number> {
@@ -197,7 +202,19 @@ function compactionDrafts(entry: EntryRecord, id: string, seqOfEntry: Map<number
   const firstKept = entry.head === undefined ? undefined : seqOfEntry.get(Number(entry.head))
   const kept = firstKept ?? numberOr(data.firstKeptSeq, -1)
   if (kept < 0) throw new Error("compaction head does not map onto a projected entry")
-  return [{ id, event: makeCompaction({ summary: entryTextOf(entry) || stringOr(data.summary, ""), firstKeptSeq: kept }) }]
+  const summary = entryTextOf(entry) || stringOr(data.summary, "")
+  const toSeq = numberOr(data.toSeq, kept - 1)
+  const tokensBefore = optionalNumber(data.tokensBefore)
+  const tokensAfter = optionalNumber(data.tokensAfter)
+  const compaction: CompactionRecord = {
+    summary,
+    firstKeptSeq: kept,
+    fromSeq: Math.min(numberOr(data.fromSeq, 0), Math.max(toSeq, 0)),
+    toSeq,
+    ...(tokensBefore === undefined ? {} : { tokensBefore }),
+    ...(tokensAfter === undefined ? {} : { tokensAfter }),
+  }
+  return [{ id, event: makeCompaction({ summary, firstKeptSeq: kept }), compaction }]
 }
 
 function userText(entry: EntryRecord): string {
@@ -268,6 +285,11 @@ function recordOf(value: unknown): Record<string, unknown> {
 function numberOr(value: unknown, fallback: number): number {
   const parsed = typeof value === "number" ? value : Number.NaN
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : Number.NaN
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
 }
 
 function stringOr(value: unknown, fallback: string): string {
