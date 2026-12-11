@@ -1,6 +1,6 @@
 import { runAbortCommand } from "./abort.ts"
 import { runAttachCommand } from "./attach.ts"
-import { runAuthStatusCommand } from "./auth.ts"
+import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
 import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
@@ -44,6 +44,7 @@ export const CLIENT_MODES: readonly Mode[] = [
   "settings-get",
   "settings-set",
   "doctor",
+  "auth-login",
   "auth-status",
 ]
 
@@ -132,6 +133,8 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
       return await runSettingsSetCommand({ ...options, key: flags.key ?? "", value: flags.value ?? "" })
     case "doctor":
       return await runDoctorCommand(options)
+    case "auth-login":
+      return await runAuthLoginCommand(options)
     case "auth-status":
       return await runAuthStatusCommand(options)
     default:

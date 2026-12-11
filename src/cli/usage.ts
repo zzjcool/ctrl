@@ -28,6 +28,7 @@ Usage:
   ctrl settings get <key> [--json]
   ctrl settings set <key> <value> [--json]
   ctrl doctor [--json]
+  ctrl auth login [--json]
   ctrl auth status [--json]
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
@@ -79,6 +80,8 @@ Doctor command:
                      cache, git hygiene, loop lag, slow ops and event reads
 
 Auth command:
+  login              print a one-time pairing link, wait for a signed-in browser to
+                     approve it, then write the long-term token to ~/.ctrl/auth-token
   status             whether this server wants a token, and whether this one
                      is accepted (exit 1 when it is required and this one is not)
 

@@ -25,7 +25,6 @@ import { AGENT_SUBCOMMANDS, CLIENT_COMMANDS, GROUP_SUBCOMMANDS, JOB_SUBCOMMANDS 
 import { USAGE } from "./usage.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
-import { renderQr } from "../server/qr.ts"
 import {
   DEFAULT_HOST,
   DEFAULT_MODEL,
@@ -689,7 +688,7 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  job timeout: ${running.ctx.jobTimeoutMinutes > 0 ? `${running.ctx.jobTimeoutMinutes}m (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "none"}\n` +
       `  stall guard: ${running.ctx.jobs.stallMinutes > 0 ? `${running.ctx.jobs.stallMinutes}m without new output (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "off"}\n` +
       `  heartbeat: ${heartbeatLine(running.ctx.heartbeat)}\n` +
-      authLine(running.ctx.auth, running.url) +
+      authLine(running.ctx.auth) +
       `  directory: ${running.ctx.agentHome}\n`,
   )
 
@@ -706,17 +705,11 @@ function heartbeatLine(heartbeat: Heartbeat): string {
   return `after ${heartbeat.idleMinutes}m idle, max ${heartbeat.maxPerDay}/day, ${heartbeat.dailyTokenBudget} tokens/day`
 }
 
-export function authLine(auth: AuthManager | undefined, base: string): string {
+export function authLine(auth: AuthManager | undefined): string {
   if (auth === undefined || !auth.required) return ""
-  const pair = auth.pairUrl(base)
-  const qr = renderQr(pair)
-    .map((line) => `  ${line}`)
-    .join("\n")
   return (
-    `  auth: required (this server is not on loopback) — pair a phone with this one-time link, valid 15m:\n` +
-    `    ${pair}\n` +
-    `  token file: ${auth.tokenPath}\n` +
-    `${qr}\n`
+    `  auth: required (this server is not on loopback) — pair a device with ctrl auth login\n` +
+    `  token file: ${auth.tokenPath}\n`
   )
 }
 

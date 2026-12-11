@@ -9,7 +9,7 @@ export const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
   mem: ["search", "ls"],
   proposals: ["ls", "show", "apply", "discard"],
   settings: ["ls", "get", "set"],
-  auth: ["status"],
+  auth: ["login", "status"],
 }
 
 export const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {

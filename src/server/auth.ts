@@ -3,7 +3,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { join } from "node:path"
 import { headerValue, readJson, sendJson, sendText } from "./http.ts"
-import { unversion } from "../shared/protocol.ts"
+import { PAIR_CODE_LENGTH, PAIR_CODE_TTL_MS, PAIR_PAGE_PATH, isPairCode } from "../shared/pair.ts"
+import { API_ROOT, unversion } from "../shared/protocol.ts"
 
 export const SESSION_COOKIE = "ctrl_session"
 
@@ -11,11 +12,15 @@ export const SESSION_COOKIE_MAX_AGE_S = 2_592_000
 
 export const AUTH_TOKEN_FILENAME = "auth-token"
 
-export const PAIR_CODE_TTL_MS = 15 * 60_000
-
 export const SESSION_CONTEXT = "ctrl-session-v1"
 
-export const PAIR_PATH_PREFIX = "/pair/"
+export const PAIR_API_PATH = `${API_ROOT}/auth/pair`
+
+const PAIR_ROUTE_PATH = unversion(PAIR_API_PATH).pathname
+
+const PAIR_APPROVE_SUFFIX = "/approve"
+
+export type PairPoll = { status: "pending" } | { status: "approved"; token: string }
 
 export type AuthTokenSource = "config" | "env" | "file"
 
@@ -35,13 +40,14 @@ export interface AuthManager {
   readonly token: string
   readonly tokenPath: string
   isAuthenticated(request: IncomingMessage): boolean
+  hasSession(request: IncomingMessage): boolean
   renewalCookie(request: IncomingMessage): string | undefined
   status(request: IncomingMessage): AuthStatus
   sessionCookie(): string
   clearedCookie(): string
-  createPairCode(now?: number): string
-  consumePairCode(code: string, now?: number): boolean
-  pairUrl(base: string): string
+  registerPairCode(code: string, now?: number): boolean
+  pairPoll(code: string, now?: number): PairPoll | undefined
+  approvePairCode(code: string, now?: number): boolean
 }
 
 const LOOPBACK_NAMES = new Set(["127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "localhost"])
@@ -142,10 +148,19 @@ export function createAuth(opts: {
 }): AuthManager {
   const now = opts.now ?? Date.now
   const signature = digest(opts.token).toString("hex")
-  const pairCodes = new Map<string, number>()
+  const pending = new Map<string, { expiresAt: number; approved: boolean }>()
   const cookieAuthenticated = (request: IncomingMessage): boolean => {
     const cookie = cookiesOf(request).get(SESSION_COOKIE)
     return cookie !== undefined && safeEqual(cookie, signature)
+  }
+  const livePending = (code: string, at: number) => {
+    const entry = pending.get(code)
+    if (entry === undefined) return undefined
+    if (at > entry.expiresAt) {
+      pending.delete(code)
+      return undefined
+    }
+    return entry
   }
   const isAuthenticated = (request: IncomingMessage): boolean => {
     if (!opts.required) return true
@@ -153,33 +168,40 @@ export function createAuth(opts: {
     if (bearer !== undefined && safeEqual(bearer, opts.token)) return true
     return cookieAuthenticated(request)
   }
-  const createPairCode = (): string => {
-    const code = randomBytes(12).toString("hex")
-    pairCodes.set(code, now() + PAIR_CODE_TTL_MS)
-    return code
+  const registerPairCode = (code: string, at?: number): boolean => {
+    if (!isPairCode(code)) return false
+    const stamp = at ?? now()
+    if (livePending(code, stamp) !== undefined) return false
+    pending.set(code, { expiresAt: stamp + PAIR_CODE_TTL_MS, approved: false })
+    return true
   }
-  const consumePairCode = (code: string, at?: number): boolean => {
-    const key = code.trim()
-    if (key === "") return false
-    if (key === opts.token) return true
-    const expiresAt = pairCodes.get(key)
-    if (expiresAt === undefined) return false
-    pairCodes.delete(key)
-    return (at ?? now()) <= expiresAt
+  const pairPoll = (code: string, at?: number): PairPoll | undefined => {
+    const entry = livePending(code, at ?? now())
+    if (entry === undefined) return undefined
+    if (!entry.approved) return { status: "pending" }
+    pending.delete(code)
+    return { status: "approved", token: opts.token }
+  }
+  const approvePairCode = (code: string, at?: number): boolean => {
+    const entry = livePending(code, at ?? now())
+    if (entry === undefined) return false
+    entry.approved = true
+    return true
   }
   return {
     required: opts.required,
     token: opts.token,
     tokenPath: opts.tokenPath,
     isAuthenticated,
+    hasSession: cookieAuthenticated,
     renewalCookie: (request) =>
       cookieAuthenticated(request) ? sessionCookieHeader(opts.token, signature) : undefined,
     status: (request) => ({ required: opts.required, authenticated: isAuthenticated(request) }),
     sessionCookie: () => sessionCookieHeader(opts.token, signature),
     clearedCookie: () => `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
-    createPairCode,
-    consumePairCode,
-    pairUrl: (base) => `${base.replace(/\/+$/, "")}${PAIR_PATH_PREFIX}${createPairCode()}`,
+    registerPairCode,
+    pairPoll,
+    approvePairCode,
   }
 }
 
@@ -210,7 +232,7 @@ const PUBLIC_PATHS = new Set([
 export function isPublicPath(pathname: string): boolean {
   const asked = unversion(pathname).pathname
   if (PUBLIC_PATHS.has(asked)) return true
-  if (asked.startsWith(PAIR_PATH_PREFIX)) return true
+  if (asked === PAIR_PAGE_PATH || asked.startsWith(`${PAIR_PAGE_PATH}/`)) return true
   if (asked.includes("..")) return false
   if (asked.endsWith(".js") || asked.endsWith(".mjs")) return true
   if (asked.startsWith("/vendor/fonts/")) return true
@@ -222,7 +244,53 @@ export function requiresAuthentication(pathname: string): boolean {
   return !isPublicPath(pathname)
 }
 
-function pairPage(): string {
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+}
+
+function approvalScript(code: string): string {
+  const approvePath = `${PAIR_API_PATH}/${code}/approve`
+  return (
+    "<script>(function(){" +
+    "var button=document.getElementById('approve');" +
+    "var result=document.getElementById('result');" +
+    "if(!button||!result){return}" +
+    "button.addEventListener('click',function(){" +
+    "button.disabled=true;" +
+    `fetch(${JSON.stringify(approvePath)},{method:'POST',headers:{'content-type':'application/json'},body:'{}',credentials:'same-origin'})` +
+    ".then(function(response){return response.json().then(function(body){return {ok:response.ok,detail:String(body&&body.error||'')}})})" +
+    ".then(function(out){" +
+    "result.textContent=out.ok?'已批准，回到终端继续。':'批准失败：'+out.detail;" +
+    "button.disabled=out.ok;" +
+    "})" +
+    ".catch(function(error){result.textContent='批准失败：'+String(error);button.disabled=false})" +
+    "})" +
+    "})()</script>"
+  )
+}
+
+export interface PairPageOptions {
+  code: string
+  signedIn: boolean
+}
+
+export function pairPageHtml(opts: PairPageOptions): string {
+  const code = escapeHtml(opts.code)
+  const body = opts.signedIn
+    ? "<h1 style=\"font-size:20px\">批准这台设备</h1>" +
+      `<p>确认码 <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
+      "<p>只有你自己启动的 <code>ctrl auth login</code> 才会带着这个码。</p>" +
+      "<button id=\"approve\" style=\"font:16px system-ui;padding:10px 18px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit\">批准</button>" +
+      "<p id=\"result\" role=\"status\"></p>" +
+      approvalScript(opts.code)
+    : "<h1 style=\"font-size:20px\">先登录这台浏览器</h1>" +
+      `<p>这台浏览器还没有 ctrl 会话。用 token 登录后，重新打开 <code>ctrl auth login</code> 打出的链接。</p>` +
+      `<p>确认码 <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
+      "<p><a href=\"/\">打开 ctrl</a></p>"
   return (
     "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
@@ -231,18 +299,131 @@ function pairPage(): string {
     "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">" +
     "<title>ctrl 配对</title></head>" +
     "<body style=\"font:16px/1.6 system-ui;padding:24px;max-width:32rem;margin:0 auto\">" +
-    "<h1 style=\"font-size:20px\">已配对</h1>" +
-    "<p>这台设备已经拿到会话，可以继续使用 ctrl。</p>" +
-    "<p><a href=\"/\">打开 ctrl</a></p></body></html>"
+    body +
+    "</body></html>"
   )
 }
 
-function sendPairPage(response: ServerResponse): void {
+function sendPairPage(response: ServerResponse, opts: PairPageOptions): void {
   response.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
   })
-  response.end(pairPage())
+  response.end(pairPageHtml(opts))
+}
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function pairCodeOf(raw: string): string {
+  return decoded(raw).trim().toUpperCase()
+}
+
+function methodNotAllowed(response: ServerResponse): void {
+  sendJson(response, 405, { error: "method not allowed" })
+}
+
+async function handlePairRoutes(
+  request: IncomingMessage,
+  response: ServerResponse,
+  auth: AuthManager,
+  pathname: string,
+  method: string,
+): Promise<void> {
+  if (pathname === PAIR_ROUTE_PATH) {
+    await registerPairing(request, response, auth, method)
+    return
+  }
+  const rest = pathname.slice(PAIR_ROUTE_PATH.length + 1)
+  if (rest.endsWith(PAIR_APPROVE_SUFFIX)) {
+    approvePairing(request, response, auth, rest.slice(0, -PAIR_APPROVE_SUFFIX.length), method)
+    return
+  }
+  pollPairing(response, auth, rest, method)
+}
+
+async function registerPairing(
+  request: IncomingMessage,
+  response: ServerResponse,
+  auth: AuthManager,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response)
+    return
+  }
+  const body = await readJson(request)
+  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : ""
+  if (!isPairCode(code)) {
+    sendJson(response, 400, { error: `pairing code must be ${PAIR_CODE_LENGTH} Crockford base32 characters` })
+    return
+  }
+  if (!auth.registerPairCode(code)) {
+    sendJson(response, 409, { error: "this pairing code is already waiting for approval" })
+    return
+  }
+  sendJson(response, 200, { status: "pending", code, expiresInMs: PAIR_CODE_TTL_MS })
+}
+
+function approvePairing(
+  request: IncomingMessage,
+  response: ServerResponse,
+  auth: AuthManager,
+  rawCode: string,
+  method: string,
+): void {
+  if (method !== "POST") {
+    methodNotAllowed(response)
+    return
+  }
+  if (!auth.hasSession(request)) {
+    sendJson(response, 401, { error: "sign in to ctrl in this browser before approving a device" })
+    return
+  }
+  const code = pairCodeOf(rawCode)
+  if (!isPairCode(code) || !auth.approvePairCode(code)) {
+    sendJson(response, 404, { error: "unknown or expired pairing code" })
+    return
+  }
+  sendJson(response, 200, { status: "approved", code })
+}
+
+function pollPairing(response: ServerResponse, auth: AuthManager, rawCode: string, method: string): void {
+  if (method !== "GET") {
+    methodNotAllowed(response)
+    return
+  }
+  const code = pairCodeOf(rawCode)
+  const poll = isPairCode(code) ? auth.pairPoll(code) : undefined
+  if (poll === undefined) {
+    sendJson(response, 404, { error: "unknown or expired pairing code" })
+    return
+  }
+  sendJson(response, 200, poll)
+}
+
+function servePairPage(
+  request: IncomingMessage,
+  response: ServerResponse,
+  auth: AuthManager,
+  url: URL,
+  method: string,
+): void {
+  if (method !== "GET") {
+    sendText(response, 405, "method not allowed")
+    return
+  }
+  const code = (url.searchParams.get("code") ?? "").trim().toUpperCase()
+  if (!isPairCode(code)) {
+    sendText(response, 400, `配对码无效：需要 ${PAIR_CODE_LENGTH} 位 Crockford base32 字符`)
+    return
+  }
+  sendPairPage(response, { code, signedIn: auth.hasSession(request) })
 }
 
 export async function handleAuthRoutes(
@@ -291,33 +472,12 @@ export async function handleAuthRoutes(
     sendJson(response, 200, { ok: true })
     return true
   }
-  if (pathname === "/api/auth/pair") {
-    if (method !== "POST") {
-      sendJson(response, 405, { error: "method not allowed" })
-      return true
-    }
-    const body = await readJson(request)
-    const code = typeof body.code === "string" ? body.code.trim() : ""
-    if (!auth.consumePairCode(code)) {
-      sendJson(response, 401, { error: "invalid or expired pairing code" })
-      return true
-    }
-    response.setHeader("set-cookie", auth.sessionCookie())
-    sendJson(response, 200, { paired: true })
+  if (pathname === PAIR_ROUTE_PATH || pathname.startsWith(`${PAIR_ROUTE_PATH}/`)) {
+    await handlePairRoutes(request, response, auth, pathname, method)
     return true
   }
-  if (pathname.startsWith(PAIR_PATH_PREFIX)) {
-    if (method !== "GET") {
-      sendJson(response, 405, { error: "method not allowed" })
-      return true
-    }
-    const code = decodeURIComponent(pathname.slice(PAIR_PATH_PREFIX.length))
-    if (!auth.consumePairCode(code)) {
-      sendText(response, 401, "配对码无效或已经用过")
-      return true
-    }
-    response.setHeader("set-cookie", auth.sessionCookie())
-    sendPairPage(response)
+  if (pathname === PAIR_PAGE_PATH) {
+    servePairPage(request, response, auth, url, method)
     return true
   }
   return false
