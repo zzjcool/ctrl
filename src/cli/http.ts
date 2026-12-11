@@ -13,7 +13,7 @@ export const TOKEN_ENV = "CTRL_TOKEN"
 
 export const TOKEN_DIR = ".ctrl"
 
-export const TOKEN_FILENAME = "token"
+export const TOKEN_FILENAMES = ["auth-token", "token"] as const
 
 export interface ConnectionFlags {
   host?: string
@@ -64,7 +64,11 @@ export function baseUrl(flags: ConnectionFlags = {}, env: NodeJS.ProcessEnv = pr
 export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | undefined {
   const fromEnv = (env[TOKEN_ENV] ?? "").trim()
   if (fromEnv !== "") return fromEnv
-  return readTokenFile(join(home, TOKEN_DIR, TOKEN_FILENAME))
+  for (const name of TOKEN_FILENAMES) {
+    const token = readTokenFile(join(home, TOKEN_DIR, name))
+    if (token !== undefined) return token
+  }
+  return undefined
 }
 
 export function tokenOf(options: { token?: string | null; env?: NodeJS.ProcessEnv; home?: string }): string | undefined {

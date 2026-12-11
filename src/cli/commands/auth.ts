@@ -25,5 +25,5 @@ export async function runAuthStatusCommand(options: ClientOptions): Promise<numb
 export function formatAuthStatus(status: CliAuthStatus): string {
   if (status.required !== true) return "auth: not required (this server only listens on loopback)"
   if (status.authenticated === true) return "auth: required, this token is accepted"
-  return "auth: required, no valid token — set CTRL_TOKEN or write ~/.ctrl/token"
+  return "auth: required, no valid token — set CTRL_TOKEN or write ~/.ctrl/auth-token"
 }
