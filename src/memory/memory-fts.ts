@@ -1,15 +1,31 @@
-import type { DatabaseSync } from "node:sqlite"
-import { errorMessage, isRecord } from "./events.ts"
+import { errorMessage } from "../shared/strings.ts"
 import { memoryBody, parseTags } from "./memory-text.ts"
+import {
+  countActiveMemoryRows,
+  countMemoryFtsRows,
+  createMemoryIndex,
+  deleteMemoryFtsRow,
+  deleteMemoryMeta,
+  dropMemoryIndex,
+  insertMemoryFtsRow,
+  readIndexableMemoryRows,
+  readMemoryFtsColumns,
+  readMemoryFtsRow,
+  readMemoryFtsSource,
+  readMemoryMeta,
+  withMemorySavepoint,
+  writeMemoryMeta,
+  type MemoryDb,
+} from "./store-sqlite.ts"
 import { asInteger, asString } from "./values.ts"
 
 export const META_MEMORIES_FTS_DIRTY = "memories_fts_dirty"
 
-export function ensureMemoryIndex(db: DatabaseSync): boolean {
+export function ensureMemoryIndex(db: MemoryDb): boolean {
   try {
     const columns = memoryIndexColumns(db)
     const indexed = memoryIndexCount(db)
-    const rows = asInteger(db.prepare("SELECT count(*) AS n FROM memories WHERE state IN ('raw', 'live')").get()?.n) ?? 0
+    const rows = countActiveMemoryRows(db)
     if (columns === "body" && indexed === rows && !memoryIndexDirty(db)) return true
     return rebuildMemoryIndex(db)
   } catch {
@@ -17,9 +33,9 @@ export function ensureMemoryIndex(db: DatabaseSync): boolean {
   }
 }
 
-function memoryIndexColumns(db: DatabaseSync): string | undefined {
+function memoryIndexColumns(db: MemoryDb): string | undefined {
   try {
-    const rows = db.prepare("PRAGMA table_info(memories_fts)").all() as Array<Record<string, unknown>>
+    const rows = readMemoryFtsColumns(db)
     if (rows.length !== 1) return undefined
     return asString(rows[0]?.name)
   } catch {
@@ -27,77 +43,58 @@ function memoryIndexColumns(db: DatabaseSync): string | undefined {
   }
 }
 
-function memoryIndexCount(db: DatabaseSync): number | undefined {
+function memoryIndexCount(db: MemoryDb): number | undefined {
   try {
-    return asInteger(db.prepare("SELECT count(*) AS n FROM memories_fts").get()?.n)
+    return countMemoryFtsRows(db)
   } catch {
     return undefined
   }
 }
 
-function memoryIndexDirty(db: DatabaseSync): boolean {
+function memoryIndexDirty(db: MemoryDb): boolean {
   try {
-    return asString(db.prepare("SELECT value FROM meta WHERE key = ?").get(META_MEMORIES_FTS_DIRTY)?.value) === "1"
+    return readMemoryMeta(db, META_MEMORIES_FTS_DIRTY) === "1"
   } catch {
     return false
   }
 }
 
-function rebuildMemoryIndex(db: DatabaseSync): boolean {
+function rebuildMemoryIndex(db: MemoryDb): boolean {
   try {
-    db.exec("SAVEPOINT memories_fts_rebuild")
+    return withMemorySavepoint(db, "memories_fts_rebuild", () => fillMemoryIndex(db))
   } catch {
-    return false
-  }
-  try {
-    db.exec("DROP TABLE IF EXISTS memories_fts")
-    db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(body, tokenize='trigram', content='')")
-    const all = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE state IN ('raw', 'live')").all() as unknown[]
-    const insert = db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)")
-    for (const raw of all) {
-      const row = isRecord(raw) ? raw : {}
-      const rid = asInteger(row.rid)
-      if (rid === undefined) continue
-      insert.run(rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
-    }
-    db.prepare("DELETE FROM meta WHERE key = ?").run(META_MEMORIES_FTS_DIRTY)
-    db.exec("RELEASE memories_fts_rebuild")
-    return true
-  } catch {
-    try {
-      db.exec("ROLLBACK TO memories_fts_rebuild")
-      db.exec("RELEASE memories_fts_rebuild")
-    } catch {
-
-    }
     return false
   }
 }
 
-function markMemoryIndexDirty(db: DatabaseSync): void {
+function fillMemoryIndex(db: MemoryDb): boolean {
+  dropMemoryIndex(db)
+  createMemoryIndex(db)
+  for (const row of readIndexableMemoryRows(db)) {
+    const rid = asInteger(row.rid)
+    if (rid === undefined) continue
+    insertMemoryFtsRow(db, rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
+  }
+  deleteMemoryMeta(db, META_MEMORIES_FTS_DIRTY)
+  return true
+}
+
+function markMemoryIndexDirty(db: MemoryDb): void {
   try {
-    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(META_MEMORIES_FTS_DIRTY, "1")
+    writeMemoryMeta(db, META_MEMORIES_FTS_DIRTY, "1")
   } catch {
 
   }
 }
 
-export function reindexMemory(db: DatabaseSync, id: string, previous?: { text: string; tags: string[] }): void {
+export function reindexMemory(db: MemoryDb, id: string, previous?: { text: string; tags: string[] }): void {
   try {
-    const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
+    const row = readMemoryFtsSource(db, id)
     if (row === undefined) return
     const rid = asInteger(row.rid)
     if (rid === undefined) return
-    if (previous !== undefined) {
-      db.prepare("INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', ?, ?)").run(
-        rid,
-        memoryBody(previous.text, previous.tags),
-      )
-    }
-    db.prepare("INSERT INTO memories_fts(rowid, body) VALUES (?, ?)").run(
-      rid,
-      memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
-    )
+    if (previous !== undefined) deleteMemoryFtsRow(db, rid, memoryBody(previous.text, previous.tags))
+    insertMemoryFtsRow(db, rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
   } catch (error) {
     markMemoryIndexDirty(db)
     process.stderr.write(
@@ -106,17 +103,13 @@ export function reindexMemory(db: DatabaseSync, id: string, previous?: { text: s
   }
 }
 
-export function unindexMemory(db: DatabaseSync, id: string): void {
+export function unindexMemory(db: MemoryDb, id: string): void {
   try {
-    const row = db.prepare("SELECT rowid AS rid, text, tags FROM memories WHERE id = ?").get(id)
+    const row = readMemoryFtsSource(db, id)
     const rid = asInteger(row?.rid)
     if (row === undefined || rid === undefined) return
-    const indexed = db.prepare("SELECT 1 AS n FROM memories_fts WHERE rowid = ?").get(rid)
-    if (indexed === undefined) return
-    db.prepare("INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', ?, ?)").run(
-      rid,
-      memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))),
-    )
+    if (readMemoryFtsRow(db, rid) === undefined) return
+    deleteMemoryFtsRow(db, rid, memoryBody(asString(row.text) ?? "", parseTags(asString(row.tags))))
   } catch {
     markMemoryIndexDirty(db)
   }
