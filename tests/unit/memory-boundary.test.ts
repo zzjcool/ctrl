@@ -10,6 +10,7 @@ const memoryDir = path.join(repoRoot, "src", "memory")
 const PURE = [
   "domain.ts",
   "domain-profile.ts",
+  "domain-sop.ts",
   "state.ts",
   "memories.ts",
   "edges.ts",
