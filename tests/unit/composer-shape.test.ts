@@ -450,11 +450,11 @@ test("an image dragged over the empty field unfolds it too, through the class wa
   ui.form.classList.toggle("is-attaching", true)
   ui.watcher()?.()
   assert.equal(ui.form.classList.contains("is-expanded"), true, "the drop itself does not fold the box")
-  ui.input.value = "[image:/tmp/a.png]"
+  ui.form.classList.toggle("is-attached", true)
   ui.form.classList.toggle("is-attaching", false)
-  ui.shape.sync()
-  assert.equal(ui.form.classList.contains("is-expanded"), true, "and the uploaded image keeps it open")
-  ui.input.value = ""
+  ui.watcher()?.()
+  assert.equal(ui.form.classList.contains("is-expanded"), true, "and the chip the upload left keeps it open, with the field still empty")
+  ui.form.classList.toggle("is-attached", false)
   ui.shape.sync()
   assert.equal(ui.form.classList.contains("is-expanded"), false, "with nothing held it folds")
 })

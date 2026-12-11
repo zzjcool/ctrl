@@ -82,13 +82,13 @@ test("a send the server refuses other than 409 hands the line back to the compos
   assert.ok(elseAt > conflict, "the other failures sit in their own branch after it")
   const branch = send.slice(elseAt, send.indexOf("} finally {", elseAt))
 
-  assert.equal(branch.includes("els.input.value = text"), true, "the typed line goes back into the box instead of being lost")
+  assert.equal(branch.includes("els.input.value = draft"), true, "the typed line goes back into the box instead of being lost")
   assert.equal(branch.includes("autosize()"), true, "the box grows back to the line it holds")
   assert.equal(branch.includes("els.input.focus()"), true, "the caret returns to the draft")
   assert.equal(
-    branch.includes("els.input.setSelectionRange(text.length, text.length)"),
+    branch.includes("els.input.setSelectionRange(draft.length, draft.length)"),
     true,
-    "the caret sits at the end, so typing continues the line",
+    "the caret sits at the end of the draft, so typing continues the line",
   )
   assert.equal(branch.includes("toast("), true, "the failure still says so")
 })

@@ -438,9 +438,9 @@ there, its arrow alone. The label is not removed, it is clipped, so the control 
 anything that reads it rather than looks at it. A 390px page still leaves the field 240px of the
 band beside those two squares, so the phone folds on the same rule as the desktop instead of resting
 two bands tall and reading as a field with a line of nothing under it. The moment the field holds
-text, or an image is dragged over it or is being uploaded into it, the box unfolds into the three
-bands: the box grows by the toolbar's height, the image control travels to the band's left end, and
-the send control widens to name itself. A change that lands while the previous one is still flying
+text, or an attachment stands on the strip, or an image is dragged over the field or is being uploaded
+into it, the box unfolds into the three bands: the box grows by the toolbar's height, the image control
+travels to the band's left end, and the send control widens to name itself. A change that lands while the previous one is still flying
 starts from where the box visibly is and is measured against the shape it is flying into, never
 against the height the last flight pinned. That is three moves in an order, not one, so it wears the
 morph register (§8.5): the box grows its own height first and stops, the controls then travel by
@@ -1344,9 +1344,18 @@ in a new window — and a `[file:<path>]` marker is the attachment chip. Both ar
 around them, and that text keeps its own presentation (a user line, prose), so a marker never shows up
 as characters; the link is named by the file's basename in `aria-label`.
 
-A marker is read only in prose. Inside a fenced code block or a span of inline code both markers stay
-exactly as written, because that text is what the reader is reading about: a `[file:...]` example the
-page shows must not turn into a chip of the path it names.
+A marker is read in prose, and the composer's field never shows one. What the composer took in is a
+`.composer-attach` strip above the field, one `.user-file` chip per attachment, and the marker is
+written into the message only at send time, from that strip, ahead of the words; the wire is the
+protocol it always was, `[image:<path>]` and `[file:<path>]`, so the transcript lifts the marker out
+exactly as before. The chip is a `button`, not a picture of one: its `aria-label` names what it
+removes (`移除 notes.md`), so the `x` inside it is the icon set's mark, drawn by `iconMarkup` and
+never a character the sheet writes for itself, and one press takes that one attachment off the strip
+and nothing else. A marker typed into the field by hand is not lifted there: it stays the characters
+the reader typed, because a field that rewrites what was typed under the caret is a second editor.
+Inside a fenced code block or a span of inline code both markers stay exactly as written, because
+that text is what the reader is reading about: a `[file:...]` example the page shows must not turn
+into a chip of the path it names.
 
 The chip reads the basename at `--text-micro` in `--font-mono` inside the dashed `.user-file` box, with
 the whole path in `title` and no link. The size rides with the chip only when this session was told it

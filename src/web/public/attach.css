@@ -31,3 +31,50 @@
   border-color: var(--fail);
   color: var(--fail);
 }
+
+.composer-attach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 var(--space-2);
+}
+
+.composer-attach[hidden] {
+  display: none;
+}
+
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 8px 4px 12px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.composer-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chip-x {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--fg-faint);
+}
+
+.composer-chip-x svg {
+  width: 12px;
+  height: 12px;
+}
+
+.composer-chip:hover,
+.composer-chip:focus-visible {
+  border-color: var(--accent);
+  color: var(--fg-body);
+}

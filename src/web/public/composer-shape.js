@@ -16,8 +16,8 @@ const MORPH_TOKENS = {
   },
 }
 
-export function composerExpanded(input, dragging, attaching) {
-  if (dragging === true || attaching === true) return true
+export function composerExpanded(input, dragging, attaching, holding) {
+  if (dragging === true || attaching === true || holding === true) return true
   return typeof input.value === "string" && input.value !== ""
 }
 
@@ -31,6 +31,7 @@ export function createComposerShape(deps) {
       deps.input,
       deps.form.classList.contains("is-dragging"),
       deps.form.classList.contains("is-attaching"),
+      deps.form.classList.contains("is-attached"),
     )
     if (next === expanded) return false
     const before = expanded !== null && !deps.reducedMotion() ? (held ?? measure()) : null
