@@ -1,4 +1,4 @@
-export type { AgentMemory, AgentRunResult, CompactionRecord, DurableAgentRunOptions, SessionSink } from "./sdk-agent.ts"
+export type { AgentMemory, AgentRunResult, CompactionRecord, DurableAgentRunOptions, SessionSink } from "./agent-types.ts"
 
 export {
   appendRecord,

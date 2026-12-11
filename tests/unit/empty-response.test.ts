@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS, isEmptyAnswer } from "../../src/engine/sdk-agent.ts"
+import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS, isEmptyAnswer } from "../../src/engine/agent-types.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 

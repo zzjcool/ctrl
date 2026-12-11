@@ -11,7 +11,7 @@ import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { openDurableHost } from "../../src/engine/durable/host.ts"
 import { projectEntries } from "../../src/engine/durable/project.ts"
 import type { EventDraft } from "../../src/engine/log.ts"
-import type { CompactionRecord } from "../../src/engine/sdk-agent.ts"
+import type { CompactionRecord } from "../../src/engine/agent-types.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { rmTree } from "../support/scratch.ts"
 

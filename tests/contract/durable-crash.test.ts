@@ -21,7 +21,7 @@ import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { entryText } from "../../src/engine/durable/host.ts"
 import { engineDatabase } from "../../src/engine/durable/paths.ts"
 import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
-import type { AgentRunResult } from "../../src/engine/sdk-agent.ts"
+import type { AgentRunResult } from "../../src/engine/agent-types.ts"
 import { rmTree } from "../support/scratch.ts"
 import { readAgentSnapshotFromLog, withDurableInterrupt } from "../../src/server/agent-snapshot.ts"
 

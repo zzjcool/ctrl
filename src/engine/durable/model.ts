@@ -21,7 +21,7 @@ import {
   toAssistantMessage,
 } from "../stream-usage.ts"
 import type { LiveAnswer } from "../stream-usage.ts"
-import { MAX_EMPTY_ATTEMPTS, isEmptyAnswer, toWire } from "../sdk-agent.ts"
+import { MAX_EMPTY_ATTEMPTS, isEmptyAnswer, toWire } from "../agent-types.ts"
 import { beginSlow } from "../../shared/slow-op.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 

@@ -3,7 +3,7 @@ import { errorMessage } from "../shared/strings.ts"
 import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
-import type { AgentRunResult, DurableAgentRunOptions, SessionSink } from "./sdk-agent.ts"
+import type { AgentRunResult, DurableAgentRunOptions, SessionSink } from "./agent-types.ts"
 import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel, toolTextForModel, toLlmTools } from "./tools.ts"
 import { createToolSlots } from "./tool-slots.ts"
 import type {
