@@ -18,6 +18,7 @@ import { AgentBusyError } from "../server/agent-lock.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import { runCompactionCommand } from "./compaction.ts"
+import { UsageError, checkClientArguments, word } from "./commands/args.ts"
 import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
 import type { CommandIo } from "./commands/dispatch.ts"
 import { USAGE } from "./usage.ts"
@@ -43,9 +44,19 @@ export type { Flags, Mode }
 
 export { USAGE }
 
+export { UsageError }
+
 const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
 
 const JOB_SUBCOMMANDS = ["ls", "show", "stop"] as const
+
+const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  focus: ["ls", "show", "done"],
+  mem: ["search", "ls"],
+  proposals: ["ls", "show", "apply", "discard"],
+  settings: ["ls", "get", "set"],
+  auth: ["status"],
+}
 
 const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
   status: "status",
@@ -53,10 +64,8 @@ const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
   say: "say",
   abort: "abort",
   counts: "counts",
+  doctor: "doctor",
 }
-
-
-export class UsageError extends Error {}
 
 interface ParsedOption {
   name: string
@@ -192,6 +201,13 @@ export function parseArgs(argv: string[]): Flags {
     if (sub === undefined) throw new UsageError(`jobs needs a subcommand: ${JOB_SUBCOMMANDS.join(", ")}`)
     if (!(JOB_SUBCOMMANDS as readonly string[]).includes(sub)) throw new UsageError(`unknown jobs subcommand: ${sub}`)
     flags.mode = `jobs-${sub}` as Mode
+  } else if (first !== undefined && GROUP_SUBCOMMANDS[first] !== undefined) {
+    rest.shift()
+    const known = GROUP_SUBCOMMANDS[first]
+    const sub = rest.shift()
+    if (sub === undefined) throw new UsageError(`${first} needs a subcommand: ${known.join(", ")}`)
+    if (!known.includes(sub)) throw new UsageError(`unknown ${first} subcommand: ${sub}`)
+    flags.mode = `${first}-${sub}` as Mode
   } else if (first !== undefined && CLIENT_COMMANDS[first] !== undefined) {
     rest.shift()
     flags.mode = CLIENT_COMMANDS[first]
@@ -265,41 +281,11 @@ function checkArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
 }
 
-function checkClientArguments(flags: Flags, positional: readonly string[]): void {
-  if (flags.purge) throw new UsageError("--purge is only for agent rm")
-  if (flags.yes) throw new UsageError("--yes is only for update")
-  if (flags.force) throw new UsageError("--force is only for ctrl compaction")
-  if (flags.tail !== undefined && flags.mode !== "log") throw new UsageError("--tail is only for ctrl log")
-  if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
-  if (flags.state !== undefined && flags.mode !== "jobs-ls") throw new UsageError("--state is only for ctrl jobs ls")
-  if (flags.mode === "say") {
-    const text = positional.join(" ").trim()
-    if (text === "") throw new UsageError("ctrl say needs a message")
-    flags.text = text
-    return
-  }
-  if (flags.mode === "jobs-show" || flags.mode === "jobs-stop") {
-    const sub = flags.mode.slice("jobs-".length)
-    const id = positional[0]
-    if (id === undefined) throw new UsageError(`ctrl jobs ${sub} needs a job id`)
-    if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
-    flags.id = word(id, "job id")
-    return
-  }
-  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
-}
-
 function agentNameFlag(label: string, raw: string): string {
   const trimmed = word(raw, label)
   if (!isAgentName(trimmed)) {
     throw new UsageError(`${label} must match ${/^[a-z0-9][a-z0-9_-]{0,31}$/.source}, got "${raw}"`)
   }
-  return trimmed
-}
-
-function word(raw: string, label: string): string {
-  const trimmed = raw.trim()
-  if (trimmed === "") throw new UsageError(`${label} must not be empty`)
   return trimmed
 }
 

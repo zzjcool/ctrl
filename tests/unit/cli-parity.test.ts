@@ -17,6 +17,10 @@ interface ParityRow {
 
 const JOB_ID = "20260101T000000Z-aaaa"
 
+const FOCUS_ID = "focus-1"
+
+const PROPOSAL_ID = "20260101-120000"
+
 const TABLE: ParityRow[] = [
   {
     capability: "agent detail",
@@ -98,6 +102,126 @@ const TABLE: ParityRow[] = [
     method: "POST",
     path: `${API_ROOT}/jobs/${JOB_ID}/stop`,
   },
+  {
+    capability: "focus list",
+    mode: "focus-ls",
+    argv: ["focus", "ls"],
+    usage: "ctrl focus ls [--state <state>] [--json]",
+    method: "GET",
+    path: `${API_ROOT}/focus`,
+  },
+  {
+    capability: "focus list filtered",
+    mode: "focus-ls",
+    argv: ["focus", "ls", "--state", "open"],
+    usage: "ctrl focus ls [--state <state>] [--json]",
+    method: "GET",
+    path: `${API_ROOT}/focus?state=open`,
+  },
+  {
+    capability: "focus detail",
+    mode: "focus-show",
+    argv: ["focus", "show", FOCUS_ID],
+    usage: "ctrl focus show <id> [--json]",
+    method: "GET",
+    path: `${API_ROOT}/focus?all=1&limit=all`,
+  },
+  {
+    capability: "focus done",
+    mode: "focus-done",
+    argv: ["focus", "done", FOCUS_ID],
+    usage: "ctrl focus done <id> [--json]",
+    method: "DELETE",
+    path: `${API_ROOT}/focus/${FOCUS_ID}`,
+  },
+  {
+    capability: "memory search",
+    mode: "mem-search",
+    argv: ["mem", "search", "flag"],
+    usage: "ctrl mem search <query> [--json]",
+    method: "GET",
+    path: `${API_ROOT}/search?q=flag`,
+  },
+  {
+    capability: "memory list",
+    mode: "mem-ls",
+    argv: ["mem", "ls"],
+    usage: "ctrl mem ls [--json]",
+    method: "GET",
+    path: `${API_ROOT}/memories`,
+  },
+  {
+    capability: "proposal list",
+    mode: "proposals-ls",
+    argv: ["proposals", "ls"],
+    usage: "ctrl proposals ls [--json]",
+    method: "GET",
+    path: `${API_ROOT}/proposals`,
+  },
+  {
+    capability: "proposal detail",
+    mode: "proposals-show",
+    argv: ["proposals", "show", PROPOSAL_ID],
+    usage: "ctrl proposals show <id> [--json]",
+    method: "GET",
+    path: `${API_ROOT}/proposals/${PROPOSAL_ID}`,
+  },
+  {
+    capability: "proposal apply",
+    mode: "proposals-apply",
+    argv: ["proposals", "apply", PROPOSAL_ID],
+    usage: "ctrl proposals apply <id> [--json]",
+    method: "POST",
+    path: `${API_ROOT}/proposals/${PROPOSAL_ID}/apply`,
+  },
+  {
+    capability: "proposal discard",
+    mode: "proposals-discard",
+    argv: ["proposals", "discard", PROPOSAL_ID],
+    usage: "ctrl proposals discard <id> [--json]",
+    method: "POST",
+    path: `${API_ROOT}/proposals/${PROPOSAL_ID}/discard`,
+  },
+  {
+    capability: "settings list",
+    mode: "settings-ls",
+    argv: ["settings", "ls"],
+    usage: "ctrl settings ls [--json]",
+    method: "GET",
+    path: `${API_ROOT}/settings`,
+  },
+  {
+    capability: "setting detail",
+    mode: "settings-get",
+    argv: ["settings", "get", "maxWorkers"],
+    usage: "ctrl settings get <key> [--json]",
+    method: "GET",
+    path: `${API_ROOT}/settings`,
+  },
+  {
+    capability: "setting write",
+    mode: "settings-set",
+    argv: ["settings", "set", "maxWorkers", "8"],
+    usage: "ctrl settings set <key> <value> [--json]",
+    method: "POST",
+    path: `${API_ROOT}/settings`,
+  },
+  {
+    capability: "doctor",
+    mode: "doctor",
+    argv: ["doctor"],
+    usage: "ctrl doctor [--json]",
+    method: "GET",
+    path: `${API_ROOT}/diagnostics`,
+  },
+  {
+    capability: "auth status",
+    mode: "auth-status",
+    argv: ["auth", "status"],
+    usage: "ctrl auth status [--json]",
+    method: "GET",
+    path: `${API_ROOT}/auth/status`,
+  },
 ]
 
 const NEW_MODES: readonly Mode[] = [
@@ -109,6 +233,20 @@ const NEW_MODES: readonly Mode[] = [
   "jobs-ls",
   "jobs-show",
   "jobs-stop",
+  "focus-ls",
+  "focus-show",
+  "focus-done",
+  "mem-search",
+  "mem-ls",
+  "proposals-ls",
+  "proposals-show",
+  "proposals-apply",
+  "proposals-discard",
+  "settings-ls",
+  "settings-get",
+  "settings-set",
+  "doctor",
+  "auth-status",
 ]
 
 const REPLIES: Record<string, unknown> = {
@@ -132,6 +270,64 @@ const REPLIES: Record<string, unknown> = {
   [`${API_ROOT}/jobs`]: { jobs: [] },
   [`${API_ROOT}/jobs/${JOB_ID}`]: { job: { id: JOB_ID, state: "exited" }, log: "", lines: 0, truncated: false, tail: "" },
   [`${API_ROOT}/jobs/${JOB_ID}/stop`]: { stopped: true, id: JOB_ID },
+  [`${API_ROOT}/focus`]: {
+    items: [
+      {
+        id: FOCUS_ID,
+        text: "cover the rest of the parity table",
+        state: "open",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        ready: true,
+        blockedBy: [],
+        jobs: [{ id: JOB_ID, state: "running", task: "do the thing" }],
+      },
+    ],
+  },
+  [`${API_ROOT}/focus/${FOCUS_ID}`]: { item: { id: FOCUS_ID, state: "done" } },
+  [`${API_ROOT}/search`]: {
+    query: "flag",
+    hits: [{ seq: 7, ts: "2026-01-01T00:00:00.000Z", type: "user_message", body: "the flag belongs to its command", score: 1 }],
+    count: 1,
+  },
+  [`${API_ROOT}/memories`]: {
+    memories: [{ id: "m-1", kind: "fact", text: "ctrl talks http", state: "active", pinned: false }],
+    count: 1,
+  },
+  [`${API_ROOT}/proposals`]: {
+    proposals: [
+      { id: PROPOSAL_ID, status: "proposed", task: "add the focus command", diffstat: "3 files changed, 40 insertions(+)" },
+    ],
+    etag: "abc",
+  },
+  [`${API_ROOT}/proposals/${PROPOSAL_ID}`]: {
+    proposal: { id: PROPOSAL_ID, status: "proposed", task: "add the focus command", branch: "self/focus", base: "main" },
+    diff: "diff --git a/src/cli/commands/focus.ts b/src/cli/commands/focus.ts",
+  },
+  [`${API_ROOT}/proposals/${PROPOSAL_ID}/apply`]: { applied: true, restarting: true },
+  [`${API_ROOT}/proposals/${PROPOSAL_ID}/discard`]: {
+    discarded: true,
+    proposal: { id: PROPOSAL_ID, status: "discarded" },
+  },
+  [`${API_ROOT}/settings`]: {
+    settings: [
+      { key: "maxWorkers", kind: "int", value: 8, fallback: 3, min: 1, max: 12, overridden: true },
+      { key: "theme", kind: "enum", value: "auto", fallback: "auto", options: ["auto", "light", "dark"], overridden: false },
+    ],
+  },
+  [`${API_ROOT}/diagnostics`]: {
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    days: 7,
+    workers: { total: 4, succeeded: 3, failed: 0, running: 1, queued: 0, successRate: 0.75 },
+    flakes: { totalProposals: 10, flakyProposals: 1, flakySlots: 2 },
+    git: { pendingEdits: 1, worktrees: 2, selfBranches: 1, workerBranches: 1 },
+    loopLag: { enabled: true, samples: 40, p50Ms: 2, p95Ms: 9, maxMs: 30, over200: 0 },
+    slowOps: { enabled: true, thresholdMs: 500, total: 1 },
+    eventReads: { hit: { reads: 5 }, full: { reads: 1 } },
+    argChecks: { calls: 9, warned: 1 },
+    promptCache: { promptTokens: 1_500, cachedTokens: 1_000, hitRate: 0.6667, totalCalls: 4, errorCalls: 0 },
+    streams: { active: 2 },
+  },
+  [`${API_ROOT}/auth/status`]: { required: true, authenticated: true },
 }
 
 let stub: StubServer
@@ -222,5 +418,49 @@ test("a flag belongs to the command it was written for", () => {
   assert.throws(
     () => parseArgs(["status", "extra"]),
     (error: unknown) => error instanceof UsageError && /unexpected argument: extra/u.test(error.message),
+  )
+})
+
+test("a grouped command names the argument it is missing", () => {
+  assert.throws(
+    () => parseArgs(["focus"]),
+    (error: unknown) => error instanceof UsageError && /focus needs a subcommand: ls, show, done/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["mem", "show", "m-1"]),
+    (error: unknown) => error instanceof UsageError && /unknown mem subcommand: show/u.test(error.message),
+    "only a capability the server actually has may become a command",
+  )
+  assert.throws(
+    () => parseArgs(["focus", "show"]),
+    (error: unknown) => error instanceof UsageError && /ctrl focus show needs a focus id/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["proposals", "apply"]),
+    (error: unknown) => error instanceof UsageError && /ctrl proposals apply needs a proposal id/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["settings", "get"]),
+    (error: unknown) => error instanceof UsageError && /ctrl settings get needs a setting key/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["mem", "search"]),
+    (error: unknown) => error instanceof UsageError && /ctrl mem search needs a query/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["settings", "set", "maxWorkers"]),
+    (error: unknown) => error instanceof UsageError && /ctrl settings set needs a key and a value/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["focus", "ls", "extra"]),
+    (error: unknown) => error instanceof UsageError && /unexpected argument: extra/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["doctor", "extra"]),
+    (error: unknown) => error instanceof UsageError && /unexpected argument: extra/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["mem", "ls", "--lines", "5"]),
+    (error: unknown) => error instanceof UsageError && /--lines is only for ctrl jobs show/u.test(error.message),
   )
 })
