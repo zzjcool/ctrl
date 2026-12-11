@@ -33,6 +33,8 @@ Usage:
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
   ctrl compaction [--force] [--json] [--agent <name>] [--root <dir>]
+  ctrl backup [--out <file>] [--json] [--agent <name>] [--root <dir>]
+  ctrl restore <archive> [--force] [--json] [--agent <name>] [--root <dir>]
   ctrl update [--yes] [--json]
   ctrl --help | --version
 
@@ -73,6 +75,15 @@ Settings commands:
   ls                 every setting with its current value, marked when it was set
   get <key>          one setting with its fallback, range or options
   set <key> <value>  write one setting; integer settings go out as JSON numbers
+
+Backup commands:
+  backup             pack agent.json, sessions/, memory.db, store.sqlite, media/
+                     and config.json into <root>/backups/<agent>-<stamp>.tar.gz;
+                     sqlite files are snapshotted with VACUUM INTO, durable/ stays out
+  restore <archive>  put an archive's contents back as the agent home after the
+                     events parse and every database passes integrity_check; it
+                     refuses while a writer holds the home, and replaces a home
+                     that is not empty only with --force
 
 Doctor command:
   doctor             the read-only diagnostic snapshot: workers, flakes, prompt

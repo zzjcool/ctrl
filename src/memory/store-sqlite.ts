@@ -88,6 +88,26 @@ export function openReadOnlyDatabaseSync(file: string): MemoryDb {
   return new DatabaseSync(file, { readOnly: true })
 }
 
+export function snapshotDatabase(file: string, target: string): void {
+  const db = openDatabaseSync(file)
+  try {
+    db.exec("PRAGMA busy_timeout = 4000")
+    db.exec(`VACUUM INTO '${target.split("'").join("''")}'`)
+  } finally {
+    db.close()
+  }
+}
+
+export function integrityIssues(file: string): string[] {
+  const db = openReadOnlyDatabaseSync(file)
+  try {
+    const rows = db.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>
+    return rows.map((row) => Object.values(row).map((value) => String(value)).join(" "))
+  } finally {
+    db.close()
+  }
+}
+
 export interface MemoryInsertRow {
   id: string
   kind: string

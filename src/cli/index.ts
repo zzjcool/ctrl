@@ -19,9 +19,10 @@ import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import { runCompactionCommand } from "./compaction.ts"
 import { UsageError, checkClientArguments, word } from "./commands/args.ts"
+import { runBackupCommand, runRestoreCommand } from "./commands/backup.ts"
 import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
 import type { CommandIo } from "./commands/dispatch.ts"
-import { AGENT_SUBCOMMANDS, CLIENT_COMMANDS, GROUP_SUBCOMMANDS, JOB_SUBCOMMANDS } from "./commands/table.ts"
+import { AGENT_SUBCOMMANDS, CLIENT_COMMANDS, GROUP_SUBCOMMANDS, JOB_SUBCOMMANDS, LOCAL_COMMANDS } from "./commands/table.ts"
 import { USAGE } from "./usage.ts"
 import type { AuthManager } from "../server/auth.ts"
 import { isLoopbackHost } from "../server/auth.ts"
@@ -120,6 +121,9 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     "--state": ({ take }) => {
       flags.state = word(take(), "--state")
     },
+    "--out": ({ take }) => {
+      flags.output = word(take(), "--out")
+    },
   }
 }
 
@@ -191,9 +195,9 @@ export function parseArgs(argv: string[]): Flags {
   } else if (first !== undefined && CLIENT_COMMANDS[first] !== undefined) {
     rest.shift()
     flags.mode = CLIENT_COMMANDS[first]
-  } else if (first === "update" || first === "compaction") {
+  } else if (first !== undefined && LOCAL_COMMANDS[first] !== undefined) {
     rest.shift()
-    flags.mode = first
+    flags.mode = LOCAL_COMMANDS[first]
   } else if (first !== undefined && !first.startsWith("-")) {
     if (first !== "serve") throw new UsageError(`unknown command: ${first}`)
     rest.shift()
@@ -255,10 +259,26 @@ function checkArguments(flags: Flags, positional: readonly string[]): void {
     if (flags.purge && flags.mode !== "agent-rm") throw new UsageError("--purge is only for agent rm")
     return
   }
-  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+  if (flags.mode === "backup" || flags.mode === "restore") {
+    checkBackupArguments(flags, positional)
+  } else if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
   if (flags.purge) throw new UsageError("--purge is only for agent rm")
   if (flags.yes && flags.mode !== "update") throw new UsageError("--yes is only for update")
-  if (flags.force && flags.mode !== "compaction") throw new UsageError("--force is only for ctrl compaction")
+  if (flags.output !== undefined && flags.mode !== "backup") throw new UsageError("--out is only for ctrl backup")
+  if (flags.force && flags.mode !== "compaction" && flags.mode !== "restore") {
+    throw new UsageError("--force is only for ctrl compaction and ctrl restore")
+  }
+}
+
+function checkBackupArguments(flags: Flags, positional: readonly string[]): void {
+  if (flags.mode === "backup") {
+    if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+    return
+  }
+  const archive = positional[0]
+  if (archive === undefined) throw new UsageError("ctrl restore needs an archive")
+  if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+  flags.archive = word(archive, "archive")
 }
 
 function agentNameFlag(label: string, raw: string): string {
@@ -332,6 +352,27 @@ export async function runCommand(flags: Flags, io: CommandIo = {}): Promise<numb
         json: flags.json,
         ...(flags.host === undefined ? {} : { host: flags.host }),
         ...(flags.port === undefined ? {} : { port: flags.port }),
+      })
+    case "backup":
+      return await runBackupCommand({
+        root: flags.root,
+        agent: flags.agent,
+        json: flags.json,
+        ...(flags.output === undefined ? {} : { output: flags.output }),
+        ...(io.env === undefined ? {} : { env: io.env }),
+        ...(io.out === undefined ? {} : { write: io.out }),
+        ...(io.err === undefined ? {} : { fail: io.err }),
+      })
+    case "restore":
+      return await runRestoreCommand({
+        root: flags.root,
+        agent: flags.agent,
+        archive: flags.archive ?? "",
+        force: flags.force,
+        json: flags.json,
+        ...(io.env === undefined ? {} : { env: io.env }),
+        ...(io.out === undefined ? {} : { write: io.out }),
+        ...(io.err === undefined ? {} : { fail: io.err }),
       })
     case "serve":
       return serveCommand(flags)

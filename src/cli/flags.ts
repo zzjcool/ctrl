@@ -5,6 +5,8 @@ export type Mode =
   | "agent-rm"
   | "update"
   | "compaction"
+  | "backup"
+  | "restore"
   | "status"
   | "log"
   | "attach"
@@ -74,6 +76,10 @@ export interface Flags {
   lines?: number
 
   state?: string
+
+  output?: string
+
+  archive?: string
 
   text?: string
 

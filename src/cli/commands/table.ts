@@ -12,6 +12,13 @@ export const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
   auth: ["status"],
 }
 
+export const LOCAL_COMMANDS: Readonly<Record<string, Mode>> = {
+  update: "update",
+  compaction: "compaction",
+  backup: "backup",
+  restore: "restore",
+}
+
 export const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
   status: "status",
   log: "log",
