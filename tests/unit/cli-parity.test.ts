@@ -63,9 +63,17 @@ const TABLE: ParityRow[] = [
     capability: "observe readout",
     mode: "observe",
     argv: ["observe"],
-    usage: "ctrl observe [--json]",
+    usage: "ctrl observe [--days <n>] [--json]",
     method: "GET",
     path: OBSERVE_PATH,
+  },
+  {
+    capability: "observe readout over a window",
+    mode: "observe",
+    argv: ["observe", "--days", "7"],
+    usage: "ctrl observe [--days <n>] [--json]",
+    method: "GET",
+    path: `${OBSERVE_PATH}?days=7`,
   },
   {
     capability: "say",

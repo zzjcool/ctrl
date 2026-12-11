@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
-import { parseArgs, runCommand } from "../../src/cli/index.ts"
-import { OBSERVE_PATH } from "../../src/server/observe-types.ts"
+import { parseArgs, runCommand, UsageError } from "../../src/cli/index.ts"
+import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS, OBSERVE_PATH } from "../../src/server/observe-types.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubServer } from "../support/cli-stub.ts"
 
@@ -83,6 +83,71 @@ test("ctrl observe --json prints the response unchanged", async () => {
   const result = await observe(["observe", "--json"])
   assert.equal(result.code, 0, result.err.join("\n"))
   assert.deepEqual(JSON.parse(result.out.join("\n")), REPORT)
+})
+
+test("ctrl observe without --days leaves the request to the server's default window", async () => {
+  assert.equal(parseArgs(["observe"]).days, undefined)
+  const before = stub.requests.length
+  const result = await observe(["observe"])
+  assert.equal(result.code, 0, result.err.join("\n"))
+  assert.equal(stub.requests.length, before + 1)
+  assert.equal(stub.requests.at(-1)?.url, OBSERVE_PATH, "no days means no query string, so the default stays the server's")
+  assert.equal(OBSERVE_DEFAULT_DAYS, 14)
+})
+
+test("ctrl observe --days asks the observe route for that window", async () => {
+  assert.equal(parseArgs(["observe", "--days", "7"]).days, 7)
+  const before = stub.requests.length
+  const result = await observe(["observe", "--days", "7"])
+  assert.equal(result.code, 0, result.err.join("\n"))
+  assert.equal(result.err.length, 0)
+  assert.equal(stub.requests.length, before + 1, "one request per command")
+  assert.equal(stub.requests.at(-1)?.url, `${OBSERVE_PATH}?days=7`)
+  assert.match(result.out.join("\n"), /^ctrl observe — verdict warn, last 14 days/u)
+})
+
+test("ctrl observe --days also reaches the route when --json is asked for", async () => {
+  const before = stub.requests.length
+  const result = await observe(["observe", "--days=30", "--json"])
+  assert.equal(result.code, 0, result.err.join("\n"))
+  assert.deepEqual(JSON.parse(result.out.join("\n")), REPORT)
+  assert.equal(stub.requests.length, before + 1)
+  assert.equal(stub.requests.at(-1)?.url, `${OBSERVE_PATH}?days=30`)
+})
+
+test("a --days the server would reject is refused before the request goes out", () => {
+  assert.equal(parseArgs(["observe", "--days", String(OBSERVE_MAX_DAYS)]).days, OBSERVE_MAX_DAYS)
+  for (const bad of ["0", String(OBSERVE_MAX_DAYS + 1)]) {
+    assert.throws(
+      () => parseArgs(["observe", "--days", bad]),
+      (error: unknown) =>
+        error instanceof UsageError && new RegExp(`--days must be between 1 and ${OBSERVE_MAX_DAYS}`, "u").test(error.message),
+      `--days ${bad} must not reach the server`,
+    )
+  }
+  assert.throws(
+    () => parseArgs(["observe", "--days=-1"]),
+    (error: unknown) => error instanceof UsageError && /--days must be a number, got "-1"/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["observe", "--days", "seven"]),
+    (error: unknown) => error instanceof UsageError && /--days must be a number, got "seven"/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["observe", "--days"]),
+    (error: unknown) => error instanceof UsageError && /--days requires a value/u.test(error.message),
+  )
+})
+
+test("--days belongs to observe alone", () => {
+  assert.throws(
+    () => parseArgs(["status", "--days", "7"]),
+    (error: unknown) => error instanceof UsageError && /--days is only for ctrl observe/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["log", "--days", "7"]),
+    (error: unknown) => error instanceof UsageError && /--days is only for ctrl observe/u.test(error.message),
+  )
 })
 
 test("a fail verdict is the command's exit code, so observe can gate", async () => {

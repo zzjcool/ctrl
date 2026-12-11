@@ -31,6 +31,7 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
     throw new UsageError("--tail is only for ctrl log and ctrl attach")
   }
   if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
+  if (flags.days !== undefined && flags.mode !== "observe") throw new UsageError("--days is only for ctrl observe")
   if (flags.output !== undefined) throw new UsageError("--out is only for ctrl backup")
   if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
     throw new UsageError("--state is only for ctrl jobs ls and ctrl focus ls")

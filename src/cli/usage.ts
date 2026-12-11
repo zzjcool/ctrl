@@ -8,7 +8,7 @@ Usage:
   ctrl status [--json]
   ctrl log [--tail <n>] [--json]
   ctrl attach [--tail <n>] [--json]
-  ctrl observe [--json]
+  ctrl observe [--days <n>] [--json]
   ctrl say <text> [--json]
   ctrl abort [--json]
   ctrl counts [--json]
@@ -46,8 +46,9 @@ Server commands — they talk HTTP to a ctrl that is already running:
                      (--tail <n> prints the last n events first, --json writes one
                      JSON object per line, exit 1 when the stream cannot be opened)
   observe            the observe readout as one summary — verdict, cost, workers,
-                     scheduler, memory, latency, disk and anomalies (exit 1 when the
-                     verdict says fail)
+                     scheduler, memory, latency, disk and anomalies (--days <n> sets
+                     the window the readout covers, default 14, at most 90; exit 1
+                     when the verdict says fail)
   say <text>         hand the agent a message, the same queue the composer fills
   abort              stop the turn that is running now
   counts             focus, workers, open changes and memories, as the panel's rail shows them
