@@ -48,7 +48,7 @@ export const ENGINES = ["sdk", "durable"] as const
 
 export type EngineKind = (typeof ENGINES)[number]
 
-export const DEFAULT_ENGINE: EngineKind = "sdk"
+export const DEFAULT_ENGINE: EngineKind = "durable"
 
 export function isEngine(value: unknown): value is EngineKind {
   return typeof value === "string" && (ENGINES as readonly string[]).includes(value)

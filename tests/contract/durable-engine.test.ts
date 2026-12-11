@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -134,11 +134,82 @@ function visible(entries: readonly EntryRecord[]): EntryRecord[] {
   return entries.filter((entry) => importedSource(entry) === undefined)
 }
 
-test("the engine setting is off by default", () => {
+test("the engine setting answers durable by default", () => {
   clearSettingsCache()
   loadSettings(undefined)
-  assert.equal(getSetting("engine"), "sdk")
-  assert.equal(resolveEngine(), "sdk")
+  assert.equal(getSetting("engine"), "durable")
+  assert.equal(resolveEngine(), "durable")
+})
+
+test("a first boot with no durable store imports the log it finds and answers on the default engine", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  session.appendUserMessage("spoken before durable")
+  session.appendAssistantMessage({ text: "answered before durable" })
+  const seeded = loggedEvents(home)
+  assert.equal(existsSync(engineDatabase(home)), false, "the home starts without a durable store")
+  clearSettingsCache()
+  loadSettings(undefined)
+  assert.equal(resolveEngine(), "durable")
+
+  const reported: string[] = []
+  const scripted = scriptedLlm([response("answered on the default engine")])
+  try {
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "spoken under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => reported.push(message),
+    })
+  } finally {
+    clearSettingsCache()
+    loadSettings(undefined)
+  }
+
+  assert.deepEqual(reported, [], "the first boot needs no fallback")
+  assert.equal(existsSync(engineDatabase(home)), true, "the default engine opened its store")
+  assert.equal(JSON.parse(readFileSync(engineJsonFile(home), "utf8")).importedThroughSeq, seeded.length - 1)
+  const after = loggedEvents(home)
+  assert.deepEqual(after.slice(0, seeded.length), seeded, "the import writes nothing into the log")
+  assert.equal(after.length, seeded.length + 2, "only the turn appends")
+  assert.deepEqual(texts(after, "user_message"), ["spoken before durable", "spoken under durable"])
+  const prompt = JSON.stringify(scripted.requests[0]?.messages)
+  assert.ok(prompt.includes("spoken before durable"), "the imported history reached the prompt")
+  assert.ok(prompt.includes("answered before durable"))
+})
+
+test("the default durable engine falls back to the sdk engine when the store will not open", async () => {
+  const home = await newHome()
+  const blocked = path.join(home, "blocked")
+  writeFileSync(blocked, "a file, not a directory\n")
+  const session = openLog(home)
+  const reported: string[] = []
+  const scripted = scriptedLlm([response("answered by the sdk engine")])
+  clearSettingsCache()
+  loadSettings(undefined)
+  try {
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "still answered", session, llm: scripted.llm, tools: [], cwd: blocked, agentDir: blocked },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => {
+        reported.push(message)
+        session.appendError({ message, fatal: false })
+      },
+    })
+  } finally {
+    clearSettingsCache()
+    loadSettings(undefined)
+  }
+
+  assert.equal(reported.length, 1, "the fallback is reported, not silent")
+  assert.match(reported[0] ?? "", /durable engine unavailable, this turn ran on the sdk engine/u)
+  const events = loggedEvents(home)
+  const errors = events.filter((event) => event.type === "error")
+  assert.equal(errors.length, 1, "the log names the fallback once")
+  assert.match(String((errors[0]?.data as { message?: string } | undefined)?.message), /^durable engine unavailable/u)
+  assert.deepEqual(texts(events, "assistant_message"), ["answered by the sdk engine"])
+  assert.deepEqual(texts(events, "user_message"), ["still answered"], "the question is logged once across both engines")
 })
 
 test("a durable turn writes the log and the durable entries agree with it", async () => {

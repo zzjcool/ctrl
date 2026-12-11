@@ -1024,7 +1024,7 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
   try {
     fixture.fake.reset()
 
-    fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count slowly", wait: 0 } }] })
+    fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count slowly" } }] })
     fixture.fake.push({ content: "the worker is counting" })
     fixture.fake.wake({ content: "the worker finished counting" })
 
