@@ -1,9 +1,17 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
 import { errorMessage } from "../shared/strings.ts"
+import {
+  LEDGER_APPLIED_MERGE_QUERY,
+  LEDGER_PENDING_BRANCH_QUERY,
+  readPendingProposalBranchRows,
+  readProposalMergeRows,
+  type LedgerRows,
+} from "./ledger-store.ts"
+
+export type { LedgerRows } from "./ledger-store.ts"
 
 export const REPO_LEDGER_FILENAME = "repo-ledger.json"
 
@@ -23,11 +31,10 @@ export const REPO_LEDGER_SELF_EDIT_MERGE_PREFIX = "self-edit: merge "
 
 export const REPO_LEDGER_MEMORY_DB = "memory.db"
 
-export const REPO_LEDGER_APPLIED_QUERY =
-  "SELECT merged_commit, branch FROM proposals WHERE status = 'applied' AND merged_commit IS NOT NULL AND merged_commit <> ''"
-
-export const REPO_LEDGER_PENDING_BRANCH_QUERY =
-  "SELECT branch FROM proposals WHERE status <> 'discarded' AND (merged_commit IS NULL OR merged_commit = '') AND branch IS NOT NULL AND branch <> ''"
+export {
+  LEDGER_APPLIED_MERGE_QUERY as REPO_LEDGER_APPLIED_QUERY,
+  LEDGER_PENDING_BRANCH_QUERY as REPO_LEDGER_PENDING_BRANCH_QUERY,
+}
 
 const FIELD_SEPARATOR = "\u001f"
 
@@ -85,8 +92,6 @@ export interface AppliedMerge {
   sha: string
   branch: string
 }
-
-export type LedgerRows<T> = { rows: T[] } | { error: string }
 
 export type AppliedMergeReader = (agentHome: string) => LedgerRows<AppliedMerge>
 
@@ -448,53 +453,13 @@ export function ledgerPath(agentHome: string): string {
 export function readAppliedMerges(agentHome: string): LedgerRows<AppliedMerge> {
   const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
   if (!existsSync(file)) return { rows: [] }
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(file, { readOnly: true })
-    const rows = db.prepare(REPO_LEDGER_APPLIED_QUERY).all() as Array<Record<string, unknown>>
-    const merges: AppliedMerge[] = []
-    for (const row of rows) {
-      const sha = typeof row.merged_commit === "string" ? row.merged_commit.trim() : ""
-      if (sha === "") continue
-      const branch = typeof row.branch === "string" ? row.branch.trim() : ""
-      merges.push({ sha, branch })
-    }
-    return { rows: merges }
-  } catch (error) {
-    return { error: errorMessage(error) }
-  } finally {
-    if (db !== undefined) {
-      try {
-        db.close()
-      } catch {}
-    }
-  }
+  return readProposalMergeRows(file)
 }
 
 export function readPendingProposalBranches(agentHome: string): LedgerRows<string> {
   const file = path.join(agentHome, REPO_LEDGER_MEMORY_DB)
   if (!existsSync(file)) return { rows: [] }
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(file, { readOnly: true })
-    const rows = db.prepare(REPO_LEDGER_PENDING_BRANCH_QUERY).all() as Array<Record<string, unknown>>
-    const branches: string[] = []
-    for (const row of rows) {
-      const branch = typeof row.branch === "string" ? row.branch.trim() : ""
-      if (branch === "") continue
-      if (branches.includes(branch)) continue
-      branches.push(branch)
-    }
-    return { rows: branches }
-  } catch (error) {
-    return { error: errorMessage(error) }
-  } finally {
-    if (db !== undefined) {
-      try {
-        db.close()
-      } catch {}
-    }
-  }
+  return readPendingProposalBranchRows(file)
 }
 
 export function readLedger(agentHome: string): RepoLedgerFile {
