@@ -21,8 +21,6 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { waitForJob } from "../support/job-wait.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 
-process.env.CTRL_WORKER_PROTOCOL = "pi-json"
-
 const FAKE_PI = `#!/bin/sh
 printf 'args: %s\\n' "$*"
 sleep "\${FAKE_PI_SLEEP:-0}"
@@ -186,7 +184,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.notEqual(childId, parentId, "reusing the parent id would double count its tokens")
   assert.deepEqual(child.usage, {
     calls: 1,
-    promptTokens: 13,
+    promptTokens: 11,
     completionTokens: 3,
     cachedTokens: 2,
     model: "test-model",
@@ -199,7 +197,8 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.match(log, new RegExp(`--session-dir ${jobPaths(home, childId).piDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.match(log, /--model parent-model/)
   assert.match(log, /--thinking high/)
-  assert.doesNotMatch(log, /message_update/, "the continuation still runs through the log filter")
+  assert.match(log, /^assistant: hidden$/mu)
+  assert.doesNotMatch(log, /\{"type"/u, "the raw JSONL never leaks into out.log")
   await until(
     () => exited.some((job) => job.id === childId && job.state === "exited"),
     `the continuation still wakes onExit: ${JSON.stringify(exited.map((job) => job.id))}`,
@@ -209,7 +208,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   assert.equal(rows.length, 1)
   const row = rows[0] as Record<string, unknown>
   assert.equal(row.job_id, childId)
-  assert.equal(row.prompt_tokens, 13)
+  assert.equal(row.prompt_tokens, 11)
   assert.equal(row.completion_tokens, 3)
   assert.equal(row.cached_tokens, 2)
   assert.equal(row.model, "test-model")

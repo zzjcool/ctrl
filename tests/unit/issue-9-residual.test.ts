@@ -1,15 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { spawn } from "node:child_process"
 import { after, test } from "node:test"
 import { executeTool } from "../../src/engine/tools.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { DELEGATE_WORKTREE_TIMEOUT_MS } from "../../src/jobs/delegate-worktree.ts"
-import { LOG_FILTER_MODULE, LOG_HEARTBEAT_MS, startLogHeartbeat } from "../../src/jobs/log-filter.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import {
   createJobPaths,
@@ -363,44 +360,6 @@ test("createJobPaths retries an EEXIST id instead of giving up", () => {
     /could not allocate a job id/,
     "eight collisions give the friendly error, not a raw EEXIST",
   )
-})
-
-test("startLogHeartbeat keeps beating and stops when asked", async () => {
-  let beats = 0
-  const stop = startLogHeartbeat(() => {
-    beats += 1
-  }, 20)
-  await new Promise((resolve) => setTimeout(resolve, 90))
-  stop()
-  const afterStop = beats
-  assert.ok(afterStop >= 2, `the heartbeat fired while running, got ${afterStop}`)
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(beats, afterStop, "clearing the interval stops the beats")
-})
-
-test("the log filter refreshes the log mtime while a silent child runs", async () => {
-  const dir = scratchDir("ctrl-issue9-log-")
-  const logPath = path.join(dir, "out.log")
-  await writeFile(logPath, "", "utf8")
-  const fd = openSync(logPath, "a")
-  const handle = spawn(process.execPath, ["--experimental-strip-types", LOG_FILTER_MODULE, "/bin/sh", "-c", "sleep 3"], {
-    stdio: ["ignore", fd, "inherit"],
-  })
-  closeSync(fd)
-  const exited = new Promise<number | null>((resolve) => handle.on("exit", (code) => resolve(code)))
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    const before = statSync(logPath).mtimeMs
-    await new Promise((resolve) => setTimeout(resolve, LOG_HEARTBEAT_MS * 3))
-    const code = await exited
-    assert.equal(code, 0, "the filter exits with the child")
-    assert.ok(
-      statSync(logPath).mtimeMs > before,
-      "the silent child still sees the log mtime advance, so a stall sweep does not kill it",
-    )
-  } finally {
-    if (handle.exitCode === null) handle.kill("SIGKILL")
-  }
 })
 
 test("the delegate timeout budget covers the worktree budget", () => {

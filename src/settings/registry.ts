@@ -39,10 +39,8 @@ import {
   DEFAULT_MAX_QUEUED_JOBS,
   DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
-  DEFAULT_WORKER_PROTOCOL,
   MAX_LIST_LIMIT,
   STALL_GRACE_MS,
-  WORKER_PROTOCOLS,
 } from "../jobs/limits.ts"
 import { knownModels } from "./models.ts"
 
@@ -144,25 +142,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "毫秒",
     notes:
       "stall 判定的宽限期，单位毫秒，默认 120000（2 分钟）：任务启动后这段时间内不管输出多旧都不做 stall 判断。调大：冷启动慢的任务更安全、误杀更少；调小：刚起来就停住的任务更快被抓出来。注意这里的 0 和其他三项相反：不是关闭，而是没有宽限期、立刻判定；要关掉 stall 检测请设 stallMinutes=0。改完立刻生效。",
-  },
-  {
-    key: "workerProtocol",
-    group: "core",
-    block: "jobs",
-    tier: "advanced",
-    kind: "enum",
-    options: WORKER_PROTOCOLS,
-    fallback: () => DEFAULT_WORKER_PROTOCOL,
-    label: "worker 协议",
-    notes:
-      "worker 用哪条协议跑，默认 v1：新起的 worker 交给 ctrl 里的 supervisor 管，ctrl 用 SubmitFrame（jobId/task/cwd/session/role/model/provider/thinking/tools/limits）起进程，" +
-      "持续读它的 JSONL 帧并按 kind 渲染成和今天一样的文本行（assistant: / → / ←，log 帧原样）写进 out.log，收到 settled 帧就记 settledAt / settleOutcome / usage，进程退出再兜底收尸，" +
-      "stop 改走 control 帧的 cancel，livePids 从 supervisor 的 handle.pid 取。改成 pi-json 就回到旧路径：ctrl 用 log-filter 套着 pi --mode json 直接把它的输出倒进 out.log，ctrl 自己不解帧，" +
-      "唯一的结束判据就是进程退出。两条路径写出来的 out.log、job_status 和 usage 记账口径一致，" +
-      "所以改回去也看不出差别；pi-json 那条路径原样保留，任何一边出问题把这项改回 pi-json 就回到旧行为。" +
-      "环境变量 CTRL_WORKER_PROTOCOL 的优先级高于这里，写了 pi-json / v1 以外的值会被忽略并回落到这里的值。" +
-      "它每次 ctrl 启动时只读一次并快照下来，所以改完要重启才生效；重启前已经在跑的 job 一律按它启动时那条路径跑完。",
-    restartRequired: true,
   },
   {
     key: "engine",

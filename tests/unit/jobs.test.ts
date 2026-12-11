@@ -38,11 +38,6 @@ while [ "$i" -lt "\${FAKE_PI_LINES:-0}" ]; do
   printf 'line %s\\n' "$i"
   i=$((i+1))
 done
-if [ -n "$FAKE_PI_IGNORE_TERM" ]; then
-  trap '' TERM
-  n=0
-  while :; do sleep 1; n=$((n+1)); [ "$n" -ge "\${FAKE_PI_MAX_SECONDS:-60}" ] && exit 124; done
-fi
 if [ -n "$FAKE_PI_BIG" ]; then
   j=0
   while [ "$j" -lt "$FAKE_PI_BIG" ]; do
@@ -54,7 +49,7 @@ printf 'done\\n'
 exit "\${FAKE_PI_EXIT:-0}"
 `
 
-const ENV_KEYS = ["FAKE_PI_EXIT", "FAKE_PI_SLEEP", "FAKE_PI_LINES", "FAKE_PI_BIG", "FAKE_PI_STDERR", "FAKE_PI_IGNORE_TERM", "CTRL_WORKER_PROTOCOL"] as const
+const ENV_KEYS = ["FAKE_PI_EXIT", "FAKE_PI_SLEEP", "FAKE_PI_LINES", "FAKE_PI_BIG", "FAKE_PI_STDERR"] as const
 type EnvKey = (typeof ENV_KEYS)[number]
 
 const savedEnv = new Map<EnvKey, string | undefined>(ENV_KEYS.map((key) => [key, process.env[key]]))
@@ -1086,20 +1081,6 @@ test("job_status answers a running worker at once instead of blocking on it", as
   assert.match(shown?.output ?? "", /state: running/)
   assert.ok(Date.now() - at < 200, `job_status must not block on a running worker, waited ${Date.now() - at}ms`)
   await runner.stop(id)
-})
-
-test("a worker that ignores SIGTERM is still stopped, with SIGKILL", async () => {
-  setEnv({ FAKE_PI_IGNORE_TERM: "1", CTRL_WORKER_PROTOCOL: "pi-json" })
-  const runner = makeRunner()
-  const work = await scratchDir("ctrl-jobs-work-")
-  const reply = runner.delegate({ task: "stubborn" }, work)
-  const id = reply.id as string
-  await waitForLog(id, "args: -p stubborn")
-  await new Promise((resolve) => setTimeout(resolve, 400))
-  const stopped = await runner.stop(id)
-  assert.equal(stopped.ok, true, stopped.output)
-  assert.match(stopped.output, /SIGKILL/)
-  assert.equal(readJob(agentHome, id)?.state, "killed")
 })
 
 test("job_status answers a running job with a short tail instead of the whole log", async () => {

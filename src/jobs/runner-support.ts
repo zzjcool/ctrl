@@ -1,20 +1,10 @@
 import { accessSync, constants as fsConstants, existsSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { getSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
-import { DEFAULT_WORKER_PROTOCOL, WORKER_PROTOCOL_ENV, WORKER_PROTOCOL_SETTING, isWorkerProtocol } from "./limits.ts"
-import type { WorkerProtocol } from "./limits.ts"
 import { PI_DIRNAME, isJobId, jobsDir } from "./store.ts"
 
 export function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
-}
-
-export function resolveWorkerProtocol(env: NodeJS.ProcessEnv = process.env): WorkerProtocol {
-  const requested = nonEmpty(env[WORKER_PROTOCOL_ENV])
-  if (requested !== undefined && isWorkerProtocol(requested)) return requested
-  const stored = getSetting(WORKER_PROTOCOL_SETTING)
-  return isWorkerProtocol(stored) ? stored : DEFAULT_WORKER_PROTOCOL
 }
 
 export function resolveBinary(requested: string): string | undefined {
