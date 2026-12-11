@@ -392,3 +392,33 @@ test("the prompt tail rides on the current request and never enters the transcri
     await host.close()
   }
 })
+
+test("the request carries the tool declarations the registry installed", async () => {
+  const home = await newHome()
+  const registry = createCtrlRegistry({ tools: [toolSpec("echo"), toolSpec("search_context")] })
+  const scripted = scriptedLlm([response("no tool needed")])
+
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    await host.ask("which tools do you have?")
+    const offered = scripted.requests[0]?.tools ?? []
+    assert.deepEqual(offered.map((tool) => tool.name).sort(), ["echo", "search_context"])
+    assert.deepEqual(offered.find((tool) => tool.name === "echo")?.parameters, {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    })
+  } finally {
+    await host.close()
+  }
+})

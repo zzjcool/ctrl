@@ -1,4 +1,5 @@
 import { createAssistantMessageEventStream, createModels, createProvider } from "@earendil-works/pi-ai"
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript"
 import type {
   AssistantMessage,
   AssistantMessageEventStream,
@@ -21,7 +22,7 @@ import {
   toWire,
 } from "../sdk-agent.ts"
 import type { LiveAnswer } from "../sdk-agent.ts"
-import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse } from "../types.ts"
+import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
 
@@ -121,6 +122,8 @@ async function complete(
     messages: wireOf(context.messages, notes),
     ...(signal === undefined ? {} : { signal }),
   }
+  const tools = toolsOf(context.messages)
+  if (tools.length > 0) request.tools = tools
   const streamed = llm.completeStream
   if (streamed === undefined) {
     const response = await llm.complete(request)
@@ -133,12 +136,19 @@ async function complete(
   return streamed.call(llm, request, delta)
 }
 
-export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
-  const wire = toWire(messages)
+export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {  const wire = toWire(messages)
   if (notes === undefined) return wire
   withTail(wire, notes.tail)
   for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
   return wire
+}
+
+function toolsOf(messages: readonly Message[]): LlmToolSpec[] {
+  return getCurrentTools(messages).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters as LlmToolSpec["parameters"],
+  }))
 }
 
 function withTail(wire: LlmMessage[], tail: string | undefined): void {
