@@ -2,6 +2,7 @@ import { API_ROOT } from "../../shared/protocol.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, flatLine, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
+import type { Card } from "../../server/cards.ts"
 import type { CliTurn } from "./status.ts"
 
 export const AGENT_EVENTS_PATH = `${API_ROOT}/agent/events`
@@ -9,6 +10,10 @@ export const AGENT_EVENTS_PATH = `${API_ROOT}/agent/events`
 export const DEFAULT_LOG_TAIL = 20
 
 export const LOG_LINE_CHARS = 200
+
+export const LOG_VIEW = "conversation"
+
+export const CARDS_VIEW = "cards"
 
 export interface CliEvent {
   seq?: number
@@ -19,6 +24,7 @@ export interface CliEvent {
 
 export interface CliEventsPayload {
   events?: CliEvent[]
+  cards?: Card[]
   total?: number
   since?: number
   turn?: CliTurn
@@ -29,15 +35,19 @@ export interface LogOptions extends ClientOptions {
   tail?: number
 }
 
-export function eventsPath(tail: number): string {
-  return `${AGENT_EVENTS_PATH}?view=conversation&tail=${tail}`
+export function logView(json: boolean): string {
+  return json ? CARDS_VIEW : LOG_VIEW
+}
+
+export function eventsPath(tail: number, view: string = LOG_VIEW): string {
+  return `${AGENT_EVENTS_PATH}?view=${view}&tail=${tail}`
 }
 
 export async function runLogCommand(options: LogOptions): Promise<number> {
   const { out, err } = writers(options)
   const tail = options.tail ?? DEFAULT_LOG_TAIL
   try {
-    const payload = await apiRequest<CliEventsPayload>(eventsPath(tail), requestOf(options))
+    const payload = await apiRequest<CliEventsPayload>(eventsPath(tail, logView(options.json)), requestOf(options))
     out(options.json ? JSON.stringify(payload, null, 2) : formatEvents(payload))
     return 0
   } catch (error) {

@@ -179,11 +179,11 @@ test("ctrl log asks for the conversation view with a tail and renders one line p
   assert.equal(server.requests.at(-1)?.url, "/api/v1/agent/events?view=conversation&tail=20")
 })
 
-test("ctrl log --json prints the response unchanged and still sends the requested tail", async () => {
+test("ctrl log --json prints the response unchanged and asks the same tail of the cards view", async () => {
   const run = client(true)
   assert.equal(await runLogCommand({ ...run.options, tail: 2 }), 0)
   assert.deepEqual(parseJsonLines(run.lines), EVENTS)
-  assert.equal(server.requests.at(-1)?.url, "/api/v1/agent/events?view=conversation&tail=2")
+  assert.equal(server.requests.at(-1)?.url, "/api/v1/agent/events?view=cards&tail=2")
 })
 
 test("ctrl say posts the text and reports the turn it started", async () => {

@@ -38,6 +38,7 @@ import { requireToolSummary } from "../tools/summary.ts"
 import { readOnlyToolNames } from "../tools/pi-readonly.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith } from "./agent-snapshot.ts"
+import { projectCards, type Card } from "./cards.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
 import {
@@ -221,15 +222,11 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     methodNotAllowed(response, method)
     return
   }
-  const { page, events, read } = agentEvents(ctx.agentHome, url)
-  sendJson(response, 200, { ...page, events, turn: turnView(ctx.turns.state(LOG_ID)), read })
+  const { page, events, cards, read } = agentEvents(ctx.agentHome, url)
+  sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read })
 }
 
-export interface AgentEventsResult {
-  page: EventPage
-  events: SessionEvent[]
-  read: EventsReadKind
-}
+export interface AgentEventsResult { page: EventPage; events: SessionEvent[]; read: EventsReadKind; cards?: Card[] }
 
 export function agentEvents(home: string, url: URL): AgentEventsResult {
   const log = openSessionCached(home, LOG_ID)
@@ -239,8 +236,11 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
     before: url.searchParams.get("before"),
   }
   const { page, read } = agentEventPage(log, query)
-  const events = url.searchParams.get("view") === "conversation" ? conversationEvents(page.events) : page.events
-  return { page, events, read }
+  const conversation = conversationEvents(page.events)
+  const narrowed = url.searchParams.get("view") === "conversation"
+  const cards = url.searchParams.get("view") === "cards" ? projectCards(conversation) : undefined
+  const events = narrowed || cards !== undefined ? conversation : page.events
+  return { page, events, cards, read }
 }
 
 function agentEventPage(log: Session, query: EventQuery): { page: EventPage; read: EventsReadKind } {
