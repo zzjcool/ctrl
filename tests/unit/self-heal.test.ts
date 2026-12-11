@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -19,6 +19,7 @@ import {
 } from "../../src/memory/self-heal.ts"
 import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { syncFailedProposalFocus } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = new Date("2026-05-04T12:00:00.000Z")
 
@@ -186,7 +187,7 @@ test("three chained retries propagate the parent proposal id and the fourth fail
     assert.equal(getFocus(db, focusId)?.state, "blocked", "reconcile never reopens an exhausted ticket")
     assert.equal(reconciled.changed.some((change) => change.id === focusId), false)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })

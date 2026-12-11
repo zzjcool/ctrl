@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -14,6 +14,7 @@ import {
 import { DEFAULT_CLOSE_TIMEOUT_MS, shutdownTurnsWithin, startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { RESTART_DELAY_MS, SelfEditGate } from "../../src/selfedit/gate.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -205,7 +206,7 @@ test("a booted server restarts through its own close instead of a bare exit", as
     assert.deepEqual(exits, [{ code: 0, listening: false }], "exit must happen after the socket is closed")
   } finally {
     await running?.close().catch(() => {})
-    await rm(root, { recursive: true, force: true })
-    await rm(workspace, { recursive: true, force: true })
+    await rmTree(root)
+    await rmTree(workspace)
   }
 })

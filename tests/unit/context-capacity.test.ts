@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -7,11 +7,12 @@ import { createMemoryIndex } from "../../src/memory/index.ts"
 import { createSearchContextTool } from "../../src/memory/tools.ts"
 import type { ToolContext } from "../../src/engine/durable.ts"
 import { MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const BODY = Array.from({ length: 400 }, (_, index) => `line ${index} the assertion text`).join("\n")

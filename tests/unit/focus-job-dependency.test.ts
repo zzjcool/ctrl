@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -27,6 +27,7 @@ import {
   schedulerDay,
 } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-23T10:30:00.000Z")
 const DAY = schedulerDay(NOW)
@@ -64,7 +65,7 @@ function bench(): Bench {
     live: new Set<string>(),
     close() {
       this.db.close()
-      rmSync(dir, { recursive: true, force: true })
+      rmTreeSync(dir)
     },
   }
 }

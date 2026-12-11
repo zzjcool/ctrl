@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -8,6 +8,7 @@ import { jobPaths } from "../../src/jobs/store.ts"
 import { MAX_RESTART_DEFERRALS, RESTART_DELAY_MS } from "../../src/selfedit/gate.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { appSources } from "./app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const appJs = appSources()
 
@@ -18,7 +19,7 @@ const booted: RunningServer[] = []
 
 after(async () => {
   for (const running of booted.splice(0)) await running.close()
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function scratchDir(prefix: string): Promise<string> {
@@ -108,7 +109,7 @@ test("/api/agent reports a deferred restart on its own top level, never inside t
   assert.deepEqual(deferred.restartDeferred, { count: 1, max: MAX_RESTART_DEFERRALS })
   assert.deepEqual(Object.keys(deferred.jobs).sort(), ["max", "running"], "the jobs summary keeps its own two fields")
 
-  await rm(jobPaths(running.ctx.agentHome, WORKER_ID).dir, { recursive: true, force: true })
+  await rmTree(jobPaths(running.ctx.agentHome, WORKER_ID).dir)
   running.ctx.selfEdit.scheduleRestart()
   await sleep(RESTART_DELAY_MS + 250)
 

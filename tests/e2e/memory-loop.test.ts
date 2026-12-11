@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
 
 import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "memory-loop"
 
@@ -113,8 +114,8 @@ before(async () => {
 after(async () => {
   await running.close()
   await fake.close()
-  await rm(root, { recursive: true, force: true })
-  await rm(workspace, { recursive: true, force: true })
+  await rmTree(root)
+  await rmTree(workspace)
 })
 
 beforeEach(() => {

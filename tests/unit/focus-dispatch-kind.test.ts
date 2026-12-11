@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -16,6 +16,7 @@ import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { META_FILENAME, isJobActiveOnDisk, jobPaths } from "../../src/jobs/store.ts"
 import { schedulerDispatchPath } from "../../src/server/scheduler.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const context = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
 
@@ -199,6 +200,6 @@ test("a queued or attached job on disk still counts as alive after a restart", (
     const meta = JSON.parse(readFileSync(jobPaths(dir, exited).metaPath, "utf8")) as Record<string, unknown>
     assert.equal(meta.task, "跑完了", `${META_FILENAME} keeps its shape`)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -10,6 +10,7 @@ import { AgentBusyError, readAgentLock } from "../../src/server/agent-lock.ts"
 import { agentHome } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CLI_SCRIPT = path.join(repoRoot, "src/cli/index.ts")
@@ -24,7 +25,7 @@ beforeEach(() => {
 
 after(async () => {
   for (const running of booted.splice(0)) await shutdown(running)
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function shutdown(running: RunningServer): Promise<void> {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -22,6 +22,7 @@ import { createSearchContextTool, eventKind, formatEventTime } from "../../src/m
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { createTools } from "../../src/tools/index.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
@@ -32,7 +33,7 @@ async function tempAgent(): Promise<{ home: string; eventsFile: string }> {
 }
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 interface Draft {

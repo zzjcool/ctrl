@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -393,6 +394,6 @@ test("a function is measured from its signature to its closing brace, and nestin
       { key: "pick", line: 1, lines: 1 },
     ])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })

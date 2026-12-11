@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -20,6 +20,7 @@ import { createJobTools } from "../../src/jobs/tools.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { waitForJob } from "../support/job-wait.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const FAKE_PI = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -37,7 +38,7 @@ let counter = 0
 after(async () => {
   resetSettings()
   for (const db of dbs.splice(0)) db.close()
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function makeHome(): Promise<string> {

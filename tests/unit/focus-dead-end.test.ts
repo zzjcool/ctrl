@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, reconcileTickets, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = new Date("2026-11-28T10:00:00.000Z")
 
@@ -58,7 +59,7 @@ test("all non-job dependencies met reopens the ticket and clears the park note",
     assert.deepEqual(result.changed[0], { id: "foc-waiting", rule: "dependencies-met", from: "blocked", to: "open" })
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -89,7 +90,7 @@ test("a ticket still waiting on a due signal or a user is left parked", () => {
     assert.equal(getFocus(db, "foc-user")?.why, "等用户拍板")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -117,6 +118,6 @@ test("the reopen is a system transition, so a second sweep is a no-op", () => {
     )
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -17,6 +17,7 @@ import type {
 } from "../../src/ports/worker.ts"
 import { startWorker } from "../../src/workers/supervisor.ts"
 import type { WorkerSupervisorOptions } from "../../src/workers/supervisor.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, "../..")
@@ -77,7 +78,7 @@ after(async () => {
   for (const handle of live) {
     await Promise.race([handle.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2000))])
   }
-  await rm(scratchDir, { recursive: true, force: true })
+  await rmTree(scratchDir)
 })
 
 function submitFrame(overrides: Partial<SubmitFrame> = {}): SubmitFrame {

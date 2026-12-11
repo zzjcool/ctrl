@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "memory-provenance"
 
@@ -56,8 +57,8 @@ before(async () => {
 
 after(async () => {
   await running.close()
-  await rm(root, { recursive: true, force: true })
-  await rm(workspace, { recursive: true, force: true })
+  await rmTree(root)
+  await rmTree(workspace)
 })
 
 function send(method: string, requestPath: string, body?: unknown): Promise<Reply> {

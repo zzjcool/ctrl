@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,6 +20,7 @@ import { clearSettingsCache } from "../../src/settings/settings.ts"
 import { startWorker } from "../../src/workers/supervisor.ts"
 import type { WorkerSupervisorOptions } from "../../src/workers/supervisor.ts"
 import type { ControlFrame, WorkerHandle, WorkerSpawnSpec } from "../../src/ports/worker.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const v1Source = path.join(here, "fixtures", "fake-v1-worker.mjs")
@@ -51,7 +52,7 @@ afterEach(() => {
 })
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 function makeRunner(home: string, opts: Partial<RunnerConfig> = {}): JobRunner {

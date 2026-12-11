@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -9,6 +9,7 @@ import { syncJobRecord } from "../../src/jobs/records.ts"
 import { jobsDir } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -113,8 +114,8 @@ before(async () => {
 
 after(async () => {
   await fixture.running.close()
-  rmSync(fixture.root, { recursive: true, force: true })
-  rmSync(fixture.workspace, { recursive: true, force: true })
+  rmTreeSync(fixture.root)
+  rmTreeSync(fixture.workspace)
 })
 
 test("GET /api/jobs/orphans separates pre-ledger history from unrecorded dirs", async () => {

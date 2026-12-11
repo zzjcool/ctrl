@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -11,11 +11,12 @@ import type { EventDraft } from "../../src/engine/log.ts"
 import { charLength, sessionChars } from "../../src/memory/events.ts"
 import { windowInfo, windowStart } from "../../src/memory/window.ts"
 import { openSnapshotDb, readAgentSnapshot, readAgentSnapshotAt, readAgentSnapshotFromLog } from "../../src/server/agent-snapshot.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function newHome(prefix: string): Promise<string> {

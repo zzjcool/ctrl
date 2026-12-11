@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "csrf"
 
@@ -65,8 +66,8 @@ before(async () => {
 
 after(async () => {
   await fixture.running.close()
-  await rm(fixture.root, { recursive: true, force: true })
-  await rm(fixture.workspace, { recursive: true, force: true })
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
 })
 
 function sameOrigin(): string {

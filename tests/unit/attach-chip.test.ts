@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -14,6 +14,7 @@ import {
 } from "../../src/web/public/images.js"
 import { byteText, percentText, progressText, uploadAttachment } from "../../src/web/public/upload.js"
 import { appSources, moduleText } from "./app-source.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 interface FakeNode {
   tagName: string
@@ -251,6 +252,6 @@ test("a written text file is the one thing the endpoint accepts as a text part",
     assert.equal(bareExtension(file), "md")
     assert.equal(splitImageMarkers(`[file:${file}]`).images[0], file)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

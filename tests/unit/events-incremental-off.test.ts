@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -22,6 +22,7 @@ const {
 } = await import("../../src/shared/slow-op.ts")
 import type { Session } from "../../src/engine/log.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const LOG_ID = "main"
 const dirs: string[] = []
@@ -29,7 +30,7 @@ const captured: string[] = []
 
 after(async () => {
   closeStore()
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function parseMeta(line: string | undefined): Record<string, string> {

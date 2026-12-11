@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -10,6 +10,7 @@ import {
   realOrResolvedSync,
   sameDirectory,
 } from "../../src/util/path.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 function scratch(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix))
@@ -92,7 +93,7 @@ test("realOrResolved prefers the real path and falls back to the resolved one", 
     const relative = path.relative(process.cwd(), path.join(dir, "ghost.png"))
     assert.equal(await realOrResolved(relative), path.join(dir, "ghost.png"), "a relative path is resolved too")
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -111,6 +112,6 @@ test("sameDirectory compares real paths and falls back to the text it was given"
     assert.equal(sameDirectory(ghost, ghost), true, "two unresolvable paths fall back to string equality")
     assert.equal(sameDirectory(ghost, path.join(dir, "ghost2")), false)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

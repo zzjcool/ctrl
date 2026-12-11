@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -8,6 +8,7 @@ import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { contentDisposition } from "../../src/server/media-routes.ts"
 import { createAppServer } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -58,7 +59,7 @@ after(async () => {
     server.close(() => resolve())
   })
   closeContext()
-  rmSync(home, { recursive: true, force: true })
+  rmTreeSync(home)
 })
 
 async function get(target: string, method = "GET"): Promise<Response> {

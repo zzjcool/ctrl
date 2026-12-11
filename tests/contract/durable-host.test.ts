@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, stat } from "node:fs/promises"
+import { mkdtemp, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { engineDatabase } from "../../src/engine/durable/paths.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/types.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const ANSWER = "pong from the ctrl provider"
 const CHUNKS = ["pong from the ", "ctrl provider"]
@@ -14,7 +15,7 @@ const CHUNKS = ["pong from the ", "ctrl provider"]
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function response(text: string): LlmResponse {

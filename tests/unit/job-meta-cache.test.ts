@@ -13,6 +13,7 @@ import {
   updateJobMeta,
   writeJobMeta,
 } from "../../src/jobs/store.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const ID = "20260101T000000Z-cache1"
 
@@ -22,7 +23,7 @@ const scratch: string[] = []
 
 after(() => {
   __resetJobMetaCacheForTests()
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) rmTreeSync(dir)
 })
 
 function makeHome(): string {

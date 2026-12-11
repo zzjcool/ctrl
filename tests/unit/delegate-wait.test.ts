@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
@@ -8,6 +8,7 @@ import { DEFAULT_MAX_WORKERS } from "../../src/jobs/limits.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const SLOW_PI_SOURCE = `#!/bin/sh
 sleep "\${FAKE_PI_SLEEP:-30}"
@@ -76,7 +77,7 @@ afterEach(async () => {
 })
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 test("delegate takes no wait argument at all", () => {

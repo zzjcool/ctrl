@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -19,6 +19,7 @@ import { TurnRegistry } from "../../src/server/turns.ts"
 import { WAKE_PREFIX, createWaker } from "../../src/server/wake.ts"
 import type { Waker } from "../../src/server/wake.ts"
 import { appSources } from "./app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
@@ -27,7 +28,7 @@ beforeEach(() => {
 })
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 interface Sample {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -15,6 +15,7 @@ import {
 import { mediaPath, safeMediaExtension } from "../../src/media/images.ts"
 import { mediaDisposition, mediaRepresentation, saveFile } from "../../src/media/files.ts"
 import { contentDisposition } from "../../src/server/media-routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const STAMP = "20240304T050607Z-abcdef"
 
@@ -36,7 +37,7 @@ test("every extension the writer keeps is one the media route serves", () => {
       assert.equal(mediaPath(home, path.basename(saved.path)), saved.path, `${extension} lands somewhere it opens`)
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

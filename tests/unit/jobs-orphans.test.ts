@@ -1,17 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -21,6 +10,7 @@ import { syncJobRecord } from "../../src/jobs/records.ts"
 import { jobsDir } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { ORPHAN_MIN_AGE_MS, removeOrphanJobDirs, scanOrphanJobDirs } from "../../src/server/jobs-orphans.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -29,7 +19,7 @@ const LEDGER_START = "2026-01-01T00:00:00.000Z"
 const scratch: string[] = []
 
 after(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) rmTreeSync(dir)
 })
 
 function makeHome(withDb = true): string {
@@ -276,7 +266,7 @@ test("an archive can be put back where it came from, and only once", async () =>
   assert.deepEqual(again.restored, [])
   assert.deepEqual(again.skipped, ["20251201T000000Z-histor: already on disk"])
 
-  rmSync(dir, { recursive: true, force: true })
+  rmTreeSync(dir)
   const unknown = await restoreJobDirs(home, name, ["20251202T000000Z-other1"])
   assert.deepEqual(unknown.restored, [])
   assert.deepEqual(unknown.skipped, [`20251202T000000Z-other1: not in ${name}`])

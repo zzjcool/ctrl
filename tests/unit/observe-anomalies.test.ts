@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -10,6 +10,7 @@ import {
   readAnomalies,
   resolveObserveLogPath,
 } from "../../src/server/observe-anomalies.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const FALLBACK = "2026-12-04T00:00:00.000Z"
 
@@ -126,7 +127,7 @@ test("readAnomalies tails a real file and reports a missing one as truncated", (
     assert.equal(missing.window.from, "2026-12-04T21:00:00.000Z")
     assert.equal(missing.counts.every((entry) => entry.count === 0), true)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 

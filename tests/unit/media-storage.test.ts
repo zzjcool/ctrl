@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -10,6 +10,7 @@ import {
   saveImage,
 } from "../../src/media/images.ts"
 import { FILE_MAX_BYTES, saveFile } from "../../src/media/files.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -23,7 +24,7 @@ const EXECUTABLE_EXTENSIONS = [".html", ".htm", ".svg", ".svgz", ".xml", ".xhtml
 const dirs: string[] = []
 
 after(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) rmTreeSync(dir)
 })
 
 function workspace(): string {

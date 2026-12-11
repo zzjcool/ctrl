@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -11,6 +11,7 @@ import { newJobId, writeJobMeta } from "../../src/jobs/store.ts"
 import { USER_STOP_QUIET_MS, noteUserStop, stopQuietActive } from "../../src/server/agent-routes.ts"
 import { handleJobsRoute } from "../../src/server/job-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -19,7 +20,7 @@ const scratch: string[] = []
 const started = new Date("2026-11-26T10:00:00.000Z")
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function home(): Promise<string> {

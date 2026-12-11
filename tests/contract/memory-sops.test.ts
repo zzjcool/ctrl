@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -12,6 +12,7 @@ import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { getMemory } from "../../src/memory/memories.ts"
 import { recordUsage } from "../../src/memory/usage.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "memory-sops"
 
@@ -53,8 +54,8 @@ before(async () => {
 
 after(async () => {
   await running.close()
-  await rm(root, { recursive: true, force: true })
-  await rm(workspace, { recursive: true, force: true })
+  await rmTree(root)
+  await rmTree(workspace)
 })
 
 function send(method: string, requestPath: string): Promise<Reply> {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -10,13 +10,14 @@ import type { JobRunner } from "../../src/jobs/runner.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 const WORKTREE = "/w/delegate/20261208T000000Z-aaaaaa"

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const kernelDir = path.join(repoRoot, "src", "kernel")
@@ -121,7 +122,7 @@ test("the boundary check reports every import that leaves the kernel", () => {
       "dirty.ts: node:sqlite is not a kernel module",
     ])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -147,7 +148,7 @@ test("a queue rule that reads a file or reaches for the server turns the check r
       "queue/reaches.ts: ../../server/turn-queue.ts resolves outside the kernel",
     ])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -178,7 +179,7 @@ test("a focus rule that reaches for the database or the memory layer turns the c
       "focus/io.ts: node:sqlite is not a kernel module",
     ])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 

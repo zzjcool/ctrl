@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import {
@@ -11,6 +11,7 @@ import {
   writeProfile,
 } from "../../src/memory/profile.ts"
 import { closeFixture, newFixture, opsRows, runTool, seedMemories, toolHarness, type ToolHarness } from "./compaction-fixture.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 interface Promotion {
   ok: boolean
@@ -251,7 +252,7 @@ test("two writes in the same second do not overwrite one history version", () =>
     const kept = names.map((name) => readFileSync(path.join(fixture.home, "profile.history", name), "utf8").trim())
     assert.deepEqual(kept, ["## 系统现状\n- 第一版", "## 系统现状\n- 第二版"])
   } finally {
-    rmSync(fixture.home, { recursive: true, force: true })
+    rmTreeSync(fixture.home)
   }
 })
 
@@ -271,6 +272,6 @@ test("a staging path occupied by a directory is left alone and the profile stays
     assert.deepEqual(readdirSync(blocker), ["keep.txt"], "the directory tree is not deleted")
     assert.deepEqual(readdirSync(path.join(fixture.home, "profile.history")).length, 0, "the stash the failed write made is gone")
   } finally {
-    rmSync(fixture.home, { recursive: true, force: true })
+    rmTreeSync(fixture.home)
   }
 })

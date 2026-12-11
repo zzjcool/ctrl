@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -26,6 +26,7 @@ import { OBSERVE_QUEUE_TTL_MS, OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS } from "..
 import { buildVerdict, checkupDayOf, checkupSinceByMetric, verdictLevel } from "../../src/server/observe-verdict.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = new Date("2026-05-04T12:00:00.000Z")
 
@@ -357,7 +358,7 @@ test("the expensive part is cached, marked stale past the ttl, and degraded inst
   } finally {
     db.close()
     __resetObserveQueueCacheForTests()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -504,7 +505,7 @@ test("the observe route answers the frozen shape and never 500s when a source fa
   } finally {
     db.close()
     __resetObserveQueueCacheForTests()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

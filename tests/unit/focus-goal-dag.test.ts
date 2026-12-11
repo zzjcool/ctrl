@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -32,6 +32,7 @@ import {
 } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps, SchedulerDispatchPath } from "../../src/server/scheduler.ts"
 import { appSources } from "./app-source.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-26T09:00:00.000Z")
 
@@ -293,7 +294,7 @@ test("the scheduler holds a goal while a child is unsettled and dispatches the r
     }
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -329,7 +330,7 @@ test("a goal whose children are all done converges to review with the child evid
     assert.equal((getFocus(db, "foc-next") as FocusItem).state, "open", "the waiting focus reopens")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -362,7 +363,7 @@ test("a goal whose children are all dropped parks blocked instead of looking fin
     )
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -399,7 +400,7 @@ test("a plain follow-up chain keeps its old meaning: the parent is not held and 
     assert.equal((getFocus(db, "foc-follow") as FocusItem).parent, "foc-root", "the chain link survives the settle")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -460,7 +461,7 @@ test("the panel reports kind, schedule and child progress only where they exist"
     )
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 

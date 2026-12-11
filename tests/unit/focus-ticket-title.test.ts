@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -12,11 +12,12 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
 import { TICKET_TITLE_MAX } from "../../src/memory/focus-title.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 const NOTE = delegateWorktreeTaskLine("/w/delegate/20261208T000000Z-aaaaaa", "delegate/20261208T000000Z-aaaaaa", "/w")

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdtemp, readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -21,6 +21,7 @@ import {
   sopScopeForText,
 } from "../../src/memory/sops.ts"
 import { runTool, toolHarness } from "./compaction-fixture.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -31,7 +32,7 @@ after(async () => {
       db.close()
     } catch {}
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

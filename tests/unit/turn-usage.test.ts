@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -9,11 +9,12 @@ import type { LlmCompleteRequest, LlmDelta, LlmResponse, ToolSpec } from "../../
 import { createTurnMeter } from "../../src/engine/turn-usage.ts"
 import type { TurnUsage } from "../../src/engine/turn-usage.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function usageOf(completionTokens: number): LlmResponse["usage"] {

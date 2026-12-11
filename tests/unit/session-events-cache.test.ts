@@ -37,6 +37,7 @@ import {
   setSlowOpSink,
 } from "../../src/shared/slow-op.ts"
 import type { SessionEvent } from "../../src/engine/types.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const LOG_ID = "main"
 const dirs: string[] = []
@@ -44,7 +45,7 @@ const captured: string[] = []
 
 after(async () => {
   closeStore()
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function tempHome(): Promise<string> {

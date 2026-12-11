@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -10,11 +10,12 @@ import { WAKE_EVIDENCE_CHARS, WAKE_TAIL_CHARS, WAKE_TAIL_LINES, evidenceBlock, w
 import { EVIDENCE_TASK_LINE, evidenceFromLog } from "../../src/jobs/evidence.ts"
 import { schedulerWorkerTask } from "../../src/server/scheduler.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const JOB_ID = "20260101T000000Z-aaaaaa"

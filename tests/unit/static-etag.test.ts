@@ -1,16 +1,17 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { etagMatches, serveStatic, weakEtag } from "../../src/server/http.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const roots: string[] = []
 
 after(async () => {
-  for (const root of roots) await rm(root, { recursive: true, force: true })
+  for (const root of roots) await rmTree(root)
 })
 
 async function publicDir(files: Record<string, string>): Promise<string> {

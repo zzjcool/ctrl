@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -14,13 +14,14 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../..
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getMemory } from "../../src/memory/memories.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const REMEMBERED = "the durable engine writes remember through the log"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function response(text: string, calls: { callId: string; name: string; args: Record<string, unknown> }[] = []): LlmResponse {

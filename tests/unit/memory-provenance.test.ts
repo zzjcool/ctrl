@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -10,11 +10,12 @@ import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory, getMemory, setMemorySources } from "../../src/memory/memories.ts"
 import { RECALL_MAX_CHARS, createRecallTool } from "../../src/memory/recall.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function toolContext(): ToolContext {

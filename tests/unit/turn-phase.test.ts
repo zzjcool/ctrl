@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -15,11 +15,12 @@ import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import type { TurnPhase, TurnState } from "../../src/server/turns.ts"
 import { TURN_PHASES, TurnRegistry, isTurnPhase } from "../../src/server/turns.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function dataLine(payload: unknown): string {

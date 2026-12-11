@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +16,7 @@ import { postBootFocusSummary, syncFailedProposalFocus, syncPostBootFocus } from
 import type { AppContext } from "../../src/server/routes.ts"
 import { withFocusSync } from "../../src/tools/index.ts"
 import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../../src/engine/types.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PROPOSAL_ID = "20261121-101010"
 
@@ -189,7 +190,7 @@ test("a post-boot rollback pulls the focus out of review with the rollback reaso
     assert.ok((item.why ?? "").includes("回滚"), item.why)
     assert.ok((item.why ?? "").includes("verify-boot FAIL"), item.why)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })

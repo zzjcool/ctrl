@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -16,6 +16,7 @@ import { focusPanel, turnView } from "../../src/server/ui-projection.ts"
 import { proposalList } from "../../src/server/ui-projection.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
 import { movedProjectionsStillInWeb } from "./app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const homes: string[] = []
 
@@ -23,7 +24,7 @@ const dbHandles: DatabaseSync[] = []
 
 after(async () => {
   for (const db of dbHandles) db.close()
-  for (const home of homes) await rm(home, { recursive: true, force: true })
+  for (const home of homes) await rmTree(home)
 })
 
 async function home(): Promise<string> {

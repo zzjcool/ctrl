@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { closeStore, createSession, makeUserMessage } from "../../src/engine/log.ts"
 import { __resetAgentSessionCacheForTests, agentEvents } from "../../src/server/agent-routes.ts"
 import { appSources } from "./app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const LOG_ID = "main"
@@ -15,7 +16,7 @@ const dirs: string[] = []
 
 after(async () => {
   closeStore()
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function source(relative: string): string {

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { runLogCommand } from "../../src/cli/commands/log.ts"
 import { createSession, makeUserMessage } from "../../src/engine/durable.ts"
-import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
+import type { LlmClient, LlmCompleteRequest, LlmResponse, Session, SessionEvent } from "../../src/engine/durable.ts"
 import { __resetAgentSessionCacheForTests, agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { projectCards } from "../../src/server/cards.ts"
@@ -14,11 +14,20 @@ import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { startStub } from "../support/cli-stub.ts"
 import { apiRequest } from "../support/http-gateway.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
+const sessions: Session[] = []
+
+function track(session: Session): Session {
+  sessions.push(session)
+  return session
+}
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const session of sessions.splice(0)) session.close()
+  __resetAgentSessionCacheForTests()
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function scratchDir(prefix: string): Promise<string> {
@@ -40,7 +49,7 @@ function eventsUrl(query: string): URL {
 }
 
 function seedSession(home: string): void {
-  const session = createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "m/one" })
+  const session = track(createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "m/one" }))
   session.appendUserMessage("hello")
   session.appendAssistantMessage({
     text: "let me look",
@@ -231,7 +240,7 @@ test("GET /api/agent/events?view=cards serves the cards beside the same raw page
       data: { kind?: string }
     }
     tagged.data.kind = "job"
-    const appended = createSession({ sessionId: LOG_ID, home: running.ctx.agentHome }).append(tagged)
+    const appended = track(createSession({ sessionId: LOG_ID, home: running.ctx.agentHome })).append(tagged)
     __resetAgentSessionCacheForTests()
 
     const cardsReply = await apiRequest(running.port, "GET", "/api/agent/events?view=cards&tail=20")

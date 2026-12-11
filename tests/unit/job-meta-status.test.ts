@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -9,13 +9,14 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { jobPaths, readJob, readJobMeta, recordDelegateRefs, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools, renderJobStatus } from "../../src/jobs/tools.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 let counter = 0
 
 after(async () => {
   resetSettings()
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function makeHome(): Promise<string> {

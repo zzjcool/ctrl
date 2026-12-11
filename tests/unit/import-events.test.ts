@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -11,11 +11,12 @@ import {
   resetImportEventsStats,
   type MemoryIndex,
 } from "../../src/memory/index.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 beforeEach(() => {

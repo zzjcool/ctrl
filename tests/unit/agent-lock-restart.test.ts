@@ -17,6 +17,7 @@ import {
   releaseAgentLock,
 } from "../../src/server/agent-lock.ts"
 import { AgentError, agentHome, newAgent, removeAgent } from "../../src/server/agents.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CLI_SCRIPT = path.join(repoRoot, "src/cli/index.ts")
@@ -30,7 +31,7 @@ after(async () => {
   for (const child of children.splice(0)) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
   }
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function scratchDir(prefix: string): Promise<string> {

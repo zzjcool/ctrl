@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -7,6 +7,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { jobSessionFiles, readJobLog, readJobMeta } from "../../src/jobs/store.ts"
 import { dropScratch, makeJob, scratchDir } from "./rework-fixture.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const FAKE_PI_SOURCE = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -26,7 +27,7 @@ before(async () => {
 
 after(async () => {
   await dropScratch()
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 function makeRunner(home: string): JobRunner {

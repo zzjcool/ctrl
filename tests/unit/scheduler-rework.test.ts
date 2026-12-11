@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, test } from "node:test"
@@ -14,12 +14,13 @@ import type { SelfEditGate, SelfEditStart, SelfEditStartOptions } from "../../sr
 import { setSettings } from "../../src/settings/settings.ts"
 import { dropScratch, makeJob, scratchDir } from "./rework-fixture.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
 after(async () => {
   await dropScratch()
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 afterEach(() => {

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { createSearchContextTool } from "../../src/memory/tools.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
@@ -13,7 +14,7 @@ function context() {
 }
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 test("search_context reads a pointered tool result back verbatim", async () => {

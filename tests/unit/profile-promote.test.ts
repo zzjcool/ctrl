@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
@@ -21,6 +21,7 @@ import {
   type Fixture,
   type ToolHarness,
 } from "./compaction-fixture.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 interface Promotion {
   ok: boolean
@@ -288,7 +289,7 @@ test("the profile and its promotion audit row agree after the database is closed
       reopened.close()
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

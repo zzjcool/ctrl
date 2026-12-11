@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -15,6 +15,7 @@ import { createMemoryIndex } from "../../src/memory/index.ts"
 import type { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { createCodemodeTool } from "../../src/tools/codemode.ts"
 import { createTools } from "../../src/tools/index.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const tool: Record<string, unknown> = {
   type: "object",
@@ -182,7 +183,7 @@ test("an unknown argument key is refused by the tool schema before the tool runs
     assert.equal(logged.type === "tool_result" ? logged.data.ok : true, false)
     assert.match(logged.type === "tool_result" ? logged.data.output : "", /Validation failed for tool "lookup"/)
   } finally {
-    await rm(home, { recursive: true, force: true })
+    await rmTree(home)
   }
 })
 
@@ -234,7 +235,7 @@ async function registry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
     tools,
     close: () => {
       index.close()
-      void rm(home, { recursive: true, force: true })
+      void rmTree(home)
     },
   }
 }

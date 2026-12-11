@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -21,6 +21,7 @@ import {
   gitWorktreeList,
   gitWorktreeRemove,
 } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -31,7 +32,7 @@ after(async () => {
       db.close()
     } catch {}
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {
@@ -211,7 +212,7 @@ test("gcBranches prunes stale worktrees and only sweeps orphan merged self branc
   const staleDir = path.join(await scratch("ctrl-gc-stale-"), "tree")
   await mustGit(repo, ["worktree", "add", staleDir, "self/orphan"])
   await symlink(outside, path.join(staleDir, "node_modules"), "dir")
-  await rm(staleDir, { recursive: true, force: true })
+  await rmTree(staleDir)
 
   const result = await gate.gcBranches()
   assert.equal(result.pruned, true)

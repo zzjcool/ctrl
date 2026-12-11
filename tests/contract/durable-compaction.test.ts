@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -13,13 +13,14 @@ import { projectEntries } from "../../src/engine/durable/project.ts"
 import type { EventDraft } from "../../src/engine/log.ts"
 import type { CompactionRecord } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const SUMMARY = "earlier context, summarized"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function response(text: string): LlmResponse {

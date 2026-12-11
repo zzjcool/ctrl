@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -13,6 +13,7 @@ import {
   previewRoot,
   servePreview,
 } from "../../src/server/preview-routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -104,7 +105,7 @@ test("a preview under the root comes back as html with the sandbox policy header
     assert.equal(deep.status, 200, "an .htm under a subdirectory is served too")
     assert.equal(deep.body, "<h1>deep</h1>")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -128,7 +129,7 @@ test("a missing file, a missing root and a directory are all 404", async () => {
     assert.equal(response.status, 404)
     assert.equal(existsSync(missingRoot), false, "the route never creates the preview directory")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -148,7 +149,7 @@ test("every escape out of the preview root is refused and reads no byte outside 
     assert.ok(absolute.status === 403 || absolute.status === 404)
     assert.equal(absolute.body.includes(fx.secret), false, "an absolute path outside the root reads nothing")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -160,7 +161,7 @@ test("a symlink inside the root that points outside it is refused", async () => 
     assert.equal(response.status, 403, "realpath resolves the link before the read")
     assert.equal(response.body.includes(fx.secret), false)
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -173,7 +174,7 @@ test("a method that is not GET is 405 and never opens a file", async () => {
       assert.equal(response.body.includes("<h1>demo</h1>"), false)
     }
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -187,7 +188,7 @@ test("only .html and .htm are previewable", async () => {
     assert.equal((await call(fx, "noext")).status, 404)
     assert.equal((await call(fx, "")).status, 403, "an empty path is not a file name")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -201,7 +202,7 @@ test("a file past the size limit is 413 and is not sent", async () => {
     writeFileSync(path.join(fx.root, "limit.html"), "<p>ok</p>")
     assert.equal((await call(fx, "limit.html")).status, 200)
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -213,6 +214,6 @@ test("a refused read never leaks the outside content through the error body", as
       assert.equal(outsideBody(response).includes("<h1>"), false, `${requested} answered with a document`)
     }
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })

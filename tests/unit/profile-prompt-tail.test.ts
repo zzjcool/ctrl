@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -19,6 +19,7 @@ import {
   stripPromptTail,
 } from "../../src/memory/prompt-tail.ts"
 import { buildSystemPrompt } from "../../src/server/routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const FIRST = "# 用户\n- 只说中文\n- 在做一个叫 ctrl 的 agent\n"
 const SECOND = "# 用户\n- 只写英文\n- 现在在做别的事\n- 多了第三条\n"
@@ -26,7 +27,7 @@ const SECOND = "# 用户\n- 只写英文\n- 现在在做别的事\n- 多了第�
 const homes: string[] = []
 
 after(async () => {
-  for (const home of homes) await rm(home, { recursive: true, force: true })
+  for (const home of homes) await rmTree(home)
 })
 
 async function newHome(): Promise<string> {

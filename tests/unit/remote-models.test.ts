@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -16,6 +16,7 @@ import {
   stopModelRefresh,
 } from "../../src/settings/remote-models.ts"
 import type { ModelFetch, ModelFetchInit, ModelFetchResponse } from "../../src/settings/remote-models.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const URI = "http://llm.test/v1/models"
 
@@ -158,7 +159,7 @@ test("a remote list joins the static sources instead of replacing them", async (
       assert.equal(known.includes(name), true, `${name} must stay in the list`)
     }
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
     resetRemoteModels()
   }
 })
@@ -191,7 +192,7 @@ test("a failed refresh after a good one keeps the remote ids in the known list",
       }
     }
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
     resetRemoteModels()
   }
 })
@@ -210,7 +211,7 @@ test("without a single successful fetch the known list is the static sources alo
       assert.deepEqual(knownModels(env, root), known, "a failing server must not empty the list")
     }
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
     resetRemoteModels()
   }
 })

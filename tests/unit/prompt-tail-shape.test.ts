@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -21,6 +21,7 @@ import {
 } from "../../src/memory/prompt-tail.ts"
 import { memoryCatalogueLine } from "../../src/memory/recall.ts"
 import { turnPromptTail } from "../../src/server/agent-routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const PROFILE = "## 用户偏好\n- 只说中文"
 
@@ -29,7 +30,7 @@ const AGENTS_MD = "## 汇报\n- 先给结论再给理由"
 const homes: string[] = []
 
 after(async () => {
-  for (const home of homes) await rm(home, { recursive: true, force: true })
+  for (const home of homes) await rmTree(home)
 })
 
 async function newHome(): Promise<string> {

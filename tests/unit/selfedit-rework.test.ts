@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -16,6 +16,7 @@ import type { ProposalReviewer, ReviewReworkInput } from "../../src/selfedit/gat
 import { git, gitBranch } from "../../src/selfedit/git.ts"
 import { createReviewReworker, reviewReworkMessage } from "../../src/selfedit/rework.ts"
 import { dropScratch, makeJob, scratchDir } from "./rework-fixture.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 const dbs: DatabaseSync[] = []
@@ -27,7 +28,7 @@ after(async () => {
       db.close()
     } catch {}
   }
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function mustGit(repo: string, args: string[]): Promise<string> {

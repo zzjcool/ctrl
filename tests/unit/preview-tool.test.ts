@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -9,11 +9,12 @@ import { isBusTopic } from "../../src/server/event-bus.ts"
 import { PREVIEW_DIR, PREVIEW_MAX_BYTES, previewRoot, servePreview } from "../../src/server/preview-routes.ts"
 import { PREVIEW_TOOL_DIR, PREVIEW_TOOL_MAX_BYTES, createPreviewTool, pathProblem, previewDirOf } from "../../src/tools/preview.ts"
 import { STREAM_TOPICS } from "../../src/web/public/stream.js"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const roots: string[] = []
 
 after(() => {
-  for (const dir of roots) rmSync(dir, { recursive: true, force: true })
+  for (const dir of roots) rmTreeSync(dir)
 })
 
 function scratch(prefix: string): string {

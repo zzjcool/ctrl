@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
-import { mkdtemp as mkdtempAsync, rm } from "node:fs/promises"
+import { mkdtemp as mkdtempAsync } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -29,11 +29,12 @@ import {
   toolHarness,
   toolNamed,
 } from "./compaction-fixture.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function fakeGate(): SelfEditGate {

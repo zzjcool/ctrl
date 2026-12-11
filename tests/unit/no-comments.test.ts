@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { findComments, scanTree } from "../../src/tools/no-comments.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -89,7 +90,7 @@ test("the scan covers every file we write and never a vendor directory", () => {
       "a comment we write is still reported while the vendored one stays out of scope",
     )
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 

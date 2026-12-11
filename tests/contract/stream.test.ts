@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import type { IncomingMessage } from "node:http"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
@@ -8,6 +8,7 @@ import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { SSE_PATH } from "../../src/server/event-bus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 function silentLlm(): LlmClient {
   return {
@@ -32,7 +33,7 @@ async function scratchDir(prefix: string): Promise<string> {
 }
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function boot(): Promise<RunningServer> {

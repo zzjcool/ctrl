@@ -32,6 +32,7 @@ import {
 } from "../../src/selfedit/git.ts"
 import type { CommandOptions, CommandResult, GitOptions, RunCommandFn } from "../../src/selfedit/git.ts"
 import { inspectGitProperties } from "../../src/selfedit/git-guard.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -44,7 +45,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {
@@ -282,7 +283,7 @@ test("apply is refused when the hooks directory is a symbolic link", async () =>
   const repo = await makeRepo()
   const db = await makeDb()
   const hooksDir = path.join(repo, ".git", "hooks")
-  await rm(hooksDir, { recursive: true, force: true })
+  await rmTree(hooksDir)
   await symlink("/tmp/ctrl-guard-elsewhere", hooksDir, "dir")
   await seedBranch(repo, "self/linked", { "src/web/extra.ts": "export const extra = 5\n" })
   seedProposal(db, "linked", "self/linked")

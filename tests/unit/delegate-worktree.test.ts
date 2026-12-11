@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
@@ -20,6 +20,7 @@ import { createJobTools } from "../../src/jobs/tools.ts"
 import type { CommandResult, RunCommandFn } from "../../src/selfedit/git.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const FAKE_PI_SOURCE = `#!/bin/sh
 printf '%s' "$2" > "\${FAKE_PI_TASK_FILE}"
@@ -51,7 +52,7 @@ after(async () => {
     }
   }
   for (const name of PROBE_ENV) delete process.env[name]
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 beforeEach(() => {

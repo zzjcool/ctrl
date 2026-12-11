@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -12,11 +12,12 @@ import { CODEMODE_TOOL_NAMES } from "../../src/tools/codemode.ts"
 import { TOOL_HELP_CATALOGUE_HEADER, TOOL_HELP_TOOL_NAME, createToolHelpTool } from "../../src/tools/help.ts"
 import { createTools } from "../../src/tools/index.ts"
 import { TOOL_SUMMARY, TOOL_SUMMARY_MAX_CHARS } from "../../src/tools/summary.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function fakeGate(): SelfEditGate {

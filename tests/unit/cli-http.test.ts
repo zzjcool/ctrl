@@ -6,6 +6,7 @@ import { after, before, test } from "node:test"
 import { API_TIMEOUT_MS, ApiError, DEFAULT_API_HOST, DEFAULT_API_PORT, apiRequest, baseUrl, readToken } from "../../src/cli/http.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubReply, StubServer } from "../support/cli-stub.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const stubs: StubServer[] = []
 const savedHost = process.env.CTRL_HOST
@@ -68,7 +69,7 @@ test("readToken prefers CTRL_TOKEN and falls back to the token file", async () =
     await rm(path.join(home, ".ctrl", "auth-token"))
     assert.equal(readToken(CLEAN_ENV, home), undefined)
   } finally {
-    await rm(home, { recursive: true, force: true })
+    await rmTree(home)
   }
 })
 

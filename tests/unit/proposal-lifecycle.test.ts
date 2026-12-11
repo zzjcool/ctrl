@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -31,6 +31,7 @@ import { flushPendingWake } from "../../src/server/pending-wake.ts"
 import { wakeTextFor } from "../../src/server/wake.ts"
 import { GateError, RESTART_DELAY_MS, SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranch } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -43,7 +44,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { viewableImage } from "../../src/media/images.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -13,7 +14,7 @@ const PNG_1X1 = Buffer.from(
 const dirs: string[] = []
 
 after(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) rmTreeSync(dir)
 })
 
 function scratch(prefix: string): string {
@@ -60,7 +61,7 @@ function outsideRoot(prefix: string, agentHome: string): string {
       continue
     }
     if (forbidden.some((blocked) => within(realOrResolved(dir), blocked))) {
-      rmSync(dir, { recursive: true, force: true })
+      rmTreeSync(dir)
       rejected.push(`${root} (resolves into a view root)`)
       continue
     }

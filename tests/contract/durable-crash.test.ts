@@ -5,7 +5,7 @@ import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,6 +22,7 @@ import { entryText } from "../../src/engine/durable/host.ts"
 import { engineDatabase } from "../../src/engine/durable/paths.ts"
 import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
 import type { AgentRunResult } from "../../src/engine/sdk-agent.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -42,7 +43,7 @@ const TEST_TIMEOUT_MS = 60_000
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 interface FakeModel {

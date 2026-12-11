@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -16,6 +16,7 @@ import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface Reply {
   status: number
@@ -184,10 +185,10 @@ before(async () => {
 after(async () => {
   await fixture.running.close()
   await fixture.fake.close()
-  await rm(fixture.root, { recursive: true, force: true })
-  await rm(fixture.workspace, { recursive: true, force: true })
-  await rm(fixture.binDir, { recursive: true, force: true })
-  await rm(fixture.repo, { recursive: true, force: true })
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
+  await rmTree(fixture.binDir)
+  await rmTree(fixture.repo)
 })
 
 const api = (method: string, requestPath: string, body?: unknown): Promise<Reply> =>
@@ -939,8 +940,8 @@ test("a job with no renderable output still answers with every job key and an em
       assert.equal(job.output, "")
     }
   } finally {
-    await rm(jobPaths(home, noLog).dir, { recursive: true, force: true })
-    await rm(jobPaths(home, blankLog).dir, { recursive: true, force: true })
+    await rmTree(jobPaths(home, noLog).dir)
+    await rmTree(jobPaths(home, blankLog).dir)
   }
 })
 
@@ -1046,7 +1047,7 @@ test("GET /api/events/stats reports the read counters and refuses a write, so th
     assert.equal(tailPoll.page.total, base + 1)
   } finally {
     closeStore(resolvePaths(home))
-    await rm(home, { recursive: true, force: true })
+    await rmTree(home)
   }
 
   const wrote = await api("POST", "/api/events/stats", {})
@@ -1152,7 +1153,7 @@ test("a config.json model list reaches the dropdown without hiding the builtin m
   } finally {
     if (previousRoot === undefined) delete process.env.CTRL_ROOT
     else process.env.CTRL_ROOT = previousRoot
-    await rm(modelsRoot, { recursive: true, force: true })
+    await rmTree(modelsRoot)
   }
 })
 

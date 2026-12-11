@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -26,6 +26,7 @@ import { renderJobStatus } from "../../src/jobs/tools.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { wakeText, wakeTextFor } from "../../src/server/wake.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -182,7 +183,7 @@ async function waitForFile(file: string, timeoutMs = 10_000): Promise<void> {
 }
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 test("a clean worker leaves the ledger quiet", async () => {

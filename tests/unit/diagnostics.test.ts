@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -25,6 +25,7 @@ import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "..
 import { handleApiRequest } from "../../src/server/routes.ts"
 import { __resetSlowOpForTests, recordSlow, setSlowOpEnabled, slowOpSnapshot } from "../../src/shared/slow-op.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = new Date("2026-05-04T12:00:00.000Z")
 
@@ -258,7 +259,7 @@ test("collectDiagnostics aggregates every health section", async () => {
     assert.equal(snapshot.loopLag.samples, 0)
     assert.equal(snapshot.slowOps.total, 0)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })
@@ -285,7 +286,7 @@ test("git hygiene counts stray worktrees but not the main checkout", async () =>
     assert.equal(slashed.git.worktrees, 1)
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -338,7 +339,7 @@ test("git hygiene leaves the infrastructure worktrees out of the leftover count"
     )
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -367,7 +368,7 @@ test("threshold evaluation flags the metrics that left their bands", async () =>
       assert.ok(breach.detail.length > 0)
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })
@@ -436,7 +437,7 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     assert.equal(reused.length, 1, "the same breach reuses the same focus instead of stacking a twin")
     assert.equal(reused[0]?.id, first.createdFocusIds[0])
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })
@@ -520,7 +521,7 @@ test("the diagnostics route validates days and methods and returns the snapshot"
       assert.equal(typeof reply.json[section], "object", section)
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })
@@ -542,7 +543,7 @@ test("collectDiagnostics carries the stream snapshot when the route hands one ov
     const without = await collectDiagnostics({ db, agentHome: home, repoRoot: home, baseBranch: "main", now: NOW })
     assert.equal(without.streams, null, "a server with no stream hub reports null instead of guessing")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })

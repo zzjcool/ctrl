@@ -3,6 +3,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const require = createRequire(import.meta.url)
 const fs: typeof import("node:fs") = require("node:fs")
@@ -29,7 +30,7 @@ const { appendRecord, physicalLineCount, readRecords, readRecordsWithStats } = l
 const dirs: string[] = []
 
 after(() => {
-  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs) rmTreeSync(dir)
 })
 
 function tempLog(): string {

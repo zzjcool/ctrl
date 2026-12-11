@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -10,6 +10,7 @@ import { insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { apiRequest, type GatewayReply } from "../support/http-gateway.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "memory-proposals"
 
@@ -95,8 +96,8 @@ before(async () => {
 
 after(async () => {
   await running.close()
-  await rm(root, { recursive: true, force: true })
-  await rm(workspace, { recursive: true, force: true })
+  await rmTree(root)
+  await rmTree(workspace)
 })
 
 test("the list names the pending proposals and filters by status", async () => {

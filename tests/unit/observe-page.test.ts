@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -8,6 +8,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { readCompactionStatus } from "../../src/memory/compaction-status.ts"
 import { element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 process.env.TZ = "Asia/Shanghai"
 
@@ -231,7 +232,7 @@ function compactionStatus(): Record<string, unknown> {
     return JSON.parse(JSON.stringify(readCompactionStatus(db, COMPACTION_NOW))) as Record<string, unknown>
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 }
 

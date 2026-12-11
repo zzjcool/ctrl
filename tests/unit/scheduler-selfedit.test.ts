@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdtemp, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -9,11 +9,12 @@ import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { createSchedulerDispatch } from "../../src/server/server.ts"
 import { git } from "../../src/selfedit/git.ts"
 import type { SelfEditGate, SelfEditStart, SelfEditStartOptions } from "../../src/selfedit/gate.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function scratchDir(prefix: string): Promise<string> {

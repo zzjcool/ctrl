@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, beforeEach, test } from "node:test"
@@ -21,6 +21,7 @@ import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 import { appSources } from "./app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const fakePiSource = `#!/bin/sh
 sleep "\${QUEUE_WAIT_SLEEP:-0}"
@@ -61,7 +62,7 @@ after(async () => {
     const value = savedEnv.get(key)
     if (value !== undefined) process.env[key] = value
   }
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 beforeEach(() => {
