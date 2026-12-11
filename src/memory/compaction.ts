@@ -4,7 +4,6 @@ import type { Session } from "../engine/log.ts"
 import { runAgent } from "../engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../engine/types.ts"
 import { errorMessage } from "./events.ts"
-import { oneLine } from "../shared/strings.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
@@ -13,13 +12,21 @@ import { createMemoryIndex, type MemoryIndex } from "./index.ts"
 import { PROFILE_MAX_BYTES, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
 import { profileBudgetLine } from "./profile-promote.ts"
 import {
+  compactionCount,
+  compactionRowLine,
+  compactionSelectCap,
+  nextRoundStop,
+  renderCompactionRoundInput,
+  roundProgress,
+} from "./domain-dream.ts"
+import {
   createCompactionRunState,
   startCompactionRound,
   type CompactionRunState,
   type RejectedCompactionOp,
 } from "./compaction-run-state.ts"
 import { getMemory } from "./memories.ts"
-import { asInteger, newPrefixedId } from "./values.ts"
+import { newPrefixedId } from "./values.ts"
 import { recordUsage } from "./usage.ts"
 import {
   insertCompactionRunRow,
@@ -38,8 +45,8 @@ export type CompactionStop = (typeof COMPACTION_STOPS)[number]
 
 export const COMPACTION_RUNNING = "running"
 
-export const COMPACTION_DEFAULT_BATCH = 20
-export const COMPACTION_MAX_BATCH = 100
+export { COMPACTION_DEFAULT_BATCH, COMPACTION_MAX_BATCH } from "./domain-dream.ts"
+
 export const COMPACTION_ROUND_CAP = 12
 export const COMPACTION_TOKEN_BUDGET = 400_000
 export const COMPACTION_SESSION_PREFIX = "compaction-"
@@ -144,7 +151,7 @@ interface RunContext {
 export async function runCompaction(opts: CompactionRunOptions): Promise<CompactionRunSummary> {
   const clock = opts.now ?? (() => new Date())
   const startedAt = clock()
-  const timeout = AbortSignal.timeout(clampCount(opts.timeoutMs, COMPACTION_RUN_TIMEOUT_MS, 1))
+  const timeout = AbortSignal.timeout(compactionCount(opts.timeoutMs, COMPACTION_RUN_TIMEOUT_MS, 1))
   const signal = opts.signal === undefined ? timeout : AbortSignal.any([opts.signal, timeout])
   pruneCompactionRuns(opts.db)
   recoverStaleCompactionRuns(opts.db, startedAt)
@@ -161,8 +168,8 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     runId,
     charsIn: batchChars(opts.db, batch),
     rounds: 0,
-    roundCap: clampCount(opts.roundCap, COMPACTION_ROUND_CAP, 1),
-    tokenBudget: clampCount(opts.tokenBudget, COMPACTION_TOKEN_BUDGET, 1),
+    roundCap: compactionCount(opts.roundCap, COMPACTION_ROUND_CAP, 1),
+    tokenBudget: compactionCount(opts.tokenBudget, COMPACTION_TOKEN_BUDGET, 1),
     tokensIn: 0,
     tokensOut: 0,
     stopped: "failed",
@@ -197,9 +204,15 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
 async function runRounds(ctx: RunContext, session: Session): Promise<void> {
   while (true) {
     const pending = pendingBatchIds(ctx.db, ctx.state.batch)
-    if (pending.length === 0) return stopRun(ctx, "batch-empty")
-    if (ctx.rounds >= ctx.roundCap) return stopRun(ctx, "round-cap")
-    if (ctx.tokensIn + ctx.tokensOut >= ctx.tokenBudget) return stopRun(ctx, "budget")
+    const stop = nextRoundStop({
+      pending: pending.length,
+      rounds: ctx.rounds,
+      roundCap: ctx.roundCap,
+      tokensIn: ctx.tokensIn,
+      tokensOut: ctx.tokensOut,
+      tokenBudget: ctx.tokenBudget,
+    })
+    if (stop !== undefined) return stopRun(ctx, stop)
     const feedback = [...ctx.state.rejected]
     const omitted = ctx.state.rejectedOmitted
     startCompactionRound(ctx.state)
@@ -207,8 +220,14 @@ async function runRounds(ctx: RunContext, session: Session): Promise<void> {
     const ok = await runRound(ctx, session, pending, feedback, omitted)
     if (!ok) return
     const after = pendingBatchIds(ctx.db, ctx.state.batch).length
-    ctx.state.digested += Math.max(0, pending.length - after)
-    if (ctx.state.opsAccepted === acceptedBefore && after >= pending.length) return stopRun(ctx, "no-progress")
+    const outcome = roundProgress({
+      acceptedBefore,
+      acceptedAfter: ctx.state.opsAccepted,
+      pendingBefore: pending.length,
+      pendingAfter: after,
+    })
+    ctx.state.digested += outcome.digested
+    if (outcome.noProgress) return stopRun(ctx, "no-progress")
   }
 }
 
@@ -297,23 +316,16 @@ function renderRoundInput(
   feedback: readonly RejectedCompactionOp[],
   omitted: number,
 ): string {
-  const state = ctx.state
-  const lines = [
-    `round ${round}: ${pending.length} unprocessed raw memories are left in this batch.`,
-    profileBudgetLine(ctx.home),
-    `unprocessed raw (${COMPACTION_PENDING_PREVIEW} at most):`,
-  ]
-  const rows = listBatchRows(ctx.db, pending)
-  if (rows.length === 0) lines.push("(none)")
-  lines.push(...rows)
-  if (pending.length > rows.length) lines.push(`…(${pending.length - rows.length} more, read them with recall)`)
-  if (state.createdIds.length > 0) lines.push(`created this run: ${state.createdIds.join(", ")}`)
-  if (feedback.length > 0) {
-    lines.push("", "rejected last round — fix the reason and try again:")
-    for (const entry of feedback) lines.push(`- ${entry.op} [${entry.ids.join(", ")}]: ${entry.reason}`)
-    if (omitted > 0) lines.push(`- …and ${omitted} more rejection${omitted === 1 ? "" : "s"} withheld to keep this prompt small`)
-  }
-  return lines.join("\n")
+  return renderCompactionRoundInput({
+    round,
+    pending: pending.length,
+    budgetLine: profileBudgetLine(ctx.home),
+    previewLimit: COMPACTION_PENDING_PREVIEW,
+    rows: listBatchRows(ctx.db, pending),
+    createdIds: ctx.state.createdIds,
+    feedback,
+    omitted,
+  })
 }
 
 function listBatchRows(db: MemoryDb, pending: readonly string[]): string[] {
@@ -321,11 +333,7 @@ function listBatchRows(db: MemoryDb, pending: readonly string[]): string[] {
   for (const id of pending.slice(0, COMPACTION_PENDING_PREVIEW)) {
     const row = getMemory(db, id)
     if (row === undefined) continue
-    const text = oneLine(row.text)
-    const clipped = Array.from(text).length > COMPACTION_ROW_CHARS
-      ? `${Array.from(text).slice(0, COMPACTION_ROW_CHARS).join("")}…`
-      : text
-    rows.push(`[${row.id} ${row.kind} imp ${row.importance.toFixed(2)}] ${clipped}`)
+    rows.push(compactionRowLine(row, COMPACTION_ROW_CHARS))
   }
   return rows
 }
@@ -382,7 +390,7 @@ function pruneCompactionRuns(db: MemoryDb, keep: number = COMPACTION_RUN_HISTORY
 }
 
 export function selectMemoryBatch(db: MemoryDb, limit: unknown): string[] {
-  const cap = clampCount(limit, COMPACTION_DEFAULT_BATCH, 1, COMPACTION_MAX_BATCH)
+  const cap = compactionSelectCap(limit)
   const claimed = [...pendingProposalTargets(db)]
   const rows = listRawMemoryIdRows(db, claimed, cap)
   const ids: string[] = []
@@ -441,12 +449,6 @@ function activeChars(db: MemoryDb, ids: readonly string[]): number {
     if (typeof row.text === "string") total += Array.from(row.text).length
   }
   return total
-}
-
-function clampCount(value: unknown, fallback: number, min: number, max: number = Number.MAX_SAFE_INTEGER): number {
-  const parsed = asInteger(value)
-  if (parsed === undefined) return fallback
-  return Math.max(min, Math.min(parsed, max))
 }
 
 function closeIndex(index: MemoryIndex): void {

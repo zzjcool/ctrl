@@ -274,7 +274,7 @@ export function listAcceptedMemoryOpRows(db: MemoryDb, query: MemoryOpListQuery)
     where.push("run_id = ?")
     values.push(query.runId)
   }
-  return db.prepare(`SELECT * FROM memory_ops WHERE ${where.join(" AND ")} ORDER BY rowid DESC`).all(...values)
+  return db.prepare(`SELECT * FROM memory_ops WHERE ${where.join(" AND ")} ORDER BY rowid ASC`).all(...values)
 }
 
 export function listMemoryOpTargetRowsByOp(db: MemoryDb, op: string): MemoryRowData[] {

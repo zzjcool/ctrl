@@ -1,6 +1,6 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { AGENT_ACTOR, ROLLBACK_OP, rollbackCompactionOps } from "./compaction-rollback.ts"
-import type { RollbackSummary } from "./compaction-rollback.ts"
+import { renderRollback, replayGuardReason, type RollbackMark } from "./domain-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
 import {
@@ -56,53 +56,18 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
   }
 }
 
-function renderRollback(summary: RollbackSummary, guard?: string): string {
-  if (summary.replayed === 0) {
-    const reason = guard ?? summary.reason ?? "the rollback replayed nothing"
-    return [reason, ...conflictLines(summary), ...missingLines(summary), ...keptLines(summary)].join("\n")
-  }
-  const lines = [
-    `rolled back ${summary.replayed} op(s): restored ${summary.restored.length}, deleted ${summary.deleted.length}, ` +
-      `edges removed ${summary.edgesRemoved}, proposals reopened ${summary.proposalsReset.length}, ` +
-      `profile rewritten ${summary.profiles.length + summary.profilesRemoved.length}`,
-  ]
-  if (summary.deleted.length > 0) lines.push(`deleted: ${summary.deleted.join(", ")}`)
-  if (summary.restored.length > 0) lines.push(`restored: ${summary.restored.join(", ")}`)
-  if (summary.profiles.length > 0) lines.push(`profile.md restored: ${summary.profiles.join(", ")}`)
-  if (summary.profilesRemoved.length > 0) {
-    lines.push(`profile.md removed (those promotions created it): ${summary.profilesRemoved.join(", ")}`)
-  }
-  if (summary.proposalsReset.length > 0) lines.push(`reopened proposals: ${summary.proposalsReset.join(", ")}`)
-  lines.push(...conflictLines(summary), ...missingLines(summary), ...keptLines(summary))
-  if (summary.reason !== undefined) lines.push(`note: ${summary.reason}`)
-  return lines.join("\n")
-}
-
 function replayGuard(db: MemoryDb, ref: { runId?: string; opId?: string }): string | undefined {
-  const rows = listRollbackMemoryOpRows(db, ROLLBACK_OP)
-  for (const raw of rows) {
+  const marks: RollbackMark[] = []
+  for (const raw of listRollbackMemoryOpRows(db, ROLLBACK_OP)) {
     if (!isRecord(raw)) continue
-    const at = asString(raw.at) ?? "an unrecorded time"
-    if (ref.runId !== undefined && asString(raw.run_id) === ref.runId) {
-      return `run ${ref.runId} was already rolled back at ${at}; replaying it twice would undo the later work`
-    }
-    if (ref.opId !== undefined && parseStringList(asString(raw.targets)).includes(ref.opId)) {
-      return `op ${ref.opId} was already rolled back at ${at}; replaying it twice would undo the later work`
-    }
+    const runId = asString(raw.run_id)
+    marks.push({
+      at: asString(raw.at) ?? "",
+      ...(runId === undefined ? {} : { runId }),
+      targets: parseStringList(asString(raw.targets)),
+    })
   }
-  return undefined
-}
-
-function conflictLines(summary: RollbackSummary): string[] {
-  return summary.conflicts.map((conflict) => `conflict: ${conflict.reason}`)
-}
-
-function keptLines(summary: RollbackSummary): string[] {
-  return summary.kept.map((id) => `kept: ${id} was approved by a human, so it stays as it is`)
-}
-
-function missingLines(summary: RollbackSummary): string[] {
-  return summary.missing.map((id) => `missing: ${id} is gone, so there was nothing to restore`)
+  return replayGuardReason(ref, marks)
 }
 
 function trimmed(value: unknown): string | undefined {

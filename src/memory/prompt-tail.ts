@@ -1,5 +1,6 @@
 import type { PromptTailNote } from "../engine/types.ts"
 import { zeroPromptTailNote } from "../engine/types.ts"
+import { clipProfileLines, utf8Bytes } from "./domain-profile.ts"
 import { clipChars } from "./events.ts"
 import { stripFocusPromptBlock } from "./focus-prompt.ts"
 import { PROFILE_MAX_BYTES, profileContentText } from "./profile.ts"
@@ -196,14 +197,14 @@ function fitProfileBlock(block: string, room: number): string {
   const close = PROFILE_PROMPT_CLOSE
   const mark = PROMPT_TAIL_PROFILE_TRUNCATION_MARK
   const body = block.slice(head.length, Math.max(head.length, block.length - close.length))
-  const fitsBytes = Buffer.byteLength(body, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES
+  const fitsBytes = utf8Bytes(body) <= PROMPT_TAIL_PROFILE_MAX_BYTES
   if (fitsBytes && block.length <= room) return block
   const minWithMark = head.length + mark.length + close.length
   if (room < minWithMark) return ""
-  const kept = clipLinesToBoth(
+  const kept = clipProfileLines(
     body,
     room - minWithMark - 1,
-    PROMPT_TAIL_PROFILE_MAX_BYTES - Buffer.byteLength(`\n${mark}`, "utf8"),
+    PROMPT_TAIL_PROFILE_MAX_BYTES - utf8Bytes(`\n${mark}`),
   )
   if (kept === "") return `${head}${mark}${close}`
   return `${head}${kept}\n${mark}${close}`
@@ -263,42 +264,6 @@ function clipLinesFromTail(body: string, room: number): string {
     break
   }
   return kept.join("\n").replace(/\n+$/u, "")
-}
-
-function clipLinesToBoth(body: string, roomChars: number, roomBytes: number): string {
-  if (roomChars <= 0 || roomBytes <= 0) return ""
-  const kept: string[] = []
-  let chars = 0
-  let bytes = 0
-  for (const line of body.split("\n")) {
-    const gap = kept.length === 0 ? 0 : 1
-    const lineBytes = Buffer.byteLength(line, "utf8")
-    if (chars + gap + line.length <= roomChars && bytes + gap + lineBytes <= roomBytes) {
-      kept.push(line)
-      chars += gap + line.length
-      bytes += gap + lineBytes
-      continue
-    }
-    const tail = clipChars(line, roomChars - chars - gap)
-    const fitted = clipToBytes(tail, roomBytes - bytes - gap).trimEnd()
-    if (fitted !== "") kept.push(fitted)
-    break
-  }
-  return kept.join("\n").replace(/\n+$/u, "")
-}
-
-function clipToBytes(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return ""
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
-  let out = ""
-  let used = 0
-  for (const point of text) {
-    const size = Buffer.byteLength(point, "utf8")
-    if (used + size > maxBytes) break
-    out += point
-    used += size
-  }
-  return out
 }
 
 export function stripPromptTail(text: string): string {
