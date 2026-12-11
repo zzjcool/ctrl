@@ -2,14 +2,25 @@ import assert from "node:assert/strict"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, test } from "node:test"
+import { after, before, test } from "node:test"
 import { API_TIMEOUT_MS, ApiError, DEFAULT_API_HOST, DEFAULT_API_PORT, apiRequest, baseUrl, readToken } from "../../src/cli/http.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubReply, StubServer } from "../support/cli-stub.ts"
 
 const stubs: StubServer[] = []
+const savedHost = process.env.CTRL_HOST
+const savedPort = process.env.CTRL_PORT
+
+before(() => {
+  delete process.env.CTRL_HOST
+  delete process.env.CTRL_PORT
+})
 
 after(async () => {
+  if (savedHost === undefined) delete process.env.CTRL_HOST
+  else process.env.CTRL_HOST = savedHost
+  if (savedPort === undefined) delete process.env.CTRL_PORT
+  else process.env.CTRL_PORT = savedPort
   for (const stub of stubs) await stub.close()
 })
 
