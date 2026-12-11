@@ -619,10 +619,7 @@ function taggedUserMessage(
   kind: string,
   promptTail?: PromptTailNote,
 ): ReturnType<typeof makeUserMessage> {
-  const draft = makeUserMessage(text, promptTail)
-  const tagged = draft as typeof draft & { data: { kind?: string } }
-  tagged.data.kind = kind
-  return draft
+  return makeUserMessage(text, promptTail, kind)
 }
 
 async function runTurnOnce(
@@ -666,6 +663,7 @@ async function runTurnBody(
   const session = attachmentSink(turnSession(log, origin), ctx.attachments, (text) => {
     log.appendUserMessage(text)
   })
+  const kind = messageKindFor(origin)
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
     const memoryDb = ctx.memory.handle()
@@ -702,6 +700,7 @@ async function runTurnBody(
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
+      ...(kind === undefined ? {} : { userMessageKind: kind }),
     }
     await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb, report: (message) => log.appendError({ message, fatal: false }) })
   } catch (error) {

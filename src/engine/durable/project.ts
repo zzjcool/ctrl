@@ -176,9 +176,9 @@ function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>, token: st
   const id = projectedId(entry.id, token)
   switch (entry.kind) {
     case "ctrl.user":
-      return [{ id, event: makeUserMessage(userText(entry), userNote(entry)) }]
+      return [{ id, event: userDraft(entry) }]
     case "pi.user":
-      return [{ id, event: makeUserMessage(userText(entry), userNote(entry)) }]
+      return [{ id, event: userDraft(entry) }]
     case "pi.assistant":
       return assistantDrafts(entry, id)
     case "pi.tool-result":
@@ -248,6 +248,11 @@ function compactionDrafts(entry: EntryRecord, id: string, seqOfEntry: Map<number
     ...(tokensAfter === undefined ? {} : { tokensAfter }),
   }
   return [{ id, event: makeCompaction({ summary, firstKeptSeq: kept }), compaction }]
+}
+
+function userDraft(entry: EntryRecord): ReturnType<typeof makeUserMessage> {
+  const kind = stringOr(recordOf(entry.data).kind, "")
+  return makeUserMessage(userText(entry), userNote(entry), kind === "" ? undefined : kind)
 }
 
 function userText(entry: EntryRecord): string {

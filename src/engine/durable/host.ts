@@ -49,6 +49,7 @@ export interface DurableAnswer {
 
 export interface DurableAskOptions {
   promptTail?: string
+  kind?: string
 }
 
 export interface DurableEntryDraft {
@@ -149,6 +150,7 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
       return runOnce(root, context, text, notes, {
         promptTail: options?.promptTail,
         promptTailNote: options?.promptTailNote,
+        kind: options?.kind,
       })
     },
     entries,
@@ -209,6 +211,7 @@ async function runOnce(
   options: DurableAskOptions & { promptTailNote?: PromptTailNote },
 ): Promise<DurableRunOutcome> {
   const note = options.promptTailNote
+  const kind = options.kind
   notes.tail = options.promptTail
   const requestId = await requestIdOf(root, text, context)
   const submission = await root.submit(
@@ -216,14 +219,19 @@ async function runOnce(
       type: "input",
       content: text,
       ...(requestId === undefined ? {} : { requestId }),
-      ...(note === undefined
-        ? {}
-        : { entry: { kind: DURABLE_USER_KIND, data: { text, promptTail: { ...note, ids: [...note.ids] } } } }),
+      ...(note === undefined && kind === undefined ? {} : { entry: userEntry(text, note, kind) }),
     },
     context,
   )
   const settled = await submission.wait(context)
   return outcomeOf(settled)
+}
+
+function userEntry(text: string, note: PromptTailNote | undefined, kind: string | undefined): { kind: string; data: JsonValue } {
+  const data: Record<string, JsonValue> = { text }
+  if (note !== undefined) data.promptTail = { ...note, ids: [...note.ids] }
+  if (kind !== undefined) data.kind = kind
+  return { kind: DURABLE_USER_KIND, data }
 }
 
 export function outcomeOf(settled: SettledSubmissionRecord): DurableRunOutcome {

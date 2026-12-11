@@ -159,6 +159,32 @@ test("a durable turn writes the log and the durable entries agree with it", asyn
   assert.equal(state.entrySeq, 2)
 })
 
+test("a wake turn keeps its job kind in the transcript and in the projected event", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const scripted = scriptedLlm([response("the worker finished")])
+
+  await runDurableAgent({
+    sessionId: "main",
+    input: "[ctrl] worker job-1 finished",
+    session,
+    llm: scripted.llm,
+    tools: [],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+    userMessageKind: "job",
+  })
+
+  const events = loggedEvents(home)
+  const wake = events.find((event) => event.type === "user_message")
+  assert.equal((wake?.data as { kind?: unknown } | undefined)?.kind, "job")
+  assert.equal((wake?.data as { text?: string } | undefined)?.text, "[ctrl] worker job-1 finished")
+
+  const user = visible(await durableEntries(home)).find((entry) => entry.kind === "ctrl.user")
+  assert.equal((user?.data as { kind?: unknown } | undefined)?.kind, "job", "the entry carries the kind too")
+})
+
 test("an answer keeps its reasoning in the entry and in the projected event, and nowhere else", async () => {
   const home = await newHome()
   const session = openLog(home)

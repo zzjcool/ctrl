@@ -13,6 +13,7 @@ export interface ImportedUserEntry extends ImportedEntryBase {
   type: "user"
   text: string
   promptTail?: PromptTailNote
+  kind?: string
 }
 
 export interface ImportedToolCall {
@@ -255,6 +256,7 @@ function pushEvent(
 }
 
 function userEntry(event: Extract<SessionEvent, { type: "user_message" }>): ImportedUserEntry {
+  const kind = (event.data as { kind?: unknown }).kind
   return {
     type: "user",
     id: entryId("user", event.seq),
@@ -262,6 +264,7 @@ function userEntry(event: Extract<SessionEvent, { type: "user_message" }>): Impo
     ts: event.ts,
     text: event.data.text,
     ...(event.data.promptTail === undefined ? {} : { promptTail: event.data.promptTail }),
+    ...(typeof kind === "string" ? { kind } : {}),
   }
 }
 
