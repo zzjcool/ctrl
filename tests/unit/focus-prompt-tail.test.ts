@@ -6,7 +6,6 @@ import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse, SessionEvent, ToolSpec } from "../../src/engine/durable.ts"
 import { createSession, type Session } from "../../src/engine/durable.ts"
 import { runDurableAgent } from "../../src/engine/durable/engine.ts"
-import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { completeFocus, focusPromptBlock, formatFocusLine, upsertFocus, type FocusItem } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING, renderFocusPromptBlock, stripFocusPromptBlock } from "../../src/memory/focus-prompt.ts"
@@ -72,10 +71,6 @@ function systemOf(request: LlmCompleteRequest): string {
 function lastUserOf(request: LlmCompleteRequest): string {
   const users = request.messages.filter((message) => message.role === "user")
   return textOf(users.at(-1))
-}
-
-function event(seq: number, type: string, data: unknown): SessionEvent {
-  return { seq, ts: "2026-11-25T00:00:00.000Z", type, data } as SessionEvent
 }
 
 function focusItem(id: string, text: string, updatedAt: string): FocusItem {
@@ -181,27 +176,6 @@ test("an empty focus adds no tail and no empty section", () => {
   } finally {
     db.close()
   }
-})
-
-test("replaying the log strips the focus blocks old turns left behind", () => {
-  const stale = renderFocusPromptBlock(["- [doing] foc-old 上一轮的事（0-1d, no evidence）"])
-  const fresh = renderFocusPromptBlock(["- [open] foc-new 这一轮的事（0-1d, no evidence）"])
-  const withRecall = `${stale}`
-  const history = buildHistory([
-    event(1, "user_message", { text: `第一轮\n\n${stale}` }),
-    event(2, "memory_recall", { memoryIds: ["m0"], query: "第一轮", text: "Recalled memory:\n- [fact; m0] 旧记忆" }),
-    event(3, "assistant_message", { text: "回答", toolCalls: [] }),
-    event(4, "user_message", { text: `第二轮\n\n${withRecall}` }),
-    event(5, "memory_recall", { memoryIds: ["m1"], query: "第二轮", text: "Recalled memory:\n- [fact; m1] 端口是 7333" }),
-    event(6, "assistant_message", { text: "回答二", toolCalls: [] }),
-    event(7, "user_message", { text: `第三轮\n\n${fresh}` }),
-  ])
-  assert.equal(history.length, 5)
-  assert.equal(textOf(history[0]?.message), "第一轮\n\nRecalled memory:\n- [fact; m0] 旧记忆")
-  assert.equal(textOf(history[2]?.message), "第二轮\n\nRecalled memory:\n- [fact; m1] 端口是 7333")
-  assert.equal(textOf(history[4]?.message), "第三轮")
-  const replayed = history.map((item) => textOf(item.message)).join("\n")
-  assert.equal((replayed.match(/以下是你当前的 focus 列表/g) ?? []).length, 0, replayed)
 })
 
 test("stripping leaves a message that only looks like a focus block alone", () => {

@@ -6,7 +6,6 @@ import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { createSession } from "../../src/engine/durable.ts"
 import { runDurableAgent } from "../../src/engine/durable/engine.ts"
-import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { ASK_USER_TOOL_NAME } from "../../src/memory/ask.ts"
 import {
   PROSE_QUESTION_GATE_ENABLED,
@@ -82,18 +81,6 @@ function askCall(): { callId: string; name: string; args: Record<string, unknown
   return { callId: "call-ask", name: ASK_USER_TOOL_NAME, args: { question: "要不要顺手把 B 也改掉？" } }
 }
 
-function textOf(message: { content: unknown } | undefined): string {
-  if (message === undefined) return ""
-  if (typeof message.content === "string") return message.content
-  const parts: unknown[] = Array.isArray(message.content) ? message.content : []
-  return parts
-    .map((part) => {
-      const piece = part as { type?: unknown; text?: unknown }
-      return piece.type === "text" && typeof piece.text === "string" ? piece.text : ""
-    })
-    .join("")
-}
-
 function assistantTexts(events: readonly SessionEvent[]): string[] {
   return events.flatMap((entry) => (entry.type === "assistant_message" ? [entry.data.text] : []))
 }
@@ -139,14 +126,14 @@ test("the note never rewrites the turn it describes", () => {
   assert.deepEqual(assistantTexts(turn), [spoken])
 })
 
-test("the note rides the next tail and leaves nothing behind on replay", () => {
+test("the note rides the next tail and strips back out of it", () => {
   const block = renderProseQuestionPromptBlock(["要不要顺手把 B 也改掉？"])
   const tail = composePromptTail([block])
   assert.ok(tail.length > 0)
-  assert.equal(stripPromptTail(`下一轮的原话\n\n${tail}`), "下一轮的原话", "one turn later the note is gone")
-  const history = buildHistory([event("user_message", { text: `下一轮的原话\n\n${tail}` }), event("assistant_message", { text: "好" })])
-  assert.equal(textOf(history[0]?.message), "下一轮的原话")
-  assert.equal(textOf(history[0]?.message).includes(PROSE_QUESTION_PROMPT_HEADING), false)
+  const next = `下一轮的原话\n\n${tail}`
+  assert.equal(stripPromptTail(next), "下一轮的原话", "one turn later the note is gone")
+  assert.equal(stripPromptTail(next).includes(PROSE_QUESTION_PROMPT_HEADING), false)
+  assert.notEqual(next, stripPromptTail(next), "the note really was in the tail")
 })
 
 test("the note strips out of a full tail the same way the profile and the focus rows do", () => {

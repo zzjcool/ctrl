@@ -17,7 +17,6 @@ import { sdkModel } from "../../src/engine/stream-usage.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const engine = readFileSync(path.join(repoRoot, "src/engine/stream-usage.ts"), "utf8")
-const defaults = readFileSync(path.join(repoRoot, "src/settings/defaults.ts"), "utf8")
 
 test("every model family the agent may run on has an honest window", () => {
   assert.equal(contextWindowForModel("claude-sonnet-4-5"), 200_000)
@@ -99,11 +98,10 @@ test("the model the turn builds carries the window the table declares", () => {
   assert.doesNotMatch(durableModel, /JSON\.stringify\(context\)/u, "the turn metric must not serialize the whole context")
 })
 
-test("the settings surface keeps its 41 keys and the reserve default the policy declares", () => {
-  assert.equal(SETTING_SPECS.length, 41)
-  assert.equal(new Set(SETTING_KEYS).size, 41)
+test("the settings surface keeps its 40 keys", () => {
+  assert.equal(SETTING_SPECS.length, 40)
+  assert.equal(new Set(SETTING_KEYS).size, 40)
   for (const key of ["modelContextWindows", "compactionBudget", "contextWindow", "keepRecentTokens"]) {
     assert.equal(SETTING_SPECS.some((spec) => spec.key === key), false, `${key} is derived, not a new setting`)
   }
-  assert.match(defaults, /COMPACTION_RESERVE_TOKENS = 600_000/u)
 })

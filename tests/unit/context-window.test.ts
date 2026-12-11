@@ -6,7 +6,6 @@ import path from "node:path"
 import { after, test } from "node:test"
 import { createSession, type Session } from "../../src/engine/durable.ts"
 import type { SessionEvent } from "../../src/engine/durable.ts"
-import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { readCompactionPointer, resolvePaths } from "../../src/engine/log.ts"
 
 const dirs: string[] = []
@@ -93,21 +92,6 @@ test("the waiting marker never reaches the context", async () => {
   assert.equal(session.events().some((event) => event.type === "assistant_pending"), true, "the log keeps it")
 })
 
-test("the window alone renders the same history as the whole log", async () => {
-  const { session } = await seeded(8)
-  const firstKept = session.events()[4]!.seq
-  session.appendCompaction({ summary: "SUMMARY", firstKeptSeq: firstKept })
-  session.appendAssistantMessage({ text: "answer" })
-  const full = buildHistoryWithStats(session.events())
-  const windowed = buildHistoryWithStats(session.contextEvents().events)
-  assert.deepEqual(
-    windowed.history.map((item) => item.message.role),
-    full.history.map((item) => item.message.role),
-  )
-  assert.equal(windowed.history.length, full.history.length)
-  assert.equal(windowed.droppedToolResults, full.droppedToolResults)
-})
-
 test("a write from another connection grows the cache instead of replaying the log", async () => {
   const { home, session } = await seeded(5)
   assert.equal(session.eventsRead().read, "full", "the first read fills the cache")
@@ -142,22 +126,4 @@ test("a log written before the pointer existed is read as a window and the point
   assert.equal(context.read, "window", "the boundary is derived from the log, not from a full replay")
   const recorded = readCompactionPointer(resolvePaths(home))
   assert.equal(recorded?.firstKeptSeq, firstKept, "the derived boundary is stored for the next read")
-})
-
-test("a tool result whose call fell outside the window is dropped, not sent to the model", () => {
-  const event = (seq: number, type: string, data: unknown): SessionEvent =>
-    ({ id: `e${seq}`, seq, ts: "2026-12-01T00:00:00.000Z", type, data }) as unknown as SessionEvent
-  const windowed = [
-    event(4, "tool_result", { callId: "gone-1", name: "read", ok: true, output: "its call is out of the window" }),
-    event(5, "assistant_message", { text: "", toolCalls: [{ callId: "kept-1", name: "read", args: {} }] }),
-    event(6, "tool_result", { callId: "kept-1", name: "read", ok: true, output: "paired" }),
-    event(7, "compaction", { summary: "SUMMARY", firstKeptSeq: 4 }),
-  ]
-  const built = buildHistoryWithStats(windowed)
-  assert.equal(built.droppedToolResults, 1, "the orphan is removed even though its call was never in the input")
-  const survivors = built.history.filter((item) => item.message.role === "toolResult")
-  assert.deepEqual(
-    survivors.map((item) => (item.message as { toolCallId: string }).toolCallId),
-    ["kept-1"],
-  )
 })

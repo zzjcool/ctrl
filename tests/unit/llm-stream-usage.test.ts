@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_MAX_TOKENS, createChatCompletionsClient } from "../../src/engine/llm.ts"
-import { SDK_MAX_TOKENS } from "../../src/engine/sdk-agent.ts"
+import { SDK_MAX_TOKENS } from "../../src/settings/defaults.ts"
 import { DEFAULT_MAX_TOKENS as SERVER_MAX_TOKENS } from "../../src/server/server.ts"
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hi" }] }
