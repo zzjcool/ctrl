@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process"
-import type { ChildProcess } from "node:child_process"
 import type { DatabaseSync } from "node:sqlite"
 import { closeSync, openSync } from "node:fs"
 import type { SettledFrame } from "../ports/worker.ts"
@@ -7,7 +5,6 @@ import { registerTask } from "../server/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { startWorker } from "../workers/supervisor.ts"
-import { logFilterArgv } from "./log-filter.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
@@ -17,7 +14,6 @@ import {
   nonEmpty,
   resolveBinary,
   resolveCwd,
-  resolveWorkerProtocol,
   sessionOwnerId,
   signalGroup,
   sleep,
@@ -41,11 +37,8 @@ import {
 } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
-import type { WorkerProtocol } from "./limits.ts"
 import { V1Job, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
 import type { V1WorkerFactory } from "./v1-worker.ts"
-
-export { resolveWorkerProtocol }
 
 export const DEFAULT_PI_BIN = "pi"
 
@@ -150,10 +143,7 @@ export class JobRunner {
   private readonly thinking: string | undefined
   private readonly repoLedger: RepoLedger
   private readonly usageDb: (() => DatabaseSync | undefined) | undefined
-  private readonly workerProtocol: WorkerProtocol
   private readonly workerFactory: V1WorkerFactory
-
-  private readonly children = new Map<string, number>()
 
   private readonly v1Jobs = new Map<string, V1Job>()
 
@@ -170,7 +160,6 @@ export class JobRunner {
     this.thinking = nonEmpty(config.thinking)
     this.usageDb = config.usageDb
     this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
-    this.workerProtocol = resolveWorkerProtocol()
     this.workerFactory = config.workerFactory ?? startWorker
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
@@ -184,12 +173,8 @@ export class JobRunner {
     return this.stallMinutes * 60_000
   }
 
-  get protocol(): WorkerProtocol {
-    return this.workerProtocol
-  }
-
   livePids(): Set<number> {
-    const pids = new Set(this.children.values())
+    const pids = new Set<number>()
     for (const worker of this.v1Jobs.values()) {
       if (worker.pid !== undefined) pids.add(worker.pid)
     }
@@ -197,7 +182,7 @@ export class JobRunner {
   }
 
   liveJobIds(): Set<string> {
-    return new Set([...this.children.keys(), ...this.v1Jobs.keys()])
+    return new Set(this.v1Jobs.keys())
   }
 
   workerArgv(input: {
@@ -370,7 +355,7 @@ export class JobRunner {
   }
 
   private runningCount(): number {
-    return Math.max(countRunning(this.agentHome), this.children.size + this.v1Jobs.size)
+    return Math.max(countRunning(this.agentHome), this.v1Jobs.size)
   }
 
   private queuedJobs(): JobView[] {
@@ -488,8 +473,7 @@ export class JobRunner {
     const paths = jobPaths(this.agentHome, input.id)
     const waiting = readJobMeta(this.agentHome, input.id)?.queuedAt
     const repoStart = this.repoLedger.start(input.id, input.cwd)
-    const spawned =
-      this.workerProtocol === "v1" ? this.spawnV1(input, binary, paths) : this.spawnPiJson(input, binary, paths)
+    const spawned = this.spawnV1(input, binary, paths)
     if ("error" in spawned) return { ok: false, output: spawned.error }
 
     const pid = spawned.pid
@@ -505,7 +489,6 @@ export class JobRunner {
       ...(input.role === undefined ? {} : { role: input.role }),
       startedAt: input.startedAt,
       pid,
-      protocol: this.workerProtocol,
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
@@ -515,7 +498,6 @@ export class JobRunner {
       writeJobMeta(this.agentHome, meta)
     } catch (error) {
       if (pid > 0) {
-        this.children.delete(input.id)
         this.abandoned.add(input.id)
         signalGroup(pid, "SIGKILL")
       }
@@ -530,45 +512,6 @@ export class JobRunner {
     }
 
     return { ok: true, output: `started job ${input.id} — poll with job_status`, id: input.id, state: "running" }
-  }
-
-  private spawnPiJson(
-    input: StartJobInput,
-    binary: string,
-    paths: JobPaths,
-  ): { pid: number } | { error: string } {
-    const args = this.workerArgv(input)
-    let child: ChildProcess
-    let logFd: number
-    try {
-      logFd = openSync(paths.logPath, "a")
-    } catch (error) {
-      return { error: `could not open ${paths.logPath}: ${errorMessage(error)}` }
-    }
-    try {
-      child = spawn(process.execPath, logFilterArgv(binary, args), {
-        cwd: input.cwd,
-        detached: true,
-        stdio: ["ignore", logFd, logFd],
-      })
-    } catch (error) {
-      closeSync(logFd)
-      return { error: `failed to start ${this.piBin}: ${errorMessage(error)}` }
-    }
-
-    closeSync(logFd)
-    const pid = child.pid ?? 0
-    if (pid > 0) this.children.set(input.id, pid)
-
-    child.on("exit", (code, signal) => {
-      void this.finalize(input.id, { code: code ?? null, signal: signal ?? null }).catch((error: unknown) => warnExit(error))
-    })
-    child.on("error", (error) => {
-      appendNote(paths.logPath, `ctrl: failed to start ${this.piBin}: ${errorMessage(error)}`)
-      void this.finalize(input.id, { code: 127, signal: null }).catch((cause: unknown) => warnExit(cause))
-    })
-    child.unref()
-    return { pid }
   }
 
   private spawnV1(input: StartJobInput, binary: string, paths: JobPaths): { pid: number } | { error: string } {
@@ -663,7 +606,6 @@ export class JobRunner {
   }
 
   private finalize(id: string, exit: { code: number | null; signal: string | null }): Promise<void> {
-    this.children.delete(id)
     const worker = this.v1Jobs.get(id)
     if (worker !== undefined) {
       this.v1Jobs.delete(id)

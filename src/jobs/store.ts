@@ -5,8 +5,6 @@ import { isSettledOutcome } from "../ports/worker.ts"
 import type { SettledOutcome } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage, oneLine, utcStamp } from "../shared/strings.ts"
-import { isWorkerProtocol } from "./limits.ts"
-import type { WorkerProtocol } from "./limits.ts"
 import { workerRole } from "./roles.ts"
 
 export const JOBS_DIRNAME = "jobs"
@@ -82,8 +80,6 @@ export interface JobMeta {
   usageFrom?: number
 
   usage?: JobUsage
-
-  protocol?: WorkerProtocol
 
   settledAt?: string
 
@@ -203,7 +199,6 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   }
   const usage = normalizeJobUsage(meta.usage)
   if (usage !== undefined) record.usage = usage
-  if (isWorkerProtocol(meta.protocol)) record.protocol = meta.protocol
   if (typeof meta.settledAt === "string" && meta.settledAt !== "") record.settledAt = meta.settledAt
   if (isSettledOutcome(meta.settleOutcome)) record.settleOutcome = meta.settleOutcome
   if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") record.exitedAt = meta.exitedAt
@@ -262,7 +257,6 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     }
     const usage = normalizeJobUsage(candidate.usage)
     if (usage !== undefined) meta.usage = usage
-    if (isWorkerProtocol(candidate.protocol)) meta.protocol = candidate.protocol
     if (typeof candidate.settledAt === "string" && candidate.settledAt !== "") meta.settledAt = candidate.settledAt
     if (isSettledOutcome(candidate.settleOutcome)) meta.settleOutcome = candidate.settleOutcome
     if (typeof candidate.exitedAt === "string" && candidate.exitedAt !== "") meta.exitedAt = candidate.exitedAt
