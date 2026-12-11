@@ -1,8 +1,19 @@
 import { runAbortCommand } from "./abort.ts"
+import { runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
+import { runDoctorCommand } from "./doctor.ts"
+import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
 import { runJobsListCommand, runJobsShowCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
+import { runMemoryListCommand, runMemorySearchCommand } from "./memory.ts"
+import {
+  runProposalsApplyCommand,
+  runProposalsDiscardCommand,
+  runProposalsListCommand,
+  runProposalsShowCommand,
+} from "./proposals.ts"
 import { runSayCommand } from "./say.ts"
+import { runSettingsGetCommand, runSettingsListCommand, runSettingsSetCommand } from "./settings.ts"
 import { runStatusCommand } from "./status.ts"
 import type { ClientOptions } from "../http.ts"
 import type { Flags, Mode } from "../flags.ts"
@@ -16,6 +27,20 @@ export const CLIENT_MODES: readonly Mode[] = [
   "jobs-ls",
   "jobs-show",
   "jobs-stop",
+  "focus-ls",
+  "focus-show",
+  "focus-done",
+  "mem-search",
+  "mem-ls",
+  "proposals-ls",
+  "proposals-show",
+  "proposals-apply",
+  "proposals-discard",
+  "settings-ls",
+  "settings-get",
+  "settings-set",
+  "doctor",
+  "auth-status",
 ]
 
 const CLIENT_MODE_SET: ReadonlySet<string> = new Set<string>(CLIENT_MODES)
@@ -50,23 +75,52 @@ export function clientOptions(flags: Flags, io: CommandIo): ClientOptions {
 }
 
 export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promise<number> {
+  const options = clientOptions(flags, io)
   switch (flags.mode) {
     case "status":
-      return await runStatusCommand(clientOptions(flags, io))
+      return await runStatusCommand(options)
     case "log":
-      return await runLogCommand({ ...clientOptions(flags, io), tail: flags.tail })
+      return await runLogCommand({ ...options, tail: flags.tail })
     case "say":
-      return await runSayCommand({ ...clientOptions(flags, io), text: flags.text ?? "" })
+      return await runSayCommand({ ...options, text: flags.text ?? "" })
     case "abort":
-      return await runAbortCommand(clientOptions(flags, io))
+      return await runAbortCommand(options)
     case "counts":
-      return await runCountsCommand(clientOptions(flags, io))
+      return await runCountsCommand(options)
     case "jobs-ls":
-      return await runJobsListCommand({ ...clientOptions(flags, io), state: flags.state })
+      return await runJobsListCommand({ ...options, state: flags.state })
     case "jobs-show":
-      return await runJobsShowCommand({ ...clientOptions(flags, io), id: flags.id ?? "", lines: flags.lines })
+      return await runJobsShowCommand({ ...options, id: flags.id ?? "", lines: flags.lines })
     case "jobs-stop":
-      return await runJobsStopCommand({ ...clientOptions(flags, io), id: flags.id ?? "" })
+      return await runJobsStopCommand({ ...options, id: flags.id ?? "" })
+    case "focus-ls":
+      return await runFocusListCommand({ ...options, state: flags.state })
+    case "focus-show":
+      return await runFocusShowCommand({ ...options, id: flags.id ?? "" })
+    case "focus-done":
+      return await runFocusDoneCommand({ ...options, id: flags.id ?? "" })
+    case "mem-search":
+      return await runMemorySearchCommand({ ...options, query: flags.query ?? "" })
+    case "mem-ls":
+      return await runMemoryListCommand(options)
+    case "proposals-ls":
+      return await runProposalsListCommand(options)
+    case "proposals-show":
+      return await runProposalsShowCommand({ ...options, id: flags.id ?? "" })
+    case "proposals-apply":
+      return await runProposalsApplyCommand({ ...options, id: flags.id ?? "" })
+    case "proposals-discard":
+      return await runProposalsDiscardCommand({ ...options, id: flags.id ?? "" })
+    case "settings-ls":
+      return await runSettingsListCommand(options)
+    case "settings-get":
+      return await runSettingsGetCommand({ ...options, key: flags.key ?? "" })
+    case "settings-set":
+      return await runSettingsSetCommand({ ...options, key: flags.key ?? "", value: flags.value ?? "" })
+    case "doctor":
+      return await runDoctorCommand(options)
+    case "auth-status":
+      return await runAuthStatusCommand(options)
     default:
       throw new Error(`not a server command: ${flags.mode}`)
   }

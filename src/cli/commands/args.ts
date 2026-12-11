@@ -1,0 +1,82 @@
+import type { Flags } from "../flags.ts"
+
+export class UsageError extends Error {}
+
+export function word(raw: string, label: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === "") throw new UsageError(`${label} must not be empty`)
+  return trimmed
+}
+
+const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-status"]
+
+const TARGET_LABELS: Readonly<Record<string, string>> = {
+  "focus-show": "a focus id",
+  "focus-done": "a focus id",
+  "proposals-show": "a proposal id",
+  "proposals-apply": "a proposal id",
+  "proposals-discard": "a proposal id",
+  "settings-get": "a setting key",
+}
+
+function isGroupedMode(mode: string): boolean {
+  return LIST_MODES.includes(mode) || TARGET_LABELS[mode] !== undefined || mode === "mem-search" || mode === "settings-set"
+}
+
+export function checkClientArguments(flags: Flags, positional: readonly string[]): void {
+  if (flags.purge) throw new UsageError("--purge is only for agent rm")
+  if (flags.yes) throw new UsageError("--yes is only for update")
+  if (flags.force) throw new UsageError("--force is only for ctrl compaction")
+  if (flags.tail !== undefined && flags.mode !== "log") throw new UsageError("--tail is only for ctrl log")
+  if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
+  if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
+    throw new UsageError("--state is only for ctrl jobs ls and ctrl focus ls")
+  }
+  if (isGroupedMode(flags.mode)) {
+    checkGrouped(flags, positional)
+    return
+  }
+  if (flags.mode === "say") {
+    const text = positional.join(" ").trim()
+    if (text === "") throw new UsageError("ctrl say needs a message")
+    flags.text = text
+    return
+  }
+  if (flags.mode === "jobs-show" || flags.mode === "jobs-stop") {
+    const sub = flags.mode.slice("jobs-".length)
+    const id = positional[0]
+    if (id === undefined) throw new UsageError(`ctrl jobs ${sub} needs a job id`)
+    if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+    flags.id = word(id, "job id")
+    return
+  }
+  if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+}
+
+function checkGrouped(flags: Flags, positional: readonly string[]): void {
+  if (LIST_MODES.includes(flags.mode)) {
+    if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+    return
+  }
+  if (flags.mode === "mem-search") {
+    const query = positional.join(" ").trim()
+    if (query === "") throw new UsageError("ctrl mem search needs a query")
+    flags.query = query
+    return
+  }
+  if (flags.mode === "settings-set") {
+    if (positional.length < 2) throw new UsageError("ctrl settings set needs a key and a value")
+    if (positional.length > 2) throw new UsageError(`unexpected argument: ${positional[2]}`)
+    flags.key = word(positional[0] ?? "", "setting key")
+    flags.value = word(positional[1] ?? "", "setting value")
+    return
+  }
+  const mode = flags.mode
+  const label = TARGET_LABELS[mode] ?? "an id"
+  const command = `${mode.split("-")[0]} ${mode.split("-")[1]}`
+  const id = positional[0]
+  if (id === undefined) throw new UsageError(`ctrl ${command} needs ${label}`)
+  if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+  if (mode === "settings-get") flags.key = word(id, "setting key")
+  else flags.id = word(id, "id")
+}

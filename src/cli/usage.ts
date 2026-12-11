@@ -25,6 +25,20 @@ Usage:
   ctrl jobs ls [--state <state>] [--json]
   ctrl jobs show <id> [--lines <n>] [--json]
   ctrl jobs stop <id> [--json]
+  ctrl focus ls [--state <state>] [--json]
+  ctrl focus show <id> [--json]
+  ctrl focus done <id> [--json]
+  ctrl mem search <query> [--json]
+  ctrl mem ls [--json]
+  ctrl proposals ls [--json]
+  ctrl proposals show <id> [--json]
+  ctrl proposals apply <id> [--json]
+  ctrl proposals discard <id> [--json]
+  ctrl settings ls [--json]
+  ctrl settings get <key> [--json]
+  ctrl settings set <key> <value> [--json]
+  ctrl doctor [--json]
+  ctrl auth status [--json]
   ctrl agent list [--root <dir>] [--json]
   ctrl agent new <name> [--model <id>] [--root <dir>] [--json]
   ctrl agent rm <name> [--root <dir>] [--purge]
@@ -43,6 +57,34 @@ Jobs commands:
   ls                 every job with its state, elapsed time and task (--state filters one)
   show <id>          one job plus the tail of its output (--lines <n>, default 40)
   stop <id>          stop a queued or running job
+
+Focus commands:
+  ls                 every open focus item, id and state first (--state filters one state)
+  show <id>          one focus item with what blocks it and the jobs under it
+  done <id>          mark a focus item done, the same DELETE the panel sends
+
+Memory commands:
+  search <query>     what the agent remembers about a phrase, newest hit first
+  ls                 the newest memories with their id, kind, state and text
+
+Proposal commands:
+  ls                 every self-edit proposal with its state and diffstat
+  show <id>          one proposal, its metadata and its diff
+  apply <id>         merge the proposal; ctrl restarts itself afterwards
+  discard <id>       throw the proposal away without touching the branch
+
+Settings commands:
+  ls                 every setting with its current value, marked when it was set
+  get <key>          one setting with its fallback, range or options
+  set <key> <value>  write one setting; integer settings go out as JSON numbers
+
+Doctor command:
+  doctor             the read-only diagnostic snapshot: workers, flakes, prompt
+                     cache, git hygiene, loop lag, slow ops and event reads
+
+Auth command:
+  status             whether this server wants a token, and whether this one
+                     is accepted (exit 1 when it is required and this one is not)
 
 Where the server commands point:
   --host <addr>      the server to talk to (default $CTRL_HOST, else 127.0.0.1)

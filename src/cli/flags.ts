@@ -13,6 +13,20 @@ export type Mode =
   | "jobs-show"
   | "jobs-stop"
   | "counts"
+  | "focus-ls"
+  | "focus-show"
+  | "focus-done"
+  | "mem-search"
+  | "mem-ls"
+  | "proposals-ls"
+  | "proposals-show"
+  | "proposals-apply"
+  | "proposals-discard"
+  | "settings-ls"
+  | "settings-get"
+  | "settings-set"
+  | "doctor"
+  | "auth-status"
   | "help"
   | "version"
 
@@ -62,4 +76,10 @@ export interface Flags {
   text?: string
 
   id?: string
+
+  query?: string
+
+  key?: string
+
+  value?: string
 }
