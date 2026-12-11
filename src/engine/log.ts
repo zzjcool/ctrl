@@ -1357,8 +1357,7 @@ export function physicalLineCount(file: string): number {
 export type ResumePoint =
   | { kind: "clean" }
   | { kind: "dangling_tool_call"; toolCall: Extract<SessionEvent, { type: "tool_call" }> }
-
-  | { kind: "interrupted_turn"; pending: Extract<SessionEvent, { type: "assistant_pending" }> }
+  | { kind: "interrupted_turn"; pending?: SessionEvent }
   | { kind: "empty" }
 
 export function detectResumePoint(events: SessionEvent[]): ResumePoint {
@@ -1367,7 +1366,7 @@ export function detectResumePoint(events: SessionEvent[]): ResumePoint {
     return { kind: "dangling_tool_call", toolCall: point.toolCall as Extract<SessionEvent, { type: "tool_call" }> }
   }
   if (point.kind === "interrupted_turn") {
-    return { kind: "interrupted_turn", pending: point.pending as Extract<SessionEvent, { type: "assistant_pending" }> }
+    return { kind: "interrupted_turn", pending: point.pending as SessionEvent }
   }
   return point
 }

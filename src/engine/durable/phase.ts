@@ -1,0 +1,92 @@
+import type { TurnPhase } from "../../shared/turn-phase.ts"
+import type { DurableAgentRunOptions } from "../sdk-agent.ts"
+import { EMPTY_RESPONSE_NOTE } from "../sdk-agent.ts"
+import type { createTurnMeter } from "../turn-usage.ts"
+import type { CtrlModelHooks } from "./model.ts"
+import type { LlmUsage } from "../sdk-agent.ts"
+
+export interface PhaseTarget {
+  onPhase?: (phase: TurnPhase, tool?: string) => void
+}
+
+export interface PhaseGate {
+  emit(phase: TurnPhase, tool?: string): void
+  compacting(active: boolean): void
+}
+
+export interface TurnCounters {
+  steps: number
+  emitted: boolean
+}
+
+export function phaseGateOf(target: PhaseTarget): PhaseGate {
+  let last: { phase: TurnPhase; tool?: string } | undefined
+  let compacting = false
+  return {
+    emit(phase, tool) {
+      if (compacting) return
+      last = tool === undefined ? { phase } : { phase, tool }
+      target.onPhase?.(phase, tool)
+    },
+    compacting(active) {
+      if (active === compacting) return
+      compacting = active
+      if (active) {
+        target.onPhase?.("compacting")
+        return
+      }
+      const resume = last ?? { phase: "waiting" as const }
+      target.onPhase?.(resume.phase, resume.tool)
+    },
+  }
+}
+
+type HookOptions = Pick<DurableAgentRunOptions, "onDelta" | "onTurnUsage" | "onLogAppend" | "session">
+
+export function turnHooks(
+  opts: HookOptions,
+  counters: TurnCounters,
+  gate: PhaseGate,
+  usage: LlmUsage,
+  meter: ReturnType<typeof createTurnMeter>,
+): CtrlModelHooks {
+  return {
+    onRequestStart: () => {
+      gate.emit("waiting")
+      if (!counters.emitted) return
+      counters.emitted = false
+      opts.onDelta?.("", { reset: true })
+    },
+    onDelta: (text, info) => {
+      if (info?.reset === true) {
+        counters.emitted = false
+        gate.emit("retrying")
+        opts.onDelta?.(text, info)
+        return
+      }
+      if (text === "") return
+      counters.emitted = true
+      gate.emit(info?.kind === "thinking" ? "thinking" : "writing")
+      opts.onDelta?.(text, info)
+      const reading = meter.delta(text.length)
+      if (reading !== undefined) opts.onTurnUsage?.(reading)
+    },
+    onResponse: (response) => {
+      counters.steps += 1
+      addUsage(usage, response.usage)
+      const reading = meter.finish(response.usage)
+      if (reading !== undefined) opts.onTurnUsage?.(reading)
+    },
+    onEmptyAnswer: () => {
+      opts.session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
+      opts.onLogAppend?.()
+    },
+  }
+}
+
+function addUsage(target: LlmUsage, usage: LlmUsage): void {
+  target.promptTokens += usage.promptTokens
+  target.completionTokens += usage.completionTokens
+  target.totalTokens += usage.totalTokens
+  target.cacheReadTokens = (target.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0)
+}

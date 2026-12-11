@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs"
 import { detectResumePoint, eventVersionOf, isSessionEvent, resolvePaths, storeFile } from "../engine/durable.ts"
 import type { ResumePoint, SessionEvent } from "../engine/durable.ts"
+import { durableRunInFlight } from "../engine/durable/host.ts"
 import {
   ReadOnlyStorePool,
   openReadOnlyStore,
@@ -165,6 +166,52 @@ function parseData(value: unknown): Record<string, unknown> {
       : {}
   } catch {
     return {}
+  }
+}
+
+export async function withDurableInterrupt(home: string, snapshot: AgentSnapshot): Promise<AgentSnapshot> {
+  if (snapshot.resumePoint.kind !== "clean") return snapshot
+  if (!lastEventAsks(snapshot.session.sessionId, home)) return snapshot
+  if (!(await durableRunInFlight(home))) return snapshot
+  return { ...snapshot, resumePoint: { kind: "interrupted_turn" } }
+}
+
+const TAIL_BYTES = 65_536
+
+function lastEventAsks(sessionId: string, home: string): boolean {
+  for (const line of readFileTail(resolvePaths(home).eventsFile(sessionId)).split("\n").reverse()) {
+    if (line.trim() === "") continue
+    try {
+      const parsed: unknown = JSON.parse(line)
+      return isSessionEvent(parsed) && parsed.type === "user_message"
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+function readFileTail(file: string): string {
+  let handle: number | undefined
+  try {
+    handle = openSync(file, "r")
+    const size = fstatSync(handle).size
+    const start = Math.max(0, size - TAIL_BYTES)
+    const buffer = Buffer.alloc(size - start)
+    readSync(handle, buffer, 0, buffer.length, start)
+    return buffer.toString("utf8")
+  } catch {
+    return ""
+  } finally {
+    if (handle !== undefined) closeQuietly(handle)
+  }
+}
+
+function closeQuietly(handle: number): void {
+  try {
+    closeSync(handle)
+  } catch {
+    return
   }
 }
 

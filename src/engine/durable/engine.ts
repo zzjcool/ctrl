@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
-import type { EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
+import type { CompactionSettings, EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
@@ -16,6 +16,8 @@ import { makeUserMessage, readSessionEvents, resolvePaths } from "../log.ts"
 import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
+import { phaseGateOf, turnHooks } from "./phase.ts"
+import type { PhaseGate, TurnCounters } from "./phase.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
@@ -60,6 +62,7 @@ export interface DurableEngineState {
 export interface DurableEngineOptions extends DurableAgentRunOptions {
   sections?: CtrlSectionText
   instructions?: string
+  compaction?: CompactionSettings
 }
 
 export function readEngineState(file: string): DurableEngineState {
@@ -90,45 +93,14 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   const usage: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
   const pendingWrites: PendingMemoryWrite[] = []
   const meter = createTurnMeter()
-  let steps = 0
-  let emitted = false
-  const hooks: CtrlModelHooks = {
-    onRequestStart: () => {
-      opts.onPhase?.("waiting")
-      if (!emitted) return
-      emitted = false
-      opts.onDelta?.("", { reset: true })
-    },
-    onDelta: (text, info) => {
-      if (info?.reset === true) {
-        emitted = false
-        opts.onPhase?.("retrying")
-        opts.onDelta?.(text, info)
-        return
-      }
-      if (text === "") return
-      emitted = true
-      opts.onPhase?.(info?.kind === "thinking" ? "thinking" : "writing")
-      opts.onDelta?.(text, info)
-      const reading = meter.delta(text.length)
-      if (reading !== undefined) opts.onTurnUsage?.(reading)
-    },
-    onResponse: (response) => {
-      steps += 1
-      addUsage(usage, response.usage)
-      const reading = meter.finish(response.usage)
-      if (reading !== undefined) opts.onTurnUsage?.(reading)
-    },
-    onEmptyAnswer: () => {
-      opts.session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
-      opts.onLogAppend?.()
-    },
-  }
+  const counters: TurnCounters = { steps: 0, emitted: false }
+  const gate = phaseGateOf(opts)
+  const hooks = turnHooks(opts, counters, gate, usage, meter)
   const registry = createCtrlRegistry({
     tools: opts.tools,
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
     toolContext: toolContextOf(opts, pendingWrites),
-    onTool: (name) => opts.onPhase?.("tool", name),
+    onTool: (name) => gate.emit("tool", name),
   })
 
   const turnFrom = lastEventSeq(sink.events())
@@ -140,7 +112,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
     const projector = projectorOf(host, home, sink, asked.adopt === undefined ? [] : [asked.adopt])
     const entryFrom = projector.watermark
-    const turn = await runTurn(host, opts, projector, asked.adopt)
+    const turn = await runTurn(host, opts, projector, asked.adopt, gate)
     const loggedMemories = settleMemoryWrites(opts, turnFrom, pendingWrites)
     const fresh = turn.entries.filter((entry) => entry.id > entryFrom && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
@@ -150,7 +122,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     return {
       sessionId: opts.sessionId || opts.session.sessionId,
       reply,
-      steps,
+      steps: counters.steps,
       toolCalls,
       memoriesWritten: pendingWrites.map((write) => write.id),
       memoriesRecalled: [],
@@ -272,10 +244,26 @@ async function runTurn(
   opts: DurableEngineOptions,
   projector: Projector,
   logged: string | undefined,
+  gate: PhaseGate,
+): Promise<Turn> {
+  const unwatch = await host.watchLive((live) => gate.compacting((live.compactions ?? []).length > 0))
+  try {
+    return await runWatchedTurn(host, opts, projector, logged, gate)
+  } finally {
+    unwatch()
+  }
+}
+
+async function runWatchedTurn(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  projector: Projector,
+  logged: string | undefined,
+  gate: PhaseGate,
 ): Promise<Turn> {
   const interrupted = await interruptedTurn(host)
   host.resume()
-  opts.onPhase?.("waiting")
+  gate.emit("waiting")
   const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
   const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
   const compactions: CompactionRecord[] = []
@@ -485,6 +473,7 @@ async function openHostOnce(
     ...(instructions === undefined ? {} : { instructions }),
     hooks,
     notes,
+    ...(opts.compaction === undefined ? {} : { compaction: opts.compaction }),
   })
 }
 
@@ -738,13 +727,6 @@ function turnUserSeq(events: readonly SessionEvent[], turnFrom: number, input: s
 
 function lastEventSeq(events: readonly SessionEvent[]): number {
   return events.reduce((max, event) => Math.max(max, event.seq), -1)
-}
-
-function addUsage(target: LlmUsage, usage: { promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number }): void {
-  target.promptTokens += usage.promptTokens
-  target.completionTokens += usage.completionTokens
-  target.totalTokens += usage.totalTokens
-  target.cacheReadTokens = (target.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0)
 }
 
 function finiteOr(value: unknown, fallback: number): number {

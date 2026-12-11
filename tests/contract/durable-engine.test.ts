@@ -793,3 +793,85 @@ test("an empty answer is retried like the sdk engine and then noted", async () =
   assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
   assert.equal(texts(events, "assistant_message").length, 1, "one empty answer is kept, not three")
 })
+
+interface Gated {
+  llm: LlmClient
+  requests: LlmCompleteRequest[]
+  release(): void
+}
+
+function gatedLlm(answers: LlmResponse[]): Gated {
+  const requests: LlmCompleteRequest[] = []
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let holding = true
+  const next = async (request: LlmCompleteRequest): Promise<LlmResponse> => {
+    requests.push(request)
+    if (holding) {
+      holding = false
+      await held
+    }
+    return answers[requests.length - 1] ?? response("")
+  }
+  return {
+    requests,
+    release,
+    llm: {
+      model: "fake-model",
+      async complete(request) {
+        return await next(request)
+      },
+      async completeStream(request, onDelta) {
+        const answer = await next(request)
+        if (answer.text !== "") onDelta(answer.text)
+        return answer
+      },
+    },
+  }
+}
+
+async function pollPhases(phases: readonly string[], want: string): Promise<boolean> {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    if (phases.includes(want)) return true
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return phases.includes(want)
+}
+
+test("a compaction during a turn publishes the compacting phase once and clears it when it ends", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const seed = "the earlier conversation ".repeat(200)
+  session.appendUserMessage(seed)
+  session.appendUserMessage(`${seed} again`)
+  const gated = gatedLlm([response("a summary of the earlier conversation"), response("the answer")])
+  const phases: string[] = []
+
+  const run = runDurableAgent({
+    sessionId: "main",
+    input: "the question",
+    session,
+    llm: gated.llm,
+    tools: [],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+    compaction: { enabled: true, reserveTokens: 999_000, keepRecentTokens: 0, backgroundTokens: 0 },
+    onPhase: (phase) => phases.push(phase),
+  })
+
+  assert.equal(await pollPhases(phases, "compacting"), true, "the turn reports the compaction it waits for")
+  assert.equal(phases.at(-1), "compacting", "the phase stays compacting while the summary request is in flight")
+  gated.release()
+  const result = await run
+
+  assert.equal(result.reply, "the answer", "the turn answers once the compaction ends")
+  assert.equal(gated.requests.length, 2, "one summary request and one answer request")
+  assert.equal(phases.filter((phase) => phase === "compacting").length, 1, "the compacting phase is published once")
+  const after = phases.slice(phases.indexOf("compacting") + 1)
+  assert.equal(after.includes("compacting"), false, "the phase is cleared once the compaction ends")
+  assert.equal(after[0], "waiting", "the cleared phase is the one the turn was in before the compaction")
+})

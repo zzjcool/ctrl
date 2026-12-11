@@ -16,12 +16,13 @@ import { Harness, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durab
 import type { Conversation, Cursor, EntryRecord, HarnessInspection, LiveState } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import { createChatCompletionsClient, createSession, isSessionEvent, resolvePaths } from "../../src/engine/durable.ts"
-import type { SessionEvent } from "../../src/engine/durable.ts"
+import type { ResumePoint, SessionEvent } from "../../src/engine/durable.ts"
 import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { entryText } from "../../src/engine/durable/host.ts"
 import { engineDatabase } from "../../src/engine/durable/paths.ts"
 import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
 import type { AgentRunResult } from "../../src/engine/sdk-agent.ts"
+import { readAgentSnapshotFromLog, withDurableInterrupt } from "../../src/server/agent-snapshot.ts"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -206,12 +207,20 @@ interface Scenario {
   markerSeen: boolean
   log: ChildLog
   crash: Stored
+  crashedPoint: ResumePoint
+  recoveredPoint: ResumePoint
   requests: unknown[]
   requestsAtCrash: number
   reopened: AgentRunResult
   reopenMs: number
   events: SessionEvent[]
   final: Stored
+}
+
+async function resumePointAt(home: string): Promise<ResumePoint> {
+  const snapshot = readAgentSnapshotFromLog(home, "main")
+  if (snapshot === undefined) return { kind: "empty" }
+  return (await withDurableInterrupt(home, snapshot)).resumePoint
 }
 
 async function captureScenario(reopenInput: string): Promise<Scenario> {
@@ -225,6 +234,7 @@ async function captureScenario(reopenInput: string): Promise<Scenario> {
     const markerSeen = await pollUntil(() => existsSync(marker), MARKER_TIMEOUT_MS)
     await killAndWait(child)
     const crash = await readStored(home)
+    const crashedPoint = await resumePointAt(home)
     const requestsAtCrash = model.requests.length
 
     const session = createSession({ sessionId: "main", home, cwd: home, model: "fake-model" })
@@ -252,6 +262,8 @@ async function captureScenario(reopenInput: string): Promise<Scenario> {
       markerSeen,
       log,
       crash,
+      crashedPoint,
+      recoveredPoint: await resumePointAt(home),
       requests: model.requests,
       requestsAtCrash,
       reopened,
@@ -272,6 +284,7 @@ function report(t: { diagnostic: (message: string) => void }, scenario: Scenario
   t.diagnostic(`marker seen: ${scenario.markerSeen}`)
   t.diagnostic(`model requests: ${scenario.requestsAtCrash} before the kill, ${scenario.requests.length} in total`)
   t.diagnostic(`reopen ms: ${scenario.reopenMs}`)
+  t.diagnostic(`resume point: ${JSON.stringify(scenario.crashedPoint)} before the reopen, ${JSON.stringify(scenario.recoveredPoint)} after`)
   t.diagnostic(`events:\n${scenario.events.map((event) => `${String(event.seq)}:${event.type}:${JSON.stringify(event.data)}`).join("\n")}`)
   t.diagnostic(
     `durable entries after reopen:\n${scenario.final.entries
@@ -387,6 +400,24 @@ test(
 
       assert.equal(scenario.final.run, undefined, "no run is left live after the reopen")
       assert.equal(scenario.final.inspection.tasks.length, 0, "no durable task is left live after the reopen")
+    } catch (error) {
+      report(t, scenario, error)
+      throw error
+    }
+  },
+)
+
+test(
+  "a turn killed mid-request reads as interrupted until the reopened run answers it",
+  { timeout: TEST_TIMEOUT_MS },
+  async (t) => {
+    let scenario: Scenario | undefined
+    try {
+      scenario = await captureScenario(INPUT)
+      assert.equal(scenario.crashedPoint.kind, "interrupted_turn", "the killed turn is reported interrupted")
+      assert.equal(scenario.reopened.reply, RECOVERED)
+      assert.equal(scenario.recoveredPoint.kind, "clean", "the answered turn reads clean again")
+      assert.equal(scenario.final.run, undefined)
     } catch (error) {
       report(t, scenario, error)
       throw error
