@@ -1,7 +1,18 @@
-import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "./db.ts"
 import { focusFromRow } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
+import {
+  deleteFocusRow,
+  ensureFocusArchiveShape,
+  focusTableColumnNames,
+  insertFocusArchiveRow,
+  listArchiveCandidateRows,
+  listPendingFocusSourceRows,
+  listScheduledFocusIdRows,
+  readFocusArchiveRows,
+  transaction,
+  type MemoryDb,
+} from "./store-focus.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export const FOCUS_ARCHIVE_TABLE = "focus_archive"
@@ -17,20 +28,10 @@ export interface FocusArchiveResult {
   held: number
 }
 
-export function ensureFocusArchiveTable(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) return
-  const names = columns.map((row) => String(row.name ?? "")).filter((name) => name !== "")
-  db.exec(`CREATE TABLE IF NOT EXISTS ${FOCUS_ARCHIVE_TABLE} (archived_at TEXT NOT NULL)`)
-  const existing = new Set(
-    (db.prepare(`PRAGMA table_info(${FOCUS_ARCHIVE_TABLE})`).all() as Array<Record<string, unknown>>).map((row) =>
-      String(row.name ?? ""),
-    ),
-  )
-  for (const name of names) {
-    if (!existing.has(name)) db.exec(`ALTER TABLE ${FOCUS_ARCHIVE_TABLE} ADD COLUMN ${name} TEXT`)
-  }
-  db.exec(`CREATE INDEX IF NOT EXISTS focus_archive_at ON ${FOCUS_ARCHIVE_TABLE}(archived_at)`)
+export function ensureFocusArchiveTable(db: MemoryDb): void {
+  const names = focusTableColumnNames(db)
+  if (names.length === 0) return
+  ensureFocusArchiveShape(db, FOCUS_ARCHIVE_TABLE, names)
 }
 
 function toSqlValue(value: unknown): string | number | null {
@@ -41,17 +42,9 @@ function toSqlValue(value: unknown): string | number | null {
   return String(value)
 }
 
-function focusColumns(db: DatabaseSync): string[] {
-  return (db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>)
-    .map((row) => String(row.name ?? ""))
-    .filter((name) => name !== "")
-}
-
-function heldFocusIds(db: DatabaseSync): Set<string> {
+function heldFocusIds(db: MemoryDb): Set<string> {
   const held = new Set<string>()
-  const rows = db
-    .prepare("SELECT id, parent, blocked_by, schedule FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
-    .all() as Array<Record<string, unknown>>
+  const rows = listPendingFocusSourceRows(db)
   for (const row of rows) {
     const parent = row.parent
     if (typeof parent === "string" && parent !== "") held.add(parent)
@@ -70,10 +63,7 @@ function heldFocusIds(db: DatabaseSync): Set<string> {
       if (entry.kind === "focus" && typeof entry.id === "string" && entry.id !== "") held.add(entry.id)
     }
   }
-  const scheduled = db
-    .prepare("SELECT id FROM focus WHERE schedule IS NOT NULL AND trim(schedule) <> ''")
-    .all() as Array<Record<string, unknown>>
-  for (const row of scheduled) {
+  for (const row of listScheduledFocusIdRows(db)) {
     const id = row.id
     if (typeof id === "string" && id !== "") held.add(id)
   }
@@ -81,28 +71,20 @@ function heldFocusIds(db: DatabaseSync): Set<string> {
 }
 
 export function archiveSettledFocus(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: { now?: Date; olderThanDays?: number } = {},
 ): FocusArchiveResult {
   const now = opts.now ?? new Date()
   const days = opts.olderThanDays ?? FOCUS_ARCHIVE_AFTER_DAYS
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60_000).toISOString()
   ensureFocusArchiveTable(db)
-  const columns = focusColumns(db)
+  const columns = focusTableColumnNames(db)
   const held = heldFocusIds(db)
-  const candidates = db
-    .prepare(
-      "SELECT * FROM focus WHERE (state = 'done' OR state = 'dropped') AND updated_at IS NOT NULL AND updated_at <> '' AND updated_at < ?",
-    )
-    .all(cutoff) as Array<Record<string, unknown>>
+  const candidates = listArchiveCandidateRows(db, cutoff)
   const archived: string[] = []
   let heldCount = 0
-  const insert = db.prepare(
-    `INSERT INTO ${FOCUS_ARCHIVE_TABLE}(${["archived_at", ...columns].join(", ")}) VALUES (${["?", ...columns.map(() => "?")].join(", ")})`,
-  )
-  const remove = db.prepare("DELETE FROM focus WHERE id = ?")
-  db.exec("BEGIN")
-  try {
+  const archiveColumns = ["archived_at", ...columns]
+  transaction(db, () => {
     for (const row of candidates) {
       const id = typeof row.id === "string" ? row.id : ""
       if (id === "") continue
@@ -110,20 +92,19 @@ export function archiveSettledFocus(
         heldCount += 1
         continue
       }
-      insert.run(now.toISOString(), ...columns.map((name) => toSqlValue(row[name])))
-      remove.run(id)
+      insertFocusArchiveRow(db, FOCUS_ARCHIVE_TABLE, archiveColumns, [
+        now.toISOString(),
+        ...columns.map((name) => toSqlValue(row[name])),
+      ])
+      deleteFocusRow(db, id)
       archived.push(id)
     }
-    db.exec("COMMIT")
-  } catch (error) {
-    db.exec("ROLLBACK")
-    throw error
-  }
+  })
   return { archived, held: heldCount }
 }
 
 export function archiveSettledFocusIfDue(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: { now?: Date; minIntervalMs?: number } = {},
 ): FocusArchiveResult | undefined {
   const now = opts.now ?? new Date()
@@ -136,7 +117,7 @@ export function archiveSettledFocusIfDue(
   return result
 }
 
-export function sweepFocusArchive(db: DatabaseSync | undefined): number {
+export function sweepFocusArchive(db: MemoryDb | undefined): number {
   if (db === undefined) return 0
   try {
     const result = archiveSettledFocusIfDue(db)
@@ -150,10 +131,8 @@ export function sweepFocusArchive(db: DatabaseSync | undefined): number {
   }
 }
 
-export function listArchivedFocus(db: DatabaseSync, limit = 50): FocusItem[] {
+export function listArchivedFocus(db: MemoryDb, limit = 50): FocusItem[] {
   ensureFocusArchiveTable(db)
-  const rows = db
-    .prepare(`SELECT * FROM ${FOCUS_ARCHIVE_TABLE} ORDER BY archived_at DESC, rowid DESC LIMIT ?`)
-    .all(Math.max(1, Math.trunc(limit))) as unknown[]
+  const rows = readFocusArchiveRows(db, FOCUS_ARCHIVE_TABLE, Math.max(1, Math.trunc(limit))) as unknown[]
   return rows.map((row) => focusFromRow(row))
 }

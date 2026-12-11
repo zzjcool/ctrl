@@ -18,6 +18,12 @@ const MIGRATED = [
   "usage.ts",
   "sops.ts",
   "window.ts",
+  "events-archive.ts",
+  "focus.ts",
+  "focus-row.ts",
+  "focus-progress.ts",
+  "focus-archive.ts",
+  "focus-lookup.ts",
 ]
 
 const STILL_EXEMPT = [
@@ -36,12 +42,6 @@ const STILL_EXEMPT = [
   "compaction-tools.ts",
   "compaction.ts",
   "events-archive-store.ts",
-  "events-archive.ts",
-  "focus-archive.ts",
-  "focus-lookup.ts",
-  "focus-progress.ts",
-  "focus-row.ts",
-  "focus.ts",
   "index.ts",
   "memory-op-history.ts",
   "pending-edits.ts",
@@ -60,6 +60,7 @@ const STORE_FILES = [
   "store-usage.ts",
   "store-sops.ts",
   "store-summary.ts",
+  "store-focus.ts",
 ]
 
 const SQL_KEYWORDS = [
@@ -121,7 +122,7 @@ test("the driver exemption list only shrinks", () => {
     [],
     "a migrated module must leave the exemption list in the same commit",
   )
-  assert.ok(STILL_EXEMPT.length <= 28, "the exemption list may only get shorter")
+  assert.ok(STILL_EXEMPT.length <= 22, "the exemption list may only get shorter")
 })
 
 test("every migrated module keeps its sql in the store", () => {

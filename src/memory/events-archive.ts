@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
 import { gunzipSync, gzipSync } from "node:zlib"
+import { readMemoryMeta, writeMemoryMeta, type MemoryDb } from "./store-sqlite.ts"
 
 export const EVENTS_ARCHIVE_DIR = "events-archive"
 
@@ -457,16 +457,15 @@ export function archiveSnippet(body: string, needle: string, limit: number): str
   return `${head}${slice}${tail}`
 }
 
-export function memoryArchiveWatermark(db: DatabaseSync): number {
+export function memoryArchiveWatermark(db: MemoryDb): number {
   try {
-    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(EVENTS_ARCHIVE_META_KEY)
-    const value = Number(row?.value)
+    const value = Number(readMemoryMeta(db, EVENTS_ARCHIVE_META_KEY))
     return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : -1
   } catch {
     return -1
   }
 }
 
-export function writeMemoryArchiveWatermark(db: DatabaseSync, seq: number): void {
-  db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(EVENTS_ARCHIVE_META_KEY, String(Math.trunc(seq)))
+export function writeMemoryArchiveWatermark(db: MemoryDb, seq: number): void {
+  writeMemoryMeta(db, EVENTS_ARCHIVE_META_KEY, String(Math.trunc(seq)))
 }
