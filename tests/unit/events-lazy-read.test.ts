@@ -91,7 +91,7 @@ test("every field of a lazy event matches the eager row it came from", () => {
   assert.ok(lazy !== undefined)
   const db = new DatabaseSync(storeFile(paths), { readOnly: true })
   try {
-    const rows = db.prepare("SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq").all(LOG_ID) as Array<
+    const rows = db.prepare("SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? ORDER BY seq").all(LOG_ID) as Array<
       Record<string, unknown>
     >
     assert.equal(lazy.events.length, rows.length)
@@ -102,12 +102,14 @@ test("every field of a lazy event matches the eager row it came from", () => {
       assert.equal(event.seq, Number(row.seq))
       assert.equal(event.ts, String(row.ts))
       assert.equal(event.type, String(row.type))
+      assert.equal(event.v, Number(row.v))
       assert.deepEqual(event.data, JSON.parse(String(row.data_json)))
       assert.deepEqual(JSON.parse(JSON.stringify(event)), {
         id: String(row.id),
         seq: Number(row.seq),
         ts: String(row.ts),
         type: String(row.type),
+        v: Number(row.v),
         data: JSON.parse(String(row.data_json)),
       })
     })

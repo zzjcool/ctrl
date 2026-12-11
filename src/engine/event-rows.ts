@@ -11,6 +11,8 @@ export interface EventQueryDb {
 
 export const EVENT_BODY_BATCH = 256
 
+const VERSION_FALLBACK = 1
+
 export const LAZY_EVENT_DATA = "lazyEventData"
 
 export const EVENTS_ARCHIVE_MARKS_KEY = "events_archive_marks"
@@ -20,6 +22,7 @@ export interface EventMetaRow {
   seq: number
   ts: string
   type: string
+  v: number
   bytes: number
 }
 
@@ -28,11 +31,11 @@ export function readEventMetaRows(db: EventQueryDb, sessionId: string, afterSeq?
   const args: Array<string | number> = afterSeq === undefined ? [sessionId] : [sessionId, afterSeq]
   try {
     const measured = db
-      .prepare(`SELECT id, seq, ts, type, octet_length(data_json) AS bytes FROM events WHERE ${filter} ORDER BY seq`)
+      .prepare(`SELECT id, seq, ts, type, v, octet_length(data_json) AS bytes FROM events WHERE ${filter} ORDER BY seq`)
       .all(...args)
     return asRows(measured).map(metaRow)
   } catch {
-    const bare = db.prepare(`SELECT id, seq, ts, type FROM events WHERE ${filter} ORDER BY seq`).all(...args)
+    const bare = db.prepare(`SELECT id, seq, ts, type, v FROM events WHERE ${filter} ORDER BY seq`).all(...args)
     return asRows(bare).map(metaRow)
   }
 }
@@ -44,11 +47,13 @@ function asRows(rows: unknown): Record<string, unknown>[] {
 function metaRow(raw: Record<string, unknown>): EventMetaRow {
   const seq = Number(raw.seq)
   const bytes = Number(raw.bytes)
+  const v = Number(raw.v)
   return {
     id: String(raw.id ?? ""),
     seq: Number.isFinite(seq) ? Math.trunc(seq) : -1,
     ts: String(raw.ts ?? ""),
     type: String(raw.type ?? ""),
+    v: raw.v === undefined || !Number.isFinite(v) ? VERSION_FALLBACK : Math.trunc(v),
     bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0,
   }
 }
@@ -128,7 +133,7 @@ export function isLazyEvent(value: unknown): boolean {
 
 export function lazySessionEvent(row: EventMetaRow, slot: number, bodies: EventBodies): SessionEvent {
   const seq = row.seq >= 0 ? row.seq : slot
-  const event = { id: row.id, seq, ts: row.ts, type: row.type } as Record<string, unknown>
+  const event = { id: row.id, seq, ts: row.ts, type: row.type, v: row.v } as Record<string, unknown>
   Object.defineProperty(event, "data", {
     enumerable: true,
     configurable: true,

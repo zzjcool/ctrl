@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import type { DatabaseSync } from "node:sqlite"
-import { detectResumePoint, isSessionEvent, resolvePaths, storeFile } from "../engine/durable.ts"
+import { detectResumePoint, eventVersionOf, isSessionEvent, resolvePaths, storeFile } from "../engine/durable.ts"
 import type { ResumePoint, SessionEvent } from "../engine/durable.ts"
 import { sessionChars } from "../memory/events.ts"
 import type { LogEvent } from "../memory/events.ts"
@@ -21,7 +21,7 @@ const LAST_COMPACTION_SQL =
 const WINDOW_SQL = "SELECT seq, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq"
 
 const RESUME_TAIL_SQL =
-  "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
+  "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
 
 const FALLBACK_MODEL = "workbuddy/hy4-preview-ioa"
 
@@ -55,6 +55,7 @@ interface EventRow {
   seq: unknown
   ts: unknown
   type: unknown
+  v: unknown
   data_json: unknown
 }
 
@@ -252,6 +253,7 @@ function toEvent(row: EventRow): SessionEvent {
     id: String(row.id),
     seq: Number(row.seq),
     ts: String(row.ts),
+    v: eventVersionOf(row),
     type: String(row.type),
     data: parseData(row.data_json),
   } as unknown as SessionEvent

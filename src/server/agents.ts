@@ -11,10 +11,37 @@ export const DEFAULT_AGENT = "main"
 export const AGENT_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/
 export const AGENT_FILENAME = "agent.json"
 
+export const AGENT_VERSION = 1
+
+export class AgentVersionError extends Error {
+  readonly version: unknown
+  constructor(version: unknown) {
+    super(`unsupported agent.json version: ${String(version)} (this build reads up to ${AGENT_VERSION})`)
+    this.name = "AgentVersionError"
+    this.version = version
+  }
+}
+
+export function agentVersionOf(record: { v?: unknown }): number {
+  const raw = record.v
+  if (raw === undefined) return 1
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) throw new AgentVersionError(raw)
+  if (raw > AGENT_VERSION) throw new AgentVersionError(raw)
+  return raw
+}
+
 export interface AgentMeta {
+  v: number
   name: string
   model: string
   createdAt: string
+}
+
+export interface AgentMetaInput {
+  name: string
+  model: string
+  createdAt: string
+  v?: number
 }
 
 export interface AgentSummary {
@@ -67,26 +94,29 @@ export function readAgentMeta(home: string): AgentMeta | undefined {
   } catch {
     return undefined
   }
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== "object" || parsed === null) return undefined
-    const candidate = parsed as Partial<AgentMeta>
-    if (typeof candidate.name !== "string" || candidate.name === "") return undefined
-    return {
-      name: candidate.name,
-      model: typeof candidate.model === "string" ? candidate.model : "",
-      createdAt:
-        typeof candidate.createdAt === "string" && candidate.createdAt !== ""
-          ? candidate.createdAt
-          : new Date(0).toISOString(),
-    }
+    parsed = JSON.parse(raw)
   } catch {
     return undefined
   }
+  if (typeof parsed !== "object" || parsed === null) return undefined
+  const candidate = parsed as Partial<AgentMeta>
+  const v = agentVersionOf(candidate)
+  if (typeof candidate.name !== "string" || candidate.name === "") return undefined
+  return {
+    v,
+    name: candidate.name,
+    model: typeof candidate.model === "string" ? candidate.model : "",
+    createdAt:
+      typeof candidate.createdAt === "string" && candidate.createdAt !== ""
+        ? candidate.createdAt
+        : new Date(0).toISOString(),
+  }
 }
 
-export function writeAgentMeta(home: string, meta: AgentMeta): AgentMeta {
-  const record: AgentMeta = { name: meta.name, model: meta.model, createdAt: meta.createdAt }
+export function writeAgentMeta(home: string, meta: AgentMetaInput): AgentMeta {
+  const record: AgentMeta = { v: agentVersionOf(meta), name: meta.name, model: meta.model, createdAt: meta.createdAt }
   mkdirSync(home, { recursive: true })
   writeFileSync(agentFilePath(home), `${JSON.stringify(record, null, 2)}\n`, "utf8")
   return record
