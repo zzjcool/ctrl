@@ -74,6 +74,9 @@ const fakePi = path.join(scratchDir, "fake-pi.mjs")
 await writeFile(fakePi, `${FAKE_PI_SOURCE}\n`)
 
 after(async () => {
+  for (const handle of live) {
+    await Promise.race([handle.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2000))])
+  }
   await rm(scratchDir, { recursive: true, force: true })
 })
 
@@ -120,9 +123,12 @@ interface Harness {
   settled(): SettledFrame[]
 }
 
+const live = new Set<WorkerHandle>()
+
 function harness(spec: WorkerSpawnSpec, options: WorkerSupervisorOptions): Harness {
   const frames: Frame[] = []
   const handle = startWorker(spec, options)
+  live.add(handle)
   handle.onFrame((frame) => frames.push(frame))
   return {
     handle,

@@ -40,7 +40,8 @@ while [ "$i" -lt "\${FAKE_PI_LINES:-0}" ]; do
 done
 if [ -n "$FAKE_PI_IGNORE_TERM" ]; then
   trap '' TERM
-  while :; do sleep 1; done
+  n=0
+  while :; do sleep 1; n=$((n+1)); [ "$n" -ge "\${FAKE_PI_MAX_SECONDS:-60}" ] && exit 124; done
 fi
 if [ -n "$FAKE_PI_BIG" ]; then
   j=0
