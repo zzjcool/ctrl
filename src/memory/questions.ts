@@ -28,8 +28,8 @@ import {
   readQuestionStatus,
   updateQuestionFocusRow,
   withdrawQuestionRow,
-  type MemoryDb,
-} from "./store-sqlite.ts"
+} from "./store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 
 export {
   QUESTION_ANSWERED,

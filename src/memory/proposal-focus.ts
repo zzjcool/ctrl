@@ -1,7 +1,8 @@
 import { evidenceText, getFocus, isSettledFocusState, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
-import { listFocusIdsByEvidenceLike, type MemoryDb } from "../memory/store-sqlite.ts"
+import { listFocusIdsByEvidenceLike } from "../memory/store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu

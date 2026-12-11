@@ -29,8 +29,8 @@ import {
   listPendingFocusBlockedByRows,
   readConditionRow,
   upsertConditionRow,
-  type MemoryDb,
-} from "./store-sqlite.ts"
+} from "./store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 
 export {
   CONDITION_CHECKS,

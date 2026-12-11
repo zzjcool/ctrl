@@ -5,8 +5,8 @@ import {
   readProposalRow,
   readProposalRowByJob,
   updateProposalRow,
-  type MemoryDb,
-} from "./store-sqlite.ts"
+} from "./store-ask.ts"
+import type { MemoryDb } from "./store-sqlite.ts"
 
 export const DEFAULT_PROPOSAL_LIMIT = 20
 

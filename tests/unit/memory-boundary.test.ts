@@ -9,7 +9,16 @@ const memoryDir = path.join(repoRoot, "src", "memory")
 
 const PURE = ["domain.ts", "state.ts", "memories.ts", "edges.ts", "memory-fts.ts", "rebuild.ts"]
 
-const MIGRATED = ["questions.ts", "conditions.ts", "proposals.ts", "proposal-focus.ts"]
+const MIGRATED = [
+  "questions.ts",
+  "conditions.ts",
+  "proposals.ts",
+  "proposal-focus.ts",
+  "recall.ts",
+  "usage.ts",
+  "sops.ts",
+  "window.ts",
+]
 
 const STILL_EXEMPT = [
   "agent-memory.ts",
@@ -37,16 +46,21 @@ const STILL_EXEMPT = [
   "memory-op-history.ts",
   "pending-edits.ts",
   "post-boot-failed.ts",
-  "recall.ts",
   "rollback-tool.ts",
   "self-heal.ts",
-  "sops.ts",
   "tools.ts",
-  "usage.ts",
-  "window.ts",
 ]
 
 const STORE = "store-sqlite.ts"
+
+const STORE_FILES = [
+  "store-sqlite.ts",
+  "store-ask.ts",
+  "store-recall.ts",
+  "store-usage.ts",
+  "store-sops.ts",
+  "store-summary.ts",
+]
 
 const SQL_KEYWORDS = [
   "SELECT ",
@@ -107,7 +121,7 @@ test("the driver exemption list only shrinks", () => {
     [],
     "a migrated module must leave the exemption list in the same commit",
   )
-  assert.ok(STILL_EXEMPT.length <= 32, "the exemption list may only get shorter")
+  assert.ok(STILL_EXEMPT.length <= 28, "the exemption list may only get shorter")
 })
 
 test("every migrated module keeps its sql in the store", () => {
@@ -117,14 +131,23 @@ test("every migrated module keeps its sql in the store", () => {
     for (const keyword of SQL_KEYWORDS) {
       if (text.includes(keyword)) offenders.push(`${name}: ${keyword.trim()}`)
     }
-    if (!importsOf(name).some((spec) => spec.endsWith("/store-sqlite.ts"))) offenders.push(`${name}: no store import`)
+    const storeImports = importsOf(name).filter((spec) => /(^|\/)store-[a-z]+\.ts$/u.test(spec))
+    if (storeImports.length === 0) offenders.push(`${name}: no store import`)
     if (importsOf(name).includes("node:sqlite")) offenders.push(`${name}: node:sqlite`)
   }
   assert.deepEqual(offenders, [], "a migrated module only holds rules, wording and orchestration")
 })
 
+test("the exemption list never names a store file", () => {
+  assert.deepEqual(
+    STILL_EXEMPT.filter((name) => STORE_FILES.includes(name)),
+    [],
+    "the store files own the driver, they are not exempt",
+  )
+})
+
 test("the store exposes the sql the migrated modules used to keep", () => {
-  const store = source(STORE)
+  const store = STORE_FILES.map(source).join("\n")
   for (const name of [
     "ensureQuestionsTable",
     "insertQuestionRow",
@@ -146,6 +169,30 @@ test("the store exposes the sql the migrated modules used to keep", () => {
     "readProposalRowByJob",
     "listProposalRows",
     "listFocusIdsByEvidenceLike",
+    "readMemoryProbeRow",
+    "countMemoryStatesByName",
+    "countMemoryKindsByName",
+    "searchMemoryRowsFts",
+    "searchMemoryRowsLike",
+    "touchRecalledMemoryRows",
+    "listMemoryOpRowsFor",
+    "listMemoryIdStateRows",
+    "insertUsageRow",
+    "readUsageJobSeenRow",
+    "sumUsageTokens",
+    "listUsageRowsBetween",
+    "usageHasColumn",
+    "listSopRows",
+    "readSopRow",
+    "insertSopRow",
+    "updateSopRow",
+    "deleteSopRow",
+    "listLiveLessonRows",
+    "insertSummaryRow",
+    "listMergedWindowSummaryRows",
+    "listSummaryRows",
+    "readLatestSummaryRow",
+    "readActiveSummaryHeadRow",
   ]) {
     assert.ok(store.includes(`export function ${name}(`), `store must export ${name}`)
   }
