@@ -5,6 +5,7 @@ import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from ".
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { noteSwallowed } from "./agent-routes.ts"
 import { readJson, sendJson } from "./http.ts"
 import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } from "./jobs-orphans.ts"
 import { intParam, methodNotAllowed } from "./route-shared.ts"
@@ -80,8 +81,8 @@ function logStamp(agentHome: string, id: string): string {
   try {
     const info = statSync(jobPaths(agentHome, id).logPath)
     return `${info.size}:${Math.floor(info.mtimeMs)}`
-  } catch {
-    return ""
+  } catch (error) {
+    return noteSwallowed(`the log stamp for ${id}`, error, "")
   }
 }
 
