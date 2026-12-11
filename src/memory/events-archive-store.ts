@@ -1,8 +1,31 @@
-import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { gzipSync } from "node:zlib"
-import { storeArchiveMarks, writeStoreArchiveMarks } from "../engine/event-rows.ts"
+import {
+  type EventsDb,
+  beginImmediateTransaction,
+  commitEventsTransaction,
+  countIndexRowsUpTo,
+  deleteEventChunkRows,
+  deleteEventChunkRowsUpTo,
+  deleteEventFtsRow,
+  deleteIndexEventsUpTo,
+  deleteStoreEventRowsUpTo,
+  insertEventChunkRow,
+  insertEventFtsRow,
+  insertIndexEventRow,
+  insertStoreEventRow,
+  listEventChunkRowsUpTo,
+  listEventFtsRowsBetween,
+  openArchiveMemoryStore,
+  openEventsStore,
+  optimizeEventsFts,
+  readArchiveMarks,
+  readArchivedEventRows,
+  readEventPointRows,
+  readEventSessionRows,
+  rollbackEventsTransaction,
+  writeArchiveMarks,
+} from "./store-events.ts"
 import {
   type ArchiveChunk,
   type ArchiveCut,
@@ -24,7 +47,7 @@ import {
 import { DEFAULT_SEARCH_LIMIT, chunkRowid, eventBody, eventChunks, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export const EVENTS_STORE_FILENAME = "store.sqlite"
+export { EVENTS_STORE_FILENAME, openEventsStore } from "./store-events.ts"
 
 export const EVENTS_INDEXED_SESSION = "main"
 
@@ -56,47 +79,35 @@ export interface EventsArchiveRequest {
   agentHome: string
   sessionId?: string
   policy?: Partial<EventsArchivePolicy>
-  store?: DatabaseSync | undefined
-  memory?: DatabaseSync | undefined
+  store?: EventsDb | undefined
+  memory?: EventsDb | undefined
   apply?: boolean
 }
 
-export function openEventsStore(agentHome: string, readOnly = false): DatabaseSync | undefined {
-  const file = join(agentHome, EVENTS_STORE_FILENAME)
-  if (!existsSync(file)) return undefined
-  const db = readOnly ? new DatabaseSync(file, { readOnly: true }) : new DatabaseSync(file)
-  try {
-    db.exec("PRAGMA busy_timeout = 4000")
-    return db
-  } catch {
-    db.close()
-    return undefined
-  }
+function openMemoryDbOwned(agentHome: string, readOnly = false): EventsDb | undefined {
+  return openArchiveMemoryStore(agentHome, readOnly)
 }
 
-export function readStoreSessions(store: DatabaseSync): StoreSession[] {
+export function readStoreSessions(store: EventsDb): StoreSession[] {
   try {
-    const rows = store
-      .prepare("SELECT session_id AS id, count(*) AS n FROM events GROUP BY session_id ORDER BY n DESC")
-      .all() as Array<Record<string, unknown>>
-    return rows.map((row) => ({ sessionId: String(row.id ?? ""), events: Math.trunc(Number(row.n) || 0) }))
+    return readEventSessionRows(store).map((row) => ({
+      sessionId: String(row.id ?? ""),
+      events: Math.trunc(Number(row.n) || 0),
+    }))
   } catch {
     return []
   }
 }
 
-function readPoints(store: DatabaseSync, sessionId: string): EventPoint[] {
-  const rows = store
-    .prepare("SELECT seq, ts FROM events WHERE session_id = ? ORDER BY seq")
-    .all(sessionId) as Array<Record<string, unknown>>
-  return rows.map((row) => ({ seq: Math.trunc(Number(row.seq) || 0), ts: String(row.ts ?? "") }))
+function readPoints(store: EventsDb, sessionId: string): EventPoint[] {
+  return readEventPointRows(store, sessionId).map((row) => ({
+    seq: Math.trunc(Number(row.seq) || 0),
+    ts: String(row.ts ?? ""),
+  }))
 }
 
-function readStoreEvents(store: DatabaseSync, sessionId: string, upTo: number): EventsArchivePlan["events"] {
-  const rows = store
-    .prepare("SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq <= ? ORDER BY seq")
-    .all(sessionId, upTo) as Array<Record<string, unknown>>
-  return rows.map((row) => ({
+function readStoreEvents(store: EventsDb, sessionId: string, upTo: number): EventsArchivePlan["events"] {
+  return readArchivedEventRows(store, sessionId, upTo).map((row) => ({
     sessionId,
     seq: Math.trunc(Number(row.seq) || 0),
     id: String(row.id ?? ""),
@@ -126,10 +137,9 @@ function parseJsonText(text: string): unknown {
   }
 }
 
-export function countRange(db: DatabaseSync, table: string, upTo: number): number {
+export function countRange(db: EventsDb, table: string, upTo: number): number {
   try {
-    const row = db.prepare(`SELECT count(*) AS n FROM ${table} WHERE seq <= ?`).get(upTo)
-    return Math.trunc(Number(row?.n) || 0)
+    return countIndexRowsUpTo(db, table, upTo)
   } catch {
     return 0
   }
@@ -191,13 +201,7 @@ export function planEventsArchive(request: EventsArchiveRequest): { report: Even
   }
 }
 
-function openMemoryDbOwned(agentHome: string, readOnly = false): DatabaseSync | undefined {
-  const file = join(agentHome, "memory.db")
-  if (!existsSync(file)) return undefined
-  return readOnly ? new DatabaseSync(file, { readOnly: true }) : new DatabaseSync(file)
-}
-
-function pickSession(store: DatabaseSync | undefined, wanted: string | undefined): string {
+function pickSession(store: EventsDb | undefined, wanted: string | undefined): string {
   if (wanted !== undefined && wanted !== "") return wanted
   const sessions = store === undefined ? [] : readStoreSessions(store)
   const main = sessions.find((session) => session.sessionId === EVENTS_INDEXED_SESSION)
@@ -235,18 +239,18 @@ export function applyEventsArchive(request: EventsArchiveRequest): EventsArchive
   }
 }
 
-function removeStoreRows(store: DatabaseSync, sessionId: string, upTo: number): number {
-  const marks = storeArchiveMarks(store)
+function removeStoreRows(store: EventsDb, sessionId: string, upTo: number): number {
+  const marks = readArchiveMarks(store)
   const next = { ...marks, [sessionId]: Math.max(marks[sessionId] ?? -1, upTo) }
-  store.exec("BEGIN IMMEDIATE")
+  beginImmediateTransaction(store)
   try {
-    const row = store.prepare("DELETE FROM events WHERE session_id = ? AND seq <= ?").run(sessionId, upTo)
-    writeStoreArchiveMarks(store, next)
-    store.exec("COMMIT")
-    return Math.trunc(Number(row.changes) || 0)
+    const removed = deleteStoreEventRowsUpTo(store, sessionId, upTo)
+    writeArchiveMarks(store, next)
+    commitEventsTransaction(store)
+    return removed
   } catch (error) {
     try {
-      store.exec("ROLLBACK")
+      rollbackEventsTransaction(store)
     } catch {
 
     }
@@ -255,31 +259,27 @@ function removeStoreRows(store: DatabaseSync, sessionId: string, upTo: number): 
 }
 
 export function removeIndexRows(
-  memory: DatabaseSync | undefined,
+  memory: EventsDb | undefined,
   sessionId: string,
   upTo: number,
 ): { events: number; chunks: number } {
   if (memory === undefined || sessionId !== EVENTS_INDEXED_SESSION) return { events: 0, chunks: 0 }
-  const chunks = memory.prepare("SELECT seq, chunk, body FROM event_chunks WHERE seq <= ?").all(upTo) as Array<
-    Record<string, unknown>
-  >
-  memory.exec("BEGIN IMMEDIATE")
+  beginImmediateTransaction(memory)
   try {
-    const drop = memory.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)")
-    for (const row of chunks) {
+    for (const row of listEventChunkRowsUpTo(memory, upTo)) {
       const seq = Math.trunc(Number(row.seq) || 0)
       const chunk = Math.trunc(Number(row.chunk) || 0)
-      drop.run(chunkRowid(seq, chunk), String(row.body ?? ""))
+      deleteEventFtsRow(memory, chunkRowid(seq, chunk), String(row.body ?? ""))
     }
-    const chunked = memory.prepare("DELETE FROM event_chunks WHERE seq <= ?").run(upTo)
-    const events = memory.prepare("DELETE FROM events WHERE seq <= ?").run(upTo)
-    memory.exec("INSERT INTO events_fts(events_fts) VALUES('optimize')")
+    const chunked = deleteEventChunkRowsUpTo(memory, upTo)
+    const events = deleteIndexEventsUpTo(memory, upTo)
+    optimizeEventsFts(memory)
     writeMemoryArchiveWatermark(memory, upTo)
-    memory.exec("COMMIT")
-    return { events: Math.trunc(Number(events.changes) || 0), chunks: Math.trunc(Number(chunked.changes) || 0) }
+    commitEventsTransaction(memory)
+    return { events, chunks: chunked }
   } catch (error) {
     try {
-      memory.exec("ROLLBACK")
+      rollbackEventsTransaction(memory)
     } catch {
 
     }
@@ -336,24 +336,21 @@ export function restoreEvents(agentHome: string, archiveName: string): RestoreRe
   }
 }
 
-function restoreStoreRows(store: DatabaseSync, events: readonly EventsArchivePlan["events"][number][], manifest: EventsArchiveManifest): number {
-  store.exec("BEGIN IMMEDIATE")
+function restoreStoreRows(store: EventsDb, events: readonly EventsArchivePlan["events"][number][], manifest: EventsArchiveManifest): number {
+  beginImmediateTransaction(store)
   try {
-    const insert = store.prepare(
-      "INSERT OR REPLACE INTO events(session_id, seq, id, ts, type, data_json) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    for (const event of events) insert.run(event.sessionId, event.seq, event.id, event.ts, event.type, event.dataJson)
-    const marks = storeArchiveMarks(store)
+    for (const event of events) insertStoreEventRow(store, event)
+    const marks = readArchiveMarks(store)
     const next = { ...marks }
     const floor = manifest.seqFrom - 1
     if (floor < 0) delete next[manifest.sessionId]
     else next[manifest.sessionId] = Math.min(next[manifest.sessionId] ?? floor, floor)
-    writeStoreArchiveMarks(store, next)
-    store.exec("COMMIT")
+    writeArchiveMarks(store, next)
+    commitEventsTransaction(store)
     return events.length
   } catch (error) {
     try {
-      store.exec("ROLLBACK")
+      rollbackEventsTransaction(store)
     } catch {
 
     }
@@ -362,38 +359,33 @@ function restoreStoreRows(store: DatabaseSync, events: readonly EventsArchivePla
 }
 
 function restoreIndexRows(
-  memory: DatabaseSync,
+  memory: EventsDb,
   events: readonly EventsArchivePlan["events"][number][],
   chunks: readonly ArchiveChunk[],
   watermark: number,
 ): number {
   if (events.length === 0) return 0
-  memory.exec("BEGIN IMMEDIATE")
+  beginImmediateTransaction(memory)
   try {
-    const insert = memory.prepare("INSERT OR REPLACE INTO events(seq, ts, type, data) VALUES (?, ?, ?, ?)")
-    for (const event of events) insert.run(event.seq, event.ts, event.type, event.dataJson)
-    const drop = memory.prepare("DELETE FROM event_chunks WHERE seq = ?")
-    const insertChunk = memory.prepare("INSERT OR REPLACE INTO event_chunks(seq, chunk, body) VALUES (?, ?, ?)")
-    const insertFts = memory.prepare("INSERT INTO events_fts(rowid, body) VALUES (?, ?)")
+    for (const event of events) insertIndexEventRow(memory, event)
     const cleared = new Set<number>()
-    const dropFts = memory.prepare("SELECT rowid, body FROM events_fts WHERE rowid >= ? AND rowid < ?")
     for (const chunk of chunks) {
       if (!cleared.has(chunk.seq)) {
-        const rows = dropFts.all(chunkRowid(chunk.seq, 0), chunkRowid(chunk.seq + 1, 0)) as Array<Record<string, unknown>>
-        const remove = memory.prepare("INSERT INTO events_fts(events_fts, rowid, body) VALUES ('delete', ?, ?)")
-        for (const row of rows) remove.run(Math.trunc(Number(row.rowid) || 0), String(row.body ?? ""))
-        drop.run(chunk.seq)
+        for (const row of listEventFtsRowsBetween(memory, chunkRowid(chunk.seq, 0), chunkRowid(chunk.seq + 1, 0))) {
+          deleteEventFtsRow(memory, Math.trunc(Number(row.rowid) || 0), String(row.body ?? ""))
+        }
+        deleteEventChunkRows(memory, chunk.seq)
         cleared.add(chunk.seq)
       }
-      insertChunk.run(chunk.seq, chunk.chunk, chunk.body)
-      insertFts.run(chunkRowid(chunk.seq, chunk.chunk), chunk.body)
+      insertEventChunkRow(memory, chunk.seq, chunk.chunk, chunk.body)
+      insertEventFtsRow(memory, chunkRowid(chunk.seq, chunk.chunk), chunk.body)
     }
     writeMemoryArchiveWatermark(memory, Math.max(-1, watermark))
-    memory.exec("COMMIT")
+    commitEventsTransaction(memory)
     return events.length
   } catch (error) {
     try {
-      memory.exec("ROLLBACK")
+      rollbackEventsTransaction(memory)
     } catch {
 
     }

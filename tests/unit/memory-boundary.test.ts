@@ -55,14 +55,17 @@ const MIGRATED = [
   "self-heal.ts",
   "checkpoints.ts",
   "pending-edits.ts",
+  "events-archive-store.ts",
+  "index.ts",
 ]
 
-const STILL_EXEMPT = ["events-archive-store.ts", "index.ts"]
+const STILL_EXEMPT: string[] = []
 
 const STORE = "store-sqlite.ts"
 
 const STORE_FILES = [
   "store-sqlite.ts",
+  "store-events.ts",
   "store-ask.ts",
   "store-recall.ts",
   "store-usage.ts",
@@ -108,7 +111,7 @@ test("the memory domain and its callers import no node modules", () => {
 test("only the sqlite store owns the sqlite driver in the memories layer", () => {
   const owners = memoryFiles()
     .filter((name) => importsOf(name).includes("node:sqlite"))
-    .filter((name) => name !== STORE && !STILL_EXEMPT.includes(name))
+    .filter((name) => !STORE_FILES.includes(name) && !STILL_EXEMPT.includes(name))
   assert.deepEqual(owners, [], "node:sqlite belongs behind the store adapter")
 })
 
@@ -119,7 +122,7 @@ test("the driver exemption list only shrinks", () => {
     [],
     "a migrated module must leave the exemption list in the same commit",
   )
-  assert.ok(STILL_EXEMPT.length <= 2, "the exemption list may only get shorter")
+  assert.equal(STILL_EXEMPT.length, 0, "no memory module may still open the driver")
 })
 
 test("every migrated module keeps its sql in the store", () => {
@@ -136,7 +139,7 @@ test("every migrated module keeps its sql in the store", () => {
   assert.deepEqual(offenders, [], "a migrated module only holds rules, wording and orchestration")
 })
 
-test("the exemption list never names a store file", () => {
+test("the driver exemption list never names a store file", () => {
   assert.deepEqual(
     STILL_EXEMPT.filter((name) => STORE_FILES.includes(name)),
     [],
@@ -144,71 +147,126 @@ test("the exemption list never names a store file", () => {
   )
 })
 
-test("the store exposes the sql the migrated modules used to keep", () => {
+test("the store files are the only memory modules that hold the driver", () => {
+  const owners = memoryFiles().filter((name) => importsOf(name).includes("node:sqlite"))
+  assert.deepEqual(
+    owners.filter((name) => !STORE_FILES.includes(name)),
+    [],
+    "the store files own the driver for every caller",
+  )
+})
+
+const MEMORY_STORE_EXPORTS = [
+  "ensureQuestionsTable",
+  "insertQuestionRow",
+  "readQuestionRow",
+  "listQuestionRows",
+  "countQuestionRowsByStatus",
+  "answerQuestionRow",
+  "withdrawQuestionRow",
+  "updateQuestionFocusRow",
+  "readQuestionStatus",
+  "ensureFocusConditionsTable",
+  "readConditionRow",
+  "listConditionRows",
+  "upsertConditionRow",
+  "listPendingFocusBlockedByRows",
+  "insertProposalRow",
+  "updateProposalRow",
+  "readProposalRow",
+  "readProposalRowByJob",
+  "listProposalRows",
+  "listFocusIdsByEvidenceLike",
+  "readMemoryProbeRow",
+  "countMemoryStatesByName",
+  "countMemoryKindsByName",
+  "searchMemoryRowsFts",
+  "searchMemoryRowsLike",
+  "touchRecalledMemoryRows",
+  "listMemoryOpRowsFor",
+  "listMemoryIdStateRows",
+  "insertUsageRow",
+  "readUsageJobSeenRow",
+  "sumUsageTokens",
+  "listUsageRowsBetween",
+  "usageHasColumn",
+  "listSopRows",
+  "readSopRow",
+  "insertSopRow",
+  "updateSopRow",
+  "deleteSopRow",
+  "listLiveLessonRows",
+  "insertSummaryRow",
+  "listMergedWindowSummaryRows",
+  "listSummaryRows",
+  "readLatestSummaryRow",
+  "readActiveSummaryHeadRow",
+  "listFocusRows",
+  "readFocusRow",
+  "insertFocusRow",
+  "updateFocusRow",
+  "ensureFocusEventsTable",
+  "ensureFocusArchiveShape",
+  "insertCompactionRunRow",
+  "updateCompactionRunRow",
+  "listMemoryOpHistoryRows",
+  "restoreMemorySnapshotRow",
+  "transitionMemoryRow",
+  "insertMemoryProposalRow",
+  "listMemoryProposalRows",
+  "upsertCheckpointRow",
+  "listCheckpointRows",
+  "insertPendingEditRow",
+  "listPendingEditRows",
+]
+
+const EVENTS_STORE_EXPORTS = [
+  "openEventsStore",
+  "openArchiveMemoryStore",
+  "readEventsFtsColumns",
+  "countEventsFtsRows",
+  "countEventChunkRows",
+  "countIndexableEventRows",
+  "countEventRows",
+  "listEventRows",
+  "listIndexedEventRowsAfter",
+  "readIndexedEventRow",
+  "upsertIndexedEventRow",
+  "deleteIndexedEventRow",
+  "insertEventChunkRow",
+  "insertEventFtsRow",
+  "deleteEventFtsRow",
+  "deleteEventChunkRows",
+  "listEventChunkRows",
+  "listEventChunkRowsForSeqs",
+  "listEventRowsForSeqs",
+  "listLatestEventRows",
+  "searchEventFtsRows",
+  "readEventSessionRows",
+  "readEventPointRows",
+  "readArchivedEventRows",
+  "countIndexRowsUpTo",
+  "deleteStoreEventRowsUpTo",
+  "insertStoreEventRow",
+  "insertIndexEventRow",
+  "listEventFtsRowsBetween",
+  "beginImmediateTransaction",
+  "beginEventsTransaction",
+  "commitEventsTransaction",
+  "rollbackEventsTransaction",
+]
+
+function assertStoreExports(names: readonly string[]): void {
   const store = STORE_FILES.map(source).join("\n")
-  for (const name of [
-    "ensureQuestionsTable",
-    "insertQuestionRow",
-    "readQuestionRow",
-    "listQuestionRows",
-    "countQuestionRowsByStatus",
-    "answerQuestionRow",
-    "withdrawQuestionRow",
-    "updateQuestionFocusRow",
-    "readQuestionStatus",
-    "ensureFocusConditionsTable",
-    "readConditionRow",
-    "listConditionRows",
-    "upsertConditionRow",
-    "listPendingFocusBlockedByRows",
-    "insertProposalRow",
-    "updateProposalRow",
-    "readProposalRow",
-    "readProposalRowByJob",
-    "listProposalRows",
-    "listFocusIdsByEvidenceLike",
-    "readMemoryProbeRow",
-    "countMemoryStatesByName",
-    "countMemoryKindsByName",
-    "searchMemoryRowsFts",
-    "searchMemoryRowsLike",
-    "touchRecalledMemoryRows",
-    "listMemoryOpRowsFor",
-    "listMemoryIdStateRows",
-    "insertUsageRow",
-    "readUsageJobSeenRow",
-    "sumUsageTokens",
-    "listUsageRowsBetween",
-    "usageHasColumn",
-    "listSopRows",
-    "readSopRow",
-    "insertSopRow",
-    "updateSopRow",
-    "deleteSopRow",
-    "listLiveLessonRows",
-    "insertSummaryRow",
-    "listMergedWindowSummaryRows",
-    "listSummaryRows",
-    "readLatestSummaryRow",
-    "readActiveSummaryHeadRow",
-    "listFocusRows",
-    "readFocusRow",
-    "insertFocusRow",
-    "updateFocusRow",
-    "ensureFocusEventsTable",
-    "ensureFocusArchiveShape",
-    "insertCompactionRunRow",
-    "updateCompactionRunRow",
-    "listMemoryOpHistoryRows",
-    "restoreMemorySnapshotRow",
-    "transitionMemoryRow",
-    "insertMemoryProposalRow",
-    "listMemoryProposalRows",
-    "upsertCheckpointRow",
-    "listCheckpointRows",
-    "insertPendingEditRow",
-    "listPendingEditRows",
-  ]) {
+  for (const name of names) {
     assert.ok(store.includes(`export function ${name}(`), `store must export ${name}`)
   }
+}
+
+test("the store exposes the sql the migrated memory modules used to keep", () => {
+  assertStoreExports(MEMORY_STORE_EXPORTS)
+})
+
+test("the events store exposes the sql the index and the archiver used to keep", () => {
+  assertStoreExports(EVENTS_STORE_EXPORTS)
 })
