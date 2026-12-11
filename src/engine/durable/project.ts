@@ -115,7 +115,6 @@ export function projectEntries(options: {
   if (stale) state.goodSeq = -1
   const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined
   const events = incremental ? (options.target.eventsFrom?.(state.goodSeq + 1) ?? []) : options.target.events()
-
   const known = new Set(events.map((event) => event.id))
   for (const id of options.adopted ?? []) known.add(id)
   const seqOfEntry = projectedSeqs(events)
@@ -133,7 +132,6 @@ export function projectEntries(options: {
     const beforeSeq = state.entrySeq
     try {
       const drafts = draftsOf(entry, seqOfEntry, state.token)
-
       for (const item of drafts) {
         if (known.has(item.id)) {
           skipped += 1
