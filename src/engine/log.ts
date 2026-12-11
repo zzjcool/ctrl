@@ -6,7 +6,6 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   readSync,
   statSync,
@@ -14,7 +13,6 @@ import {
   writeFileSync,
 } from "node:fs"
 import type { Stats } from "node:fs"
-import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type {
@@ -28,8 +26,30 @@ import type {
   ToolCall,
 } from "./types.ts"
 import { zeroPromptTailNote } from "./types.ts"
-import { EventBodies, archivedAway, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
+import { lazySessionEvent, metaBytes } from "./event-rows.ts"
 import { EVENT_VERSION, eventVersionOf, versionedEvent } from "./event-version.ts"
+import {
+  configureRebuildSource,
+  eventsFileOf,
+  eventBodies,
+  listSessionIndexRows,
+  readContextEventRows,
+  readEventWindow,
+  readLastEventOfType,
+  readPrefixCheck,
+  readSessionIndexRow,
+  readSessionSummaryRows,
+  readStateValue,
+  readStoreEventMetaRows,
+  rebuildEpochOf,
+  sessionDirNames,
+  storeDataVersion,
+  storeEpochOf,
+  syncStoreEvent,
+  writeStateValue,
+  type RebuildSource,
+  type StorePaths,
+} from "./log-store.ts"
 import type { EventMetaRow } from "./event-rows.ts"
 import { NEWLINE, maxTableSeqOf, parseRegion, recordLine } from "../kernel/events/rows.ts"
 import type { RegionParse } from "../kernel/events/rows.ts"
@@ -37,6 +57,7 @@ import { isSessionEventShape } from "../kernel/events/schema.ts"
 import { resumePointOf } from "../kernel/events/repair.ts"
 import { timed } from "../shared/slow-op.ts"
 export { EVENT_VERSION, EventVersionError, eventVersionOf } from "./event-version.ts"
+export { closeStore, openStore, storeFile, storeIdentity } from "./log-store.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -91,10 +112,6 @@ export function resolvePaths(home?: string): DurablePaths {
 
 export function defaultHome(): string {
   return resolvePaths().home
-}
-
-export function storeFile(paths: DurablePaths): string {
-  return join(paths.home, "store.sqlite")
 }
 
 export interface ReadResult<T> {
@@ -387,43 +404,6 @@ export function makeAssistantPending(input: { model: string; step: number }): Ev
   return draft("assistant_pending", input)
 }
 
-type SqlValue = string | number | null
-interface SqlStatement {
-  run(...values: SqlValue[]): void
-  get(...values: SqlValue[]): Record<string, unknown> | undefined
-  all(...values: SqlValue[]): Record<string, unknown>[]
-}
-interface SqlDatabase {
-  exec(sql: string): void
-  prepare(sql: string): SqlStatement
-  close(): void
-}
-type DatabaseSyncConstructor = new (path: string) => SqlDatabase
-interface SqliteModule { DatabaseSync?: DatabaseSyncConstructor }
-
-const require = createRequire(import.meta.url)
-let sqliteModule: SqliteModule | undefined
-try {
-  sqliteModule = require("node:sqlite") as SqliteModule
-} catch {
-
-  sqliteModule = undefined
-}
-
-interface StoreHandle {
-  db: SqlDatabase
-  file: string
-}
-
-const handles = new Map<string, StoreHandle>()
-
-let storeEpoch = 0
-let rebuildEpoch = 0
-
-function bumpRebuildEpoch(): void {
-  rebuildEpoch += 1
-}
-
 function sourceSignature(file: string): string {
   try {
     const info = statSync(file)
@@ -431,72 +411,6 @@ function sourceSignature(file: string): string {
   } catch {
     return "absent"
   }
-}
-
-export function storeIdentity(paths: DurablePaths): string {
-  try {
-    const info = statSync(storeFile(paths))
-    return `${info.ino}:${info.birthtimeMs}`
-  } catch {
-    return "absent"
-  }
-}
-
-function storeDataVersion(paths: DurablePaths): number | undefined {
-  const handle = openWithoutRefresh(paths)
-  if (handle === undefined) return undefined
-  try {
-    const row = handle.db.prepare("PRAGMA data_version").get()
-    const value = row?.data_version
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined
-  } catch {
-    return undefined
-  }
-}
-
-export function openStore(paths: DurablePaths, module: SqliteModule | null = sqliteModule ?? null): StoreHandle | undefined {
-  const DatabaseSync = module?.DatabaseSync
-  if (!DatabaseSync) return undefined
-  const file = storeFile(paths)
-  const current = handles.get(file)
-  if (current && existsSync(file)) {
-    try {
-      ensureFresh(paths, current)
-      return current
-    } catch {
-      closeStore(paths)
-      return undefined
-    }
-  }
-  if (current) {
-    try { current.db.close() } catch {  }
-    handles.delete(file)
-    storeEpoch += 1
-  }
-  try {
-    mkdirSync(paths.home, { recursive: true })
-    const handle: StoreHandle = { db: new DatabaseSync(file), file }
-    initialize(handle.db)
-    handles.set(file, handle)
-    storeEpoch += 1
-    ensureFresh(paths, handle)
-    return handle
-  } catch {
-
-    return undefined
-  }
-}
-
-export function closeStore(paths?: DurablePaths): void {
-  const selected = paths ? [[storeFile(paths), handles.get(storeFile(paths))] as const] : [...handles.entries()]
-  for (const [file, handle] of selected) {
-    if (!handle) continue
-    try { handle.db.close() } catch {  }
-    handles.delete(file)
-    storeEpoch += 1
-  }
-  if (paths) manifestCache.delete(resolve(paths.sessions))
-  else manifestCache.clear()
 }
 
 export type EventsCacheLabel = "hit" | "miss" | "grow" | "n/a"
@@ -603,19 +517,20 @@ export function readSessionEvents(
   cache: EventsCacheLabel = "n/a",
   afterSeq?: number,
 ): SessionEventsRead | undefined {
-  const handle = openStore(paths)
-  if (!handle) return undefined
   const readStarted = performance.now()
   try {
     let rows: EventMetaRow[] = []
     let sqlMs = 0
+    let missing = false
     const op = afterSeq === undefined ? "events.read" : "events.read.incr"
     const parsed = timed(
       op,
       () => {
         const started = performance.now()
-        rows = readEventMetaRows(handle.db, sessionId, afterSeq)
+        const read = readStoreEventMetaRows(paths, sessionId, afterSeq)
         sqlMs = performance.now() - started
+        missing = read === undefined
+        rows = read ?? []
         return rows
       },
       () => ({
@@ -626,7 +541,8 @@ export function readSessionEvents(
         cache,
       }),
     )
-    const bodies = new EventBodies(() => openStore(paths)?.db, sessionId)
+    if (missing) return undefined
+    const bodies = eventBodies(paths, sessionId)
     countRead(afterSeq === undefined ? "full" : "incr", parsed.length, performance.now() - readStarted, sqlMs)
     return {
       events: parsed.map((row, slot) => lazySessionEvent(row, slot, bodies)),
@@ -646,21 +562,10 @@ export interface CompactionPointer {
 
 const COMPACTION_POINTER_KEY = "compaction_boundary"
 
-const CONTEXT_EVENTS_SQL =
-  "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
-
 export function readCompactionPointer(paths: DurablePaths): CompactionPointer | undefined {
-  const handle = openStore(paths)
-  if (handle === undefined) return undefined
-  try {
-    const row = handle.db.prepare("SELECT value FROM store_state WHERE key = ?").get(COMPACTION_POINTER_KEY) as
-      | Record<string, unknown>
-      | undefined
-    if (row === undefined) return undefined
-    return parseCompactionPointer(row.value)
-  } catch {
-    return undefined
-  }
+  const value = readStateValue(paths, COMPACTION_POINTER_KEY)
+  if (value === undefined) return undefined
+  return parseCompactionPointer(value)
 }
 
 function parseCompactionPointer(value: unknown): CompactionPointer | undefined {
@@ -683,15 +588,9 @@ function parseCompactionPointer(value: unknown): CompactionPointer | undefined {
 }
 
 function readTrailingCompactionPointer(paths: DurablePaths, sessionId: string): CompactionPointer | undefined {
-  const handle = openStore(paths)
-  if (handle === undefined) return undefined
+  const row = readLastEventOfType(paths, sessionId, "compaction")
+  if (row === undefined) return undefined
   try {
-    const row = handle.db
-      .prepare(
-        "SELECT seq, ts, data_json FROM events WHERE session_id = ? AND type = 'compaction' ORDER BY seq DESC LIMIT 1",
-      )
-      .get(sessionId) as Record<string, unknown> | undefined
-    if (row === undefined) return undefined
     const data: unknown = JSON.parse(String(row.data_json))
     if (data === null || typeof data !== "object") return undefined
     const first = Number((data as Record<string, unknown>).firstKeptSeq)
@@ -719,18 +618,7 @@ function ensureCompactionPointer(paths: DurablePaths, sessionId: string): Compac
 }
 
 export function writeCompactionPointer(paths: DurablePaths, pointer: CompactionPointer): boolean {
-  const handle = openStore(paths)
-  if (handle === undefined) return false
-  try {
-    handle.db
-      .prepare(
-        "INSERT INTO store_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(COMPACTION_POINTER_KEY, JSON.stringify(pointer))
-    return true
-  } catch {
-    return false
-  }
+  return writeStateValue(paths, COMPACTION_POINTER_KEY, JSON.stringify(pointer))
 }
 
 export function readSessionEventsSince(
@@ -739,18 +627,19 @@ export function readSessionEventsSince(
   fromSeq: number,
   cache: EventsCacheLabel = "n/a",
 ): SessionEventsRead | undefined {
-  const handle = openStore(paths)
-  if (!handle) return undefined
   const readStarted = performance.now()
   try {
     let rows: Record<string, unknown>[] = []
     let sqlMs = 0
+    let missing = false
     const parsed = timed(
       "events.read.context",
       () => {
         const started = performance.now()
-        rows = handle.db.prepare(CONTEXT_EVENTS_SQL).all(sessionId, Math.max(0, fromSeq)) as Record<string, unknown>[]
+        const read = readContextEventRows(paths, sessionId, Math.max(0, fromSeq))
         sqlMs = performance.now() - started
+        missing = read === undefined
+        rows = read ?? []
         return rows
       },
       () => ({
@@ -761,6 +650,7 @@ export function readSessionEventsSince(
         cache,
       }),
     )
+    if (missing) return undefined
     countRead("window", parsed.length, performance.now() - readStarted, sqlMs)
     return {
       events: parsed.map((row, index) => toSessionEvent(row, Math.max(0, fromSeq) + index)),
@@ -777,22 +667,21 @@ export function readSessionEventsWindow(
   from: number,
   limit: number,
 ): SessionEventWindow | undefined {
-  const handle = openStore(paths)
-  if (!handle) return undefined
   const readStarted = performance.now()
   try {
     let rows: Record<string, unknown>[] = []
     let total = 0
     let sqlMs = 0
+    let missing = false
     const parsed = timed(
       "events.read.incr",
       () => {
         const started = performance.now()
-        const counted = handle.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = ?").get(sessionId)
-        total = Number(counted?.n ?? 0)
-        const page = "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?"
-        rows = handle.db.prepare(page).all(sessionId, from, limit)
+        const read = readEventWindow(paths, sessionId, from, limit)
         sqlMs = performance.now() - started
+        missing = read === undefined
+        rows = read?.rows ?? []
+        total = read?.total ?? 0
         return rows
       },
       () => ({
@@ -803,6 +692,7 @@ export function readSessionEventsWindow(
         sqlMs: Math.round(sqlMs * 10) / 10,
       }),
     )
+    if (missing) return undefined
     countRead("window", parsed.length, performance.now() - readStarted, sqlMs)
     return {
       events: parsed.map((row, index) => toSessionEvent(row, from + index)),
@@ -847,139 +737,37 @@ function readSessionSummary(paths: DurablePaths, sessionId: string): SessionMeta
 }
 
 function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
-  const handle = openStore(paths)
-  if (handle === undefined) return undefined
-  try {
-    const counted = handle.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = ?").get(sessionId)
-    const eventCount = Number(counted?.n ?? 0)
-    if (!Number.isFinite(eventCount) || eventCount <= 0) return undefined
-    const first = handle.db.prepare("SELECT ts FROM events WHERE session_id = ? ORDER BY seq LIMIT 1").get(sessionId)
-    const created = handle.db.prepare(
-      "SELECT ts, data_json FROM events WHERE session_id = ? AND type = 'session_created' ORDER BY seq LIMIT 1",
-    ).get(sessionId)
-    const last = handle.db.prepare("SELECT seq, ts FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId)
-    const data = parseJsonRecord(created?.data_json)
-    const firstTs = typeof first?.ts === "string" ? first.ts : new Date(0).toISOString()
-    const lastTs = typeof last?.ts === "string" ? last.ts : firstTs
-    const lastSeq = typeof last?.seq === "number" && Number.isFinite(last.seq) ? Math.trunc(last.seq) : eventCount - 1
-    return {
-      sessionId,
-      createdAt: typeof created?.ts === "string" ? created.ts : firstTs,
-      updatedAt: lastTs,
-      cwd: typeof data?.cwd === "string" ? data.cwd : process.cwd(),
-      model: typeof data?.model === "string" ? data.model : fallbackModel(),
-      eventCount,
-      lastSeq,
-    }
-  } catch {
-    return undefined
+  const rows = readSessionSummaryRows(paths, sessionId)
+  if (rows === undefined) return undefined
+  const eventCount = rows.count
+  if (!Number.isFinite(eventCount) || eventCount <= 0) return undefined
+  const first = rows.first
+  const created = rows.created
+  const last = rows.last
+  const data = parseJsonRecord(created?.data_json)
+  const firstTs = typeof first?.ts === "string" ? first.ts : new Date(0).toISOString()
+  const lastTs = typeof last?.ts === "string" ? last.ts : firstTs
+  const lastSeq = typeof last?.seq === "number" && Number.isFinite(last.seq) ? Math.trunc(last.seq) : eventCount - 1
+  return {
+    sessionId,
+    createdAt: typeof created?.ts === "string" ? created.ts : firstTs,
+    updatedAt: lastTs,
+    cwd: typeof data?.cwd === "string" ? data.cwd : process.cwd(),
+    model: typeof data?.model === "string" ? data.model : fallbackModel(),
+    eventCount,
+    lastSeq,
   }
 }
 
 export function syncEvent(paths: DurablePaths, sessionId: string, event: SessionEvent): void {
-  const handle = openForSync(paths)
-  if (!handle) return
-  try {
-    timed("session.append", () => writeEvent(handle.db, sessionId, event))
-    saveManifest(handle.db, paths, paths.eventsFile(sessionId))
-  } catch {
-
-  }
+  timed("session.append", () => syncStoreEvent(paths, sessionId, event))
 }
 
-function initialize(db: SqlDatabase): void {
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS sessions (
-      session_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      cwd TEXT NOT NULL, model TEXT NOT NULL, event_count INTEGER NOT NULL, last_seq INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS events (
-      session_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, ts TEXT NOT NULL,
-      type TEXT NOT NULL, data_json TEXT NOT NULL, v INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session_id, seq)
-    );
-    DROP TABLE IF EXISTS memories;
-    CREATE TABLE IF NOT EXISTS store_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  `)
-  try { db.exec("ALTER TABLE events ADD COLUMN v INTEGER NOT NULL DEFAULT 1") } catch {  }
-}
-
-function openWithoutRefresh(paths: DurablePaths): StoreHandle | undefined {
-  const DatabaseSync = sqliteModule?.DatabaseSync
-  if (!DatabaseSync) return undefined
-  const file = storeFile(paths)
-  const existing = handles.get(file)
-  if (existing && existsSync(file)) return existing
-  if (existing) {
-    try { existing.db.close() } catch {  }
-    handles.delete(file)
-    storeEpoch += 1
-  }
-  try {
-    mkdirSync(paths.home, { recursive: true })
-    const handle: StoreHandle = { db: new DatabaseSync(file), file }
-    initialize(handle.db)
-    handles.set(file, handle)
-    storeEpoch += 1
-    return handle
-  } catch { return undefined }
-}
-
-function ensureFresh(paths: DurablePaths, handle: StoreHandle): void {
-  const current = handle.db.prepare("SELECT value FROM store_state WHERE key = 'manifest'").get()
-  if (current?.value !== sourceManifest(paths)) rebuild(paths, handle)
-}
-
-function openForSync(paths: DurablePaths): StoreHandle | undefined {
-  const handle = openWithoutRefresh(paths)
-  if (!handle) return undefined
-  try {
-    const current = handle.db.prepare("SELECT value FROM store_state WHERE key = 'manifest'").get()
-    if (current === undefined) rebuild(paths, handle)
-    return handle
-  } catch {
-    return undefined
-  }
-}
-
-function rebuild(paths: DurablePaths, handle: StoreHandle): { sessions: number; events: number } {
-  bumpRebuildEpoch()
-  const source = readSource(paths)
-  const db = handle.db
-  db.exec("BEGIN IMMEDIATE")
-  try {
-    db.exec("DELETE FROM events; DELETE FROM sessions;")
-    const marks = storeArchiveMarks(db)
-    for (const session of source.sessions) {
-      const kept = session.events.filter((event) => !archivedAway(marks, session.sessionId, event.seq))
-      for (const event of kept) writeEvent(db, session.sessionId, event)
-      writeSessionMeta(db, session.sessionId, kept)
-    }
-    db.exec("COMMIT")
-    db.prepare("INSERT INTO store_state(key, value) VALUES ('manifest', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(sourceManifest(paths))
-  } catch (error) {
-    try { db.exec("ROLLBACK") } catch {  }
-    throw error
-  }
-  return { sessions: source.sessions.length, events: source.events }
-}
-
-function readSource(paths: DurablePaths): {
-  sessions: { sessionId: string; events: SessionEvent[] }[]
-  events: number
-} {
+function readSource(paths: StorePaths): RebuildSource {
   const sessions: { sessionId: string; events: SessionEvent[] }[] = []
   let eventCount = 0
-  let sessionDirs: string[] = []
-  try {
-    sessionDirs = readdirSync(paths.sessions, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-  } catch {  }
-  for (const sessionId of sessionDirs) {
-    const raw = readRecordsWithStats<unknown>(paths.eventsFile(sessionId)).records
+  for (const sessionId of sessionDirNames(paths)) {
+    const raw = readRecordsWithStats<unknown>(eventsFileOf(paths, sessionId)).records
     const events = raw.filter(isSessionEvent).map(versionedEvent)
     if (events.length === 0) continue
     sessions.push({ sessionId, events })
@@ -988,134 +776,9 @@ function readSource(paths: DurablePaths): {
   return { sessions, events: eventCount }
 }
 
-function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): void {
-  db.prepare(
-    "INSERT INTO events(session_id, seq, id, ts, type, data_json, v) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-    "ON CONFLICT(session_id, seq) DO UPDATE SET id=excluded.id, ts=excluded.ts, type=excluded.type, data_json=excluded.data_json, v=excluded.v",
-  ).run(sessionId, event.seq, event.id, event.ts, event.type, JSON.stringify(event.data), eventVersionOf(event))
-  const existing = db.prepare("SELECT created_at, updated_at, cwd, model, event_count, last_seq FROM sessions WHERE session_id = ?").get(sessionId)
-  const created = event.type === "session_created" ? event : undefined
-  const data = created?.data as { cwd?: string; model?: string } | undefined
-  db.prepare(
-    "INSERT INTO sessions(session_id, created_at, updated_at, cwd, model, event_count, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-    "ON CONFLICT(session_id) DO UPDATE SET created_at=excluded.created_at, updated_at=excluded.updated_at, " +
-    "cwd=excluded.cwd, model=excluded.model, event_count=excluded.event_count, last_seq=excluded.last_seq",
-  ).run(
-    sessionId,
-    created?.ts ?? String(existing?.created_at ?? event.ts),
-    event.seq >= Number(existing?.last_seq ?? -1) ? event.ts : String(existing?.updated_at ?? event.ts),
-    data?.cwd ?? String(existing?.cwd ?? process.cwd()),
-    data?.model ?? String(existing?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa"),
-    Math.max(Number(existing?.event_count ?? 0), event.seq + 1),
-    Math.max(Number(existing?.last_seq ?? -1), event.seq),
-  )
-}
-
-function writeSessionMeta(db: SqlDatabase, sessionId: string, events: SessionEvent[]): void {
-  if (events.length === 0) return
-  const created = events.find((event) => event.type === "session_created")
-  const createdAt = created?.ts ?? events[0]!.ts
-  const updatedAt = events.at(-1)!.ts
-  const data = created?.data as { cwd?: string; model?: string } | undefined
-  db.prepare(
-    "INSERT INTO sessions(session_id, created_at, updated_at, cwd, model, event_count, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-    "ON CONFLICT(session_id) DO UPDATE SET created_at=excluded.created_at, updated_at=excluded.updated_at, " +
-    "cwd=excluded.cwd, model=excluded.model, event_count=excluded.event_count, last_seq=excluded.last_seq",
-  ).run(sessionId, createdAt, updatedAt, data?.cwd ?? process.cwd(), data?.model ?? process.env.PI_DURABLE_MODEL ?? "workbuddy/hy4-preview-ioa", Math.max(events.length, (events.at(-1)?.seq ?? -1) + 1), events.at(-1)?.seq ?? events.length - 1)
-}
-
-interface ManifestFile {
-  path: string
-  size: number
-  mtime: number
-}
-
-interface ManifestCacheEntry {
-  files: Map<string, ManifestFile>
-  dirMtimeMs: number
-}
-
-const MANIFEST_CACHE_LIMIT = 16
-
-const manifestCache = new Map<string, ManifestCacheEntry>()
+configureRebuildSource(readSource)
 
 const META_WRITE_INTERVAL_MS = 1_000
-
-function manifestStat(file: string): ManifestFile {
-  try {
-    const info = statSync(file)
-    return { path: file, size: info.size, mtime: info.mtimeMs }
-  } catch {
-    return { path: file, size: 0, mtime: 0 }
-  }
-}
-
-function dirMtimeOf(dir: string): number {
-  try {
-    return statSync(dir).mtimeMs
-  } catch {
-    return -1
-  }
-}
-
-function sessionDirNames(paths: DurablePaths): string[] {
-  try {
-    return readdirSync(paths.sessions, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-  } catch {
-    return []
-  }
-}
-
-function rememberManifest(key: string, entry: ManifestCacheEntry): void {
-  manifestCache.delete(key)
-  manifestCache.set(key, entry)
-  while (manifestCache.size > MANIFEST_CACHE_LIMIT) {
-    const oldest = manifestCache.keys().next().value
-    if (oldest === undefined) return
-    manifestCache.delete(oldest)
-  }
-}
-
-function manifestFiles(paths: DurablePaths): Map<string, ManifestFile> {
-  const key = resolve(paths.sessions)
-  const dirMtimeMs = dirMtimeOf(paths.sessions)
-  const cached = manifestCache.get(key)
-  if (cached !== undefined && cached.dirMtimeMs === dirMtimeMs) return cached.files
-  const files = new Map<string, ManifestFile>()
-  for (const id of sessionDirNames(paths)) {
-    const file = paths.eventsFile(id)
-    files.set(file, manifestStat(file))
-  }
-  rememberManifest(key, { files, dirMtimeMs })
-  return files
-}
-
-function serializeManifest(files: Map<string, ManifestFile>): string {
-  const ordered = [...files.values()].sort((left, right) => left.path.localeCompare(right.path))
-  return JSON.stringify(ordered)
-}
-
-function sourceManifest(paths: DurablePaths): string {
-  const key = resolve(paths.sessions)
-  const dirMtimeMs = dirMtimeOf(paths.sessions)
-  const files = new Map<string, ManifestFile>()
-  for (const id of sessionDirNames(paths)) {
-    const file = paths.eventsFile(id)
-    files.set(file, manifestStat(file))
-  }
-  rememberManifest(key, { files, dirMtimeMs })
-  return serializeManifest(files)
-}
-
-function saveManifest(db: SqlDatabase, paths: DurablePaths, touched?: string): void {
-  const files = manifestFiles(paths)
-  if (touched !== undefined) files.set(touched, manifestStat(touched))
-  db.prepare("INSERT INTO store_state(key, value) VALUES ('manifest', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-    .run(serializeManifest(files))
-}
 
 export interface SessionOptions {
   cwd?: string
@@ -1261,15 +924,7 @@ export class Session {
   }
 
   private sessionRow(): Record<string, unknown> | undefined {
-    const handle = openStore(this.paths)
-    if (handle === undefined) return undefined
-    try {
-      return handle.db
-        .prepare("SELECT event_count, last_seq, updated_at FROM sessions WHERE session_id = ?")
-        .get(this.sessionId) as Record<string, unknown> | undefined
-    } catch {
-      return undefined
-    }
+    return readSessionIndexRow(this.paths, this.sessionId)
   }
 
   events(): SessionEvent[] {
@@ -1296,23 +951,23 @@ export class Session {
     if (
       cache !== undefined &&
       cache.from === from &&
-      cache.store === storeEpoch &&
-      cache.rebuild === rebuildEpoch &&
+      cache.store === storeEpochOf() &&
+      cache.rebuild === rebuildEpochOf() &&
       cache.maxTableSeq !== undefined
     ) {
       const grown = readSessionEventsSince(this.paths, this.sessionId, cache.maxTableSeq + 1, "grow")
       if (grown !== undefined) {
         const fresh = grown.events.filter(isSessionEvent)
         if (fresh.length === 0) {
-          this.contextCache = { ...cache, store: storeEpoch, rebuild: rebuildEpoch }
+          this.contextCache = { ...cache, store: storeEpochOf(), rebuild: rebuildEpochOf() }
           return { events: cache.events.slice(), boundary, read: "hit" }
         }
         const events = Object.freeze([...cache.events, ...fresh])
         this.contextCache = {
           events,
           from,
-          store: storeEpoch,
-          rebuild: rebuildEpoch,
+          store: storeEpochOf(),
+          rebuild: rebuildEpochOf(),
           maxTableSeq: grown.maxTableSeq ?? cache.maxTableSeq,
         }
         return { events: events.slice(), boundary, read: "incr" }
@@ -1321,7 +976,7 @@ export class Session {
     const read = readSessionEventsSince(this.paths, this.sessionId, from, "miss")
     if (read !== undefined) {
       const events = Object.freeze(read.events.filter(isSessionEvent))
-      this.contextCache = { events, from, store: storeEpoch, rebuild: rebuildEpoch, maxTableSeq: read.maxTableSeq }
+      this.contextCache = { events, from, store: storeEpochOf(), rebuild: rebuildEpochOf(), maxTableSeq: read.maxTableSeq }
       return { events: events.slice(), boundary, read: "window" }
     }
     const full = this.eventsRead()
@@ -1359,8 +1014,8 @@ export class Session {
   private liveEventsCache(): readonly SessionEvent[] | undefined {
     const cache = this.eventsCache
     if (cache === undefined) return undefined
-    if (cache.store !== storeEpoch) return undefined
-    if (cache.rebuild !== rebuildEpoch) return undefined
+    if (cache.store !== storeEpochOf()) return undefined
+    if (cache.rebuild !== rebuildEpochOf()) return undefined
     if (cache.source !== sourceSignature(this.eventsFile)) return undefined
     if (cache.dataVersion !== storeDataVersion(this.paths)) return undefined
     return cache.events
@@ -1370,8 +1025,8 @@ export class Session {
     const source = sourceSignature(this.eventsFile)
     const dataVersion = storeDataVersion(this.paths)
     const read = this.replayWithMaxSeq("miss")
-    const store = storeEpoch
-    const rebuild = rebuildEpoch
+    const store = storeEpochOf()
+    const rebuild = rebuildEpochOf()
     const events = Object.freeze(read.events)
     this.eventsCache = { events, store, rebuild, source, dataVersion, maxTableSeq: read.maxTableSeq }
     return events
@@ -1383,10 +1038,10 @@ export class Session {
     if (cache === undefined) return undefined
     if (cache.maxTableSeq === undefined) return undefined
     if (cache.events.length === 0) return undefined
-    if (cache.store !== storeEpoch) return undefined
-    if (cache.rebuild !== rebuildEpoch) return undefined
-    const store = storeEpoch
-    const rebuild = rebuildEpoch
+    if (cache.store !== storeEpochOf()) return undefined
+    if (cache.rebuild !== rebuildEpochOf()) return undefined
+    const store = storeEpochOf()
+    const rebuild = rebuildEpochOf()
     const dataVersion = storeDataVersion(this.paths)
     if (!this.prefixIntact(cache)) return undefined
     const source = sourceSignature(this.eventsFile)
@@ -1409,21 +1064,12 @@ export class Session {
     if (watermark === undefined) return false
     const last = cache.events[cache.events.length - 1]
     if (last === undefined) return false
-    const handle = openStore(this.paths)
-    if (handle === undefined) return false
-    try {
-      const counted = handle.db.prepare(
-        "SELECT count(*) AS n FROM events WHERE session_id = ? AND seq <= ?",
-      ).get(this.sessionId, watermark)
-      if (Number(counted?.n ?? -1) !== cache.events.length) return false
-      const row = handle.db.prepare(
-        "SELECT id, ts, type FROM events WHERE session_id = ? AND seq = ?",
-      ).get(this.sessionId, watermark)
-      if (row === undefined) return false
-      return String(row.id) === last.id && String(row.ts) === last.ts && String(row.type) === last.type
-    } catch {
-      return false
-    }
+    const read = readPrefixCheck(this.paths, this.sessionId, watermark)
+    if (read === undefined) return false
+    if (read.count !== cache.events.length) return false
+    const row = read.row
+    if (row === undefined) return false
+    return String(row.id) === last.id && String(row.ts) === last.ts && String(row.type) === last.type
   }
 
   replay(cache: EventsCacheLabel = "n/a"): SessionEvent[] {
@@ -1480,8 +1126,8 @@ export class Session {
 
   private currentMetaStamp(): { store: number; rebuild: number; source: string; dataVersion: number | undefined } {
     return {
-      store: storeEpoch,
-      rebuild: rebuildEpoch,
+      store: storeEpochOf(),
+      rebuild: rebuildEpochOf(),
       source: sourceSignature(this.eventsFile),
       dataVersion: storeDataVersion(this.paths),
     }
@@ -1490,7 +1136,7 @@ export class Session {
   private metaStampValid(): boolean {
     const stamp = this.metaStamp
     if (stamp === undefined) return false
-    if (stamp.store !== storeEpoch || stamp.rebuild !== rebuildEpoch) return false
+    if (stamp.store !== storeEpochOf() || stamp.rebuild !== rebuildEpochOf()) return false
     if (stamp.source !== sourceSignature(this.eventsFile)) return false
     if (stamp.dataVersion !== storeDataVersion(this.paths)) return false
     return true
@@ -1642,13 +1288,9 @@ function replaySessionMetaReadOnly(paths: DurablePaths, sessionId: string): Sess
 
 function indexedSessionMeta(paths: DurablePaths): Map<string, SessionMeta> {
   const out = new Map<string, SessionMeta>()
-  const handle = openStore(paths)
-  if (handle === undefined) return out
-  try {
-    const rows = handle.db
-      .prepare("SELECT session_id, created_at, updated_at, cwd, model, event_count, last_seq FROM sessions")
-      .all() as Array<Record<string, unknown>>
-    for (const row of rows) {
+  const rows = listSessionIndexRows(paths)
+  if (rows === undefined) return out
+  for (const row of rows) {
       const sessionId = String(row.session_id ?? "")
       if (sessionId === "") continue
       const eventCount = Number(row.event_count ?? 0)
@@ -1663,9 +1305,6 @@ function indexedSessionMeta(paths: DurablePaths): Map<string, SessionMeta> {
         lastSeq: Number.isFinite(lastSeq) ? Math.trunc(lastSeq) : -1,
       })
     }
-  } catch {
-    return out
-  }
   return out
 }
 
