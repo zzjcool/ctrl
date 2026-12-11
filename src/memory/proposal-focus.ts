@@ -1,7 +1,7 @@
-import type { DatabaseSync } from "node:sqlite"
 import { evidenceText, getFocus, isSettledFocusState, upsertFocusStrict } from "../memory/focus.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { getProposal } from "../memory/proposals.ts"
+import { listFocusIdsByEvidenceLike, type MemoryDb } from "../memory/store-sqlite.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
 const PROPOSAL_TOKEN = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/gu
@@ -25,7 +25,7 @@ export function setProposalFocusListener(next: ProposalFocusListener | undefined
 }
 
 export function syncFocusOnApplied(
-  db: DatabaseSync | undefined,
+  db: MemoryDb | undefined,
   proposalId: string,
   mergedCommit?: string,
 ): void {
@@ -55,7 +55,7 @@ export function syncFocusOnApplied(
   if (refused.length > 0) throw refused[0]
 }
 
-export function recordProposalEvidence(db: DatabaseSync | undefined, proposalId: string, focusId: string): void {
+export function recordProposalEvidence(db: MemoryDb | undefined, proposalId: string, focusId: string): void {
   if (db === undefined) return
   const id = typeof proposalId === "string" ? proposalId.trim() : ""
   const target = typeof focusId === "string" ? focusId.trim() : ""
@@ -68,7 +68,7 @@ export function recordProposalEvidence(db: DatabaseSync | undefined, proposalId:
 }
 
 export function syncFocusOnClosed(
-  db: DatabaseSync | undefined,
+  db: MemoryDb | undefined,
   proposalId: string,
   state: "failed" | "discarded",
   summary: string,
@@ -166,7 +166,7 @@ function appendEvidence(item: FocusItem, note: string): FocusEvidence[] {
   return next
 }
 
-function focusItemsFor(db: DatabaseSync, proposalId: string): FocusItem[] {
+function focusItemsFor(db: MemoryDb, proposalId: string): FocusItem[] {
   const id = typeof proposalId === "string" ? proposalId.trim() : ""
   if (id === "") return []
   const found = new Map<string, FocusItem>()
@@ -180,7 +180,7 @@ function focusItemsFor(db: DatabaseSync, proposalId: string): FocusItem[] {
   return [...found.values()]
 }
 
-function linkedFocusIds(db: DatabaseSync, proposalId: string): string[] {
+function linkedFocusIds(db: MemoryDb, proposalId: string): string[] {
   let focusId: string | undefined
   try {
     focusId = getProposal(db, proposalId)?.focusId
@@ -191,13 +191,10 @@ function linkedFocusIds(db: DatabaseSync, proposalId: string): string[] {
   return [focusId.trim()]
 }
 
-function mentioningFocusItems(db: DatabaseSync, proposalId: string): FocusItem[] {
-  const rows = db.prepare("SELECT id FROM focus WHERE evidence LIKE ? ESCAPE '\\'").all(`%${escapeLike(proposalId)}%`)
+function mentioningFocusItems(db: MemoryDb, proposalId: string): FocusItem[] {
   const items: FocusItem[] = []
-  for (const row of rows) {
-    const value = (row as Record<string, unknown> | undefined)?.id
-    if (typeof value !== "string") continue
-    const item = getFocus(db, value)
+  for (const focusId of listFocusIdsByEvidenceLike(db, `%${escapeLike(proposalId)}%`)) {
+    const item = getFocus(db, focusId)
     if (item === undefined) continue
     if (!(item.evidence ?? []).some((entry) => namesProposal(entry, proposalId))) continue
     items.push(item)

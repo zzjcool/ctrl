@@ -1,5 +1,12 @@
-import type { DatabaseSync } from "node:sqlite"
 import { timed } from "../shared/slow-op.ts"
+import {
+  insertProposalRow,
+  listProposalRows,
+  readProposalRow,
+  readProposalRowByJob,
+  updateProposalRow,
+  type MemoryDb,
+} from "./store-sqlite.ts"
 
 export const DEFAULT_PROPOSAL_LIMIT = 20
 
@@ -115,54 +122,27 @@ export interface ProposalPatch {
   reason?: ProposalReason | null
 }
 
-export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal {
+export function createProposal(db: MemoryDb, draft: ProposalDraft): Proposal {
   const createdAt = draft.createdAt ?? new Date().toISOString()
   const status = draft.status ?? "open"
   const parentProposalId = cleanId(draft.parentProposalId)
-  const columns = [
-    "id",
-    "branch",
-    "base",
-    "task",
-    "summary",
-    "diffstat",
-    "status",
-    "created_at",
-    "ended_at",
-    "tests",
-    "error",
-    "applied_at",
-    "merged_commit",
-    "job_id",
-    "focus_id",
-    "reason",
-    "verified_head_sha",
-  ]
-  const values: Array<string | null> = [
-    draft.id,
-    draft.branch,
-    draft.base,
-    draft.task,
-    draft.summary ?? null,
-    draft.diffstat ?? null,
+  insertProposalRow(db, {
+    id: draft.id,
+    branch: draft.branch,
+    base: draft.base,
+    task: draft.task,
+    summary: draft.summary ?? null,
+    diffstat: draft.diffstat ?? null,
     status,
     createdAt,
-    null,
-    draft.tests === undefined ? null : JSON.stringify(draft.tests),
-    draft.error ?? null,
-    null,
-    null,
-    draft.jobId ?? null,
-    draft.focusId ?? null,
-    draft.reason ?? null,
-    draft.verifiedHeadSha ?? null,
-  ]
-  if (parentProposalId !== undefined && hasParentProposalColumn(db)) {
-    columns.push("parent_proposal_id")
-    values.push(parentProposalId)
-  }
-  const placeholders = columns.map(() => "?").join(", ")
-  db.prepare(`INSERT INTO proposals(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+    tests: draft.tests === undefined ? null : JSON.stringify(draft.tests),
+    error: draft.error ?? null,
+    jobId: draft.jobId ?? null,
+    focusId: draft.focusId ?? null,
+    reason: draft.reason ?? null,
+    verifiedHeadSha: draft.verifiedHeadSha ?? null,
+    parentProposalId,
+  })
   const stored = getProposal(db, draft.id)
   if (stored !== undefined) return stored
   return {
@@ -184,40 +164,41 @@ export function createProposal(db: DatabaseSync, draft: ProposalDraft): Proposal
   }
 }
 
-export function updateProposal(db: DatabaseSync, id: string, patch: ProposalPatch): Proposal | undefined {
+export function updateProposal(db: MemoryDb, id: string, patch: ProposalPatch): Proposal | undefined {
   const current = getProposal(db, id)
   if (current === undefined) return undefined
-  db.prepare(
-    "UPDATE proposals SET status = ?, summary = ?, diffstat = ?, ended_at = ?, tests = ?, error = ?, applied_at = ?, merged_commit = ?, job_id = ?, focus_id = ?, reason = ?, verified_head_sha = ?, reverted_at = ? WHERE id = ?",
-  ).run(
-    patch.status ?? current.status,
-    patchOrCurrent(patch.summary, current.summary),
-    patchOrCurrent(patch.diffstat, current.diffstat),
-    patchOrCurrent(patch.endedAt, current.endedAt),
-    patch.tests === undefined ? (current.tests === undefined ? null : JSON.stringify(current.tests)) : JSON.stringify(patch.tests),
-    patchOrCurrent(patch.error, current.error),
-    patchOrCurrent(patch.appliedAt, current.appliedAt),
-    patchOrCurrent(patch.mergedCommit, current.mergedCommit),
-    patchOrCurrent(patch.jobId, current.jobId),
-    patchOrCurrent(patch.focusId, current.focusId),
-    patch.reason !== undefined ? (patch.reason ?? null) : (current.reason ?? null),
-    patchOrCurrent(patch.verifiedHeadSha, current.verifiedHeadSha),
-    patchOrCurrent(patch.revertedAt, current.revertedAt),
+  updateProposalRow(db, {
     id,
-  )
+    status: patch.status ?? current.status,
+    summary: patchOrCurrent(patch.summary, current.summary),
+    diffstat: patchOrCurrent(patch.diffstat, current.diffstat),
+    endedAt: patchOrCurrent(patch.endedAt, current.endedAt),
+    tests:
+      patch.tests === undefined
+        ? current.tests === undefined
+          ? null
+          : JSON.stringify(current.tests)
+        : JSON.stringify(patch.tests),
+    error: patchOrCurrent(patch.error, current.error),
+    appliedAt: patchOrCurrent(patch.appliedAt, current.appliedAt),
+    mergedCommit: patchOrCurrent(patch.mergedCommit, current.mergedCommit),
+    jobId: patchOrCurrent(patch.jobId, current.jobId),
+    focusId: patchOrCurrent(patch.focusId, current.focusId),
+    reason: patch.reason !== undefined ? (patch.reason ?? null) : (current.reason ?? null),
+    verifiedHeadSha: patchOrCurrent(patch.verifiedHeadSha, current.verifiedHeadSha),
+    revertedAt: patchOrCurrent(patch.revertedAt, current.revertedAt),
+  })
   return getProposal(db, id)
 }
 
-export function getProposal(db: DatabaseSync, id: string): Proposal | undefined {
-  return toProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id))
+export function getProposal(db: MemoryDb, id: string): Proposal | undefined {
+  return toProposal(readProposalRow(db, id))
 }
 
-export function getProposalByJob(db: DatabaseSync, jobId: string): Proposal | undefined {
+export function getProposalByJob(db: MemoryDb, jobId: string): Proposal | undefined {
   const key = jobId.trim()
   if (key === "") return undefined
-  return toProposal(
-    db.prepare("SELECT * FROM proposals WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1").get(key),
-  )
+  return toProposal(readProposalRowByJob(db, key))
 }
 
 export function proposalStatusFor(tests: ProposalTests | undefined): ProposalStatus {
@@ -240,14 +221,12 @@ export function reasonFor(input: {
 }
 
 export function listProposals(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: { limit?: number; status?: ProposalStatus } = {},
 ): Proposal[] {
   const limit = clampLimit(opts.limit)
   const rows = timed("proposals.list", () =>
-    opts.status === undefined
-      ? db.prepare("SELECT * FROM proposals ORDER BY created_at DESC, id DESC LIMIT ?").all(limit)
-      : db.prepare("SELECT * FROM proposals WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?").all(opts.status, limit),
+    listProposalRows(db, opts.status === undefined ? { limit } : { limit, status: opts.status }),
   )
   return rows.map(toProposal).filter((proposal): proposal is Proposal => proposal !== undefined)
 }
@@ -382,16 +361,6 @@ function cleanId(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   return trimmed === "" ? undefined : trimmed
-}
-
-function hasParentProposalColumn(db: DatabaseSync): boolean {
-  try {
-    const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
-    if (columns.length === 0) return false
-    return columns.some((row) => String(row.name ?? "") === "parent_proposal_id")
-  } catch {
-    return false
-  }
 }
 
 function text(value: unknown): string | undefined {
