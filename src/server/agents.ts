@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createSession, openSession, resolvePaths } from "../engine/durable.ts"
 import type { Session } from "../engine/durable.ts"
+import { isProcessAlive, readAgentLock } from "./agent-lock.ts"
 
 export const LOG_ID = "main"
 
@@ -25,8 +26,8 @@ export interface AgentSummary {
 }
 
 export class AgentError extends Error {
-  readonly kind: "invalid-name" | "exists" | "not-found"
-  constructor(kind: "invalid-name" | "exists" | "not-found", message: string) {
+  readonly kind: "invalid-name" | "exists" | "not-found" | "busy"
+  constructor(kind: "invalid-name" | "exists" | "not-found" | "busy", message: string) {
     super(message)
     this.name = "AgentError"
     this.kind = kind
@@ -172,6 +173,13 @@ export function removeAgent(opts: RemoveAgentOptions): RemovedAgent {
     throw new AgentError("not-found", `agent "${opts.name}" not found at ${from}`)
   }
   if (opts.purge === true) {
+    const holder = readAgentLock(from)
+    if (holder !== undefined && isProcessAlive(holder.pid, holder.bootId)) {
+      throw new AgentError(
+        "busy",
+        `agent "${opts.name}" is held by ${holder.owner} (pid ${holder.pid}, started ${holder.startedAt || "unknown"}) — stop that server before --purge (ctrl agent rm ${opts.name} archives it instead)`,
+      )
+    }
     rmSync(from, { recursive: true, force: true })
     return { name: opts.name, from, purged: true }
   }

@@ -59,7 +59,7 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
   }
   const io: CompactionIo = { home, env, out, err }
   const holder = readAgentLock(home)
-  if (holder !== undefined && holder.owner === SERVER_OWNER && isProcessAlive(holder.pid)) {
+  if (holder !== undefined && holder.owner === SERVER_OWNER && isProcessAlive(holder.pid, holder.bootId)) {
     return await runOnServer(options, io)
   }
   try {

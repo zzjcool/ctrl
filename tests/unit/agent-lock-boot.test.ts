@@ -93,11 +93,11 @@ interface CliRun {
   stderr: string
 }
 
-function runCli(args: string[]): Promise<CliRun> {
+function runCli(args: string[], env: NodeJS.ProcessEnv = {}): Promise<CliRun> {
   return new Promise<CliRun>((resolve, reject) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", CLI_SCRIPT, ...args], {
       cwd: repoRoot,
-      env: { ...process.env, CTRL_TOKEN: "" },
+      env: { ...process.env, CTRL_TOKEN: "", ...env },
     })
     let stderr = ""
     const timer = setTimeout(() => {
@@ -148,7 +148,9 @@ test("ctrl serve on a home another server holds exits 1 and names the holder", a
   const where = await makeHome()
   const running = await boot(where)
   try {
-    const result = await runCli(["--root", where.root, "--agent", "locked", "--port", "0"])
+    const result = await runCli(["--root", where.root, "--agent", "locked", "--port", "0"], {
+      CTRL_LOCK_WAIT_MS: "0",
+    })
     assert.equal(result.signal, null, result.stderr)
     assert.equal(result.code, 1, result.stderr)
     assert.match(result.stderr, /ctrl: another writer holds /u)
