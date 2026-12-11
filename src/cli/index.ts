@@ -31,7 +31,7 @@ import {
   DEFAULT_SWEEP_INTERVAL_MS,
   startServer,
 } from "../server/server.ts"
-import type { ServerConfig } from "../server/server.ts"
+import type { RunningServer, ServerConfig } from "../server/server.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER } from "../jobs/runner.ts"
 import { applyUpdate, checkForUpdate, SERVICE_RESTART_ENV } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
@@ -590,6 +590,86 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
   }
 }
 
+export const DEFAULT_LOCK_WAIT_MS = 10_000
+
+export const LOCK_RETRY_INTERVAL_MS = 250
+
+export function lockWaitMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.CTRL_LOCK_WAIT_MS?.trim()
+  if (raw === undefined || raw === "") return DEFAULT_LOCK_WAIT_MS
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_LOCK_WAIT_MS
+}
+
+export class LockWaitInterrupted extends Error {
+  readonly signal: string
+
+  constructor(signal: string) {
+    super(`interrupted by ${signal} while waiting for the agent home`)
+    this.name = "LockWaitInterrupted"
+    this.signal = signal
+  }
+}
+
+export interface LockWaitOptions {
+  waitMs: number
+  intervalMs?: number
+  log?: (line: string) => void
+  sleep?: (ms: number) => Promise<void>
+  interrupted?: () => string | undefined
+}
+
+export async function startAwaitingLock<T>(start: () => Promise<T>, opts: LockWaitOptions): Promise<T> {
+  const intervalMs = Math.max(1, opts.intervalMs ?? LOCK_RETRY_INTERVAL_MS)
+  const log = opts.log ?? ((line: string) => process.stderr.write(line))
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const deadline = Date.now() + Math.max(0, opts.waitMs)
+  let announced = false
+  for (;;) {
+    const signal = opts.interrupted?.()
+    if (signal !== undefined) throw new LockWaitInterrupted(signal)
+    try {
+      return await start()
+    } catch (error) {
+      if (!(error instanceof AgentBusyError)) throw error
+      const left = deadline - Date.now()
+      if (left <= 0) throw error
+      const holder = `${error.owner} (pid ${error.pid}, started ${error.startedAt || "unknown"})`
+      const seconds = Math.ceil(left / 1000)
+      log(
+        announced
+          ? `ctrl: still waiting for ${error.home} — ${holder} holds it (${seconds}s left)\n`
+          : `ctrl: another writer holds ${error.home}: ${holder} — waiting up to ${seconds}s for it to exit\n`,
+      )
+      announced = true
+      await sleep(Math.min(intervalMs, left))
+    }
+  }
+}
+
+async function startServerAwaitingLock(start: () => Promise<RunningServer>): Promise<RunningServer> {
+  const signalled: { value?: string } = {}
+  const onSigint = () => {
+    signalled.value = "SIGINT"
+  }
+  const onSigterm = () => {
+    signalled.value = "SIGTERM"
+  }
+  process.on("SIGINT", onSigint)
+  process.on("SIGTERM", onSigterm)
+  try {
+    const running = await startAwaitingLock(start, { waitMs: lockWaitMs(), interrupted: () => signalled.value })
+    if (signalled.value !== undefined) {
+      await running.close()
+      throw new LockWaitInterrupted(signalled.value)
+    }
+    return running
+  } finally {
+    process.off("SIGINT", onSigint)
+    process.off("SIGTERM", onSigterm)
+  }
+}
+
 async function serveCommand(flags: Flags): Promise<number> {
   let root: string
   try {
@@ -607,8 +687,12 @@ async function serveCommand(flags: Flags): Promise<number> {
   const restartClose: { close?: () => Promise<void> } = {}
   const restart = createGracefulRestart(() => restartClose.close?.() ?? Promise.resolve())
   try {
-    running = await startServer(serveServerConfig(flags, root, workspace, restart))
+    running = await startServerAwaitingLock(() => startServer(serveServerConfig(flags, root, workspace, restart)))
   } catch (error) {
+    if (error instanceof LockWaitInterrupted) {
+      process.stderr.write(`ctrl: ${error.signal} — stopped waiting for ${agentHome(root, flags.agent)}\n`)
+      return 0
+    }
     if (error instanceof AgentError) return report(error)
     if (error instanceof AgentBusyError) return report(error)
     if (isPortInUse(error)) {
