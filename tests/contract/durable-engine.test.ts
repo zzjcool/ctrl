@@ -159,6 +159,33 @@ test("a durable turn writes the log and the durable entries agree with it", asyn
   assert.equal(state.entrySeq, 2)
 })
 
+test("an answer keeps its reasoning in the entry and in the projected event, and nowhere else", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const reasoning = "recall the rule, then answer"
+  const scripted = scriptedLlm([{ ...response("the answer"), thinking: reasoning }])
+
+  await turn(home, session, scripted, "think first")
+
+  const assistant = visible(await durableEntries(home)).filter((entry) => entry.kind === "pi.assistant").at(-1)
+  assert.deepEqual(assistant?.model?.[0]?.content, [
+    { type: "thinking", thinking: reasoning },
+    { type: "text", text: "the answer" },
+  ])
+
+  const events = loggedEvents(home)
+  const owners = events.filter((event) => Object.hasOwn(event.data as Record<string, unknown>, "thinking"))
+  assert.deepEqual(owners.map((event) => event.type), ["assistant_message"], "only the answer owns its reasoning")
+  assert.equal((owners[0]?.data as { thinking?: string }).thinking, reasoning)
+  for (const event of events) {
+    const data = event.data as Record<string, unknown>
+    for (const [key, value] of Object.entries(data)) {
+      if (key === "thinking") continue
+      assert.equal(JSON.stringify(value).includes(reasoning), false, `the reasoning leaked into ${key}`)
+    }
+  }
+})
+
 test("a second turn neither re-imports nor re-projects", async () => {
   const home = await newHome()
   const session = openLog(home)

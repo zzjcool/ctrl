@@ -98,9 +98,16 @@ function answer(
       return
     }
     hooks?.onResponse?.(response)
-    finish(stream, live, toAssistantMessage(response).message)
+    finish(stream, live, assistantMessageOf(response))
   })()
   return stream
+}
+
+function assistantMessageOf(response: LlmResponse): AssistantMessage {
+  const built = toAssistantMessage(response)
+  const thinking = response.thinking ?? ""
+  if (thinking === "") return built.message
+  return { ...built.message, content: [{ type: "thinking", thinking }, ...built.message.content] }
 }
 
 async function complete(
