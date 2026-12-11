@@ -562,7 +562,7 @@ test("machines and sessions are always 404", async () => {
   assert.equal((await api("GET", "/api/sessions/main/events?since=0")).status, 404)
   assert.equal((await api("POST", "/api/sessions/main/messages", { text: "hi" })).status, 404)
   assert.equal((await api("DELETE", "/api/sessions/main")).status, 404)
-  assert.equal((await api("GET", "/api/agents")).status, 404)
+  assert.equal((await api("GET", "/api/agents")).status, 200, "the agent roster names agent homes, never sessions")
 })
 
 test("a message is accepted once with 202, refused with 409 while a turn runs and refused with 400 when empty", async () => {

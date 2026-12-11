@@ -285,7 +285,7 @@ test("one agent, named on disk, with one log and no machine", async () => {
   assert.deepEqual((await api("GET", "/api/jobs")).json, { jobs: [] })
   assert.equal((await api("GET", "/api/machines")).status, 404)
 
-  assert.equal((await api("GET", "/api/agents")).status, 404)
+  assert.equal((await api("GET", "/api/agents")).status, 200)
 })
 
 async function waitForJob(id: string, timeoutMs = 10_000): Promise<Record<string, any>> {
@@ -1122,14 +1122,14 @@ test("a model failure is logged once, by the engine, not twice", async () => {
   }
 })
 
-test("the sessions API is gone, and nothing replaces it with a roster", async () => {
+test("the sessions API is gone, and the roster that replaced it names agent homes, not sessions", async () => {
 
   assert.equal((await api("GET", "/api/sessions")).status, 404)
   assert.equal((await api("POST", "/api/sessions", { cwd: fixture.workspace })).status, 404)
   assert.equal((await api("GET", "/api/sessions/main")).status, 404)
   assert.equal((await api("GET", "/api/sessions/main/events?since=0")).status, 404)
   assert.equal((await api("POST", "/api/sessions/main/messages", { text: "hi" })).status, 404)
-  assert.equal((await api("GET", "/api/agents")).status, 404)
+  assert.equal((await api("GET", "/api/agents")).status, 200)
 
   assert.equal((await api("GET", "/api/agent/events/extra")).status, 404)
   assert.equal((await api("GET", "/api/agent/nope")).status, 404)
