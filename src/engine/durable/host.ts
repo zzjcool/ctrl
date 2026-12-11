@@ -28,6 +28,8 @@ const ENTRY_PAGE_SIZE = 500
 
 export const DURABLE_USER_KIND = "ctrl.user"
 
+export const DURABLE_RETRY_POLICY = { enabled: true, maxRetries: 1 } as const
+
 export interface DurableHostOptions {
   home: string
   llm: LlmClient
@@ -106,6 +108,7 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
           tools: [],
           ...(options.toolContext === undefined ? {} : { toolContext: options.toolContext }),
         }),
+      settings: { retry: DURABLE_RETRY_POLICY },
     },
     context,
   )

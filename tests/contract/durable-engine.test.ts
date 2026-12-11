@@ -160,6 +160,40 @@ test("a durable turn writes the log and the durable entries agree with it", asyn
   assert.equal(state.entrySeq, 2)
 })
 
+test("a provider that stays down fails on one extra attempt, not a second ladder", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const attempts: number[] = []
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete() {
+      attempts.push(attempts.length + 1)
+      throw new Error("LLM request failed after 5 attempts: 503 Service Unavailable")
+    },
+  }
+
+  const startedAt = Date.now()
+  await assert.rejects(
+    runDurableAgent({
+      sessionId: "main",
+      input: "answer please",
+      session,
+      llm,
+      tools: [],
+      cwd: home,
+      agentDir: home,
+      allowBash: false,
+    }),
+    /durable run ended without an answer/u,
+  )
+  const elapsed = Date.now() - startedAt
+
+  assert.equal(attempts.length, 2, "the durable ladder adds one attempt over the client's own retries")
+  assert.ok(elapsed < 5_000, `the failing turn took ${elapsed}ms`)
+  const fatal = loggedEvents(home).filter((event) => event.type === "error" && event.data.fatal === true)
+  assert.equal(fatal.length, 1, "one failure is reported, once")
+})
+
 test("a view_image attachment rides on the next request and lands after its tool result", async () => {
   const home = await newHome()
   const session = openLog(home)
