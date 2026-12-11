@@ -7,7 +7,7 @@ import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { imageMarker, imageMarkerPaths } from "../../media/images.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
-import { sdkUsage } from "../sdk-agent.ts"
+import { EMPTY_RESPONSE_NOTE, sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
 import { openUserMessage } from "../../kernel/events/repair.ts"
@@ -117,6 +117,10 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
       addUsage(usage, response.usage)
       const reading = meter.finish(response.usage)
       if (reading !== undefined) opts.onTurnUsage?.(reading)
+    },
+    onEmptyAnswer: () => {
+      opts.session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
+      opts.onLogAppend?.()
     },
   }
   const registry = createCtrlRegistry({

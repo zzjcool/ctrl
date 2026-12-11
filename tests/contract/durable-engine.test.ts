@@ -14,6 +14,7 @@ import { importedSource, readProjectionState } from "../../src/engine/durable/pr
 import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/engine/durable/paths.ts"
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
 import { resolveEngine } from "../../src/engine/engine-choice.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -747,4 +748,20 @@ test("the context the durable request assembles is timed before the request goes
     0,
   )
   assert.match(context[0] ?? "", new RegExp(`^slow: turn\\.context [\\d.]+ms events=${String(request.messages.length)} chars=${String(asked)}$`, "u"))
+})
+
+test("an empty answer is retried like the sdk engine and then noted", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const scripted = scriptedLlm([])
+
+  const result = await turn(home, session, scripted, "say something")
+
+  assert.equal(scripted.requests.length, MAX_EMPTY_ATTEMPTS, "the empty answer is asked for again")
+  assert.equal(result.reply, "")
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), ["session_created", "user_message", "error", "assistant_message"])
+  const error = events.find((event) => event.type === "error")
+  assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
+  assert.equal(texts(events, "assistant_message").length, 1, "one empty answer is kept, not three")
 })
