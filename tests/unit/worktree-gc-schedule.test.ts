@@ -10,7 +10,7 @@ import { newJobId, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { git, gitBranchExists } from "../../src/selfedit/git.ts"
 import { runDailyCheckup } from "../../src/server/diagnostics-checkup.ts"
-import { WORKTREE_GC_INTERVAL_MS, runScheduledWorktreeGc } from "../../src/server/worktree-gc.ts"
+import { WORKTREE_GC_INTERVAL_MS, runScheduledWorktreeGc, sweepWorktrees } from "../../src/server/worktree-gc.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -72,15 +72,27 @@ async function makeDb(): Promise<DatabaseSync> {
 }
 
 async function mergedBranchWorktree(repo: string, branch: string, file: string): Promise<string> {
+  const dir = path.join(await scratchUnderTmp("ctrl-gcs-wt-"), "tree")
+  await mergedBranchIn(repo, branch, file, dir)
+  return realpathSync(dir)
+}
+
+async function besideRepoWorktree(repo: string, branch: string, file: string): Promise<string> {
+  const parent = path.dirname(realpathSync(repo))
+  const dir = await mkdtemp(path.join(parent, "ctrl-gcs-beside-"))
+  dirs.push(dir)
+  await mergedBranchIn(repo, branch, file, dir)
+  return realpathSync(dir)
+}
+
+async function mergedBranchIn(repo: string, branch: string, file: string, dir: string): Promise<void> {
   await mustGit(repo, ["checkout", "-q", "-b", branch])
   await writeFile(path.join(repo, file), `${branch}\n`, "utf8")
   await mustGit(repo, ["add", "-A"])
   await mustGit(repo, ["commit", "-q", "-m", `edit ${branch}`])
   await mustGit(repo, ["checkout", "-q", "main"])
   await mustGit(repo, ["merge", "-q", "--no-ff", branch, "-m", `merge ${branch}`])
-  const dir = path.join(await scratchUnderTmp("ctrl-gcs-wt-"), "tree")
   await mustGit(repo, ["worktree", "add", dir, branch])
-  return realpathSync(dir)
 }
 
 function runningJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): void {
@@ -209,6 +221,24 @@ test("the scheduled sweep reclaims an idle merged worktree and then stays inside
   assert.equal(later.ran, true)
   assert.deepEqual(later.reclaimed, [second])
   assert.equal(existsSync(second), false)
+})
+
+test("a merged worktree parked beside the checkout is reclaimed with no root around it", async () => {
+  const repo = await makeRepo()
+  const beside = await besideRepoWorktree(repo, "feat/gcs-beside", "beside.txt")
+  const nested = await mergedBranchWorktree(repo, "feat/gcs-nested", "nested.txt")
+
+  const swept = await sweepWorktrees({ repoRoot: repo, baseBranch: "main", roots: [] })
+  assert.deepEqual(swept.reclaimed, [beside], "a tree beside the checkout needs no configured root")
+  assert.deepEqual(swept.deleted, ["feat/gcs-beside"])
+  assert.deepEqual(
+    swept.skipped.map((skip) => [skip.path, skip.reason]),
+    [[nested, "outside"]],
+    "one level deeper is still outside every root",
+  )
+  assert.equal(existsSync(beside), false)
+  assert.equal(existsSync(nested), true)
+  await mustGit(repo, ["worktree", "remove", "--force", nested])
 })
 
 test("the scheduled sweep reclaims idle trees while a live job only pins its own", async () => {
