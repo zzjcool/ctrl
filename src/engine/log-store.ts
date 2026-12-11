@@ -14,19 +14,24 @@ import type { SessionEvent } from "./types.ts"
 
 type SqlValue = string | number | null
 
-interface SqlStatement {
+export interface SqlStatement {
   run(...values: SqlValue[]): unknown
   get(...values: SqlValue[]): Record<string, unknown> | undefined
   all(...values: SqlValue[]): Record<string, unknown>[]
 }
 
-interface SqlDatabase {
+export interface SqlDatabase {
   exec(sql: string): void
   prepare(sql: string): SqlStatement
   close(): void
 }
 
-type DatabaseSyncConstructor = new (path: string) => SqlDatabase
+interface SqlOpenOptions {
+  readOnly?: boolean
+  timeout?: number
+}
+
+type DatabaseSyncConstructor = new (path: string, options?: SqlOpenOptions) => SqlDatabase
 
 interface SqliteModule {
   DatabaseSync?: DatabaseSyncConstructor
@@ -128,6 +133,90 @@ export function closeStore(paths?: StorePaths): void {
   }
   if (paths) manifestCache.delete(resolve(paths.sessions))
   else manifestCache.clear()
+}
+
+export function openReadOnlyStore(file: string, timeoutMs: number): SqlDatabase | undefined {
+  const DatabaseSync = sqliteModule?.DatabaseSync
+  if (DatabaseSync === undefined) return undefined
+  if (!existsSync(file)) return undefined
+  try {
+    return new DatabaseSync(file, { readOnly: true, timeout: timeoutMs })
+  } catch {
+    return undefined
+  }
+}
+
+interface ReadOnlyHandle {
+  db: SqlDatabase
+  identity: string
+}
+
+export class ReadOnlyStorePool {
+  private readonly handles = new Map<string, ReadOnlyHandle>()
+  private readonly limit: number
+  private readonly timeoutMs: number
+
+  constructor(limit: number, timeoutMs: number) {
+    this.limit = limit
+    this.timeoutMs = timeoutMs
+  }
+
+  open(file: string): SqlDatabase | undefined {
+    const identity = readOnlyIdentity(file)
+    if (identity === undefined) {
+      this.evict(file)
+      return undefined
+    }
+    const cached = this.handles.get(file)
+    if (cached !== undefined && cached.identity === identity) {
+      this.handles.delete(file)
+      this.handles.set(file, cached)
+      return cached.db
+    }
+    if (cached !== undefined) this.evict(file)
+    const db = openReadOnlyStore(file, this.timeoutMs)
+    if (db === undefined) return undefined
+    while (this.handles.size >= this.limit) {
+      const oldest = this.handles.keys().next()
+      if (oldest.done === true) break
+      this.evict(oldest.value)
+    }
+    this.handles.set(file, { db, identity })
+    return db
+  }
+
+  close(): void {
+    for (const handle of [...this.handles.values()]) {
+      try {
+        handle.db.close()
+      } catch {
+        continue
+      }
+    }
+    this.handles.clear()
+  }
+
+  size(): number {
+    return this.handles.size
+  }
+
+  private evict(file: string): void {
+    const handle = this.handles.get(file)
+    if (handle === undefined) return
+    this.handles.delete(file)
+    try {
+      handle.db.close()
+    } catch {}
+  }
+}
+
+function readOnlyIdentity(file: string): string | undefined {
+  try {
+    const info = statSync(file)
+    return `${info.ino}:${info.size}:${Math.floor(info.mtimeMs)}`
+  } catch {
+    return undefined
+  }
 }
 
 export function storeDataVersion(paths: StorePaths): number | undefined {
@@ -279,6 +368,33 @@ export function readLastEventOfType(paths: StorePaths, sessionId: string, type: 
   } catch {
     return undefined
   }
+}
+
+const SNAPSHOT_SESSION_SQL =
+  "SELECT created_at, updated_at, cwd, model, event_count, last_seq FROM sessions WHERE session_id = ?"
+
+const SNAPSHOT_COMPACTION_SQL =
+  "SELECT seq, data_json FROM events WHERE session_id = ? AND type = 'compaction' ORDER BY seq DESC LIMIT 1"
+
+const SNAPSHOT_WINDOW_SQL = "SELECT seq, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq"
+
+const SNAPSHOT_RESUME_SQL =
+  "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
+
+export function readSnapshotSessionRow(db: SqlDatabase, sessionId: string): StoreRow | undefined {
+  return db.prepare(SNAPSHOT_SESSION_SQL).get(sessionId)
+}
+
+export function readSnapshotCompactionRow(db: SqlDatabase, sessionId: string): StoreRow | undefined {
+  return db.prepare(SNAPSHOT_COMPACTION_SQL).get(sessionId)
+}
+
+export function readSnapshotWindowRows(db: SqlDatabase, sessionId: string, fromSeq: number): StoreRow[] {
+  return db.prepare(SNAPSHOT_WINDOW_SQL).all(sessionId, fromSeq)
+}
+
+export function readSnapshotResumeRows(db: SqlDatabase, sessionId: string, limit: number): StoreRow[] {
+  return db.prepare(SNAPSHOT_RESUME_SQL).all(sessionId, limit)
 }
 
 export function readStoreEventMetaRows(
