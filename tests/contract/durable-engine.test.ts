@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -14,11 +14,19 @@ import { importedSource, readProjectionState } from "../../src/engine/durable/pr
 import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/engine/durable/paths.ts"
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
 import { resolveEngine } from "../../src/engine/engine-choice.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import { clearSettingsCache, getSetting, loadSettings, setSettings } from "../../src/settings/settings.ts"
+import {
+  __resetSlowOpForTests,
+  __setSlowThresholdForTests,
+  flushSlowOps,
+  setSlowOpEnabled,
+  setSlowOpSink,
+} from "../../src/shared/slow-op.ts"
 
 const dirs: string[] = []
 
@@ -126,11 +134,82 @@ function visible(entries: readonly EntryRecord[]): EntryRecord[] {
   return entries.filter((entry) => importedSource(entry) === undefined)
 }
 
-test("the engine setting is off by default", () => {
+test("the engine setting answers durable by default", () => {
   clearSettingsCache()
   loadSettings(undefined)
-  assert.equal(getSetting("engine"), "sdk")
-  assert.equal(resolveEngine(), "sdk")
+  assert.equal(getSetting("engine"), "durable")
+  assert.equal(resolveEngine(), "durable")
+})
+
+test("a first boot with no durable store imports the log it finds and answers on the default engine", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  session.appendUserMessage("spoken before durable")
+  session.appendAssistantMessage({ text: "answered before durable" })
+  const seeded = loggedEvents(home)
+  assert.equal(existsSync(engineDatabase(home)), false, "the home starts without a durable store")
+  clearSettingsCache()
+  loadSettings(undefined)
+  assert.equal(resolveEngine(), "durable")
+
+  const reported: string[] = []
+  const scripted = scriptedLlm([response("answered on the default engine")])
+  try {
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "spoken under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => reported.push(message),
+    })
+  } finally {
+    clearSettingsCache()
+    loadSettings(undefined)
+  }
+
+  assert.deepEqual(reported, [], "the first boot needs no fallback")
+  assert.equal(existsSync(engineDatabase(home)), true, "the default engine opened its store")
+  assert.equal(JSON.parse(readFileSync(engineJsonFile(home), "utf8")).importedThroughSeq, seeded.length - 1)
+  const after = loggedEvents(home)
+  assert.deepEqual(after.slice(0, seeded.length), seeded, "the import writes nothing into the log")
+  assert.equal(after.length, seeded.length + 2, "only the turn appends")
+  assert.deepEqual(texts(after, "user_message"), ["spoken before durable", "spoken under durable"])
+  const prompt = JSON.stringify(scripted.requests[0]?.messages)
+  assert.ok(prompt.includes("spoken before durable"), "the imported history reached the prompt")
+  assert.ok(prompt.includes("answered before durable"))
+})
+
+test("the default durable engine falls back to the sdk engine when the store will not open", async () => {
+  const home = await newHome()
+  const blocked = path.join(home, "blocked")
+  writeFileSync(blocked, "a file, not a directory\n")
+  const session = openLog(home)
+  const reported: string[] = []
+  const scripted = scriptedLlm([response("answered by the sdk engine")])
+  clearSettingsCache()
+  loadSettings(undefined)
+  try {
+    await runTurnAgent({
+      runOptions: { sessionId: "main", input: "still answered", session, llm: scripted.llm, tools: [], cwd: blocked, agentDir: blocked },
+      agentHome: home,
+      memoryDb: undefined,
+      report: (message) => {
+        reported.push(message)
+        session.appendError({ message, fatal: false })
+      },
+    })
+  } finally {
+    clearSettingsCache()
+    loadSettings(undefined)
+  }
+
+  assert.equal(reported.length, 1, "the fallback is reported, not silent")
+  assert.match(reported[0] ?? "", /durable engine unavailable, this turn ran on the sdk engine/u)
+  const events = loggedEvents(home)
+  const errors = events.filter((event) => event.type === "error")
+  assert.equal(errors.length, 1, "the log names the fallback once")
+  assert.match(String((errors[0]?.data as { message?: string } | undefined)?.message), /^durable engine unavailable/u)
+  assert.deepEqual(texts(events, "assistant_message"), ["answered by the sdk engine"])
+  assert.deepEqual(texts(events, "user_message"), ["still answered"], "the question is logged once across both engines")
 })
 
 test("a durable turn writes the log and the durable entries agree with it", async () => {
@@ -533,7 +612,9 @@ test("the engine setting routes the turn to durable and a broken durable falls b
     assert.equal(existsSync(engineDatabase(home)), true, "the durable engine database is the one that ran")
     const projected = loggedEvents(home).filter((event) => event.type !== "session_created")
     assert.deepEqual(projected.map((event) => event.type), ["user_message", "assistant_message"])
-    for (const event of projected) assert.match(event.id, /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the turn")
+    assert.match(projected[1]?.id ?? "", /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the answer")
+    const asked = visible(await durableEntries(home)).find((entry) => entry.kind === "ctrl.user")
+    assert.equal((asked?.data as { logged?: string } | undefined)?.logged, projected[0]?.id, "the question row is the one the entry adopted")
 
     const broken: SessionSink = {
       sessionId: session.sessionId,
@@ -563,4 +644,195 @@ test("the engine setting routes the turn to durable and a broken durable falls b
     loadSettings(undefined)
     db.close()
   }
+})
+
+function stopReasonOf(entry: EntryRecord): string {
+  const message = entry.model?.[0]
+  return message !== undefined && message.role === "assistant" ? message.stopReason : ""
+}
+
+function echoTool(): ToolSpec {
+  return {
+    name: "echo",
+    description: "echo the text back",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    async execute(args) {
+      return { ok: true, output: `echoed ${String(args.text)}` }
+    },
+  }
+}
+
+test("a turn writes each entry to the log as it is stored, not only once it ends", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const during: string[][] = []
+  let step = 0
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      throw new Error("the durable model streams")
+    },
+    async completeStream() {
+      step += 1
+      during.push(loggedEvents(home).map((event) => event.type))
+      return step === 1 ? response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]) : response("the echo ran")
+    },
+  }
+
+  const result = await runDurableAgent({
+    sessionId: "main",
+    input: "please echo",
+    session,
+    llm,
+    tools: [echoTool()],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+  })
+
+  assert.equal(result.reply, "the echo ran")
+  assert.deepEqual(during[0], ["session_created", "user_message"], "the question is in the log before the model is asked")
+  assert.deepEqual(during[1], ["session_created", "user_message", "assistant_message", "tool_call", "tool_result"])
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_result",
+    "assistant_message",
+  ])
+  assertStrictSeqs(events)
+  assert.equal(texts(events, "assistant_message").at(-1), "the echo ran", "the settle pass adds the answer once")
+})
+
+test("a failed attempt is not projected as an answer, only the failure is", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  let step = 0
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      step += 1
+      if (step === 1) return response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }])
+      throw new Error("LLM request failed: 503 Service Unavailable")
+    },
+  }
+
+  await assert.rejects(
+    runDurableAgent({
+      sessionId: "main",
+      input: "please echo",
+      session,
+      llm,
+      tools: [echoTool()],
+      cwd: home,
+      agentDir: home,
+      allowBash: false,
+    }),
+    /durable run ended without an answer/u,
+  )
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_result",
+    "error",
+  ])
+  const last = events.at(-1)
+  assert.equal(last?.type === "error" ? last.data.fatal : undefined, true, "the failure is the last row")
+  const stored = visible(await durableEntries(home)).filter((entry) => entry.kind === "pi.assistant")
+  assert.ok(stored.some((entry) => stopReasonOf(entry) === "error"), "the store keeps the failed attempt")
+  assert.equal(stored.filter((entry) => stopReasonOf(entry) !== "error").length, 1, "only the tool step is an answer")
+})
+
+test("an aborted turn leaves the question unanswered instead of a half answer", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const controller = new AbortController()
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      controller.abort()
+      throw new Error("aborted by caller")
+    },
+  }
+
+  await assert.rejects(
+    runDurableAgent({
+      sessionId: "main",
+      input: "half an answer please",
+      session,
+      llm,
+      tools: [],
+      cwd: home,
+      agentDir: home,
+      allowBash: false,
+      signal: controller.signal,
+    }),
+    /durable run ended without an answer/u,
+  )
+
+  assert.deepEqual(loggedEvents(home).map((event) => event.type), ["session_created", "user_message"])
+})
+
+test("the context the durable request assembles is timed before the request goes out", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const lines: string[] = []
+  __resetSlowOpForTests()
+  setSlowOpSink((line) => {
+    lines.push(line)
+  })
+  __setSlowThresholdForTests(0)
+  setSlowOpEnabled(true)
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]),
+    response("the echo ran"),
+  ])
+  try {
+    await turn(home, session, scripted, "please echo", [echoTool()])
+    flushSlowOps()
+  } finally {
+    __resetSlowOpForTests()
+  }
+
+  const context = lines.filter((line) => line.startsWith("slow: turn.context "))
+  assert.equal(context.length, 1, `one context span per turn: ${lines.join(" | ")}`)
+  const request = scripted.requests[0]
+  assert.ok(request !== undefined)
+  const asked = request.messages.reduce(
+    (sum, message) =>
+      sum +
+      (typeof message.content === "string"
+        ? message.content.length
+        : message.content.reduce((chars, part) => chars + (part.type === "text" ? part.text.length : 0), 0)),
+    0,
+  )
+  assert.match(context[0] ?? "", new RegExp(`^slow: turn\\.context [\\d.]+ms events=${String(request.messages.length)} chars=${String(asked)}$`, "u"))
+})
+
+test("an empty answer is retried like the sdk engine and then noted", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const scripted = scriptedLlm([])
+
+  const result = await turn(home, session, scripted, "say something")
+
+  assert.equal(scripted.requests.length, MAX_EMPTY_ATTEMPTS, "the empty answer is asked for again")
+  assert.equal(result.reply, "")
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), ["session_created", "user_message", "error", "assistant_message"])
+  const error = events.find((event) => event.type === "error")
+  assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
+  assert.equal(texts(events, "assistant_message").length, 1, "one empty answer is kept, not three")
 })

@@ -174,8 +174,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     fallback: () => DEFAULT_ENGINE,
     label: "对话引擎",
     notes:
-      "每轮对话跑在哪个引擎上，默认 sdk：沿用今天这条路径，pi-coding-agent 的内存会话负责 agent 循环，ctrl 只把结果追加写进 events.jsonl。" +
-      "改成 durable 就把这一轮交给 pi-durable：agent home 下的 durable/engine.sqlite 成为能重放的对话存储，第一次打开时先把已有 events.jsonl 灌进去（engine.json 记 importedThroughSeq），之后每轮只把新条目投影回 events.jsonl，" +
+      "每轮对话跑在哪个引擎上，默认 durable：这一轮交给 pi-durable，agent home 下的 durable/engine.sqlite 成为能重放的对话存储，第一次打开时先把已有 events.jsonl 灌进去（engine.json 记 importedThroughSeq），之后每轮边跑边把新条目投影回 events.jsonl，" +
+      "改成 sdk 就是回退：回到 pi-coding-agent 的内存会话负责 agent 循环、ctrl 只把结果追加写进 events.jsonl 的旧路径。" +
       "所以日志仍然是真相、durable 只是可重建的缓存：events.jsonl 里能看到的 user / assistant / tool_call / tool_result / compaction / error 都还在，仪表盘不用改。" +
       "投影带幂等键（durable 条目 id 作为 events 行的 id），同一批条目录两次只会写一次；投影挂了只在日志里记一条 error{fatal:false}，不会让这一轮直接失败。" +
       "durable 打不开（sqlite 不可用、agent home 不可写、会话 sink 不支持带 id 追加）时这一轮自动回落到 sdk，并在日志里写明回落原因，不静默。" +

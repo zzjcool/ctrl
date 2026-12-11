@@ -5,14 +5,16 @@ import type { EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-w
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
+import { imageMarker, imageMarkerPaths } from "../../media/images.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
-import { sdkUsage } from "../sdk-agent.ts"
+import { EMPTY_RESPONSE_NOTE, sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
-import { readSessionEvents, resolvePaths } from "../log.ts"
-import type { Session } from "../log.ts"
+import { openUserMessage } from "../../kernel/events/repair.ts"
+import { makeUserMessage, readSessionEvents, resolvePaths } from "../log.ts"
+import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
-import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
+import { DURABLE_USER_KIND, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
@@ -116,6 +118,10 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
       const reading = meter.finish(response.usage)
       if (reading !== undefined) opts.onTurnUsage?.(reading)
     },
+    onEmptyAnswer: () => {
+      opts.session.appendError({ message: EMPTY_RESPONSE_NOTE, fatal: false })
+      opts.onLogAppend?.()
+    },
   }
   const registry = createCtrlRegistry({
     tools: opts.tools,
@@ -124,15 +130,18 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     onTool: (name) => opts.onPhase?.("tool", name),
   })
 
-  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink))
+  const turnFrom = lastEventSeq(sink.events())
+  const asked = turnQuestion(opts, sink)
+  if (asked.written) opts.onLogAppend?.()
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink, turnFrom))
   try {
-    const imported = await importHistory(host, opts, paths.engineFile)
+    const imported = await importHistory(host, opts, paths.engineFile, asked.written ? asked.adopt : undefined)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
-    const projector = projectorOf(host, home, sink)
-    const turnFrom = lastEventSeq(sink.events())
-    const turn = await runTurn(host, opts, projector)
+    const projector = projectorOf(host, home, sink, asked.adopt === undefined ? [] : [asked.adopt])
+    const entryFrom = projector.watermark
+    const turn = await runTurn(host, opts, projector, asked.adopt)
     const loggedMemories = settleMemoryWrites(opts, turnFrom, pendingWrites)
-    const fresh = turn.entries.filter((entry) => entry.id > projector.watermark && importedSource(entry) === undefined)
+    const fresh = turn.entries.filter((entry) => entry.id > entryFrom && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
     const toolCalls = fresh.filter((entry) => entry.kind === TOOL_RESULT_KIND).length
     if (turn.appended > 0 || loggedMemories > 0) opts.onLogAppend?.()
@@ -152,10 +161,43 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   }
 }
 
-function attachmentNotes(sink: SessionSink): CtrlTurnNotes {
+interface TurnQuestion {
+  adopt?: string
+  written: boolean
+}
+
+function turnQuestion(opts: DurableEngineOptions, sink: SessionSink): TurnQuestion {
+  const events = sink.events()
+  const open = openUserMessage(events, opts.input)
+  if (open !== undefined) return { adopt: open.id, written: false }
+  const tail = events[events.length - 1]
+  if (tail !== undefined && tail.type === "user_message") return { written: false }
+  const draft = makeUserMessage(opts.input, promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []))
+  const kind = opts.userMessageKind
+  if (kind !== undefined) (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
+  const written = sink.append!(draft)
+  return { adopt: written.id, written: true }
+}
+
+function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
   const queue = sink.attachments
   if (queue === undefined) return {}
-  return { markers: () => queue.list(sink.sessionId) }
+  return {
+    markers: () => {
+      const logged = loggedMarkers(sink, turnFrom)
+      for (const marker of queue.list(sink.sessionId)) logged.push(marker)
+      return [...new Set(logged)]
+    },
+  }
+}
+
+function loggedMarkers(sink: SessionSink, turnFrom: number): string[] {
+  const markers: string[] = []
+  for (const event of sink.events()) {
+    if (event.type !== "user_message" || event.seq <= turnFrom) continue
+    for (const file of imageMarkerPaths(event.data.text)) markers.push(imageMarker(file))
+  }
+  return markers
 }
 
 interface Projection {
@@ -165,8 +207,9 @@ interface Projection {
 }
 
 interface Projector {
-  watermark: number
+  readonly watermark: number
   project(): Promise<Projection>
+  projectNow(entries: readonly EntryRecord[]): Projection
 }
 
 interface Turn {
@@ -176,27 +219,30 @@ interface Turn {
   compactions: CompactionRecord[]
 }
 
-function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
+function projectorOf(host: DurableHost, home: string, sink: SessionSink, adopted: readonly string[]): Projector {
   let state = readProjectionState(enginePaths(home).projectionFile)
-  const watermark = state.durableSeq
   const cursor = sinkCursor(sink, home)
+  const target = {
+    events: () => sink.events(),
+    ...(cursor === undefined ? {} : { eventsFrom: cursor.eventsFrom, lastSeq: cursor.lastSeq }),
+    append: (event: EventDraft) => sink.append!(event),
+    appendError: (input: { message: string; fatal: boolean }) => sink.appendError(input),
+  }
+  const run = (entries: readonly EntryRecord[]): Projection => {
+    const projection = projectEntries({ home, entries, state, target, adopted })
+    state = projection.state
+    return { entries: [...entries], appended: projection.appended, compactions: projection.compactions }
+  }
   return {
-    watermark,
+    get watermark() {
+      return state.durableSeq
+    },
     async project() {
       const entries = await host.entries()
-      const projection = projectEntries({
-        home,
-        entries,
-        state,
-        target: {
-          events: () => sink.events(),
-          ...(cursor === undefined ? {} : { eventsFrom: cursor.eventsFrom, lastSeq: cursor.lastSeq }),
-          append: (event) => sink.append!(event),
-          appendError: (input) => sink.appendError(input),
-        },
-      })
-      state = projection.state
-      return { entries, appended: projection.appended, compactions: projection.compactions }
+      return run(entries)
+    },
+    projectNow(entries) {
+      return run(entries)
     },
   }
 }
@@ -220,29 +266,74 @@ function sinkCursor(sink: SessionSink, home: string): SinkCursor | undefined {
   }
 }
 
-async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector: Projector): Promise<Turn> {
+async function runTurn(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  projector: Projector,
+  logged: string | undefined,
+): Promise<Turn> {
   const interrupted = await interruptedTurn(host)
   host.resume()
   opts.onPhase?.("waiting")
   const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
   const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
   const compactions: CompactionRecord[] = []
-  if (interrupted !== undefined && !reuseInterrupted) {
-    const answered = await projector.project()
-    if (answered.appended > 0) opts.onLogAppend?.()
-    reportCompactions(opts, answered.compactions, compactions)
+  let appended = 0
+  const settled = await projector.project()
+  appended += settled.appended
+  if (settled.appended > 0) opts.onLogAppend?.()
+  reportCompactions(opts, settled.compactions, compactions)
+  const live = liveProjection(host, opts, projector, compactions, (count) => {
+    appended += count
+  })
+  try {
+    const outcome: DurableRunOutcome =
+      reuseInterrupted && recovered !== undefined
+        ? recovered
+        : await host.run(opts.input, {
+            ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
+            promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+            kind: opts.userMessageKind,
+            logged,
+          })
+    const projected = await projector.project()
+    appended += projected.appended
+    reportCompactions(opts, projected.compactions, compactions)
+    return { outcome, entries: projected.entries, appended, compactions }
+  } finally {
+    live.stop()
   }
-  const outcome: DurableRunOutcome =
-    reuseInterrupted && recovered !== undefined
-      ? recovered
-      : await host.run(opts.input, {
-          ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
-          promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
-          kind: opts.userMessageKind,
-        })
-  const projected = await projector.project()
-  reportCompactions(opts, projected.compactions, compactions)
-  return { outcome, entries: projected.entries, appended: projected.appended, compactions }
+}
+
+interface LiveProjection {
+  stop(): void
+}
+
+function liveProjection(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  projector: Projector,
+  compactions: CompactionRecord[],
+  appended: (count: number) => void,
+): LiveProjection {
+  const buffered: EntryRecord[] = []
+  const flush = (): void => {
+    if (buffered.length === 0) return
+    const ready = buffered.splice(0, buffered.length)
+    const live = projector.projectNow(ready)
+    appended(live.appended)
+    if (live.appended > 0) opts.onLogAppend?.()
+    reportCompactions(opts, live.compactions, compactions)
+  }
+  const stop = host.watchEntries((entries) => {
+    buffered.push(...entries)
+    try {
+      flush()
+    } catch {
+      buffered.length = 0
+    }
+  })
+  return { stop }
 }
 
 function reportCompactions(
@@ -437,12 +528,22 @@ async function importHistory(
   host: DurableHost,
   opts: DurableEngineOptions,
   engineFile: string,
+  justWritten: string | undefined,
 ): Promise<DurableEngineState | undefined> {
   const state = readEngineState(engineFile)
   const events = opts.session.events()
   try {
     const existing = await host.entries()
-    const source = existing.length === 0 ? events : events.filter((event) => !isProjectedId(event.id))
+    const adopted = new Set<string>()
+    if (justWritten !== undefined) adopted.add(justWritten)
+    for (const record of existing) {
+      const logged = loggedSource(record)
+      if (logged !== undefined) adopted.add(logged)
+    }
+    const source =
+      existing.length === 0
+        ? events.filter((event) => !adopted.has(event.id))
+        : events.filter((event) => !isProjectedId(event.id) && !adopted.has(event.id))
     const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
     if (lastSeq <= state.importedThroughSeq) return undefined
     const imported = new Map<string, EntryId>()

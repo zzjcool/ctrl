@@ -10,7 +10,10 @@ import type {
 } from "@earendil-works/pi-ai"
 import type { ModelRef } from "@earendil-works/pi-durable"
 import {
+  EMPTY_RESPONSE_NOTE,
+  MAX_EMPTY_ATTEMPTS,
   closeStream,
+  isEmptyAnswer,
   openStream,
   pushStreamText,
   pushStreamTextEnd,
@@ -22,6 +25,7 @@ import {
   toWire,
 } from "../sdk-agent.ts"
 import type { LiveAnswer } from "../sdk-agent.ts"
+import { beginSlow } from "../../shared/slow-op.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
@@ -47,6 +51,7 @@ export interface CtrlModelHooks {
   onDelta?: LlmDelta
   onRequestStart?: () => void
   onResponse?: (response: LlmResponse) => void
+  onEmptyAnswer?: () => void
 }
 
 export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Models {
@@ -93,7 +98,7 @@ function answer(
     }
     let response: LlmResponse
     try {
-      response = await complete(llm, context, signal, delta, notes)
+      response = await complete(llm, context, signal, delta, notes, hooks)
     } catch (error) {
       const failed = failureMessage(model, error)
       stream.push({ type: "error", reason: "error", error: failed })
@@ -119,7 +124,9 @@ async function complete(
   signal: AbortSignal | undefined,
   delta: LlmDelta,
   notes: CtrlTurnNotes | undefined,
+  hooks: CtrlModelHooks | undefined,
 ): Promise<LlmResponse> {
+  const assemble = beginSlow("turn.context")
   const request: LlmCompleteRequest = {
     messages: wireOf(context.messages, notes),
     attempts: CLIENT_ATTEMPTS_PER_TRY,
@@ -127,6 +134,17 @@ async function complete(
   }
   const tools = toolsOf(context.messages)
   if (tools.length > 0) request.tools = tools
+  assemble.end({ events: request.messages.length, chars: wireChars(request.messages) })
+  let response = await askOnce(llm, request, delta)
+  for (let attempt = 1; attempt < MAX_EMPTY_ATTEMPTS && isEmptyAnswer(response); attempt += 1) {
+    delta("", { reset: true })
+    response = await askOnce(llm, request, delta)
+  }
+  if (isEmptyAnswer(response)) hooks?.onEmptyAnswer?.()
+  return response
+}
+
+async function askOnce(llm: LlmClient, request: LlmCompleteRequest, delta: LlmDelta): Promise<LlmResponse> {
   const streamed = llm.completeStream
   if (streamed === undefined) {
     const response = await llm.complete(request)
@@ -145,6 +163,18 @@ export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | unde
   withTail(wire, notes.tail)
   for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
   return wire
+}
+
+function wireChars(wire: readonly LlmMessage[]): number {
+  let chars = 0
+  for (const message of wire) {
+    if (typeof message.content === "string") {
+      chars += message.content.length
+      continue
+    }
+    for (const part of message.content) chars += part.type === "text" ? part.text.length : 0
+  }
+  return chars
 }
 
 function toolsOf(messages: readonly Message[]): LlmToolSpec[] {

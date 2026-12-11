@@ -35,3 +35,14 @@ export function resumePointOf<E extends EventShape>(events: readonly E[]): Resum
   }
   return { kind: "clean" }
 }
+
+export function openUserMessage<E extends EventShape & { data?: unknown }>(
+  events: readonly E[],
+  text: string,
+): E | undefined {
+  const last = events[events.length - 1]
+  if (last === undefined || last.type !== "user_message") return undefined
+  const data = last.data
+  if (data === null || typeof data !== "object") return undefined
+  return (data as { text?: unknown }).text === text ? last : undefined
+}
