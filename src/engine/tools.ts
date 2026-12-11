@@ -19,6 +19,10 @@ const DEFAULT_MAX_OUTPUT_CHARS = 8_000
 const READ_FILE_MAX_CHARS = 20_000
 const HEAD_TAIL_HEAD_SHARE = 0.35
 
+export const STOPPED_TOOL_OUTPUT = "stopped by the user before the tool finished"
+
+const STOPPED = Symbol("stopped")
+
 export interface BuildToolsOptions {
   allowBash?: boolean
 }
@@ -190,9 +194,17 @@ export async function executeTool(
   const argIssues = checkArgs(spec.parameters, args)
   recordArgCheck(spec.name, argIssues)
   const argWarnings = argIssues.map((issue) => `${ARG_CHECK_PREFIX}${issue.message}`)
+  const stoppedResult = (): ToolResult => ({
+    ok: false,
+    output: STOPPED_TOOL_OUTPUT,
+    ...(argWarnings.length === 0 ? {} : { warnings: argWarnings }),
+  })
+  const signal = ctx.signal
+  if (signal?.aborted === true) return stoppedResult()
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let cleanup: (() => void) | undefined
+  let detach: (() => void) | undefined
   const registration = { setCleanup: (fn: () => void) => { cleanup = fn } }
   try {
     const timeout = new Promise<never>((_, reject) => {
@@ -201,7 +213,9 @@ export async function executeTool(
         reject(new Error(`tool timed out after ${timeoutMs}ms`))
       }, timeoutMs)
     })
-    const result = await Promise.race([spec.execute(args, { ...ctx, ...registration }), timeout])
+    const work = spec.execute(args, { ...ctx, ...registration })
+    const stop = stopOnAbort(signal, () => cleanup?.(), (fn) => { detach = fn })
+    const result = await Promise.race([work, timeout, stop])
     const limited = truncate(result.output, maxOutputChars, spec.truncateMode)
     const warnings = [...argWarnings, ...(result.warnings ?? [])]
     if (limited !== result.output) {
@@ -214,6 +228,7 @@ export async function executeTool(
       ...(result.nested === undefined ? {} : { nested: result.nested }),
     }
   } catch (error) {
+    if (error === STOPPED) return stoppedResult()
     const message = errorMessage(error)
     return {
       ok: false,
@@ -222,8 +237,30 @@ export async function executeTool(
     }
   } finally {
     if (timer) clearTimeout(timer)
+    detach?.()
     cleanup?.()
   }
+}
+
+function stopOnAbort(
+  signal: AbortSignal | undefined,
+  kill: () => void,
+  register: (detach: () => void) => void,
+): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    if (signal === undefined) return
+    if (signal.aborted) {
+      kill()
+      reject(STOPPED)
+      return
+    }
+    const onAbort = (): void => {
+      kill()
+      reject(STOPPED)
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+    register(() => signal.removeEventListener("abort", onAbort))
+  })
 }
 
 function runBash(command: string, cwd: string, timeoutMs: number, ctx?: ToolContext): Promise<ToolResult> {

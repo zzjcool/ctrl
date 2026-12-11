@@ -4,7 +4,8 @@ import { rememberWrite } from "./remember-write.ts"
 import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
 import type { AgentRunResult, DurableAgentRunOptions, SessionSink } from "./sdk-agent.ts"
-import { executeTool, isDeclaredToModel, toolTextForModel, toLlmTools } from "./tools.ts"
+import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel, toolTextForModel, toLlmTools } from "./tools.ts"
+import { createToolSlots } from "./tool-slots.ts"
 import type {
   LlmCompleteRequest,
   LlmDeltaInfo,
@@ -27,7 +28,7 @@ export const MAX_EMPTY_ATTEMPTS = 3
 
 export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retries"
 
-export const STOPPED_TOOL_OUTPUT = "stopped by the user before the tool finished"
+export { STOPPED_TOOL_OUTPUT }
 
 export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unknown[] }): boolean {
   return response.text.trim() === "" && (response.toolCalls ?? []).length === 0
@@ -96,7 +97,7 @@ async function drive(run: RunState): Promise<void> {
     const response = await answer(run)
     const calls = logAnswer(run, response)
     if (calls.length === 0) return
-    for (const call of calls) await runTool(run, call)
+    await runCalls(run, calls)
   }
 }
 
@@ -163,12 +164,45 @@ function logAnswer(run: RunState, response: LlmResponse): ToolCall[] {
   return calls
 }
 
+async function runCalls(run: RunState, calls: readonly ToolCall[]): Promise<void> {
+  const tools = calls.map((call) => findTool(run.opts.tools, call.name))
+  if (calls.length < 2 || !tools.every((tool) => tool?.parallel === true)) {
+    for (const call of calls) await runTool(run, call)
+    return
+  }
+  for (const call of calls) announce(run, call)
+  const slots = createToolSlots()
+  const pending = calls.map((call, index) => slots.run(() => callOf(run, call, tools[index]), run.opts.signal))
+  const settled = await Promise.allSettled(pending)
+  for (let index = 0; index < calls.length; index += 1) {
+    appendToolResult(run, calls[index]!, outcomeOf(settled[index]))
+  }
+  run.opts.onPhase?.("waiting")
+}
+
 async function runTool(run: RunState, call: ToolCall): Promise<void> {
+  announce(run, call)
+  const result = await callOf(run, call, findTool(run.opts.tools, call.name))
+  appendToolResult(run, call, result)
+  run.opts.onPhase?.("waiting")
+}
+
+function outcomeOf(settled: PromiseSettledResult<ToolResult | undefined>): ToolResult {
+  if (settled.status === "rejected") return { ok: false, output: errorMessage(settled.reason) }
+  return settled.value ?? stopped()
+}
+
+function announce(run: RunState, call: ToolCall): void {
   run.toolCalls += 1
   run.opts.onProgress?.(`tool ${call.name}`)
   run.opts.onPhase?.("tool", call.name)
-  const tool = findTool(run.opts.tools, call.name)
-  const result = tool === undefined ? missingTool(call.name) : await callTool(run, tool, call)
+}
+
+function callOf(run: RunState, call: ToolCall, tool: ToolSpec | undefined): Promise<ToolResult> {
+  return tool === undefined ? Promise.resolve(missingTool(call.name)) : callTool(run, tool, call)
+}
+
+function appendToolResult(run: RunState, call: ToolCall, result: ToolResult): void {
   run.session.appendToolResult({
     callId: call.callId,
     name: call.name,
@@ -176,7 +210,6 @@ async function runTool(run: RunState, call: ToolCall): Promise<void> {
     output: toolTextForModel(result),
   })
   run.opts.onLogAppend?.()
-  run.opts.onPhase?.("waiting")
 }
 
 function callTool(run: RunState, tool: ToolSpec, call: ToolCall): Promise<ToolResult> {
@@ -293,6 +326,7 @@ function buildToolContext(
     allowBash: opts.allowBash === true,
     timeoutMs: TOOL_TIMEOUT_MS,
     maxOutputChars: TOOL_OUTPUT_CHARS,
+    ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   }
   if (opts.memory === undefined) return context
   context.remember = rememberWrite({ memory: opts.memory, session, turnSeq, written })

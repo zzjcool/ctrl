@@ -331,7 +331,7 @@ test("an empty answer is retried the same number of times before the error row",
   assertDurableOnlyEvents(durable, minimal)
 })
 
-test("an abort ends the turn on both engines, and only the minimal engine stops the running tool", async () => {
+test("an abort ends the turn on both engines and settles the tool that was running", async () => {
   const scenario: Scenario = {
     script: [answer("", [{ callId: "call-1", name: "slow", args: {} }]), answer("never asked")],
     tools: (abort) => [slowTool(abort)],
@@ -344,7 +344,10 @@ test("an abort ends the turn on both engines, and only the minimal engine stops 
     assert.match(outcome.error ?? "", /^LLM request failed: /u)
   }
   assert.deepEqual(toolResultOf(minimal), { callId: "call-1", name: "slow", ok: false, output: STOPPED_TOOL_OUTPUT })
-  assert.equal(toolResultOf(durable)?.ok, true, "the durable engine lets the tool it started run to its own end")
+  const stopped = toolResultOf(durable)
+  assert.equal(stopped?.ok, false, "the durable engine stops the tool it started instead of letting it finish")
+  assert.match(String(stopped?.output), /aborted|stopped/u, "the result says the call was cut off, not that it answered")
+  assert.equal(String(stopped?.output).includes("late"), false, "the tool never reached its own end")
   assertDurableOnlyEvents(durable, minimal)
 })
 
