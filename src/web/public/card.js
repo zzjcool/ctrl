@@ -17,9 +17,10 @@ function cardEl(doc, tag, className, text) {
   return node
 }
 
-function cardCell(doc, tag, text) {
+function cardCell(doc, tag, text, label) {
   const node = doc.createElement(tag)
   node.appendChild(doc.createTextNode(String(text)))
+  if (label !== undefined && label !== "") node.setAttribute("data-label", String(label))
   return node
 }
 
@@ -32,7 +33,7 @@ function cardTable(doc, card) {
   const body = doc.createElement("tbody")
   for (const row of card.rows) {
     const tr = doc.createElement("tr")
-    for (const cell of row) tr.appendChild(cardCell(doc, "td", cell))
+    for (const [index, cell] of row.entries()) tr.appendChild(cardCell(doc, "td", cell, card.headers[index]))
     body.appendChild(tr)
   }
   table.appendChild(head)

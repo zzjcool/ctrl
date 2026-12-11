@@ -29,6 +29,14 @@ function tableAlign(aligns, index) {
   return TABLE_ALIGNMENTS.includes(align) ? ` style="text-align:${align}"` : ""
 }
 
+function tableLabel(cell, parser) {
+  const inline = parser === undefined || cell === undefined ? "" : String(parser.parseInline(cell.tokens))
+  const text = unescapeHtml(inline.replace(/<[^>]*>/g, ""))
+    .replace(/\s+/g, " ")
+    .trim()
+  return text === "" ? "" : ` data-label="${escapeHtml(text)}"`
+}
+
 const proseParser = new Marked({
   gfm: true,
   breaks: true,
@@ -59,7 +67,8 @@ const proseParser = new Marked({
         for (let index = 0; index < width; index += 1) {
           const cell = cells[index]
           const inner = cell ? this.parser.parseInline(cell.tokens) : ""
-          parts.push(`<${tag}${tableAlign(aligns, index)}>${inner}</${tag}>`)
+          const label = tag === "td" ? tableLabel(token.header[index], this.parser) : ""
+          parts.push(`<${tag}${label}${tableAlign(aligns, index)}>${inner}</${tag}>`)
         }
         return parts.join("")
       }

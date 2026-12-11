@@ -430,6 +430,21 @@ test("a card table builds the same dom the pipe table already builds", () => {
   assert.equal(host.hasAttribute("data-card-src"), false, "the payload attribute is spent once painted")
 })
 
+test("a card table labels every body cell with its column header", () => {
+  const host = firstPainted(cardFence({ type: "table", headers: ["a", "b"], rows: [["1", "2"], ["3", "4"]] }))
+  assert.deepEqual(
+    host.querySelectorAll("td").map((cell) => cell.getAttribute("data-label")),
+    ["a", "b", "a", "b"],
+    "the phone layout reads the label where the header row is hidden",
+  )
+  assert.deepEqual(
+    host.querySelectorAll("th").map((cell) => cell.getAttribute("data-label")),
+    [null, null],
+    "the header row itself is not a label",
+  )
+  assert.equal(host.querySelectorAll("td")[0]?.textContent, "1")
+})
+
 test("a card list builds ul and li, nesting included, with no wrapper markup", () => {
   const host = firstPainted(
     cardFence({ type: "list", items: ["a", { text: "b", items: ["b1", { text: "b2", items: ["b2x"] }] }] }),
