@@ -404,8 +404,7 @@ interface SelfEditStatus {
 const IDLE_SELF_EDIT: SelfEditStatus = { busy: false, jobId: null, branch: null, proposalId: null }
 
 export function countOpenProposals(db: DatabaseSync): number {
-  const row = db.prepare(OPEN_PROPOSAL_SQL).get() as Record<string, unknown> | undefined
-  const value = row?.n
+  const value = (db.prepare(OPEN_PROPOSAL_SQL).get() as Record<string, unknown> | undefined)?.n
   return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
 }
 
@@ -619,7 +618,10 @@ function taggedUserMessage(
   kind: string,
   promptTail?: PromptTailNote,
 ): ReturnType<typeof makeUserMessage> {
-  return makeUserMessage(text, promptTail, kind)
+  const draft = makeUserMessage(text, promptTail)
+  const tagged = draft as typeof draft & { data: { kind?: string } }
+  tagged.data.kind = kind
+  return draft
 }
 
 async function runTurnOnce(
@@ -663,7 +665,6 @@ async function runTurnBody(
   const session = attachmentSink(turnSession(log, origin), ctx.attachments, (text) => {
     log.appendUserMessage(text)
   })
-  const kind = messageKindFor(origin)
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   try {
     const memoryDb = ctx.memory.handle()
@@ -700,7 +701,7 @@ async function runTurnBody(
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
-      ...(kind === undefined ? {} : { userMessageKind: kind }),
+      userMessageKind: messageKindFor(origin),
     }
     await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb, report: (message) => log.appendError({ message, fatal: false }) })
   } catch (error) {

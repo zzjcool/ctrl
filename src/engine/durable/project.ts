@@ -251,8 +251,10 @@ function compactionDrafts(entry: EntryRecord, id: string, seqOfEntry: Map<number
 }
 
 function userDraft(entry: EntryRecord): ReturnType<typeof makeUserMessage> {
+  const draft = makeUserMessage(userText(entry), userNote(entry))
   const kind = stringOr(recordOf(entry.data).kind, "")
-  return makeUserMessage(userText(entry), userNote(entry), kind === "" ? undefined : kind)
+  if (kind !== "") (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
+  return draft
 }
 
 function userText(entry: EntryRecord): string {

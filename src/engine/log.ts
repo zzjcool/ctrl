@@ -349,12 +349,10 @@ export function makeSessionCreated(input: { cwd: string; model: string }): Event
 export function makeUserMessage(
   text: string,
   promptTail: PromptTailNote = zeroPromptTailNote(),
-  kind?: string,
 ): EventDraft<"user_message"> {
   return draft("user_message", {
     text,
     promptTail: { ...promptTail, ids: [...promptTail.ids] },
-    ...(kind === undefined ? {} : { kind }),
   })
 }
 

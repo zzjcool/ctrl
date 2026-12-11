@@ -230,7 +230,7 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
       : await host.run(opts.input, {
           ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
           promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
-          ...(opts.userMessageKind === undefined ? {} : { kind: opts.userMessageKind }),
+          kind: opts.userMessageKind,
         })
   const projected = await projector.project()
   reportCompactions(opts, projected.compactions, compactions)
