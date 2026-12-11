@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -8,6 +8,7 @@ import type { TestContext } from "node:test"
 import { attachLiveJobs } from "../../src/jobs/attach.ts"
 import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta, JobView } from "../../src/jobs/store.ts"
+import { rmTree, rmTreeSync } from "../support/scratch.ts"
 
 const START = Date.parse("2026-11-24T00:00:00.000Z")
 
@@ -16,7 +17,7 @@ const POLL_MS = 2_000
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function makeAgentHome(prefix: string): Promise<string> {
@@ -235,7 +236,7 @@ test("a job deleted while it is being watched still wakes the queue", async (t) 
   })
 
   assert.deepEqual(handle.jobs(), [id])
-  rmSync(jobPaths(home, id).dir, { recursive: true, force: true })
+  rmTreeSync(jobPaths(home, id).dir)
   alive = false
   t.mock.timers.tick(POLL_MS)
 

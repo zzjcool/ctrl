@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -19,6 +19,7 @@ import {
 import type { BlockedRef, FocusItem, ResolvedRef, UpsertFocusInput } from "../../src/memory/focus.ts"
 import { createScheduler, pickNext, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
@@ -502,7 +503,7 @@ test("a job whose process died is never a success, and the sweep unpins the item
     assert.deepEqual(stillLive.blockedBy, [{ kind: "job", id: live }], "a running job keeps pinning its item")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

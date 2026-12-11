@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -7,11 +7,12 @@ import { after, test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { ensureMemoryIndex } from "../../src/memory/memory-fts.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const DIRTY = "memories_fts_dirty"

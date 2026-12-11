@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { request as httpRequest } from "node:http"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { appSources, moduleText } from "../unit/app-source.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()
@@ -395,8 +396,8 @@ before(async () => {
 
 after(async () => {
   await fixture.running.close()
-  await rm(fixture.root, { recursive: true, force: true })
-  await rm(fixture.workspace, { recursive: true, force: true })
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
 })
 
 test("the page renders every setting the API describes, in fixed functional blocks", async () => {

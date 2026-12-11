@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -12,11 +12,12 @@ import {
   readAgentLock,
   releaseAgentLock,
 } from "../../src/server/agent-lock.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) await rmTree(dir)
 })
 
 async function home(prefix = "ctrl-agent-lock-"): Promise<string> {

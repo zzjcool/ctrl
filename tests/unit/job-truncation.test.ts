@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import type { JobView } from "../../src/jobs/store.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { loadApp, type FakeElement } from "./app-module.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const routesTs = readFileSync(path.join(repoRoot, "src/server/job-routes.ts"), "utf8")
@@ -36,7 +37,7 @@ function withLog<T>(lines: string[], run: (home: string) => T): T {
     writeFileSync(path.join(dir, "out.log"), `${lines.join("\n")}\n`)
     return run(home)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 }
 

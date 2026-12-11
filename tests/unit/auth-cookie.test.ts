@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -8,6 +8,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { SESSION_COOKIE, SESSION_COOKIE_MAX_AGE_S, SESSION_CONTEXT, sessionCookieHeader } from "../../src/server/auth.ts"
 import { createAppServer } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const TOKEN = "auth-cookie-test-token"
 
@@ -37,7 +38,7 @@ after(async () => {
     server.close(() => resolve())
   })
   closeContext()
-  rmSync(home, { recursive: true, force: true })
+  rmTreeSync(home)
 })
 
 async function request(

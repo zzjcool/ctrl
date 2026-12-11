@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -17,6 +17,7 @@ import {
   pendingWakeJobs,
   wakesMissingFromLog,
 } from "../../src/server/wake.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -27,7 +28,7 @@ async function home(): Promise<string> {
 }
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 function finishedJob(

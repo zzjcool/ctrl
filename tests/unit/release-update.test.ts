@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readlink, rm, symlink } from "node:fs/promises"
+import { mkdtemp, readlink, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -13,6 +13,7 @@ import {
   statusFromRelease,
   type GithubRelease,
 } from "../../src/release/update.ts"
+import { rmTree } from "../support/scratch.ts"
 
 test("parseVersion accepts a tag or a bare triple and rejects the rest", () => {
   assert.deepEqual(parseVersion("v0.1.0"), [0, 1, 0])
@@ -68,7 +69,7 @@ test("a current symlink pointing at this package root counts as installed", asyn
   assert.equal(layout.version, "0.1.0")
   assert.equal(layout.home, home)
   assert.equal(await readlink(path.join(home, "current")), root)
-  await rm(home, { recursive: true, force: true })
+  await rmTree(home)
 })
 
 test("a checkout that is not ~/.ctrl/current is not installed", async () => {
@@ -76,7 +77,7 @@ test("a checkout that is not ~/.ctrl/current is not installed", async () => {
   const layout = await readInstalledLayout({ CTRL_HOME: home })
   assert.equal(layout.installed, false)
   assert.equal(layout.version, "0.1.0")
-  await rm(home, { recursive: true, force: true })
+  await rmTree(home)
 })
 
 test("restartService runs CTRL_SERVICE_RESTART through the shell, so a non-systemd launcher can restart itself", async () => {

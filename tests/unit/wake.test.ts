@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -11,6 +11,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { WAKE_PREFIX } from "../../src/server/wake.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedReply {
   text?: string
@@ -137,7 +138,7 @@ before(() => {
 
 after(async () => {
   for (const fixture of fixtures) await fixture.running.close()
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 interface Stream {

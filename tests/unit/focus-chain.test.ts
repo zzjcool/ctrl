@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -12,6 +12,7 @@ import { createFocusSetTool } from "../../src/memory/tools.ts"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const JOB_ID = "20261124T123456Z-abc123"
 const RUNNING_JOB = "20261123T101010Z-abc123"
@@ -35,7 +36,7 @@ function harness(): Harness {
     home,
     close() {
       this.db.close()
-      rmSync(home, { recursive: true, force: true })
+      rmTreeSync(home)
     },
   }
 }
@@ -384,7 +385,7 @@ CREATE TABLE dream_runs (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, fr
       reopened.close()
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 

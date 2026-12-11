@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -12,6 +12,7 @@ import { FOCUS_OUTCOME_MARKER, focusOutcomeTaskLines, schedulerWorkerTask } from
 import { applyFocusOutcome, parseFocusOutcome } from "../../src/server/focus-outcome.ts"
 import { jobExitHandler, settleJobFocus } from "../../src/server/server.ts"
 import type { JobExitWiring } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -289,7 +290,7 @@ test("the job exit handler settles the focus from the worker log before the wake
     assert.equal(getFocus(db, "foc-review")?.state, "done")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -310,7 +311,7 @@ test("a worker log without an outcome line leaves the focus exactly as it was", 
     assert.equal(getFocus(db, "foc-review")?.state, "review", "a silent worker changes nothing")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -329,7 +330,7 @@ test("a job that exited without a code but wrote its report closes the ticket in
     assert.equal(getFocus(db, "foc-review")?.state, "done")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -343,7 +344,7 @@ test("a job that exited without a code and wrote nothing is still parked", () =>
     assert.equal(getFocus(db, "foc-review")?.state, "blocked")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

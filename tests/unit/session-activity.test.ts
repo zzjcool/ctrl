@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { createSession } from "../../src/engine/log.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { lastActivityMs } from "../../src/server/session-activity.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 function home(): string {
   return mkdtempSync(path.join(tmpdir(), "ctrl-session-activity-"))
@@ -23,7 +24,7 @@ test("an agent whose log exists but holds no event has no activity stamp", () =>
     writeFileSync(eventsFile(agentHome), "")
     assert.equal(lastActivityMs(agentHome), undefined)
   } finally {
-    rmSync(agentHome, { recursive: true, force: true })
+    rmTreeSync(agentHome)
   }
 })
 
@@ -36,7 +37,7 @@ test("an activity stamp that is not a parseable time is no stamp at all", () => 
     )
     assert.equal(lastActivityMs(agentHome), undefined)
   } finally {
-    rmSync(agentHome, { recursive: true, force: true })
+    rmTreeSync(agentHome)
   }
 })
 
@@ -45,7 +46,7 @@ test("a log that cannot be read at all is no stamp at all, not a throw", () => {
   try {
     assert.equal(lastActivityMs(agentHome), undefined)
   } finally {
-    rmSync(path.dirname(agentHome), { recursive: true, force: true })
+    rmTreeSync(path.dirname(agentHome))
   }
 })
 
@@ -59,6 +60,6 @@ test("a written session reports the time of its newest event", () => {
     assert.equal(typeof activity, "number")
     assert.equal(activity, Date.parse(stamps.updatedAt))
   } finally {
-    rmSync(agentHome, { recursive: true, force: true })
+    rmTreeSync(agentHome)
   }
 })

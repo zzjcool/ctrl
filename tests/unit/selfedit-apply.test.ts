@@ -17,6 +17,7 @@ import {
 } from "../../src/selfedit/apply.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -29,7 +30,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

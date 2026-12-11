@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { META_PENDING_WAKE, memoryDbPath, openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedLlm {
   client: LlmClient
@@ -149,5 +150,5 @@ test("a pending wake planted before boot is delivered once and cleared", async (
 })
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })

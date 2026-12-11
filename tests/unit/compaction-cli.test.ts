@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -17,13 +17,14 @@ import { COMPACTION_PATH } from "../../src/server/compaction-routes.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubHandler, StubServer } from "../support/cli-stub.ts"
 import { startFakeLlm } from "../support/fake-llm.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const stubs: StubServer[] = []
 
 after(async () => {
   for (const stub of stubs.splice(0)) await stub.close()
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function stubServer(handler: StubHandler): Promise<StubServer> {

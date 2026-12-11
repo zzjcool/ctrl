@@ -12,11 +12,12 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory, countMemories, getMemory, type MemoryRow } from "../../src/memory/memories.ts"
 import { recallGrep } from "../../src/memory/recall.ts"
 import { rebuildMemories } from "../../src/memory/rebuild.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function newHome(): Promise<string> {

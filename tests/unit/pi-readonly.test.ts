@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -11,6 +11,7 @@ import { createMemoryIndex } from "../../src/memory/index.ts"
 import { agentSystemPrompt } from "../../src/server/routes.ts"
 import { createTools } from "../../src/tools/index.ts"
 import { createPiReadOnlyTools } from "../../src/tools/pi-readonly.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAaklEQVR4nAXB0QAAAAhDwZGMJJJI+nwUkYwkou4kYVGixYgVESckY1OmzZg1MWekwkUVXUyxRYorpMZNNd1Ms02aa6TBQw09zLBDhhukxUstvcyyS5ZbpOBQocOEDQkXpMNHHX3MsUeOOx6wLFSBm6x5zwAAAABJRU5ErkJggg==",
@@ -20,7 +21,7 @@ const PNG = Buffer.from(
 const roots: string[] = []
 
 after(async () => {
-  for (const dir of roots) await rm(dir, { recursive: true, force: true })
+  for (const dir of roots) await rmTree(dir)
 })
 
 async function scratch(): Promise<string> {

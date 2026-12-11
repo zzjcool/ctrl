@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
@@ -13,6 +13,7 @@ import { createFocusSetTool } from "../../src/memory/tools.ts"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -42,7 +43,7 @@ function harness(): Harness {
     home,
     close() {
       this.db.close()
-      rmSync(home, { recursive: true, force: true })
+      rmTreeSync(home)
     },
   }
 }
@@ -379,7 +380,7 @@ test("migrating the real memory database twice adds the columns and keeps every 
       reopened.close()
     }
   } finally {
-    rmSync(copy.dir, { recursive: true, force: true })
+    rmTreeSync(copy.dir)
   }
 })
 

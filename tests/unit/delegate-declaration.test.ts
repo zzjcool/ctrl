@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, beforeEach, test } from "node:test"
@@ -9,6 +9,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJob } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -61,7 +62,7 @@ afterEach(async () => {
 })
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 test("delegate refuses a task with no declaration and never starts a worker", async () => {

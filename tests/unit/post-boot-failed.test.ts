@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -15,6 +15,7 @@ import {
   parsePostBootMarker,
 } from "../../src/memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../../src/memory/post-boot-failed.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const SHA = "af44a938e7c3b6588687051f985d49852d550a65"
 
@@ -40,7 +41,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

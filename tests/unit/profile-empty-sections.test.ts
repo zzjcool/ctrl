@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -7,11 +7,12 @@ import { createSession } from "../../src/engine/log.ts"
 import { PROFILE_SECTIONS, readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { PROFILE_PROMPT_HEADING, renderProfilePromptBlock } from "../../src/memory/prompt-tail.ts"
 import { turnPromptTail } from "../../src/server/agent-routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const homes: string[] = []
 
 after(async () => {
-  for (const home of homes) await rm(home, { recursive: true, force: true })
+  for (const home of homes) await rmTree(home)
 })
 
 async function newHome(): Promise<string> {

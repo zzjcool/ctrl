@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { serveStatic, staticErrnoStatus, staticStatusWord } from "../../src/server/http.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 class FakeResponse extends EventEmitter {
   status = 0
@@ -65,7 +66,7 @@ test("a symlink loop answers 400 instead of pretending the file is missing", asy
     assert.equal(response.status, 400)
     assert.equal(response.body, "bad path")
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -77,7 +78,7 @@ test("a path component that is a file answers 400 instead of 404", async () => {
     assert.equal(response.status, 400)
     assert.equal(response.body, "bad path")
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -88,7 +89,7 @@ test("a genuinely missing file is still 404 not found", async () => {
     assert.equal(response.status, 404)
     assert.equal(response.body, "not found")
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -104,7 +105,7 @@ test("an escaping symlink is still 403 and never leaks the target", async () => 
     assert.equal(response.body, "forbidden")
     assert.ok(!response.body.includes("top-secret"))
   } finally {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(outside, { recursive: true, force: true })
+    rmTreeSync(root)
+    rmTreeSync(outside)
   }
 })

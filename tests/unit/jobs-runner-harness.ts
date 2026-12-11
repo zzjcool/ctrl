@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { TestContext } from "node:test"
@@ -6,6 +6,7 @@ import { JobRunner } from "../../src/jobs/runner.ts"
 import type { RunnerReply } from "../../src/jobs/runner.ts"
 import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta, JobState } from "../../src/jobs/store.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -16,7 +17,7 @@ export async function makeHome(prefix: string): Promise<string> {
 }
 
 export async function cleanupHomes(): Promise<void> {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 }
 
 export function makeRunner(home: string): JobRunner {

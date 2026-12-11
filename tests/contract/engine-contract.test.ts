@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -15,11 +15,12 @@ import { buildTools } from "../../src/engine/tools.ts"
 import type { LlmCompleteRequest, LlmDeltaInfo, LlmMessage, MemoryEntry, RememberInput, SessionEvent } from "../../src/engine/types.ts"
 import { createAbortableLlm } from "../../src/server/turns.ts"
 import { errorMessage } from "../../src/shared/strings.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const ENGINES = { durable: runDurableAgent, minimal: runMinimalAgent }

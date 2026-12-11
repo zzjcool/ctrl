@@ -23,6 +23,7 @@ import {
 } from "../../src/server/agents.ts"
 import { agentSystemPrompt, renderToolInventory } from "../../src/server/routes.ts"
 import type { Session } from "../../src/engine/durable.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const roots: string[] = []
 
@@ -45,7 +46,7 @@ const newAgent = (options: Parameters<typeof createAgent>[0]) => tracked(createA
 
 after(async () => {
   for (const session of sessions) session.close()
-  for (const root of roots) await rm(root, { recursive: true, force: true })
+  for (const root of roots) await rmTree(root)
 })
 
 test("agent names are lowercase, start alphanumeric, and fit in 32 chars", () => {

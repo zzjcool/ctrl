@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { gunzipSync, gzipSync } from "node:zlib"
@@ -27,6 +27,7 @@ import {
   searchWithArchives,
 } from "../../src/memory/events-archive-store.ts"
 import { parseArchiveArgs } from "../../src/tools/archive-events.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const LOG_ID = "main"
@@ -44,7 +45,7 @@ function tempHome(): string {
 
 function cleanup(): void {
   closeStore()
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) rmTreeSync(dir)
 }
 
 function storeFileOf(home: string): string {

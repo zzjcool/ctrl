@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -8,6 +8,7 @@ import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
 import { heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
 import { SCHEDULER_PREFIX, SCHEDULER_PUMP_PREFIX, schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedLlm {
   client: LlmClient
@@ -35,6 +36,8 @@ function scriptedLlm(replies: string[]): ScriptedLlm {
 }
 
 const scratch: string[] = []
+
+const COOLDOWN_MINUTE_MS = 60_000
 
 async function scratchDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix))
@@ -119,6 +122,15 @@ async function waitFor(
   }
 }
 
+async function waitUntil(done: () => boolean, label: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (done()) return
+    if (Date.now() > deadline) throw new Error(label)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 function metaIn(agentHome: string, key: string): string | undefined {
   const db = openMemoryDb(memoryDbPath(agentHome))
   try {
@@ -130,7 +142,7 @@ function metaIn(agentHome: string, key: string): string | undefined {
 
 test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its budget", async () => {
   const llm = scriptedLlm(["先把这一条推完", "不该有第二个回合"])
-  const fixture = await startCtrl(llm)
+  const fixture = await startCtrl(llm, { cooldownMs: COOLDOWN_MINUTE_MS })
   try {
     const created = await api(fixture, "POST", "/api/focus", {
       text: "把 scheduler 接上",
@@ -169,8 +181,13 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
     const today = schedulerDay(Date.now())
     assert.equal(metaIn(fixture.running.ctx.agentHome, schedulerAttemptKey(focusId, today)), "1")
 
+    const scheduler = fixture.running.ctx.scheduler
+    const skippedBefore = scheduler?.activity().skipped.cooldown ?? 0
     await api(fixture, "POST", "/api/focus", { text: "第二条也在等", title: "第二条也在等", accept: "冷却期过了才轮到它" })
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await waitUntil(
+      () => (scheduler?.activity().skipped.cooldown ?? 0) > skippedBefore,
+      "the scheduler never consulted the cooldown for the second focus item",
+    )
     assert.equal(llm.calls.length, 1, "the cooldown swallowed the second event")
     assert.equal(fixture.running.ctx.scheduler?.stats().dispatched, 1)
     assert.equal(fixture.running.ctx.scheduler?.activity().pump.workersStarted, 0)
@@ -231,5 +248,5 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
 })
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })

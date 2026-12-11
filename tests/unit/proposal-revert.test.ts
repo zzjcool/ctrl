@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -9,6 +9,7 @@ import { createProposal, getProposal, updateProposal } from "../../src/memory/pr
 import type { ProposalTests } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const SHA = "af44a938e7c3b6588687051f985d49852d550a65"
 
@@ -32,7 +33,7 @@ after(async () => {
       db.close()
     } catch {}
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -19,6 +19,7 @@ import { TurnRegistry } from "../../src/server/turns.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -43,7 +44,7 @@ beforeEach(() => {
 })
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 test("registerTask marks a name active and unregister clears it", () => {

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createGracefulRestart, createSignalShutdown, parseArgs, serveServerConfig } from "../../src/cli/index.ts"
 import { closeStepWithin, startServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -24,8 +25,8 @@ async function bootServer(closeTimeoutMs: number) {
     running,
     cleanup: async () => {
       await running.close().catch(() => {})
-      await rm(root, { recursive: true, force: true })
-      await rm(workspace, { recursive: true, force: true })
+      await rmTree(root)
+      await rmTree(workspace)
     },
   }
 }

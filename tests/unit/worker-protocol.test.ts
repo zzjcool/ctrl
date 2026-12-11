@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,6 +20,7 @@ import type {
   WorkerAdapter,
   WorkerHandle,
 } from "../../src/ports/worker.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, "../..")
@@ -35,7 +36,7 @@ async function scratchDir(prefix: string): Promise<string> {
 }
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 function submitFrame(overrides: Partial<SubmitFrame> = {}): SubmitFrame {

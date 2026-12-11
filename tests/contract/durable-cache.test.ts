@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -13,11 +13,12 @@ import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { engineDatabase, enginePaths, engineProjectionFile, engineStampFile } from "../../src/engine/durable/paths.ts"
 import { importedSource, readProjectionState } from "../../src/engine/durable/project.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { rmTree, rmTreeSync } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function response(text: string, calls: { callId: string; name: string; args: Record<string, unknown> }[] = []): LlmResponse {
@@ -167,7 +168,7 @@ test("deleting the durable directory rebuilds the same history from the log", as
   ])
   assert.equal(cacheEvents(home).length, 0, "a healthy cache is never rebuilt")
 
-  rmSync(enginePaths(home).dir, { recursive: true, force: true })
+  rmTreeSync(enginePaths(home).dir)
   assert.equal(existsSync(engineDatabase(home)), false, "the real directory is gone")
 
   const session = openLog(home)

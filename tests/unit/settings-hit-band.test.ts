@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { CHROME_PATH } from "../../src/web/experience.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
@@ -422,6 +423,6 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
     chrome.kill("SIGTERM")
     const stopped = await Promise.race([new Promise((resolve) => chrome.once("exit", () => resolve(true))), sleep(5_000).then(() => false)])
     if (stopped !== true) chrome.kill("SIGKILL")
-    await rm(profile, { recursive: true, force: true })
+    await rmTree(profile)
   }
 })

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -23,6 +23,7 @@ import { createCompactionLoop } from "../../src/server/compaction-loop.ts"
 import { startCompactionRun } from "../../src/server/compaction-runner.ts"
 import { activeTaskNames } from "../../src/server/task-registry.ts"
 import { call, closeFixture, failingLlm, newFixture, reply, scriptedLlm, seedTexts } from "./compaction-fixture.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const TEXTS = [
   "deploy runs npm run deploy from /srv/app on port 8080",
@@ -499,7 +500,7 @@ test("a takeover leaves the running pass it replaced with its own accounting, an
   } finally {
     other.close()
     closeFixture(fixture)
-    rmSync(second, { recursive: true, force: true })
+    rmTreeSync(second)
   }
 })
 

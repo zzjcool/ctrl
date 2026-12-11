@@ -1,15 +1,16 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { createPreviewTool } from "../../src/tools/preview.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const roots: string[] = []
 
 after(() => {
-  for (const dir of roots) rmSync(dir, { recursive: true, force: true })
+  for (const dir of roots) rmTreeSync(dir)
 })
 
 function setup(): { previewDir: string; cwd: string; tool: ReturnType<typeof createPreviewTool> } {

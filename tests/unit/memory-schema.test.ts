@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -8,11 +8,12 @@ import { after, test } from "node:test"
 import { SCHEMA_VERSION, ensureCompactionRunsTable, migrateFocusColumns, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { ensureFocusArchiveTable } from "../../src/memory/focus-archive.ts"
 import { addMemory, countMemories, getMemory } from "../../src/memory/memories.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const OTHER_ROWS = `

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -21,6 +21,7 @@ import type { BlockedRef, FocusItem } from "../../src/memory/focus.ts"
 import { isValidSchedule, nextScheduleAt, parseSchedule } from "../../src/memory/schedule.ts"
 import { createScheduler, earliestSignalDue, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const MINUTE = 60_000
 
@@ -178,7 +179,7 @@ test("a done focus with a schedule re-arms as a blocked signal and reopens when 
     assert.equal(again.changed.some((entry) => entry.rule === "schedule-rearm"), true)
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -198,7 +199,7 @@ test("a done focus without a schedule, or with a broken one, keeps its rest", ()
     assert.equal((getFocus(db, "foc-dropped") as FocusItem).state, "dropped")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -238,7 +239,7 @@ test("the file probe reads the cache synchronously and only unlocks once it met"
     assert.equal(conditionKey(content), conditionKey({ check: "file", target: ready, expect: "^deployed" }))
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -273,7 +274,7 @@ test("the http probe honours the expected status and a json field", async () => 
     assert.equal(reconcileTickets({ db, agentHome: dir, now: new Date(BASE) }).changed.some((entry) => entry.id === "foc-http-down"), false)
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -313,7 +314,7 @@ test("the command probe runs no shell, keeps an allowlist and watches the exit c
     assert.equal(injectedResult.states.find((state) => state.key === conditionKey(injected))?.detail, "refused-target")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -331,7 +332,7 @@ test("probing is async while the resolver stays a synchronous read", async () =>
     assert.equal(reading.met, false)
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 

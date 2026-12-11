@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -16,6 +16,7 @@ import {
 } from "../../src/jobs/usage.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { recordUsage, usageSummary, usageSummaryByKind } from "../../src/memory/usage.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 const dbs: DatabaseSync[] = []
@@ -28,7 +29,7 @@ after(async () => {
 
     }
   }
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function makeHome(): Promise<string> {

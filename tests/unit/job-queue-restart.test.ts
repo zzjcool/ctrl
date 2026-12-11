@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -9,6 +9,7 @@ import { JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import { jobPaths, listJobs, readJob, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta } from "../../src/jobs/store.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const START = Date.parse("2026-11-24T12:00:00.000Z")
 
@@ -34,7 +35,7 @@ before(async () => {
 })
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function makeScratch(prefix: string): Promise<string> {

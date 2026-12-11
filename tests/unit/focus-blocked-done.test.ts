@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { FOCUS_TRANSITIONS, FocusError, getFocus, listFocus, openQuestionTicket, reconcileTickets, transitionFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import { QUESTION_ANSWERED, QUESTION_OPEN, QUESTION_WITHDRAWN, answerQuestion, createQuestion, getQuestion, setQuestionFocus } from "../../src/memory/questions.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = new Date("2026-12-06T07:00:00.000Z")
 
@@ -68,7 +69,7 @@ test("settling a ticket keeps the question it held and never parks it again", ()
       "a settled question is not adopted back onto the panel",
     )
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
     db.close()
   }
 })

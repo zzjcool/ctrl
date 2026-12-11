@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -12,6 +12,7 @@ import {
   releasePendingEdit,
 } from "../../src/memory/pending-edits.ts"
 import type { PendingEditRow } from "../../src/memory/pending-edits.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -24,7 +25,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {

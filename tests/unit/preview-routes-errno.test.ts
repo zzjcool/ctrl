@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -8,6 +8,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { serveMedia } from "../../src/server/media-routes.ts"
 import { errnoStatus, sendErrno, servePreview, statusWord } from "../../src/server/preview-routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -137,7 +138,7 @@ test("a file that is not there is 404 and a missing preview root is 404", async 
     assert.equal(missingRoot.status, 404)
     assert.equal(missingRoot.body, "not found")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -149,7 +150,7 @@ test("a symlink loop is 400 and never 404", async () => {
     assert.equal(response.status, 400, `ELOOP answered ${response.status}`)
     assert.equal(response.body, "bad path")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -161,7 +162,7 @@ test("a path that runs through a file is 400 and never 404", async () => {
     assert.equal(response.status, 400, `ENOTDIR answered ${response.status}`)
     assert.equal(response.body, "bad path")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -180,7 +181,7 @@ test("a file the mode bits deny is 403 where they apply, never 404", async () =>
         : "mode 000 must answer 403 instead of pretending the file is missing",
     )
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -196,7 +197,7 @@ test("an unsupported extension is still 404 and an escape is still 403", async (
     mkdirSync(path.join(fx.root, "folder.html"))
     assert.equal((await call(fx, "folder.html")).status, 404, "a directory is still not a preview")
   } finally {
-    rmSync(fx.base, { recursive: true, force: true })
+    rmTreeSync(fx.base)
   }
 })
 
@@ -211,6 +212,6 @@ test("the media route answers a missing file 404 and a symlink loop 400", async 
     mkdirSync(path.join(home, "media", "20240304T050607Z-aaaaaa.md"))
     assert.equal((await fetchMedia(home, "/media/20240304T050607Z-aaaaaa.md")).status, 404, "a directory is not served")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })

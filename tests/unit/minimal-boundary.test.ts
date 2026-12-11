@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -122,6 +123,6 @@ test("the minimal engine loads in a tree that has no node_modules at all", () =>
     assert.match(run.stdout, /runMinimalAgent/u)
     assert.doesNotMatch(`${run.stdout}${run.stderr}`, /ERR_MODULE_NOT_FOUND/u)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

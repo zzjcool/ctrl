@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { request as httpRequest } from "node:http"
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, test } from "node:test"
@@ -10,6 +10,7 @@ import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { seedDoingFocus } from "../support/db-seed.ts"
 import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface Reply {
   status: number
@@ -133,9 +134,9 @@ before(async () => {
 after(async () => {
   await fixture.running.close()
   await fixture.fake.close()
-  await rm(fixture.root, { recursive: true, force: true })
-  await rm(fixture.workspace, { recursive: true, force: true })
-  await rm(fixture.binDir, { recursive: true, force: true })
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
+  await rmTree(fixture.binDir)
 })
 
 beforeEach(() => {
@@ -1078,9 +1079,9 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
     assert.match(String(job?.output ?? ""), /late result/)
   } finally {
     await isolated.close()
-    await rm(root, { recursive: true, force: true })
-    await rm(workspace, { recursive: true, force: true })
-    await rm(binDir, { recursive: true, force: true })
+    await rmTree(root)
+    await rmTree(workspace)
+    await rmTree(binDir)
   }
 })
 
@@ -1117,8 +1118,8 @@ test("a model failure is logged once, by the engine, not twice", async () => {
     assert.equal(snapshot?.turn.error, undefined)
   } finally {
     await isolated.running.close()
-    await rm(isolated.root, { recursive: true, force: true })
-    await rm(isolated.workspace, { recursive: true, force: true })
+    await rmTree(isolated.root)
+    await rmTree(isolated.workspace)
   }
 })
 

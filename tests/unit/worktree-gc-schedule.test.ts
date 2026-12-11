@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -11,6 +11,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { git, gitBranchExists } from "../../src/selfedit/git.ts"
 import { runDailyCheckup } from "../../src/server/diagnostics-checkup.ts"
 import { WORKTREE_GC_INTERVAL_MS, runScheduledWorktreeGc, sweepWorktrees } from "../../src/server/worktree-gc.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -29,7 +30,7 @@ after(async () => {
   }
   for (const dir of dirs) {
     try {
-      await rm(dir, { recursive: true, force: true })
+      await rmTree(dir)
     } catch {}
   }
 })

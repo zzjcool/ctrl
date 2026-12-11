@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -7,6 +7,7 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from ".
 import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
 import { HEARTBEAT_PREFIX, STALE_FOCUS_INSTRUCTION, STALE_FOCUS_OPTIONS, heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedLlm {
   client: LlmClient
@@ -252,5 +253,5 @@ test("a stale focus is named row by row, oldest first, and the fresh one stays i
 })
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })

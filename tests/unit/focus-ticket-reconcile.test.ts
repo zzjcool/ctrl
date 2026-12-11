@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -21,6 +21,7 @@ import {
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { reconcileFocusTickets } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-23T10:30:00.000Z")
 
@@ -45,7 +46,7 @@ function bench(): Bench {
     db: openMemoryDb(":memory:"),
     close() {
       this.db.close()
-      rmSync(dir, { recursive: true, force: true })
+      rmTreeSync(dir)
     },
   }
 }

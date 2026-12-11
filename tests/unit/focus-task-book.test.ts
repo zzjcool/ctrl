@@ -1,17 +1,18 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { FocusItem } from "../../src/memory/focus.ts"
 import { parseFocusOutcome } from "../../src/server/focus-outcome.ts"
 import { FOCUS_BACKGROUND_HEAD, FOCUS_NO_ACCEPT_LINE, schedulerWorkerTask } from "../../src/server/scheduler.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 const NOTE = "issue #53。剩余项：图片加载失败时点名是哪个 `src`。"

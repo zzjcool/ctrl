@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -16,6 +16,7 @@ import {
   upsertFocusStrict,
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem } from "../../src/memory/focus.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -32,7 +33,7 @@ function home(): Home {
     db: openMemoryDb(":memory:"),
     close() {
       this.db.close()
-      rmSync(dir, { recursive: true, force: true })
+      rmTreeSync(dir)
     },
   }
 }

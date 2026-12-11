@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -18,6 +18,7 @@ import { jobRecordFromView, listJobRecords, syncJobRecord } from "../../src/jobs
 import { FOCUS_OUTCOME_MARKER, focusOutcomeTaskLines, schedulerWorkerTask } from "../../src/server/scheduler.ts"
 import { parseFocusOutcome } from "../../src/server/focus-outcome.ts"
 import { settleJobFocus } from "../../src/server/server.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const JOB_ID = "20261128T014359Z-abc123"
 
@@ -76,7 +77,7 @@ test("the outcome file round-trips and a broken one is ignored", () => {
     assert.equal(readJobOutcome(dir, JOB_ID), undefined, "an unknown state is not an outcome")
     assert.equal(readJobOutcome(dir, "nope"), undefined)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -93,7 +94,7 @@ test("the settlement prefers outcome.json over the log it was printed into", () 
     assert.ok((getFocus(db, "foc-review")?.evidence ?? []).includes("结构化结论赢了"))
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -108,7 +109,7 @@ test("without an outcome file the log is still parsed", () => {
     assert.equal(settled?.reason, "环境里没有 pi 二进制")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -154,7 +155,7 @@ test("every settled job is mirrored into the jobs table without touching meta.js
     assert.deepEqual(Object.keys(meta).sort(), ["cwd", "focusId", "id", "model", "pid", "task", "thinking"])
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })
 
@@ -192,6 +193,6 @@ test("settleJobFocus still settles the focus if the jobs mirror table is unavail
     assert.equal(settled?.state, "done")
   } finally {
     db.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmTreeSync(dir)
   }
 })

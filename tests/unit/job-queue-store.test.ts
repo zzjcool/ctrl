@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -7,6 +7,7 @@ import { attachLiveJobs } from "../../src/jobs/attach.ts"
 import { ORPHAN_REASON, reconcileOrphanedJobs } from "../../src/jobs/reconcile.ts"
 import { deriveState, isProcessAlive, isQueuedJob, jobPaths, readJob, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta } from "../../src/jobs/store.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const QUEUED_AT = Date.parse("2026-11-24T09:00:00.000Z")
 const STARTED_AT = "2026-11-24T09:00:00.000Z"
@@ -19,7 +20,7 @@ const FINISHED_ID = "20261124T090002Z-done01"
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function makeAgentHome(prefix: string): Promise<string> {

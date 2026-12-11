@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -14,6 +14,7 @@ import {
   settleDispatchTicket,
   settleTicketIfExited,
 } from "../../src/memory/focus.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const FIRST_JOB = "20261208T104724Z-aa0001"
 const SECOND_JOB = "20261208T104724Z-aa0002"
@@ -117,7 +118,7 @@ test("settleTicketIfExited holds the ticket while a sibling job is still running
     assert.equal(settled?.state, "done", "once nothing else runs the exited job settles the ticket")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -136,6 +137,6 @@ test("settleTicketIfExited does nothing while meta.exitedAt is empty", () => {
     assert.equal(getFocus(db, ticket.id)?.state, "doing")
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })

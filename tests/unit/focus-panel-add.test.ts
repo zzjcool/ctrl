@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -10,6 +10,7 @@ import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { appSources } from "./app-source.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const appJs = appSources()
 
@@ -122,7 +123,7 @@ function harness(): Harness {
     home,
     close() {
       this.db.close()
-      rmSync(home, { recursive: true, force: true })
+      rmTreeSync(home)
     },
   }
 }

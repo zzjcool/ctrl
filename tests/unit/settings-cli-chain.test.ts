@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -16,6 +16,7 @@ import type { RunningServer } from "../../src/server/server.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { SETTING_PREFIX, SettingsError, getIntSetting, isOverridden, setSettings } from "../../src/settings/settings.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CLI_SCRIPT = path.join(repoRoot, "src/cli/index.ts")
@@ -35,7 +36,7 @@ beforeEach(() => {
 
 after(async () => {
   for (const running of booted.splice(0)) await shutdown(running)
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 async function scratchDir(prefix: string): Promise<string> {

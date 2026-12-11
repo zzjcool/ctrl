@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -24,10 +24,11 @@ import {
   questionNote,
 } from "../../src/memory/questions.ts"
 import { appSources, moduleText } from "./app-source.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 function tempHome(): { home: string; cleanup: () => void } {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-inbox-"))
-  return { home, cleanup: () => rmSync(home, { recursive: true, force: true }) }
+  return { home, cleanup: () => rmTreeSync(home) }
 }
 
 function blockedOn(focusId: string, questionId: string) {

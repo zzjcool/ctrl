@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdtemp, readFile, stat } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "media"
 
@@ -49,8 +50,8 @@ before(async () => {
 
 after(async () => {
   await fixture.running.close()
-  await rm(fixture.root, { recursive: true, force: true })
-  await rm(fixture.workspace, { recursive: true, force: true })
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
 })
 
 function send(

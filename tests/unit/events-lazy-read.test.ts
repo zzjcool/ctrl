@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -17,13 +17,14 @@ import {
   storeFile,
 } from "../../src/engine/log.ts"
 import { isLazyEvent } from "../../src/engine/event-rows.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const LOG_ID = "main"
 const dirs: string[] = []
 
 after(() => {
   closeStore()
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs) rmTreeSync(dir)
 })
 
 function bulky(label: string): string {

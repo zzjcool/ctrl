@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { readFileSync, rmSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, beforeEach, test } from "node:test"
@@ -28,6 +28,7 @@ import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
+import { rmTree, rmTreeSync } from "../support/scratch.ts"
 
 const FAKE_PI_SOURCE = `#!/bin/sh
 printf 'args: %s\\n' "$*"
@@ -195,7 +196,7 @@ before(async () => {
 
 after(async () => {
   restoreEnv()
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 test("a job id is 20261120T080102Z-a1b2c3 shaped and sortable", () => {
@@ -571,7 +572,7 @@ test("a queued job that spawned but could not be recorded is killed before it is
   })
   try {
     const started = runner.pumpQueue()
-    rmSync(blocker, { recursive: true, force: true })
+    rmTreeSync(blocker)
     assert.deepEqual(started, [], "a job that cannot be recorded is not reported as started")
 
     const hard = kills.calls.filter((call) => call.signal === "SIGKILL")
@@ -1150,7 +1151,7 @@ test("a huge worker log is read from its tail instead of the whole file", async 
   assert.ok(elapsed < 500, `reading a 5MB log took ${elapsed}ms`)
   assert.match(log.text, /last line/)
   assert.equal(log.truncated, true)
-  await rm(work, { recursive: true, force: true })
+  await rmTree(work)
 })
 
 test("cancelling a queued job still tells the exit handler", async () => {

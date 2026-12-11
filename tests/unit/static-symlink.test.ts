@@ -1,18 +1,19 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { serveStatic } from "../../src/server/http.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const roots: string[] = []
 
 const OUTSIDE_PARENT = existsSync("/var/tmp") ? "/var/tmp" : "/dev/shm"
 
 after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of roots) rmTreeSync(root)
 })
 
 function workspace(prefix: string, parent: string = tmpdir()): string {

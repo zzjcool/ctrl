@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
@@ -21,6 +21,7 @@ import { bareExtension, attachmentKind, blockedExtension } from "../../src/media
 import { MAX_IMAGE_BYTES, mediaPath } from "../../src/media/images.ts"
 import { serveMedia } from "../../src/server/media-routes.ts"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmResponse } from "../../src/engine/durable.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -90,7 +91,7 @@ test("an uploaded markdown file lands in media with a text kind and a stamped na
     assert.equal(saved.bytes, body.byteLength)
     assert.deepEqual(readFileSync(saved.path), body)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -103,7 +104,7 @@ test("an archive is stored as a binary attachment and an image keeps its own kin
     const picture = saveFile({ agentHome: home, name: "shot.png", bytes: PNG_1X1 })
     assert.equal(picture.kind, "image")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -123,7 +124,7 @@ test("an executable, over-long or missing extension is stored as bin instead of 
     assert.equal(attachmentKind("md"), "text")
     assert.equal(attachmentKind("zip"), "binary")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -144,7 +145,7 @@ test("the body limit is 5 MB for a picture and 25 MB for everything else, and a 
     )
     assert.throws(() => saveFile({ agentHome: home, name: "empty.md", bytes: Buffer.alloc(0) }), /empty/)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -163,7 +164,7 @@ test("the media route serves a stored markdown file as text/plain and never as a
     assert.equal(mediaContentType("/m/run.zip"), "application/octet-stream")
     assert.equal(mediaContentType("/m/page.html"), "application/octet-stream", "a page name never reaches a browser as html")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -182,7 +183,7 @@ test("a media name still cannot escape its directory, and a blocked extension is
     const blocked = await fetchMedia(home, "/media/20240304T050607Z-abcdef.exe")
     assert.equal(blocked.status, 404)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -209,7 +210,7 @@ test("a text attachment becomes a text part, and one over the ceiling says so in
     ])
     assert.equal(expandAttachmentText("no markers"), "no markers")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -247,6 +248,6 @@ test("a message with a file and a picture carries both, as parts the llm client 
     const untouched = withAttachmentParts({ role: "assistant", content: `[file:${notes}]` })
     assert.equal(untouched.content, `[file:${notes}]`, "an assistant message keeps its own text")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })

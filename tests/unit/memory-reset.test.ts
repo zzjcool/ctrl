@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -13,6 +13,7 @@ import {
   run,
   type TableCount,
 } from "../../scripts/memory-reset.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 interface Snapshot {
   present: boolean
@@ -304,7 +305,7 @@ test("readResetPlan counts every table without touching the file", () => {
     assert.deepEqual(backupsIn(home), [])
     assert.ok(readdirSync(home).every((name) => !name.endsWith("-wal") && !name.endsWith("-shm")))
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -327,7 +328,7 @@ test("a dry run reports the plan and writes nothing", () => {
       assert.equal(rowsOf(after, name), EXPECTED_MEMORY[name], `${name} must keep its rows`)
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -358,7 +359,7 @@ test("a real run backs up once, clears memory tables and preserves the rest", ()
       assert.equal(rowsOf(preservedBefore, name), EXPECTED_PRESERVED[name], `${name} seeded rows`)
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -376,7 +377,7 @@ test("a second run clears nothing more, writes a fresh backup and keeps the pres
     for (const count of second.cleared) assert.equal(count.rows, 0, `${count.name} was already empty`)
     assert.deepEqual(snapshot(file, PRESERVED_TABLES), preserved, "a second reset does not touch the preserved tables")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -389,7 +390,7 @@ test("a backup that fails leaves every memory row in place", () => {
     assert.throws(() => resetMemoryTables({ agentHome: home, now: NOW }), /memory\.db\.bak/u)
     assert.deepEqual(snapshot(file, MEMORY_TABLES), before, "no backup means no delete")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -422,7 +423,7 @@ test("a legacy db with dream and embedding tables is cleared without throwing", 
     assert.equal(rowsOf(after, "memory_edges"), 0)
     assert.equal(rowsOf(after, "meta"), 1)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -445,7 +446,7 @@ test("a missing db file reports nothing to clear and creates nothing", () => {
     assert.equal(existsSync(file), false)
     assert.deepEqual(readdirSync(home), [])
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -465,7 +466,7 @@ test("the cli takes --agent under the durable home and dry-runs that agent", () 
     assert.match(result.out, /nothing was written/)
     assert.deepEqual(backupsIn(home), [])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -477,7 +478,7 @@ test("CTRL_AGENT names the target when no flag does", () => {
     assert.ok(result.out.includes(file), result.out)
     assert.deepEqual(backupsIn(home), [])
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmTreeSync(root)
   }
 })
 
@@ -489,7 +490,7 @@ test("the cli fails when the target holds no memory database", () => {
     assert.match(result.err, /no memory database at/)
     assert.equal(existsSync(memoryDbFilePath(home)), false)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -511,7 +512,7 @@ test("a table that only exists in the write-ahead log is still cleared", () => {
       writer.close()
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -533,6 +534,6 @@ test("a dry run reads what the write-ahead log holds and leaves the agent home u
       writer.close()
     }
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })

@@ -19,6 +19,7 @@ import {
   viewableImage,
 } from "../../src/media/images.ts"
 import { createViewImageTool } from "../../src/media/tool.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -57,7 +58,7 @@ test("an upload lands in <agentHome>/media with a stamped name and its byte coun
     assert.match(path.basename(second.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.jpg$/)
     assert.notEqual(second.path, saved.path)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -80,7 +81,7 @@ test("only png, jpeg and webp content types are accepted", () => {
     )
     assert.throws(() => saveImage({ agentHome: home, contentType: "image/png", bytes: Buffer.alloc(0) }), /empty/)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -121,7 +122,7 @@ test("a readable image becomes an image part, and anything else names its own re
       root ? "root bypasses the mode bits, so denial is covered below" : "EACCES must not read as a missing file",
     )
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -200,7 +201,7 @@ test("a user message with markers becomes content parts, and the marker text dis
       { type: "text", text: `look\n[image not an image: ${notImage}]` },
     ])
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -252,7 +253,7 @@ test("the llm wrapper turns marked user messages into parts and leaves every oth
     assert.deepEqual(sent[4], messages[4])
     assert.equal(wrapped.model, "fake-model")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 
@@ -294,8 +295,8 @@ test("viewableImage keeps the agent to its own home and /tmp", () => {
     assert.ok("error" in hugeCheck)
     assert.match(hugeCheck.error, /over the 5242880-byte limit/)
   } finally {
-    rmSync(home, { recursive: true, force: true })
-    rmSync(elsewhere, { recursive: true, force: true })
+    rmTreeSync(home)
+    rmTreeSync(elsewhere)
     rmSync(tmpFile, { force: true })
   }
 })
@@ -354,7 +355,7 @@ test("view_image attaches the picture to the log and refuses anything outside it
     assert.equal(Number.isFinite(Date.parse(String(last?.ts))), true)
     assert.equal(last?.seq, log.events().length - 1)
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
   }
 })
 

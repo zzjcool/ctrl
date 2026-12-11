@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -19,6 +19,7 @@ import {
 } from "../../src/server/focus-outcome.ts"
 import { settleJobFocus } from "../../src/server/server.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const PROPOSAL_ID = "prop-20261209-abcdef"
 
@@ -33,7 +34,7 @@ interface ProofRepo {
 }
 
 function cleanup(): void {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) rmTreeSync(dir)
 }
 
 function makeDir(prefix: string): string {

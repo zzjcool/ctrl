@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -23,6 +23,7 @@ import {
   setSettings,
   settingDbKey,
 } from "../../src/settings/settings.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
@@ -30,7 +31,7 @@ const MINUTE = 60_000
 const homes: string[] = []
 
 after(async () => {
-  for (const home of homes) await rm(home, { recursive: true, force: true })
+  for (const home of homes) await rmTree(home)
 })
 
 function scratchDb(): DatabaseSync {

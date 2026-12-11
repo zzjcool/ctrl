@@ -22,6 +22,7 @@ import {
   type Fixture,
   type ToolHarness,
 } from "./compaction-fixture.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -209,7 +210,7 @@ test("a profile write that fails after the commit leaves the database rolled bac
       failed = rollbackCompactionOps(fixture.db, { runId: "run-test", agentHome: fixture.home })
     } finally {
       Math.random = random
-      rmSync(staged, { recursive: true, force: true })
+      rmTreeSync(staged)
     }
     assert.equal(failed.ok, false)
     assert.equal(failed.replayed, 1, "the row operations were replayed, the profile write was not")

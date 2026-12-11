@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { ORPHAN_REASON, reconcileOrphanedJobs } from "../../src/jobs/reconcile.ts"
 import { deriveState, isProcessAlive, jobPaths, readJob, readJobMeta, updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta } from "../../src/jobs/store.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -42,7 +43,7 @@ async function rawMeta(home: string, id: string): Promise<string> {
 }
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 test("a dead pid with no exit record is reconciled into exited + orphaned", async () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -30,13 +30,14 @@ import type { AppContext } from "../../src/server/routes.ts"
 import { JOB_MESSAGE_KIND } from "../../src/server/routes.ts"
 import { runTurn, turnPromptTail } from "../../src/server/agent-routes.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const PROFILE = "# 用户\n- 只说中文\n- 在做一个叫 ctrl 的 agent\n"
 
 const dirs: string[] = []
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function newHome(): Promise<string> {

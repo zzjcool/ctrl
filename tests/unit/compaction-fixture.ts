@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { LlmCompleteRequest, LlmResponse, LlmToolCall, ToolSpec } from "../../src/engine/types.ts"
@@ -8,6 +8,7 @@ import { createCompactionTools } from "../../src/memory/compaction-tools.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createMemoryIndex, type MemoryIndex } from "../../src/memory/index.ts"
 import { addMemory } from "../../src/memory/memories.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 import type { AddMemoryInput } from "../../src/memory/memories.ts"
 
 export interface Fixture {
@@ -42,7 +43,7 @@ export function newFixture(prefix: string = "ctrl-compaction-"): Fixture {
 
 export function closeFixture(fixture: Fixture): void {
   fixture.db.close()
-  rmSync(fixture.home, { recursive: true, force: true })
+  rmTreeSync(fixture.home)
 }
 
 export function seedMemories(fixture: Fixture, inputs: AddMemoryInput[]): Seeded {

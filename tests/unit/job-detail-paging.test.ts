@@ -1,19 +1,20 @@
 import assert from "node:assert/strict"
 import type { ServerResponse } from "node:http"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import { DETAIL_MAX_CHARS, clampDetailOffset, handleJobsRoute } from "../../src/server/job-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
 const started = new Date("2026-12-09T03:00:00.000Z")
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 const ID = "20261209T030000Z-page01"

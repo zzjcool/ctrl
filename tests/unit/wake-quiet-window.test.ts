@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -22,6 +22,7 @@ import { __resetTaskRegistryForTests } from "../../src/server/task-registry.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
 import { WAKE_PREFIX, createWaker, deliverWake } from "../../src/server/wake.ts"
 import type { Waker } from "../../src/server/wake.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -32,7 +33,7 @@ beforeEach(() => {
 })
 
 after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 function answer(text: string): LlmResponse {

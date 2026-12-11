@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, realpathSync, symlinkSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -10,6 +10,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { claimPendingEdit, getPendingEdit, listPendingEdits } from "../../src/memory/pending-edits.ts"
 import { SelfEditGate, SETTLE_REFUSED_CODE, GateError, isSettleRefused, type SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -24,7 +25,7 @@ after(async () => {
 
     }
   }
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  for (const dir of dirs) await rmTree(dir)
 })
 
 async function scratch(prefix: string): Promise<string> {
@@ -166,7 +167,7 @@ async function lostWorktree(opts: { recordWorktree?: boolean; forgetInGit?: bool
     createdAt: NOW.toISOString(),
     ...(opts.recordWorktree === true ? { worktree } : {}),
   })
-  if (opts.forgetInGit === true) await rm(path.join(repo, ".git", "worktrees"), { recursive: true, force: true })
+  if (opts.forgetInGit === true) await rmTree(path.join(repo, ".git", "worktrees"))
   return { repo, db, branch, worktree, jobId }
 }
 

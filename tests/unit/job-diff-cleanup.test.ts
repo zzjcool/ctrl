@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -9,6 +9,7 @@ import type { ToolContext } from "../../src/engine/durable.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { jobPaths, readJob, writeJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
 const GIT_ENV = {
@@ -19,7 +20,7 @@ const GIT_ENV = {
 }
 
 after(async () => {
-  for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 interface RunResult {

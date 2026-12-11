@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -18,6 +18,7 @@ import {
 import { DELEGATE_TIMEOUT_MS, createJobTools, isAutoDispatchTicketSource, resolveDelegateFocus } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -43,7 +44,7 @@ function ctx(cwd: string, maxOutputChars = 8_000): ToolContext {
 const READ_ONLY_TASK = "只读：看一眼 src/jobs/store.ts 顶部的导出，报告行号"
 
 after(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) rmTreeSync(dir)
 })
 
 test("executeTool truncateMode head-tail keeps the head metadata and the tail conclusion", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
@@ -9,13 +9,14 @@ import type { ContinueJobInput } from "../../src/jobs/runner.ts"
 import { jobPaths, newJobId, writeJobMeta } from "../../src/jobs/store.ts"
 import { handleJobsRoute } from "../../src/server/job-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const started = new Date("2026-12-09T02:00:00.000Z")
 
 const scratch: string[] = []
 
 after(async () => {
-  for (const dir of scratch) await rm(dir, { recursive: true, force: true })
+  for (const dir of scratch) await rmTree(dir)
 })
 
 async function home(): Promise<string> {

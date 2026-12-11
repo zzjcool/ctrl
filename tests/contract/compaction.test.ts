@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { request as httpRequest, type ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import type { IncomingMessage } from "node:http"
@@ -14,6 +14,7 @@ import { HttpError } from "../../src/server/http.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { startFakeLlm } from "../support/fake-llm.ts"
+import { rmTree } from "../support/scratch.ts"
 
 interface Reply {
   status: number
@@ -103,8 +104,8 @@ before(async () => {
 after(async () => {
   await running.close()
   await fake.close()
-  await rm(root, { recursive: true, force: true })
-  await rm(workspace, { recursive: true, force: true })
+  await rmTree(root)
+  await rmTree(workspace)
 })
 
 test("a forced pass answers with its run summary and lands on the usage and observe surfaces", async () => {
@@ -312,7 +313,7 @@ test("the background loop compacts a backlog with no caller at all, and then hol
   } finally {
     await auto.close()
     await autoFake.close()
-    await rm(autoRoot, { recursive: true, force: true })
-    await rm(autoWork, { recursive: true, force: true })
+    await rmTree(autoRoot)
+    await rmTree(autoWork)
   }
 })

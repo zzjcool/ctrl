@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -32,6 +32,7 @@ import { jobSummary } from "../../src/server/job-routes.ts"
 import { pumpableState, schedulableState } from "../../src/server/scheduler.ts"
 import { createSchedulerDispatch, settleJobFocus } from "../../src/server/server.ts"
 import { withSelfEditTicket } from "../../src/tools/index.ts"
+import { rmTreeSync } from "../support/scratch.ts"
 
 const scratch: string[] = []
 
@@ -92,7 +93,7 @@ function delegateTool(runner: FakeRunner, db: ReturnType<typeof openMemoryDb> | 
 }
 
 after(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of scratch.splice(0)) rmTreeSync(dir)
 })
 
 test("a delegate without a focus rides the open ticket in doing and hands its id to the job", async () => {
@@ -709,7 +710,7 @@ test("the exit of a running job settles a ticket through settleJobFocus", () => 
     assert.equal(settled?.state, "done", "no outcome marker is needed when the job itself succeeded")
     assert.equal(readJob(home, id), undefined, "no job record was written, this test spawned no worker")
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmTreeSync(home)
     db.close()
   }
 })

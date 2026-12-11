@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { statSync } from "node:fs"
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, utimes, writeFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -33,6 +33,7 @@ import {
   setSettings,
   settingDbKey,
 } from "../../src/settings/settings.ts"
+import { rmTree } from "../support/scratch.ts"
 
 const EXPECTED_KEYS = [
   "maxWorkers",
@@ -452,7 +453,7 @@ test("knownModels merges the config list, the environment and the builtin models
     await writeFile(path.join(root, "config.json"), "not json {", "utf8")
     assert.deepEqual(knownModels({}, root), [...MODEL_CHOICES])
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
   }
 })
 
@@ -468,7 +469,7 @@ test("a config list never hides the builtin models, so the two defaults stay wri
     assert.equal(models.includes(DEFAULT_TURN_MODEL), true)
     assert.equal(models.includes(DEFAULT_LLM_MODEL), true)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
   }
 })
 
@@ -491,7 +492,7 @@ test("a model named by both config.json and the environment is offered once", as
     assert.deepEqual(models.filter((name) => name === DEFAULT_TURN_MODEL), [DEFAULT_TURN_MODEL])
     assert.equal(new Set(models).size, models.length)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
   }
 })
 
@@ -510,7 +511,7 @@ test("knownModels is never empty whatever the config and the environment say", a
       }
     }
   } finally {
-    await rm(broken, { recursive: true, force: true })
+    await rmTree(broken)
   }
 })
 
@@ -534,7 +535,7 @@ test("an unchanged config.json is served from the mtime cache instead of being r
       "an unchanged size and mtime must hand back the cached list, so no second read happened",
     )
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
   }
 })
 
@@ -555,7 +556,7 @@ test("a config.json whose mtime moved is read again", async () => {
     assert.equal(models.includes("cache/aaa"), false)
     assert.deepEqual(models, [MODEL_INHERIT, ...modelUnion(["cache/zzz"], BUILTIN_MODELS)])
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rmTree(root)
   }
 })
 
