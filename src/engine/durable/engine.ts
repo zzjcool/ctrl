@@ -10,10 +10,11 @@ import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
-import { readSessionEvents, resolvePaths } from "../log.ts"
+import { openUserMessage } from "../../kernel/events/repair.ts"
+import { makeUserMessage, readSessionEvents, resolvePaths } from "../log.ts"
 import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
-import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
+import { DURABLE_USER_KIND, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
@@ -126,13 +127,15 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   })
 
   const turnFrom = lastEventSeq(sink.events())
+  const asked = turnQuestion(opts, sink)
+  if (asked.written) opts.onLogAppend?.()
   const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink, turnFrom))
   try {
-    const imported = await importHistory(host, opts, paths.engineFile)
+    const imported = await importHistory(host, opts, paths.engineFile, asked.written ? asked.adopt : undefined)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
-    const projector = projectorOf(host, home, sink)
+    const projector = projectorOf(host, home, sink, asked.adopt === undefined ? [] : [asked.adopt])
     const entryFrom = projector.watermark
-    const turn = await runTurn(host, opts, projector)
+    const turn = await runTurn(host, opts, projector, asked.adopt)
     const loggedMemories = settleMemoryWrites(opts, turnFrom, pendingWrites)
     const fresh = turn.entries.filter((entry) => entry.id > entryFrom && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
@@ -152,6 +155,24 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   } finally {
     await host.close()
   }
+}
+
+interface TurnQuestion {
+  adopt?: string
+  written: boolean
+}
+
+function turnQuestion(opts: DurableEngineOptions, sink: SessionSink): TurnQuestion {
+  const events = sink.events()
+  const open = openUserMessage(events, opts.input)
+  if (open !== undefined) return { adopt: open.id, written: false }
+  const tail = events[events.length - 1]
+  if (tail !== undefined && tail.type === "user_message") return { written: false }
+  const draft = makeUserMessage(opts.input, promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []))
+  const kind = opts.userMessageKind
+  if (kind !== undefined) (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
+  const written = sink.append!(draft)
+  return { adopt: written.id, written: true }
 }
 
 function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
@@ -194,7 +215,7 @@ interface Turn {
   compactions: CompactionRecord[]
 }
 
-function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
+function projectorOf(host: DurableHost, home: string, sink: SessionSink, adopted: readonly string[]): Projector {
   let state = readProjectionState(enginePaths(home).projectionFile)
   const cursor = sinkCursor(sink, home)
   const target = {
@@ -204,7 +225,7 @@ function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projec
     appendError: (input: { message: string; fatal: boolean }) => sink.appendError(input),
   }
   const run = (entries: readonly EntryRecord[]): Projection => {
-    const projection = projectEntries({ home, entries, state, target })
+    const projection = projectEntries({ home, entries, state, target, adopted })
     state = projection.state
     return { entries: [...entries], appended: projection.appended, compactions: projection.compactions }
   }
@@ -241,7 +262,12 @@ function sinkCursor(sink: SessionSink, home: string): SinkCursor | undefined {
   }
 }
 
-async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector: Projector): Promise<Turn> {
+async function runTurn(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  projector: Projector,
+  logged: string | undefined,
+): Promise<Turn> {
   const interrupted = await interruptedTurn(host)
   host.resume()
   opts.onPhase?.("waiting")
@@ -264,6 +290,7 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
             ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
             promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
             kind: opts.userMessageKind,
+            logged,
           })
     const projected = await projector.project()
     appended += projected.appended
@@ -497,12 +524,22 @@ async function importHistory(
   host: DurableHost,
   opts: DurableEngineOptions,
   engineFile: string,
+  justWritten: string | undefined,
 ): Promise<DurableEngineState | undefined> {
   const state = readEngineState(engineFile)
   const events = opts.session.events()
   try {
     const existing = await host.entries()
-    const source = existing.length === 0 ? events : events.filter((event) => !isProjectedId(event.id))
+    const adopted = new Set<string>()
+    if (justWritten !== undefined) adopted.add(justWritten)
+    for (const record of existing) {
+      const logged = loggedSource(record)
+      if (logged !== undefined) adopted.add(logged)
+    }
+    const source =
+      existing.length === 0
+        ? events.filter((event) => !adopted.has(event.id))
+        : events.filter((event) => !isProjectedId(event.id) && !adopted.has(event.id))
     const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
     if (lastSeq <= state.importedThroughSeq) return undefined
     const imported = new Map<string, EntryId>()

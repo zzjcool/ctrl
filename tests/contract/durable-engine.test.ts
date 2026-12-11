@@ -533,7 +533,9 @@ test("the engine setting routes the turn to durable and a broken durable falls b
     assert.equal(existsSync(engineDatabase(home)), true, "the durable engine database is the one that ran")
     const projected = loggedEvents(home).filter((event) => event.type !== "session_created")
     assert.deepEqual(projected.map((event) => event.type), ["user_message", "assistant_message"])
-    for (const event of projected) assert.match(event.id, /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the turn")
+    assert.match(projected[1]?.id ?? "", /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the answer")
+    const asked = visible(await durableEntries(home)).find((entry) => entry.kind === "ctrl.user")
+    assert.equal((asked?.data as { logged?: string } | undefined)?.logged, projected[0]?.id, "the question row is the one the entry adopted")
 
     const broken: SessionSink = {
       sessionId: session.sessionId,

@@ -52,6 +52,7 @@ export interface DurableAnswer {
 export interface DurableAskOptions {
   promptTail?: string
   kind?: string
+  logged?: string
 }
 
 export interface DurableEntryDraft {
@@ -155,6 +156,7 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
         promptTail: options?.promptTail,
         promptTailNote: options?.promptTailNote,
         kind: options?.kind,
+        logged: options?.logged,
       })
     },
     entries,
@@ -234,6 +236,7 @@ async function runOnce(
 ): Promise<DurableRunOutcome> {
   const note = options.promptTailNote
   const kind = options.kind
+  const logged = options.logged
   notes.tail = options.promptTail
   const requestId = await requestIdOf(root, text, context)
   const submission = await root.submit(
@@ -241,7 +244,9 @@ async function runOnce(
       type: "input",
       content: text,
       ...(requestId === undefined ? {} : { requestId }),
-      ...(note === undefined && kind === undefined ? {} : { entry: userEntry(text, note, kind) }),
+      ...(note === undefined && kind === undefined && logged === undefined
+        ? {}
+        : { entry: userEntry(text, note, kind, logged) }),
     },
     context,
   )
@@ -249,11 +254,24 @@ async function runOnce(
   return outcomeOf(settled)
 }
 
-function userEntry(text: string, note: PromptTailNote | undefined, kind: string | undefined): { kind: string; data: JsonValue } {
+function userEntry(
+  text: string,
+  note: PromptTailNote | undefined,
+  kind: string | undefined,
+  logged: string | undefined,
+): { kind: string; data: JsonValue } {
   const data: Record<string, JsonValue> = { text }
   if (note !== undefined) data.promptTail = { ...note, ids: [...note.ids] }
   if (kind !== undefined) data.kind = kind
+  if (logged !== undefined) data.logged = logged
   return { kind: DURABLE_USER_KIND, data }
+}
+
+export function loggedSource(entry: EntryRecord): string | undefined {
+  const data = entry.data
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return undefined
+  const logged = (data as Record<string, unknown>).logged
+  return typeof logged === "string" && logged !== "" ? logged : undefined
 }
 
 export function outcomeOf(settled: SettledSubmissionRecord): DurableRunOutcome {

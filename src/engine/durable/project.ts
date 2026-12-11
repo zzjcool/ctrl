@@ -102,6 +102,7 @@ export function projectEntries(options: {
   entries: readonly EntryRecord[]
   target: ProjectionTarget
   state?: ProjectionState
+  adopted?: readonly string[]
 }): ProjectionResult {
   const file = engineProjectionFile(options.home)
   const state: ProjectionState = { ...(options.state ?? readProjectionState(file)) }
@@ -114,7 +115,9 @@ export function projectEntries(options: {
   if (stale) state.goodSeq = -1
   const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined
   const events = incremental ? (options.target.eventsFrom?.(state.goodSeq + 1) ?? []) : options.target.events()
+
   const known = new Set(events.map((event) => event.id))
+  for (const id of options.adopted ?? []) known.add(id)
   const seqOfEntry = projectedSeqs(events)
   const pending = [...options.entries]
     .sort((left, right) => left.id - right.id)
@@ -130,6 +133,7 @@ export function projectEntries(options: {
     const beforeSeq = state.entrySeq
     try {
       const drafts = draftsOf(entry, seqOfEntry, state.token)
+
       for (const item of drafts) {
         if (known.has(item.id)) {
           skipped += 1
@@ -176,9 +180,9 @@ function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>, token: st
   const id = projectedId(entry.id, token)
   switch (entry.kind) {
     case "ctrl.user":
-      return [{ id, event: userDraft(entry) }]
+      return [{ id: userRowId(entry, id), event: userDraft(entry) }]
     case "pi.user":
-      return [{ id, event: userDraft(entry) }]
+      return [{ id: userRowId(entry, id), event: userDraft(entry) }]
     case "pi.assistant":
       return assistantDrafts(entry, id)
     case "pi.tool-result":
@@ -251,6 +255,11 @@ function compactionDrafts(entry: EntryRecord, id: string, seqOfEntry: Map<number
     ...(tokensAfter === undefined ? {} : { tokensAfter }),
   }
   return [{ id, event: makeCompaction({ summary, firstKeptSeq: kept }), compaction }]
+}
+
+function userRowId(entry: EntryRecord, projected: string): string {
+  const logged = recordOf(entry.data).logged
+  return typeof logged === "string" && logged !== "" ? logged : projected
 }
 
 function userDraft(entry: EntryRecord): ReturnType<typeof makeUserMessage> {
