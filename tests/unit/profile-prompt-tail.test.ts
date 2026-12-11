@@ -4,10 +4,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
+import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { createSession, type Session } from "../../src/engine/durable.ts"
 import { runDurableAgent } from "../../src/engine/durable/engine.ts"
-import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { readProfile, writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlock, upsertFocus } from "../../src/memory/focus.ts"
@@ -61,10 +60,6 @@ function lastUserOf(request: LlmCompleteRequest): string {
 
 function wholeOf(request: LlmCompleteRequest): string {
   return request.messages.map((message) => textOf(message)).join("\n")
-}
-
-function event(seq: number, type: string, data: unknown): SessionEvent {
-  return { seq, ts: "2026-11-25T00:00:00.000Z", type, data } as SessionEvent
 }
 
 function systemPrompt(): string {
@@ -152,34 +147,6 @@ test("the profile still reaches the model on every turn", async () => {
   assert.ok(lastUserOf(secondTurn).includes(PROFILE_PROMPT_HEADING), "the block is labelled")
   assert.equal((wholeOf(secondTurn).match(/只说中文/g) ?? []).length, 0, "the older profile must not linger")
   assert.equal((wholeOf(secondTurn).match(/长期档案/g) ?? []).length, 1, "only the live turn carries a profile block")
-})
-
-test("replaying the log strips the profile tails old turns left behind", async () => {
-  const home = await newHome()
-  writeProfile(home, FIRST)
-  const db = openMemoryDb(path.join(home, "memory.db"))
-  try {
-    upsertFocus(db, { text: "把 profile 搬出 system prompt", state: "doing", evidence: ["tsc"] })
-    const tail = tailOf(home, db)
-    assert.match(tail, /只说中文/, "the fixture must really carry a profile block")
-    assert.match(tail, /以下是你当前的 focus 列表/, "and the focus block too")
-
-    const history = buildHistory([
-      event(1, "user_message", { text: `第一轮\n\n${tail}` }),
-      event(2, "memory_recall", { memoryIds: ["m0"], query: "第一轮", text: "Recalled memory:\n- [fact; m0] 旧记忆" }),
-      event(3, "assistant_message", { text: "回答", toolCalls: [] }),
-      event(4, "user_message", { text: `第二轮\n\n${tail}` }),
-      event(5, "assistant_message", { text: "回答二", toolCalls: [] }),
-    ])
-    assert.equal(textOf(history[0]?.message), "第一轮\n\nRecalled memory:\n- [fact; m0] 旧记忆")
-    assert.equal(textOf(history[2]?.message), "第二轮")
-    const replayed = history.map((item) => textOf(item.message)).join("\n")
-    assert.doesNotMatch(replayed, /只说中文/, replayed)
-    assert.doesNotMatch(replayed, /长期档案/, replayed)
-    assert.doesNotMatch(replayed, /以下是你当前的 focus 列表/, replayed)
-  } finally {
-    db.close()
-  }
 })
 
 test("stripping the two tail blocks never eats the other one", async () => {

@@ -6,9 +6,7 @@ import { after, test } from "node:test"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { createSearchContextTool } from "../../src/memory/tools.ts"
 import type { ToolContext } from "../../src/engine/durable.ts"
-import { COMPACTION_RESERVE_TOKENS, MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
-import { compactionBudgetFor } from "../../src/settings/models.ts"
-import { SETTING_SPECS } from "../../src/settings/registry.ts"
+import { MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
 
 const dirs: string[] = []
 
@@ -123,15 +121,3 @@ test("the offset parameter says in its own words that it finishes a cut output",
     bag.index.close()
   }
 })
-
-test("the reserve default stays at 600k so compaction triggers at 400k of a 1M window", () => {
-  assert.equal(COMPACTION_RESERVE_TOKENS, 600_000)
-  const spec = SETTING_SPECS.find((entry) => entry.key === "compactionReserveTokens")
-  assert.ok(spec, "the setting still exists")
-  assert.equal(spec?.fallback(), 600_000)
-  const budget = compactionBudgetFor("workbuddy/deepseek-v4.1-flash", COMPACTION_RESERVE_TOKENS)
-  assert.equal(budget.contextWindow, 1_000_000)
-  assert.equal(budget.reserveTokens, 600_000)
-  assert.equal(budget.triggerTokens, 400_000)
-})
-

@@ -1,5 +1,3 @@
-export const COMPACTION_RESERVE_TOKENS = 600_000
-
 export const SDK_MAX_TOKENS = 8_192
 
 export const REPLAY_TOOL_CHARS = 2_000

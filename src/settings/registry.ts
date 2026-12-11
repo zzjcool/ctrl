@@ -1,5 +1,4 @@
 import {
-  COMPACTION_RESERVE_TOKENS,
   DEFAULT_DREAM_REASONING_EFFORT,
   DEFAULT_DURABLE_RESUME_TIMEOUT_MS,
   DEFAULT_FOCUS_RESUME_MINUTES,
@@ -645,20 +644,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "单个请求能要到的任务条数硬上限，?limit= 传再大也压到这个值，默认 200 条。调大：允许一次拉完整历史，响应可能很大；调小：强制分页，保护内存和带宽。它同时约束 jobsListLimit，所以要先改这个再改 jobsListLimit，否则后者会被它钳住。0 不生效（最小值 1）。",
   },
   {
-    key: "compactionReserveTokens",
-    group: "advanced",
-    block: "model",
-    tier: "advanced",
-    kind: "int",
-    min: 100_000,
-    max: 900_000,
-    fallback: () => COMPACTION_RESERVE_TOKENS,
-    label: "压缩预留 token",
-    unit: "token",
-    notes:
-      "上下文压缩时的预留量，压缩触发点是 SDK_CONTEXT_WINDOW 减去它（1M 减 600k 约等于 400k 处开始压缩），默认 600000。调大：更早、更频繁地压缩，摘要之后还剩充裕余量；调小：更晚压缩、压缩次数变少，但把更多原始上下文压在窗口里，接近上限时溢出风险更大。0 不生效（最小值 100000）。",
-  },
-  {
     key: "sdkMaxTokens",
     group: "advanced",
     block: "model",
@@ -670,7 +655,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "单轮输出 token 上限",
     unit: "token",
     notes:
-      "引擎交给 sdk 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 8192（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
+      "durable 引擎交给 pi-ai 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 8192（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
   },
   {
     key: "codemodeMode",

@@ -13,7 +13,6 @@ import {
   resolvePaths,
   type Session,
 } from "../../src/engine/durable.ts"
-import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { writeProfile } from "../../src/memory/profile.ts"
 import { memoryCatalogueLine } from "../../src/memory/recall.ts"
@@ -24,6 +23,7 @@ import {
   PROFILE_PROMPT_HEADING,
   promptTailNote,
   renderProfilePromptBlock,
+  stripPromptTail,
 } from "../../src/memory/prompt-tail.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import type { AppContext } from "../../src/server/routes.ts"
@@ -232,10 +232,7 @@ test("an event persisted before the note existed still reads back: the field is 
   assert.equal(isSessionEvent(record), true, "an old record without the note is still a valid event")
   assert.equal(readBack.data.promptTail, undefined, "nothing invents a note for the old record")
   assert.equal(readBack.data.text, `旧问题\n\n${tail}`)
-
-  const built = buildHistoryWithStats([readBack])
-  assert.equal(textOf(built.history[0]?.message), "旧问题", "the old tail is still stripped from the model history")
-  assert.equal(built.tail.stripped, 1)
+  assert.equal(stripPromptTail(readBack.data.text), "旧问题", "the old tail still strips back out of the text")
 
   assert.equal(eventText(readBack), `旧问题\n\n${tail}`)
   assert.equal(eventChars(readBack), charLength(`旧问题\n\n${tail}`))

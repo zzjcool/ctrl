@@ -6,7 +6,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { REPLAY_TOOL_CHARS, replayToolOutput } from "../../src/engine/sdk-agent.ts"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "../../src/jobs/store.ts"
 import {
   DEFAULT_LLM_MODEL,
@@ -15,7 +14,7 @@ import {
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
-import { MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
+import { MAX_SEARCH_CHARS, REPLAY_TOOL_CHARS } from "../../src/settings/defaults.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
@@ -70,7 +69,6 @@ const EXPECTED_KEYS = [
   "pendingRetryMs",
   "jobsListLimit",
   "jobsListLimitMax",
-  "compactionReserveTokens",
   "sdkMaxTokens",
   "codemodeMode",
   "theme",
@@ -880,21 +878,6 @@ test("a null next to a lowering list cap stays deleted instead of being rewritte
     assert.equal(getIntSetting("jobsListLimit"), 50)
     assert.equal(getIntSetting("jobsListLimitMax"), MAX_LIST_LIMIT)
     assert.deepEqual(storedRows(db), [["setting.jobsListLimit", "50"]])
-  } finally {
-    db.close()
-    clearSettingsCache()
-  }
-})
-
-test("the replayed tool output follows the setting, not the frozen constant", () => {
-  const db = scratchDb()
-  try {
-    const big = "x".repeat(9_000)
-    assert.equal(replayToolOutput(big).length <= REPLAY_TOOL_CHARS + 200, true)
-    setSettings(db, { replayToolChars: 100 })
-    const replayed = replayToolOutput(big)
-    assert.equal(replayed.length <= 100 + 200, true, `the replay must follow the new cap, got ${replayed.length}`)
-    assert.match(replayed, /truncated/)
   } finally {
     db.close()
     clearSettingsCache()

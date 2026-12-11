@@ -1,14 +1,6 @@
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import {
-  COMPACTION_SUMMARY_HEADER,
-  COMPACTION_SUMMARY_SECTIONS,
-  buildHistory,
-  compactionSummaryTemplate,
-  structureCompactionSummary,
-} from "../../src/engine/sdk-agent.ts"
-import type { SessionEvent } from "../../src/engine/types.ts"
 import { migrate, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
   SUMMARY_EPOCH_THRESHOLD,
@@ -36,13 +28,6 @@ function windowAt(db: DatabaseSync, index: number): void {
 
 function fill(db: DatabaseSync, from: number, count: number): void {
   for (let step = 0; step < count; step += 1) windowAt(db, from + step)
-}
-
-function textOf(message: { content: unknown } | undefined): string {
-  if (message === undefined) return ""
-  if (typeof message.content === "string") return message.content
-  const parts = Array.isArray(message.content) ? message.content : []
-  return parts.map((part) => (part as { text?: string }).text ?? "").join("")
 }
 
 test("a legacy summaries table gains first_kept_seq without losing a row", () => {
@@ -156,35 +141,4 @@ test("epoch rollup keeps newest unmerged summaries under the size budget", () =>
   } finally {
     db.close()
   }
-})
-
-test("the four section template frames a free-form summary without losing it", () => {
-  assert.deepEqual([...COMPACTION_SUMMARY_SECTIONS], ["已完成", "决策与约束", "活跃分支与文件", "待办"])
-  assert.equal(
-    compactionSummaryTemplate(),
-    "## 已完成\n## 决策与约束\n## 活跃分支与文件\n## 待办",
-  )
-  const framed = structureCompactionSummary("THE FREE TEXT about ports and files")
-  assert.ok(framed.startsWith("## 已完成\n"), framed)
-  assert.match(framed, /THE FREE TEXT about ports and files/)
-  for (const section of COMPACTION_SUMMARY_SECTIONS) assert.match(framed, new RegExp(`## ${section}`, "u"))
-  assert.equal(structureCompactionSummary(framed), framed, "an already sectioned summary is left byte identical")
-  const sectioned = "## 决策与约束\n- keep the sdk window"
-  assert.equal(structureCompactionSummary(sectioned), sectioned)
-  assert.equal(structureCompactionSummary("   "), "")
-  assert.equal(structureCompactionSummary(""), "")
-})
-
-test("the templated summary is what the model replays after a compaction", () => {
-  const summary = structureCompactionSummary("PORT-7333 was agreed")
-  const events: SessionEvent[] = [
-    { seq: 1, ts: "2026-11-30T00:00:00.000Z", type: "compaction", data: { summary, firstKeptSeq: 2 } },
-    { seq: 2, ts: "2026-11-30T00:00:01.000Z", type: "user_message", data: { text: "next" } },
-  ] as unknown as SessionEvent[]
-  const head = textOf(buildHistory(events)[0]?.message)
-  assert.ok(head.startsWith(COMPACTION_SUMMARY_HEADER))
-  assert.match(head, /## 已完成/u)
-  assert.match(head, /PORT-7333 was agreed/u)
-  assert.match(head, /## 待办/u)
-  assert.equal(textOf(buildHistory(events)[0]?.message), head, "the replay is byte stable")
 })
