@@ -1,8 +1,16 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { createRequire } from "node:module"
-import type { DatabaseSync } from "node:sqlite"
+import { existsSync, readFileSync } from "node:fs"
 import { detectResumePoint, eventVersionOf, isSessionEvent, resolvePaths, storeFile } from "../engine/durable.ts"
 import type { ResumePoint, SessionEvent } from "../engine/durable.ts"
+import {
+  ReadOnlyStorePool,
+  openReadOnlyStore,
+  readSnapshotCompactionRow,
+  readSnapshotResumeRows,
+  readSnapshotSessionRow,
+  readSnapshotWindowRows,
+  type SqlDatabase,
+  type StoreRow,
+} from "../engine/log-store.ts"
 import { sessionChars } from "../memory/events.ts"
 import type { LogEvent } from "../memory/events.ts"
 import { windowInfo } from "../memory/window.ts"
@@ -11,17 +19,6 @@ import { timed } from "../shared/slow-op.ts"
 export const RESUME_TAIL = 50
 
 export const SNAPSHOT_BUSY_TIMEOUT_MS = 100
-
-const SESSION_ROW_SQL =
-  "SELECT created_at, updated_at, cwd, model, event_count, last_seq FROM sessions WHERE session_id = ?"
-
-const LAST_COMPACTION_SQL =
-  "SELECT seq, data_json FROM events WHERE session_id = ? AND type = 'compaction' ORDER BY seq DESC LIMIT 1"
-
-const WINDOW_SQL = "SELECT seq, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq"
-
-const RESUME_TAIL_SQL =
-  "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
 
 const FALLBACK_MODEL = "workbuddy/hy4-preview-ioa"
 
@@ -41,46 +38,8 @@ export interface AgentSnapshot {
   context: { windowStart: number; chars: number }
 }
 
-interface SessionRow {
-  created_at: unknown
-  updated_at: unknown
-  cwd: unknown
-  model: unknown
-  event_count: unknown
-  last_seq: unknown
-}
-
-interface EventRow {
-  id: unknown
-  seq: unknown
-  ts: unknown
-  type: unknown
-  v: unknown
-  data_json: unknown
-}
-
-interface SnapshotSqliteModule {
-  DatabaseSync?: new (path: string, options?: { readOnly?: boolean; timeout?: number }) => DatabaseSync
-}
-
-const require = createRequire(import.meta.url)
-let snapshotSqlite: SnapshotSqliteModule | undefined
-try {
-  snapshotSqlite = require("node:sqlite") as SnapshotSqliteModule
-} catch {
-
-  snapshotSqlite = undefined
-}
-
-export function openSnapshotDb(file: string): DatabaseSync | undefined {
-  const DatabaseSync = snapshotSqlite?.DatabaseSync
-  if (DatabaseSync === undefined) return undefined
-  if (!existsSync(file)) return undefined
-  try {
-    return new DatabaseSync(file, { readOnly: true, timeout: SNAPSHOT_BUSY_TIMEOUT_MS })
-  } catch {
-    return undefined
-  }
+export function openSnapshotDb(file: string): SqlDatabase | undefined {
+  return openReadOnlyStore(file, SNAPSHOT_BUSY_TIMEOUT_MS)
 }
 
 export function readAgentSnapshotAt(home: string | undefined, sessionId: string): AgentSnapshot | undefined {
@@ -93,86 +52,25 @@ export function readAgentSnapshotAt(home: string | undefined, sessionId: string)
   } finally {
     try {
       db.close()
-    } catch {
-
-    }
+    } catch {}
   }
 }
 
 export const SNAPSHOT_POOL_MAX = 4
 
-interface PooledHandle {
-  db: DatabaseSync
-  identity: string
-}
-
 export class SnapshotPool {
-  private readonly handles = new Map<string, PooledHandle>()
+  private readonly handles = new ReadOnlyStorePool(SNAPSHOT_POOL_MAX, SNAPSHOT_BUSY_TIMEOUT_MS)
 
-  open(file: string): DatabaseSync | undefined {
-    const identity = fileIdentity(file)
-    if (identity === undefined) {
-      this.evict(file)
-      return undefined
-    }
-    const cached = this.handles.get(file)
-    if (cached !== undefined && cached.identity === identity) {
-      this.handles.delete(file)
-      this.handles.set(file, cached)
-      return cached.db
-    }
-    if (cached !== undefined) {
-      this.evict(file)
-      try {
-        cached.db.close()
-      } catch {
-
-      }
-    }
-    const db = openSnapshotDb(file)
-    if (db === undefined) return undefined
-    while (this.handles.size >= SNAPSHOT_POOL_MAX) {
-      const oldest = this.handles.keys().next()
-      if (oldest.done === true) break
-      this.evict(oldest.value)
-    }
-    this.handles.set(file, { db, identity })
-    return db
+  open(file: string): SqlDatabase | undefined {
+    return this.handles.open(file)
   }
 
   close(): void {
-    for (const handle of [...this.handles.values()]) {
-      try {
-        handle.db.close()
-      } catch {
-        continue
-      }
-    }
-    this.handles.clear()
+    this.handles.close()
   }
 
   size(): number {
-    return this.handles.size
-  }
-
-  private evict(file: string): void {
-    const handle = this.handles.get(file)
-    if (handle === undefined) return
-    this.handles.delete(file)
-    try {
-      handle.db.close()
-    } catch {
-
-    }
-  }
-}
-
-function fileIdentity(file: string): string | undefined {
-  try {
-    const info = statSync(file)
-    return `${info.ino}:${info.size}:${Math.floor(info.mtimeMs)}`
-  } catch {
-    return undefined
+    return this.handles.size()
   }
 }
 
@@ -190,8 +88,8 @@ export function readAgentSnapshotWith(
   }
 }
 
-export function readAgentSnapshot(db: DatabaseSync, sessionId: string): AgentSnapshot | undefined {
-  const row = timed("snapshot.session", () => db.prepare(SESSION_ROW_SQL).get(sessionId) as SessionRow | undefined)
+export function readAgentSnapshot(db: SqlDatabase, sessionId: string): AgentSnapshot | undefined {
+  const row = timed("snapshot.session", () => readSnapshotSessionRow(db, sessionId))
   if (row === undefined) return undefined
   const windowStart = readWindowStart(db, sessionId)
   return {
@@ -209,21 +107,21 @@ export function readAgentSnapshot(db: DatabaseSync, sessionId: string): AgentSna
   }
 }
 
-function readWindowStart(db: DatabaseSync, sessionId: string): number {
-  const row = db.prepare(LAST_COMPACTION_SQL).get(sessionId) as EventRow | undefined
+function readWindowStart(db: SqlDatabase, sessionId: string): number {
+  const row = readSnapshotCompactionRow(db, sessionId)
   if (row === undefined) return 0
   const first = (parseData(row.data_json) as { firstKeptSeq?: unknown }).firstKeptSeq
   const parsed = typeof first === "number" && Number.isFinite(first) ? Math.trunc(first) : 0
   return Math.max(0, Math.min(parsed, Number(row.seq) + 1))
 }
 
-function readWindowEvents(db: DatabaseSync, sessionId: string, windowStart: number): LogEvent[] {
-  const rows = timed("snapshot.window", () => db.prepare(WINDOW_SQL).all(sessionId, windowStart) as unknown as EventRow[])
+function readWindowEvents(db: SqlDatabase, sessionId: string, windowStart: number): LogEvent[] {
+  const rows = timed("snapshot.window", () => readSnapshotWindowRows(db, sessionId, windowStart))
   return rows.map((row) => ({ seq: Number(row.seq), type: String(row.type), data: parseData(row.data_json) }))
 }
 
-function readResumePoint(db: DatabaseSync, sessionId: string): ResumePoint {
-  const rows = timed("snapshot.resume", () => db.prepare(RESUME_TAIL_SQL).all(sessionId, RESUME_TAIL) as unknown as EventRow[])
+function readResumePoint(db: SqlDatabase, sessionId: string): ResumePoint {
+  const rows = timed("snapshot.resume", () => readSnapshotResumeRows(db, sessionId, RESUME_TAIL))
   if (rows.length === 0) return { kind: "empty" }
   const answered = new Set<string>()
   let dangling: Extract<SessionEvent, { type: "tool_call" }> | undefined
@@ -248,7 +146,7 @@ function readResumePoint(db: DatabaseSync, sessionId: string): ResumePoint {
   return { kind: "clean" }
 }
 
-function toEvent(row: EventRow): SessionEvent {
+function toEvent(row: StoreRow): SessionEvent {
   return {
     id: String(row.id),
     seq: Number(row.seq),

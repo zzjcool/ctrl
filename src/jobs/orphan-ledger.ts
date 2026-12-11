@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
-import { DatabaseSync } from "node:sqlite"
-import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import { memoryDbPath } from "../memory/db.ts"
 import { containedStrict } from "../util/path.ts"
+import { readJobLedgerRows } from "./ledger-store.ts"
 import { isJobId } from "./store.ts"
 
 export const ORPHAN_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -44,32 +44,18 @@ export function classifyJobDir(id: string, ledgerStartMs: number | null): JobDir
 export function jobLedger(agentHome: string): JobLedger {
   const file = memoryDbPath(agentHome)
   if (!existsSync(file)) throw new Error(`no memory database at ${file}`)
-  const db = openJobsDb(file)
-  try {
-    const rows = ledgerRows(db)
-    const ids = new Set<string>()
-    let startMs: number | null = null
-    for (const raw of rows) {
-      const row = asRecord(raw)
-      const id = typeof row?.id === "string" ? row.id : ""
-      if (row === undefined || id === "") continue
-      ids.add(id)
-      const at = ledgerRowStartMs(row)
-      if (at === undefined) continue
-      if (startMs === null || at < startMs) startMs = at
-    }
-    return { ids, startMs }
-  } finally {
-    db.close()
+  const ids = new Set<string>()
+  let startMs: number | null = null
+  for (const raw of readJobLedgerRows(file)) {
+    const row = asRecord(raw)
+    const id = typeof row?.id === "string" ? row.id : ""
+    if (row === undefined || id === "") continue
+    ids.add(id)
+    const at = ledgerRowStartMs(row)
+    if (at === undefined) continue
+    if (startMs === null || at < startMs) startMs = at
   }
-}
-
-function ledgerRows(db: DatabaseSync): unknown[] {
-  try {
-    return db.prepare("SELECT id, started_at FROM jobs").all() as unknown[]
-  } catch {
-    return db.prepare("SELECT id FROM jobs").all() as unknown[]
-  }
+  return { ids, startMs }
 }
 
 function ledgerRowStartMs(row: Record<string, unknown>): number | undefined {
@@ -80,14 +66,6 @@ function ledgerRowStartMs(row: Record<string, unknown>): number | undefined {
   }
   const id = typeof row.id === "string" ? row.id : ""
   return jobIdStartMs(id)
-}
-
-function openJobsDb(file: string): DatabaseSync {
-  try {
-    return new DatabaseSync(file, { readOnly: true })
-  } catch {
-    return openMemoryDb(file)
-  }
 }
 
 export function idProblem(id: string): string | undefined {
