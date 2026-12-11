@@ -91,11 +91,18 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   let emitted = false
   const hooks: CtrlModelHooks = {
     onRequestStart: () => {
+      opts.onPhase?.("waiting")
       if (!emitted) return
       emitted = false
       opts.onDelta?.("", { reset: true })
     },
     onDelta: (text, info) => {
+      if (info?.reset === true) {
+        emitted = false
+        opts.onPhase?.("retrying")
+        opts.onDelta?.(text, info)
+        return
+      }
       if (text === "") return
       emitted = true
       opts.onPhase?.(info?.kind === "thinking" ? "thinking" : "writing")
@@ -114,6 +121,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     tools: opts.tools,
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
     toolContext: toolContextOf(opts, pendingWrites),
+    onTool: (name) => opts.onPhase?.("tool", name),
   })
 
   const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink))
