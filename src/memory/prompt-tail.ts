@@ -272,11 +272,6 @@ export function stripPromptTail(text: string): string {
   )
 }
 
-export function stripPromptTailTally(text: string): { text: string } & PromptTailTally {
-  const stripped = stripPromptTail(text)
-  if (stripped === text) return { text, stripped: 0, bytesRemoved: 0 }
-  return { text: stripped, stripped: 1, bytesRemoved: Buffer.byteLength(text.slice(stripped.length)) }
-}
 
 function countPromptTailLines(text: string): number {
   if (text === "") return 0

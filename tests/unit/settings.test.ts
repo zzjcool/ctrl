@@ -14,7 +14,7 @@ import {
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
-import { MAX_SEARCH_CHARS, REPLAY_TOOL_CHARS } from "../../src/settings/defaults.ts"
+import { MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
@@ -63,7 +63,6 @@ const EXPECTED_KEYS = [
   "schedulerTickMs",
   "maxSearchChars",
   "maxSearchQueries",
-  "replayToolChars",
   "wakeTailLines",
   "maxPendingAttempts",
   "pendingRetryMs",
@@ -378,7 +377,6 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
     assert.equal(byKey.get("jobsListLimit")?.fallback, DEFAULT_LIST_LIMIT)
     assert.equal(byKey.get("jobsListLimitMax")?.fallback, MAX_LIST_LIMIT)
-    assert.equal(byKey.get("replayToolChars")?.fallback, REPLAY_TOOL_CHARS)
     assert.equal(byKey.get("pendingRetryMs")?.restartRequired, true)
     assert.equal(byKey.get("schedulerTickMs")?.restartRequired, true)
     assert.equal(byKey.get("heartbeatTickMs")?.restartRequired, true)

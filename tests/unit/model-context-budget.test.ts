@@ -98,9 +98,9 @@ test("the model the turn builds carries the window the table declares", () => {
   assert.doesNotMatch(durableModel, /JSON\.stringify\(context\)/u, "the turn metric must not serialize the whole context")
 })
 
-test("the settings surface keeps its 40 keys", () => {
-  assert.equal(SETTING_SPECS.length, 40)
-  assert.equal(new Set(SETTING_KEYS).size, 40)
+test("the settings surface keeps its 39 keys", () => {
+  assert.equal(SETTING_SPECS.length, 39)
+  assert.equal(new Set(SETTING_KEYS).size, 39)
   for (const key of ["modelContextWindows", "compactionBudget", "contextWindow", "keepRecentTokens"]) {
     assert.equal(SETTING_SPECS.some((spec) => spec.key === key), false, `${key} is derived, not a new setting`)
   }

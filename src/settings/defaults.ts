@@ -1,6 +1,5 @@
 export const SDK_MAX_TOKENS = 8_192
 
-export const REPLAY_TOOL_CHARS = 2_000
 
 export const DEFAULT_DREAM_REASONING_EFFORT = "off"
 

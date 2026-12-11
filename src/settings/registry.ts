@@ -18,7 +18,6 @@ import {
   MAX_SEARCH_CHARS,
   MAX_SEARCH_QUERIES,
   PENDING_RETRY_MS,
-  REPLAY_TOOL_CHARS,
   SDK_MAX_TOKENS,
   WAKE_TAIL_LINES,
 } from "./defaults.ts"
@@ -557,20 +556,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "个",
     notes:
       "search_context 一次调用里最多接受几个查询词（queries 数组的长度上限），默认 4 个。调大：一次能并行检索更多说法、减少反复调用；调小：批量查询被砍掉，模型得多次调用同一个工具。最小值 1，不接受 0（至少得问一个问题）。",
-  },
-  {
-    key: "replayToolChars",
-    group: "tuning",
-    block: "memory",
-    tier: "advanced",
-    kind: "int",
-    min: 100,
-    max: 20_000,
-    fallback: () => REPLAY_TOOL_CHARS,
-    label: "历史回放工具输出上限",
-    unit: "字符",
-    notes:
-      "重建历史时单个工具结果保留多少字符，超出就掐掉中间、保留头尾并写明丢了多少，默认 2000 字符。调大：模型回看得到更多旧工具输出，但历史 prompt 更长、缓存前缀更差；调小：历史更省，但模型可能忘记之前查到的细节（完整输出仍在日志里）。0 不生效（最小值 100）。",
   },
   {
     key: "wakeTailLines",
