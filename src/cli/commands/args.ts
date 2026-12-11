@@ -8,7 +8,7 @@ export function word(raw: string, label: string): string {
   return trimmed
 }
 
-const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-status"]
+const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-login", "auth-status"]
 
 const TARGET_LABELS: Readonly<Record<string, string>> = {
   "focus-show": "a focus id",

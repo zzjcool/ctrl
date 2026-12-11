@@ -30,6 +30,7 @@ export type Mode =
   | "settings-get"
   | "settings-set"
   | "doctor"
+  | "auth-login"
   | "auth-status"
   | "help"
   | "version"

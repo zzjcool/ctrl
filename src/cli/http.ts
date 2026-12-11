@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { oneLine } from "../shared/strings.ts"
 
 export const DEFAULT_API_HOST = "127.0.0.1"
@@ -69,6 +69,18 @@ export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = h
     if (token !== undefined) return token
   }
   return undefined
+}
+
+export function authTokenFile(home: string = homedir()): string {
+  return join(home, TOKEN_DIR, TOKEN_FILENAMES[0])
+}
+
+export function writeAuthToken(token: string, home: string = homedir()): string {
+  const file = authTokenFile(home)
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, `${token}\n`, { mode: 0o600 })
+  chmodSync(file, 0o600)
+  return file
 }
 
 export function tokenOf(options: { token?: string | null; env?: NodeJS.ProcessEnv; home?: string }): string | undefined {
