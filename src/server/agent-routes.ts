@@ -112,45 +112,39 @@ interface CachedSession {
 
 const sessionCache = new Map<string, CachedSession>()
 
-function sessionKey(home: string, sessionId: string): string {
-  return `${home}\u0000${sessionId}`
+function dropCachedSession(entry: CachedSession | undefined): void {
+  if (entry === undefined) return
+  entry.session.close()
+  closeStore(resolvePaths(entry.home))
 }
 
 export function openSessionCached(home: string, sessionId: string): Session {
   if (!sessionCacheEnabled) return openSession(sessionId, { home })
   const paths = resolvePaths(home)
   if (!existsSync(paths.eventsFile(sessionId))) throw new Error(`Session not found: ${sessionId}`)
-  const key = sessionKey(home, sessionId)
+  const key = `${home}\u0000${sessionId}`
   const identity = storeIdentity(paths)
   const cached = sessionCache.get(key)
   if (cached !== undefined && cached.stamp === identity) return cached.session
   sessionCache.delete(key)
-  if (cached !== undefined) closeStore(paths)
+  dropCachedSession(cached)
   const session = openSession(sessionId, { home })
   while (sessionCache.size >= CACHED_SESSIONS_MAX) {
     const oldest = sessionCache.keys().next()
     if (oldest.done === true) break
     const evicted = sessionCache.get(oldest.value)
     sessionCache.delete(oldest.value)
-    if (evicted !== undefined) closeStore(resolvePaths(evicted.home))
+    dropCachedSession(evicted)
   }
   sessionCache.set(key, { home, session, stamp: storeIdentity(paths) })
   return session
 }
 
 export function resetAgentSessionCache(home?: string): void {
-  const closedHomes = new Set<string>()
   for (const [key, entry] of [...sessionCache.entries()]) {
     if (home !== undefined && entry.home !== home) continue
     sessionCache.delete(key)
-    if (!closedHomes.has(entry.home)) {
-      closedHomes.add(entry.home)
-      try {
-        closeStore(resolvePaths(entry.home))
-      } catch {
-        continue
-      }
-    }
+    dropCachedSession(entry)
   }
 }
 
