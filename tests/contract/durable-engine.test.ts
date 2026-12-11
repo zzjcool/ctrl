@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import type { AssistantMessage } from "@earendil-works/pi-ai"
 import type { EntryRecord } from "@earendil-works/pi-durable"
 import { existsSync } from "node:fs"
 import { createSession, isSessionEvent, resolvePaths } from "../../src/engine/durable.ts"
@@ -15,6 +16,7 @@ import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
+import { sdkUsage } from "../../src/engine/stream-usage.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import {
@@ -874,4 +876,41 @@ test("a compaction during a turn publishes the compacting phase once and clears 
   const after = phases.slice(phases.indexOf("compacting") + 1)
   assert.equal(after.includes("compacting"), false, "the phase is cleared once the compaction ends")
   assert.equal(after[0], "waiting", "the cleared phase is the one the turn was in before the compaction")
+})
+
+function assistantEntry(text: string, stopReason: AssistantMessage["stopReason"], timestamp: number): AssistantMessage {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    api: "ctrl",
+    provider: "ctrl",
+    model: "ctrl",
+    usage: sdkUsage({ promptTokens: 0, completionTokens: 0, totalTokens: 0 }),
+    stopReason,
+    timestamp,
+  }
+}
+
+test("a failed attempt in the store stays out of the next turn's request context", async () => {
+  const home = await newHome()
+  const seed = await openDurableHost({ home, llm: scriptedLlm([]).llm, model: "fake-model", contextWindow: 32_000, maxTokens: 1_024 })
+  try {
+    await seed.append([
+      { kind: "ctrl.user", model: [{ role: "user", content: "the earlier question", timestamp: 1 }], data: { text: "the earlier question" } },
+      { kind: "pi.assistant", model: [assistantEntry("a discarded half answer", "aborted", 2)] },
+      { kind: "pi.assistant", model: [assistantEntry("the kept answer", "stop", 3)] },
+      { kind: "pi.assistant", model: [assistantEntry("a deferred answer", "deferred", 4)] },
+    ])
+  } finally {
+    await seed.close()
+  }
+  const session = openLog(home)
+  const scripted = scriptedLlm([response("the answer")])
+
+  await turn(home, session, scripted, "the next question")
+
+  const asked = JSON.stringify(scripted.requests[0]?.messages ?? [])
+  assert.ok(asked.includes("the kept answer"), "an answered entry is in the context")
+  assert.equal(asked.includes("a discarded half answer"), false, "the aborted attempt is excluded")
+  assert.equal(asked.includes("a deferred answer"), false, "the deferred attempt is excluded")
 })
