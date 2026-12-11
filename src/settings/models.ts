@@ -48,25 +48,7 @@ export const MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   glm: 200_000,
 }
 
-export const COMPACTION_RESERVE_RATIO = 0.3
-
-export const COMPACTION_KEEP_RECENT_RATIO = 0.15
-
-export const COMPACTION_KEEP_RECENT_MIN = 8_000
-
-export const COMPACTION_KEEP_RECENT_MAX = 64_000
-
-const COMPACTION_RESERVE_MIN = 4_096
-
 const SHORT_MODEL_KEY = 2
-
-export interface CompactionBudget {
-  model: string
-  contextWindow: number
-  reserveTokens: number
-  keepRecentTokens: number
-  triggerTokens: number
-}
 
 export function contextWindowForModel(model: string | undefined): number {
   const name = (model ?? "").trim().toLowerCase()
@@ -84,37 +66,6 @@ function modelKeyMatches(name: string, key: string): boolean {
   if (key.length > SHORT_MODEL_KEY) return name.includes(key)
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
   return new RegExp(`(^|[-_/:. ])${escaped}([-_/:. ]|$)`, "u").test(name)
-}
-
-export function compactionBudgetFor(model: string | undefined, reserveOverride?: number): CompactionBudget {
-  const contextWindow = contextWindowForModel(model)
-  const keepRecentTokens = clampInteger(
-    Math.round(contextWindow * COMPACTION_KEEP_RECENT_RATIO),
-    COMPACTION_KEEP_RECENT_MIN,
-    COMPACTION_KEEP_RECENT_MAX,
-  )
-  const reserveTokens = reserveFor(contextWindow, reserveOverride, keepRecentTokens)
-  return {
-    model: (model ?? "").trim(),
-    contextWindow,
-    reserveTokens,
-    keepRecentTokens,
-    triggerTokens: Math.max(0, contextWindow - reserveTokens),
-  }
-}
-
-function reserveFor(contextWindow: number, reserveOverride: number | undefined, keepRecentTokens: number): number {
-  const ceiling = Math.max(1, contextWindow - keepRecentTokens - 1)
-  if (typeof reserveOverride === "number" && Number.isFinite(reserveOverride)) {
-    const requested = Math.trunc(reserveOverride)
-    if (requested >= COMPACTION_RESERVE_MIN && requested <= ceiling) return requested
-  }
-  return clampInteger(Math.round(contextWindow * COMPACTION_RESERVE_RATIO), COMPACTION_RESERVE_MIN, ceiling)
-}
-
-function clampInteger(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min
-  return Math.max(Math.min(Math.trunc(value), max), Math.min(min, max))
 }
 
 export function knownModels(env: NodeJS.ProcessEnv = process.env, root?: string): readonly string[] {
