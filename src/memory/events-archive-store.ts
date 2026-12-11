@@ -88,7 +88,7 @@ function openMemoryDbOwned(agentHome: string, readOnly = false): EventsDb | unde
   return openArchiveMemoryStore(agentHome, readOnly)
 }
 
-function readStoreSessions(store: EventsDb): StoreSession[] {
+export function readStoreSessions(store: EventsDb): StoreSession[] {
   try {
     return readEventSessionRows(store).map((row) => ({
       sessionId: String(row.id ?? ""),
