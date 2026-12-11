@@ -9,7 +9,7 @@ import type { AgentRunResult, DurableAgentRunOptions, LlmClient, LlmResponse, To
 import {
   EMPTY_RESPONSE_NOTE as DURABLE_EMPTY_NOTE,
   MAX_EMPTY_ATTEMPTS as DURABLE_EMPTY_ATTEMPTS,
-} from "../../src/engine/sdk-agent.ts"
+} from "../../src/engine/agent-types.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS, STOPPED_TOOL_OUTPUT, runMinimalAgent } from "../../src/engine/minimal.ts"
 import { buildTools } from "../../src/engine/tools.ts"
 import type { LlmCompleteRequest, LlmDeltaInfo, LlmMessage, MemoryEntry, RememberInput, SessionEvent } from "../../src/engine/types.ts"

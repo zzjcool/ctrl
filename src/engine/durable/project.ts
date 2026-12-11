@@ -12,7 +12,7 @@ import {
 } from "../log.ts"
 import type { EventDraft } from "../log.ts"
 import { errorMessage } from "../../shared/strings.ts"
-import type { CompactionRecord } from "../sdk-agent.ts"
+import type { CompactionRecord } from "../agent-types.ts"
 import type { PromptTailNote, SessionEvent, ToolCall } from "../types.ts"
 import { engineProjectionFile } from "./paths.ts"
 

@@ -10,7 +10,7 @@ import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { STOPPED_TOOL_OUTPUT, runMinimalAgent } from "../../src/engine/minimal.ts"
 import { PARALLEL_TOOL_LIMIT } from "../../src/engine/tool-slots.ts"
 import { buildTools } from "../../src/engine/tools.ts"
-import type { AgentRunResult, DurableAgentRunOptions } from "../../src/engine/sdk-agent.ts"
+import type { AgentRunResult, DurableAgentRunOptions } from "../../src/engine/agent-types.ts"
 import type {
   LlmClient,
   LlmCompleteRequest,

@@ -1,9 +1,9 @@
 import type { TurnPhase } from "../../shared/turn-phase.ts"
-import type { DurableAgentRunOptions } from "../sdk-agent.ts"
-import { EMPTY_RESPONSE_NOTE } from "../sdk-agent.ts"
+import type { DurableAgentRunOptions } from "../agent-types.ts"
+import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import type { createTurnMeter } from "../turn-usage.ts"
 import type { CtrlModelHooks } from "./model.ts"
-import type { LlmUsage } from "../sdk-agent.ts"
+import type { LlmUsage } from "../agent-types.ts"
 
 export interface PhaseTarget {
   onPhase?: (phase: TurnPhase, tool?: string) => void
