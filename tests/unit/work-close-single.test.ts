@@ -49,8 +49,11 @@ function declarations(css: string, selector: string): string {
 test("the work page binds back to the menu and its X to the sheet, leaving the rail's pair alone", () => {
   assert.doesNotMatch(workJs, /side-close|panel-backdrop/, "work.js never names the rail's X or its scrim")
   const wiring = between(workJs, "function ensureWired", "export function workOpen")
-  assert.match(wiring, /byId\("work-back"\)/, "the back entry is its own binding")
-  assert.match(wiring, /back\.addEventListener\("click", \(\) => closeWork\(\)\)/, "back closes the page to the menu and leaves the sheet open")
+  assert.match(wiring, /byId\(WORK_BACK_ID\)/, "the back entry is its own binding")
+  assert.match(wiring, /back\.addEventListener\("click", backOut\)/, "back runs the one ladder that leaves a detail before a page")
+  const back = between(workJs, "function backOut()", "\n}")
+  assert.match(back, /if \(closeDetail\(\)\) return/, "the first press leaves the detail")
+  assert.match(back, /closeWork\(\)/, "the second press closes the page to the menu and leaves the sheet open")
   assert.match(wiring, /byId\("work-close"\)/, "the X entry is its own binding")
   assert.match(wiring, /closeWork\(\)\s*panelCloser\(\)/, "the X closes the page and then the sheet through the wired closer")
   assert.match(workJs, /export function wireWork/, "the closer is injected, not imported from app.js")

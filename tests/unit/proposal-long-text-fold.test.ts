@@ -28,7 +28,7 @@ function settle(): Promise<void> {
 }
 
 function resetProposal(): void {
-  app.closeProposalDrawer()
+  app.closeProposalDetail()
   const state = store.state as Record<string, unknown>
   state.proposalDetail = null
   state.proposalDetailError = ""
@@ -43,7 +43,7 @@ function resetProposal(): void {
 async function paint(diff: string, tests: Record<string, unknown>, id: string): Promise<FakeElement> {
   resetProposal()
   respondWith(() => reply({ proposal: { id, task: "把长 diff 收进可展开的尾巴", branch: "deck", base: "main", status: "open", tests }, diff }))
-  app.openProposalDrawer(id)
+  app.openProposalDetail(id)
   await settle()
   return node("proposal-body")
 }

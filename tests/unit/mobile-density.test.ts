@@ -406,49 +406,31 @@ test("the mobile overlay keeps its own stacking levels", () => {
   )
 })
 
-test("the drawer close button reaches a 44px tap target on a phone without min-width", () => {
+test("the back button reaches a 44px tap target on a phone without min-width", () => {
   const block = mediaBlock("(max-width: 900px)")
-  const close = declarationsFor(".drawer-close", block.body)
+  const back = declarationsFor(".icon-btn", block.body)
 
-  assert.ok(close.length > 0, ".drawer-close is missing from the (max-width: 900px) block")
+  assert.ok(back.length > 0, ".icon-btn is missing from the (max-width: 900px) block")
   assert.equal(
-    firstPx(close, "min-width"),
+    firstPx(back, "min-width"),
     undefined,
-    "min-width makes the button claim flex width and squeezes the drawer title",
+    "min-width makes the button claim flex width and squeezes the page name",
   )
-  assert.equal(firstPx(close, "min-height"), undefined)
+  assert.equal(firstPx(back, "min-height"), undefined)
 
-  const width = firstPx(close, "width")
-  const height = firstPx(close, "height")
-  assert.ok(width !== undefined && width >= 44, `the mobile close target is ${width}px wide; fingers need at least 44px`)
-  assert.ok(height !== undefined && height >= 44, `the mobile close target is ${height}px tall; fingers need at least 44px`)
+  const width = firstPx(back, "width")
+  const height = firstPx(back, "height")
+  assert.ok(width !== undefined && width >= 44, `the mobile back target is ${width}px wide; fingers need at least 44px`)
+  assert.ok(height !== undefined && height >= 44, `the mobile back target is ${height}px tall; fingers need at least 44px`)
 })
 
-test("both drawer close buttons share the enlarged target class", () => {
-  for (const id of ["drawer-close", "proposal-close"]) {
-    assert.match(
-      html,
-      new RegExp(`<button class="drawer-close" id="${id}"`),
-      `#${id} no longer carries the .drawer-close class, so the mobile target would miss it`,
-    )
-  }
-})
-
-test("desktop drawers keep their compact close button", () => {
-  const close = baseDeclarationsFor(".drawer-close")
-  assert.ok(close.length > 0, ".drawer-close has no base rule")
-  assert.equal(
-    firstPx(close, "min-width"),
-    undefined,
-    `the base .drawer-close must not grow a min-width, got: ${close.join(" | ")}`,
-  )
-  assert.equal(
-    firstPx(close, "min-height"),
-    undefined,
-    `the base .drawer-close must not grow a min-height, got: ${close.join(" | ")}`,
-  )
-  assert.equal(firstPx(close, "width"), 32, `the base .drawer-close must stay a 32px target, got: ${close.join(" | ")}`)
-  assert.equal(firstPx(close, "height"), 32, `the base .drawer-close must stay a 32px target, got: ${close.join(" | ")}`)
+test("a detail view exits through the page's own back button, never a button of its own", () => {
+  assert.doesNotMatch(html, /class="drawer-close"/, "the overlays' close buttons left with the overlays")
+  assert.match(html, /<button class="icon-btn work-back" id="work-back"/, "the head's 返回 is the one exit a detail gets")
+  const close = baseDeclarationsFor(".icon-btn")
+  assert.ok(close.length > 0, ".icon-btn has no base rule")
+  assert.equal(firstPx(close, "width"), 40, `the base .icon-btn stays a 40px target, got: ${close.join(" | ")}`)
+  assert.equal(firstPx(close, "height"), 40, `the base .icon-btn stays a 40px target, got: ${close.join(" | ")}`)
   assert.ok(
     hasDeclaration(close, "padding", "0"),
     `the icon button pads nothing and lets the 24px frame hold the icon, got: ${close.join(" | ")}`,

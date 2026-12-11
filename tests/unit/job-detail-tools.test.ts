@@ -13,7 +13,7 @@ import {
 
 await loadApp()
 
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 const workersUrl = new URL("../../src/web/public/workers.js", import.meta.url).href
 const workers = (await import(workersUrl)) as Record<string, any>
@@ -39,7 +39,7 @@ async function settled(): Promise<void> {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
 }
@@ -47,15 +47,15 @@ function prepare(): void {
 async function openWithLog(log: string): Promise<FakeElement> {
   prepare()
   respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log, lines: log.split("\n").length }))
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
-  const box = element("job-drawer-tools")
-  assert.ok(box !== undefined, "index.html lost #job-drawer-tools")
+  const box = element("job-detail-tools")
+  assert.ok(box !== undefined, "index.html lost #job-detail-tools")
   return box as unknown as FakeElement
 }
 
 function callsOf(box: FakeElement): FakeElement[] {
-  return cellsOf(box).filter((cell) => cell.className === "job-drawer-tool")
+  return cellsOf(box).filter((cell) => cell.className === "job-detail-tool")
 }
 
 test("a worker row shows the server's last line, clipped to sixty characters", () => {
@@ -118,7 +118,7 @@ test("the drawer shows the newest twenty calls and counts the rest", async () =>
   assert.equal(rows.length, 20, "the section stops at twenty rows")
   assert.equal(flatText(rows[0] as FakeElement), "bash cmd-24", "the newest call leads")
   assert.equal(flatText(rows[19] as FakeElement), "bash cmd-5", "the twentieth row is still a call")
-  const more = cellsOf(box).find((cell) => cell.className === "job-drawer-tool-more")
+  const more = cellsOf(box).find((cell) => cell.className === "job-detail-tool-more")
   assert.ok(more !== undefined, "the rest is counted")
   assert.equal(more.textContent, "还有 5 次调用")
 })
@@ -130,15 +130,15 @@ test("a call with and a call without arguments are both read off the arrow", asy
   assert.equal(rows[0]?.title, "ls -la", "the whole argument text rides on the row")
   assert.equal(flatText(rows[1] as FakeElement), "read", "a bare call keeps its name and no argument")
   assert.equal(rows[1]?.title, "", "a bare call needs no title")
-  assert.equal(cellNamed(rows[0] as FakeElement, "job-drawer-tool-name")?.textContent, "bash")
-  assert.equal(cellNamed(rows[1] as FakeElement, "job-drawer-tool-name")?.textContent, "read")
+  assert.equal(cellNamed(rows[0] as FakeElement, "job-detail-tool-name")?.textContent, "bash")
+  assert.equal(cellNamed(rows[1] as FakeElement, "job-detail-tool-name")?.textContent, "read")
 })
 
 test("a long argument is clipped on screen and kept whole in the title", async () => {
   const args = "a".repeat(100)
   const box = await openWithLog(`→ bash: ${args}`)
   const row = callsOf(box)[0] as FakeElement
-  const shown = cellNamed(row, "job-drawer-tool-args")
+  const shown = cellNamed(row, "job-detail-tool-args")
   assert.ok(shown !== undefined, "the row carries its argument text")
   assert.equal(shown.textContent, `${"a".repeat(64)}…`, "the screen keeps sixty-four characters")
   assert.equal(row.title, args, "the title keeps every character")
@@ -149,14 +149,14 @@ test("opening a job clears the last head and hangs skeletons over meta and tools
   prepare()
   let release: (value: unknown) => void = () => {}
   respondWith(() => new Promise<unknown>((resolve) => { release = resolve }))
-  drawer.openJobDrawer("20261209T999999Z-zzzzzz")
-  assert.equal(element("job-drawer-title")?.textContent, "20261209T999999Z-zzzzzz", "the title is the new job, not the last one")
-  assert.equal(element("job-drawer-task")?.textContent, "")
-  assert.equal(element("job-drawer-badge")?.textContent, "")
-  assert.equal(element("job-drawer-lines")?.textContent, "日志")
-  const meta = element("job-drawer-meta") as unknown as FakeElement
+  drawer.openJobDetail("20261209T999999Z-zzzzzz")
+  assert.equal(element("work-name")?.textContent, "20261209T999999Z-zzzzzz", "the head names the new job, not the last one")
+  assert.equal(element("job-detail-task")?.textContent, "")
+  assert.equal(element("job-detail-badge")?.textContent, "")
+  assert.equal(element("job-detail-lines")?.textContent, "日志")
+  const meta = element("job-detail-meta") as unknown as FakeElement
   assert.ok(meta.querySelectorAll(".skeleton-line").length > 0, "the meta area carries a skeleton, not the last job's rows")
-  const tools = element("job-drawer-tools") as unknown as FakeElement
+  const tools = element("job-detail-tools") as unknown as FakeElement
   assert.equal(tools.hidden, false, "the tool section shows its skeleton while loading")
   assert.ok(tools.querySelectorAll(".skeleton-line").length > 0, "the tool area carries a skeleton too")
   release(reply({ job: { id: "20261209T999999Z-zzzzzz", state: "exited", startedAt: "2026-12-09T03:02:31Z" }, log: "done\n", lines: 1 }))

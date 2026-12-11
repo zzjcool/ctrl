@@ -221,7 +221,7 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
   }
   const state: Record<string, unknown> = {
     drawerOpen: false,
-    proposalDrawerOpen: false,
+    proposalDetailOpen: false,
     settings: [],
     settingsLoaded: false,
     settingsAdvanced: false,

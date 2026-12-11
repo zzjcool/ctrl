@@ -222,7 +222,7 @@ test("a manual change cannot be applied while the rest still can", () => {
   assert.match(manualTitle, /合并/)
   assert.match(titleOf({ status: "open", reason: "green" }, () => true), /^合并这条分支并重启服务$/)
 
-  const foot = sliceFrom("function syncProposalFoot() {", "function renderProposalDrawer()")
+  const foot = sliceFrom("function syncProposalFoot() {", "function renderProposalDetail()")
   assert.match(
     foot,
     /const canDiscard = Boolean\(proposal\) && proposal\.status === "open" && !busy && !restarting/,

@@ -240,113 +240,143 @@ test("a focus card says why it did not move today, and says nothing when it can 
   assert.equal(waiting.find((node) => node.className === "focus-why"), undefined, "the blocked line already explains it")
 })
 
-function drawerSandbox(): {
-  openJobDrawer: (id: string, returnTo?: { kind: string; id: string }) => void
-  backToFocus: () => void
-  els: Record<string, any>
-  calls: { panels: boolean[]; refreshes: number }
-} {
+interface DetailHost {
+  byId: Map<string, FakeEl>
+  opened: Array<{ page: string; title: string }>
+  jumped: string[]
+  page: () => string
+  openDetail: (name: string, title: string, onExit: unknown) => boolean
+  closeDetail: () => boolean
+  detailPage: () => string
+  openFocusRow: (id: string) => void
+}
+
+function detailHost(): DetailHost {
   const byId = new Map<string, FakeEl>()
   for (const id of [
-    "job-drawer",
-    "job-drawer-backdrop",
-    "job-drawer-close",
-    "job-drawer-title",
-    "job-drawer-badge",
-    "job-drawer-task",
-    "job-drawer-focus",
-    "job-drawer-meta",
-    "job-drawer-lines",
-    "job-drawer-hint",
-    "job-drawer-log", "job-drawer-tools",
+    "job-detail-badge",
+    "job-detail-task",
+    "job-detail-focus",
+    "job-detail-meta",
+    "job-detail-lines",
+    "job-detail-hint",
+    "job-detail-log",
+    "job-detail-tools",
+    "job-detail-continue",
+    "job-detail-continue-input",
+    "job-detail-continue-note",
+    "job-detail-continue-send",
+    "work-name",
   ]) {
     byId.set(id, new FakeEl("div"))
   }
-  const focusList = new FakeEl("ul")
-  const focusRow = new FakeEl("li")
-  focusRow.dataset.id = "foc-linked"
-  focusList.appendChild(focusRow)
+  const opened: Array<{ page: string; title: string }> = []
+  const jumped: string[] = []
+  let page = ""
+  let exit: unknown = null
+  const openDetail = (name: string, title: string, onExit: unknown): boolean => {
+    page = name
+    exit = onExit
+    opened.push({ page: name, title })
+    return true
+  }
+  const closeDetail = (): boolean => {
+    if (page === "") return false
+    page = ""
+    if (typeof exit === "function") (exit as () => void)()
+    exit = null
+    return true
+  }
+  return {
+    byId,
+    opened,
+    jumped,
+    page: () => page,
+    openDetail,
+    closeDetail,
+    detailPage: () => page,
+    openFocusRow: (id: string) => {
+      jumped.push(id)
+    },
+  }
+}
+
+function drawerSandbox(): {
+  openJobDetail: (id: string, returnTo?: { kind: string; id: string }) => void
+  backToFocus: () => void
+  els: Record<string, any>
+  calls: { opened: Array<{ page: string; title: string }>; page: () => string; jumped: string[] }
+} {
+  const host = detailHost()
   const document = {
     getElementById(id: string) {
-      return byId.get(id) ?? null
+      return host.byId.get(id) ?? null
     },
     createElement(tag: string) {
       return new FakeEl(tag)
     },
   }
-  const calls = { panels: [] as boolean[], refreshes: 0 }
-  const els = { focusList }
   const source = [
-    'let drawerJobId = ""',
-    "let drawerTimer = 0",
-    "let drawerReturn = null",
-    "let drawerOverlay = null",
+    'let detailJobId = ""',
+    "let detailTimer = 0",
+    "let detailReturn = null",
+    "let detailTail = \"\"",
+    "let detailLoadedChars = 0",
+    "let detailOlder = false",
+    "let detailEarlierButton = null",
     functionSource("el"),
     functionSource("skeletonLine"),
     functionSource("logSkeleton"), functionSource("skeletonBox"),
-    functionSource("drawerEls"),
-    functionSource("jobDrawerOverlay"),
-    functionSource("showDrawerFocus"),
-    functionSource("closeJobDrawer"),
-    functionSource("openJobDrawer"),
+    functionSource("detailEls"),
+    functionSource("clearDetailState"),
+    functionSource("isJobDetailOpen"),
+    functionSource("closeJobDetail"),
+    functionSource("showDetailFocus"),
+    functionSource("openJobDetail"),
     functionSource("backToFocus"),
-    "return { openJobDrawer, backToFocus }",
+    "return { openJobDetail, backToFocus }",
   ].join("\n\n")
-  const names = ["document", "window", "els", "refreshJobDrawer", "refreshFocus", "setPanelOpen", "createOverlay"]
+  const names = ["document", "window", "refreshJobDetail", "openDetail", "closeDetail", "detailPage", "openFocusRow"]
   const build = new Function(...names, source) as (
     document: unknown,
     window: unknown,
-    els: unknown,
-    refreshJobDrawer: () => void,
-    refreshFocus: () => void,
-    setPanelOpen: (open: boolean) => void,
-    createOverlay: unknown,
-  ) => { openJobDrawer: (id: string, returnTo?: { kind: string; id: string }) => void; backToFocus: () => void }
-  const args = [
-    document,
-    { clearTimeout() {}, setTimeout() {} },
-    els,
-    () => {
-      calls.refreshes += 1
-    },
-    () => {},
-    (open: boolean) => {
-      calls.panels.push(open)
-    },
-    createOverlay,
-  ]
+    refreshJobDetail: () => void,
+    openDetail: (name: string, title: string, onExit: unknown) => boolean,
+    closeDetail: () => boolean,
+    detailPage: () => string,
+    openFocusRow: (id: string) => void,
+  ) => { openJobDetail: (id: string, returnTo?: { kind: string; id: string }) => void; backToFocus: () => void }
+  const args = [document, { clearTimeout() {}, setTimeout() {} }, () => {}, host.openDetail, host.closeDetail, host.detailPage, host.openFocusRow]
   const built = build(...(args as [never, never, never, never, never, never, never]))
-  return { ...built, els: { ...els, byId, focusRow }, calls }
+  return {
+    ...built,
+    els: { byId: host.byId },
+    calls: { opened: host.opened, page: host.page, jumped: host.jumped },
+  }
 }
 
 test("opening a job from a focus card shows which focus it belongs to", () => {
   const sandbox = drawerSandbox()
-  const root = sandbox.els.byId.get("job-drawer") as FakeEl
-  const badge = sandbox.els.byId.get("job-drawer-focus") as FakeEl
-  root.hidden = true
-  sandbox.openJobDrawer(JOB_ID, { kind: "focus", id: "foc-linked" })
-  assert.equal(root.hidden, false)
+  const badge = sandbox.els.byId.get("job-detail-focus") as FakeEl
+  sandbox.openJobDetail(JOB_ID, { kind: "focus", id: "foc-linked" })
+  assert.equal(sandbox.calls.page(), "worker", "the job opens as the worker page's detail")
+  assert.deepEqual(sandbox.calls.opened, [{ page: "worker", title: JOB_ID }], "the head names the job")
   assert.equal(badge.hidden, false)
   assert.equal(badge.textContent, "属于 focus foc-linked")
-  assert.equal(sandbox.calls.refreshes, 1, "the drawer fetches the job detail")
 })
 
-test("the drawer's focus pill jumps back to the focus panel", () => {
+test("the focus pill leaves the job detail and jumps back to the focus row", () => {
   const sandbox = drawerSandbox()
-  const root = sandbox.els.byId.get("job-drawer") as FakeEl
-  root.hidden = true
-  sandbox.openJobDrawer(JOB_ID, { kind: "focus", id: "foc-linked" })
+  sandbox.openJobDetail(JOB_ID, { kind: "focus", id: "foc-linked" })
   sandbox.backToFocus()
-  assert.deepEqual(sandbox.calls.panels, [true], "the panel is opened, not toggled")
-  assert.equal(root.hidden, true, "the drawer closes on the way back")
-  assert.equal((sandbox.els.focusRow as FakeEl).scrolled, true, "the focus row is brought into view")
-  assert.equal((sandbox.els.focusRow as FakeEl).focused, true)
+  assert.deepEqual(sandbox.calls.jumped, ["foc-linked"], "the pill hands the id to the focus page")
+  assert.equal(sandbox.calls.page(), "", "the job detail closes on the way back")
 })
 
 test("a job opened without a focus return shows no focus pill", () => {
   const sandbox = drawerSandbox()
-  const badge = sandbox.els.byId.get("job-drawer-focus") as FakeEl
-  sandbox.openJobDrawer(JOB_ID)
+  const badge = sandbox.els.byId.get("job-detail-focus") as FakeEl
+  sandbox.openJobDetail(JOB_ID)
   assert.equal(badge.hidden, true)
   assert.equal(badge.textContent, "")
 })
@@ -354,12 +384,12 @@ test("a job opened without a focus return shows no focus pill", () => {
 test("the global job click delegation remembers the focus card that opened it", () => {
   assert.match(appJs, /const holder = target\.closest\("\[data-job-id\]"\)/)
   assert.match(appJs, /const focusRow = holder\.closest\("li\.focus-item"\)/)
-  assert.match(appJs, /openJobDrawer\(id, focusId \? \{ kind: "focus", id: focusId \} : undefined\)/)
+  assert.match(appJs, /openJobDetail\(id, focusId \? \{ kind: "focus", id: focusId \} : undefined\)/)
 })
 
-test("the drawer markup carries the focus pill the code fills in", () => {
-  assert.match(html, /id="job-drawer-focus"/)
-  assert.match(html, /class="job-drawer-focus"/)
+test("the detail markup carries the focus pill the code fills in", () => {
+  assert.match(html, /id="job-detail-focus"/)
+  assert.match(html, /class="job-detail-focus"/)
 })
 
 interface FocusPanel {

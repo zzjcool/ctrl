@@ -476,11 +476,16 @@ function activateSource(): string {
 
 function activateHarness(): { activate: (target: unknown) => void; opened: string[] } {
   const opened: string[] = []
-  const build = new Function("openFocusDrawer", "window", `return (${activateSource()})`) as (
+  const build = new Function("openFocusDetail", "openWork", "window", `return (${activateSource()})`) as (
     open: (id: string) => void,
+    work: (name: string) => boolean,
     win: { getSelection: () => null },
   ) => (target: unknown) => void
-  const activate = build((id: string) => opened.push(id), { getSelection: () => null })
+  const activate = build(
+    (id: string) => opened.push(id),
+    () => true,
+    { getSelection: () => null },
+  )
   return { activate, opened }
 }
 
@@ -488,7 +493,7 @@ function clickable(map: Record<string, unknown>): { closest: (selector: string) 
   return { closest: (selector: string) => map[selector] ?? null }
 }
 
-test("the answer block never opens the drawer of the focus it belongs to", () => {
+test("the answer block never opens the detail of the focus it belongs to", () => {
   assert.match(appModule, /if \(target\.closest\("\.focus-answer"\)\) return/, "activateFocus carries the guard")
   assert.match(appModule, /if \(event\.target\.closest\("\.focus-answer"\)\) return/, "the keydown path bails before it swallows Enter")
   assert.match(appModule, /for \(const list of \[els\.focusList, els\.focusWait\]\)/, "both lists delegate the same click and key handling")
@@ -498,5 +503,5 @@ test("the answer block never opens the drawer of the focus it belongs to", () =>
   activate(clickable({ "[data-job-id]": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
   assert.deepEqual(opened, [], "the job row guard still holds")
   activate(clickable({ "li.focus-item": { dataset: { id: "foc-q" } } }))
-  assert.deepEqual(opened, ["foc-q"], "a click on the row itself opens its detail drawer")
+  assert.deepEqual(opened, ["foc-q"], "a click on the row itself opens its detail view")
 })

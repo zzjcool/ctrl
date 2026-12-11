@@ -9,7 +9,7 @@ await loadApp()
 
 const jobsUrl = new URL("../../src/web/public/jobs.js", import.meta.url).href
 const jobs = (await import(jobsUrl)) as Record<string, any>
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 const historyUrl = new URL("../../src/web/public/job-history.js", import.meta.url).href
 const history = (await import(historyUrl)) as Record<string, any>
@@ -65,7 +65,7 @@ function toggle(): void {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
   respondWith(() => reply({ job: { id: EXITED_ID, state: "exited" }, log: "", lines: 0 }))
@@ -167,7 +167,7 @@ test("clicking an ended job row opens its drawer, without new click code", () =>
   const row = armRow(rows()[0])
   const prevented = fire(row)
   assert.equal(prevented, 1, "the app-wide delegation claims the row click")
-  assert.equal(drawer.isJobDrawerOpen(), true, "the row opens the job drawer")
+  assert.equal(drawer.isJobDetailOpen(), true, "the row opens the job drawer")
   assert.ok(
     requests.some((call) => String(call.path).includes(`/api/v1/jobs/${FAILED_ID}`)),
     "the drawer reads the job the row stands for",

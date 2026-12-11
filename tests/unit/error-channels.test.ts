@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
-const proposalDrawer = readFileSync(path.join(repoRoot, "src/web/public/proposal-drawer.js"), "utf8")
+const proposalDrawer = readFileSync(path.join(repoRoot, "src/web/public/proposal-detail.js"), "utf8")
 const proposalTimeline = readFileSync(path.join(repoRoot, "src/web/public/proposal-timeline.js"), "utf8")
 
 function tags(className: string): string[] {

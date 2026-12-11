@@ -4,7 +4,7 @@ import { ensureElement, loadApp, pendingTimers, reply, requests, resetRequests, 
 
 await loadApp()
 
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 
 const JOB_ID = "20261209T031500Z-page02"
@@ -16,11 +16,11 @@ function node(id: string): FakeElement {
 }
 
 function log(): FakeElement {
-  return node("job-drawer-log")
+  return node("job-detail-log")
 }
 
 function hint(): FakeElement {
-  return node("job-drawer-hint")
+  return node("job-detail-hint")
 }
 
 function earlier(): FakeElement[] {
@@ -47,7 +47,7 @@ function scrollable(inner: FakeElement): FakeElement {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
   scrollable(log())
@@ -66,7 +66,7 @@ function pagedReply(more: string, state = "exited"): (call: { path: string }) =>
 }
 
 async function openTail(): Promise<void> {
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
 }
 

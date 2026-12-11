@@ -16,7 +16,7 @@ const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, any>
 const workers = (await import(new URL("../../src/web/public/workers.js", import.meta.url).href)) as Record<string, any>
 const jobs = (await import(new URL("../../src/web/public/jobs.js", import.meta.url).href)) as Record<string, any>
-const proposalDrawer = (await import(new URL("../../src/web/public/proposal-drawer.js", import.meta.url).href)) as Record<string, any>
+const proposalDrawer = (await import(new URL("../../src/web/public/proposal-detail.js", import.meta.url).href)) as Record<string, any>
 const settings = (await import(new URL("../../src/web/public/settings.js", import.meta.url).href)) as Record<string, any>
 
 const state = store.state as Record<string, any>
@@ -136,7 +136,7 @@ test("the proposal task summary clamps to three lines in the stylesheet", () => 
 })
 
 function resetProposalDrawer(): void {
-  app.closeProposalDrawer()
+  app.closeProposalDetail()
   state.proposalDetail = null
   state.proposalDetailError = ""
   state.proposalDetailId = ""
@@ -157,7 +157,7 @@ test("a failed proposal detail read carries a retry that reloads the detail and 
     if (calls === 1) return reply({ error: "后端没接上" }, 500)
     return reply({ proposal: { id: "p-retry", task: "重试后读到的任务", branch: "deck", base: "main", status: "open", tests: {} }, diff: "diff\n" })
   })
-  app.openProposalDrawer("p-retry")
+  app.openProposalDetail("p-retry")
   await settle()
   const host = node("proposal-body")
   const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
@@ -178,7 +178,7 @@ test("a failed timeline read carries a retry that reloads the timeline and clear
     if (calls === 1) return reply({ error: "后端没接上" }, 500)
     return reply({ head: "aaaaaaaaaaaa", knownGood: "bbbbbbbbbbbb", knownGoodPrev: "cccccccccccc", entries: [{ sha: "dddddddddddd", subject: "重试后的检查点", checkpoint: true, at: "2026-12-08T10:00:00Z" }] })
   })
-  proposalDrawer.openTimelineDrawer()
+  proposalDrawer.openTimelineDetail()
   await settle()
   const host = node("proposal-timeline")
   const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
