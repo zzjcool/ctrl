@@ -1,6 +1,7 @@
 import {
   COMPACTION_RESERVE_TOKENS,
   DEFAULT_DREAM_REASONING_EFFORT,
+  DEFAULT_DURABLE_RESUME_TIMEOUT_MS,
   DEFAULT_ENGINE,
   DEFAULT_FOCUS_RESUME_MINUTES,
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
@@ -179,6 +180,13 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "投影带幂等键（durable 条目 id 作为 events 行的 id），同一批条目录两次只会写一次；投影挂了只在日志里记一条 error{fatal:false}，不会让这一轮直接失败。" +
       "durable 打不开（sqlite 不可用、agent home 不可写、会话 sink 不支持带 id 追加）时这一轮自动回落到 sdk，并在日志里写明回落原因，不静默。" +
       "这条只影响每轮对话；记忆、焦点、job、proposal 都仍然写在 ctrl 自己的库里，不进 durable 文档。改完下一轮就生效，不用重启。",
+  },
+  {
+    key: "durableResumeTimeoutMs", group: "core", block: "model", tier: "advanced", kind: "int",
+    min: 1_000, max: 600_000, fallback: () => DEFAULT_DURABLE_RESUME_TIMEOUT_MS, label: "durable 恢复等待上限", unit: "毫秒",
+    notes:
+      "durable 崩溃后重开时，进程要等上一轮没答完的输入跑完才接着干；这是那次等待的上限，单位毫秒，默认 120000（2 分钟）。" +
+      "调大：被 kill 的那一轮模型请求更可能在重开后自己跑完，不用重发、不重计额度；调小：重开更快回到可用，但慢模型那一轮会被判超时，以 error{fatal:true} 收场。等待期间再提交同一条问就是复用它，不重复发请求；超时只在日志里写一条 error，durable 存储本身不受影响。环境变量 CTRL_DURABLE_RESUME_MS 优先于本项（一次性排障用，不落库）；它只在 durable 引擎处理未答完的输入时读，改完下一轮就生效，不用重启。",
   },
   {
     key: "modelsUri",

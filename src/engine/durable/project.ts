@@ -8,6 +8,7 @@ import {
   makeToolCall,
   makeToolResult,
   makeUserMessage,
+  newId,
 } from "../log.ts"
 import type { EventDraft } from "../log.ts"
 import { errorMessage } from "../../shared/strings.ts"
@@ -19,16 +20,20 @@ export const PROJECTION_ID_PREFIX = "durable-"
 
 export const IMPORTED_SOURCE_KEY = "srcId"
 
-export const PROJECTION_VERSION = 1
+export const PROJECTION_VERSION = 2
 
 export interface ProjectionState {
   version: number
+  token: string
   durableSeq: number
   entrySeq: number
+  goodSeq: number
 }
 
 export interface ProjectionTarget {
   events(): SessionEvent[]
+  eventsFrom?: (from: number) => SessionEvent[]
+  lastSeq?: () => number
   append(event: EventDraft): SessionEvent
   appendError?: (input: { message: string; fatal: boolean }) => SessionEvent
 }
@@ -48,15 +53,22 @@ interface Drafted {
 }
 
 export function emptyProjectionState(): ProjectionState {
-  return { version: PROJECTION_VERSION, durableSeq: 0, entrySeq: -1 }
+  return { version: PROJECTION_VERSION, token: "", durableSeq: 0, entrySeq: -1, goodSeq: -1 }
 }
 
-export function projectedId(entryId: number): string {
-  return `${PROJECTION_ID_PREFIX}${entryId}`
+export function projectedId(entryId: number, token: string): string {
+  return token === "" ? `${PROJECTION_ID_PREFIX}${entryId}` : `${PROJECTION_ID_PREFIX}${token}-${entryId}`
 }
 
 export function isProjectedId(id: string): boolean {
   return id.startsWith(PROJECTION_ID_PREFIX)
+}
+
+export function projectedEntryId(id: string): number {
+  const rest = id.slice(PROJECTION_ID_PREFIX.length)
+  const dash = rest.indexOf("-")
+  const parsed = Number.parseInt(dash < 0 ? rest : rest.slice(dash + 1), 10)
+  return Number.isFinite(parsed) ? parsed : Number.NaN
 }
 
 export function readProjectionState(file: string): ProjectionState {
@@ -64,10 +76,16 @@ export function readProjectionState(file: string): ProjectionState {
     const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
     if (raw === null || typeof raw !== "object") return emptyProjectionState()
     const record = raw as Record<string, unknown>
+    const version = numberOr(record.version, 0)
+    if (version !== PROJECTION_VERSION) {
+      return { ...emptyProjectionState(), durableSeq: numberOr(record.durableSeq, 0) }
+    }
     return {
-      version: numberOr(record.version, PROJECTION_VERSION),
+      version,
+      token: stringOr(record.token, ""),
       durableSeq: numberOr(record.durableSeq, 0),
       entrySeq: numberOr(record.entrySeq, -1),
+      goodSeq: numberOr(record.goodSeq, -1),
     }
   } catch {
     return emptyProjectionState()
@@ -87,7 +105,15 @@ export function projectEntries(options: {
 }): ProjectionResult {
   const file = engineProjectionFile(options.home)
   const state: ProjectionState = { ...(options.state ?? readProjectionState(file)) }
-  const events = options.target.events()
+  if (state.token === "") {
+    state.token = newId(6)
+    writeProjectionState(file, state)
+  }
+  const logTail = options.target.lastSeq?.()
+  const stale = logTail !== undefined && state.goodSeq > logTail
+  if (stale) state.goodSeq = -1
+  const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined
+  const events = incremental ? (options.target.eventsFrom?.(state.goodSeq + 1) ?? []) : options.target.events()
   const known = new Set(events.map((event) => event.id))
   const seqOfEntry = projectedSeqs(events)
   const pending = [...options.entries]
@@ -99,9 +125,11 @@ export function projectEntries(options: {
   let blocked = false
   const compactions: CompactionRecord[] = []
   const errors: string[] = []
+  let lastGoodSeq = incremental ? state.goodSeq : (logTail ?? state.goodSeq)
   for (const entry of pending) {
+    const beforeSeq = state.entrySeq
     try {
-      const drafts = draftsOf(entry, seqOfEntry)
+      const drafts = draftsOf(entry, seqOfEntry, state.token)
       for (const item of drafts) {
         if (known.has(item.id)) {
           skipped += 1
@@ -114,8 +142,12 @@ export function projectEntries(options: {
         if (item.compaction !== undefined) compactions.push(item.compaction)
         state.entrySeq = event.seq
       }
-      if (!blocked) lastGood = entry.id
+      if (!blocked) {
+        lastGood = entry.id
+        lastGoodSeq = state.entrySeq > lastGoodSeq ? state.entrySeq : lastGoodSeq
+      }
     } catch (error) {
+      lastGoodSeq = lastGoodSeq < beforeSeq ? lastGoodSeq : beforeSeq
       blocked = true
       const detail = errorMessage(error)
       errors.push(`${entry.id}: ${detail}`)
@@ -123,6 +155,7 @@ export function projectEntries(options: {
     }
   }
   state.durableSeq = lastGood
+  state.goodSeq = lastGoodSeq
   writeProjectionState(file, state)
   return { state, appended, skipped, compactions, errors }
 }
@@ -131,16 +164,16 @@ function projectedSeqs(events: readonly SessionEvent[]): Map<number, number> {
   const map = new Map<number, number>()
   for (const event of events) {
     if (!isProjectedId(event.id)) continue
-    const id = Number.parseInt(event.id.slice(PROJECTION_ID_PREFIX.length), 10)
+    const id = projectedEntryId(event.id)
     if (!Number.isFinite(id)) continue
     map.set(id, event.seq)
   }
   return map
 }
 
-function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>): Drafted[] {
+function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>, token: string): Drafted[] {
   if (importedSource(entry) !== undefined) return []
-  const id = projectedId(entry.id)
+  const id = projectedId(entry.id, token)
   switch (entry.kind) {
     case "ctrl.user":
       return [{ id, event: makeUserMessage(userText(entry), userNote(entry)) }]
