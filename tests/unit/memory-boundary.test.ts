@@ -24,12 +24,7 @@ const MIGRATED = [
   "focus-progress.ts",
   "focus-archive.ts",
   "focus-lookup.ts",
-]
-
-const STILL_EXEMPT = [
-  "agent-memory.ts",
-  "ask.ts",
-  "checkpoints.ts",
+  "compaction.ts",
   "compaction-backoff.ts",
   "compaction-claim.ts",
   "compaction-exec.ts",
@@ -40,16 +35,18 @@ const STILL_EXEMPT = [
   "compaction-rollback.ts",
   "compaction-status.ts",
   "compaction-tools.ts",
-  "compaction.ts",
-  "events-archive-store.ts",
-  "index.ts",
+  "agent-memory.ts",
+  "ask.ts",
+  "tools.ts",
   "memory-op-history.ts",
-  "pending-edits.ts",
   "post-boot-failed.ts",
   "rollback-tool.ts",
   "self-heal.ts",
-  "tools.ts",
+  "checkpoints.ts",
+  "pending-edits.ts",
 ]
+
+const STILL_EXEMPT = ["events-archive-store.ts", "index.ts"]
 
 const STORE = "store-sqlite.ts"
 
@@ -61,24 +58,13 @@ const STORE_FILES = [
   "store-sops.ts",
   "store-summary.ts",
   "store-focus.ts",
+  "store-compaction.ts",
+  "store-selfedit.ts",
 ]
 
-const SQL_KEYWORDS = [
-  "SELECT ",
-  "INSERT INTO",
-  "INSERT OR",
-  "UPDATE ",
-  "DELETE FROM",
-  "PRAGMA ",
-  "CREATE TABLE",
-  "CREATE INDEX",
-  "CREATE UNIQUE",
-  "CREATE VIRTUAL",
-  "ALTER TABLE",
-  "DROP TABLE",
-  "DROP INDEX",
-  "SAVEPOINT ",
-]
+const DRIVER_CALL = /\bdb\s*\.\s*(prepare|exec)\s*\(/gu
+
+const SQL_STRING = /["'`]\s*(SELECT|INSERT|UPDATE|DELETE|PRAGMA|CREATE|ALTER|DROP|SAVEPOINT|RELEASE|BEGIN|COMMIT|ROLLBACK)\s/u
 
 function source(file: string): string {
   return readFileSync(path.join(memoryDir, file), "utf8")
@@ -122,16 +108,16 @@ test("the driver exemption list only shrinks", () => {
     [],
     "a migrated module must leave the exemption list in the same commit",
   )
-  assert.ok(STILL_EXEMPT.length <= 22, "the exemption list may only get shorter")
+  assert.ok(STILL_EXEMPT.length <= 2, "the exemption list may only get shorter")
 })
 
 test("every migrated module keeps its sql in the store", () => {
   const offenders: string[] = []
   for (const name of MIGRATED) {
     const text = source(name)
-    for (const keyword of SQL_KEYWORDS) {
-      if (text.includes(keyword)) offenders.push(`${name}: ${keyword.trim()}`)
-    }
+    if (DRIVER_CALL.test(text)) offenders.push(`${name}: driver call`)
+    DRIVER_CALL.lastIndex = 0
+    if (SQL_STRING.test(text)) offenders.push(`${name}: sql in a string`)
     const storeImports = importsOf(name).filter((spec) => /(^|\/)store-[a-z]+\.ts$/u.test(spec))
     if (storeImports.length === 0) offenders.push(`${name}: no store import`)
     if (importsOf(name).includes("node:sqlite")) offenders.push(`${name}: node:sqlite`)
@@ -194,6 +180,23 @@ test("the store exposes the sql the migrated modules used to keep", () => {
     "listSummaryRows",
     "readLatestSummaryRow",
     "readActiveSummaryHeadRow",
+    "listFocusRows",
+    "readFocusRow",
+    "insertFocusRow",
+    "updateFocusRow",
+    "ensureFocusEventsTable",
+    "ensureFocusArchiveShape",
+    "insertCompactionRunRow",
+    "updateCompactionRunRow",
+    "listMemoryOpHistoryRows",
+    "restoreMemorySnapshotRow",
+    "transitionMemoryRow",
+    "insertMemoryProposalRow",
+    "listMemoryProposalRows",
+    "upsertCheckpointRow",
+    "listCheckpointRows",
+    "insertPendingEditRow",
+    "listPendingEditRows",
   ]) {
     assert.ok(store.includes(`export function ${name}(`), `store must export ${name}`)
   }

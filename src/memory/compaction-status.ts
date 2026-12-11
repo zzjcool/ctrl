@@ -1,8 +1,15 @@
-import type { DatabaseSync } from "node:sqlite"
 import { compactionFailureCount, compactionNeedsAttention, compactionRetryAfter } from "./compaction-backoff.ts"
 import { compactionClaimStale, readCompactionClaim } from "./compaction-claim.ts"
 import { pendingProposalTargets } from "./compaction-guards.ts"
 import { isRecord } from "./events.ts"
+import {
+  countPendingMemoryProposalRows,
+  countRawMemoryRows,
+  readLatestCompactionRunRow,
+  readOldestRawMemoryRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
+import { readMemoryRow } from "./store-sqlite.ts"
 import { asInteger, asString } from "./values.ts"
 
 interface CompactionRunView {
@@ -35,33 +42,30 @@ interface CompactionWorkCounts {
   parked: number
 }
 
-export function rawMemoryCount(db: DatabaseSync): number {
-  const row = db.prepare("SELECT count(*) AS n FROM memories WHERE state = 'raw'").get()
-  return isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : 0
+export function rawMemoryCount(db: MemoryDb): number {
+  return Math.max(0, asInteger(countRawMemoryRows(db)) ?? 0)
 }
 
-export function compactionWorkCounts(db: DatabaseSync): CompactionWorkCounts {
+export function compactionWorkCounts(db: MemoryDb): CompactionWorkCounts {
   const raw = rawMemoryCount(db)
   const parkedIds = pendingProposalTargets(db)
   if (parkedIds.size === 0) return { batchable: raw, parked: 0 }
   let parked = 0
   for (const id of parkedIds) {
-    const row = db.prepare("SELECT state FROM memories WHERE id = ?").get(id)
+    const row = readMemoryRow(db, id)
     if (isRecord(row) && asString(row.state) === "raw") parked += 1
   }
   return { batchable: Math.max(0, raw - parked), parked }
 }
 
-export function compactionBacklogSince(db: DatabaseSync): Date | undefined {
-  const row = db.prepare("SELECT min(created_at) AS at FROM memories WHERE state = 'raw'").get()
+export function compactionBacklogSince(db: MemoryDb): Date | undefined {
+  const row = readOldestRawMemoryRow(db)
   const raw = isRecord(row) ? asString(row.at) : undefined
   return dateOf(raw)
 }
 
-export function latestCompactionRun(db: DatabaseSync): CompactionRunView | undefined {
-  const row = db
-    .prepare("SELECT * FROM compaction_runs ORDER BY COALESCE(ended_at, started_at) DESC, rowid DESC LIMIT 1")
-    .get()
+export function latestCompactionRun(db: MemoryDb): CompactionRunView | undefined {
+  const row = readLatestCompactionRunRow(db)
   if (!isRecord(row)) return undefined
   const runId = asString(row.id)
   if (runId === undefined || runId === "") return undefined
@@ -81,13 +85,13 @@ export function latestCompactionRun(db: DatabaseSync): CompactionRunView | undef
   }
 }
 
-export function compactionLastRunAt(db: DatabaseSync): Date | undefined {
+export function compactionLastRunAt(db: MemoryDb): Date | undefined {
   const last = latestCompactionRun(db)
   if (last === undefined) return undefined
   return dateOf(last.endedAt ?? undefined) ?? dateOf(last.startedAt)
 }
 
-export function compactionDispatchAt(db: DatabaseSync): Date | undefined {
+export function compactionDispatchAt(db: MemoryDb): Date | undefined {
   const lastAttempt = dateOf(latestCompactionRun(db)?.startedAt)
   const backlog = compactionBacklogSince(db)
   if (lastAttempt === undefined) return backlog
@@ -95,7 +99,7 @@ export function compactionDispatchAt(db: DatabaseSync): Date | undefined {
   return backlog.getTime() > lastAttempt.getTime() ? backlog : lastAttempt
 }
 
-export function readCompactionStatus(db: DatabaseSync, now: Date = new Date()): CompactionStatusView {
+export function readCompactionStatus(db: MemoryDb, now: Date = new Date()): CompactionStatusView {
   const claim = readCompactionClaim(db)
   const live = claim !== undefined && !compactionClaimStale(claim, now)
   const retryAfter = compactionRetryAfter(db)
@@ -110,10 +114,9 @@ export function readCompactionStatus(db: DatabaseSync, now: Date = new Date()): 
   }
 }
 
-export function pendingProposalCount(db: DatabaseSync): number | null {
+export function pendingProposalCount(db: MemoryDb): number | null {
   try {
-    const row = db.prepare("SELECT count(*) AS n FROM memory_proposals WHERE status = 'pending'").get()
-    return isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : null
+    return Math.max(0, asInteger(countPendingMemoryProposalRows(db)) ?? 0)
   } catch {
     return null
   }

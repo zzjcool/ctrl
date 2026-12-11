@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import { COMPACTION_RUN_HISTORY } from "./compaction.ts"
 import { MEMORY_OPS_LIMIT, memoryOpsTrimmed } from "./compaction-ops.ts"
 import {
@@ -13,6 +12,15 @@ import {
 } from "./compaction-reject.ts"
 import { isRecord } from "./events.ts"
 import { asInteger, asString, parseStringList } from "./values.ts"
+import {
+  countMemoryCharsByState,
+  countMemoryOpRowsByActor,
+  listCompactionRunMetricRows,
+  listRawMemoryCreatedRows,
+  listRejectedMemoryOpRows,
+  sumCompactionRunTotals,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 const METRIC_RUNS = 10
 
@@ -109,11 +117,7 @@ export interface CompactionMetricsView {
   window: MetricsWindow
 }
 
-const RUN_COLUMNS =
-  "id, started_at, ended_at, stopped, rounds, ops_accepted, ops_rejected, digested, hallucinated, " +
-  "chars_in, chars_out, tokens_in, tokens_out"
-
-export function readCompactionMetrics(db: DatabaseSync, now: Date = new Date()): CompactionMetricsView {
+export function readCompactionMetrics(db: MemoryDb, now: Date = new Date()): CompactionMetricsView {
   const raw = stateTotals(db, "raw")
   const live = stateTotals(db, "live")
   return {
@@ -127,14 +131,14 @@ export function readCompactionMetrics(db: DatabaseSync, now: Date = new Date()):
   }
 }
 
-function stateTotals(db: DatabaseSync, state: string): MemoryChars {
-  const row = db.prepare("SELECT count(*) AS n, COALESCE(sum(length(text)), 0) AS chars FROM memories WHERE state = ?").get(state)
+function stateTotals(db: MemoryDb, state: string): MemoryChars {
+  const row = countMemoryCharsByState(db, state)
   if (!isRecord(row)) return { count: 0, chars: 0 }
   return { count: Math.max(0, asInteger(row.n) ?? 0), chars: Math.max(0, asInteger(row.chars) ?? 0) }
 }
 
-function oldestRaw(db: DatabaseSync, now: Date): { oldestAt: string | null; oldestAgeMs: number | null } {
-  const rows = db.prepare("SELECT created_at FROM memories WHERE state = 'raw'").all() as unknown[]
+function oldestRaw(db: MemoryDb, now: Date): { oldestAt: string | null; oldestAgeMs: number | null } {
+  const rows = listRawMemoryCreatedRows(db) as unknown[]
   let oldestAt: string | null = null
   let oldest = Number.POSITIVE_INFINITY
   for (const row of rows) {
@@ -165,8 +169,8 @@ export function compactRatio(rawChars: number, liveChars: number): CompactionRat
   }
 }
 
-function rejectedCounts(db: DatabaseSync): RejectedCounts {
-  const rows = db.prepare("SELECT reject_code, targets, before FROM memory_ops WHERE accepted = 0").all() as unknown[]
+function rejectedCounts(db: MemoryDb): RejectedCounts {
+  const rows = listRejectedMemoryOpRows(db) as unknown[]
   const counts: RejectedCounts = {
     visibility: 0,
     anchors: 0,
@@ -215,8 +219,8 @@ function rejectCode(row: unknown): MemoryOpRejectCode {
   return isMemoryOpRejectCode(raw) ? raw : REJECT_OTHER
 }
 
-function rollbackCounts(db: DatabaseSync): RollbackCounts {
-  const rows = db.prepare("SELECT actor, count(*) AS n FROM memory_ops WHERE op = 'rollback' AND accepted = 1 GROUP BY actor").all() as unknown[]
+function rollbackCounts(db: MemoryDb): RollbackCounts {
+  const rows = countMemoryOpRowsByActor(db, "rollback") as unknown[]
   const counts: RollbackCounts = { total: 0, human: 0, agent: 0, other: 0 }
   for (const row of rows) {
     const count = isRecord(row) ? Math.max(0, asInteger(row.n) ?? 0) : 0
@@ -230,7 +234,7 @@ function rollbackCounts(db: DatabaseSync): RollbackCounts {
   return counts
 }
 
-function metricsWindow(db: DatabaseSync): MetricsWindow {
+function metricsWindow(db: MemoryDb): MetricsWindow {
   return {
     memoryOps: MEMORY_OPS_LIMIT,
     compactionRuns: COMPACTION_RUN_HISTORY,
@@ -238,10 +242,8 @@ function metricsWindow(db: DatabaseSync): MetricsWindow {
   }
 }
 
-function runHistory(db: DatabaseSync): CompactionMetricsView["runs"] {
-  const rows = db
-    .prepare(`SELECT ${RUN_COLUMNS} FROM compaction_runs ORDER BY COALESCE(ended_at, started_at) DESC, rowid DESC LIMIT ?`)
-    .all(METRIC_RUNS) as unknown[]
+function runHistory(db: MemoryDb): CompactionMetricsView["runs"] {
+  const rows = listCompactionRunMetricRows(db, METRIC_RUNS) as unknown[]
   const totals = runTotals(db)
   return {
     count: totals.runs,
@@ -250,16 +252,8 @@ function runHistory(db: DatabaseSync): CompactionMetricsView["runs"] {
   }
 }
 
-function runTotals(db: DatabaseSync): CompactionRunTotals {
-  const row = db
-    .prepare(
-      "SELECT count(*) AS runs, COALESCE(sum(rounds), 0) AS rounds, COALESCE(sum(ops_accepted), 0) AS ops_accepted, " +
-        "COALESCE(sum(ops_rejected), 0) AS ops_rejected, COALESCE(sum(digested), 0) AS digested, " +
-        "COALESCE(sum(hallucinated), 0) AS hallucinated, COALESCE(sum(chars_in), 0) AS chars_in, " +
-        "COALESCE(sum(chars_out), 0) AS chars_out, COALESCE(sum(tokens_in), 0) AS tokens_in, " +
-        "COALESCE(sum(tokens_out), 0) AS tokens_out FROM compaction_runs",
-    )
-    .get()
+function runTotals(db: MemoryDb): CompactionRunTotals {
+  const row = sumCompactionRunTotals(db)
   const source = isRecord(row) ? row : {}
   return {
     runs: Math.max(0, asInteger(source.runs) ?? 0),

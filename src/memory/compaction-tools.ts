@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import {
   anchorLosses,
@@ -39,6 +38,7 @@ import { PROFILE_MAX_BYTES, PROFILE_PATCH_MAX_CHARS, PROFILE_SECTIONS, PROFILE_S
 import { promoteToProfile, restoreProfileSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
 import { createRecallTool } from "./recall.ts"
 import { createSearchContextTool } from "./tools.ts"
+import type { MemoryDb } from "./store-compaction.ts"
 
 export const COMPACTION_KEEP_TOOL = "memory_keep"
 export const COMPACTION_MERGE_TOOL = "memory_merge"
@@ -69,7 +69,7 @@ export const COMPACTION_SEARCH_LIMIT = 20
 export const COMPACTION_ACTOR = "compactor"
 
 export interface CompactionToolsOptions {
-  db: DatabaseSync
+  db: MemoryDb
   index: MemoryIndex
   state: CompactionRunState
   home?: string
@@ -102,7 +102,7 @@ export interface PromotionNote {
 }
 
 interface ToolContext {
-  db: DatabaseSync
+  db: MemoryDb
   state: CompactionRunState
   now: Date
 }

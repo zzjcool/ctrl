@@ -1,6 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import {
+  listCheckpointRows,
+  listCheckpointRowsBySha,
+  listCheckpointShaRows,
+  upsertCheckpointRow,
+  type MemoryDb,
+} from "./store-selfedit.ts"
 
 export const KNOWN_GOOD_FILE = "known-good"
 
@@ -55,25 +61,20 @@ export function writeKnownGood(root: string, sha: string): { previous?: string }
   return previous !== undefined && previous !== next ? { previous } : {}
 }
 
-export function recordCheckpoint(db: DatabaseSync, input: CheckpointInput): void {
+export function recordCheckpoint(db: MemoryDb, input: CheckpointInput): void {
   const sha = input.sha.trim().toLowerCase()
   if (!isValidSha(sha)) return
-  db.prepare(
-    "INSERT INTO known_good_checkpoints(sha, recorded_at, source, subject, proposal_id) VALUES (?, ?, ?, ?, ?) " +
-      "ON CONFLICT(sha) DO UPDATE SET " +
-      "subject = COALESCE(known_good_checkpoints.subject, excluded.subject), " +
-      "proposal_id = COALESCE(known_good_checkpoints.proposal_id, excluded.proposal_id)",
-  ).run(
+  upsertCheckpointRow(db, {
     sha,
-    input.recordedAt ?? new Date().toISOString(),
-    input.source,
-    input.subject ?? null,
-    input.proposalId ?? null,
-  )
+    recordedAt: input.recordedAt ?? new Date().toISOString(),
+    source: input.source,
+    subject: input.subject ?? null,
+    proposalId: input.proposalId ?? null,
+  })
 }
 
 export function listCheckpoints(
-  db: DatabaseSync,
+  db: MemoryDb,
   opts: { limit?: number } = {},
 ): KnownGoodCheckpoint[] {
   const requested = opts.limit
@@ -81,12 +82,7 @@ export function listCheckpoints(
     requested === undefined || !Number.isFinite(requested) || requested <= 0
       ? DEFAULT_CHECKPOINT_LIMIT
       : Math.min(Math.floor(requested), 500)
-  const rows = db
-    .prepare(
-      "SELECT sha, recorded_at, source, subject, proposal_id FROM known_good_checkpoints " +
-        "ORDER BY recorded_at DESC, sha DESC LIMIT ?",
-    )
-    .all(limit) as Array<Record<string, unknown>>
+  const rows = listCheckpointRows(db, limit)
   const found: KnownGoodCheckpoint[] = []
   for (const row of rows) {
     const sha = text(row.sha)
@@ -104,8 +100,8 @@ export function listCheckpoints(
   return found
 }
 
-export function checkpointShas(db: DatabaseSync): Set<string> {
-  const rows = db.prepare("SELECT sha FROM known_good_checkpoints").all() as Array<Record<string, unknown>>
+export function checkpointShas(db: MemoryDb): Set<string> {
+  const rows = listCheckpointShaRows(db)
   const found = new Set<string>()
   for (const row of rows) {
     const sha = text(row.sha)
@@ -114,15 +110,10 @@ export function checkpointShas(db: DatabaseSync): Set<string> {
   return found
 }
 
-export function findCheckpoint(db: DatabaseSync, sha: string): KnownGoodCheckpoint | undefined {
+export function findCheckpoint(db: MemoryDb, sha: string): KnownGoodCheckpoint | undefined {
   const key = sha.trim().toLowerCase()
   if (key === "") return undefined
-  const rows = db
-    .prepare(
-      "SELECT sha, recorded_at, source, subject, proposal_id FROM known_good_checkpoints " +
-        "WHERE sha = ? OR (length(sha) >= 7 AND sha LIKE ? || '%') ORDER BY recorded_at DESC LIMIT 2",
-    )
-    .all(key, key) as Array<Record<string, unknown>>
+  const rows = listCheckpointRowsBySha(db, key) as Array<Record<string, unknown>>
   if (rows.length !== 1) return undefined
   const row = rows[0] as Record<string, unknown>
   const found = text(row.sha)

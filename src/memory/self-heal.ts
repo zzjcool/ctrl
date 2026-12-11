@@ -1,9 +1,12 @@
-import type { DatabaseSync } from "node:sqlite"
 import { MAX_FOCUS_TEXT, getFocus, transitionFocus } from "./focus.ts"
 import type { BlockedRef, FocusItem } from "./focus.ts"
 import { POST_BOOT_REASONS } from "./post-boot-failed.ts"
 import { failingTests, getProposal } from "./proposals.ts"
 import type { Proposal, ProposalReason } from "./proposals.ts"
+import {
+  listFocusIdRowsByParentProposal,
+  type MemoryDb,
+} from "./store-focus.ts"
 
 const SELF_HEAL_TITLE_CHARS = 40
 
@@ -39,7 +42,7 @@ export function isSelfHealableReason(reason: ProposalReason | null | undefined):
   return SELF_HEAL_REASONS.includes(reason)
 }
 
-export function proposalRetryDepth(db: DatabaseSync, proposalId: string): number {
+export function proposalRetryDepth(db: MemoryDb, proposalId: string): number {
   const visited = new Set<string>()
   let depth = 0
   let current = proposalId.trim()
@@ -55,12 +58,12 @@ export function proposalRetryDepth(db: DatabaseSync, proposalId: string): number
   return depth
 }
 
-export function retryTicketFocus(db: DatabaseSync, proposalId: string): FocusItem | undefined {
+export function retryTicketFocus(db: MemoryDb, proposalId: string): FocusItem | undefined {
   const id = proposalId.trim()
   if (id === "") return undefined
   let rows: unknown[]
   try {
-    rows = db.prepare("SELECT id FROM focus WHERE parent_proposal_id = ? ORDER BY updated_at ASC, id ASC").all(id)
+    rows = listFocusIdRowsByParentProposal(db, id)
   } catch {
     return undefined
   }
@@ -74,7 +77,7 @@ export function retryTicketFocus(db: DatabaseSync, proposalId: string): FocusIte
 }
 
 export function handleSelfHealOnFailure(
-  db: DatabaseSync,
+  db: MemoryDb,
   proposal: Proposal,
   detail?: string,
 ): SelfHealOutcome | undefined {
@@ -106,13 +109,13 @@ export function handleSelfHealOnFailure(
   return { action: "retry", proposalId: proposal.id, focusId: ticket.id, retry }
 }
 
-function owningFocusOf(db: DatabaseSync, proposal: Proposal): FocusItem | undefined {
+function owningFocusOf(db: MemoryDb, proposal: Proposal): FocusItem | undefined {
   const focusId = proposal.focusId?.trim() ?? ""
   if (focusId === "") return undefined
   return getFocus(db, focusId)
 }
 
-function parkExhausted(db: DatabaseSync, owning: FocusItem): void {
+function parkExhausted(db: MemoryDb, owning: FocusItem): void {
   const refs: BlockedRef[] = [...(owning.blockedBy ?? []), { kind: "user", note: SELF_HEAL_EXHAUSTED_NOTE }]
   transitionFocus(db, {
     id: owning.id,

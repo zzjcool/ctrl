@@ -1,10 +1,17 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { MemoryOpRejectCode } from "./compaction-reject.ts"
 import { readMeta, writeMeta } from "./db.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { getMemory, type MemoryRow } from "./memories.ts"
 import type { ProfileOpSnapshot } from "./profile-promote.ts"
 import { newPrefixedId } from "./values.ts"
+import {
+  countMemoryOpRows,
+  deleteMemoryOpRowsBeyond,
+  insertMemoryOpRecord,
+  readOldestMemoryOpIdRow,
+  rollbackSavepointTo,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 export const COMPACTION_OP_SAVEPOINT = "compaction_op"
 
@@ -90,7 +97,7 @@ function toSnapshot(row: MemoryRow): MemorySnapshot {
   }
 }
 
-export function snapshotMemories(db: DatabaseSync, ids: readonly string[]): MemorySnapshot[] {
+export function snapshotMemories(db: MemoryDb, ids: readonly string[]): MemorySnapshot[] {
   const out: MemorySnapshot[] = []
   for (const id of ids) {
     const row = getMemory(db, id)
@@ -99,26 +106,23 @@ export function snapshotMemories(db: DatabaseSync, ids: readonly string[]): Memo
   return out
 }
 
-export function auditMemoryOp(db: DatabaseSync, record: MemoryOpRecord): boolean {
+export function auditMemoryOp(db: MemoryDb, record: MemoryOpRecord): boolean {
   try {
-    db.prepare(
-      "INSERT INTO memory_ops(id, run_id, at, op, actor, targets, created_id, before, after, accepted, reject_reason, reject_code, proposal_id) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
-      record.id,
-      record.runId ?? null,
-      record.at,
-      record.op,
-      record.actor,
-      JSON.stringify(record.targets),
-      record.createdId ?? null,
-      JSON.stringify(record.before),
-      JSON.stringify(record.after),
-      record.accepted ? 1 : 0,
-      record.rejectReason ?? null,
-      record.rejectCode ?? null,
-      record.proposalId ?? null,
-    )
+    insertMemoryOpRecord(db, {
+      id: record.id,
+      runId: record.runId ?? null,
+      at: record.at,
+      op: record.op,
+      actor: record.actor,
+      targets: JSON.stringify(record.targets),
+      createdId: record.createdId ?? null,
+      before: JSON.stringify(record.before),
+      after: JSON.stringify(record.after),
+      accepted: record.accepted ? 1 : 0,
+      rejectReason: record.rejectReason ?? null,
+      rejectCode: record.rejectCode ?? null,
+      proposalId: record.proposalId ?? null,
+    })
     trimMemoryOps(db)
     return true
   } catch (error) {
@@ -127,7 +131,7 @@ export function auditMemoryOp(db: DatabaseSync, record: MemoryOpRecord): boolean
   }
 }
 
-export function memoryOpsTrimmed(db: DatabaseSync): number {
+export function memoryOpsTrimmed(db: MemoryDb): number {
   try {
     const raw = readMeta(db, META_MEMORY_OPS_TRIMMED)
     const count = raw === undefined ? 0 : Number(raw)
@@ -150,26 +154,22 @@ export function opIdStamp(id: string): number | undefined {
   return millis
 }
 
-export function memoryOpsOldestStamp(db: DatabaseSync): number | undefined {
-  const row = db.prepare("SELECT id FROM memory_ops ORDER BY rowid ASC LIMIT 1").get()
+export function memoryOpsOldestStamp(db: MemoryDb): number | undefined {
+  const row = readOldestMemoryOpIdRow(db)
   const id = isRecord(row) ? row.id : undefined
   return typeof id === "string" ? opIdStamp(id) : undefined
 }
 
-function trimMemoryOps(db: DatabaseSync): void {
-  const row = db.prepare("SELECT count(*) AS n FROM memory_ops").get()
-  const total = isRecord(row) ? Number(row.n ?? 0) : 0
+function trimMemoryOps(db: MemoryDb): void {
+  const total = Number(countMemoryOpRows(db) ?? 0)
   if (!Number.isFinite(total) || total <= MEMORY_OPS_LIMIT) return
-  const removed = db
-    .prepare("DELETE FROM memory_ops WHERE rowid NOT IN (SELECT rowid FROM memory_ops ORDER BY rowid DESC LIMIT ?)")
-    .run(MEMORY_OPS_LIMIT)
-  const gone = Number(removed.changes ?? 0)
+  const gone = deleteMemoryOpRowsBeyond(db, MEMORY_OPS_LIMIT)
   if (gone <= 0) return
   writeMeta(db, META_MEMORY_OPS_TRIMMED, String(memoryOpsTrimmed(db) + gone))
 }
 
 export function auditRejectedOp(
-  db: DatabaseSync,
+  db: MemoryDb,
   input: {
     runId?: string
     actor: string
@@ -197,10 +197,9 @@ export function auditRejectedOp(
   })
 }
 
-export function rollbackSavepoint(db: DatabaseSync, name: string): void {
+export function rollbackSavepoint(db: MemoryDb, name: string): void {
   try {
-    db.exec(`ROLLBACK TO ${name}`)
-    db.exec(`RELEASE ${name}`)
+    rollbackSavepointTo(db, name)
   } catch (error) {
     process.stderr.write(`ctrl: savepoint ${name} rollback failed: ${errorMessage(error)}\n`)
   }

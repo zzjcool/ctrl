@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import { rmSync } from "node:fs"
 import {
   MEMORY_OPS_LIMIT,
@@ -18,6 +17,18 @@ import { HUMAN_ACTOR } from "./compaction-proposals.ts"
 import { isProfileOpSnapshot, restoreProfileSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
 import { profilePath, readProfile } from "./profile.ts"
 import { asString, newPrefixedId, parseStringList } from "./values.ts"
+import {
+  beginSavepoint,
+  deleteMemoryEdgeRowsBetween,
+  listAcceptedMemoryOpRows,
+  listMemoryOpTargetRowsByOp,
+  readActiveMemoryIdByHashExcept,
+  releaseSavepoint,
+  resetMemoryProposalRow,
+  restoreMemorySnapshotRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
+import { deleteMemoryEdgeRowsFor, deleteMemoryRow, readMemoryRow } from "./store-sqlite.ts"
 
 export const ROLLBACK_OP = "rollback"
 
@@ -84,34 +95,26 @@ interface ProfilePlanState {
   loaded: boolean
 }
 
-function listCompactionOps(db: DatabaseSync, ref: RollbackRef): CompactionOpRow[] {
-  const where: string[] = ["accepted = 1", "op <> ?"]
-  const values: string[] = [ROLLBACK_OP]
-  if (ref.opId !== undefined) {
-    where.push("id = ?")
-    values.push(ref.opId)
-  }
-  if (ref.runId !== undefined) {
-    where.push("run_id = ?")
-    values.push(ref.runId)
-  }
-  const rows = db
-    .prepare(`SELECT * FROM memory_ops WHERE ${where.join(" AND ")} ORDER BY rowid DESC`)
-    .all(...values) as unknown[]
+function listCompactionOps(db: MemoryDb, ref: RollbackRef): CompactionOpRow[] {
+  const rows = listAcceptedMemoryOpRows(db, {
+    excludeOp: ROLLBACK_OP,
+    ...(ref.opId === undefined ? {} : { opId: ref.opId }),
+    ...(ref.runId === undefined ? {} : { runId: ref.runId }),
+  }) as unknown[]
   const done = rolledBackOpIds(db)
   return rows.map((row) => mapOpRow(row)).filter((op) => !done.has(op.id))
 }
 
-function rolledBackOpIds(db: DatabaseSync): Set<string> {
+function rolledBackOpIds(db: MemoryDb): Set<string> {
   const ids = new Set<string>()
-  const rows = db.prepare("SELECT targets FROM memory_ops WHERE op = ? AND accepted = 1").all(ROLLBACK_OP) as unknown[]
+  const rows = listMemoryOpTargetRowsByOp(db, ROLLBACK_OP) as unknown[]
   for (const row of rows) {
     for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) ids.add(id)
   }
   return ids
 }
 
-export function rollbackCompactionOps(db: DatabaseSync, ref: RollbackRef): RollbackSummary {
+export function rollbackCompactionOps(db: MemoryDb, ref: RollbackRef): RollbackSummary {
   const now = ref.now ?? new Date()
   const actor = ref.actor ?? AGENT_ACTOR
   if (ref.opId === undefined && ref.runId === undefined) return emptySummary("rollback needs a runId or an opId")
@@ -177,7 +180,7 @@ interface ReplayOutcome {
 }
 
 function replayOps(
-  db: DatabaseSync,
+  db: MemoryDb,
   ops: readonly CompactionOpRow[],
   ref: RollbackRef,
   summary: RollbackSummary,
@@ -186,7 +189,7 @@ function replayOps(
   const applied: CompactionOpRow[] = []
   const plans: ProfilePlan[] = []
   const planState: ProfilePlanState = { home: ref.agentHome, text: undefined, loaded: false }
-  db.exec(`SAVEPOINT ${ROLLBACK_SAVEPOINT}`)
+  beginSavepoint(db, ROLLBACK_SAVEPOINT)
   try {
     for (const op of ops) {
       if (op.parseError !== undefined) {
@@ -210,7 +213,7 @@ function replayOps(
       applied.push(op)
       resetProposal(db, op, summary, now)
     }
-    db.exec(`RELEASE ${ROLLBACK_SAVEPOINT}`)
+    releaseSavepoint(db, ROLLBACK_SAVEPOINT)
     return { applied, plans }
   } catch (error) {
     rollbackSavepoint(db, ROLLBACK_SAVEPOINT)
@@ -218,7 +221,7 @@ function replayOps(
   }
 }
 
-function noMatchReason(db: DatabaseSync, ref: RollbackRef): string {
+function noMatchReason(db: MemoryDb, ref: RollbackRef): string {
   const trimmed = memoryOpsTrimmed(db)
   if (trimmed === 0) return "no accepted op matches that runId or opId"
   if (ref.opId !== undefined) {
@@ -234,7 +237,7 @@ function noMatchReason(db: DatabaseSync, ref: RollbackRef): string {
   )
 }
 
-function trimmedAway(db: DatabaseSync, opId: string): boolean {
+function trimmedAway(db: MemoryDb, opId: string): boolean {
   const oldest = memoryOpsOldestStamp(db)
   const stamp = opIdStamp(opId)
   if (oldest === undefined || stamp === undefined) return false
@@ -315,7 +318,7 @@ function applyProfilePlans(plans: readonly ProfilePlan[], summary: RollbackSumma
 }
 
 function auditRollback(
-  db: DatabaseSync,
+  db: MemoryDb,
   ref: RollbackRef,
   actor: string,
   now: Date,
@@ -362,17 +365,14 @@ function profileAuditEntries(agentHome: string | undefined): ProfileOpSnapshot[]
   ]
 }
 
-function resetProposal(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
+function resetProposal(db: MemoryDb, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
   const proposalId = op.proposalId
   if (proposalId === undefined || proposalId === "") return
-  db.prepare("UPDATE memory_proposals SET status = 'pending', decided_at = NULL, note = ? WHERE id = ?").run(
-    `rolled back at ${now.toISOString()}`,
-    proposalId,
-  )
+  resetMemoryProposalRow(db, proposalId, `rolled back at ${now.toISOString()}`)
   summary.proposalsReset.push(proposalId)
 }
 
-function restoreSnapshots(db: DatabaseSync, op: CompactionOpRow, summary: RollbackSummary, now: Date): number {
+function restoreSnapshots(db: MemoryDb, op: CompactionOpRow, summary: RollbackSummary, now: Date): number {
   const expected = memorySnapshotsOf([op], "after")
   let restored = 0
   for (const snapshot of memorySnapshotsOf([op], "before")) {
@@ -423,8 +423,8 @@ interface CurrentRow {
   updated_at: string
 }
 
-function currentRow(db: DatabaseSync, id: string): CurrentRow | undefined {
-  const row = db.prepare("SELECT * FROM memories WHERE id = ?").get(id)
+function currentRow(db: MemoryDb, id: string): CurrentRow | undefined {
+  const row = readMemoryRow(db, id)
   if (!isRecord(row)) return undefined
   const state = asString(row.state) ?? ""
   return {
@@ -444,38 +444,32 @@ interface ApplySnapshotInput {
   now: Date
 }
 
-function applySnapshot(db: DatabaseSync, input: ApplySnapshotInput): boolean {
+function applySnapshot(db: MemoryDb, input: ApplySnapshotInput): boolean {
   const { snapshot, current } = input
   const reason =
     input.intoId === snapshot.into_id && input.state === snapshot.state
       ? { op: ROLLBACK_OP, evidence: [snapshot.id], note: "restored from a memory_ops before snapshot" }
       : { op: ROLLBACK_OP, evidence: [String(input.intoId)], note: `hash held by ${String(input.intoId)}` }
-  const result = db
-    .prepare(
-      "UPDATE memories SET state = ?, into_id = ?, reason = ?, text = ?, tags = ?, importance = ?, kind = ?, pinned = ?, " +
-        "access_count = ?, last_recalled_at = ?, source_from = ?, source_to = ?, normalized_hash = ?, updated_at = ? " +
-        "WHERE id = ? AND state = ? AND updated_at = ?",
-    )
-    .run(
-      input.state,
-      input.intoId,
-      JSON.stringify(reason),
-      snapshot.text,
-      JSON.stringify(snapshot.tags),
-      snapshot.importance,
-      snapshot.kind,
-      snapshot.pinned ? 1 : 0,
-      snapshot.access_count,
-      snapshot.last_recalled_at,
-      snapshot.source_from,
-      snapshot.source_to,
-      memoryHash(snapshot.text),
-      input.now.toISOString(),
-      snapshot.id,
-      current.state,
-      current.updated_at,
-    )
-  if (Number(result.changes) !== 1) return false
+  const changed = restoreMemorySnapshotRow(db, {
+    id: snapshot.id,
+    fromState: current.state,
+    fromStamp: current.updated_at,
+    state: input.state,
+    intoId: input.intoId,
+    reason: JSON.stringify(reason),
+    text: snapshot.text,
+    tags: JSON.stringify(snapshot.tags),
+    importance: snapshot.importance,
+    kind: snapshot.kind,
+    pinned: snapshot.pinned,
+    accessCount: snapshot.access_count,
+    lastRecalledAt: snapshot.last_recalled_at,
+    sourceFrom: snapshot.source_from,
+    sourceTo: snapshot.source_to,
+    hash: memoryHash(snapshot.text),
+    stamp: input.now.toISOString(),
+  })
+  if (changed !== 1) return false
   if (!ACTIVE_STATES.includes(input.state)) {
     unindexMemory(db, snapshot.id)
     return true
@@ -485,37 +479,32 @@ function applySnapshot(db: DatabaseSync, input: ApplySnapshotInput): boolean {
   return true
 }
 
-function activeHashHolder(db: DatabaseSync, snapshot: MemorySnapshot): string | undefined {
+function activeHashHolder(db: MemoryDb, snapshot: MemorySnapshot): string | undefined {
   const hash = memoryHash(snapshot.text)
   if (hash === "") return undefined
-  const row = db
-    .prepare("SELECT id FROM memories WHERE normalized_hash = ? AND state IN ('raw', 'live') AND id <> ? LIMIT 1")
-    .get(hash, snapshot.id)
+  const row = readActiveMemoryIdByHashExcept(db, hash, snapshot.id)
   const id = asString(isRecord(row) ? row.id : undefined)
   return id === undefined || id === "" ? undefined : id
 }
 
-function removeCreatedRow(db: DatabaseSync, op: CompactionOpRow): string[] {
+function removeCreatedRow(db: MemoryDb, op: CompactionOpRow): string[] {
   const createdId = op.createdId
   if (createdId === undefined || createdId === "") return []
   if (memorySnapshotsOf([op], "before").some((entry) => entry.id === createdId)) return []
-  const existing = db.prepare("SELECT 1 AS n FROM memories WHERE id = ?").get(createdId)
+  const existing = readMemoryRow(db, createdId)
   if (existing === undefined) return []
   unindexMemory(db, createdId)
-  db.prepare("DELETE FROM memories WHERE id = ?").run(createdId)
-  db.prepare("DELETE FROM memory_edges WHERE from_id = ? OR to_id = ?").run(createdId, createdId)
+  deleteMemoryRow(db, createdId)
+  deleteMemoryEdgeRowsFor(db, createdId)
   return [createdId]
 }
 
-function removeOpEdges(db: DatabaseSync, op: CompactionOpRow): number {
+function removeOpEdges(db: MemoryDb, op: CompactionOpRow): number {
   if (op.op !== "edge") return 0
   const from = op.targets[0] ?? ""
   const to = op.targets[1] ?? ""
   if (from === "" || to === "") return 0
-  const result = db
-    .prepare("DELETE FROM memory_edges WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)")
-    .run(from, to, to, from)
-  return Number(result.changes ?? 0)
+  return deleteMemoryEdgeRowsBetween(db, from, to)
 }
 
 function emptySummary(reason?: string): RollbackSummary {

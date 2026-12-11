@@ -1,6 +1,9 @@
 import { FOCUS_CONDITIONS_DDL } from "../kernel/ask/conditions.ts"
 import { QUESTIONS_DDL } from "../kernel/ask/questions.ts"
-import { ensureMemoryColumn, type MemoryDb, type MemoryRowData } from "./store-sqlite.ts"
+import { ensureMemoryColumn } from "./store-sqlite.ts"
+import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+
+export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
 export interface QuestionInsert {
   id: string
@@ -282,4 +285,14 @@ export function listFocusIdsByEvidenceLike(db: MemoryDb, like: string): string[]
     if (typeof row.id === "string") ids.push(row.id)
   }
   return ids
+}
+
+export function listAppliedProposalCommitRows(db: MemoryDb, sha: string, limit: number): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT id, merged_commit FROM proposals WHERE status = 'applied' AND (" +
+        "merged_commit = ? OR (length(merged_commit) >= 7 AND ? LIKE merged_commit || '%') OR merged_commit LIKE ? || '%'" +
+        ") ORDER BY applied_at DESC, created_at DESC, id DESC LIMIT ?",
+    )
+    .all(sha, sha, sha, limit)
 }

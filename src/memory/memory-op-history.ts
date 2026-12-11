@@ -1,8 +1,11 @@
-import type { DatabaseSync } from "node:sqlite"
 import { MEMORY_OPS_LIMIT, memoryOpsOldestStamp, memoryOpsTrimmed, opIdStamp } from "./compaction-ops.ts"
 import { ROLLBACK_OP } from "./compaction-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
+import {
+  listMemoryOpHistoryRows,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 export const MEMORY_OP_HISTORY_LIMIT = 20
 
@@ -49,7 +52,7 @@ interface OpRecord {
   rejectReason: string | null
 }
 
-export function listMemoryOpsForTarget(db: DatabaseSync, memoryId: string, limit: number = MEMORY_OP_HISTORY_LIMIT): MemoryOpView[] {
+export function listMemoryOpsForTarget(db: MemoryDb, memoryId: string, limit: number = MEMORY_OP_HISTORY_LIMIT): MemoryOpView[] {
   const marks = rollbackMarks(db)
   const views: MemoryOpView[] = []
   for (const record of opRecords(db)) {
@@ -73,7 +76,7 @@ export function listMemoryOpsForTarget(db: DatabaseSync, memoryId: string, limit
   return views
 }
 
-export function readOpRollbackState(db: DatabaseSync, opId: string): OpRollbackState {
+export function readOpRollbackState(db: MemoryDb, opId: string): OpRollbackState {
   const record = opRecords(db).find((entry) => entry.id === opId)
   if (record === undefined) return { found: false, reason: missingOpReason(db, opId) }
   return {
@@ -89,7 +92,7 @@ export function readOpRollbackState(db: DatabaseSync, opId: string): OpRollbackS
   }
 }
 
-function missingOpReason(db: DatabaseSync, opId: string): string {
+function missingOpReason(db: MemoryDb, opId: string): string {
   const trimmed = memoryOpsTrimmed(db)
   const oldest = memoryOpsOldestStamp(db)
   const stamp = opIdStamp(opId)
@@ -101,7 +104,7 @@ function missingOpReason(db: DatabaseSync, opId: string): string {
   )
 }
 
-export function rollbackMarks(db: DatabaseSync): Map<string, string> {
+export function rollbackMarks(db: MemoryDb): Map<string, string> {
   const marks = new Map<string, string>()
   for (const record of opRecords(db)) {
     if (record.op !== ROLLBACK_OP || !record.accepted) continue
@@ -110,10 +113,8 @@ export function rollbackMarks(db: DatabaseSync): Map<string, string> {
   return marks
 }
 
-function opRecords(db: DatabaseSync): OpRecord[] {
-  const rows = db
-    .prepare("SELECT id, run_id, at, op, actor, targets, created_id, accepted, reject_reason FROM memory_ops ORDER BY rowid DESC")
-    .all() as unknown[]
+function opRecords(db: MemoryDb): OpRecord[] {
+  const rows = listMemoryOpHistoryRows(db) as unknown[]
   const records: OpRecord[] = []
   for (const row of rows) {
     if (!isRecord(row)) continue

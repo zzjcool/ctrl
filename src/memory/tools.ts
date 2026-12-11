@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import { oneLine } from "../shared/strings.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage, clipChars } from "./events.ts"
@@ -36,6 +35,9 @@ import { MEMORY_ROLLBACK_TOOL } from "./rollback-tool.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import {
+  type MemoryDb,
+} from "./store-ask.ts"
 
 export function formatEventTime(ts: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(ts)
@@ -170,7 +172,7 @@ export const MEMORY_TOOL_NAMES: readonly string[] = [
 ]
 
 export interface MemoryPinOptions {
-  db?: DatabaseSync
+  db?: MemoryDb
 }
 
 export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
@@ -335,7 +337,7 @@ export function focusSetReply(
 
 export interface FocusToolOptions {
 
-  db: DatabaseSync | undefined
+  db: MemoryDb | undefined
   agentHome?: string
   onFocusChange?: (id: string) => void
 }
@@ -592,7 +594,7 @@ export const FOCUS_LIST_DEFAULT_LIMIT = 20
 export const FOCUS_LIST_DETAIL_MAX = 40
 
 export interface FocusListToolOptions {
-  db: DatabaseSync | undefined
+  db: MemoryDb | undefined
   agentHome?: string
   now?: () => Date
 }

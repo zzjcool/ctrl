@@ -1,5 +1,10 @@
-import type { DatabaseSync } from "node:sqlite"
 import { deleteMeta, readMeta, writeMeta } from "./db.ts"
+import {
+  beginImmediateTransaction,
+  commitTransaction,
+  rollbackTransactionQuietly,
+  type MemoryDb,
+} from "./store-compaction.ts"
 import { isRecord } from "./events.ts"
 import { asInteger, asString, newPrefixedId } from "./values.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -26,7 +31,7 @@ type ClaimCompactionResult =
   | { ok: false; kind: "busy-db"; reason: string }
   | { ok: false; kind: "failed"; reason: string }
 
-export function readCompactionClaim(db: DatabaseSync): CompactionClaim | undefined {
+export function readCompactionClaim(db: MemoryDb): CompactionClaim | undefined {
   const raw = readMeta(db, META_COMPACTION_CLAIM)
   if (raw === undefined || raw.trim() === "") return undefined
   let parsed: unknown
@@ -59,7 +64,7 @@ export function describeCompactionClaim(claim: CompactionClaim, now: Date = new 
   return `pid ${claim.pid} started a compaction ${age} ago`
 }
 
-export function claimCompaction(db: DatabaseSync, opts: ClaimCompactionOptions = {}): ClaimCompactionResult {
+export function claimCompaction(db: MemoryDb, opts: ClaimCompactionOptions = {}): ClaimCompactionResult {
   const now = opts.now ?? new Date()
   const staleMs = opts.staleMs ?? COMPACTION_CLAIM_STALE_MS
   const begun = beginImmediate(db)
@@ -76,7 +81,7 @@ export function claimCompaction(db: DatabaseSync, opts: ClaimCompactionOptions =
       startedAt: now.toISOString(),
     }
     writeMeta(db, META_COMPACTION_CLAIM, JSON.stringify(claim))
-    db.exec("COMMIT")
+    commitTransaction(db)
     return { ok: true, claim }
   } catch (error) {
     rollbackQuietly(db)
@@ -84,7 +89,7 @@ export function claimCompaction(db: DatabaseSync, opts: ClaimCompactionOptions =
   }
 }
 
-export function releaseCompactionClaim(db: DatabaseSync, token: string): boolean {
+export function releaseCompactionClaim(db: MemoryDb, token: string): boolean {
   const begun = beginImmediate(db)
   if (begun !== undefined) return false
   try {
@@ -94,7 +99,7 @@ export function releaseCompactionClaim(db: DatabaseSync, token: string): boolean
       return false
     }
     deleteMeta(db, META_COMPACTION_CLAIM)
-    db.exec("COMMIT")
+    commitTransaction(db)
     return true
   } catch {
     rollbackQuietly(db)
@@ -102,19 +107,11 @@ export function releaseCompactionClaim(db: DatabaseSync, token: string): boolean
   }
 }
 
-function beginImmediate(db: DatabaseSync): string | undefined {
-  try {
-    db.exec("BEGIN IMMEDIATE")
-    return undefined
-  } catch (error) {
-    return `the memory database is busy: ${errorMessage(error)}`
-  }
+function beginImmediate(db: MemoryDb): string | undefined {
+  const busy = beginImmediateTransaction(db)
+  return busy === undefined ? undefined : `the memory database is busy: ${busy}`
 }
 
-function rollbackQuietly(db: DatabaseSync): void {
-  try {
-    db.exec("ROLLBACK")
-  } catch {
-    return
-  }
+function rollbackQuietly(db: MemoryDb): void {
+  rollbackTransactionQuietly(db)
 }

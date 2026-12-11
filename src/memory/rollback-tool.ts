@@ -1,14 +1,17 @@
-import type { DatabaseSync } from "node:sqlite"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { AGENT_ACTOR, ROLLBACK_OP, rollbackCompactionOps } from "./compaction-rollback.ts"
 import type { RollbackSummary } from "./compaction-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
+import {
+  listRollbackMemoryOpRows,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 export const MEMORY_ROLLBACK_TOOL = "memory_rollback"
 
 interface MemoryRollbackOptions {
-  db?: DatabaseSync
+  db?: MemoryDb
   agentHome?: string
   now?: () => Date
 }
@@ -75,8 +78,8 @@ function renderRollback(summary: RollbackSummary, guard?: string): string {
   return lines.join("\n")
 }
 
-function replayGuard(db: DatabaseSync, ref: { runId?: string; opId?: string }): string | undefined {
-  const rows = db.prepare("SELECT run_id, targets, at FROM memory_ops WHERE op = ? AND accepted = 1 ORDER BY rowid DESC").all(ROLLBACK_OP)
+function replayGuard(db: MemoryDb, ref: { runId?: string; opId?: string }): string | undefined {
+  const rows = listRollbackMemoryOpRows(db, ROLLBACK_OP)
   for (const raw of rows) {
     if (!isRecord(raw)) continue
     const at = asString(raw.at) ?? "an unrecorded time"

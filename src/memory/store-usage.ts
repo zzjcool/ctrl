@@ -1,5 +1,7 @@
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
+export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+
 export interface UsageInsert {
   id: string
   stamp: string

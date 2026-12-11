@@ -335,3 +335,9 @@ export function listFocusStageEventRows(db: MemoryDb, focusId: string, limit: nu
     )
     .all(focusId, limit)
 }
+
+export function listFocusIdRowsByParentProposal(db: MemoryDb, proposalId: string): MemoryRowData[] {
+  return db
+    .prepare("SELECT id FROM focus WHERE parent_proposal_id = ? ORDER BY updated_at ASC, id ASC")
+    .all(proposalId)
+}

@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
 import { applyCompactionOp } from "./compaction-exec.ts"
 import { opTargets, parseOpRequest, type CompactionOpRequest } from "./compaction-request.ts"
@@ -6,6 +5,14 @@ import { evidenceProblems } from "./compaction-guards.ts"
 import { getMemory } from "./memories.ts"
 import { asString, newPrefixedId, parseStringList } from "./values.ts"
 import type { OpOutcome } from "./compaction-ops.ts"
+import {
+  insertMemoryProposalRow,
+  listMemoryProposalRows,
+  listPendingMemoryProposalRows,
+  readMemoryProposalRow,
+  updateMemoryProposalDecisionRow,
+  type MemoryDb,
+} from "./store-compaction.ts"
 
 export const MEMORY_PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const
 
@@ -61,40 +68,33 @@ export interface InsertedProposal {
   duplicate: boolean
 }
 
-export function insertMemoryProposal(db: DatabaseSync, input: MemoryProposalInput): MemoryProposal {
+export function insertMemoryProposal(db: MemoryDb, input: MemoryProposalInput): MemoryProposal {
   return insertMemoryProposalOnce(db, input).proposal
 }
 
-export function insertMemoryProposalOnce(db: DatabaseSync, input: MemoryProposalInput): InsertedProposal {
+export function insertMemoryProposalOnce(db: MemoryDb, input: MemoryProposalInput): InsertedProposal {
   const existing = pendingProposal(db, input)
   if (existing !== undefined) return { proposal: existing, duplicate: true }
   const targets = JSON.stringify(input.targets)
   const id = newMemoryProposalId(input.now)
-  db.prepare(
-    "INSERT INTO memory_proposals(id, run_id, at, op, actor, targets, evidence, payload, status, decided_at, note) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)",
-  ).run(
+  insertMemoryProposalRow(db, {
     id,
-    input.runId ?? null,
-    input.now.toISOString(),
-    input.op,
-    input.actor ?? MEMORY_PROPOSAL_ACTOR,
+    runId: input.runId ?? null,
+    at: input.now.toISOString(),
+    op: input.op,
+    actor: input.actor ?? MEMORY_PROPOSAL_ACTOR,
     targets,
-    JSON.stringify(input.evidence),
-    JSON.stringify(input.payload),
-    input.note ?? null,
-  )
+    evidence: JSON.stringify(input.evidence),
+    payload: JSON.stringify(input.payload),
+    note: input.note ?? null,
+  })
   const stored = getMemoryProposal(db, id)
   if (stored === undefined) throw new Error(`memory proposal ${id} was not stored`)
   return { proposal: stored, duplicate: false }
 }
 
-function pendingProposal(db: DatabaseSync, input: MemoryProposalInput): MemoryProposal | undefined {
-  const runClause = input.runId === undefined ? "run_id IS NULL" : "run_id = ?"
-  const values: string[] = input.runId === undefined ? [] : [input.runId]
-  const rows = db
-    .prepare(`SELECT * FROM memory_proposals WHERE ${runClause} AND op = ? AND status = 'pending' ORDER BY at ASC`)
-    .all(...values, input.op) as unknown[]
+function pendingProposal(db: MemoryDb, input: MemoryProposalInput): MemoryProposal | undefined {
+  const rows = listPendingMemoryProposalRows(db, input.runId ?? null, input.op) as unknown[]
   const wanted = targetKey(input.targets)
   const wantedPayload = input.op === "promote" ? payloadKey(input.payload) : undefined
   for (const row of rows) {
@@ -118,37 +118,29 @@ function targetKey(targets: readonly string[]): string {
   return [...new Set(targets)].sort().join("\u0000")
 }
 
-export function listMemoryProposals(db: DatabaseSync, status?: MemoryProposalStatus): MemoryProposal[] {
-  const rows =
-    status === undefined
-      ? (db.prepare("SELECT * FROM memory_proposals ORDER BY at DESC, rowid DESC").all() as unknown[])
-      : (db.prepare("SELECT * FROM memory_proposals WHERE status = ? ORDER BY at DESC, rowid DESC").all(status) as unknown[])
+export function listMemoryProposals(db: MemoryDb, status?: MemoryProposalStatus): MemoryProposal[] {
+  const rows = listMemoryProposalRows(db, status) as unknown[]
   return rows.map((row) => mapProposal(row))
 }
 
-export function getMemoryProposal(db: DatabaseSync, id: string): MemoryProposal | undefined {
-  const row = db.prepare("SELECT * FROM memory_proposals WHERE id = ?").get(id)
+export function getMemoryProposal(db: MemoryDb, id: string): MemoryProposal | undefined {
+  const row = readMemoryProposalRow(db, id)
   return row === undefined ? undefined : mapProposal(row)
 }
 
 function decideMemoryProposal(
-  db: DatabaseSync,
+  db: MemoryDb,
   id: string,
   status: MemoryProposalStatus,
   note?: string,
   now: Date = new Date(),
 ): MemoryProposal | undefined {
-  db.prepare("UPDATE memory_proposals SET status = ?, decided_at = ?, note = ? WHERE id = ?").run(
-    status,
-    now.toISOString(),
-    note ?? null,
-    id,
-  )
+  updateMemoryProposalDecisionRow(db, { id, status, decidedAt: now.toISOString(), note: note ?? null })
   return getMemoryProposal(db, id)
 }
 
 export function rejectMemoryProposal(
-  db: DatabaseSync,
+  db: MemoryDb,
   id: string,
   note?: string,
   now: Date = new Date(),
@@ -158,7 +150,7 @@ export function rejectMemoryProposal(
   return decideMemoryProposal(db, id, "rejected", note, now)
 }
 
-export function approveMemoryProposal(db: DatabaseSync, id: string, now: Date = new Date()): ApproveOutcome {
+export function approveMemoryProposal(db: MemoryDb, id: string, now: Date = new Date()): ApproveOutcome {
   const proposal = getMemoryProposal(db, id)
   if (proposal === undefined) return { ok: false, reason: `no memory proposal ${id}` }
   if (proposal.status !== "pending") return { ok: false, reason: `memory proposal ${id} is already ${proposal.status}`, proposal }
@@ -188,12 +180,12 @@ function agentsMdPaste(request: Extract<CompactionOpRequest, { op: "promote" }>)
   }
 }
 
-function refuse(db: DatabaseSync, proposal: MemoryProposal, reason: string, now: Date): ApproveOutcome {
+function refuse(db: MemoryDb, proposal: MemoryProposal, reason: string, now: Date): ApproveOutcome {
   const decided = decideMemoryProposal(db, proposal.id, "rejected", `approval refused: ${reason}`, now)
   return { ok: false, reason: `memory proposal ${proposal.id} was refused: ${reason}`, ...(decided === undefined ? {} : { proposal: decided }) }
 }
 
-function approvalProblems(db: DatabaseSync, request: CompactionOpRequest): string | undefined {
+function approvalProblems(db: MemoryDb, request: CompactionOpRequest): string | undefined {
   if (request.op === "promote") return undefined
   const problems = targetProblems(db, opTargets(request))
   if (request.op === "retire") {
@@ -203,7 +195,7 @@ function approvalProblems(db: DatabaseSync, request: CompactionOpRequest): strin
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-function targetProblems(db: DatabaseSync, ids: readonly string[]): string[] {
+function targetProblems(db: MemoryDb, ids: readonly string[]): string[] {
   const problems: string[] = []
   for (const id of ids) {
     const row = getMemory(db, id)
@@ -216,7 +208,7 @@ function targetProblems(db: DatabaseSync, ids: readonly string[]): string[] {
   return problems
 }
 
-function decisionProblems(db: DatabaseSync, ids: readonly string[]): string[] {
+function decisionProblems(db: MemoryDb, ids: readonly string[]): string[] {
   const problems: string[] = []
   for (const id of ids) {
     if (getMemory(db, id)?.kind === "decision") problems.push(`${id} is a decision: decisions are never retired, not even by a human`)
