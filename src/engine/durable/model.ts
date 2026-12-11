@@ -139,7 +139,8 @@ async function complete(
   return streamed.call(llm, request, delta)
 }
 
-export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {  const wire = toWire(messages)
+export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
+  const wire = toWire(messages)
   if (notes === undefined) return wire
   withTail(wire, notes.tail)
   for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
