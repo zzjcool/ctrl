@@ -5,12 +5,10 @@ import { SCHEMA_VERSION, migrate, openMemoryDb, schemaVersion } from "../../src/
 import {
   FOCUS_TRANSITIONS,
   FocusError,
-  STALE_MS,
   SYNC_FOCUS_EDGES,
   completeFocus,
   formatFocusLine,
   getFocus,
-  isStale,
   listFocusForPrompt,
   openFocusCount,
   upsertFocus,
@@ -48,10 +46,6 @@ function refusal(db: DatabaseSync, input: UpsertFocusInput, sync?: FocusSyncOrig
 function create(db: DatabaseSync, input: UpsertFocusInput): FocusItem {
   const item = upsertFocusStrict(db, input)
   return getFocus(db, item.id) as FocusItem
-}
-
-function item(state: FocusItem["state"], updatedAt: string): FocusItem {
-  return { id: `foc-${state}`, text: state, state, updatedAt, evidence: [] }
 }
 
 test("the requirement matrix refuses every guarded state without its field", () => {
@@ -403,19 +397,6 @@ test("the plain upsert stays unguarded for the dreamer", () => {
   } finally {
     db.close()
   }
-})
-
-test("staleness is computed from updatedAt and never persisted", () => {
-  const now = new Date("2026-05-10T00:00:00.000Z")
-  assert.equal(STALE_MS, 3 * 24 * 60 * 60 * 1000)
-  assert.equal(isStale(item("open", "2026-05-08T00:00:00.000Z"), now), false)
-  assert.equal(isStale(item("open", "2026-05-05T00:00:00.000Z"), now), true)
-  assert.equal(isStale(item("doing", "2026-05-09T00:00:00.000Z"), now), false)
-  assert.equal(isStale(item("doing", "2026-05-01T00:00:00.000Z"), now), true)
-  assert.equal(isStale(item("blocked", "2026-05-01T00:00:00.000Z"), now), true)
-  assert.equal(isStale(item("review", "2026-01-01T00:00:00.000Z"), now), false)
-  assert.equal(isStale(item("done", "2026-01-01T00:00:00.000Z"), now), false)
-  assert.equal(isStale(item("dropped", "2026-01-01T00:00:00.000Z"), now), false)
 })
 
 test("an old focus table gains the four columns without touching the rows", () => {

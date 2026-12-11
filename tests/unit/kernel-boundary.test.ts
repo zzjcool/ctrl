@@ -65,6 +65,12 @@ test("the kernel imports only its own files", () => {
     "ask/conditions.ts",
     "ask/prose.ts",
     "ask/questions.ts",
+    "focus/state.ts",
+    "focus/graph.ts",
+    "focus/evidence.ts",
+    "focus/ticket.ts",
+    "focus/progress.ts",
+    "focus/view.ts",
   ]) {
     assert.ok(relative.includes(name), `${name} is inside the checked tree`)
   }
@@ -134,6 +140,37 @@ test("a queue rule that reads a file or reaches for the server turns the check r
     assert.deepEqual(violationsIn(root), [
       "queue/io.ts: node:fs is not a kernel module",
       "queue/reaches.ts: ../../server/turn-queue.ts resolves outside the kernel",
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a focus rule that reaches for the database or the memory layer turns the check red", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ctrl-kernel-focus-"))
+  try {
+    mkdirSync(path.join(root, "focus"), { recursive: true })
+    writeFileSync(path.join(root, "focus", "types.ts"), 'export type FocusState = "open"\n')
+    writeFileSync(
+      path.join(root, "focus", "state.ts"),
+      ['import type { FocusState } from "./types.ts"', 'export const value: FocusState = "open"', ""].join("\n"),
+    )
+    writeFileSync(
+      path.join(root, "focus", "io.ts"),
+      [
+        'import { DatabaseSync } from "node:sqlite"',
+        'import { getFocus } from "../../memory/focus.ts"',
+        'import { track } from "../../server/scheduler.ts"',
+        "export const db = DatabaseSync",
+        "export const read = getFocus",
+        "export const traced = track",
+        "",
+      ].join("\n"),
+    )
+    assert.deepEqual(violationsIn(root), [
+      "focus/io.ts: ../../memory/focus.ts resolves outside the kernel",
+      "focus/io.ts: ../../server/scheduler.ts resolves outside the kernel",
+      "focus/io.ts: node:sqlite is not a kernel module",
     ])
   } finally {
     rmSync(root, { recursive: true, force: true })

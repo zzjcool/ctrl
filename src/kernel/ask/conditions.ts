@@ -1,4 +1,4 @@
-import { CONDITION_CHECKS } from "../focus/types.ts"
+import { CONDITION_CHECKS, isConditionCheck } from "../focus/types.ts"
 import type { ConditionCheck } from "../focus/types.ts"
 
 export { CONDITION_CHECKS } from "../focus/types.ts"
@@ -68,9 +68,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function isConditionCheck(value: unknown): value is ConditionCheck {
-  return typeof value === "string" && (CONDITION_CHECKS as readonly string[]).includes(value)
-}
+export { isConditionCheck }
 
 export function conditionKey(input: { check: ConditionCheck; target: string; expect?: string }): string {
   return `${input.check}|${input.target}|${input.expect ?? ""}`

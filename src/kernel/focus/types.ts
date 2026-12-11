@@ -121,3 +121,11 @@ export interface SchedulerReadiness {
   ready: FocusItem[]
   waiting: FocusItem[]
 }
+
+export const MAX_FOCUS_STAGE_LABEL = 24
+
+export const MAX_FOCUS_CHECKPOINT_LINE = 48
+
+export function isConditionCheck(value: unknown): value is ConditionCheck {
+  return typeof value === "string" && (CONDITION_CHECKS as readonly string[]).includes(value)
+}
