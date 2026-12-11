@@ -39,10 +39,15 @@ export function attachmentSink(
   appendUserMessage?: (text: string) => void,
 ): SessionSink {
   const write = appendUserMessage ?? ((text: string) => base.appendUserMessage(text))
+  const written = new Set<string>()
   const flush = (): void => {
     if (attachments.queued(base.sessionId) === 0) return
     if (hasDanglingCall(base.events())) return
-    for (const marker of attachments.take(base.sessionId)) write(marker)
+    for (const marker of attachments.take(base.sessionId)) {
+      if (written.has(marker)) continue
+      write(marker)
+      written.add(marker)
+    }
   }
   return {
     sessionId: base.sessionId,

@@ -359,6 +359,42 @@ test("view_image attaches the picture to the log and refuses anything outside it
   }
 })
 
+test("a second look at the same file within one turn does not attach it twice", async () => {
+  const home = workspace()
+  try {
+    const log = createSession({ sessionId: "main", home, cwd: home, model: "fake-model" })
+    const attachments = new ImageAttachments()
+    const tool = createViewImageTool({ agentHome: home, sessionId: "main", attachments })
+    const first = writeImage(home, "one.png")
+    const second = writeImage(home, "two.png")
+    const sink = attachmentSink(log, attachments)
+    const markers = (): string[] =>
+      log.events().filter((event) => event.type === "user_message").map((event) => event.data.text)
+
+    await tool.execute({ path: first }, fakeContext(home))
+    await tool.execute({ path: first }, fakeContext(home))
+    sink.appendToolCall({ callId: "call-1", name: "view_image", args: { path: first } })
+    sink.appendToolResult({ callId: "call-1", name: "view_image", ok: true, output: "attached" })
+    assert.deepEqual(markers(), [`[image:${first}]`], "the same path rides the log once")
+
+    await tool.execute({ path: first }, fakeContext(home))
+    sink.appendToolCall({ callId: "call-2", name: "view_image", args: { path: first } })
+    sink.appendToolResult({ callId: "call-2", name: "view_image", ok: true, output: "attached" })
+    assert.deepEqual(markers(), [`[image:${first}]`], "a later look in the same turn adds nothing")
+
+    await tool.execute({ path: second }, fakeContext(home))
+    sink.appendToolCall({ callId: "call-3", name: "view_image", args: { path: second } })
+    sink.appendToolResult({ callId: "call-3", name: "view_image", ok: true, output: "attached" })
+    assert.deepEqual(
+      markers(),
+      [`[image:${first}]`, `[image:${second}]`],
+      "a different picture still rides the log",
+    )
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
 function fakeContext(cwd: string) {
   return { cwd, allowBash: false, timeoutMs: 1000, maxOutputChars: 1000 }
 }
