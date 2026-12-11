@@ -1,6 +1,6 @@
 import { POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS } from "./constants.js"
 
-export const STREAM_URL = "/api/stream"
+export const STREAM_URL = "/api/v1/stream"
 
 export const STREAM_RETRY_BASE_MS = 900
 

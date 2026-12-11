@@ -70,7 +70,7 @@ async function hangOnce(): Promise<boolean> {
 test("a reply that never arrives fails on a deadline instead of holding the caller", async () => {
   resetTimers()
   respondWith(() => hang())
-  const pending = api.request("/api/focus", { timeoutMs: 50 })
+  const pending = api.request("/api/v1/focus", { timeoutMs: 50 })
   const outcome = pending.then(
     () => ({ ok: true as const }),
     (error: Record<string, unknown>) => ({ ok: false as const, error }),
@@ -87,7 +87,7 @@ test("a reply that never arrives fails on a deadline instead of holding the call
 test("a reply that arrives in time leaves no deadline timer armed", async () => {
   resetTimers()
   respondWith(() => reply({ ok: true }))
-  const data = await api.request("/api/focus")
+  const data = await api.request("/api/v1/focus")
   assert.deepEqual(data, { ok: true })
   assert.equal(
     pendingTimers().length,
@@ -105,8 +105,8 @@ test("a hung focus read releases the guard, so the next poll still asks", async 
   resetRequests()
   const again = await app.refreshFocus()
   assert.equal(again, true, "the guard is free again, so the next poll reads instead of returning early")
-  assert.equal(requests.filter((call) => call.path.startsWith("/api/focus")).length, 1, "the retry really went back to the server")
-  assert.equal(requests.filter((call) => call.path === "/api/questions").length, 1, "the answered archive rides along with the same poll instead of a second visit")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/focus")).length, 1, "the retry really went back to the server")
+  assert.equal(requests.filter((call) => call.path === "/api/v1/questions").length, 1, "the answered archive rides along with the same poll instead of a second visit")
   assert.deepEqual(listIds(), ["foc-after-hang"])
 })
 
@@ -139,7 +139,7 @@ test("a reply whose body never arrives fails on the same deadline", async () => 
     status: 200,
     text: () => hang(),
   }))
-  const pending = api.request("/api/focus", { timeoutMs: 50 })
+  const pending = api.request("/api/v1/focus", { timeoutMs: 50 })
   const outcome = pending.then(
     () => ({ ok: true as const }),
     (error: Record<string, unknown>) => ({ ok: false as const, error }),
@@ -162,7 +162,7 @@ test("a body that arrives inside the deadline still resolves and leaves nothing 
         setTimeout(() => resolve(JSON.stringify({ ok: true })), 30)
       }),
   }))
-  const pending = api.request("/api/focus", { timeoutMs: 50 })
+  const pending = api.request("/api/v1/focus", { timeoutMs: 50 })
   await new Promise((resolve) => realSetTimeout(resolve, 0))
   tick(40)
   const data = await pending

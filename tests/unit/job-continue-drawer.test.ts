@@ -117,7 +117,7 @@ test("the continue button posts the typed message to the job's continue route", 
   await settled()
   assert.deepEqual(
     requests.map((call) => call.path),
-    ["/api/jobs/" + JOB_ID + "/continue"],
+    ["/api/v1/jobs/" + JOB_ID + "/continue"],
     "one POST, to this job's continue action",
   )
   assert.equal(requests[0]?.init.method, "POST")
@@ -190,7 +190,7 @@ test("a good continue moves the drawer onto the job it started", async () => {
   await settled()
   assert.deepEqual(
     requests.map((call) => call.path),
-    ["/api/jobs/" + JOB_ID + "/continue", "/api/jobs/" + NEXT_ID],
+    ["/api/v1/jobs/" + JOB_ID + "/continue", "/api/v1/jobs/" + NEXT_ID],
     "the drawer follows the job the continue started",
   )
   assert.equal(node("job-drawer-title").textContent, NEXT_ID, "the reader is watching the continuation, not the parent")

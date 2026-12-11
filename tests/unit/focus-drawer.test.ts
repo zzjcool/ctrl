@@ -104,7 +104,7 @@ function note(): FakeElement {
 }
 
 function posts(): Array<Record<string, unknown>> {
-  return requests.filter((call) => call.path.startsWith("/api/focus") && call.init.method === "POST").map((call) => JSON.parse(String(call.init.body)) as Record<string, unknown>)
+  return requests.filter((call) => call.path.startsWith("/api/v1/focus") && call.init.method === "POST").map((call) => JSON.parse(String(call.init.body)) as Record<string, unknown>)
 }
 
 function stateOf(id: string): string {

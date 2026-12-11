@@ -398,11 +398,11 @@ function fenceHost(doc: FakeDocument, paths: string): FakeEl {
 
 const SOURCE = "<h1>draft</h1>"
 
-test("a local path maps to its basename under /api/preview", () => {
+test("a local path maps to its basename under /api/v1/preview", () => {
   assert.equal(previewName("/tmp/focus-redesign/demo.html"), "demo.html")
   assert.equal(previewName("demo.html"), "demo.html")
-  assert.equal(previewRequest("/tmp/focus-redesign/demo.html"), "/api/preview?path=demo.html")
-  assert.equal(previewRequest("/tmp/a b/demo.html"), "/api/preview?path=demo.html")
+  assert.equal(previewRequest("/tmp/focus-redesign/demo.html"), "/api/v1/preview?path=demo.html")
+  assert.equal(previewRequest("/tmp/a b/demo.html"), "/api/v1/preview?path=demo.html")
 })
 
 test("a preview fence becomes one card per path and keeps the path in the title", () => {
@@ -445,7 +445,7 @@ test("clicking a card opens the panel, fetches the basename and mounts a sandbox
     )
     assert.equal(ui.name.textContent, "demo.html")
     await flush()
-    assert.deepEqual(ui.urls, ["/api/preview?path=demo.html"])
+    assert.deepEqual(ui.urls, ["/api/v1/preview?path=demo.html"])
     const frame = ui.body.querySelector("iframe")
     assert.ok(frame, "the panel renders the fetched document in a frame")
     assert.equal(frame.getAttribute("sandbox"), "allow-scripts")
@@ -545,7 +545,7 @@ test("a failed fetch shows the status line and a retry button, never a blank bod
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
     retry.dispatch("click", {})
     await flush()
-    assert.deepEqual(ui.urls, ["/api/preview?path=demo.html", "/api/preview?path=demo.html"])
+    assert.deepEqual(ui.urls, ["/api/v1/preview?path=demo.html", "/api/v1/preview?path=demo.html"])
     assert.ok(ui.body.querySelector("iframe"))
   } finally {
     uninstall()

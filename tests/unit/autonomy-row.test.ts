@@ -52,7 +52,7 @@ test("the freeze switch is the system row under dev, and the bar keeps no room f
 })
 
 test("the moved row still posts the same switch to /api/autonomy", () => {
-  assert.match(appJs, /const AUTONOMY_API = "\/api\/autonomy"/, "the endpoint is unchanged")
+  assert.match(appJs, /const AUTONOMY_API = "\/api\/v1\/autonomy"/, "the endpoint is unchanged")
   assert.match(
     appJs,
     /autonomyToggle: document\.getElementById\("autonomy-toggle"\)/,

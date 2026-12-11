@@ -154,7 +154,7 @@ test("clicking a worker row opens the job drawer for that job", () => {
   assert.equal(prevented, 1, "the delegation claims the row click")
   assert.equal(drawer.isJobDrawerOpen(), true, "the row opens the job drawer")
   assert.ok(
-    requests.some((call) => String(call.path).includes(`/api/jobs/${JOB_ID}`)),
+    requests.some((call) => String(call.path).includes(`/api/v1/jobs/${JOB_ID}`)),
     "the drawer reads the job the row stands for",
   )
 })
@@ -216,7 +216,7 @@ test("a job row inside a focus item still opens the drawer with its focus return
   assert.equal(badge.hidden, false, "the drawer remembers the focus it came from")
   assert.equal(badge.dataset.id, FOCUS_ID)
   assert.ok(
-    requests.some((call) => String(call.path).includes(`/api/jobs/${JOB_ID}`)),
+    requests.some((call) => String(call.path).includes(`/api/v1/jobs/${JOB_ID}`)),
     "the focus row opens the job it names",
   )
 })

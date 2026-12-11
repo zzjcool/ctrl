@@ -164,7 +164,7 @@ type SettingsApi = {
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
 const settingsSlice = (marker: string, until: string) => sliceFrom(moduleText("settings.js"), marker, until)
 const constantsSource = [
-  slice('const SETTINGS_API = "/api/settings"', "const HEALTH_API"),
+  slice('const SETTINGS_API = "/api/v1/settings"', "const HEALTH_API"),
   settingsSlice("const SETTING_BLOCKS = [", "function readSetting(raw)"),
 ].join("\n")
 const settingsSource = [
@@ -592,7 +592,7 @@ test("editing an int and saving posts the exact values body", async () => {
 
   const post = view.calls.filter((call) => call.method === "POST")
   assert.equal(post.length, 1, "one click must send one POST")
-  assert.equal(post[0].url, "/api/settings")
+  assert.equal(post[0].url, "/api/v1/settings")
   assert.equal(post[0].body, JSON.stringify({ values: { [target]: 7 } }))
   assert.equal(controlOf(rowFor(view.els.settingsBody, target)).value, "7", "the response must update the panel")
   assert.equal(saveButtonOf(rowFor(view.els.settingsBody, target)).hidden, true, "a clean row hides save again")
@@ -659,7 +659,7 @@ test("reset to default asks the API for one key and shows the fallback value", a
 
   const del = view.calls.slice(before).filter((call) => call.method === "DELETE")
   assert.equal(del.length, 1, "reset must send one DELETE")
-  assert.equal(del[0].url, `/api/settings?key=${target}`)
+  assert.equal(del[0].url, `/api/v1/settings?key=${target}`)
 
   const row = rowFor(view.els.settingsBody, target)
   assert.equal(controlOf(row).value, String(reset.fallback), "the input must show the fallback")
@@ -671,12 +671,12 @@ test("the settings code hardcodes no key and no blurb of its own", () => {
     assert.equal(
       settingsSource.includes(setting.key),
       false,
-      `${setting.key} must come from /api/settings, not from app.js`,
+      `${setting.key} must come from /api/v1/settings, not from app.js`,
     )
     assert.equal(
       settingsSource.includes(setting.label),
       false,
-      `the label ${setting.label} must come from /api/settings`,
+      `the label ${setting.label} must come from /api/v1/settings`,
     )
   }
   assert.equal(settingsSource.includes("notes"), true, "notes must be read from the payload")

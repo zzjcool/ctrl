@@ -1,6 +1,6 @@
 import { numberOf } from "./time-format.js"
 
-export const COUNTS_API = "/api/counts"
+export const COUNTS_API = "/api/v1/counts"
 
 export function countLabel(value) {
   return value === null ? "—" : String(value)

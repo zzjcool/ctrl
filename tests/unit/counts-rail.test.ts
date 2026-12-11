@@ -40,7 +40,7 @@ test("one reply paints all four rail counters", async () => {
   const ok = await paint(() => reply(counts()))
   assert.equal(ok, true, "a 200 with every field the rail needs is a successful read")
   assert.equal(requests.length, 1, "refreshCounts asks once, not once per counter")
-  assert.equal(requests[0]?.path, "/api/counts")
+  assert.equal(requests[0]?.path, "/api/v1/counts")
   assert.equal(textOf("focus-count"), "1")
   assert.equal(textOf("worker-count"), "0", "a measured zero is a number, not a dash")
   assert.equal(textOf("proposal-count"), "3")
@@ -100,7 +100,7 @@ test("one refresh is one request, so the rail cannot be assembled from four repl
   await app.refreshCounts()
   await app.refreshCounts()
   assert.equal(requests.length, 2, "two refreshes, two requests")
-  assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/counts"])
+  assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/v1/counts"])
 })
 
 test("a worker count the server could not read is a dash while the other three keep their numbers", async () => {

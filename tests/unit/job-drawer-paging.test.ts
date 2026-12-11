@@ -106,7 +106,7 @@ test("clicking the control prepends the earlier page instead of replacing the ta
   await settled()
   assert.deepEqual(
     requests.map((call) => call.path),
-    ["/api/jobs/" + JOB_ID, "/api/jobs/" + JOB_ID, "/api/jobs/" + JOB_ID + "?offset=" + TAIL.length],
+    ["/api/v1/jobs/" + JOB_ID, "/api/v1/jobs/" + JOB_ID, "/api/v1/jobs/" + JOB_ID + "?offset=" + TAIL.length],
     "the click re-reads the tail to make sure it is still the same log, then asks for the chars before it",
   )
   assert.equal(log().textContent, OLD + TAIL, "the new page sits in front and the old text is still there")

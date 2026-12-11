@@ -169,5 +169,5 @@ test("the observe retry clears the fault and asks the observe endpoint again", a
   await Promise.resolve()
   const paths = requests.map((call) => String(call.path))
   assert.equal(paths.length >= 1, true, "the retry asks the server again")
-  assert.equal(paths[0].startsWith("/api/observe"), true, "the retry reads the panel, not the queue cache")
+  assert.equal(paths[0].startsWith("/api/v1/observe"), true, "the retry reads the panel, not the queue cache")
 })
